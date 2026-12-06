@@ -5,5 +5,5 @@
 ## Consequences
 
 - 확장 API로 안 되는 것이 처음 나올 때 포크한다. 그때는 upstream 릴리스 태그 위에 패치 커밋을 rebase로 올리고 포크의 커밋 SHA로 고정한다.
-- pi는 minor마다 breaking change가 있다. 업그레이드는 주 1회 의존성 봇 PR로 확인하고 자동 병합하지 않는다.
+- pi는 minor마다 breaking change가 있다. 버전 업그레이드는 Renovate가 주 1회 여는 PR로 확인하고 자동 병합하지 않는다. 보안 취약점 알림은 Dependabot이 맡는다.
 - RPC에 JSON Schema가 없어 Rust 쪽 타입을 직접 쓴다.
