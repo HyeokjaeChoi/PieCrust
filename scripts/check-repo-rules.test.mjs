@@ -90,7 +90,8 @@ rejects(
 );
 
 const criticalPaths = readFileSync(join(copy, 'docs/critical-paths.md'), 'utf8');
-const required = [...criticalPaths.matchAll(/^\| CP-\d\d \| `(\w+)` \| all \|$/gm)].map((m) => m[1]);
+// Every row, whatever its OS: the list then satisfies the rule on each of them.
+const required = [...criticalPaths.matchAll(/^\| CP-\d\d \| `(\w+)` \| (?:all|macos|linux|windows) \|$/gm)].map((m) => m[1]);
 const list = (names) => names.map((n) => `piecrust-policy path::tests::${n}\n`).join('');
 test('accepts the required tests', () => {
   assert.ok(required.length > 0);

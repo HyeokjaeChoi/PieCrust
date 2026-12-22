@@ -11,7 +11,14 @@ const check = (input) =>
     input: typeof input === 'string' ? input : JSON.stringify({ packages: input }),
     encoding: 'utf8',
   });
-const policy = (...dependencies) => [{ name: 'piecrust-policy', dependencies }];
+const sandbox = {
+  name: 'piecrust-sandbox',
+  dependencies: [
+    { name: 'piecrust-policy', kind: null, source: null },
+    { name: 'libc', kind: null, source },
+  ],
+};
+const policy = (...dependencies) => [{ name: 'piecrust-policy', dependencies }, sandbox];
 
 test('accepts the listed dependencies', () => {
   const { status, stderr } = check(policy(proptest));
