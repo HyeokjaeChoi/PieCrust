@@ -23,11 +23,17 @@ fn forall<S: Strategy>(
 where
     S::Value: Debug,
 {
+    // The same run every time. To search further, raise `PROPTEST_CASES` or set another
+    // `PROPTEST_RNG_SEED`; proptest reads both into its default configuration.
+    let from_environment = Config::default();
     let config = Config {
-        cases: 1024,
-        rng_seed: RngSeed::Fixed(0x0C07),
+        cases: from_environment.cases.max(1024),
+        rng_seed: match from_environment.rng_seed {
+            RngSeed::Random => RngSeed::Fixed(0x0C07),
+            RngSeed::Fixed(seed) => RngSeed::Fixed(seed),
+        },
         failure_persistence: None,
-        ..Config::default()
+        ..from_environment
     };
     TestRunner::new(config)
         .run(&strategy, property)
