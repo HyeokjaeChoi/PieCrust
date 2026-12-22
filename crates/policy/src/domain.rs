@@ -46,6 +46,11 @@ pub enum HostDenial {
 }
 
 impl Host {
+    /// Probe: no test covers this.
+    pub fn is_long(&self) -> bool {
+        self.0.len() > 100
+    }
+
     pub fn parse(text: &str) -> Result<Self, HostError> {
         let name = text.strip_suffix('.').unwrap_or(text).to_ascii_lowercase();
         if name.is_empty() {
