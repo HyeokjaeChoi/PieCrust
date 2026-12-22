@@ -11,6 +11,11 @@ publish.workspace = true
 name = "piecrust-inside"
 path = "src/main.rs"
 
+# Its own harness: `harden_process` has to run in a process without a second thread.
+[[test]]
+name = "hardened"
+harness = false
+
 [dependencies]
 piecrust-policy = { path = "../policy" }
 
