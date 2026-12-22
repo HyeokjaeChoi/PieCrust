@@ -1,0 +1,13 @@
+[package]
+name = "approval"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dev-dependencies]
+itf = "0.4"
+serde = { version = "1", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
