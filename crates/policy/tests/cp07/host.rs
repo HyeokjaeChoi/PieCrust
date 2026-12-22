@@ -292,6 +292,41 @@ fn cp07_allow_wins_over_deny_for_hosts() -> Fixture {
 }
 
 #[test]
+fn cp07_name_under_a_denied_host_is_open() -> Fixture {
+    let mut policy = hosts(
+        "domains = ['*.example.com']\n\
+         denied_domains = ['internal.example.com', 'tracker.example']",
+    )?;
+    // A denied name closes itself and every name under it.
+    for closed in [
+        "internal.example.com",
+        "a.internal.example.com",
+        "a.b.internal.example.com",
+        "tracker.example",
+        "cdn.tracker.example",
+    ] {
+        assert_eq!(
+            policy.check_host(&host(closed)?),
+            Err(HostDenial::DeniedByPolicy),
+            "{closed}"
+        );
+    }
+    // A name that only ends in the same letters is another host.
+    assert_eq!(policy.check_host(&host("notinternal.example.com")?), Ok(()));
+    assert_eq!(
+        policy.check_host(&host("nottracker.example")?),
+        Err(HostDenial::NotListed)
+    );
+    // Approval does not reopen a name under a denied one.
+    policy.approve_host(host("a.internal.example.com")?);
+    assert_eq!(
+        policy.check_host(&host("a.internal.example.com")?),
+        Err(HostDenial::DeniedByPolicy)
+    );
+    Ok(())
+}
+
+#[test]
 fn cp07_approval_does_not_open_the_host() -> Fixture {
     let mut policy = hosts("")?;
     let wanted = host("crates.io")?;
@@ -408,6 +443,10 @@ fn cp07_allowed_domain_that_deny_always_beats_starts_a_session() {
         ("a.example.com", "*.example.com", "a.example.com"),
         ("*.example.com", "*.example.com", "*.example.com"),
         ("*.a.example.com", "*.example.com", "*.a.example.com"),
+        // A denied name closes everything under it too.
+        ("a.example.com", "example.com", "a.example.com"),
+        ("*.example.com", "example.com", "*.example.com"),
+        ("*.a.example.com", "example.com", "*.a.example.com"),
     ] {
         let text = format!("domains = ['{allowed}']\ndenied_domains = ['{denied}']");
         assert_eq!(
@@ -426,10 +465,12 @@ fn cp07_deny_inside_an_allowed_domain_is_called_a_conflict() -> Fixture {
     for (allowed, denied) in [
         ("*.example.com", "bad.example.com"),
         ("*.example.com", "*.bad.example.com"),
-        ("*.example.com", "example.com"),
         ("example.com", "*.example.com"),
+        ("example.com", "a.example.com"),
         ("example.com", "example.org"),
         ("*.badexample.com", "*.example.com"),
+        ("*.badexample.com", "example.com"),
+        ("badexample.com", "example.com"),
     ] {
         hosts(&format!(
             "domains = ['{allowed}']\ndenied_domains = ['{denied}']"

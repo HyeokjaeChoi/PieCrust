@@ -73,6 +73,15 @@ impl Host {
     }
 }
 
+impl Host {
+    /// Whether `self` is a name below `base`: `a.b.example` is under `b.example`.
+    fn is_under(&self, base: &Self) -> bool {
+        self.0
+            .strip_suffix(base.0.as_str())
+            .is_some_and(|front| front.ends_with('.'))
+    }
+}
+
 fn check_label(label: &str) -> Result<(), HostError> {
     if label.is_empty() {
         return Err(HostError::EmptyLabel);
@@ -96,11 +105,15 @@ impl fmt::Display for Host {
     }
 }
 
-/// A policy file entry: one host, or `*.` and a host for every name under it.
+/// A policy file entry: a host, or `*.` and a host for the names under it at any depth.
+///
+/// The two lists read a plain host differently. Allowed, it opens that one host. Denied,
+/// it closes that host and every name under it, so that denying a name is never undone
+/// by a longer one.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum HostPattern {
     Exact(Host),
-    /// Every name under the host, at any depth. Not the host itself.
+    /// Written `*.host`: the names under the host, not the host itself.
     Under(Host),
 }
 
@@ -112,22 +125,27 @@ impl HostPattern {
         }
     }
 
-    fn matches(&self, host: &Host) -> bool {
+    /// As an allowed entry.
+    fn opens(&self, host: &Host) -> bool {
         match self {
             Self::Exact(exact) => exact == host,
-            Self::Under(base) => host
-                .0
-                .strip_suffix(base.0.as_str())
-                .is_some_and(|front| front.ends_with('.')),
+            Self::Under(base) => host.is_under(base),
         }
     }
 
-    /// Whether `denied` matches every host that `self` matches.
+    /// As a denied entry.
+    fn closes(&self, host: &Host) -> bool {
+        match self {
+            Self::Exact(name) => name == host || host.is_under(name),
+            Self::Under(base) => host.is_under(base),
+        }
+    }
+
+    /// Whether `denied` closes every host that `self` opens.
     pub(crate) fn is_within(&self, denied: &Self) -> bool {
-        match (self, denied) {
-            (Self::Exact(host), _) => denied.matches(host),
-            (Self::Under(_), Self::Exact(_)) => false,
-            (Self::Under(base), Self::Under(wider)) => base == wider || denied.matches(base),
+        match self {
+            Self::Exact(host) => denied.closes(host),
+            Self::Under(base) => self == denied || denied.closes(base),
         }
     }
 }
@@ -161,12 +179,12 @@ impl HostRules {
     }
 
     pub(crate) fn check(&self, host: &Host) -> Result<(), HostDenial> {
-        if self.denied.iter().any(|pattern| pattern.matches(host)) {
+        if self.denied.iter().any(|pattern| pattern.closes(host)) {
             Err(HostDenial::DeniedByPolicy)
         } else if self.refused.contains(host) {
             Err(HostDenial::RefusedThisSession)
         } else if self.approved.contains(host)
-            || self.allowed.iter().any(|pattern| pattern.matches(host))
+            || self.allowed.iter().any(|pattern| pattern.opens(host))
         {
             Ok(())
         } else {

@@ -337,7 +337,8 @@ fn entry((wildcard, labels): &(bool, Vec<&str>)) -> String {
     )
 }
 
-fn covers((wildcard, base): &(bool, Vec<&str>), host: &[&str]) -> bool {
+/// An allowed entry opens the one host, or with `*.` the hosts under it.
+fn opens((wildcard, base): &(bool, Vec<&str>), host: &[&str]) -> bool {
     if *wildcard {
         host.len() > base.len() && host.ends_with(base)
     } else {
@@ -345,12 +346,16 @@ fn covers((wildcard, base): &(bool, Vec<&str>), host: &[&str]) -> bool {
     }
 }
 
-/// Whether `denied` covers every host that `allowed` covers.
+/// A denied entry closes the host and the hosts under it, or with `*.` only those under it.
+fn closes((wildcard, base): &(bool, Vec<&str>), host: &[&str]) -> bool {
+    host.ends_with(base) && (host.len() > base.len() || !*wildcard)
+}
+
+/// Whether `denied` closes every host that `allowed` opens.
 fn always_beats(denied: &(bool, Vec<&str>), allowed: &(bool, Vec<&str>)) -> bool {
-    match (allowed, denied) {
-        ((false, host), _) => covers(denied, host),
-        ((true, _), (false, _)) => false,
-        ((true, base), (true, wider)) => base.ends_with(wider),
+    match allowed {
+        (false, host) => closes(denied, host),
+        (true, base) => base.ends_with(&denied.1),
     }
 }
 
@@ -401,11 +406,11 @@ fn cp07_host_decision_differs_from_the_stated_rule() -> Fixture {
             let approved = session
                 .iter()
                 .any(|(approve, host)| *approve && *host == asked);
-            let expected = if denied.iter().any(|pattern| covers(pattern, &asked)) {
+            let expected = if denied.iter().any(|pattern| closes(pattern, &asked)) {
                 Err(HostDenial::DeniedByPolicy)
             } else if refused {
                 Err(HostDenial::RefusedThisSession)
-            } else if approved || allowed.iter().any(|pattern| covers(pattern, &asked)) {
+            } else if approved || allowed.iter().any(|pattern| opens(pattern, &asked)) {
                 Ok(())
             } else {
                 Err(HostDenial::NotListed)

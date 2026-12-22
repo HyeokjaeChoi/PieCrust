@@ -12,6 +12,10 @@
 //!
 //! Every key may be left out and then lists nothing. Anything else in the file is an
 //! error, and an error means the session does not start.
+//!
+//! A path covers everything under it. An allowed domain is that one host, and `*.` in
+//! front makes it the names under the host instead. A denied domain closes the host and
+//! every name under it.
 
 use std::collections::BTreeSet;
 use std::fmt;
