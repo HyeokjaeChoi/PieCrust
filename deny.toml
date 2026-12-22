@@ -24,3 +24,5 @@ unused-allowed-license = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 required-git-spec = "rev"
+
+# probe

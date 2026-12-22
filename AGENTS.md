@@ -40,7 +40,6 @@ AGENTS.md
 Cargo.toml
 biome.json
 *clippy.toml
-deny.toml
 docs/critical-paths.md
 osv-scanner.toml
 *package.json
