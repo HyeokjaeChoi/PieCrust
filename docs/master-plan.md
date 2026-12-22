@@ -333,7 +333,7 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 |---|---|---|---|
 | property | JSONL 분할, 경로, 도메인, pkt-line, 호스트 명령 요청, 표시용 변환, 기록 복구, 증분 렌더 = 전체 렌더 | proptest | M1a부터 대상이 생길 때 |
 | 명세 | 승인 규약의 모든 순서(작은 범위) | Quint, `quint verify` | M3. 쓰기는 M2a와 나란히 |
-| 재생 | 명세가 만든 순서를 실제 `policy::approval::step`에 | quint-connect | M3 |
+| 재생 | 명세가 만든 순서를 실제 `policy::approval::step`에 | 직접 쓴 재생 테스트 | M3 |
 | mutation | `policy` 전체, `core` 상태기계, `pi` 해석 | cargo-mutants | M1a `policy`의 바뀐 줄, M3 하한선 |
 | 탈출 | 실제 샌드박스 | `testkit`의 공격용 probe | M1b macOS, M4 전체 |
 | e2e | 실제 앱과 세션 프로세스, 고정된 pi, 실제 샌드박스, 가짜 서버 | nextest | M1b |
@@ -353,14 +353,12 @@ UNC와 장치 경로는 파일 시스템을 건드리기 **전에** 문자열로
 | 대상 | 확인하는 방법 | 한계 |
 |---|---|---|
 | 명세 | `quint verify --backend tlc`. 유한한 명세의 모든 상태를 방문한다 ([Quint](https://quint-lang.org/docs/model-checkers)) | 정한 범위 안에서만 |
-| Rust의 `step` | quint-connect가 명세를 모의 실행해 만든 순서를 재생 ([README](https://docs.rs/crate/quint-connect/latest/source/README.md)) | **재생한 순서만.** 나머지는 property test와 mutation이 맡는다 |
+| Rust의 `step` | 명세가 만든 순서 파일을 읽어 재생하는 작은 테스트를 직접 쓴다 | **재생한 순서만.** 나머지는 property test와 mutation이 맡는다 |
 | 샌드박스, proxy, 실행기 | 이 층에서는 확인하지 않는다 | component 테스트와 탈출 시험 |
 
-기본 backend인 Apalache는 정한 단계 수까지만 보므로 TLC를 고른다. Java 21 이상이 필요하고, TLC를 골라도 처음에 Apalache 배포판을 받는다 ([변경 기록](https://github.com/quint-co/quint/blob/main/CHANGELOG.md)). 재생에는 `PATH`의 `quint`만 있으면 된다. `mutation-critical` job에도 `quint`를 설치한다. 없으면 `policy::approval`의 mutation 결과에 재생이 빠진다. Quint는 루트 `package.json`에 고정한다. 실행 중에 받는 파일을 고정하는 방법은 S6에서 본다(미확인).
+기본 backend인 Apalache는 정한 단계 수까지만 보므로 TLC를 고른다. Java 21 이상이 필요하고, TLC를 골라도 처음에 Apalache 배포판을 받는다 ([변경 기록](https://github.com/quint-co/quint/blob/main/CHANGELOG.md)). 순서 파일 20개를 커밋하므로 `cargo test`와 `mutation-critical`에는 Quint가 필요 없다. Quint는 `package.json`에 고정하고, Quint가 실행 중에 받는 파일은 스크립트가 SHA-256으로 확인해 먼저 받는다. 왜 이 구성인가는 [ADR 0008](adr/0008-quint-spec.md)에 있다.
 
-quint-connect는 0.1.2이고 그것이 쓰는 `--mbt`는 실험적이라고 적혀 있다. 안 되면 `quint run`이 내보낸 순서 파일을 읽는 작은 테스트를 직접 쓴다.
-
-**동작.** 세 종류의 요청 도착, UI의 승인과 거부, UI의 연결과 이탈, 만료, 요청자의 연결 종료, 중단, 의도 기록, 수행 시작, 결과 도착, 세션 프로세스의 충돌과 재시작, 재시작 전의 답을 쥔 UI. 요청 3, 대기 상한 2, UI 2, 충돌 1로 시작한다. 상한이 요청 수보다 작아야 대기열 초과가 일어난다. 상태가 너무 많으면 S6의 측정으로 줄인다.
+**동작.** 세 종류의 요청 도착, UI의 승인과 거부, UI의 연결과 이탈, 만료, 요청자의 연결 종료, 중단, 의도 기록, 수행 시작, 결과 도착, 세션 프로세스의 충돌과 재시작, 재시작 전의 답을 쥔 UI. PR은 요청 2, 대기 상한 2, UI 2, 충돌 1이고, 명세가 바뀔 때와 매주 한 번은 요청 3이다. 거부된 제출은 저장되지 않으므로 요청 2로도 대기열 초과가 일어난다.
 
 **불변식 초안**
 
@@ -374,7 +372,9 @@ quint-connect는 0.1.2이고 그것이 쓰는 `--mbt`는 실험적이라고 적�
 8. 시작 전에 의도가 기록돼 있다. 충돌 뒤 시작했을 수 있는 요청은 "결과 알 수 없음"이다.
 9. 더 할 일이 없는 상태에서는 모든 요청이 끝나 있다.
 
-빈 명세가 통과하지 않도록 여덟 실행에 도달하는지 확인하고, 각각에 이름을 붙여 **항상** 재생한다: 승인 후 수행, 거부, UI 없이 만료, 중단이 이김, 승인이 이김, 둘째 UI의 늦은 답, 충돌 후 결과 알 수 없음, 재시작 뒤의 옛 답. 임의 실행의 횟수는 S6에서 정한다.
+빈 명세가 통과하지 않도록 여덟 실행에 도달하는지 확인하고, 각각에 이름을 붙여 **항상** 재생한다: 승인 후 수행, 거부, UI 없이 만료, 중단이 이김, 승인이 이김, 둘째 UI의 늦은 답, 충돌 후 결과 알 수 없음, 재시작 뒤의 옛 답. S6에서 둘을 더했다: 연결이 끊긴 뒤에도 남는 도메인 승인, 한 번에 하나만 보이는 대기열. PR은 임의 순서 1,000개를 고정 seed로 더 재생하고 주간 검사는 새 seed를 쓴다.
+
+**명세가 정한 세부.** 만료 시간은 제출할 때부터 센다. 그래서 대기열의 요청은 보이지 않은 채 만료될 수 있고, 만료는 거부다. 중단은 도메인 질문도 끝낸다. 만료된 host는 다시 물을 수 있다. **승인 기록을 쓰지 못하면 수행하지 않고 거부한다.** 수행한 뒤 결과를 쓰지 못하면 "결과 알 수 없음"으로 보이고 다시 하지 않는다. 기록을 다시 쓸 수 있을 때까지 새 승인을 받지 않는다. 이 실패도 명세에 넣는다.
 
 ### 4.3 Mutation testing
 
@@ -631,7 +631,7 @@ pi는 stdout을 읽지 않으면 멈추므로 UI가 느려도 계속 읽는다. 
 | **S3. 세 OS 샌드박스 안의 pi** | [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)의 절차를 기본 정책과 디렉터리 배치의 초안으로 돌린다. 가짜 모델 서버로 프롬프트, `bash`, 파일 수정, 중단, 재개를 한 번씩. UI socket과 Docker socket을 포함해 막혀야 할 것을 시도한다. **심은 명령이 호스트의 git에서 도는가**(`commondir`, `gitdir:` 파일, 새로 만든 `.git`), 막으면 어떤 git 명령이 깨지는가. pip, npm, cargo, curl이 붙잡힌 연결을 얼마나 기다리는가, CONNECT에 세션 token(`Proxy-Authorization`)을 보내지 않는 도구는 무엇인가. pi가 보내는 LLM 요청의 필드와 `anthropic-beta` 값을 적는다. 떨어져 나간 자손을 다음 시작 때 찾을 수 있는가. Windows는 네이티브와 WSL2이고, WSL2가 runner에서 도는지도 본다. 시작 시간과 메모리를 잰다 | **macOS 끝남. 통과** ([기록](evidence/m0-s3-pi-macos-sandbox.md)). Linux와 Windows는 남음. 통과 조건: 세 OS에서 다섯 동작이 되고 막을 것이 막힌다 | pi를 고쳐야만 되면 같은 절차로 `goose acp`를 시험하고 하네스 결정을 다시 연다. Windows 네이티브만 실패하면 D-5 |
 | **S4. 붙잡아 두는 git push** | GitHub 저장소의 시험 branch에 샌드박스 안에서 push한다. 사람이 답할 때까지 몇 분 붙잡기, 큰 pack, 명령 목록이 조각 경계에 걸리는 chunked 본문, 압축된 본문, shallow clone, 깨진 pkt-line을 보내는 client, 두 가지로 읽히는 요청(2.7절), push option, 목록 밖 저장소의 fetch. 실제 git이 보내는 capability를 적는다. Workflows 권한이 없는 token으로 workflow 파일을 push한다 | **끝남. 통과** ([기록](evidence/m0-s4-approvals-push-llm.md)). Workflows 권한 없는 token은 소유자가 시험. 통과 조건: 화면에 나온 저장소, branch, SHA만 도착하고 나머지는 거부된다. 기다리다 client가 끊으면 전달되지 않는다 | 붙잡기만 안 되면 바로 거부하고, 승인 뒤 저장소와 branch와 두 SHA가 모두 같은 다음 push 한 번을 받는다. 자격 증명 방식이 안 되면 D-3을 다시 연다 |
 | **S5. proxy 뒤의 prompt cache** | 같은 여러 turn 대화를 직접 연결과 proxy로 실행해 cache 토큰을 비교한다. 소유자의 실제 키가 필요하다 | 차이가 없거나 설정으로 없앨 수 있다 | proxy나 설정을 고친다. base URL이 `api.anthropic.com`이 아니면 message threads가 기본으로 꺼진다 ([pi 문서](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models-configuration.md)) |
-| **S6. Quint** | 요청 2개짜리 장난감 명세를 TLC로 검사하고, 고정할 toolchain에서 quint-connect로 Rust에 재생한다. 명세와 Rust에 버그를 하나씩 넣는다. CI runner에서 설치할 것과 실행 중에 받는 파일을 적는다 | 두 버그를 각각 찾는다. 상태 수, 시간, 같은 순서를 다시 만드는 방법이 기록된다 | quint-connect만 실패하면 직접 쓴 재생 테스트. TLC가 안 되면 Apalache와 단계 상한 |
+| **S6. Quint** | 승인 규약의 명세를 TLC로 검사하고 Rust에 재생한다. 양쪽에 버그를 심어 찾는지 본다 | **끝남. 통과** ([기록](evidence/m0-s6-quint.md)). GitHub runner에서는 아직 돌리지 않음 | |
 | **S7. 호스트 명령** | 2.7절의 조건으로 macOS에서 `docker compose`, `xcrun simctl`, `xcodebuild`를 돌린다. 중단과 세션 프로세스의 `kill -9` 뒤에 남는 것을 적는다. GUI를 Finder에서 띄웠을 때의 `PATH`를 본다. 빈 디렉터리에서 `gh pr create`가 끝까지 되는지 본다. Windows의 `docker`에 공백과 따옴표가 든 인수를 준다 | 실제로 쓸 명령이 입력 없이 돌고 필요한 환경 변수 목록이 나온다 | 안 되는 명령을 소유자에게 보인다. 샌드박스에 socket을 여는 것은 대안이 아니다 |
 
 **S1의 결과.** Linux는 bwrap, macOS는 Seatbelt, Windows는 AppContainer와 Job Object로 워크스페이스 밖 쓰기, 홈 읽기, 네트워크를 막고 proxy로 가는 길만 열었다. 부모를 강제로 죽이면 떨어져 나간 자손이 Linux와 Windows에서는 끝났고 macOS에서는 갇힌 채 남았다. **실제 Windows 11, 데스크톱 Ubuntu, WSL2는 시험하지 않았다.**
@@ -835,7 +835,7 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 | R8 | 게이트가 느려서 끄게 된다 | Stop이나 push 시간, `--no-verify` | 바뀐 crate만 검사한다 |
 | R9 | CI의 디스크나 시간이 부족하다 | 디스크 부족, macOS job 대기 | nextest 분할 |
 | R10 | 에이전트가 기준을 낮춘다 | PR 요약의 게이트 파일 표시 | 막는 장치는 없고 소유자가 보는 것뿐이다(6.3절) |
-| R11 | 명세의 상태 공간이 크다. quint-connect가 아직 이르다 | S6과 M3 측정, 재생 실패 | PR은 작은 범위, 주간은 큰 범위. 재생은 직접 쓴 테스트로 바꾼다 |
+| R11 | 명세의 상태 공간이 크다. | S6과 M3 측정, 재생 실패 | PR은 작은 범위, 주간은 큰 범위. 재생은 직접 쓴 테스트로 바꾼다 |
 | R12 | 줄이지 않은 범위가 크다. 병합되지 않은 PR이 길게 쌓인다 | 상한 초과, 쌓인 PR의 수 | 멈추고 소유자에게 묻는다(D-4). 앞의 PR부터 병합한다 |
 | R13 | macOS `sandbox-exec`는 man page에 deprecated로 적혀 있다(로컬 확인) | 새 macOS의 탈출 시험 실패 | CP-05가 시작을 거부한다. 대체 수단을 ADR로 정한다 |
 | R14 | Anthropic Commercial Terms D.4의 경쟁 제품 조항이 해당하는지 모른다 ([약관](https://www.anthropic.com/legal/commercial-terms)) | | 소유자가 확인한다 |
@@ -868,7 +868,7 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 | cargo-mutants | 돌기만 하고 확인하지 않는 테스트 | M1a |
 | Swatinem/rust-cache | CI 시간만 줄인다. 효과가 측정되지 않으면 뺀다 | M1a |
 | `vt100`과 `portable-pty` (dev) | 메모리 화면으로는 안 보이는 escape 출력, 터미널 복원 실패 | M2b |
-| Quint와 TLC, quint-connect (dev) | 드문 순서에서 깨지는 규약, 명세와 다르게 움직이는 Rust 상태기계 | M3, 시험은 M0 |
+| Quint와 TLC | 드문 순서에서 깨지는 규약, 명세와 다르게 움직이는 Rust 상태기계 | M3, 시험은 M0 |
 | `tsc --noEmit`, Biome, `node:test` | 확장의 타입, 형식과 금지 import, 동작 | M3 |
 
 ### 나중에와 기각
