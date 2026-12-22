@@ -1,0 +1,394 @@
+use piecrust_policy::domain::{Host, HostDenial, HostError};
+use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor};
+use piecrust_policy::{Policy, PolicyError};
+
+use crate::{Fixture, policy};
+
+const EXAMPLE: &str = r#"
+# Read once when the session starts.
+read_paths = ["/usr/lib", "/opt/tools"]
+write_paths = ["/home/me/.cache/tool"]
+denied_paths = ["/home/me/.cache/tool/secrets"]
+domains = ["crates.io", "*.crates.io"]
+denied_domains = ["evil.crates.io"]
+git_repositories = ["github.com/Owner/Name"]
+loopback_ports = [5432, 6379]
+"#;
+
+fn error(text: &str) -> Option<PolicyError> {
+    Policy::parse(text, PathFlavor::Linux).err()
+}
+
+fn shown<T: ToString>(items: impl IntoIterator<Item = T>) -> Vec<String> {
+    items.into_iter().map(|item| item.to_string()).collect()
+}
+
+fn ports(policy: &Policy) -> Vec<u16> {
+    policy
+        .loopback_ports()
+        .iter()
+        .map(|port| port.get())
+        .collect()
+}
+
+fn host(text: &str) -> Result<Host, String> {
+    Host::parse(text).map_err(|error| format!("fixture host {text}: {error:?}"))
+}
+
+#[test]
+fn cp07_policy_file_entry_is_lost_or_altered() -> Fixture {
+    let policy = policy(PathFlavor::Linux, EXAMPLE)?;
+    // A write path is readable too.
+    assert_eq!(
+        shown(policy.read_paths()),
+        ["/home/me/.cache/tool", "/opt/tools", "/usr/lib"]
+    );
+    assert_eq!(shown(policy.write_paths()), ["/home/me/.cache/tool"]);
+    assert_eq!(
+        shown(policy.denied_paths()),
+        ["/home/me/.cache/tool/secrets"]
+    );
+    assert_eq!(shown(policy.repositories()), ["github.com/owner/name"]);
+    assert_eq!(ports(&policy), [5432, 6379]);
+    assert_eq!(policy.check_host(&host("crates.io")?), Ok(()));
+    assert_eq!(policy.check_host(&host("static.crates.io")?), Ok(()));
+    assert_eq!(
+        policy.check_host(&host("evil.crates.io")?),
+        Err(HostDenial::DeniedByPolicy)
+    );
+    assert_eq!(
+        policy.check_path("/home/me/.cache/tool/x", Access::Write),
+        Ok(())
+    );
+    assert_eq!(
+        policy.check_path("/home/me/.cache/tool/secrets/key", Access::Read),
+        Err(PathDenial::Denied)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_empty_policy_file_allows_something() -> Fixture {
+    for text in [
+        "",
+        "# nothing\n",
+        "read_paths = []\ndomains = []\nloopback_ports = []",
+    ] {
+        let policy = policy(PathFlavor::Linux, text)?;
+        assert_eq!(shown(policy.read_paths()), [""; 0]);
+        assert_eq!(shown(policy.write_paths()), [""; 0]);
+        assert_eq!(shown(policy.denied_paths()), [""; 0]);
+        assert_eq!(shown(policy.repositories()), [""; 0]);
+        assert_eq!(ports(&policy), [0; 0]);
+        for access in [Access::Read, Access::Write] {
+            assert_eq!(policy.check_path("/", access), Err(PathDenial::NotListed));
+            assert_eq!(
+                policy.check_path("/tmp/x", access),
+                Err(PathDenial::NotListed)
+            );
+        }
+        assert_eq!(
+            policy.check_host(&host("example.com")?),
+            Err(HostDenial::NotListed)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_unknown_key_is_ignored() {
+    assert_eq!(
+        error("colour = 'red'"),
+        Some(PolicyError::UnknownKey("colour".to_owned()))
+    );
+    // One letter away from a real key: the deny list the user meant is not there.
+    assert_eq!(
+        error("write_paths = ['/work']\ndenied_path = ['/work/secret']"),
+        Some(PolicyError::UnknownKey("denied_path".to_owned()))
+    );
+    assert_eq!(
+        error("[paths]\nread = ['/usr/lib']"),
+        Some(PolicyError::UnknownKey("paths".to_owned()))
+    );
+    assert_eq!(
+        error("Read_Paths = ['/usr/lib']"),
+        Some(PolicyError::UnknownKey("Read_Paths".to_owned()))
+    );
+}
+
+#[test]
+fn cp07_repeated_key_is_merged_or_overridden() {
+    for text in [
+        "denied_paths = ['/a']\ndenied_paths = ['/b']",
+        "denied_paths = ['/a']\ndenied_paths = ['/a']",
+        "loopback_ports = [1]\n'loopback_ports' = [2]",
+    ] {
+        assert!(
+            matches!(error(text), Some(PolicyError::Syntax(_))),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn cp07_text_that_is_not_toml_starts_a_session() {
+    for text in [
+        "read_paths = [",
+        "read_paths",
+        "{}",
+        "read_paths = ['/a'] trailing",
+    ] {
+        assert!(
+            matches!(error(text), Some(PolicyError::Syntax(_))),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn cp07_value_of_the_wrong_type_is_coerced() {
+    for (text, key) in [
+        ("read_paths = '/usr/lib'", "read_paths"),
+        ("read_paths = [1]", "read_paths"),
+        ("write_paths = [['/work']]", "write_paths"),
+        ("write_paths = { path = '/work' }", "write_paths"),
+        ("denied_paths = ['/a', false]", "denied_paths"),
+        ("domains = 'example.com'", "domains"),
+        ("domains = [1.5]", "domains"),
+        ("denied_domains = [1979-05-27]", "denied_domains"),
+        ("git_repositories = true", "git_repositories"),
+        ("git_repositories = [{}]", "git_repositories"),
+        ("loopback_ports = 5432", "loopback_ports"),
+        ("loopback_ports = ['5432']", "loopback_ports"),
+        ("loopback_ports = [5432.0]", "loopback_ports"),
+        ("loopback_ports = [[5432]]", "loopback_ports"),
+        ("loopback_ports = [5432, '6379']", "loopback_ports"),
+    ] {
+        assert_eq!(
+            error(text),
+            Some(PolicyError::WrongType(key.to_owned())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn cp07_port_outside_the_range_is_accepted() -> Fixture {
+    for (text, shown) in [
+        ("loopback_ports = [0]", "0"),
+        ("loopback_ports = [65536]", "65536"),
+        ("loopback_ports = [-1]", "-1"),
+        ("loopback_ports = [5432, 70000]", "70000"),
+        (
+            "loopback_ports = [9223372036854775807]",
+            "9223372036854775807",
+        ),
+    ] {
+        assert_eq!(
+            error(text),
+            Some(PolicyError::Port(shown.to_owned())),
+            "{text}"
+        );
+    }
+    let policy = policy(PathFlavor::Linux, "loopback_ports = [65535, 1, 0x1538, 1]")?;
+    assert_eq!(ports(&policy), [1, 5432, 65535]);
+    Ok(())
+}
+
+#[test]
+fn cp07_port_range_is_accepted() {
+    for text in [
+        "loopback_ports = ['5000-5010']",
+        "loopback_ports = [[5000, 5010]]",
+        "loopback_ports = [{ from = 5000, to = 5010 }]",
+    ] {
+        assert_eq!(
+            error(text),
+            Some(PolicyError::WrongType("loopback_ports".to_owned())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn cp07_unreadable_entry_is_skipped() {
+    assert_eq!(
+        error("read_paths = ['/usr/lib', 'relative/path']"),
+        Some(PolicyError::Path {
+            entry: "relative/path".to_owned(),
+            error: PathError::NotAbsolute
+        })
+    );
+    assert_eq!(
+        error("write_paths = ['/work/']"),
+        Some(PolicyError::Path {
+            entry: "/work/".to_owned(),
+            error: PathError::EmptyComponent
+        })
+    );
+    assert_eq!(
+        error("denied_paths = ['/work/../secret']"),
+        Some(PolicyError::Path {
+            entry: "/work/../secret".to_owned(),
+            error: PathError::DotComponent
+        })
+    );
+    assert_eq!(
+        error("domains = ['example.com', '10.0.0.1']"),
+        Some(PolicyError::Domain {
+            entry: "10.0.0.1".to_owned(),
+            error: HostError::NumericLastLabel
+        })
+    );
+    assert_eq!(
+        error("denied_domains = ['b\u{fc}cher.example']"),
+        Some(PolicyError::Domain {
+            entry: "b\u{fc}cher.example".to_owned(),
+            error: HostError::ForbiddenCharacter('\u{fc}')
+        })
+    );
+    assert_eq!(
+        Policy::parse(r"read_paths = ['\\server\share']", PathFlavor::Windows).err(),
+        Some(PolicyError::Path {
+            entry: r"\\server\share".to_owned(),
+            error: PathError::NetworkOrDevice
+        })
+    );
+}
+
+#[test]
+fn cp07_backslash_escape_in_a_windows_path_is_taken_for_the_path() {
+    // In double quotes TOML reads `\t` as a tab, rejects `\w`, and reads `\x41` as `A`.
+    // None of them may end up as a path that the user did not write.
+    let windows = |text: &str| Policy::parse(text, PathFlavor::Windows).err();
+    assert_eq!(
+        windows(r#"read_paths = ["C:\tools"]"#),
+        Some(PolicyError::Path {
+            entry: "C:\tools".to_owned(),
+            error: PathError::ControlCharacter
+        })
+    );
+    assert!(matches!(
+        windows(r#"read_paths = ["C:\work"]"#),
+        Some(PolicyError::Syntax(_))
+    ));
+    assert_eq!(
+        windows(r#"read_paths = ["C:\x41bc"]"#),
+        Some(PolicyError::Path {
+            entry: "C:Abc".to_owned(),
+            error: PathError::NotAbsolute
+        })
+    );
+    // Doubled backslashes or single quotes say what they mean.
+    assert_eq!(windows(r#"read_paths = ["C:\\tools", 'C:\work']"#), None);
+}
+
+#[test]
+fn cp07_repository_has_a_second_spelling() -> Fixture {
+    let policy = policy(
+        PathFlavor::Linux,
+        "git_repositories = ['GitHub.com/Owner/Name', 'github.com/owner/name', \
+         'github.com/o-1/.github', 'github.com/o_x/a.b-c_d']",
+    )?;
+    assert_eq!(
+        shown(policy.repositories()),
+        [
+            "github.com/o-1/.github",
+            "github.com/o_x/a.b-c_d",
+            "github.com/owner/name"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_repository_outside_github_or_misspelled_is_accepted() {
+    for entry in [
+        "gitlab.com/owner/name",
+        "github.com.evil.net/owner/name",
+        "evilgithub.com/owner/name",
+        "owner/name",
+        "github.com/owner",
+        "github.com/owner/name/extra",
+        "github.com/owner/name/",
+        "github.com//name",
+        "github.com/owner/",
+        "github.com/owner/.",
+        "github.com/owner/..",
+        "github.com/./name",
+        "github.com/../name",
+        "github.com/owner/name.git",
+        "github.com/owner/name.GIT",
+        "https://github.com/owner/name",
+        "git@github.com:owner/name",
+        "github.com/owner/na me",
+        "github.com/owner/na%6de",
+        "github.com/own\u{e9}r/name",
+        "github.com/owner/name?x",
+        "github.com/owner/name#x",
+        "github.com:443/owner/name",
+        "",
+    ] {
+        assert_eq!(
+            error(&format!("git_repositories = ['{entry}']")),
+            Some(PolicyError::Repository(entry.to_owned())),
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn cp07_allowed_path_that_deny_always_beats_starts_a_session() {
+    for (key, allowed, denied) in [
+        ("read_paths", "/a/b", "/a"),
+        ("read_paths", "/a", "/a"),
+        ("write_paths", "/a/b/c", "/a"),
+        ("write_paths", "/a", "/a"),
+        // On a case-insensitive disk these are one directory.
+        ("read_paths", "/a/Secret/x", "/a/secret"),
+        ("write_paths", "/a", "/"),
+    ] {
+        assert_eq!(
+            error(&format!(
+                "{key} = ['{allowed}']\ndenied_paths = ['{denied}']"
+            )),
+            Some(PolicyError::Conflict {
+                allowed: allowed.to_owned(),
+                denied: denied.to_owned()
+            }),
+            "{key} {allowed} {denied}"
+        );
+    }
+}
+
+#[test]
+fn cp07_deny_inside_an_allowed_path_is_called_a_conflict() -> Fixture {
+    for (allowed, denied) in [
+        ("/a", "/a/b"),
+        ("/a/b", "/a/c"),
+        ("/a/bc", "/a/b"),
+        ("/", "/a"),
+    ] {
+        for key in ["read_paths", "write_paths"] {
+            policy(
+                PathFlavor::Linux,
+                &format!("{key} = ['{allowed}']\ndenied_paths = ['{denied}']"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_harmless_repetition_stops_a_session() -> Fixture {
+    let policy = policy(
+        PathFlavor::Linux,
+        "read_paths = ['/a', '/a', '/b']\nwrite_paths = ['/b']\n\
+         domains = ['example.com', 'EXAMPLE.com.']\n\
+         git_repositories = ['github.com/o/n', 'github.com/O/N']",
+    )?;
+    assert_eq!(shown(policy.read_paths()), ["/a", "/b"]);
+    assert_eq!(shown(policy.write_paths()), ["/b"]);
+    assert_eq!(shown(policy.repositories()), ["github.com/o/n"]);
+    Ok(())
+}

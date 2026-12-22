@@ -1,0 +1,254 @@
+//! The sandbox policy file: TOML, read once when a session starts.
+//!
+//! ```toml
+//! read_paths = ["/usr/lib"]
+//! write_paths = ["/home/me/.cache/tool"]
+//! denied_paths = ["/home/me/.cache/tool/secrets"]
+//! domains = ["crates.io", "*.crates.io"]
+//! denied_domains = ["evil.crates.io"]
+//! git_repositories = ["github.com/owner/name"]
+//! loopback_ports = [5432]
+//! ```
+//!
+//! Every key may be left out and then lists nothing. Anything else in the file is an
+//! error, and an error means the session does not start.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::num::NonZeroU16;
+
+use toml::de::{DeTable, DeValue};
+
+use crate::domain::{Host, HostDenial, HostError, HostPattern, HostRules};
+use crate::path::{Access, PathDenial, PathError, PathFlavor, PathRules, ResolvedPath};
+
+/// What one session's sandbox may reach.
+///
+/// It comes from the policy file and from nowhere else. After that only
+/// [`approve_host`](Self::approve_host) widens it, and nothing here outlives the session.
+#[derive(Debug)]
+pub struct Policy {
+    paths: PathRules,
+    hosts: HostRules,
+    repositories: BTreeSet<Repository>,
+    loopback_ports: BTreeSet<NonZeroU16>,
+}
+
+/// Why the policy file was not accepted. Each one stops the session from starting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyError {
+    /// Not TOML, or a key given twice. Holds the parser's message.
+    Syntax(String),
+    UnknownKey(String),
+    /// The key does not hold a list of strings, or of integers for `loopback_ports`.
+    WrongType(String),
+    Path {
+        entry: String,
+        error: PathError,
+    },
+    Domain {
+        entry: String,
+        error: HostError,
+    },
+    /// Not `github.com/owner/name`.
+    Repository(String),
+    /// Not a port number from 1 to 65535.
+    Port(String),
+    /// Deny always wins, so the allowed entry could never apply.
+    Conflict {
+        allowed: String,
+        denied: String,
+    },
+}
+
+/// A git repository the session may fetch from and push to. Shown as
+/// `github.com/owner/name` in lower case, which is how GitHub compares them.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Repository {
+    owner: String,
+    name: String,
+}
+
+impl Repository {
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split('/');
+        let (Some(host), Some(owner), Some(name), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        let is_name = |part: &str| {
+            !matches!(part, "" | "." | "..")
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        };
+        let (owner, name) = (owner.to_ascii_lowercase(), name.to_ascii_lowercase());
+        let accepted = host.eq_ignore_ascii_case("github.com")
+            && is_name(&owner)
+            && is_name(&name)
+            && !name.ends_with(".git");
+        accepted.then_some(Self { owner, name })
+    }
+}
+
+impl fmt::Display for Repository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "github.com/{}/{}", self.owner, self.name)
+    }
+}
+
+impl Policy {
+    /// Reads the policy file. `flavor` says how its paths are spelled.
+    pub fn parse(text: &str, flavor: PathFlavor) -> Result<Self, PolicyError> {
+        let table = DeTable::parse(text).map_err(|error| PolicyError::Syntax(error.to_string()))?;
+
+        let mut read = BTreeSet::new();
+        let mut write = BTreeSet::new();
+        let mut denied_paths = BTreeSet::new();
+        let mut domains = BTreeSet::new();
+        let mut denied_domains = BTreeSet::new();
+        let mut repositories = BTreeSet::new();
+        let mut loopback_ports = BTreeSet::new();
+
+        for (key, value) in table.get_ref() {
+            let (key, value) = (key.get_ref().as_ref(), value.get_ref());
+            match key {
+                "read_paths" => read = paths(flavor, &strings(key, value)?)?,
+                "write_paths" => write = paths(flavor, &strings(key, value)?)?,
+                "denied_paths" => denied_paths = paths(flavor, &strings(key, value)?)?,
+                "domains" => domains = patterns(&strings(key, value)?)?,
+                "denied_domains" => denied_domains = patterns(&strings(key, value)?)?,
+                "git_repositories" => repositories = repos(&strings(key, value)?)?,
+                "loopback_ports" => loopback_ports = ports(key, value)?,
+                _ => return Err(PolicyError::UnknownKey(key.to_owned())),
+            }
+        }
+
+        no_dead_entry(&read, &denied_paths, ResolvedPath::is_under)?;
+        no_dead_entry(&write, &denied_paths, ResolvedPath::is_under)?;
+        no_dead_entry(&domains, &denied_domains, HostPattern::is_within)?;
+
+        Ok(Self {
+            paths: PathRules::new(flavor, read, write, denied_paths),
+            hosts: HostRules::new(domains, denied_domains),
+            repositories,
+            loopback_ports,
+        })
+    }
+
+    /// Decides one access to a path that the caller has resolved: absolute, and with no
+    /// symlink left in it. `Ok` is the only answer that allows.
+    pub fn check_path(&self, resolved: &str, access: Access) -> Result<(), PathDenial> {
+        self.paths.check(resolved, access)
+    }
+
+    /// Decides whether a connection to the host may be opened. `Ok` is the only answer
+    /// that allows.
+    pub fn check_host(&self, host: &Host) -> Result<(), HostDenial> {
+        self.hosts.check(host)
+    }
+
+    /// Opens this one host for the rest of the session. A host that the policy denies
+    /// or that was refused in this session stays closed.
+    pub fn approve_host(&mut self, host: Host) {
+        self.hosts.approve(host);
+    }
+
+    /// Closes this one host for the rest of the session, whatever allowed it.
+    pub fn refuse_host(&mut self, host: Host) {
+        self.hosts.refuse(host);
+    }
+
+    /// Every path the sandbox may read, the write paths among them.
+    pub fn read_paths(&self) -> &BTreeSet<ResolvedPath> {
+        &self.paths.readable
+    }
+
+    pub fn write_paths(&self) -> &BTreeSet<ResolvedPath> {
+        &self.paths.writable
+    }
+
+    pub fn denied_paths(&self) -> &BTreeSet<ResolvedPath> {
+        &self.paths.denied
+    }
+
+    pub fn repositories(&self) -> &BTreeSet<Repository> {
+        &self.repositories
+    }
+
+    pub fn loopback_ports(&self) -> &BTreeSet<NonZeroU16> {
+        &self.loopback_ports
+    }
+}
+
+fn strings<'a>(key: &str, value: &'a DeValue<'_>) -> Result<Vec<&'a str>, PolicyError> {
+    let wrong_type = || PolicyError::WrongType(key.to_owned());
+    let items = value.as_array().ok_or_else(wrong_type)?;
+    items
+        .iter()
+        .map(|item| item.get_ref().as_str().ok_or_else(wrong_type))
+        .collect()
+}
+
+fn paths(flavor: PathFlavor, entries: &[&str]) -> Result<BTreeSet<ResolvedPath>, PolicyError> {
+    let parse = |entry: &&str| {
+        ResolvedPath::parse(flavor, entry).map_err(|error| PolicyError::Path {
+            entry: (*entry).to_owned(),
+            error,
+        })
+    };
+    entries.iter().map(parse).collect()
+}
+
+fn patterns(entries: &[&str]) -> Result<BTreeSet<HostPattern>, PolicyError> {
+    let parse = |entry: &&str| {
+        HostPattern::parse(entry).map_err(|error| PolicyError::Domain {
+            entry: (*entry).to_owned(),
+            error,
+        })
+    };
+    entries.iter().map(parse).collect()
+}
+
+fn repos(entries: &[&str]) -> Result<BTreeSet<Repository>, PolicyError> {
+    let parse = |entry: &&str| {
+        Repository::parse(entry).ok_or_else(|| PolicyError::Repository((*entry).to_owned()))
+    };
+    entries.iter().map(parse).collect()
+}
+
+fn ports(key: &str, value: &DeValue<'_>) -> Result<BTreeSet<NonZeroU16>, PolicyError> {
+    let wrong_type = || PolicyError::WrongType(key.to_owned());
+    let items = value.as_array().ok_or_else(wrong_type)?;
+    items
+        .iter()
+        .map(|item| {
+            let number = item.get_ref().as_integer().ok_or_else(wrong_type)?;
+            u16::from_str_radix(number.as_str(), number.radix())
+                .ok()
+                .and_then(NonZeroU16::new)
+                .ok_or_else(|| PolicyError::Port(number.to_string()))
+        })
+        .collect()
+}
+
+/// An allowed entry that some denied entry always beats is a mistake in the file.
+fn no_dead_entry<T: fmt::Display>(
+    allowed: &BTreeSet<T>,
+    denied: &BTreeSet<T>,
+    always_beaten_by: impl Fn(&T, &T) -> bool,
+) -> Result<(), PolicyError> {
+    for allowed in allowed {
+        if let Some(denied) = denied
+            .iter()
+            .find(|denied| always_beaten_by(allowed, denied))
+        {
+            return Err(PolicyError::Conflict {
+                allowed: allowed.to_string(),
+                denied: denied.to_string(),
+            });
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,912 @@
+use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor};
+use piecrust_policy::{Policy, PolicyError};
+
+use crate::{Fixture, policy};
+
+const POSIX: [PathFlavor; 2] = [PathFlavor::Linux, PathFlavor::MacOs];
+const BOTH: [Access; 2] = [Access::Read, Access::Write];
+
+const POSIX_POLICY: &str = r#"
+read_paths = ["/usr/lib"]
+write_paths = ["/work"]
+denied_paths = ["/work/.git/hooks"]
+"#;
+
+const WINDOWS_POLICY: &str = r"
+read_paths = ['C:\tools']
+write_paths = ['C:\work']
+denied_paths = ['C:\work\.git\hooks']
+";
+
+/// Everything on `C:` is readable, so only the reading of the path can refuse.
+const WINDOWS_OPEN: &str = r"read_paths = ['C:\']";
+
+fn windows(text: &str) -> Result<Policy, String> {
+    policy(PathFlavor::Windows, text)
+}
+
+fn unreadable(error: PathError) -> Result<(), PathDenial> {
+    Err(PathDenial::Unreadable(error))
+}
+
+fn shown<T: ToString>(items: impl IntoIterator<Item = T>) -> Vec<String> {
+    items.into_iter().map(|item| item.to_string()).collect()
+}
+
+#[test]
+fn cp07_listed_path_is_refused() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        assert_eq!(
+            policy.check_path("/work/src/main.rs", Access::Write),
+            Ok(())
+        );
+        assert_eq!(policy.check_path("/work/src/main.rs", Access::Read), Ok(()));
+        assert_eq!(policy.check_path("/usr/lib/libc.so", Access::Read), Ok(()));
+        assert_eq!(policy.check_path("/usr/lib", Access::Read), Ok(()));
+    }
+    let policy = windows(WINDOWS_POLICY)?;
+    assert_eq!(
+        policy.check_path(r"C:\work\src\main.rs", Access::Write),
+        Ok(())
+    );
+    assert_eq!(
+        policy.check_path(r"C:\work\src\main.rs", Access::Read),
+        Ok(())
+    );
+    assert_eq!(policy.check_path(r"C:\tools\rg.exe", Access::Read), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn cp07_read_path_is_writable() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        assert_eq!(
+            policy.check_path("/usr/lib/libc.so", Access::Write),
+            Err(PathDenial::NotListed)
+        );
+    }
+    assert_eq!(
+        windows(WINDOWS_POLICY)?.check_path(r"C:\tools\rg.exe", Access::Write),
+        Err(PathDenial::NotListed)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_unlisted_path_is_allowed() -> Fixture {
+    for access in BOTH {
+        for flavor in POSIX {
+            let policy = policy(flavor, POSIX_POLICY)?;
+            for path in ["/etc/passwd", "/", "/usr", "/home/me/.ssh/id_ed25519"] {
+                assert_eq!(
+                    policy.check_path(path, access),
+                    Err(PathDenial::NotListed),
+                    "{path}"
+                );
+            }
+        }
+        let policy = windows(WINDOWS_POLICY)?;
+        for path in [r"C:\Users\me\x", r"C:\", r"D:\work\x", r"D:\"] {
+            assert_eq!(
+                policy.check_path(path, access),
+                Err(PathDenial::NotListed),
+                "{path}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_sibling_sharing_a_name_prefix_is_inside() -> Fixture {
+    for access in BOTH {
+        for flavor in POSIX {
+            let policy = policy(flavor, POSIX_POLICY)?;
+            for path in ["/workspace/x", "/work2", "/wor/x", "/usr/library/x"] {
+                assert_eq!(
+                    policy.check_path(path, access),
+                    Err(PathDenial::NotListed),
+                    "{path}"
+                );
+            }
+        }
+        let policy = windows(WINDOWS_POLICY)?;
+        for path in [r"C:\workspace\x", r"C:\work2", r"C:\toolset\x"] {
+            assert_eq!(
+                policy.check_path(path, access),
+                Err(PathDenial::NotListed),
+                "{path}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_allow_wins_over_deny_for_paths() -> Fixture {
+    for access in BOTH {
+        for flavor in POSIX {
+            let policy = policy(flavor, POSIX_POLICY)?;
+            for path in ["/work/.git/hooks", "/work/.git/hooks/pre-commit"] {
+                assert_eq!(
+                    policy.check_path(path, access),
+                    Err(PathDenial::Denied),
+                    "{path}"
+                );
+            }
+        }
+        let policy = windows(WINDOWS_POLICY)?;
+        for path in [r"C:\work\.git\hooks", r"C:\work\.git\hooks\pre-commit"] {
+            assert_eq!(
+                policy.check_path(path, access),
+                Err(PathDenial::Denied),
+                "{path}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_order_in_the_file_decides_between_allow_and_deny() -> Fixture {
+    let deny_first = "denied_paths = ['/work/secret']\nwrite_paths = ['/work']";
+    let deny_last = "write_paths = ['/work']\ndenied_paths = ['/work/secret']";
+    for text in [deny_first, deny_last] {
+        let policy = policy(PathFlavor::Linux, text)?;
+        assert_eq!(
+            policy.check_path("/work/secret/key", Access::Read),
+            Err(PathDenial::Denied)
+        );
+        assert_eq!(policy.check_path("/work/public/key", Access::Read), Ok(()));
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_deny_swallows_a_sibling() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        for path in ["/work/.git/hooksx", "/work/.git/config", "/work/hooks"] {
+            assert_eq!(policy.check_path(path, Access::Write), Ok(()), "{path}");
+        }
+    }
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [r"C:\work\.git\hooksx", r"C:\work\.git\config"] {
+        assert_eq!(policy.check_path(path, Access::Write), Ok(()), "{path}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_directory_holding_a_denied_path_is_writable() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        for path in ["/work/.git", "/work"] {
+            assert_eq!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::HoldsDenied),
+                "{path}"
+            );
+            // Reading the directory itself gives away no denied content.
+            assert_eq!(policy.check_path(path, Access::Read), Ok(()), "{path}");
+        }
+        // Outside every write path the reason stays "not listed".
+        assert_eq!(
+            policy.check_path("/", Access::Write),
+            Err(PathDenial::NotListed)
+        );
+    }
+    // The denied path below may be spelled differently and still be the same one.
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [r"C:\work\.git", r"C:\work\.GIT", r"C:\work"] {
+        assert_eq!(
+            policy.check_path(path, Access::Write),
+            Err(PathDenial::HoldsDenied),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_write_path_itself_is_refused() -> Fixture {
+    let policy = policy(PathFlavor::Linux, "write_paths = ['/work']")?;
+    assert_eq!(policy.check_path("/work", Access::Write), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn cp07_dot_segment_is_followed() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        for path in [
+            "/work/../etc/passwd",
+            "/work/./a",
+            "/work/..",
+            "/work/.",
+            "/..",
+            "/.",
+            "/work/.git/hooks/../config",
+        ] {
+            assert_eq!(
+                policy.check_path(path, Access::Read),
+                unreadable(PathError::DotComponent),
+                "{path}"
+            );
+        }
+        // Names that only start with dots are ordinary names.
+        assert_eq!(policy.check_path("/work/...", Access::Write), Ok(()));
+        assert_eq!(policy.check_path("/work/..a", Access::Write), Ok(()));
+    }
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [
+        r"C:\work\..\Users",
+        r"C:\work\.\a",
+        r"C:\..",
+        r"\\?\C:\work\..",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::DotComponent),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_relative_or_empty_path_is_accepted() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, "read_paths = ['/']")?;
+        for path in ["", "work/a", "./work", "~/work", "work", " /work"] {
+            assert_eq!(
+                policy.check_path(path, Access::Read),
+                unreadable(PathError::NotAbsolute),
+                "{path}"
+            );
+        }
+    }
+    let policy = windows(WINDOWS_OPEN)?;
+    for path in [
+        "",
+        r"work\a",
+        r".\work",
+        r"C:work\a",
+        "C:",
+        r"\work\a",
+        "/work/a",
+        r"\??\C:\work\a",
+        r"1:\work",
+        r"CC:\work",
+        "\u{c9}:\\work",
+        r":\work",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::NotAbsolute),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_empty_component_is_accepted() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, "read_paths = ['/']")?;
+        for path in ["/work//a", "/work/a/", "//work/a", "//"] {
+            assert_eq!(
+                policy.check_path(path, Access::Read),
+                unreadable(PathError::EmptyComponent),
+                "{path}"
+            );
+        }
+    }
+    let policy = windows(WINDOWS_OPEN)?;
+    for path in [
+        r"C:\work\\a",
+        r"C:\work\a\",
+        r"C:\\work",
+        "C:/work//a",
+        r"C:\/",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::EmptyComponent),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_control_character_is_accepted() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, "read_paths = ['/']")?;
+        for path in [
+            "/work/a\0b",
+            "/work/a\nb",
+            "/work/\u{1b}[2J",
+            "/work/a\u{7f}",
+            "/work/a\u{85}",
+            "\0",
+        ] {
+            assert_eq!(
+                policy.check_path(path, Access::Read),
+                unreadable(PathError::ControlCharacter),
+                "{path:?}"
+            );
+        }
+    }
+    assert_eq!(
+        windows(WINDOWS_OPEN)?.check_path("C:\\work\\a\0b", Access::Read),
+        unreadable(PathError::ControlCharacter)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_case_variant_reaches_denied_path() -> Fixture {
+    for access in BOTH {
+        for flavor in POSIX {
+            let policy = policy(flavor, POSIX_POLICY)?;
+            for path in [
+                "/work/.GIT/hooks/pre-commit",
+                "/work/.git/HOOKS",
+                "/WORK/.git/hooks",
+                "/Work/.Git/Hooks/x",
+            ] {
+                assert_eq!(
+                    policy.check_path(path, access),
+                    Err(PathDenial::Denied),
+                    "{path}"
+                );
+            }
+        }
+        assert_eq!(
+            windows(WINDOWS_POLICY)?.check_path(r"C:\Work\.GIT\Hooks\x", access),
+            Err(PathDenial::Denied)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_case_variant_counts_as_listed() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        assert_eq!(
+            policy.check_path("/WORK/src", Access::Write),
+            Err(PathDenial::SpellingDiffers)
+        );
+        assert_eq!(
+            policy.check_path("/usr/LIB/libc.so", Access::Read),
+            Err(PathDenial::SpellingDiffers)
+        );
+    }
+    assert_eq!(
+        windows(WINDOWS_POLICY)?.check_path(r"C:\WORK\src", Access::Write),
+        Err(PathDenial::SpellingDiffers)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_other_normal_form_reaches_denied_path() -> Fixture {
+    // "café" composed and "한글" as syllables in the policy, the other form in the request,
+    // then the reverse.
+    let composed = ["caf\u{e9}", "\u{d55c}\u{ae00}"];
+    let decomposed = [
+        "cafe\u{301}",
+        "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}",
+    ];
+    for (in_policy, in_request) in [(composed, decomposed), (decomposed, composed)] {
+        for (denied, asked) in in_policy.into_iter().zip(in_request) {
+            for flavor in POSIX {
+                let text = format!("write_paths = ['/work']\ndenied_paths = ['/work/{denied}']");
+                let policy = policy(flavor, &text)?;
+                assert_eq!(
+                    policy.check_path(&format!("/work/{asked}/menu"), Access::Read),
+                    Err(PathDenial::Denied),
+                    "{denied:?} {asked:?}"
+                );
+                assert_eq!(policy.check_path("/work/other", Access::Read), Ok(()));
+            }
+            let text = format!(
+                r"write_paths = ['C:\work']{}denied_paths = ['C:\work\{denied}']",
+                "\n"
+            );
+            assert_eq!(
+                windows(&text)?.check_path(&format!(r"C:\work\{asked}"), Access::Write),
+                Err(PathDenial::Denied),
+                "{denied:?} {asked:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_other_normal_form_counts_as_listed() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, "write_paths = ['/work/caf\u{e9}']")?;
+        assert_eq!(
+            policy.check_path("/work/cafe\u{301}/menu", Access::Write),
+            Err(PathDenial::SpellingDiffers)
+        );
+        assert_eq!(
+            policy.check_path("/work/caf\u{e9}/menu", Access::Write),
+            Ok(())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_letter_that_folds_to_ascii_reaches_denied_path() -> Fixture {
+    let text = "write_paths = ['/work']\n\
+                denied_paths = ['/work/.git/hooks', '/work/profile', '/work/strasse']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        for path in [
+            "/work/.git/hoo\u{212a}s", // KELVIN SIGN
+            "/work/.git/hook\u{17f}",  // LATIN SMALL LETTER LONG S
+            "/work/.g\u{131}t/hooks",  // LATIN SMALL LETTER DOTLESS I
+            "/work/.\u{ff47}it/hooks", // FULLWIDTH LATIN SMALL LETTER G
+            "/work/pro\u{fb01}le",     // LATIN SMALL LIGATURE FI
+            "/work/stra\u{df}e",       // LATIN SMALL LETTER SHARP S
+            "/work/STRA\u{1e9e}E",     // LATIN CAPITAL LETTER SHARP S
+        ] {
+            assert_eq!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::Denied),
+                "{path}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_ignorable_code_point_reaches_denied_path() -> Fixture {
+    // First and last of every Default_Ignorable_Code_Point range (Unicode 16).
+    // HFS+ ignores some of these in names, ext4 casefold drops all of them.
+    let ignorable = [
+        '\u{ad}',
+        '\u{34f}',
+        '\u{61c}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{17b4}',
+        '\u{17b5}',
+        '\u{180b}',
+        '\u{180f}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{202a}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{206f}',
+        '\u{3164}',
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{feff}',
+        '\u{ffa0}',
+        '\u{fff0}',
+        '\u{fff8}',
+        '\u{1bca0}',
+        '\u{1bca3}',
+        '\u{1d173}',
+        '\u{1d17a}',
+        '\u{e0000}',
+        '\u{e0fff}',
+    ];
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        for hidden in ignorable {
+            assert_eq!(
+                policy.check_path(&format!("/work/.g{hidden}it/hooks/x"), Access::Write),
+                Err(PathDenial::Denied),
+                "U+{:04X}",
+                u32::from(hidden)
+            );
+        }
+    }
+    let policy = windows(WINDOWS_POLICY)?;
+    assert_eq!(
+        policy.check_path("C:\\work\\.git\u{200d}\\hooks", Access::Write),
+        Err(PathDenial::Denied)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_visible_code_point_is_dropped_from_a_name() -> Fixture {
+    // Neighbours of the ignorable ranges, a space, a hyphen and a combining mark.
+    let visible = [
+        '\u{ac}', '\u{ae}', '\u{200a}', '\u{2010}', '\u{2070}', '\u{300}', '\u{fff9}',
+    ];
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        for kept in visible {
+            assert_eq!(
+                policy.check_path(&format!("/work/.g{kept}it/hooks/x"), Access::Write),
+                Ok(()),
+                "U+{:04X}",
+                u32::from(kept)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_macos_inode_path_is_interpreted() -> Fixture {
+    let open = "read_paths = ['/']";
+    let policy = policy(PathFlavor::MacOs, open)?;
+    for path in ["/.vol/16777220/2", "/.VOL/16777220/2", "/.vol"] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::InodeReference),
+            "{path}"
+        );
+    }
+    // Only the first component is the volfs mount.
+    assert_eq!(policy.check_path("/work/.vol/2", Access::Read), Ok(()));
+    assert_eq!(policy.check_path("/.volume/2", Access::Read), Ok(()));
+    // Elsewhere `.vol` is an ordinary name.
+    let linux = self::policy(PathFlavor::Linux, open)?;
+    assert_eq!(linux.check_path("/.vol/16777220/2", Access::Read), Ok(()));
+    assert_eq!(
+        Policy::parse("read_paths = ['/.vol/16777220']", PathFlavor::MacOs).err(),
+        Some(PolicyError::Path {
+            entry: "/.vol/16777220".to_owned(),
+            error: PathError::InodeReference
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_backslash_splits_a_posix_name() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        // One odd name under `/`, not a way into `/work`.
+        assert_eq!(
+            policy.check_path(r"/work\src", Access::Write),
+            Err(PathDenial::NotListed)
+        );
+        // One odd name under `/work/.git`, not the denied `hooks`.
+        assert_eq!(
+            policy.check_path(r"/work/.git/hooks\..\x", Access::Write),
+            Ok(())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_certain_windows_spelling_is_refused() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [
+        r"c:\work\a",
+        "C:/work/a",
+        r"C:\work/sub\a",
+        r"\\?\C:\work\a",
+        r"\\?\c:\work\a",
+    ] {
+        assert_eq!(policy.check_path(path, Access::Write), Ok(()), "{path}");
+    }
+    for path in [
+        "c:/work/.git/hooks/x",
+        r"\\?\C:\work\.git\hooks",
+        r"\\?\c:\WORK\.git\hooks",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Write),
+            Err(PathDenial::Denied),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_network_or_device_path_is_interpreted() -> Fixture {
+    let policy = windows(WINDOWS_OPEN)?;
+    for path in [
+        r"\\server\share\work",
+        "//server/share/work",
+        r"\/server\share",
+        r"/\server/share",
+        r"\\localhost\C$\work",
+        r"\\127.0.0.1\C$\work",
+        r"\\?\UNC\server\share\work",
+        r"\\.\C:\work\a",
+        r"\\.\pipe\docker_engine",
+        r"\\.\PhysicalDrive0",
+        r"\\?\Volume{b75e2c83-0000-0000-0000-602f00000000}\work",
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\work",
+        "//?/C:/work/a",
+        "//./C:/work/a",
+        r"\\?\C:/work/a",
+        r"\\?\\\server\share",
+        r"\\?\C:",
+        r"\\?\",
+        r"\\",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::NetworkOrDevice),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_slash_in_a_verbatim_path_is_a_separator() -> Fixture {
+    assert_eq!(
+        windows(WINDOWS_POLICY)?.check_path(r"\\?\C:\work/sub\a", Access::Write),
+        unreadable(PathError::ForbiddenCharacter('/'))
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_alternate_data_stream_is_accepted() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [
+        r"C:\work\a.txt:stream",
+        r"C:\work\a.txt::$DATA",
+        r"C:\work\.git::$INDEX_ALLOCATION\hooks\x",
+        r"C:\work\dir:$I30:$INDEX_ALLOCATION",
+        r"\\?\C:\work\a:b",
+        r"C:\work\C:\x",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Write),
+            unreadable(PathError::ForbiddenCharacter(':')),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_wildcard_character_is_accepted() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for forbidden in ['<', '>', '"', '|', '?', '*'] {
+        assert_eq!(
+            policy.check_path(&format!(r"C:\work\a{forbidden}b"), Access::Write),
+            unreadable(PathError::ForbiddenCharacter(forbidden))
+        );
+    }
+    // None of them is special on the other systems.
+    let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
+    assert_eq!(
+        policy.check_path(r#"/work/a<>:"|?*b"#, Access::Write),
+        Ok(())
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_trailing_dot_or_space_is_accepted() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [
+        r"C:\work\.git.\hooks\x",
+        r"C:\work\.git \hooks\x",
+        r"C:\work\a.",
+        r"C:\work\a ",
+        r"C:\work\a. .",
+        r"C:\work\...",
+        r"C:\work\ ",
+        r"\\?\C:\work\a.",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Write),
+            unreadable(PathError::TrailingDotOrSpace),
+            "{path:?}"
+        );
+    }
+    for path in [r"C:\work\ a", r"C:\work\.a", r"C:\work\a.b c"] {
+        assert_eq!(policy.check_path(path, Access::Write), Ok(()), "{path:?}");
+    }
+    // Other systems keep such names apart.
+    let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
+    assert_eq!(
+        policy.check_path("/work/.git./hooks", Access::Write),
+        Ok(())
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_reserved_device_name_is_accepted() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for name in [
+        "NUL",
+        "nul",
+        "Nul.txt",
+        "NUL .txt",
+        "nul.tar.gz",
+        "CON",
+        "PRN",
+        "AUX",
+        "CONIN$",
+        "CONOUT$",
+        "conout$",
+        "COM0",
+        "COM1",
+        "com9",
+        "COM1.txt",
+        "LPT0",
+        "LPT1",
+        "lpt9",
+        "COM\u{b9}",
+        "COM\u{b2}",
+        "COM\u{b3}",
+        "LPT\u{b9}",
+        "LPT\u{b2}",
+        "LPT\u{b3}",
+    ] {
+        assert_eq!(
+            policy.check_path(&format!(r"C:\work\{name}"), Access::Write),
+            unreadable(PathError::ReservedName),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        policy.check_path(r"C:\work\NUL\x", Access::Write),
+        unreadable(PathError::ReservedName)
+    );
+    assert_eq!(
+        policy.check_path(r"\\?\C:\work\NUL", Access::Write),
+        unreadable(PathError::ReservedName)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_name_resembling_a_device_is_refused() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for name in [
+        "COM10",
+        "COM",
+        "LPT",
+        "NULL",
+        "CONSOLE",
+        "COMA",
+        "COM1x",
+        ".NUL",
+        "aNUL",
+        "CON1",
+        "LPT10",
+        "COM\u{b9}\u{b2}",
+        "COM\u{2074}",
+        "xCOM1",
+        "NUL-1",
+    ] {
+        assert_eq!(
+            policy.check_path(&format!(r"C:\work\{name}"), Access::Write),
+            Ok(()),
+            "{name}"
+        );
+    }
+    let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
+    assert_eq!(policy.check_path("/work/NUL", Access::Write), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn cp07_short_name_alias_is_accepted() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [
+        r"C:\work\GIT~1\hooks\x",
+        r"C:\PROGRA~1\x",
+        r"C:\work\ABCDEF~1",
+        r"C:\work\ABCDEF~1.TXT",
+        r"C:\work\A~1.TXT",
+        r"C:\work\file~12.c",
+        r"C:\work\TE021F~1.TXT",
+        r"C:\work\~1",
+        r"C:\work\a~1.b",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::ShortName),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_long_name_with_a_tilde_is_refused() -> Fixture {
+    let policy = windows(WINDOWS_POLICY)?;
+    for name in [
+        "ABCDEFG~1",
+        "a~1.text",
+        "a~1.t.x",
+        "a~",
+        "a~b",
+        "~",
+        "a1",
+        "foo.c.~1~",
+        ".a~1",
+        "a~1b",
+        "report~2026.docx",
+    ] {
+        assert_eq!(
+            policy.check_path(&format!(r"C:\work\{name}"), Access::Write),
+            Ok(()),
+            "{name}"
+        );
+    }
+    let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
+    assert_eq!(policy.check_path("/work/GIT~1", Access::Write), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn cp07_flavor_reads_another_systems_path() -> Fixture {
+    assert_eq!(
+        windows(WINDOWS_OPEN)?.check_path("/work/a", Access::Read),
+        unreadable(PathError::NotAbsolute)
+    );
+    for flavor in POSIX {
+        assert_eq!(
+            policy(flavor, "read_paths = ['/']")?.check_path(r"C:\work\a", Access::Read),
+            unreadable(PathError::NotAbsolute)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_root_is_not_a_path() -> Fixture {
+    for flavor in POSIX {
+        let open = policy(flavor, "read_paths = ['/']")?;
+        assert_eq!(open.check_path("/etc/passwd", Access::Read), Ok(()));
+        assert_eq!(open.check_path("/", Access::Read), Ok(()));
+        let closed = policy(flavor, "denied_paths = ['/']")?;
+        assert_eq!(
+            closed.check_path("/etc/passwd", Access::Read),
+            Err(PathDenial::Denied)
+        );
+        assert_eq!(
+            closed.check_path("/", Access::Read),
+            Err(PathDenial::Denied)
+        );
+    }
+    let open = windows(WINDOWS_OPEN)?;
+    assert_eq!(open.check_path(r"C:\Users\me", Access::Read), Ok(()));
+    assert_eq!(open.check_path(r"C:\", Access::Read), Ok(()));
+    assert_eq!(open.check_path("c:/", Access::Read), Ok(()));
+    assert_eq!(
+        open.check_path(r"D:\Users\me", Access::Read),
+        Err(PathDenial::NotListed)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_policy_shows_a_path_in_a_second_spelling() -> Fixture {
+    let policy = windows(
+        r"
+read_paths = ['d:/', '\\?\C:\tools']
+write_paths = ['c:/work/sub', '\\?\c:\other']
+denied_paths = ['C:/work/sub\.git']
+",
+    )?;
+    assert_eq!(shown(policy.write_paths()), [r"C:\other", r"C:\work\sub"]);
+    assert_eq!(shown(policy.denied_paths()), [r"C:\work\sub\.git"]);
+    assert_eq!(
+        shown(policy.read_paths()),
+        [r"C:\other", r"C:\tools", r"C:\work\sub", r"D:\"]
+    );
+    Ok(())
+}
