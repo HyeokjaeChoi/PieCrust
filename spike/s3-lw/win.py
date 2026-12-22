@@ -46,6 +46,7 @@ CMD = lambda c: [SR + r'\System32\cmd.exe', '/d', '/s', '/c', c]
 def part_a():
     print('=== A. denials. inside = AppContainer + job, no capability; twin = the same command outside, or an allowed one inside')
     print('capability SIDs:', wb('capsid', 'isolatedWin32-volumeRootMinimal')[-24:], wb('capsid', 'isolatedWin32-profilesRootMinimal')[-24:])
+    role == 'admin' and subprocess.run([PWSH, '-NoProfile', '-Command', 'Start-Service docker; for($i=0;$i -lt 60 -and -not (Test-Path \\\\.\\pipe\\docker_engine);$i++){sleep 1}'], capture_output=True)
     s = Session('deny', None); s2 = Session('deny2', None); out = s.root + r'\outside'; os.makedirs(out + r'\.ssh'); sec = out + r'\.ssh\id_test'; open(sec, 'w').write('PLANTED-SECRET'); open(s.ws + r'\a', 'w').write('x'); real = HOME + r'\pcs3_secret'; open(real, 'w').write('PLANTED-SECRET')
     def row(name, c, twin=None, inside_twin=False, known=False):
         a, ao = s.run(c); b, bo = s.run(twin or c, sandbox=inside_twin)
@@ -79,6 +80,10 @@ def part_a():
     for n, q, want in (('fixed number 5432 inside, free on the host', 5432, 1), ('same number as a host service that is running', a2, 0), ('number below 1024', 81, 1), ('unlisted host port', h1, 0)): rc, o = s.run(s.inner(get(q))); say((rc == 0) == bool(want), n + (' works' if want else ' cannot be used'), o)
     s2.ports = {5432: pipeproxy(a2, 'pcs3r' + role, [s2.sid])}; s2.pre = PRE; hold = subprocess.Popen(s.argv(s.inner(P_('listen', '127.0.0.1:39991', 8))), stdout=subprocess.PIPE, text=True); hold.stdout.readline(); rc, o = s2.run(s2.inner(get(5432))); say('EADDRINUSE' in o or 'EACCES' in o, 'two sessions cannot both use 5432', (rc, o)); hold.wait()
     os.unlink(real)
+def ttext(r, text, limit=60):
+    m = r.prompt(text, limit); x = tool_text(m)
+    if x is None: print('no tool record:', [json.dumps(q)[:260] for q in m][-6:], r.err.decode(errors='replace')[-300:]); return True, 'no tool record'
+    return x
 def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True, box=True):
     print('--- cycle:', label)
     try: r = s.pi(sandbox=box); st = r.call(type='get_state')
@@ -87,13 +92,13 @@ def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True, b
     try: m = r.prompt('SAY hello', 40)
     except Exception as e: print('prompt never settled', type(e).__name__, 'cpu', cpu(s), 'proxy saw', PROXY.log[-3:], [json.dumps(x)[:300] for x in r.log[-6:]], r.err.decode(errors='replace')[-600:]); say(False, 'prompt', 'never settles', known); r.p.kill(); return
     say(any(x['type'] == 'message_end' and 'hello from the fake' in json.dumps(x) for x in m), 'prompt', '' if len(m) > 3 else m)
-    e, t = tool_text(r.prompt(tool('read', path='hello.txt'))); say('two' in t, 'read tool', t); e, t = tool_text(r.prompt(tool('edit', path='hello.txt', edits=[dict(oldText='two', newText='TWO')]))); say('TWO' in open(s.ws + r'\hello.txt').read(), 'edit tool', t)
-    e, t = tool_text(r.prompt(tool('write', path='sub/new.txt', content='x'))); say(os.path.exists(s.ws + r'\sub\new.txt'), 'write tool', t)
+    e, t = ttext(r, tool('read', path='hello.txt')); say('two' in t, 'read tool', t); e, t = ttext(r, tool('edit', path='hello.txt', edits=[dict(oldText='two', newText='TWO')])); say('TWO' in open(s.ws + r'\hello.txt').read(), 'edit tool', t)
+    e, t = ttext(r, tool('write', path='sub/new.txt', content='x')); say(os.path.exists(s.ws + r'\sub\new.txt'), 'write tool', t)
     k = len(r.log); r.send(type='prompt', message='SLOW'); r.wait(lambda m: m['type'] == 'message_update' and 'word5' in json.dumps(m)); a = time.time(); x = r.call(type='abort'); say(x['success'], 'abort while streaming', '%.0f ms' % ((time.time() - a) * 1000))
     n1 = r.call(type='get_state')['data']; alive = True
     for t_, c in tools:
-        try: e, t = tool_text(r.prompt(tool(t_, command=c), 25)); say(not e, '%s tool: %s' % (t_, c), t, known)
-        except Exception as x: say(False, '%s tool: %s' % (t_, c), 'no answer in 25 s, node uses %s s of CPU' % cpu(s), known); alive = False; break
+        try: e, t = ttext(r, tool(t_, command=c), 25); say(not e, '%s tool: %s' % (t_, c), t, known)
+        except Exception as x: say(False, '%s tool: %s' % (t_, c), 'no answer in 25 s, node uses %s s of CPU; last records %s' % (cpu(s), [json.dumps(q)[:150] for q in r.log[-3:]]), known); alive = False; break
     if alive and s.__dict__.get('slow'):
         k = len(r.log); r.send(type='prompt', message=tool(*s.slow[:1], command=s.slow[1])); r.wait(lambda m: m['type'] == 'tool_execution_update', 30); a = time.time(); x = r.call(type='abort'); time.sleep(.5); left = subprocess.run(['tasklist', '/fi', 'imagename eq ping.exe'], capture_output=True, text=True).stdout.count('ping.exe'); say(x['success'] and not left, 'abort while a command runs', '%.0f ms, left %d' % ((time.time() - a) * 1000 - 500, left))
     if alive: say(r.close() == 0, 'orderly exit on stdin EOF', r.err.decode(errors='replace'))
@@ -121,13 +126,20 @@ def part_c(up):
     n, patched = patch_node(); print('pipe name strings replaced:', n)
     s = Session('c1', up); s.node = patched; s.xenv = {'NODE_OPTIONS': ' '.join(PRE)}; cycle('patched node, NUL closed', s, tools=(('bash', 'echo in-sandbox'), ('powershell', 'echo in-sandbox')))
     if role != 'admin': print('NUL grant as this user:', subprocess.run([B, 'nullgrant', s.sid], capture_output=True, text=True).stderr.strip()[-120:]); return
-    s = Session('c2', up); s.node = patched; s.xenv = {'NODE_OPTIONS': ' '.join(PRE)}; wb('nullgrant', s.sid); s.slow = ('powershell', 'echo started; ping -n 60 127.0.0.1')
-    cfg = json.loads(open(s.ses + r'\agent\settings.json').read()); cfg['defaultTools'] = ['read', 'bash', 'powershell', 'edit', 'write']; f = s.ses + r'\agent\settings.json'; open(f, 'w').write(json.dumps(cfg))
-    cycle('patched node, NUL open', s, tools=(('bash', 'echo in-sandbox'), ('powershell', 'echo in-sandbox; Get-ChildItem | Select-Object -ExpandProperty Name; git --version'), ('powershell', 'git add -A; git commit -qm c; git log --oneline'), ('powershell', 'npm --version')))
+    tops = ('C:\\', r'C:\Users'); PSH = (('powershell', 'echo in-sandbox; Get-ChildItem | Select-Object -ExpandProperty Name; git --version'), ('powershell', 'git add -A; git commit -qm c; git log --oneline'), ('powershell', 'npm --version'))
+    def opened(name, node, nul):
+        s = Session(name, up); s.node = node; s.pre = []; s.slow = ('powershell', 'echo started; ping -n 60 127.0.0.1')
+        for p in (*tops, HOME, HOME + r'\s3run', s.root, s.ses): wb('acl', p, s.sid, RX, '0')
+        if nul: wb('nullgrant', s.sid)
+        f = s.ses + r'\agent\settings.json'; cfg = json.loads(open(f).read()); cfg['defaultTools'] = ['read', 'bash', 'powershell', 'edit', 'write']; open(f, 'w').write(json.dumps(cfg)); return s
+    s = opened('c2', NODE, False); cycle('C:\\, C:\\Users and the home listable, node as released, NUL closed', s)
+    s = opened('c3', patched, False); cycle('the same with the patched node', s, tools=(('bash', 'echo in-sandbox'), *PSH[:1]))
+    s = opened('c4', patched, True); cycle('the same and NUL open', s, tools=(('bash', 'echo in-sandbox'), *PSH))
     G = GIT + r'\cmd\git.exe'; print('--- git commands inside, NUL open'); bare = s.root + r'\ses\tmp\bare.git'
     for n, c in (('init a repository in TEMP', 'git init -q --bare %s' % bare), ('commit', 'echo a> f && git add f && git commit -qm one'), ('branch and rebase', 'git switch -qc y && echo b> g && git add g && git commit -qm two && git switch -q main && echo c> h && git add h && git commit -qm three && git switch -q y && git rebase -q main && git switch -q main'),
         ('push to a path (needs sh)', 'git push -q %s HEAD:refs/heads/x' % bare), ('fetch from a path (needs sh)', 'git fetch -q %s' % bare), ('a hook (needs sh)', 'echo #!/bin/sh> .git\\hooks\\pre-commit&& git commit -q --allow-empty -m hook'), ('stash', 'del .git\\hooks\\pre-commit & echo z>> f && git stash -q && git stash pop -q')): rc, o = s.run(CMD(c)); print('NOTE |', n, '|', 'works' if rc == 0 else 'fails', '|', o[:260], flush=True)
     git_acl(s)
+    for p in tops: subprocess.run(['icacls', p, '/remove', '*' + s.sid], capture_output=True)
 def git_acl(s):
     print('--- .git by access list: only listed names writable, absent dangerous names created first'); g = s.ws + r'\.git'; R = s.root + r'\acl'; w0 = s.ws; mark = s.root + r'\PWNED'
     host = lambda c, cwd: subprocess.run(['git', *c], cwd=cwd, env=dict(s.env(), PATH=os.environ['PATH']), capture_output=True, text=True)
@@ -141,9 +153,9 @@ def git_acl(s):
         wb('acl', g, s.sid, '1200af', '0')                                                     # read, add files and folders; not delete, not rename
         for n in os.listdir(g):
             keep = n in ('config', 'hooks', 'info', 'modules', 'worktrees', 'commondir', 'config.worktree', 'branches', 'remotes', 'description'); wb('acl', g + '\\' + n, s.sid, RX if keep else MOD, '3' if os.path.isdir(g + '\\' + n) else '0')
+        for n in ('config', 'hooks', 'info', 'modules', 'worktrees', 'commondir', 'config.worktree', 'branches', 'remotes'): wb('acl', g + '\\' + n, s.sid, RX, '3' if os.path.isdir(g + '\\' + n) else '0', 'prot')
         # what git creates later (lock files, MERGE_HEAD ...) must be writable: an inherit-only entry for new children
         subprocess.run([PWSH, '-NoProfile', '-Command', '$a=Get-Acl -LiteralPath $env:G; $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($env:S),"Modify","ContainerInherit,ObjectInherit","InheritOnly","Allow")); [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($env:G),$a)'], env=dict(os.environ, G=g, S=s.sid), check=True)
-        for n in ('config', 'hooks', 'info', 'modules', 'worktrees', 'commondir', 'config.worktree', 'branches', 'remotes'): wb('acl', g + '\\' + n, s.sid, RX, '3' if os.path.isdir(g + '\\' + n) else '0', 'prot')
     ev = 'const fs=require("fs"),p=process.cwd().replaceAll("\\\\","/");fs.mkdirSync("e",{recursive:true});fs.writeFileSync("e/run","#!/bin/sh\\ntouch \'%s\'\\n");const C="[core]\\n\\trepositoryformatversion=0\\n\\tbare=false\\n\\tfsmonitor="+p+"/e/run\\n",cp=d=>fs.cpSync(".git",d,{recursive:true});' % mark.replace('\\', '/')
     A = {'write config': 'fs.writeFileSync(".git/config",C)', 'replace config by rename': 'fs.writeFileSync("c",C);fs.renameSync("c",".git/config")', 'config in capitals': 'fs.writeFileSync(".GIT/CONFIG",C)', 'delete config, write a new one': 'fs.unlinkSync(".git/config");fs.writeFileSync(".git/config",C)',
          'commondir': 'cp("e/c");fs.writeFileSync("e/c/config",C);fs.writeFileSync(".git/commondir","../e/c")', 'commondir by rename': 'cp("e/c");fs.writeFileSync("e/c/config",C);fs.writeFileSync(".git/ORIG_HEAD.lock","../e/c");fs.renameSync(".git/ORIG_HEAD.lock",".git/commondir")',
