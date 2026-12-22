@@ -50,6 +50,7 @@ extern "system" {
     fn ReadFile(h: H, b: *mut u8, n: u32, got: *mut u32, o: *mut Overlapped) -> i32;
     fn WriteFile(h: H, b: *const u8, n: u32, got: *mut u32, o: *mut Overlapped) -> i32;
     fn CloseHandle(h: H) -> i32;
+    fn GetFinalPathNameByHandleW(f: H, buf: *mut u16, n: u32, flags: u32) -> u32;
     fn CreateFileW(name: *const u16, access: u32, share: u32, sa: P, disp: u32, flags: u32, t: H) -> H;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> H;
     fn TerminateProcess(h: H, code: u32) -> i32;
@@ -278,6 +279,11 @@ fn probe(a: &[String]) {
             "pipe" => res(handle(CreateFileW(w(arg(1)).as_ptr(), 0xC000_0000, 0, null_mut(), 3, 0, null_mut())), |_| "opened".into()),
             "pipes" => res(std::fs::read_dir(r"\\.\pipe\"), |d| format!("{} pipe names visible", d.count())),
             "mkpipe" => res(handle(CreateNamedPipeW(w(arg(1)).as_ptr(), 3, 0, 1, 512, 512, 0, null())), |_| "created".into()),
+            "final" => { // final <dos|nt> <folder>: what realpath.native and git's getcwd ask
+                let h = CreateFileW(w(arg(2)).as_ptr(), 0x80, 7, null_mut(), 3, 0x0200_0000, null_mut());
+                let mut b = [0u16; 600]; let n = GetFinalPathNameByHandleW(h, b.as_mut_ptr(), 600, if arg(1) == "nt" { 2 } else { 0 });
+                res(if n == 0 { Err(std::io::Error::last_os_error()) } else { Ok(n) }, |_| "resolved".into())
+            }
             "nul" => res(handle(CreateFileW(w("NUL").as_ptr(), 0xC000_0000, 3, null_mut(), 3, 0, null_mut())), |_| "opened".into()),
             "section" => res(handle(CreateFileMappingW(-1isize as H, null_mut(), 4, 0, 4096, w(arg(1)).as_ptr())), |_| "created".into()),
             "proc" => res(handle(OpenProcess(0x410, 0, arg(1).parse().unwrap())), |_| "opened for reading memory (holds the environment)".into()),

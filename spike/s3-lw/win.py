@@ -100,7 +100,7 @@ def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True, b
         try: e, t = ttext(r, tool(t_, command=c), 25); say(not e, '%s tool: %s' % (t_, c), t, known)
         except Exception as x: say(False, '%s tool: %s' % (t_, c), 'no answer in 25 s, node uses %s s of CPU; last records %s' % (cpu(s), [json.dumps(q)[:150] for q in r.log[-3:]]), known); alive = False; break
     if alive and s.__dict__.get('slow'):
-        k = len(r.log); r.send(type='prompt', message=tool(*s.slow[:1], command=s.slow[1])); r.wait(lambda m: m['type'] == 'tool_execution_update', 30); a = time.time(); x = r.call(type='abort'); time.sleep(.5); left = subprocess.run(['tasklist', '/fi', 'imagename eq ping.exe'], capture_output=True, text=True).stdout.count('ping.exe'); say(x['success'] and not left, 'abort while a command runs', '%.0f ms, left %d' % ((time.time() - a) * 1000 - 500, left))
+        k = len(r.log); r.send(type='prompt', message=tool(*s.slow[:1], command=s.slow[1])); u = r.wait(lambda m: m['type'] in ('tool_execution_update', 'agent_settled'), 30)['type']; a = time.time(); x = r.call(type='abort'); time.sleep(.5); left = subprocess.run(['tasklist', '/fi', 'imagename eq ping.exe'], capture_output=True, text=True).stdout.count('ping.exe'); say(x['success'] and not left and u != 'agent_settled', 'abort while a command runs', 'the command never started' if u == 'agent_settled' else 'left %d' % left, known)
     if alive: say(r.close() == 0, 'orderly exit on stdin EOF', r.err.decode(errors='replace'))
     else: r.p.kill()
     r = s.pi('--session', n1['sessionFile'], sandbox=box); st = r.call(type='get_state')['data']; say(st['sessionId'] == n1['sessionId'], 'resume by file', st['messageCount']); r.prompt('COUNT'); say(True, 'model sees the old turns', r.call(type='get_last_assistant_text')['data']['text']); r.p.kill()
@@ -116,7 +116,7 @@ def part_b(up):
     s = Session('b2', up); s.xenv = {'NODE_OPTIONS': ' '.join(PRE)}; cycle('--preserve-symlinks and --preserve-symlinks-main', s)
     s = Session('b3', up); J = lambda o: 'const c=require("child_process").spawn("cmd.exe",["/c","echo child"],%s);c.on("error",e=>console.log("ERR",e.code));c.on("exit",x=>console.log("exit",x));' % o
     for n, o in (('stdio inherit', '{stdio:"inherit"}'), ('stdin ignored, output piped (pi\'s bash tool)', '{stdio:["ignore","pipe","pipe"]}'), ('all piped (default)', '{}')): print('NOTE | node child_process,', n, '|', *s.run([NODE, '-e', J(o)], timeout=8))
-    ev = {'MSYSTEM': 'MINGW64'}
+    for k in ('dos', 'nt'): print('NOTE | final path name of the workspace,', k, '| inside:', *s.run(P_('final', k, s.ws)), '| outside:', *s.run(P_('final', k, s.ws), False))
     for n, c in (('Git Bash', [GIT + r'\bin\bash.exe', '-c', 'echo hi']), ('git.exe', [GIT + r'\cmd\git.exe', '--version']), ('cmd pipeline', CMD('echo hi | findstr hi')), ('cmd > nul', CMD('echo hi > nul && echo after')), ('pwsh', [PWSH, '-NoProfile', '-Command', 'echo hi; Get-Content a.txt; (Get-ChildItem).Count']), ('Windows PowerShell', [PS5, '-NoProfile', '-Command', 'echo hi; Get-Content a.txt'])): open(s.ws + r'\a.txt', 'w').write('text'); print('NOTE |', n, '| inside:', *s.run(c), '| outside:', *s.run(c, False))
 def patch_node():
     b = open(NODE, 'rb').read(); a = rb'\\?\pipe\uv\%llu-%lu' + b'\0'; c = rb'\\?\pipe\LOCAL\%llu' + b'\0'; n = b.count(a); assert len(c) <= len(a); d = r'C:\s3\std\node_patched' if role == 'std' else r'C:\s3\bin\patched'

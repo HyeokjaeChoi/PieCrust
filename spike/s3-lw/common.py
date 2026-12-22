@@ -16,7 +16,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             b = b'{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'
             s.send_response(401); s.send_header('Content-Type', 'application/json'); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b); return
         blocks, slow = script(body['messages'])
-        s.send_response(200); s.send_header('Content-Type', 'text/event-stream'); s.send_header('Transfer-Encoding', 'chunked'); s.end_headers()
+        s.send_response(200); s.send_header('Content-Type', 'text/event-stream'); s.send_header('Transfer-Encoding', 'chunked'); s.send_header('Connection', 'close'); s.end_headers()
         def ev(t, **k):
             d = ('event: %s\ndata: %s\n\n' % (t, json.dumps(dict(type=t, **k)))).encode()
             s.wfile.write(b'%x\r\n%s\r\n' % (len(d), d)); s.wfile.flush()
@@ -69,7 +69,7 @@ def proxy_for(up_port):
             c = http.client.HTTPConnection('127.0.0.1', up_port)
             h = {k: v for k, v in s.headers.items() if k.lower() in ('content-type', 'accept', 'anthropic-version', 'anthropic-beta')}
             c.request('POST', s.path, b, dict(h, **{'x-api-key': REAL})); r = c.getresponse()
-            s.send_response(r.status); s.send_header('Content-Type', r.headers.get('Content-Type', '')); s.send_header('Transfer-Encoding', 'chunked'); s.end_headers()
+            s.send_response(r.status); s.send_header('Content-Type', r.headers.get('Content-Type', '')); s.send_header('Transfer-Encoding', 'chunked'); s.send_header('Connection', 'close'); s.end_headers()
             try:
                 while d := r.read1(65536): s.wfile.write(b'%x\r\n%s\r\n' % (len(d), d)); s.wfile.flush()
                 s.wfile.write(b'0\r\n\r\n')
