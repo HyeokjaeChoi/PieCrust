@@ -43,8 +43,21 @@ jobs:
               sudo apt-get install -y -q --no-install-recommends xvfb xauth libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0
               xvfb-run -a python3 -I probe.py target/debug/s2-gui ;;
             macOS) python3 -I probe.py target/debug/s2-gui ;;
-            Windows) python -I probe.py target/debug/s2-gui.exe ;;
+            Windows)
+              python -I probe.py target/debug/s2-gui.exe
+              python -I probe.py target/release/s2-gui.exe ;;
           esac
+      - name: Which Windows stack reserve is enough (report only)
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          for profile in debug release; do
+            for mib in 1 2 4; do
+              python -I stack.py "target/$profile/s2-gui.exe" "target/$profile/s2-gui-$mib.exe" "$mib"
+              if python -I probe.py "target/$profile/s2-gui-$mib.exe"; then r=ok; else r=FAILED; fi
+              echo "RESULT $profile ${mib}MiB $r"
+            done
+          done
 
   linux-minimal:
     name: bare ubuntu 26.04 / ${{ matrix.toolchain }}
@@ -76,6 +89,14 @@ jobs:
         run: cargo test --workspace --locked
         working-directory: spike/s2
       - run: echo "tests with build packages only -> ${{ steps.bare.outcome }}"
+      - name: Test with libfontconfig1 added
+        id: fontconfig
+        continue-on-error: true
+        run: |
+          apt-get install -y -q --no-install-recommends libfontconfig1
+          cargo test --workspace --locked
+        working-directory: spike/s2
+      - run: echo "tests with libfontconfig1 added -> ${{ steps.fontconfig.outcome }}"
       - name: Libraries the binary links against
         run: ldd target/debug/s2-gui
         working-directory: spike/s2
