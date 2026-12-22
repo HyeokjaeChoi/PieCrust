@@ -30,7 +30,8 @@ pub struct Fake {
     pub names: std::collections::BTreeMap<String, Vec<IpAddr>>,
     /// Where a connection to an address goes in truth: a listener of the test.
     pub routes: std::collections::BTreeMap<SocketAddr, SocketAddr>,
-    /// The one trusted certificate authority, in DER.
+    /// The one trusted certificate authority, in DER. Left empty, none is trusted and
+    /// the LLM route reaches nothing.
     pub root: Vec<u8>,
     /// Every name that was resolved, in order.
     pub asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -90,6 +91,8 @@ impl Outside {
         let mut roots = RootCertStore::empty();
         match &self.0 {
             Kind::Real => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+            #[cfg(any(test, feature = "fake-outside"))]
+            Kind::Fake(fake) if fake.root.is_empty() => {}
             #[cfg(any(test, feature = "fake-outside"))]
             Kind::Fake(fake) => roots
                 .add(fake.root.clone().into())

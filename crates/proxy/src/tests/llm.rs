@@ -110,7 +110,7 @@ async fn cp06_request_without_the_session_token_gets_the_key_used() {
     let (world, _requests) = world_with_llm(OK).await;
     let other = "0".repeat(64);
     let longer = format!("{}0", world.token);
-    let prefix = &world.token[..63];
+    let prefix = world.token.get(..63).unwrap();
     let upper = world.token.to_uppercase();
     let cases: [&[&str]; 9] = [
         &[],
@@ -561,7 +561,7 @@ async fn cp06_key_or_token_shows_in_an_answer_or_in_debug_output() {
         assert!(!text.contains(KEY) && !text.contains(&token), "{text}");
         // Sixteen characters of either would be most of a secret.
         assert!(
-            !text.contains(&KEY[..16]) && !text.contains(&token[..16]),
+            !text.contains(KEY.get(..16).unwrap()) && !text.contains(token.get(..16).unwrap()),
             "{text}"
         );
     }
