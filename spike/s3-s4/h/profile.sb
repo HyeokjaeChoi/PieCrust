@@ -1,0 +1,79 @@
+; PieCrust per-session profile (macOS). Last matching rule wins, so denies sit below the allows they cut into.
+; Params (all real paths): WS workspace, GIT its common git dir, SES session dir, PI pi install, NODE node install, DEV Xcode.app or CommandLineTools (git, clang), PROXY "localhost:<port>"
+; version 3, not 1: under version 1 "(deny default)" silently leaves about 35 operations open (process-info*, file-link, nvram*, iokit-get-properties ...).
+(version 3)
+(deny default)
+
+; --- processes: anything may run, only inside this sandbox instance ---
+(allow process-exec)
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+; KERN_PROCARGS2 returns the environment of any process of this user. The kernel refuses it only if BOTH this name and process-info are denied.
+(allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+; mechanics every process needs under version 3
+(allow syscall* system-fcntl system-mac-syscall socket-option* socket-ioctl mach-bootstrap dynamic-code-generation process-codesigning)
+
+; --- system reads: OS, shells, toolchains. No /Users, no /Volumes, no other temp ---
+(allow file-read* file-test-existence file-map-executable
+  (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin")
+  (subpath "/Library/Apple") (subpath "/Library/Developer/CommandLineTools")
+  (subpath "/private/var/db/timezone") (subpath "/var/db/timezone") (subpath "/private/etc/ssl") (subpath "/etc/ssl")
+  (subpath "/opt/homebrew/bin") (subpath "/opt/homebrew/lib") (subpath "/opt/homebrew/opt")
+  (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/share")
+  (subpath (param "DEV")) (subpath (param "NODE")) (subpath (param "PI")))
+(allow file-read* file-test-existence
+  (literal "/") (literal "/private/etc/passwd") (literal "/private/etc/hosts") (literal "/private/etc/services")
+  (literal "/private/etc/protocols") (literal "/private/etc/shells") (literal "/private/etc/zshenv") (literal "/etc/localtime") (literal "/private/etc/localtime")
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper")
+  (literal "/Library/Preferences/com.apple.dt.Xcode.plist") (literal "/private/var/select/sh") (literal "/private/var/select/developer_dir") (literal "/private/var/db/xcode_select_link"))
+; stat() of path components, so realpath() works. Does not allow listing them.
+(allow file-read-metadata file-test-existence
+  (literal "/etc") (literal "/tmp") (literal "/var")
+  (path-ancestors (param "WS")) (path-ancestors (param "SES")) (path-ancestors (param "PI"))
+  (path-ancestors (param "NODE")) (path-ancestors (param "DEV")) (path-ancestors "/private/var/select/sh"))
+; pnpm looks for its workspace file, and npm run for programs, in every parent folder. They give up on "not permitted" where they expect
+; "not found". Existence of these names only: reading or running one that is there still fails.
+(allow file-test-existence (regex #"/(pnpm-workspace\.yaml|node_modules(/\.bin(/[^/]*)?)?)$"))
+(allow file-write-data file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))
+(allow file-read-data file-write-data file-test-existence (subpath "/dev/fd"))
+
+; --- writable: workspace, session state, session temp ---
+(allow file-read* file-test-existence file-write* file-map-executable (subpath (param "WS")) (subpath (param "SES")))
+(deny file-write-setugid)
+(allow file-link file-clone (subpath (param "WS")) (subpath (param "SES")))
+
+; --- injected by PieCrust: readable, never writable, never moved aside ---
+; pi must create lock directories beside settings.json and auth.json, so the agent dir is read-only except for those names.
+(deny file-write* (literal (param "SES")) (subpath (string-append (param "SES") "/ro"))
+  (require-all (subpath (string-append (param "SES") "/agent")) (require-not (require-any
+    (literal (string-append (param "SES") "/agent/auth.json")) (subpath (string-append (param "SES") "/agent/auth.json.lock"))
+    (literal (string-append (param "SES") "/agent/models-store.json")) (subpath (string-append (param "SES") "/agent/models-store.json.lock"))
+    (subpath (string-append (param "SES") "/agent/settings.json.lock"))))))
+
+; --- git: config, hooks, commondir, gitfiles, worktree and submodule redirects all make the NEXT HOST git command, even
+; "git status", run a program. So .git is read-only except for the names below. Names are exact: on a case-insensitive disk
+; COMMONDIR would be read as commondir. GIT is the common git directory (WS/.git, or the main repository's for a linked worktree).
+(allow file-read* file-test-existence file-write* file-link file-clone (subpath (param "GIT")))
+(allow file-read-metadata file-test-existence (path-ancestors (param "GIT")))
+(define (in-repo rule) (require-all (require-any (subpath (param "WS")) (subpath (param "GIT"))) rule))
+(define gitdir-inside (in-repo (regex #"/\.[gG][iI][tT]/")))
+(define git-state (in-repo (require-any
+  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|refs|logs|rebase-merge|rebase-apply|sequencer|rr-cache)(/.*)?$")
+  (regex #"/\.git/((modules|worktrees)/.+/)?(HEAD|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|MERGE_MODE|MERGE_MSG|MERGE_RR|MERGE_AUTOSTASH|SQUASH_MSG|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|AUTO_MERGE|COMMIT_EDITMSG|TAG_EDITMSG|packed-refs|index|shallow|rebased-patches|gc\.pid|gc\.log)(\.lock|\.new)?$")
+  (regex #"/\.git/((modules|worktrees)/.+/)?(next-index-[0-9]+(\.lock)?|index\.stash\.[0-9]+(\.lock)?|shallow_[A-Za-z0-9]+|info/refs(_[A-Za-z0-9]+)?(\.lock)?|BISECT_(START|HEAD|LOG|EXPECTED_REV|ANCESTORS_OK|NAMES|TERMS|FIRST_PARENT)(\.lock)?)$"))))
+(deny file-write* file-link file-clone (require-all gitdir-inside (require-not git-state)))
+; the .git entry itself: none may be created, replaced or removed, at any depth; a .git file is a redirect, so it is not writable
+(deny file-write-create file-write-unlink file-link file-clone (literal (param "WS")) (literal (param "GIT")) (in-repo (regex #"/\.[gG][iI][tT]$")))
+(deny file-write* (in-repo (require-all (regex #"/\.[gG][iI][tT]$") (vnode-type REGULAR-FILE))))
+
+; --- secret files in the workspace: no read, and no rename or link to a readable name ---
+(deny file-read-data file-write* file-link file-clone (require-all (subpath (param "WS"))
+  (regex #"/\.env(\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
+
+; --- network: one TCP port. DNS, Unix sockets, bind and inbound stay denied ---
+(allow network-outbound (remote ip (param "PROXY")))
+
+; --- mach: user and group lookup only. No launchd jobs, LaunchServices, pasteboard, keychain, Apple Events ---
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
