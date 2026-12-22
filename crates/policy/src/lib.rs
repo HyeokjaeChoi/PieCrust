@@ -4,6 +4,7 @@
 
 pub mod domain;
 mod file;
+pub mod launch;
 pub mod path;
 
 pub use file::{Policy, PolicyError, Repository};

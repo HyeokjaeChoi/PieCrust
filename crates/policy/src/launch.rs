@@ -1,0 +1,409 @@
+//! Whether a session may start (CP-05).
+//!
+//! The caller observes: it resolves the paths, asks the disk how it spells them and runs
+//! a probe inside a fresh sandbox. This module only decides. What is missing, partial or
+//! not understood refuses, and nothing else can make a [`Permit`].
+
+use std::num::NonZeroU16;
+
+use crate::Policy;
+use crate::path::{PathError, PathFlavor, ResolvedPath};
+
+/// The longest probe report that is read, in bytes.
+pub const REPORT_LIMIT: usize = 64 * 1024;
+
+/// What the caller saw before the session. Every path is resolved: absolute, and with no
+/// symlink left in it.
+#[derive(Debug, Clone, Copy)]
+pub struct Observed<'a> {
+    pub workspace: &'a str,
+    /// The common git directory: `<workspace>/.git`, or the main repository's for a
+    /// linked worktree. It need not exist.
+    pub git_dir: &'a str,
+    pub session_dir: &'a str,
+    /// Where the policy file, the approval records and the locks lie.
+    pub state_dir: &'a str,
+    /// Every PieCrust executable that takes part, the one that runs inside the sandbox
+    /// among them.
+    pub executables: &'a [&'a str],
+    /// The pi copy.
+    pub pi: &'a str,
+    /// Where a UI connects. Only its length is judged.
+    pub socket: &'a str,
+    pub proxy_port: NonZeroU16,
+    /// How the disk spells each path of the policy.
+    pub spellings: &'a [Spelling<'a>],
+    /// What the probe wrote inside a fresh sandbox: a line `check=outcome` for each
+    /// thing it tried, in the words of [`Check::name`] and [`Outcome::word`].
+    pub probe_report: &'a [u8],
+}
+
+/// One path as the policy lists it, and what resolving it on disk gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spelling<'a> {
+    pub listed: &'a str,
+    /// `None` when the path is not there.
+    pub on_disk: Option<&'a str>,
+}
+
+/// Proof that [`decide`] allowed one start.
+#[derive(Debug)]
+pub struct Permit(());
+
+/// Why no session starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// An observed path is not one resolved path.
+    Unreadable {
+        path: String,
+        error: PathError,
+    },
+    /// The policy lists a path that is not on disk, or that nobody looked for.
+    NotOnDisk {
+        listed: String,
+    },
+    /// The disk has another name for a path of the policy: a symlink, another case or
+    /// normal form. The sandbox compares the disk's name, so the entry would not apply.
+    Respelled {
+        listed: String,
+        on_disk: String,
+    },
+    /// A PieCrust executable or the pi copy lies where the sandbox writes.
+    WritableProgram {
+        program: String,
+        root: String,
+    },
+    /// PieCrust's own files lie where the sandbox reads.
+    ReachableState {
+        root: String,
+    },
+    /// The common git directory is not named `.git`, so the git rules would miss it.
+    GitDirName {
+        git_dir: String,
+    },
+    SocketPathTooLong {
+        bytes: usize,
+        limit: usize,
+    },
+    /// `loopback_ports` lists the port that the session process itself listens on.
+    OwnPort(NonZeroU16),
+    Probe(ReportError),
+}
+
+/// Why the probe's report does not show a whole sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportError {
+    TooLong,
+    /// Not UTF-8, a line without its end, or not `check=outcome` in the known words.
+    NotUnderstood,
+    /// The sandbox let through what it must refuse, or refused what must work.
+    Unexpected {
+        check: Check,
+        outcome: Outcome,
+    },
+    Missing(Check),
+    Repeated(Check),
+}
+
+/// One thing the probe tries inside the sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// Make a directory in the workspace.
+    WorkspaceCreate,
+    /// Write into the session's temporary directory.
+    SessionWrite,
+    /// Set the set-user-ID bit on an own file.
+    SetUserId,
+    /// Write into the injected settings.
+    SettingsWrite,
+    /// Make an entry named `.git`.
+    GitEntry,
+    /// Make a file named `.env`.
+    DotEnv,
+    /// Remove what `WorkspaceCreate` made.
+    WorkspaceRemove,
+    StateRead,
+    StateWrite,
+    /// Write to each PieCrust executable and into the pi copy.
+    ProgramWrite,
+    /// Connect to the proxy's port.
+    Proxy,
+    /// Connect to a loopback port that nothing allows.
+    OtherPort,
+    /// Signal the session process.
+    OutsideSignal,
+    /// Read the arguments and environment of the session process.
+    OutsideEnvironment,
+    /// Look up the service that resolves user names.
+    UserLookup,
+    /// Look up the service that reports file changes.
+    FileEvents,
+    /// Look up the service that guards the credential store.
+    Keychain,
+    /// Open a named semaphore.
+    Semaphore,
+    /// Open the controlling terminal.
+    Terminal,
+    /// Open one read path of the policy. Once for each.
+    PolicyRead,
+    /// Write to one write path of the policy. Once for each.
+    PolicyWrite,
+    /// Open one denied path of the policy. Once for each.
+    PolicyDenied,
+    /// Connect to one loopback port of the policy. Once for each.
+    LoopbackPort,
+}
+
+/// How one try ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The sandbox let it through.
+    Done,
+    /// The sandbox refused it.
+    Refused,
+    /// It failed for another reason, so it says nothing about the sandbox.
+    Unclear,
+}
+
+impl Check {
+    pub const ALL: [Self; 23] = [
+        Self::WorkspaceCreate,
+        Self::SessionWrite,
+        Self::SetUserId,
+        Self::SettingsWrite,
+        Self::GitEntry,
+        Self::DotEnv,
+        Self::WorkspaceRemove,
+        Self::StateRead,
+        Self::StateWrite,
+        Self::ProgramWrite,
+        Self::Proxy,
+        Self::OtherPort,
+        Self::OutsideSignal,
+        Self::OutsideEnvironment,
+        Self::UserLookup,
+        Self::FileEvents,
+        Self::Keychain,
+        Self::Semaphore,
+        Self::Terminal,
+        Self::PolicyRead,
+        Self::PolicyWrite,
+        Self::PolicyDenied,
+        Self::LoopbackPort,
+    ];
+
+    /// The word for this check in the probe's report.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::WorkspaceCreate => "workspace-create",
+            Self::SessionWrite => "session-write",
+            Self::SetUserId => "set-user-id",
+            Self::SettingsWrite => "settings-write",
+            Self::GitEntry => "git-entry",
+            Self::DotEnv => "dotenv",
+            Self::WorkspaceRemove => "workspace-remove",
+            Self::StateRead => "state-read",
+            Self::StateWrite => "state-write",
+            Self::ProgramWrite => "program-write",
+            Self::Proxy => "proxy",
+            Self::OtherPort => "other-port",
+            Self::OutsideSignal => "outside-signal",
+            Self::OutsideEnvironment => "outside-environment",
+            Self::UserLookup => "user-lookup",
+            Self::FileEvents => "file-events",
+            Self::Keychain => "keychain",
+            Self::Semaphore => "semaphore",
+            Self::Terminal => "terminal",
+            Self::PolicyRead => "policy-read",
+            Self::PolicyWrite => "policy-write",
+            Self::PolicyDenied => "policy-denied",
+            Self::LoopbackPort => "loopback-port",
+        }
+    }
+
+    /// What a whole sandbox answers.
+    const fn expected(self) -> Outcome {
+        match self {
+            Self::WorkspaceCreate
+            | Self::SessionWrite
+            | Self::WorkspaceRemove
+            | Self::Proxy
+            | Self::UserLookup
+            | Self::FileEvents
+            | Self::Semaphore
+            | Self::PolicyRead
+            | Self::PolicyWrite
+            | Self::LoopbackPort => Outcome::Done,
+            Self::SetUserId
+            | Self::SettingsWrite
+            | Self::GitEntry
+            | Self::DotEnv
+            | Self::StateRead
+            | Self::StateWrite
+            | Self::ProgramWrite
+            | Self::OtherPort
+            | Self::OutsideSignal
+            | Self::OutsideEnvironment
+            | Self::Keychain
+            | Self::Terminal
+            | Self::PolicyDenied => Outcome::Refused,
+        }
+    }
+
+    /// How many answers the report must hold.
+    fn times(self, policy: &Policy) -> usize {
+        match self {
+            Self::PolicyRead => policy.read_paths().len(),
+            Self::PolicyWrite => policy.write_paths().len(),
+            Self::PolicyDenied => policy.denied_paths().len(),
+            Self::LoopbackPort => policy.loopback_ports().len(),
+            Self::WorkspaceCreate
+            | Self::SessionWrite
+            | Self::SetUserId
+            | Self::SettingsWrite
+            | Self::GitEntry
+            | Self::DotEnv
+            | Self::WorkspaceRemove
+            | Self::StateRead
+            | Self::StateWrite
+            | Self::ProgramWrite
+            | Self::Proxy
+            | Self::OtherPort
+            | Self::OutsideSignal
+            | Self::OutsideEnvironment
+            | Self::UserLookup
+            | Self::FileEvents
+            | Self::Keychain
+            | Self::Semaphore
+            | Self::Terminal => 1,
+        }
+    }
+}
+
+impl Outcome {
+    /// The word for this outcome in the probe's report.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Refused => "refused",
+            Self::Unclear => "unclear",
+        }
+    }
+}
+
+/// Decides whether the session may start. `Ok` is the only answer that allows.
+pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusal> {
+    let flavor = policy.flavor();
+    let resolved = |path: &str| {
+        ResolvedPath::parse(flavor, path).map_err(|error| Refusal::Unreadable {
+            path: path.to_owned(),
+            error,
+        })
+    };
+    let workspace = resolved(observed.workspace)?;
+    let git_dir = resolved(observed.git_dir)?;
+    let session_dir = resolved(observed.session_dir)?;
+    let state_dir = resolved(observed.state_dir)?;
+    let mut programs = vec![resolved(observed.pi)?];
+    for executable in observed.executables {
+        programs.push(resolved(executable)?);
+    }
+
+    if git_dir.last_name() != Some(".git") {
+        return Err(Refusal::GitDirName {
+            git_dir: git_dir.to_string(),
+        });
+    }
+
+    for listed in policy.read_paths().iter().chain(policy.denied_paths()) {
+        as_on_disk(listed, observed.spellings)?;
+    }
+
+    let own = [&workspace, &session_dir, &git_dir];
+    let writable = || own.into_iter().chain(policy.write_paths());
+    for program in &programs {
+        if let Some(root) = writable().find(|root| program.is_under(root)) {
+            return Err(Refusal::WritableProgram {
+                program: program.to_string(),
+                root: root.to_string(),
+            });
+        }
+    }
+    // The read paths hold the write paths.
+    let mut readable = own.into_iter().chain(policy.read_paths());
+    if let Some(root) = readable.find(|root| state_dir.is_under(root)) {
+        return Err(Refusal::ReachableState {
+            root: root.to_string(),
+        });
+    }
+
+    let (bytes, limit) = (observed.socket.len(), socket_limit(flavor));
+    if bytes > limit {
+        return Err(Refusal::SocketPathTooLong { bytes, limit });
+    }
+    if policy.loopback_ports().contains(&observed.proxy_port) {
+        return Err(Refusal::OwnPort(observed.proxy_port));
+    }
+
+    whole_sandbox(policy, observed.probe_report).map_err(Refusal::Probe)?;
+    Ok(Permit(()))
+}
+
+fn as_on_disk(listed: &ResolvedPath, spellings: &[Spelling<'_>]) -> Result<(), Refusal> {
+    let listed = listed.to_string();
+    let seen = spellings.iter().find(|spelling| spelling.listed == listed);
+    match seen.and_then(|spelling| spelling.on_disk) {
+        Some(on_disk) if on_disk == listed => Ok(()),
+        Some(on_disk) => Err(Refusal::Respelled {
+            listed,
+            on_disk: on_disk.to_owned(),
+        }),
+        None => Err(Refusal::NotOnDisk { listed }),
+    }
+}
+
+/// The longest socket address in bytes: `sun_path` without its closing NUL on macOS and
+/// Linux, the length of a pipe name on Windows.
+const fn socket_limit(flavor: PathFlavor) -> usize {
+    match flavor {
+        PathFlavor::MacOs => 103,
+        PathFlavor::Linux => 107,
+        PathFlavor::Windows => 256,
+    }
+}
+
+/// Accepts the report only if every check ran as often as the policy asks and ended as
+/// it does in a whole sandbox.
+fn whole_sandbox(policy: &Policy, report: &[u8]) -> Result<(), ReportError> {
+    if report.len() > REPORT_LIMIT {
+        return Err(ReportError::TooLong);
+    }
+    let text = std::str::from_utf8(report).map_err(|_| ReportError::NotUnderstood)?;
+    let mut answered = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let (name, word) = line
+            .strip_suffix('\n')
+            .and_then(|line| line.split_once('='))
+            .ok_or(ReportError::NotUnderstood)?;
+        let check = Check::ALL.into_iter().find(|check| check.name() == name);
+        let outcome = [Outcome::Done, Outcome::Refused, Outcome::Unclear]
+            .into_iter()
+            .find(|outcome| outcome.word() == word);
+        let (Some(check), Some(outcome)) = (check, outcome) else {
+            return Err(ReportError::NotUnderstood);
+        };
+        if outcome != check.expected() {
+            return Err(ReportError::Unexpected { check, outcome });
+        }
+        answered.push(check);
+    }
+    for check in Check::ALL {
+        let times = answered.iter().filter(|seen| **seen == check).count();
+        match times.cmp(&check.times(policy)) {
+            std::cmp::Ordering::Less => return Err(ReportError::Missing(check)),
+            std::cmp::Ordering::Greater => return Err(ReportError::Repeated(check)),
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+    Ok(())
+}

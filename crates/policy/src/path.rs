@@ -110,6 +110,11 @@ impl ResolvedPath {
     pub(crate) fn is_under(&self, root: &Self) -> bool {
         cover(root, self) != Cover::Outside
     }
+
+    /// The name after the last separator. The root has none.
+    pub(crate) fn last_name(&self) -> Option<&str> {
+        self.names.last().map(String::as_str)
+    }
 }
 
 impl fmt::Display for ResolvedPath {
@@ -283,7 +288,7 @@ fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
 /// The path lists of one policy. All paths in it share one flavor.
 #[derive(Debug)]
 pub(crate) struct PathRules {
-    flavor: PathFlavor,
+    pub(crate) flavor: PathFlavor,
     /// Includes the writable paths.
     pub(crate) readable: BTreeSet<ResolvedPath>,
     pub(crate) writable: BTreeSet<ResolvedPath>,
