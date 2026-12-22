@@ -6,6 +6,11 @@ pub fn is_allowed(allow: &[&str], deny: &[&str], name: &str) -> bool {
     allow.contains(&name) && !deny.contains(&name)
 }
 
+pub fn first(b: &[u8; 1]) -> u8 {
+    // SAFETY: the array has one element.
+    unsafe { *b.as_ptr() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_allowed;
