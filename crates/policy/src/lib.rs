@@ -6,6 +6,10 @@ pub fn is_allowed(allow: &[&str], deny: &[&str], name: &str) -> bool {
     allow.contains(&name) && !deny.contains(&name)
 }
 
+pub fn has_policy() -> bool {
+    std::fs::exists("policy.toml").unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_allowed;
