@@ -1,0 +1,7 @@
+# check-repo-rules.sh accepts only the lines below plus named exceptions of the form
+#   'mutant name as a regex', # why no test can catch it
+# and holds the number of exceptions to a ceiling.
+test_tool = "nextest"
+additional_cargo_args = ["--locked"]
+exclude_re = [
+]

@@ -1,0 +1,26 @@
+# Vulnerabilities are osv-scanner's job, so the advisories check is not run.
+[graph]
+all-features = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+deny = [
+  # We fake five things by hand (docs/master-plan.md, 3.2) and mock nothing.
+  { crate = "faux", reason = "no mocks" },
+  { crate = "mockall", reason = "no mocks" },
+  { crate = "mockall_double", reason = "no mocks" },
+  { crate = "mockito", reason = "no mocks" },
+  { crate = "mry", reason = "no mocks" },
+  { crate = "unimock", reason = "no mocks" },
+  { crate = "wiremock", reason = "no mocks" },
+]
+
+[licenses]
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+unused-allowed-license = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "rev"

@@ -1,0 +1,31 @@
+# A crate with its own clippy.toml does not read this file. It must repeat every entry below;
+# scripts/check-repo-rules.sh checks that.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "only sandbox and client start processes" },
+  { path = "tokio::process::Command::new", reason = "only sandbox and client start processes" },
+  { path = "std::process::exit", reason = "skips Drop, so the terminal and children are not cleaned up" },
+  { path = "std::env::var", reason = "read the environment in one place" },
+  { path = "std::env::var_os", reason = "read the environment in one place" },
+  { path = "std::env::vars", reason = "read the environment in one place" },
+  { path = "std::env::vars_os", reason = "read the environment in one place" },
+  { path = "std::thread::sleep", reason = "wait for the event, not for time" },
+  { path = "tokio::time::sleep", reason = "wait for the event, not for time" },
+  { path = "std::sync::mpsc::channel", reason = "unbounded; use sync_channel" },
+  { path = "tokio::sync::mpsc::unbounded_channel", reason = "unbounded; use channel" },
+  { path = "std::io::BufRead::read_line", reason = "no length limit on untrusted input" },
+  { path = "std::io::Stdin::read_line", reason = "no length limit on untrusted input" },
+  { path = "tokio::io::AsyncBufReadExt::read_line", reason = "no length limit, and not cancel safe" },
+  { path = "tokio_util::codec::LinesCodec::new", reason = "no length limit; use new_with_max_length" },
+  { path = "serde_json::from_reader", reason = "no length limit; read into a bounded buffer first" },
+]
+await-holding-invalid-types = [
+  { path = "tokio::sync::MutexGuard", reason = "do not hold a lock across .await" },
+  { path = "tokio::sync::RwLockReadGuard", reason = "do not hold a lock across .await" },
+  { path = "tokio::sync::RwLockWriteGuard", reason = "do not hold a lock across .await" },
+]
