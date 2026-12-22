@@ -1,0 +1,29 @@
+# Throwaway spike, not for main.
+name: s3-linux-windows
+on:
+  push:
+    branches: [spike/s3-linux-windows]
+permissions:
+  contents: read
+concurrency:
+  group: s3-lw-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./spike/s3-lw/win.ps1 -Scripts disc_win.py
+        shell: pwsh
+  wsl:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./spike/s3-lw/wsl.ps1
+        shell: pwsh
