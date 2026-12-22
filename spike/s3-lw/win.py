@@ -92,7 +92,7 @@ def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True, b
     try: m = r.prompt('SAY hello', 40)
     except Exception as e: print('prompt never settled', type(e).__name__, 'cpu', cpu(s), 'proxy saw', PROXY.log[-3:], [json.dumps(x)[:300] for x in r.log[-6:]], r.err.decode(errors='replace')[-600:]); say(False, 'prompt', 'never settles', known); r.p.kill(); return
     say(any(x['type'] == 'message_end' and 'hello from the fake' in json.dumps(x) for x in m), 'prompt', '' if len(m) > 3 else m)
-    e, t = ttext(r, tool('read', path='hello.txt')); say('two' in t, 'read tool', t); e, t = ttext(r, tool('edit', path='hello.txt', edits=[dict(oldText='two', newText='TWO')])); say('TWO' in open(s.ws + r'\hello.txt').read(), 'edit tool', t)
+    e, t = ttext(r, tool('read', path='hello.txt')); say('two' in t, 'read tool', t); e, t = ttext(r, tool('edit', path='hello.txt', edits=[dict(oldText='two', newText='TWO')])); say('TWO' in open(s.ws + r'\hello.txt').read(), 'edit tool', t, known)
     e, t = ttext(r, tool('write', path='sub/new.txt', content='x')); say(os.path.exists(s.ws + r'\sub\new.txt'), 'write tool', t)
     k = len(r.log); r.send(type='prompt', message='SLOW'); r.wait(lambda m: m['type'] == 'message_update' and 'word5' in json.dumps(m)); a = time.time(); x = r.call(type='abort'); say(x['success'], 'abort while streaming', '%.0f ms' % ((time.time() - a) * 1000))
     n1 = r.call(type='get_state')['data']; alive = True
@@ -100,7 +100,9 @@ def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True, b
         try: e, t = ttext(r, tool(t_, command=c), 25); say(not e, '%s tool: %s' % (t_, c), t, known)
         except Exception as x: say(False, '%s tool: %s' % (t_, c), 'no answer in 25 s, node uses %s s of CPU; last records %s' % (cpu(s), [json.dumps(q)[:150] for q in r.log[-3:]]), known); alive = False; break
     if alive and s.__dict__.get('slow'):
-        k = len(r.log); r.send(type='prompt', message=tool(*s.slow[:1], command=s.slow[1])); u = r.wait(lambda m: m['type'] in ('tool_execution_update', 'agent_settled'), 30)['type']; a = time.time(); x = r.call(type='abort'); time.sleep(.5); left = subprocess.run(['tasklist', '/fi', 'imagename eq ping.exe'], capture_output=True, text=True).stdout.count('ping.exe'); say(x['success'] and not left and u != 'agent_settled', 'abort while a command runs', 'the command never started' if u == 'agent_settled' else 'left %d' % left, known)
+        try:
+            k = len(r.log); r.send(type='prompt', message=tool(*s.slow[:1], command=s.slow[1])); u = r.wait(lambda m: m['type'] in ('tool_execution_update', 'agent_settled'), 30)['type']; a = time.time(); x = r.call(type='abort'); time.sleep(.5); left = subprocess.run(['tasklist', '/fi', 'imagename eq ping.exe'], capture_output=True, text=True).stdout.count('ping.exe'); say(x['success'] and not left and u != 'agent_settled', 'abort while a command runs', 'the command never started' if u == 'agent_settled' else 'left %d' % left, known)
+        except Exception as x: say(False, 'abort while a command runs', 'the tool call neither starts nor ends in 30 s', known); alive = False
     if alive: say(r.close() == 0, 'orderly exit on stdin EOF', r.err.decode(errors='replace'))
     else: r.p.kill()
     r = s.pi('--session', n1['sessionFile'], sandbox=box); st = r.call(type='get_state')['data']; say(st['sessionId'] == n1['sessionId'], 'resume by file', st['messageCount']); r.prompt('COUNT'); say(True, 'model sees the old turns', r.call(type='get_last_assistant_text')['data']['text']); r.p.kill()
