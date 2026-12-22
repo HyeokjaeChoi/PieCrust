@@ -1,7 +1,7 @@
 use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor};
 use piecrust_policy::{Policy, PolicyError};
 
-use crate::{Fixture, policy};
+use crate::{Fixture, parse, policy};
 
 const POSIX: [PathFlavor; 2] = [PathFlavor::Linux, PathFlavor::MacOs];
 const BOTH: [Access; 2] = [Access::Read, Access::Write];
@@ -79,7 +79,12 @@ fn cp07_unlisted_path_is_allowed() -> Fixture {
     for access in BOTH {
         for flavor in POSIX {
             let policy = policy(flavor, POSIX_POLICY)?;
-            for path in ["/etc/passwd", "/", "/usr", "/home/me/.ssh/id_ed25519"] {
+            for path in [
+                "/private/etc/passwd",
+                "/",
+                "/usr",
+                "/home/me/.ssh/id_ed25519",
+            ] {
                 assert_eq!(
                     policy.check_path(path, access),
                     Err(PathDenial::NotListed),
@@ -560,7 +565,7 @@ fn cp07_macos_inode_path_is_interpreted() -> Fixture {
     let linux = self::policy(PathFlavor::Linux, open)?;
     assert_eq!(linux.check_path("/.vol/16777220/2", Access::Read), Ok(()));
     assert_eq!(
-        Policy::parse("read_paths = ['/.vol/16777220']", PathFlavor::MacOs).err(),
+        parse("read_paths = ['/.vol/16777220']", PathFlavor::MacOs).err(),
         Some(PolicyError::Path {
             entry: "/.vol/16777220".to_owned(),
             error: PathError::Alias
@@ -645,7 +650,7 @@ fn cp07_macos_data_volume_name_reaches_denied_path() -> Fixture {
         Ok(())
     );
     assert_eq!(
-        Policy::parse(
+        parse(
             "write_paths = ['/System/Volumes/Data/Users/me/work']",
             PathFlavor::MacOs
         )
@@ -804,12 +809,13 @@ fn cp07_trailing_dot_or_space_is_accepted() -> Fixture {
     for path in [r"C:\work\ a", r"C:\work\.a", r"C:\work\a.b c"] {
         assert_eq!(policy.check_path(path, Access::Write), Ok(()), "{path:?}");
     }
-    // Other systems keep such names apart.
+    // Other systems take such a name, and a FAT volume mounted there drops the dot.
     let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
     assert_eq!(
         policy.check_path("/work/.git./hooks", Access::Write),
-        Ok(())
+        Err(PathDenial::Denied)
     );
+    assert_eq!(policy.check_path("/work/src/a.", Access::Write), Ok(()));
     Ok(())
 }
 
@@ -935,8 +941,9 @@ fn cp07_long_name_with_a_tilde_is_refused() -> Fixture {
             "{name}"
         );
     }
+    // Elsewhere a short-shaped name is an ordinary one, where no denied name is beside it.
     let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
-    assert_eq!(policy.check_path("/work/GIT~1", Access::Write), Ok(()));
+    assert_eq!(policy.check_path("/work/src/GIT~1", Access::Write), Ok(()));
     Ok(())
 }
 
@@ -959,11 +966,11 @@ fn cp07_flavor_reads_another_systems_path() -> Fixture {
 fn cp07_root_is_not_a_path() -> Fixture {
     for flavor in POSIX {
         let open = policy(flavor, "read_paths = ['/']")?;
-        assert_eq!(open.check_path("/etc/passwd", Access::Read), Ok(()));
+        assert_eq!(open.check_path("/private/etc/passwd", Access::Read), Ok(()));
         assert_eq!(open.check_path("/", Access::Read), Ok(()));
         let closed = policy(flavor, "denied_paths = ['/']")?;
         assert_eq!(
-            closed.check_path("/etc/passwd", Access::Read),
+            closed.check_path("/private/etc/passwd", Access::Read),
             Err(PathDenial::Denied)
         );
         assert_eq!(
@@ -997,5 +1004,372 @@ denied_paths = ['C:/work/sub\.git']
         shown(policy.read_paths()),
         [r"C:\other", r"C:\tools", r"C:\work\sub", r"D:\"]
     );
+    Ok(())
+}
+
+#[test]
+fn cp07_fat_trailing_dot_or_short_name_reaches_denied_path() -> Fixture {
+    // A FAT volume mounted on Linux drops the dots at the end of a name and also answers
+    // to the short name it made up for a long one. A Windows file server drops spaces too.
+    let text = "read_paths = ['/mnt/usb']\ndenied_paths = ['/mnt/usb/long secret dir']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        for path in [
+            "/mnt/usb/long secret dir./key",
+            "/mnt/usb/long secret dir.../key",
+            "/mnt/usb/long secret dir /key",
+            "/mnt/usb/long secret dir. ./key",
+            "/mnt/usb/LONG SECRET DIR.",
+            "/mnt/usb/LONGSE~1/key",
+            "/mnt/usb/longse~1",
+            "/mnt/usb/LO1A2B~1/key",
+            "/mnt/usb/LONGSE~1./key",
+            "/mnt/usb/LONGSE~1.DIR/key",
+            // The short name may also belong to a directory on the way.
+            "/mnt/USB~1/long secret dir/key",
+        ] {
+            assert_eq!(
+                policy.check_path(path, Access::Read),
+                Err(PathDenial::Denied),
+                "{path}"
+            );
+        }
+        for path in [
+            // A dot or a space inside a name is part of it.
+            "/mnt/usb/long secret dir.x/key",
+            "/mnt/usb/long secret dir .x",
+            "/mnt/usb/.long secret dir",
+            // Too long, or without the number, to be a short name.
+            "/mnt/usb/LONGSECRE~1",
+            "/mnt/usb/LONGSE~1.DIRS",
+            "/mnt/usb/LONGSE~",
+            "/mnt/usb/LONGSE~X",
+            // A short name stands for one name, not for the names below it.
+            "/mnt/usb/other/LONGSE~1",
+            "/mnt/usb/LONGSE~1x/long secret dir",
+        ] {
+            assert_eq!(policy.check_path(path, Access::Read), Ok(()), "{path}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_short_name_or_trailing_dot_counts_as_listed() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        // These may be `/work` on a FAT volume and another directory elsewhere.
+        for path in ["/WORK~1/src", "/work./src", "/work /src"] {
+            assert_eq!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::SpellingDiffers),
+                "{path}"
+            );
+        }
+        // Under the exact write path such a name is an ordinary file.
+        assert_eq!(
+            policy.check_path("/work/src/NOTES~1.TXT", Access::Write),
+            Ok(())
+        );
+        assert_eq!(policy.check_path("/work/notes.", Access::Write), Ok(()));
+        // Unless it may be the denied one.
+        assert_eq!(
+            policy.check_path("/work/GIT~1/hooks/pre-commit", Access::Write),
+            Err(PathDenial::Denied)
+        );
+        assert_eq!(
+            policy.check_path("/work/GIT~1", Access::Write),
+            Err(PathDenial::HoldsDenied)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_macos_symlinked_root_gives_a_rule_that_never_applies() -> Fixture {
+    // `/etc`, `/tmp` and `/var` are symlinks into `/private`. No resolved path starts
+    // with them, so a rule that does would be accepted and never apply.
+    for (key, entry) in [
+        ("denied_paths", "/etc/ssh"),
+        ("denied_paths", "/tmp/secret"),
+        ("read_paths", "/var/db"),
+        ("write_paths", "/TMP"),
+        ("denied_paths", "/Etc"),
+    ] {
+        assert_eq!(
+            parse(&format!("{key} = ['{entry}']"), PathFlavor::MacOs).err(),
+            Some(PolicyError::Path {
+                entry: entry.to_owned(),
+                error: PathError::Alias
+            }),
+            "{key} {entry}"
+        );
+    }
+    let open = "read_paths = ['/']";
+    let policy = policy(PathFlavor::MacOs, open)?;
+    for path in ["/etc/ssh/key", "/tmp", "/var/db/x", "/VAR/db", "/Etc/hosts"] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::Alias),
+            "{path}"
+        );
+    }
+    for path in [
+        "/private/etc/ssh/key",
+        "/private/tmp/x",
+        "/private/var",
+        "/etcetera",
+        "/usr/etc",
+        "/variable/x",
+        "/tmpfs",
+    ] {
+        assert_eq!(policy.check_path(path, Access::Read), Ok(()), "{path}");
+    }
+    // Elsewhere they are directories.
+    let linux = self::policy(
+        PathFlavor::Linux,
+        "read_paths = ['/etc', '/tmp', '/var']\ndenied_paths = ['/etc/ssh']",
+    )?;
+    for path in ["/etc/hosts", "/tmp/x", "/var/db"] {
+        assert_eq!(linux.check_path(path, Access::Read), Ok(()), "{path}");
+    }
+    assert_eq!(
+        linux.check_path("/etc/ssh/key", Access::Read),
+        Err(PathDenial::Denied)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_path_the_sandbox_may_write_counts_as_certainly_not_writable() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        for path in [
+            "/usr/lib/x",
+            "/usr/bin/git",
+            "/opt/homebrew/bin/gh",
+            "/workspace/tool",
+            "/wor",
+            "/usr/work/tool",
+        ] {
+            assert!(policy.certainly_not_writable(path), "{path}");
+        }
+        for path in [
+            "/work",
+            "/work/tool",
+            "/work/bin/git",
+            // The write path in a spelling that some file system takes for it.
+            "/WORK/tool",
+            "/work./tool",
+            "/WORK~1/tool",
+            "/wo\u{200d}rk/tool",
+            // A deny rule is kept by the sandbox, and this must hold without it.
+            "/work/.git/hooks/pre-commit",
+            "/work/.git",
+            // The write path lies under it.
+            "/",
+            // Not a resolved path, so nothing is known about it.
+            "work/tool",
+            "/usr/bin/../../work/tool",
+            "/usr//bin/git",
+            "/usr/bin/git/",
+            "/usr/bin/\u{0}git",
+            "",
+        ] {
+            assert!(!policy.certainly_not_writable(path), "{path}");
+        }
+    }
+    let macos = policy(PathFlavor::MacOs, POSIX_POLICY)?;
+    for path in ["/tmp/tool", "/System/Volumes/Data/usr/bin/git", "/.vol/1/2"] {
+        assert!(!macos.certainly_not_writable(path), "{path}");
+    }
+
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [r"C:\tools\git.exe", r"D:\work\git.exe", r"C:\workspace"] {
+        assert!(policy.certainly_not_writable(path), "{path}");
+    }
+    for path in [
+        r"C:\work\git.exe",
+        r"c:\WORK\git.exe",
+        r"C:\",
+        r"C:\PROGRA~1\git.exe",
+        r"C:\tools\git.exe:stream",
+        r"\\server\share\git.exe",
+        r"C:\tools\nul",
+    ] {
+        assert!(!policy.certainly_not_writable(path), "{path}");
+    }
+
+    // Without a write path nothing can be written.
+    let policy = self::policy(PathFlavor::Linux, "denied_paths = ['/usr/bin']")?;
+    assert!(policy.certainly_not_writable("/usr/bin/git"));
+    assert!(policy.certainly_not_writable("/"));
+    Ok(())
+}
+
+#[test]
+fn cp07_writable_directory_above_a_denied_path_is_not_reported() -> Fixture {
+    // Renaming `/ws/a` takes `/ws/a/secret` out from under its rule, so the sandbox has
+    // to hold such directories in place, and the policy says which they are.
+    let text = "read_paths = ['/usr']\n\
+                write_paths = ['/ws', '/data/cache']\n\
+                denied_paths = ['/ws/a/secret', '/ws/a/other', '/ws/b/c/d', '/ws/e', '/ws/e/f/g',\n\
+                '/usr/share/keys', '/data/cache/k', '/elsewhere/x']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        let ancestors = shown(policy.denied_ancestors());
+        assert_eq!(
+            ancestors,
+            ["/data/cache", "/ws", "/ws/a", "/ws/b", "/ws/b/c"]
+        );
+        // They are the directories above a denied path that may be written into.
+        for path in &ancestors {
+            assert_eq!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::HoldsDenied),
+                "{path}"
+            );
+        }
+        for path in [
+            "/",
+            "/data",
+            "/usr",
+            "/usr/share",
+            "/elsewhere",
+            "/ws/e",
+            "/ws/e/f",
+            "/ws/a/secret",
+            "/ws/c",
+        ] {
+            assert_ne!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::HoldsDenied),
+                "{path}"
+            );
+        }
+
+        let root = self::policy(flavor, "write_paths = ['/']\ndenied_paths = ['/a/b']")?;
+        assert_eq!(shown(root.denied_ancestors()), ["/", "/a"]);
+        let none = self::policy(flavor, "write_paths = ['/ws']\nread_paths = ['/usr']")?;
+        assert_eq!(shown(none.denied_ancestors()), [""; 0]);
+    }
+
+    let policy = windows(WINDOWS_POLICY)?;
+    assert_eq!(
+        shown(policy.denied_ancestors()),
+        [r"C:\work", r"C:\work\.git"]
+    );
+    let root = windows("write_paths = ['c:/']\ndenied_paths = ['C:/a/b', 'D:/x/y']")?;
+    assert_eq!(shown(root.denied_ancestors()), [r"C:\", r"C:\a"]);
+    assert_eq!(shown(root.write_paths()), [r"C:\"]);
+    assert_eq!(shown(root.denied_paths()), [r"C:\a\b", r"D:\x\y"]);
+    Ok(())
+}
+
+#[test]
+fn cp07_path_of_any_length_is_read() -> Fixture {
+    // No system call on Linux or macOS takes more than 4096 bytes.
+    let longest = format!("/{}a", "a/".repeat(2047));
+    let multibyte = format!("/{}a", "\u{e9}".repeat(2047));
+    for path in [&longest, &multibyte] {
+        assert_eq!(path.len(), 4096);
+        for flavor in POSIX {
+            let policy = policy(flavor, "read_paths = ['/']")?;
+            assert_eq!(policy.check_path(path, Access::Read), Ok(()));
+            assert_eq!(
+                policy.check_path(&format!("{path}a"), Access::Read),
+                unreadable(PathError::TooLong)
+            );
+            assert!(!policy.certainly_not_writable(&format!("{path}a")));
+            assert_eq!(
+                parse(&format!("denied_paths = ['{path}']"), flavor).err(),
+                None
+            );
+            assert_eq!(
+                parse(&format!("denied_paths = ['{path}a']"), flavor).err(),
+                Some(PolicyError::Path {
+                    entry: format!("{path}a"),
+                    error: PathError::TooLong
+                })
+            );
+        }
+    }
+    let policy = windows(WINDOWS_OPEN)?;
+    let longest = format!(r"C:\{}", "a".repeat(4093));
+    assert_eq!(policy.check_path(&longest, Access::Read), Ok(()));
+    assert_eq!(
+        policy.check_path(&format!("{longest}a"), Access::Read),
+        unreadable(PathError::TooLong)
+    );
+    // The length is the first thing looked at.
+    assert_eq!(
+        policy.check_path(&"\u{0}".repeat(4097), Access::Read),
+        unreadable(PathError::TooLong)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_ignorable_code_point_between_marks_reaches_denied_path() -> Fixture {
+    // Marks are put into one order only while nothing stands between them. To a file
+    // system that drops the soft hyphen first, `e`, acute, soft hyphen, dot below is the
+    // name `e`, dot below, acute. Found by joining rows of the collision table.
+    let text = "read_paths = ['/w']\ndenied_paths = ['/w/e\u{323}\u{301}']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        for name in [
+            "e\u{301}\u{ad}\u{323}",
+            "e\u{301}\u{200d}\u{323}",
+            "\u{e9}\u{feff}\u{323}",
+            "E\u{301}\u{34f}\u{323}",
+            "e\u{323}\u{ad}\u{301}",
+        ] {
+            assert_eq!(
+                policy.check_path(&format!("/w/{name}/key"), Access::Read),
+                Err(PathDenial::Denied),
+                "{}",
+                name.escape_unicode()
+            );
+        }
+        // Other marks make another name.
+        assert_eq!(
+            policy.check_path("/w/e\u{301}\u{ad}\u{324}", Access::Read),
+            Ok(())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_iota_subscript_beside_another_mark_reaches_denied_path() -> Fixture {
+    // The iota subscript is a mark that sorts behind the other marks, and case folding
+    // turns it into the letter iota, which stays where it is. So the order of the two
+    // steps decides where a grave beside it ends up, and a soft hyphen between them,
+    // which some file systems drop, is enough to get the other order out of the fold.
+    // Found by joining rows of the collision table. Not tried on a real volume.
+    let text = "read_paths = ['/w']\ndenied_paths = ['/w/\u{1f80}\u{300}']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        for name in [
+            "\u{1f80}\u{ad}\u{300}",
+            "\u{3b1}\u{313}\u{345}\u{300}",
+            "\u{3b1}\u{313}\u{300}\u{345}",
+            "\u{1f00}\u{3b9}\u{300}",
+            "\u{1f08}\u{399}\u{300}",
+            "\u{1f88}\u{300}",
+        ] {
+            assert_eq!(
+                policy.check_path(&format!("/w/{name}/key"), Access::Read),
+                Err(PathDenial::Denied),
+                "{}",
+                name.escape_unicode()
+            );
+        }
+        // Another letter makes another name.
+        assert_eq!(
+            policy.check_path("/w/\u{1f00}\u{3b7}\u{300}", Access::Read),
+            Ok(())
+        );
+    }
     Ok(())
 }

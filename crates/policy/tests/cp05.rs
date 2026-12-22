@@ -95,7 +95,8 @@ loopback-port=done
 ";
 
 fn policy(flavor: PathFlavor, text: &str) -> Result<Policy, String> {
-    Policy::parse(text, flavor).map_err(|error| format!("fixture policy: {error:?}"))
+    Policy::parse(text, flavor, |path| Some(path.to_owned()))
+        .map_err(|error| format!("fixture policy: {error:?}"))
 }
 
 fn empty() -> Result<Policy, String> {

@@ -73,7 +73,8 @@ fn be_the_session_process(machine: &str) -> Tried {
     let (root, proxy_port) = machine.split_once('\n').ok_or("no port")?;
     piecrust_sandbox::harden_process().map_err(said)?;
     let inputs = inputs(Path::new(root), proxy_port.parse().map_err(said)?);
-    let policy = Policy::parse("", PathFlavor::MacOs).map_err(said)?;
+    let policy =
+        Policy::parse("", PathFlavor::MacOs, |path| Some(path.to_owned())).map_err(said)?;
     let cleared =
         piecrust_sandbox::clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
     let mut running = cleared

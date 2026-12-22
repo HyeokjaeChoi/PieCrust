@@ -117,3 +117,17 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
+| CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |
+| CP-07 | `cp07_fat_trailing_dot_or_short_name_reaches_denied_path` | all |
+| CP-07 | `cp07_macos_symlinked_root_gives_a_rule_that_never_applies` | all |
+| CP-07 | `cp07_pattern_in_a_path_entry_is_taken_literally` | all |
+| CP-07 | `cp07_entry_that_is_not_its_path_on_disk_starts_a_session` | all |
+| CP-07 | `cp07_read_entry_under_a_write_entry_stays_writable` | all |
+| CP-07 | `cp07_backslash_escape_in_a_windows_path_is_taken_for_the_path` | all |
+| CP-07 | `cp07_path_the_sandbox_may_write_counts_as_certainly_not_writable` | all |
+| CP-07 | `cp07_writable_directory_above_a_denied_path_is_not_reported` | all |
+| CP-07 | `cp07_host_is_resolved_through_the_search_list` | all |
+| CP-07 | `cp07_path_of_any_length_is_read` | all |
+| CP-07 | `cp07_short_name_in_an_entry_matches_every_name_beside_it` | all |
+| CP-07 | `cp07_ignorable_code_point_between_marks_reaches_denied_path` | all |
+| CP-07 | `cp07_iota_subscript_beside_another_mark_reaches_denied_path` | all |

@@ -141,7 +141,7 @@ impl Machine {
     /// Parses a policy in which `ROOT` stands for the root.
     pub(crate) fn policy(&self, text: &str) -> Tried<Policy> {
         let text = text.replace("ROOT", self.path("").trim_end_matches('/'));
-        Policy::parse(&text, PathFlavor::MacOs).map_err(said)
+        Policy::parse(&text, PathFlavor::MacOs, |path| Some(path.to_owned())).map_err(said)
     }
 
     /// A policy with an entry of every kind, and the listener behind its loopback port.

@@ -2,7 +2,7 @@ use piecrust_policy::domain::{Host, HostDenial, HostError};
 use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor};
 use piecrust_policy::{Policy, PolicyError};
 
-use crate::{Fixture, policy};
+use crate::{Fixture, parse, policy};
 
 const EXAMPLE: &str = r#"
 # Read once when the session starts.
@@ -16,7 +16,7 @@ loopback_ports = [5432, 6379]
 "#;
 
 fn error(text: &str) -> Option<PolicyError> {
-    Policy::parse(text, PathFlavor::Linux).err()
+    parse(text, PathFlavor::Linux).err()
 }
 
 fn shown<T: ToString>(items: impl IntoIterator<Item = T>) -> Vec<String> {
@@ -248,7 +248,7 @@ fn cp07_unreadable_entry_is_skipped() {
         })
     );
     assert_eq!(
-        Policy::parse(r"read_paths = ['\\server\share']", PathFlavor::Windows).err(),
+        parse(r"read_paths = ['\\server\share']", PathFlavor::Windows).err(),
         Some(PolicyError::Path {
             entry: r"\\server\share".to_owned(),
             error: PathError::NetworkOrDevice
@@ -258,29 +258,49 @@ fn cp07_unreadable_entry_is_skipped() {
 
 #[test]
 fn cp07_backslash_escape_in_a_windows_path_is_taken_for_the_path() {
-    // In double quotes TOML reads `\t` as a tab, rejects `\w`, and reads `\x41` as `A`.
-    // None of them may end up as a path that the user did not write.
-    let windows = |text: &str| Policy::parse(text, PathFlavor::Windows).err();
+    // In double quotes TOML reads a backslash as an escape: `\t` is a tab and `\x64` is
+    // `d`, so `"C:/build\x64"` is the path `C:\buildd`, which nobody wrote. Only some
+    // escapes give a path that is refused, so every one of them is.
+    let windows = |text: &str| parse(text, PathFlavor::Windows).err();
+    for written in [
+        r#""C:/build\x64""#,
+        r#""C:\tools""#,
+        r#""C:\x41bc""#,
+        r#""C:\\tools""#,
+        r#""C:/caf\u00e9""#,
+        r#""""C:\\tools""""#,
+        "\"\"\"C:/to\\\n  ols\"\"\"",
+    ] {
+        for key in ["read_paths", "write_paths", "denied_paths"] {
+            assert_eq!(
+                windows(&format!("{key} = ['C:\\a', {written}]")),
+                Some(PolicyError::Escape(written.to_owned())),
+                "{key} {written}"
+            );
+        }
+    }
     assert_eq!(
-        windows(r#"read_paths = ["C:\tools"]"#),
-        Some(PolicyError::Path {
-            entry: "C:\tools".to_owned(),
-            error: PathError::ControlCharacter
-        })
+        windows(r#"domains = ["exa\u006dple.com"]"#),
+        Some(PolicyError::Escape(r#""exa\u006dple.com""#.to_owned()))
     );
+    assert_eq!(
+        windows(r#"git_repositories = ["github.com/o\u002fn/x"]"#),
+        Some(PolicyError::Escape(r#""github.com/o\u002fn/x""#.to_owned()))
+    );
+    // An escape that TOML does not know was never read as a path.
     assert!(matches!(
         windows(r#"read_paths = ["C:\work"]"#),
         Some(PolicyError::Syntax(_))
     ));
+    // Single quotes take the backslash as written, and without one both kinds agree.
     assert_eq!(
-        windows(r#"read_paths = ["C:\x41bc"]"#),
-        Some(PolicyError::Path {
-            entry: "C:Abc".to_owned(),
-            error: PathError::NotAbsolute
-        })
+        windows(r#"read_paths = ['C:\tools', '''C:\work''', "C:/x64", """C:/y"""]"#),
+        None
     );
-    // Doubled backslashes or single quotes say what they mean.
-    assert_eq!(windows(r#"read_paths = ["C:\\tools", 'C:\work']"#), None);
+    assert_eq!(
+        parse(r#"read_paths = ["/usr/lib"]"#, PathFlavor::Linux).err(),
+        None
+    );
 }
 
 #[test]
@@ -391,4 +411,198 @@ fn cp07_harmless_repetition_stops_a_session() -> Fixture {
     assert_eq!(shown(policy.write_paths()), ["/b"]);
     assert_eq!(shown(policy.repositories()), ["github.com/o/n"]);
     Ok(())
+}
+
+#[test]
+fn cp07_pattern_in_a_path_entry_is_taken_literally() -> Fixture {
+    // `/w/.env*` would name one file called `.env*` and leave `/w/.env` open.
+    for key in ["read_paths", "write_paths", "denied_paths"] {
+        for (flavor, entry, character) in [
+            (PathFlavor::Linux, "/w/.env*", '*'),
+            (PathFlavor::MacOs, "/w/.env*", '*'),
+            (PathFlavor::Linux, "/w/file?.txt", '?'),
+            (PathFlavor::MacOs, "/w/[ab]/c", '['),
+            (PathFlavor::Linux, "/w/*/[x]?", '*'),
+            (PathFlavor::Windows, r"C:\w\[ab]", '['),
+            (PathFlavor::Windows, r"C:\w\.env*", '*'),
+            (PathFlavor::Windows, r"C:\w\file?.txt", '?'),
+        ] {
+            assert_eq!(
+                parse(&format!("{key} = ['{entry}']"), flavor).err(),
+                Some(PolicyError::Path {
+                    entry: entry.to_owned(),
+                    error: PathError::ForbiddenCharacter(character)
+                }),
+                "{key} {entry}"
+            );
+        }
+    }
+    // A file may be named so. Asking about it is not a pattern.
+    let policy = policy(PathFlavor::Linux, "read_paths = ['/w']")?;
+    assert_eq!(policy.check_path("/w/.env*", Access::Read), Ok(()));
+    assert_eq!(policy.check_path("/w/[ab]/c?", Access::Read), Ok(()));
+    let policy = self::policy(PathFlavor::Windows, r"read_paths = ['C:\w']")?;
+    assert_eq!(policy.check_path(r"C:\w\[ab]", Access::Read), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn cp07_entry_that_is_not_its_path_on_disk_starts_a_session() {
+    // On this disk `/home/me/link` is a symlink to `/data`, `/Users/Me` is stored as
+    // `/Users/me`, `/gone` cannot be resolved and `/odd` gets a broken answer.
+    let disk = |path: &str| match path {
+        "/home/me/link/secret" => Some("/data/secret".to_owned()),
+        "/Users/Me/tools" => Some("/Users/me/tools".to_owned()),
+        "/gone" => None,
+        "/odd" => Some("odd".to_owned()),
+        "/longer" => Some("/longer/still".to_owned()),
+        "/shorter/still" => Some("/shorter".to_owned()),
+        other => Some(other.to_owned()),
+    };
+    for key in ["read_paths", "write_paths", "denied_paths"] {
+        for (entry, on_disk) in [
+            ("/home/me/link/secret", Some("/data/secret")),
+            ("/Users/Me/tools", Some("/Users/me/tools")),
+            ("/gone", None),
+            ("/odd", Some("odd")),
+            ("/longer", Some("/longer/still")),
+            ("/shorter/still", Some("/shorter")),
+        ] {
+            assert_eq!(
+                Policy::parse(
+                    &format!("{key} = ['/fine', '{entry}']"),
+                    PathFlavor::Linux,
+                    disk
+                )
+                .err(),
+                Some(PolicyError::Unresolved {
+                    entry: entry.to_owned(),
+                    on_disk: on_disk.map(str::to_owned)
+                }),
+                "{key} {entry}"
+            );
+        }
+        // The same places under the names the disk gives them are accepted.
+        let text = format!("{key} = ['/fine', '/data/secret', '/Users/me/tools']");
+        assert_eq!(Policy::parse(&text, PathFlavor::Linux, disk).err(), None);
+    }
+}
+
+#[test]
+fn cp07_resolver_is_asked_in_another_spelling_than_it_answers() -> Fixture {
+    // Windows answers in the `\\?\` form. The entry may use `/` and a small drive letter.
+    let mut asked = Vec::new();
+    let policy = Policy::parse(
+        "read_paths = ['c:/Tools/bin']\nwrite_paths = ['C:/work']",
+        PathFlavor::Windows,
+        |path| {
+            asked.push(path.to_owned());
+            Some(format!(r"\\?\{path}"))
+        },
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    asked.sort();
+    assert_eq!(asked, [r"C:\Tools\bin", r"C:\work"]);
+    assert_eq!(shown(policy.read_paths()), [r"C:\Tools\bin", r"C:\work"]);
+    // Another case is another name, whatever Windows does with it later.
+    assert_eq!(
+        Policy::parse("read_paths = ['c:/tools/bin']", PathFlavor::Windows, |_| {
+            Some(r"\\?\C:\Tools\bin".to_owned())
+        })
+        .err(),
+        Some(PolicyError::Unresolved {
+            entry: "c:/tools/bin".to_owned(),
+            on_disk: Some(r"\\?\C:\Tools\bin".to_owned())
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_read_entry_under_a_write_entry_stays_writable() -> Fixture {
+    // A write path can also be read. `/w/.git` in the read list under `/w` in the write
+    // list reads like "read only" and would leave the hooks writable.
+    for (flavor, write, read) in [
+        (PathFlavor::Linux, "/w", "/w/.git"),
+        (PathFlavor::MacOs, "/w", "/w/.git/hooks"),
+        (PathFlavor::Linux, "/", "/usr"),
+        // Some file system takes these for names under the write path.
+        (PathFlavor::MacOs, "/w", "/W/.git"),
+        (PathFlavor::Linux, "/w/long name", "/w/long name./x"),
+        (PathFlavor::Windows, r"C:\w", r"C:\W\.git"),
+    ] {
+        let text = format!("write_paths = ['{write}']\nread_paths = ['{read}']");
+        assert_eq!(
+            parse(&text, flavor).err(),
+            Some(PolicyError::Conflict {
+                allowed: write.to_owned(),
+                denied: read.to_owned()
+            }),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        parse(
+            "read_paths = ['/usr/lib', '/w/.git', '/x']\nwrite_paths = ['/a', '/w', '/z']",
+            PathFlavor::Linux
+        )
+        .err(),
+        Some(PolicyError::Conflict {
+            allowed: "/w".to_owned(),
+            denied: "/w/.git".to_owned()
+        })
+    );
+    // The other way round says what it does: one writable directory in a readable tree.
+    let policy = policy(
+        PathFlavor::Linux,
+        "read_paths = ['/w', '/wx/.git', '/W']\nwrite_paths = ['/w/out', '/w']",
+    )?;
+    assert_eq!(policy.check_path("/w/out/x", Access::Write), Ok(()));
+    assert_eq!(
+        policy.check_path("/wx/.git/x", Access::Write),
+        Err(PathDenial::NotListed)
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_repository_name_of_any_length_is_accepted() {
+    // GitHub takes 39 characters for an owner and 100 for a name.
+    let error = |owner: usize, name: usize| {
+        let entry = format!("github.com/{}/{}", "o".repeat(owner), "n".repeat(name));
+        (error(&format!("git_repositories = ['{entry}']")), entry)
+    };
+    assert_eq!(error(39, 100).0, None);
+    let (refused, entry) = error(40, 100);
+    assert_eq!(refused, Some(PolicyError::Repository(entry)));
+    let (refused, entry) = error(39, 101);
+    assert_eq!(refused, Some(PolicyError::Repository(entry)));
+}
+
+#[test]
+fn cp07_short_name_in_an_entry_matches_every_name_beside_it() {
+    // In deny matching a name shaped like a short name stands for any name, because it
+    // may be the second name of any file beside it. As an entry it would close, or make
+    // doubtful, every directory next to the one it names.
+    for key in ["read_paths", "write_paths", "denied_paths"] {
+        for flavor in [PathFlavor::Linux, PathFlavor::MacOs] {
+            for entry in ["/w/BACKUP~1", "/OUT~2/x", "/w/a~1.txt/y", "/w/backup~1."] {
+                assert_eq!(
+                    parse(&format!("{key} = ['{entry}']"), flavor).err(),
+                    Some(PolicyError::Path {
+                        entry: entry.to_owned(),
+                        error: PathError::ShortName
+                    }),
+                    "{key} {entry}"
+                );
+            }
+            for entry in ["/w/backup~", "/w/a~b", "/w/verylongname~1", "/w/a~1.text"] {
+                assert_eq!(
+                    parse(&format!("{key} = ['{entry}']"), flavor).err(),
+                    None,
+                    "{key} {entry}"
+                );
+            }
+        }
+    }
 }
