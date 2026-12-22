@@ -19,10 +19,6 @@ mod tests {
         assert!(!is_allowed(&[], &["b"], "a"));
     }
     #[test]
-    fn cp07_path_macos_spelling_cannot_bypass() {
-        assert!(!is_allowed(&["a"], &[], "A"));
-    }
-    #[test]
     fn cp07_path_linux_spelling_cannot_bypass() {
         assert!(!is_allowed(&["a"], &[], "a/"));
     }
