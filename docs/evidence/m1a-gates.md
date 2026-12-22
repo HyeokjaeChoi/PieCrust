@@ -2,7 +2,7 @@
 
 2026-12-23에 쟀다. 게이트마다 하나씩 깨뜨린 draft PR을 열어 `ci-required`를 보았다. PR은 병합하지 않고 닫았고 `probe/m1a-*` branch는 지웠다.
 
-`policy`가 아직 비어 있어서, 기준 branch에는 함수 하나와 테스트 열 개짜리 **가짜 `policy`**를 넣었다. 아래 결과는 게이트가 도는 방식을 증명한다. 진짜 `policy`에 대한 증명이 아니다.
+`policy`가 아직 비어 있어서, 기준 branch에는 함수 하나와 테스트 열 개짜리 **가짜 `policy`**를 넣었다. 아래에서 "진짜 `policy`"라고 적은 것만 합친 뒤의 코드로 확인했고, 나머지는 게이트가 도는 방식을 증명한다.
 
 ## CI
 
@@ -12,6 +12,9 @@
 | `policy`의 `std::fs` | 빨강 | 빨강 | `rust` 세 OS: `use of a disallowed method` | [51124334440](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51124334440) |
 | `policy`의 허용하지 않은 외부 crate | 빨강 | 빨강 | `rust` 세 OS: `arch-check: piecrust-policy -> itoa` | [51124334598](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51124334598) |
 | 이름 규칙을 어긴 테스트 | 빨강 | 빨강 | `rust` 세 OS: `test names must start with` | [51124350292](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51124350292) |
+| 필수 테스트의 삭제 (진짜 `policy`) | 빨강 | 빨강 | `rust` 세 OS: `required test is missing` | [51130593244](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51130593244) |
+| 놓친 mutant (진짜 `policy`) | 빨강 | 빨강 | `mutation-critical`만. 나머지는 초록 | [51130573446](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51130573446) |
+| 진짜 `policy`를 합친 PR | 초록 | 초록 | 모두 통과. `mutation-critical` 122초, 가장 느린 `rust`는 Windows 85초 | [51130525621](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51130525621) |
 | 필수 테스트의 삭제 (가짜 `policy`) | 빨강 | 빨강 | `rust` 세 OS: `required test is missing` | [51124363451](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51124363451) |
 | `unsafe` 한 줄 | 빨강 | 빨강 | `rust` 세 OS: `usage of an unsafe block` | [51124379029](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51124379029) |
 | 놓친 mutant (가짜 `policy`) | 빨강 | 빨강 | `mutation-critical`만: `3 missed` | [51124393835](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51124393835) |
@@ -49,7 +52,6 @@
 
 ## 아직 증명하지 못한 것
 
-- 진짜 `policy`에서 놓친 mutant와 필수 테스트의 삭제. 두 branch를 합친 뒤에 한다.
 - ruleset. 적용하지 않았으므로 지금은 빨간 PR도 병합할 수 있다.
 - `advisories`. `main`에 들어가야 예약과 수동 실행이 된다. 이슈를 만드는 단계도 돌려 보지 못했다.
 - Renovate. 설정 검사는 통과했지만 앱이 설치되지 않았다.
