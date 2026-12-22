@@ -239,16 +239,16 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 **호스트 명령**
 
 1. 요청은 프로그램 이름과 인수 목록이다. shell 문자열도, 프로그램 경로도 받지 않는다.
-2. 세션 프로세스가 **호스트의 `PATH`에서** 프로그램을 찾는다. 상대 경로, 빈 항목, 샌드박스가 쓸 수 있는 디렉터리는 건너뛰고, 찾은 파일의 실제 위치가 그런 곳이어도 거부한다. 명령의 자식에게 주는 `PATH`도 이 걸러진 목록이다. asdf나 mise의 shim은 화면의 경로와 다른 프로그램을 고를 수 있고 이것은 막지 못한다.
+2. 세션 프로세스가 **호스트의 `PATH`에서** 프로그램을 찾는다. 상대 경로, 빈 항목, 샌드박스가 쓸 수 있는 디렉터리는 건너뛰고, 찾은 파일의 실제 위치가 그런 곳이어도 거부한다. **실행은 찾은 경로로 한다.** symlink를 푼 경로로 실행하면 이름을 보고 동작을 고르는 프로그램(rustup의 `cargo`, OrbStack의 `docker`)이 깨진다([S7](evidence/m0-s7-host-commands.md)). 명령의 자식에게 주는 `PATH`도 이 걸러진 목록이다. rustup, asdf, mise의 shim은 다른 프로그램을 고를 수 있고, 워크스페이스의 `rust-toolchain.toml`이 안쪽의 프로그램을 가리키게 할 수도 있다. 이것은 막지 못한다. GUI를 Finder에서 띄우면 `PATH`에 `/usr/bin` 같은 네 곳뿐이므로 로그인 shell에서 한 번 읽어 온다(추론).
 3. 작업 디렉터리는 둘 중 하나다: 워크스페이스의 뿌리, 또는 세션 프로세스가 실행마다 샌드박스 밖에 새로 만드는 빈 디렉터리. 하위 디렉터리는 승인 뒤에 symlink로 바뀔 수 있어 받지 않는다.
-4. 화면은 프로그램의 절대 경로, 한 줄에 하나씩의 인수, 작업 디렉터리를 모두 보여 준다.
+4. 화면은 찾은 경로, 그것이 다르면 실제 파일의 경로, 한 줄에 하나씩의 인수, 작업 디렉터리를 모두 보여 준다.
 5. 승인은 **저장된 그 `Action`의 실행 한 번**이다. 기억하지 않고 "항상 허용"은 없다.
-6. 허용 목록의 환경 변수, 빈 stdin, 제어 터미널 없음으로 띄운다. 출력은 상한에서 자르고 비신뢰 글로 다룬다. 자기 프로세스 트리에서 돌고 중단하거나 세션이 끝나면 함께 끝난다.
+6. 허용 목록의 환경 변수, 빈 stdin, 제어 터미널 없음으로 띄운다. 출력은 상한에서 자르고 비신뢰 글로 다룬다. 자기 세션(`setsid`)에서 돌고 중단하거나 세션이 끝나면 함께 끝난다. process group 하나만 끝내면 `xcodebuild`의 스크립트가 남았으므로 그 세션의 모든 group에 신호를 보낸다.
 
 **승인의 뜻은 화면에 그대로 적는다.** "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다." 명령줄만 읽어서는 안전을 알 수 없다. compose 파일은 홈을 mount할 수 있고 `xcodebuild`는 프로젝트의 스크립트를 실행한다.
 
 - **Docker socket이나 시뮬레이터 서비스를 샌드박스에 열어 주지 않는다.** Docker도 믿는 사용자만 daemon을 다루게 하라고 적는다 ([문서](https://docs.docker.com/engine/security/)).
-- **중단이 닿지 않는 것이 있다.** 컨테이너와 시뮬레이터는 명령의 자식이 아니라서 명령을 끝내도 남는다.
+- **중단이 닿지 않는 것이 있다.** 컨테이너와 시뮬레이터는 명령의 자식이 아니라서 명령을 끝내도 남는다. 스스로 `setsid`를 부른 프로세스도 남고, 감시 프로세스 자체가 `kill -9`로 죽으면 명령이 남는다.
 - **`sh`나 `python`을 막는 목록은 두지 않는다.** 다른 프로그램을 거치면 우회되므로 경계가 되지 않는다.
 - **호스트의 git은 워크스페이스에서 돌리지 않는다.** 워크스페이스의 git 설정이 호스트에서 명령을 돌릴 수 있기 때문이다. `git`은 이름으로 거부하고 안에서 하라고 답한다. `gh`, `hub`, `glab`은 뿌리에서 요청하면 거부하고, 빈 디렉터리에서 `--repo`와 `--head`를 적어 다시 요청하라고 답한다. `gh pr create`는 인수를 다 줘도 작업 디렉터리에서 git을 부르지만, 빈 디렉터리에서는 git 없이 API 호출까지 간다(로컬 확인, gh 2.105.0). 이것은 안내이지 경계가 아니다. 승인한 빌드 스크립트도 git을 부를 수 있다.
 
@@ -544,7 +544,7 @@ I/O마다 그것을 맡은 task를 하나 두고, `select!`는 취소에 안전�
 - **Windows.** `KILL_ON_JOB_CLOSE`를 켜고 이탈을 막은 Job Object에 멈춘 채로 넣은 뒤 재개한다. 넣지 못하면 시작하지 않는다.
 - **Linux.** PID namespace를 쓴다. `PDEATHSIG`를 함께 쓰면 앱만큼 오래 사는 thread에서 띄운다. 이 신호는 자식을 만든 **thread**의 죽음을 따른다 ([man7](https://man7.org/linux/man-pages/man2/pr_set_pdeathsig.2const.html)).
 - **macOS.** 같은 역할의 kernel 기능을 찾지 못했다. process group과 stdin이 닫히면 끝나는 자식으로 협조적인 자손을 정리한다.
-- **호스트 명령.** Windows는 샌드박스와 별개의 Job Object에 넣는다. macOS와 Linux는 작은 감시 프로세스를 사이에 둔다. 세션 프로세스와 이어진 pipe가 닫히면 명령의 process group을 끝낸다.
+- **호스트 명령.** Windows는 샌드박스와 별개의 Job Object에 넣는다. macOS와 Linux는 작은 감시 프로세스를 사이에 둔다. 세션 프로세스와 이어진 pipe가 닫히면 명령이 속한 세션의 모든 process group을 끝낸다.
 
 ### 7.2 lint 설정
 
@@ -632,7 +632,7 @@ pi는 stdout을 읽지 않으면 멈추므로 UI가 느려도 계속 읽는다. 
 | **S4. 붙잡아 두는 git push** | GitHub 저장소의 시험 branch에 샌드박스 안에서 push한다. 사람이 답할 때까지 몇 분 붙잡기, 큰 pack, 명령 목록이 조각 경계에 걸리는 chunked 본문, 압축된 본문, shallow clone, 깨진 pkt-line을 보내는 client, 두 가지로 읽히는 요청(2.7절), push option, 목록 밖 저장소의 fetch. 실제 git이 보내는 capability를 적는다. Workflows 권한이 없는 token으로 workflow 파일을 push한다 | **끝남. 통과** ([기록](evidence/m0-s4-approvals-push-llm.md)). Workflows 권한 없는 token은 소유자가 시험. 통과 조건: 화면에 나온 저장소, branch, SHA만 도착하고 나머지는 거부된다. 기다리다 client가 끊으면 전달되지 않는다 | 붙잡기만 안 되면 바로 거부하고, 승인 뒤 저장소와 branch와 두 SHA가 모두 같은 다음 push 한 번을 받는다. 자격 증명 방식이 안 되면 D-3을 다시 연다 |
 | **S5. proxy 뒤의 prompt cache** | 같은 여러 turn 대화를 직접 연결과 proxy로 실행해 cache 토큰을 비교한다. 소유자의 실제 키가 필요하다 | 차이가 없거나 설정으로 없앨 수 있다 | proxy나 설정을 고친다. base URL이 `api.anthropic.com`이 아니면 message threads가 기본으로 꺼진다 ([pi 문서](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models-configuration.md)) |
 | **S6. Quint** | 승인 규약의 명세를 TLC로 검사하고 Rust에 재생한다. 양쪽에 버그를 심어 찾는지 본다 | **끝남. 통과** ([기록](evidence/m0-s6-quint.md)). GitHub runner에서는 아직 돌리지 않음 | |
-| **S7. 호스트 명령** | 2.7절의 조건으로 macOS에서 `docker compose`, `xcrun simctl`, `xcodebuild`를 돌린다. 중단과 세션 프로세스의 `kill -9` 뒤에 남는 것을 적는다. GUI를 Finder에서 띄웠을 때의 `PATH`를 본다. 빈 디렉터리에서 `gh pr create`가 끝까지 되는지 본다. Windows의 `docker`에 공백과 따옴표가 든 인수를 준다 | 실제로 쓸 명령이 입력 없이 돌고 필요한 환경 변수 목록이 나온다 | 안 되는 명령을 소유자에게 보인다. 샌드박스에 socket을 여는 것은 대안이 아니다 |
+| **S7. 호스트 명령** | 2.7절의 조건으로 macOS에서 `docker compose`, `xcrun simctl`, `xcodebuild`를 돌리고, 중단과 `kill -9` 뒤에 남는 것을 적는다 | **끝남. 통과** ([기록](evidence/m0-s7-host-commands.md)). 환경 변수는 `PATH`, `HOME`, `LANG`으로 충분했다. `gh pr create`와 Windows `docker`의 인수는 M3와 M4에서 본다 | |
 
 **S1의 결과.** Linux는 bwrap, macOS는 Seatbelt, Windows는 AppContainer와 Job Object로 워크스페이스 밖 쓰기, 홈 읽기, 네트워크를 막고 proxy로 가는 길만 열었다. 부모를 강제로 죽이면 떨어져 나간 자손이 Linux와 Windows에서는 끝났고 macOS에서는 갇힌 채 남았다. **실제 Windows 11, 데스크톱 Ubuntu, WSL2는 시험하지 않았다.**
 
