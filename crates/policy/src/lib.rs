@@ -1,3 +1,9 @@
 //! Every safety decision in PieCrust. Pure: no files, network, processes or clock.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
+
+pub mod domain;
+mod file;
+pub mod path;
+
+pub use file::{Policy, PolicyError, Repository};
