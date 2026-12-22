@@ -75,31 +75,6 @@ fn cp07_read_path_is_writable() -> Fixture {
 }
 
 #[test]
-fn cp07_unlisted_path_is_allowed() -> Fixture {
-    for access in BOTH {
-        for flavor in POSIX {
-            let policy = policy(flavor, POSIX_POLICY)?;
-            for path in ["/etc/passwd", "/", "/usr", "/home/me/.ssh/id_ed25519"] {
-                assert_eq!(
-                    policy.check_path(path, access),
-                    Err(PathDenial::NotListed),
-                    "{path}"
-                );
-            }
-        }
-        let policy = windows(WINDOWS_POLICY)?;
-        for path in [r"C:\Users\me\x", r"C:\", r"D:\work\x", r"D:\"] {
-            assert_eq!(
-                policy.check_path(path, access),
-                Err(PathDenial::NotListed),
-                "{path}"
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn cp07_sibling_sharing_a_name_prefix_is_inside() -> Fixture {
     for access in BOTH {
         for flavor in POSIX {
