@@ -31,17 +31,27 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 
 `scripts/check-repo-rules.sh tests`가 아래 표를 `cargo nextest list`와 비교한다. 이름이 하나라도 없으면 `gate.sh check`, `gate.sh full`, CI가 실패한다. 셋째 칸은 그 테스트가 있어야 하는 OS이고 `all`, `macos`, `linux`, `windows` 중 하나다. 읽을 수 없는 줄도 실패다. 마일스톤이 새 CP를 필수로 만들면 같은 PR에서 줄을 더한다.
 
-M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다.
+M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
 | CP | 테스트 | OS |
 |---|---|---|
-| CP-07 | `cp07_path_deny_wins` | all |
-| CP-07 | `cp07_path_adding_a_deny_never_widens` | all |
-| CP-07 | `cp07_path_macos_spelling_cannot_bypass` | all |
-| CP-07 | `cp07_path_linux_spelling_cannot_bypass` | all |
-| CP-07 | `cp07_path_windows_spelling_cannot_bypass` | all |
-| CP-07 | `cp07_path_windows_unc_and_device_are_denied` | all |
-| CP-07 | `cp07_domain_deny_wins` | all |
-| CP-07 | `cp07_domain_adding_a_deny_never_widens` | all |
-| CP-07 | `cp07_domain_spelling_cannot_bypass` | all |
-| CP-07 | `cp07_policy_file_errors_are_denied` | all |
+| CP-07 | `cp07_deny_rule_is_outvoted_or_widens_path_access` | all |
+| CP-07 | `cp07_allow_wins_over_deny_for_paths` | all |
+| CP-07 | `cp07_allow_wins_over_deny_for_hosts` | all |
+| CP-07 | `cp07_unlisted_path_is_allowed` | all |
+| CP-07 | `cp07_host_outside_the_allow_list_is_open` | all |
+| CP-07 | `cp07_host_decision_differs_from_the_stated_rule` | all |
+| CP-07 | `cp07_refusal_loses_to_an_earlier_allowance` | all |
+| CP-07 | `cp07_respelled_denied_path_is_allowed_on_posix` | all |
+| CP-07 | `cp07_respelled_denied_path_is_allowed_on_windows` | all |
+| CP-07 | `cp07_case_variant_reaches_denied_path` | all |
+| CP-07 | `cp07_other_normal_form_reaches_denied_path` | all |
+| CP-07 | `cp07_ignorable_code_point_reaches_denied_path` | all |
+| CP-07 | `cp07_short_name_alias_is_accepted` | all |
+| CP-07 | `cp07_network_or_device_path_is_interpreted` | all |
+| CP-07 | `cp07_ip_address_in_some_spelling_is_accepted_as_host` | all |
+| CP-07 | `cp07_suffix_trick_matches_allowed_domain` | all |
+| CP-07 | `cp07_text_that_is_not_toml_starts_a_session` | all |
+| CP-07 | `cp07_unknown_key_is_ignored` | all |
+| CP-07 | `cp07_unreadable_entry_is_skipped` | all |
+| CP-07 | `cp07_empty_policy_file_allows_something` | all |
