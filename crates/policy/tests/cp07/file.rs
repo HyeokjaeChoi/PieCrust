@@ -2,7 +2,7 @@ use piecrust_policy::domain::{Host, HostDenial, HostError};
 use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor};
 use piecrust_policy::{Policy, PolicyError};
 
-use crate::{Fixture, policy};
+use crate::{Fixture, parse, policy};
 
 const EXAMPLE: &str = r#"
 # Read once when the session starts.
@@ -16,7 +16,7 @@ loopback_ports = [5432, 6379]
 "#;
 
 fn error(text: &str) -> Option<PolicyError> {
-    Policy::parse(text, PathFlavor::Linux).err()
+    parse(text, PathFlavor::Linux).err()
 }
 
 fn shown<T: ToString>(items: impl IntoIterator<Item = T>) -> Vec<String> {
@@ -248,7 +248,7 @@ fn cp07_unreadable_entry_is_skipped() {
         })
     );
     assert_eq!(
-        Policy::parse(r"read_paths = ['\\server\share']", PathFlavor::Windows).err(),
+        parse(r"read_paths = ['\\server\share']", PathFlavor::Windows).err(),
         Some(PolicyError::Path {
             entry: r"\\server\share".to_owned(),
             error: PathError::NetworkOrDevice
@@ -260,7 +260,7 @@ fn cp07_unreadable_entry_is_skipped() {
 fn cp07_backslash_escape_in_a_windows_path_is_taken_for_the_path() {
     // In double quotes TOML reads `\t` as a tab, rejects `\w`, and reads `\x41` as `A`.
     // None of them may end up as a path that the user did not write.
-    let windows = |text: &str| Policy::parse(text, PathFlavor::Windows).err();
+    let windows = |text: &str| parse(text, PathFlavor::Windows).err();
     assert_eq!(
         windows(r#"read_paths = ["C:\tools"]"#),
         Some(PolicyError::Path {
@@ -390,5 +390,110 @@ fn cp07_harmless_repetition_stops_a_session() -> Fixture {
     assert_eq!(shown(policy.read_paths()), ["/a", "/b"]);
     assert_eq!(shown(policy.write_paths()), ["/b"]);
     assert_eq!(shown(policy.repositories()), ["github.com/o/n"]);
+    Ok(())
+}
+
+#[test]
+fn cp07_pattern_in_a_path_entry_is_taken_literally() -> Fixture {
+    // `/w/.env*` would name one file called `.env*` and leave `/w/.env` open.
+    for key in ["read_paths", "write_paths", "denied_paths"] {
+        for (flavor, entry, character) in [
+            (PathFlavor::Linux, "/w/.env*", '*'),
+            (PathFlavor::MacOs, "/w/.env*", '*'),
+            (PathFlavor::Linux, "/w/file?.txt", '?'),
+            (PathFlavor::MacOs, "/w/[ab]/c", '['),
+            (PathFlavor::Linux, "/w/*/[x]?", '*'),
+            (PathFlavor::Windows, r"C:\w\[ab]", '['),
+            (PathFlavor::Windows, r"C:\w\.env*", '*'),
+            (PathFlavor::Windows, r"C:\w\file?.txt", '?'),
+        ] {
+            assert_eq!(
+                parse(&format!("{key} = ['{entry}']"), flavor).err(),
+                Some(PolicyError::Path {
+                    entry: entry.to_owned(),
+                    error: PathError::ForbiddenCharacter(character)
+                }),
+                "{key} {entry}"
+            );
+        }
+    }
+    // A file may be named so. Asking about it is not a pattern.
+    let policy = policy(PathFlavor::Linux, "read_paths = ['/w']")?;
+    assert_eq!(policy.check_path("/w/.env*", Access::Read), Ok(()));
+    assert_eq!(policy.check_path("/w/[ab]/c?", Access::Read), Ok(()));
+    let policy = self::policy(PathFlavor::Windows, r"read_paths = ['C:\w']")?;
+    assert_eq!(policy.check_path(r"C:\w\[ab]", Access::Read), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn cp07_entry_that_is_not_its_path_on_disk_starts_a_session() {
+    // On this disk `/home/me/link` is a symlink to `/data`, `/Users/Me` is stored as
+    // `/Users/me`, `/gone` cannot be resolved and `/odd` gets a broken answer.
+    let disk = |path: &str| match path {
+        "/home/me/link/secret" => Some("/data/secret".to_owned()),
+        "/Users/Me/tools" => Some("/Users/me/tools".to_owned()),
+        "/gone" => None,
+        "/odd" => Some("odd".to_owned()),
+        "/longer" => Some("/longer/still".to_owned()),
+        "/shorter/still" => Some("/shorter".to_owned()),
+        other => Some(other.to_owned()),
+    };
+    for key in ["read_paths", "write_paths", "denied_paths"] {
+        for (entry, on_disk) in [
+            ("/home/me/link/secret", Some("/data/secret")),
+            ("/Users/Me/tools", Some("/Users/me/tools")),
+            ("/gone", None),
+            ("/odd", Some("odd")),
+            ("/longer", Some("/longer/still")),
+            ("/shorter/still", Some("/shorter")),
+        ] {
+            assert_eq!(
+                Policy::parse(
+                    &format!("{key} = ['/fine', '{entry}']"),
+                    PathFlavor::Linux,
+                    disk
+                )
+                .err(),
+                Some(PolicyError::Unresolved {
+                    entry: entry.to_owned(),
+                    on_disk: on_disk.map(str::to_owned)
+                }),
+                "{key} {entry}"
+            );
+        }
+        // The same places under the names the disk gives them are accepted.
+        let text = format!("{key} = ['/fine', '/data/secret', '/Users/me/tools']");
+        assert_eq!(Policy::parse(&text, PathFlavor::Linux, disk).err(), None);
+    }
+}
+
+#[test]
+fn cp07_resolver_is_asked_in_another_spelling_than_it_answers() -> Fixture {
+    // Windows answers in the `\\?\` form. The entry may use `/` and a small drive letter.
+    let mut asked = Vec::new();
+    let policy = Policy::parse(
+        "read_paths = ['c:/Tools/bin']\nwrite_paths = ['C:/work']",
+        PathFlavor::Windows,
+        |path| {
+            asked.push(path.to_owned());
+            Some(format!(r"\\?\{path}"))
+        },
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    asked.sort();
+    assert_eq!(asked, [r"C:\Tools\bin", r"C:\work"]);
+    assert_eq!(shown(policy.read_paths()), [r"C:\Tools\bin", r"C:\work"]);
+    // Another case is another name, whatever Windows does with it later.
+    assert_eq!(
+        Policy::parse("read_paths = ['c:/tools/bin']", PathFlavor::Windows, |_| {
+            Some(r"\\?\C:\Tools\bin".to_owned())
+        })
+        .err(),
+        Some(PolicyError::Unresolved {
+            entry: "c:/tools/bin".to_owned(),
+            on_disk: Some(r"\\?\C:\Tools\bin".to_owned())
+        })
+    );
     Ok(())
 }

@@ -36,12 +36,15 @@ pub enum PathError {
     EmptyComponent,
     /// `.` or `..`: the caller did not resolve the path.
     DotComponent,
-    /// macOS: under `/.vol`, `/.nofollow`, `/.resolve` and `/System/Volumes/Data` a file
-    /// has a second name. None of them is a symlink, so resolving a path leaves it.
+    /// macOS: `/etc`, `/tmp` and `/var` are symlinks, so no resolved path starts with
+    /// them. Under `/.vol`, `/.nofollow`, `/.resolve` and `/System/Volumes/Data` a file
+    /// has a second name that is not a symlink, so resolving a path leaves it.
     Alias,
     /// Windows UNC, `\\.\`, and `\\?\` for anything but a drive.
     NetworkOrDevice,
     /// Windows: one of `< > : " / | ? *` in a name. `:` is an alternate data stream.
+    /// In an entry of the policy file on any system: `*`, `?` or `[`. An entry names one
+    /// path, and a pattern would be taken as the name of a file.
     ForbiddenCharacter(char),
     /// Windows drops these, except behind `\\?\`.
     TrailingDotOrSpace,
@@ -90,7 +93,10 @@ impl ResolvedPath {
         };
         let folded: Vec<Option<String>> = names.iter().map(|name| fold(name)).collect();
         if flavor == PathFlavor::MacOs {
-            const ALIASES: [&[&str]; 4] = [
+            const ALIASES: [&[&str]; 7] = [
+                &["etc"],
+                &["tmp"],
+                &["var"],
                 &[".vol"],
                 &[".nofollow"],
                 &[".resolve"],

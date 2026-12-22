@@ -14,7 +14,7 @@ use proptest::sample::{Index, select};
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use proptest::{prop_assert, prop_assert_eq};
 
-use crate::Fixture;
+use crate::{Fixture, parse};
 
 fn forall<S: Strategy>(
     strategy: S,
@@ -41,7 +41,7 @@ where
 }
 
 fn parsed(text: &str, flavor: PathFlavor) -> Result<Policy, TestCaseError> {
-    Policy::parse(text, flavor).map_err(|error| TestCaseError::fail(format!("{error:?}\n{text}")))
+    parse(text, flavor).map_err(|error| TestCaseError::fail(format!("{error:?}\n{text}")))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -303,7 +303,7 @@ fn cp07_deny_rule_is_outvoted_or_widens_path_access() -> Fixture {
             }
             // One more deny rule never opens a path that was closed.
             denied.push(one_more);
-            if let Ok(stricter) = Policy::parse(&text(&denied), flavor)
+            if let Ok(stricter) = parse(&text(&denied), flavor)
                 && stricter.check_path(&posix(&asked), access).is_ok()
             {
                 prop_assert_eq!(decision, Ok(()));

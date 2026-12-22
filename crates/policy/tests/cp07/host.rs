@@ -2,7 +2,7 @@ use piecrust_policy::domain::{Host, HostDenial, HostError};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::{Policy, PolicyError};
 
-use crate::{Fixture, policy};
+use crate::{Fixture, parse, policy};
 
 fn canonical(text: &str) -> Result<String, HostError> {
     Host::parse(text).map(|host| host.to_string())
@@ -17,7 +17,7 @@ fn hosts(text: &str) -> Result<Policy, String> {
 }
 
 fn domain_error(entry: &str) -> Option<PolicyError> {
-    Policy::parse(&format!("domains = ['{entry}']"), PathFlavor::Linux).err()
+    parse(&format!("domains = ['{entry}']"), PathFlavor::Linux).err()
 }
 
 #[test]
@@ -450,7 +450,7 @@ fn cp07_allowed_domain_that_deny_always_beats_starts_a_session() {
     ] {
         let text = format!("domains = ['{allowed}']\ndenied_domains = ['{denied}']");
         assert_eq!(
-            Policy::parse(&text, PathFlavor::Linux).err(),
+            parse(&text, PathFlavor::Linux).err(),
             Some(PolicyError::Conflict {
                 allowed: shown.to_owned(),
                 denied: denied.to_owned()

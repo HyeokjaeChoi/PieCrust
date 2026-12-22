@@ -63,6 +63,13 @@ pub enum PolicyError {
         allowed: String,
         denied: String,
     },
+    /// The path entry is not the path that the disk has for it: `on_disk` is what the
+    /// resolver answered. Rules are compared with resolved paths, so the entry would
+    /// never apply.
+    Unresolved {
+        entry: String,
+        on_disk: Option<String>,
+    },
 }
 
 /// A git repository the session may fetch from and push to. Shown as
@@ -104,7 +111,16 @@ impl fmt::Display for Repository {
 
 impl Policy {
     /// Reads the policy file. `flavor` says how its paths are spelled.
-    pub fn parse(text: &str, flavor: PathFlavor) -> Result<Self, PolicyError> {
+    ///
+    /// `resolve` is asked about every path entry and answers with the path as the disk
+    /// has it: each symlink followed, each name in the case and form it is stored in.
+    /// For an entry that does not exist it resolves the part that does and keeps the
+    /// rest. An entry that is not its own answer, or that gets `None`, is an error.
+    pub fn parse(
+        text: &str,
+        flavor: PathFlavor,
+        mut resolve: impl FnMut(&str) -> Option<String>,
+    ) -> Result<Self, PolicyError> {
         let table = DeTable::parse(text).map_err(|error| PolicyError::Syntax(error.to_string()))?;
 
         let mut read = BTreeSet::new();
@@ -118,9 +134,11 @@ impl Policy {
         for (key, value) in table.get_ref() {
             let (key, value) = (key.get_ref().as_ref(), value.get_ref());
             match key {
-                "read_paths" => read = paths(flavor, &strings(key, value)?)?,
-                "write_paths" => write = paths(flavor, &strings(key, value)?)?,
-                "denied_paths" => denied_paths = paths(flavor, &strings(key, value)?)?,
+                "read_paths" => read = paths(flavor, &strings(key, value)?, &mut resolve)?,
+                "write_paths" => write = paths(flavor, &strings(key, value)?, &mut resolve)?,
+                "denied_paths" => {
+                    denied_paths = paths(flavor, &strings(key, value)?, &mut resolve)?;
+                }
                 "domains" => domains = patterns(&strings(key, value)?)?,
                 "denied_domains" => denied_domains = patterns(&strings(key, value)?)?,
                 "git_repositories" => repositories = repos(&strings(key, value)?)?,
@@ -195,14 +213,34 @@ fn strings<'a>(key: &str, value: &'a DeValue<'_>) -> Result<Vec<&'a str>, Policy
         .collect()
 }
 
-fn paths(flavor: PathFlavor, entries: &[&str]) -> Result<BTreeSet<ResolvedPath>, PolicyError> {
-    let parse = |entry: &&str| {
-        ResolvedPath::parse(flavor, entry).map_err(|error| PolicyError::Path {
-            entry: (*entry).to_owned(),
+fn paths(
+    flavor: PathFlavor,
+    entries: &[&str],
+    resolve: &mut impl FnMut(&str) -> Option<String>,
+) -> Result<BTreeSet<ResolvedPath>, PolicyError> {
+    let mut paths = BTreeSet::new();
+    for &entry in entries {
+        let refused = |error| PolicyError::Path {
+            entry: entry.to_owned(),
             error,
-        })
-    };
-    entries.iter().map(parse).collect()
+        };
+        let path = ResolvedPath::parse(flavor, entry).map_err(refused)?;
+        let text = path.to_string();
+        if let Some(pattern) = text.chars().find(|c| "*?[".contains(*c)) {
+            return Err(refused(PathError::ForbiddenCharacter(pattern)));
+        }
+        let on_disk = resolve(&text);
+        let answer = on_disk.as_deref();
+        if answer.and_then(|answer| ResolvedPath::parse(flavor, answer).ok()) != Some(path.clone())
+        {
+            return Err(PolicyError::Unresolved {
+                entry: entry.to_owned(),
+                on_disk,
+            });
+        }
+        paths.insert(path);
+    }
+    Ok(paths)
 }
 
 fn patterns(entries: &[&str]) -> Result<BTreeSet<HostPattern>, PolicyError> {

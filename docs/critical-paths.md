@@ -60,3 +60,6 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 | CP-07 | `cp07_macos_data_volume_name_reaches_denied_path` | all |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |
 | CP-07 | `cp07_fat_trailing_dot_or_short_name_reaches_denied_path` | all |
+| CP-07 | `cp07_macos_symlinked_root_gives_a_rule_that_never_applies` | all |
+| CP-07 | `cp07_pattern_in_a_path_entry_is_taken_literally` | all |
+| CP-07 | `cp07_entry_that_is_not_its_path_on_disk_starts_a_session` | all |

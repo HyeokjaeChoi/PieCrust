@@ -1,7 +1,7 @@
 use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor};
 use piecrust_policy::{Policy, PolicyError};
 
-use crate::{Fixture, policy};
+use crate::{Fixture, parse, policy};
 
 const POSIX: [PathFlavor; 2] = [PathFlavor::Linux, PathFlavor::MacOs];
 const BOTH: [Access; 2] = [Access::Read, Access::Write];
@@ -79,7 +79,12 @@ fn cp07_unlisted_path_is_allowed() -> Fixture {
     for access in BOTH {
         for flavor in POSIX {
             let policy = policy(flavor, POSIX_POLICY)?;
-            for path in ["/etc/passwd", "/", "/usr", "/home/me/.ssh/id_ed25519"] {
+            for path in [
+                "/private/etc/passwd",
+                "/",
+                "/usr",
+                "/home/me/.ssh/id_ed25519",
+            ] {
                 assert_eq!(
                     policy.check_path(path, access),
                     Err(PathDenial::NotListed),
@@ -560,7 +565,7 @@ fn cp07_macos_inode_path_is_interpreted() -> Fixture {
     let linux = self::policy(PathFlavor::Linux, open)?;
     assert_eq!(linux.check_path("/.vol/16777220/2", Access::Read), Ok(()));
     assert_eq!(
-        Policy::parse("read_paths = ['/.vol/16777220']", PathFlavor::MacOs).err(),
+        parse("read_paths = ['/.vol/16777220']", PathFlavor::MacOs).err(),
         Some(PolicyError::Path {
             entry: "/.vol/16777220".to_owned(),
             error: PathError::Alias
@@ -645,7 +650,7 @@ fn cp07_macos_data_volume_name_reaches_denied_path() -> Fixture {
         Ok(())
     );
     assert_eq!(
-        Policy::parse(
+        parse(
             "write_paths = ['/System/Volumes/Data/Users/me/work']",
             PathFlavor::MacOs
         )
@@ -961,11 +966,11 @@ fn cp07_flavor_reads_another_systems_path() -> Fixture {
 fn cp07_root_is_not_a_path() -> Fixture {
     for flavor in POSIX {
         let open = policy(flavor, "read_paths = ['/']")?;
-        assert_eq!(open.check_path("/etc/passwd", Access::Read), Ok(()));
+        assert_eq!(open.check_path("/private/etc/passwd", Access::Read), Ok(()));
         assert_eq!(open.check_path("/", Access::Read), Ok(()));
         let closed = policy(flavor, "denied_paths = ['/']")?;
         assert_eq!(
-            closed.check_path("/etc/passwd", Access::Read),
+            closed.check_path("/private/etc/passwd", Access::Read),
             Err(PathDenial::Denied)
         );
         assert_eq!(
@@ -1077,5 +1082,60 @@ fn cp07_short_name_or_trailing_dot_counts_as_listed() -> Fixture {
             Err(PathDenial::HoldsDenied)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn cp07_macos_symlinked_root_gives_a_rule_that_never_applies() -> Fixture {
+    // `/etc`, `/tmp` and `/var` are symlinks into `/private`. No resolved path starts
+    // with them, so a rule that does would be accepted and never apply.
+    for (key, entry) in [
+        ("denied_paths", "/etc/ssh"),
+        ("denied_paths", "/tmp/secret"),
+        ("read_paths", "/var/db"),
+        ("write_paths", "/TMP"),
+        ("denied_paths", "/Etc"),
+    ] {
+        assert_eq!(
+            parse(&format!("{key} = ['{entry}']"), PathFlavor::MacOs).err(),
+            Some(PolicyError::Path {
+                entry: entry.to_owned(),
+                error: PathError::Alias
+            }),
+            "{key} {entry}"
+        );
+    }
+    let open = "read_paths = ['/']";
+    let policy = policy(PathFlavor::MacOs, open)?;
+    for path in ["/etc/ssh/key", "/tmp", "/var/db/x", "/VAR/db", "/Etc/hosts"] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::Alias),
+            "{path}"
+        );
+    }
+    for path in [
+        "/private/etc/ssh/key",
+        "/private/tmp/x",
+        "/private/var",
+        "/etcetera",
+        "/usr/etc",
+        "/variable/x",
+        "/tmpfs",
+    ] {
+        assert_eq!(policy.check_path(path, Access::Read), Ok(()), "{path}");
+    }
+    // Elsewhere they are directories.
+    let linux = self::policy(
+        PathFlavor::Linux,
+        "read_paths = ['/etc', '/tmp', '/var']\ndenied_paths = ['/etc/ssh']",
+    )?;
+    for path in ["/etc/hosts", "/tmp/x", "/var/db"] {
+        assert_eq!(linux.check_path(path, Access::Read), Ok(()), "{path}");
+    }
+    assert_eq!(
+        linux.check_path("/etc/ssh/key", Access::Read),
+        Err(PathDenial::Denied)
+    );
     Ok(())
 }
