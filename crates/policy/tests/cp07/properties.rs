@@ -275,6 +275,12 @@ fn cp07_deny_rule_is_outvoted_or_widens_path_access() -> Fixture {
             };
             read.retain(|allowed| !dead(allowed));
             write.retain(|allowed| !dead(allowed));
+            // So is a read path under a write path.
+            read.retain(|read| {
+                !write
+                    .iter()
+                    .any(|write| read.len() > write.len() && starts_with_ignoring_case(read, write))
+            });
             let text = |denied: &[Vec<&str>]| {
                 list("read_paths", &read)
                     + &list("write_paths", &write)

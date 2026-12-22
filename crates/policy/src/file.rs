@@ -13,9 +13,12 @@
 //! Every key may be left out and then lists nothing. Anything else in the file is an
 //! error, and an error means the session does not start.
 //!
-//! A path covers everything under it. An allowed domain is that one host, and `*.` in
-//! front makes it the names under the host instead. A denied domain closes the host and
-//! every name under it.
+//! A path is one resolved path, not a pattern, and covers everything under it. A write
+//! path can also be read. To keep part of a write path from being written, deny it or
+//! list the writable parts one by one: a read path under a write path is an error.
+//!
+//! An allowed domain is that one host, and `*.` in front makes it the names under the
+//! host instead. A denied domain closes the host and every name under it.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -58,7 +61,11 @@ pub enum PolicyError {
     Repository(String),
     /// Not a port number from 1 to 65535.
     Port(String),
-    /// Deny always wins, so the allowed entry could never apply.
+    /// `allowed` opens what `denied` is there to keep closed.
+    ///
+    /// For a denied path or domain the deny always wins, so the allowed entry could
+    /// never apply. For a read path under a write path, which is what `denied` then
+    /// holds, the write path wins and the files would stay writable.
     Conflict {
         allowed: String,
         denied: String,
@@ -147,9 +154,10 @@ impl Policy {
             }
         }
 
-        no_dead_entry(&read, &denied_paths, ResolvedPath::is_under)?;
-        no_dead_entry(&write, &denied_paths, ResolvedPath::is_under)?;
-        no_dead_entry(&domains, &denied_domains, HostPattern::is_within)?;
+        no_conflict(&read, &denied_paths, ResolvedPath::is_under)?;
+        no_conflict(&write, &denied_paths, ResolvedPath::is_under)?;
+        no_conflict(&write, &read, |write, read| read.is_below(write))?;
+        no_conflict(&domains, &denied_domains, HostPattern::is_within)?;
 
         Ok(Self {
             paths: PathRules::new(flavor, read, write, denied_paths),
@@ -275,17 +283,14 @@ fn ports(key: &str, value: &DeValue<'_>) -> Result<BTreeSet<NonZeroU16>, PolicyE
         .collect()
 }
 
-/// An allowed entry that some denied entry always beats is a mistake in the file.
-fn no_dead_entry<T: fmt::Display>(
+/// Two entries of which one could never do what it says are a mistake in the file.
+fn no_conflict<T: fmt::Display>(
     allowed: &BTreeSet<T>,
     denied: &BTreeSet<T>,
-    always_beaten_by: impl Fn(&T, &T) -> bool,
+    conflicts_with: impl Fn(&T, &T) -> bool,
 ) -> Result<(), PolicyError> {
     for allowed in allowed {
-        if let Some(denied) = denied
-            .iter()
-            .find(|denied| always_beaten_by(allowed, denied))
-        {
+        if let Some(denied) = denied.iter().find(|denied| conflicts_with(allowed, denied)) {
             return Err(PolicyError::Conflict {
                 allowed: allowed.to_string(),
                 denied: denied.to_string(),

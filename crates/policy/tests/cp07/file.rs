@@ -497,3 +497,50 @@ fn cp07_resolver_is_asked_in_another_spelling_than_it_answers() -> Fixture {
     );
     Ok(())
 }
+
+#[test]
+fn cp07_read_entry_under_a_write_entry_stays_writable() -> Fixture {
+    // A write path can also be read. `/w/.git` in the read list under `/w` in the write
+    // list reads like "read only" and would leave the hooks writable.
+    for (flavor, write, read) in [
+        (PathFlavor::Linux, "/w", "/w/.git"),
+        (PathFlavor::MacOs, "/w", "/w/.git/hooks"),
+        (PathFlavor::Linux, "/", "/usr"),
+        // Some file system takes these for names under the write path.
+        (PathFlavor::MacOs, "/w", "/W/.git"),
+        (PathFlavor::Linux, "/w/long name", "/w/LONGNA~1/x"),
+        (PathFlavor::Windows, r"C:\w", r"C:\W\.git"),
+    ] {
+        let text = format!("write_paths = ['{write}']\nread_paths = ['{read}']");
+        assert_eq!(
+            parse(&text, flavor).err(),
+            Some(PolicyError::Conflict {
+                allowed: write.to_owned(),
+                denied: read.to_owned()
+            }),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        parse(
+            "read_paths = ['/usr/lib', '/w/.git', '/x']\nwrite_paths = ['/a', '/w', '/z']",
+            PathFlavor::Linux
+        )
+        .err(),
+        Some(PolicyError::Conflict {
+            allowed: "/w".to_owned(),
+            denied: "/w/.git".to_owned()
+        })
+    );
+    // The other way round says what it does: one writable directory in a readable tree.
+    let policy = policy(
+        PathFlavor::Linux,
+        "read_paths = ['/w', '/wx/.git', '/W']\nwrite_paths = ['/w/out', '/w']",
+    )?;
+    assert_eq!(policy.check_path("/w/out/x", Access::Write), Ok(()));
+    assert_eq!(
+        policy.check_path("/wx/.git/x", Access::Write),
+        Err(PathDenial::NotListed)
+    );
+    Ok(())
+}

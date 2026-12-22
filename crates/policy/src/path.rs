@@ -121,6 +121,11 @@ impl ResolvedPath {
     pub(crate) fn is_under(&self, root: &Self) -> bool {
         cover(root, self) != Cover::Outside
     }
+
+    /// Whether `self` is under `root`, in some spelling, and not `root` itself.
+    pub(crate) fn is_below(&self, root: &Self) -> bool {
+        self.names.len() > root.names.len() && self.is_under(root)
+    }
 }
 
 impl fmt::Display for ResolvedPath {
