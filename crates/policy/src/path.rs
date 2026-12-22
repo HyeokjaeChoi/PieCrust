@@ -236,6 +236,11 @@ fn fold(name: &str) -> String {
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
         .filter(|c| !IGNORABLE.iter().any(|range| range.contains(c)))
+        .map(|c| match c {
+            // The old Georgian capitals lower to Nuskhuri here and to Mkhedruli on HFS+.
+            '\u{2d00}'..='\u{2d25}' => char::from_u32(u32::from(c) - 0x2d00 + 0x10d0).unwrap_or(c),
+            _ => c,
+        })
         .collect()
 }
 

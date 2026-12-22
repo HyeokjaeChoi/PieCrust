@@ -3,6 +3,7 @@
 //! Expected values are constants or stated properties, never output of the crate.
 //! Each name says what is broken when the test fails.
 
+mod collisions;
 mod file;
 mod host;
 mod path;
