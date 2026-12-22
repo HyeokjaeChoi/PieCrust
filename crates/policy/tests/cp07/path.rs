@@ -804,12 +804,13 @@ fn cp07_trailing_dot_or_space_is_accepted() -> Fixture {
     for path in [r"C:\work\ a", r"C:\work\.a", r"C:\work\a.b c"] {
         assert_eq!(policy.check_path(path, Access::Write), Ok(()), "{path:?}");
     }
-    // Other systems keep such names apart.
+    // Other systems take such a name, and a FAT volume mounted there drops the dot.
     let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
     assert_eq!(
         policy.check_path("/work/.git./hooks", Access::Write),
-        Ok(())
+        Err(PathDenial::Denied)
     );
+    assert_eq!(policy.check_path("/work/src/a.", Access::Write), Ok(()));
     Ok(())
 }
 
@@ -935,8 +936,9 @@ fn cp07_long_name_with_a_tilde_is_refused() -> Fixture {
             "{name}"
         );
     }
+    // Elsewhere a short-shaped name is an ordinary one, where no denied name is beside it.
     let policy = self::policy(PathFlavor::Linux, POSIX_POLICY)?;
-    assert_eq!(policy.check_path("/work/GIT~1", Access::Write), Ok(()));
+    assert_eq!(policy.check_path("/work/src/GIT~1", Access::Write), Ok(()));
     Ok(())
 }
 
@@ -997,5 +999,83 @@ denied_paths = ['C:/work/sub\.git']
         shown(policy.read_paths()),
         [r"C:\other", r"C:\tools", r"C:\work\sub", r"D:\"]
     );
+    Ok(())
+}
+
+#[test]
+fn cp07_fat_trailing_dot_or_short_name_reaches_denied_path() -> Fixture {
+    // A FAT volume mounted on Linux drops the dots at the end of a name and also answers
+    // to the short name it made up for a long one. A Windows file server drops spaces too.
+    let text = "read_paths = ['/mnt/usb']\ndenied_paths = ['/mnt/usb/long secret dir']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        for path in [
+            "/mnt/usb/long secret dir./key",
+            "/mnt/usb/long secret dir.../key",
+            "/mnt/usb/long secret dir /key",
+            "/mnt/usb/long secret dir. ./key",
+            "/mnt/usb/LONG SECRET DIR.",
+            "/mnt/usb/LONGSE~1/key",
+            "/mnt/usb/longse~1",
+            "/mnt/usb/LO1A2B~1/key",
+            "/mnt/usb/LONGSE~1./key",
+            "/mnt/usb/LONGSE~1.DIR/key",
+            // The short name may also belong to a directory on the way.
+            "/mnt/USB~1/long secret dir/key",
+        ] {
+            assert_eq!(
+                policy.check_path(path, Access::Read),
+                Err(PathDenial::Denied),
+                "{path}"
+            );
+        }
+        for path in [
+            // A dot or a space inside a name is part of it.
+            "/mnt/usb/long secret dir.x/key",
+            "/mnt/usb/long secret dir .x",
+            "/mnt/usb/.long secret dir",
+            // Too long, or without the number, to be a short name.
+            "/mnt/usb/LONGSECRE~1",
+            "/mnt/usb/LONGSE~1.DIRS",
+            "/mnt/usb/LONGSE~",
+            "/mnt/usb/LONGSE~X",
+            // A short name stands for one name, not for the names below it.
+            "/mnt/usb/other/LONGSE~1",
+            "/mnt/usb/LONGSE~1x/long secret dir",
+        ] {
+            assert_eq!(policy.check_path(path, Access::Read), Ok(()), "{path}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_short_name_or_trailing_dot_counts_as_listed() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        // These may be `/work` on a FAT volume and another directory elsewhere.
+        for path in ["/WORK~1/src", "/work./src", "/work /src"] {
+            assert_eq!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::SpellingDiffers),
+                "{path}"
+            );
+        }
+        // Under the exact write path such a name is an ordinary file.
+        assert_eq!(
+            policy.check_path("/work/src/NOTES~1.TXT", Access::Write),
+            Ok(())
+        );
+        assert_eq!(policy.check_path("/work/notes.", Access::Write), Ok(()));
+        // Unless it may be the denied one.
+        assert_eq!(
+            policy.check_path("/work/GIT~1/hooks/pre-commit", Access::Write),
+            Err(PathDenial::Denied)
+        );
+        assert_eq!(
+            policy.check_path("/work/GIT~1", Access::Write),
+            Err(PathDenial::HoldsDenied)
+        );
+    }
     Ok(())
 }

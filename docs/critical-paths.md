@@ -59,3 +59,4 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 | CP-07 | `cp07_macos_magic_root_name_reaches_denied_path` | all |
 | CP-07 | `cp07_macos_data_volume_name_reaches_denied_path` | all |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |
+| CP-07 | `cp07_fat_trailing_dot_or_short_name_reaches_denied_path` | all |

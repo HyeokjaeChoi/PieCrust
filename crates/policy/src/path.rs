@@ -74,7 +74,9 @@ pub struct ResolvedPath {
     text: String,
     /// Root first. On Windows the first name is the drive, such as `C:`.
     names: Vec<String>,
-    folded: Vec<String>,
+    /// The names as the deny rules compare them. `None` is a name shaped like a short
+    /// name, which may be the second name of any file beside it.
+    folded: Vec<Option<String>>,
 }
 
 impl ResolvedPath {
@@ -86,7 +88,7 @@ impl ResolvedPath {
             PathFlavor::Linux | PathFlavor::MacOs => (text.to_owned(), posix_names(text)?),
             PathFlavor::Windows => windows_names(text)?,
         };
-        let folded: Vec<String> = names.iter().map(|name| fold(name)).collect();
+        let folded: Vec<Option<String>> = names.iter().map(|name| fold(name)).collect();
         if flavor == PathFlavor::MacOs {
             const ALIASES: [&[&str]; 4] = [
                 &[".vol"],
@@ -94,7 +96,10 @@ impl ResolvedPath {
                 &[".resolve"],
                 &["system", "volumes", "data"],
             ];
-            let starts_with = |alias: &&[&str]| folded.iter().take(alias.len()).eq(*alias);
+            let starts_with = |alias: &&[&str]| {
+                let names = folded.iter().take(alias.len()).map(Option::as_deref);
+                names.eq(alias.iter().copied().map(Some))
+            };
             if ALIASES.iter().any(starts_with) {
                 return Err(PathError::Alias);
             }
@@ -227,11 +232,20 @@ fn is_short_name_shaped(name: &str) -> bool {
 }
 
 /// Two names that some file system treats as one get the same fold. The fold is coarser
-/// than any one file system: compatibility decomposition, case, and ignorable code
-/// points all go. It is only ever used to refuse.
-fn fold(name: &str) -> String {
+/// than any one file system: compatibility decomposition, case, ignorable code points
+/// and the dots and spaces at the end all go. It is only ever used to refuse.
+///
+/// `None` is a name that FAT or NTFS may have made up as the short form of a long one.
+/// Which long one cannot be told from the text, so it is taken to match any.
+fn fold(name: &str) -> Option<String> {
+    // FAT drops the dots at the end of a name and Windows the spaces as well.
+    let name = name.trim_end_matches(['.', ' ']);
+    if is_short_name_shaped(name) {
+        return None;
+    }
     // Lower, upper, lower: upper and lower alone leave U+1E9E apart from `ss`.
-    name.nfkd()
+    let folded = name
+        .nfkd()
         .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
@@ -241,7 +255,8 @@ fn fold(name: &str) -> String {
             '\u{2d00}'..='\u{2d25}' => char::from_u32(u32::from(c) - 0x2d00 + 0x10d0).unwrap_or(c),
             _ => c,
         })
-        .collect()
+        .collect();
+    Some(folded)
 }
 
 /// Unicode `Default_Ignorable_Code_Point`. HFS+ ignores some of these in names and
@@ -276,9 +291,14 @@ enum Cover {
 }
 
 fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
+    let may_be_same = |(root, name): (&Option<String>, &Option<String>)| {
+        root.is_none() || name.is_none() || root == name
+    };
     if path.names.starts_with(&root.names) {
         Cover::Exact
-    } else if path.folded.starts_with(&root.folded) {
+    } else if root.folded.len() <= path.folded.len()
+        && root.folded.iter().zip(&path.folded).all(may_be_same)
+    {
         Cover::Folded
     } else {
         Cover::Outside
