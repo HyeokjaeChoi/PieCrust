@@ -54,6 +54,8 @@ pub enum PathError {
     /// Windows device name such as `NUL` or `COM1`, with or without an extension.
     ReservedName,
     /// Windows 8.3 form such as `PROGRA~1`, which may be a second name of another file.
+    /// In an entry of the policy file on any system: a FAT volume gives such names too,
+    /// so in deny matching the entry would stand for every name beside it.
     ShortName,
 }
 
@@ -132,6 +134,11 @@ impl ResolvedPath {
     /// Whether `self` is under `root`, in some spelling, and not `root` itself.
     pub(crate) fn is_below(&self, root: &Self) -> bool {
         self.names.len() > root.names.len() && self.is_under(root)
+    }
+
+    /// Whether some name may be the short form of any other name in its directory.
+    pub(crate) fn has_short_name(&self) -> bool {
+        self.folded.contains(&None)
     }
 
     /// The directories above this path, from the root down.

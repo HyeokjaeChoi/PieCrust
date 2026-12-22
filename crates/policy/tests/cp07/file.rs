@@ -578,3 +578,31 @@ fn cp07_repository_name_of_any_length_is_accepted() {
     let (refused, entry) = error(39, 101);
     assert_eq!(refused, Some(PolicyError::Repository(entry)));
 }
+
+#[test]
+fn cp07_short_name_in_an_entry_matches_every_name_beside_it() {
+    // In deny matching a name shaped like a short name stands for any name, because it
+    // may be the second name of any file beside it. As an entry it would close, or make
+    // doubtful, every directory next to the one it names.
+    for key in ["read_paths", "write_paths", "denied_paths"] {
+        for flavor in [PathFlavor::Linux, PathFlavor::MacOs] {
+            for entry in ["/w/BACKUP~1", "/OUT~2/x", "/w/a~1.txt/y", "/w/backup~1."] {
+                assert_eq!(
+                    parse(&format!("{key} = ['{entry}']"), flavor).err(),
+                    Some(PolicyError::Path {
+                        entry: entry.to_owned(),
+                        error: PathError::ShortName
+                    }),
+                    "{key} {entry}"
+                );
+            }
+            for entry in ["/w/backup~", "/w/a~b", "/w/verylongname~1", "/w/a~1.text"] {
+                assert_eq!(
+                    parse(&format!("{key} = ['{entry}']"), flavor).err(),
+                    None,
+                    "{key} {entry}"
+                );
+            }
+        }
+    }
+}

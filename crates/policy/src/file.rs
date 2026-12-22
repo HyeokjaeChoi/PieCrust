@@ -282,6 +282,9 @@ fn paths(
         if let Some(pattern) = text.chars().find(|c| "*?[".contains(*c)) {
             return Err(refused(PathError::ForbiddenCharacter(pattern)));
         }
+        if path.has_short_name() {
+            return Err(refused(PathError::ShortName));
+        }
         let on_disk = resolve(&text);
         let answer = on_disk.as_deref();
         if answer.and_then(|answer| ResolvedPath::parse(flavor, answer).ok()) != Some(path.clone())
