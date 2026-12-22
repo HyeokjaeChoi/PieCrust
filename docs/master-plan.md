@@ -212,14 +212,14 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 - **샌드박스의 환경.** 환경 변수는 상속하지 않고 허용 목록으로 만든다. 제어 터미널이나 console 없이 시작한다. stderr도 pipe로 받아 `policy::display`를 거친다.
 - **파일 위치.** 설정은 세션마다 새 디렉터리에 만들어 읽기 전용으로 보여 준다. 승인 기록, 색인, 잠금, 정책 파일은 샌드박스가 닿지 못하는 사용자 설정 위치에 둔다. socket과 token은 홈 바로 아래의 짧은 사용자 전용 디렉터리에 둔다. macOS는 socket 경로를 104바이트까지만 받아 설정 위치 아래의 긴 이름이 들어가지 않았다(로컬 확인). 시작할 때 길이를 검사한다. 샌드박스가 쓸 수 있는 곳의 파일은 handle 기준으로 열고 symlink를 따라가지 않는다.
 - **proxy.** pi가 가진 가짜 키는 세션마다 만든 임의의 token이다. 실행 인수가 아니라 주입한 설정 파일로 준다. proxy는 token과 `Host`를 확인하고, **원격으로 가는 요청을 새로 만든다.** 정해진 method와 경로, 허용 목록의 header만 옮기고 진짜 키를 붙인다. redirect는 따르지 않는다. 키를 훔치지 못해도 proxy로 키를 **쓰는** 것이 같은 피해를 내기 때문이다(추론).
-- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 S3의 가짜 서버가 받은 요청으로 만든다.
+- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다.
 - **자기 보호.** PieCrust 실행 파일이나 pi 사본이 워크스페이스 안에 있으면 시작을 거부한다. PieCrust를 고칠 때는 다른 clone에서 빌드한 것을 쓴다. core dump와 debugger 부착을 막고 주입용 환경 변수(`LD_*`, `DYLD_*`)를 지운다.
 
 ### 2.7 안에서 하는 일, 승인받고 밖으로 나가는 일
 
 왜 이 구성인가는 [ADR 0004](adr/0004-boundary-crossings.md)에 있다.
 
-**세 `Action`은 같은 길을 지난다.** 안쪽의 요청이 proxy에 오면 세션 token을 확인하고, `policy`가 해석하고, ID와 `Action`을 저장하고, UI가 모든 필드를 자르지 않고 보여 준다. 승인되면 의도를 디스크에 기록한 뒤 수행한다. 거부, 만료, 해석 실패, 중단은 모두 수행하지 않는 쪽으로 끝난다. push와 호스트 명령은 요청한 쪽의 연결이 끊겨도 그렇다. 시작한 뒤 결과를 듣기 전에 죽으면 "결과 알 수 없음"이고 다시 하지 않는다. 같은 `Action`이 다시 요청되면 화면이 그 사실을 적는다. 화면에는 한 번에 하나만 뜨고 대기열이 차면 거부한다. 확장이 띄운 dialog와 구별되는 고정 표시와 "거부하고 세션 중지"가 있다.
+**세 `Action`은 같은 길을 지난다.** 확장도 pi의 dialog가 아니라 proxy에 요청한다. dialog로 물으면 사용자가 중단해도 밖에서 알 수 없어 승인한 명령이 그대로 실행됐다([S4](evidence/m0-s4-approvals-push-llm.md)). 기다리는 동안 proxy는 1분마다 한 바이트를 보낸다. 그러지 않으면 Node가 302초에 포기한다. pi의 출력은 모두 위조될 수 있으므로 승인으로 받지 않는다. 안쪽의 요청이 proxy에 오면 세션 token을 확인하고, `policy`가 해석하고, ID와 `Action`을 저장하고, UI가 모든 필드를 자르지 않고 보여 준다. 승인되면 의도를 디스크에 기록한 뒤 수행한다. 거부, 만료, 해석 실패, 중단은 모두 수행하지 않는 쪽으로 끝난다. push와 호스트 명령은 요청한 쪽의 연결이 끊겨도 그렇다. 시작한 뒤 결과를 듣기 전에 죽으면 "결과 알 수 없음"이고 다시 하지 않는다. 같은 `Action`이 다시 요청되면 화면이 그 사실을 적는다. 화면에는 한 번에 하나만 뜨고 대기열이 차면 거부한다. 확장이 띄운 dialog와 구별되는 고정 표시와 "거부하고 세션 중지"가 있다.
 
 **승인 필드는 고쳐서 보여 주지 않고 거부한다.** 표시용 변환이 값을 바꾸는 필드가 하나라도 있으면 해석 실패다. 그래야 본 것과 실행되는 것이 같다. 예외는 호스트 명령 인수의 줄바꿈 하나다. PR 본문에 필요하기 때문이고, 이어지는 줄에는 표시를 붙여 인수 둘로 보이지 않게 한다. 빈 문자열과 앞뒤 공백도 보이게 그린다. host는 ASCII 소문자로만 저장하고 보여 준다. 유사 글자를 쓴 도메인은 `xn--` 형태로 드러난다.
 
@@ -234,7 +234,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 **강제 push는 proxy가 알아낼 수 없다.** 보통 push와 요청의 모양이 같다(로컬 확인). 그래서 막는다고 약속하지 않는다. 있는 branch를 옮기는 push의 화면에는 언제나 "기존 commit이 사라질 수 있다"를 붙이고 이전 SHA를 기록한다. 지켜야 할 branch는 원격의 branch 보호로 지킨다.
 
-100초 붙잡아도 git은 끊지 않았고, git의 응답 형식(`ng`)으로 거부하면 이유가 사용자에게 보였다(로컬 확인, 원격은 GitHub가 아님).
+**확인한 것**([S4](evidence/m0-s4-approvals-push-llm.md)). 420초 붙잡았다가 승인한 push를 GitHub가 받았고, 로컬에서는 1800초까지 됐다. 원격에는 승인한 **뒤에** 연결한다. GitHub는 시작만 하고 멈춘 업로드를 10초에 끊는다. 거부는 HTTP 200에 git의 `ng` 응답으로 한다. 403은 이유가 사용자에게 보이지 않는다.
 
 **호스트 명령**
 
@@ -261,20 +261,20 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 **도메인.** 허용되지 않은 host로 가는 연결을 proxy가 붙잡고 묻는다. 승인하면 그 host의 443 port가 이 세션 동안 열린다. **요청은 연결이 아니라 host에 묶인다.** 같은 host를 기다리는 연결은 요청 하나로 합치고, 연결이 끊겨도 요청은 남는다. pip은 15초면 끊으므로(로컬 확인) 그러지 않으면 사람의 답과 살아 있는 연결이 만나지 못한다. 승인 뒤의 재시도가 지나간다. 정책 파일이 거부한 host와 이 세션에서 이미 거부한 host는 묻지 않고 막는다. LLM host도 묻지 않고 막는다. 공격자의 키로 직접 붙는 통로가 되기 때문이다. proxy가 이름을 풀고, 사설이나 loopback 주소면 거부하고, 확인한 그 주소로 접속한다. 허용한 host를 거쳐 다른 곳으로 가는 것은 막지 못한다.
 
-**워크스페이스에 남는 덫.** 사용자가 나중에 호스트에서 git이나 편집기를 쓰면 심어 둔 명령이 돌 수 있다. 지킬 것은 파일 이름이 아니라 **호스트의 git이 어느 설정과 hook을 읽는가**다. `.git/hooks`와 `.git/config`를 읽기 전용으로 두어도, `.git/commondir`을 쓰거나 `.git`을 통째로 바꾸면 호스트의 `git status`가 심은 명령을 실행했다(로컬 확인). 정확히 무엇을 막을지는 S3의 결과로 정하고, 다 막지 못하면 경계가 아니라고 README에 적는다. 두 파일만 막은 상태에서 commit과 push는 되고 `push -u`의 upstream 기록, `remote add`, `git config`는 실패한다(로컬 확인). 편집기 작업 파일의 덫도 README에 적는다.
+**워크스페이스에 남는 덫.** 사용자가 나중에 호스트에서 git이나 편집기를 쓰면 심어 둔 명령이 돌 수 있다. 지킬 것은 파일 이름이 아니라 **호스트의 git이 어느 설정과 hook을 읽는가**다. `.git/hooks`와 `.git/config`를 읽기 전용으로 두어도, `.git/commondir`을 쓰거나 `.git`을 통째로 바꾸면 호스트의 `git status`가 심은 명령을 실행했다(로컬 확인). 그래서 `.git`은 허용 목록으로만 쓰게 한다([ADR 0006](adr/0006-default-sandbox-policy.md)). 함정 20가지가 모두 막혔지만 남는 것이 넷 있어 경계가 아니라고 README에 적는다. 편집기 작업 파일의 덫도 README에 적는다.
 
 ### 2.8 열린 충돌과 처리
 
 | 충돌 | 결정 | 확인할 가장 작은 시험과 대안 |
 |---|---|---|
-| **Toolchain.** rune은 1.99.1을 고정했다 ([파일](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/rust-toolchain.toml)). rustc 1.100.0에서 테스트 194개가 실패한다는 이슈가 열려 있고 ([#6275](https://github.com/anomalyco/rune/issues/6275)) 원인은 모른다 | 1.100.1을 먼저 시도한다. 작업공간 전체가 toolchain 하나를 쓴다 | S2가 두 toolchain을 나란히 비교한다. 1.99.1만 통과하면 아래 표 |
+| **Toolchain.** rune은 1.99.1을 고정했다 ([파일](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/rust-toolchain.toml)). rustc 1.100.0에서 테스트 194개가 실패한다는 이슈가 열려 있고 ([#6275](https://github.com/anomalyco/rune/issues/6275)) 원인은 모른다 | **1.100.1로 정했다** ([ADR 0005](adr/0005-rust-toolchain.md)). 작업공간 전체가 toolchain 하나를 쓴다 | S2에서 둘 다 통과했다. 나중에 되돌려야 하면 아래 표 |
 | **`node:test`와 vitest** | `node:test` ([Node 24](https://nodejs.org/docs/latest-v24.x/api/test.html)) | 4.4절 |
 | **pi와 7일 규칙.** 1.11.0은 2026-12-21T22:22:18Z에 배포됐다 ([npm](https://registry.npmjs.org/@earendil-works/pi-coding-agent)) | 2026-12-11에 배포된 1.10.0으로 시작한다. RPC, 설정, diff는 그 버전에서 다시 확인했다 | 1.11.0은 2026-12-28T22:22:18Z 뒤에 보통의 업그레이드 PR로 온다 |
 
 1.99.1로 가면 1.100에만 있는 것을 이렇게 바꾼다: Cargo의 미사용 의존성 lint는 cargo-shear로, lint 상속 검사는 `arch-check.mjs`로, `registry.global-min-publish-age`는 "`Cargo.lock`은 Renovate PR로만"으로, `DropGuard`와 Windows `main_thread_handle`은 직접 쓴 작은 코드로.
 
 - 1.100.0은 쓰지 않는다. 1.100.1이 타입 추론 회귀를 고쳤다 ([릴리스 노트](https://github.com/rust-lang/rust/blob/main/RELEASES.md)). 1.99.1을 쓰면 aarch64에서 `opt-level = 1`을 금지한다. 안전한 코드를 잘못 컴파일한다 ([rune Cargo.toml](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/Cargo.toml)).
-- `rust-toolchain.toml`은 rustup의 cargo만 읽는다. Homebrew의 cargo가 `PATH` 앞에 있으면 고정이 조용히 무시된다(로컬 확인). `gate.sh`는 `rustup run <고정값> cargo`로 부른다.
+- `rust-toolchain.toml`은 rustup의 cargo만 읽는다. Homebrew의 cargo가 `PATH` 앞에 있으면 고정이 조용히 무시된다(로컬 확인). `rustup run <고정값> cargo`도 고정하지 못한다. `PATH` 앞의 Homebrew `rustc`와 clippy를 쓴다. `gate.sh`는 고정한 toolchain의 `bin`을 `PATH` 맨 앞에 두고 `rustc -V`가 다르면 멈춘다.
 
 ## 3. Critical path
 
@@ -314,7 +314,7 @@ M1a에서 [`critical-paths.md`](critical-paths.md)로 옮겼다. 그 파일이 �
 |---|---|---|---|
 | property | JSONL 분할, 경로, 도메인, pkt-line, 호스트 명령 요청, 표시용 변환, 기록 복구, 증분 렌더 = 전체 렌더 | proptest | M1a부터 대상이 생길 때 |
 | 명세 | 승인 규약의 모든 순서(작은 범위) | Quint, `quint verify` | M3. 쓰기는 M2a와 나란히 |
-| 재생 | 명세가 만든 순서를 실제 `policy::approval::step`에 | quint-connect | M3 |
+| 재생 | 명세가 만든 순서를 실제 `policy::approval::step`에 | 직접 쓴 재생 테스트 | M3 |
 | mutation | `policy` 전체, `core` 상태기계, `pi` 해석 | cargo-mutants | M1a `policy`의 바뀐 줄, M3 하한선 |
 | 탈출 | 실제 샌드박스 | `testkit`의 공격용 probe | M1b macOS, M4 전체 |
 | e2e | 실제 앱과 세션 프로세스, 고정된 pi, 실제 샌드박스, 가짜 서버 | nextest | M1b |
@@ -334,14 +334,12 @@ UNC와 장치 경로는 파일 시스템을 건드리기 **전에** 문자열로
 | 대상 | 확인하는 방법 | 한계 |
 |---|---|---|
 | 명세 | `quint verify --backend tlc`. 유한한 명세의 모든 상태를 방문한다 ([Quint](https://quint-lang.org/docs/model-checkers)) | 정한 범위 안에서만 |
-| Rust의 `step` | quint-connect가 명세를 모의 실행해 만든 순서를 재생 ([README](https://docs.rs/crate/quint-connect/latest/source/README.md)) | **재생한 순서만.** 나머지는 property test와 mutation이 맡는다 |
+| Rust의 `step` | 명세가 만든 순서 파일을 읽어 재생하는 작은 테스트를 직접 쓴다 | **재생한 순서만.** 나머지는 property test와 mutation이 맡는다 |
 | 샌드박스, proxy, 실행기 | 이 층에서는 확인하지 않는다 | component 테스트와 탈출 시험 |
 
-기본 backend인 Apalache는 정한 단계 수까지만 보므로 TLC를 고른다. Java 21 이상이 필요하고, TLC를 골라도 처음에 Apalache 배포판을 받는다 ([변경 기록](https://github.com/quint-co/quint/blob/main/CHANGELOG.md)). 재생에는 `PATH`의 `quint`만 있으면 된다. `mutation-critical` job에도 `quint`를 설치한다. 없으면 `policy::approval`의 mutation 결과에 재생이 빠진다. Quint는 루트 `package.json`에 고정한다. 실행 중에 받는 파일을 고정하는 방법은 S6에서 본다(미확인).
+기본 backend인 Apalache는 정한 단계 수까지만 보므로 TLC를 고른다. Java 21 이상이 필요하고, TLC를 골라도 처음에 Apalache 배포판을 받는다 ([변경 기록](https://github.com/quint-co/quint/blob/main/CHANGELOG.md)). 순서 파일 20개를 커밋하므로 `cargo test`와 `mutation-critical`에는 Quint가 필요 없다. Quint는 `package.json`에 고정하고, Quint가 실행 중에 받는 파일은 스크립트가 SHA-256으로 확인해 먼저 받는다. 왜 이 구성인가는 [ADR 0008](adr/0008-quint-spec.md)에 있다.
 
-quint-connect는 0.1.2이고 그것이 쓰는 `--mbt`는 실험적이라고 적혀 있다. 안 되면 `quint run`이 내보낸 순서 파일을 읽는 작은 테스트를 직접 쓴다.
-
-**동작.** 세 종류의 요청 도착, UI의 승인과 거부, UI의 연결과 이탈, 만료, 요청자의 연결 종료, 중단, 의도 기록, 수행 시작, 결과 도착, 세션 프로세스의 충돌과 재시작, 재시작 전의 답을 쥔 UI. 요청 3, 대기 상한 2, UI 2, 충돌 1로 시작한다. 상한이 요청 수보다 작아야 대기열 초과가 일어난다. 상태가 너무 많으면 S6의 측정으로 줄인다.
+**동작.** 세 종류의 요청 도착, UI의 승인과 거부, UI의 연결과 이탈, 만료, 요청자의 연결 종료, 중단, 의도 기록, 수행 시작, 결과 도착, 세션 프로세스의 충돌과 재시작, 재시작 전의 답을 쥔 UI. PR은 요청 2, 대기 상한 2, UI 2, 충돌 1이고, 명세가 바뀔 때와 매주 한 번은 요청 3이다. 거부된 제출은 저장되지 않으므로 요청 2로도 대기열 초과가 일어난다.
 
 **불변식 초안**
 
@@ -355,7 +353,9 @@ quint-connect는 0.1.2이고 그것이 쓰는 `--mbt`는 실험적이라고 적�
 8. 시작 전에 의도가 기록돼 있다. 충돌 뒤 시작했을 수 있는 요청은 "결과 알 수 없음"이다.
 9. 더 할 일이 없는 상태에서는 모든 요청이 끝나 있다.
 
-빈 명세가 통과하지 않도록 여덟 실행에 도달하는지 확인하고, 각각에 이름을 붙여 **항상** 재생한다: 승인 후 수행, 거부, UI 없이 만료, 중단이 이김, 승인이 이김, 둘째 UI의 늦은 답, 충돌 후 결과 알 수 없음, 재시작 뒤의 옛 답. 임의 실행의 횟수는 S6에서 정한다.
+빈 명세가 통과하지 않도록 여덟 실행에 도달하는지 확인하고, 각각에 이름을 붙여 **항상** 재생한다: 승인 후 수행, 거부, UI 없이 만료, 중단이 이김, 승인이 이김, 둘째 UI의 늦은 답, 충돌 후 결과 알 수 없음, 재시작 뒤의 옛 답. S6에서 둘을 더했다: 연결이 끊긴 뒤에도 남는 도메인 승인, 한 번에 하나만 보이는 대기열. PR은 임의 순서 1,000개를 고정 seed로 더 재생하고 주간 검사는 새 seed를 쓴다.
+
+**명세가 정한 세부.** 만료 시간은 제출할 때부터 센다. 그래서 대기열의 요청은 보이지 않은 채 만료될 수 있고, 만료는 거부다. 중단은 도메인 질문도 끝낸다. 만료된 host는 다시 물을 수 있다. **승인 기록을 쓰지 못하면 수행하지 않고 거부한다.** 수행한 뒤 결과를 쓰지 못하면 "결과 알 수 없음"으로 보이고 다시 하지 않는다. 기록을 다시 쓸 수 있을 때까지 새 승인을 받지 않는다. 이 실패도 명세에 넣는다.
 
 ### 4.3 Mutation testing
 
@@ -607,25 +607,27 @@ pi는 stdout을 읽지 않으면 멈추므로 UI가 느려도 계속 읽는다. 
 
 | Spike | 가장 작은 시험 | 통과 | 실패하면 |
 |---|---|---|---|
-| **S1. 표준 runner의 샌드박스** | 네 이미지에서 샌드박스를 띄우고, 막을 것과 허용할 것을 짝으로 시험한다 | **끝남. 네 이미지 모두 통과** ([실행 기록](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51111441265)) | |
-| **S2. rune, toolchain, 빌드 비용** | `Markdown`, `virtual_rows`, `TextArea`만 있는 창과 headless 테스트 하나를 세 runner 이미지에서 1.100.1과 1.99.1로 돌린다. 이미지가 든 Markdown이 접속을 만드는지 본다. 가진 컴퓨터에서 한글을 입력해 본다. 빌드 시간과 두 target 디렉터리의 디스크를 잰다 | 세 이미지에서 1.100.1이 통과 | 1.99.1만 통과하면 2.8절의 대안. 둘 다 실패하면 다른 `rev`를 한 번 시도하고, 그래도 안 되면 소유자에게 묻는다 |
-| **S3. 세 OS 샌드박스 안의 pi** | [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)의 절차를 기본 정책과 디렉터리 배치의 초안으로 돌린다. 가짜 모델 서버로 프롬프트, `bash`, 파일 수정, 중단, 재개를 한 번씩. UI socket과 Docker socket을 포함해 막혀야 할 것을 시도한다. **심은 명령이 호스트의 git에서 도는가**(`commondir`, `gitdir:` 파일, 새로 만든 `.git`), 막으면 어떤 git 명령이 깨지는가. pip, npm, cargo, curl이 붙잡힌 연결을 얼마나 기다리는가, CONNECT에 세션 token(`Proxy-Authorization`)을 보내지 않는 도구는 무엇인가. pi가 보내는 LLM 요청의 필드와 `anthropic-beta` 값을 적는다. 떨어져 나간 자손을 다음 시작 때 찾을 수 있는가. Windows는 네이티브와 WSL2이고, WSL2가 runner에서 도는지도 본다. 시작 시간과 메모리를 잰다 | 세 OS에서 다섯 동작이 되고 막을 것이 막힌다 | pi를 고쳐야만 되면 같은 절차로 `goose acp`를 시험하고 하네스 결정을 다시 연다. Windows 네이티브만 실패하면 D-5 |
-| **S4. 붙잡아 두는 git push** | GitHub 저장소의 시험 branch에 샌드박스 안에서 push한다. 사람이 답할 때까지 몇 분 붙잡기, 큰 pack, 명령 목록이 조각 경계에 걸리는 chunked 본문, 압축된 본문, shallow clone, 깨진 pkt-line을 보내는 client, 두 가지로 읽히는 요청(2.7절), push option, 목록 밖 저장소의 fetch. 실제 git이 보내는 capability를 적는다. Workflows 권한이 없는 token으로 workflow 파일을 push한다 | 화면에 나온 저장소, branch, SHA만 도착하고 나머지는 거부된다. 기다리다 client가 끊으면 전달되지 않는다 | 붙잡기만 안 되면 바로 거부하고, 승인 뒤 저장소와 branch와 두 SHA가 모두 같은 다음 push 한 번을 받는다. 자격 증명 방식이 안 되면 D-3을 다시 연다 |
+| **S1. 표준 runner의 샌드박스** | 네 이미지에서 샌드박스를 띄우고, 막을 것과 허용할 것을 짝으로 시험한다 | **끝남. 네 이미지 모두 통과** ([기록](evidence/m0-s1-runner-sandbox.md)) | |
+| **S2. rune, toolchain, 빌드 비용** | 세 runner 이미지에서 창과 headless 테스트를 1.100.1과 1.99.1로 돌린다. 원격 이미지가 접속을 만드는지, 빌드 비용은 얼마인지 잰다 | **끝남. 둘 다 통과** ([기록](evidence/m0-s2-rune-toolchain.md)). 한글 입력은 소유자의 확인을 기다린다 | |
+| **S3. 세 OS 샌드박스 안의 pi** | [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)의 절차를 기본 정책과 디렉터리 배치의 초안으로 돌린다. 가짜 모델 서버로 프롬프트, `bash`, 파일 수정, 중단, 재개를 한 번씩. UI socket과 Docker socket을 포함해 막혀야 할 것을 시도한다. **심은 명령이 호스트의 git에서 도는가**(`commondir`, `gitdir:` 파일, 새로 만든 `.git`), 막으면 어떤 git 명령이 깨지는가. pip, npm, cargo, curl이 붙잡힌 연결을 얼마나 기다리는가, CONNECT에 세션 token(`Proxy-Authorization`)을 보내지 않는 도구는 무엇인가. pi가 보내는 LLM 요청의 필드와 `anthropic-beta` 값을 적는다. 떨어져 나간 자손을 다음 시작 때 찾을 수 있는가. Windows는 네이티브와 WSL2이고, WSL2가 runner에서 도는지도 본다. 시작 시간과 메모리를 잰다 | **macOS 끝남. 통과** ([기록](evidence/m0-s3-pi-macos-sandbox.md)). Linux와 Windows는 남음. 통과 조건: 세 OS에서 다섯 동작이 되고 막을 것이 막힌다 | pi를 고쳐야만 되면 같은 절차로 `goose acp`를 시험하고 하네스 결정을 다시 연다. Windows 네이티브만 실패하면 D-5 |
+| **S4. 붙잡아 두는 git push** | GitHub 저장소의 시험 branch에 샌드박스 안에서 push한다. 사람이 답할 때까지 몇 분 붙잡기, 큰 pack, 명령 목록이 조각 경계에 걸리는 chunked 본문, 압축된 본문, shallow clone, 깨진 pkt-line을 보내는 client, 두 가지로 읽히는 요청(2.7절), push option, 목록 밖 저장소의 fetch. 실제 git이 보내는 capability를 적는다. Workflows 권한이 없는 token으로 workflow 파일을 push한다 | **끝남. 통과** ([기록](evidence/m0-s4-approvals-push-llm.md)). Workflows 권한 없는 token은 소유자가 시험. 통과 조건: 화면에 나온 저장소, branch, SHA만 도착하고 나머지는 거부된다. 기다리다 client가 끊으면 전달되지 않는다 | 붙잡기만 안 되면 바로 거부하고, 승인 뒤 저장소와 branch와 두 SHA가 모두 같은 다음 push 한 번을 받는다. 자격 증명 방식이 안 되면 D-3을 다시 연다 |
 | **S5. proxy 뒤의 prompt cache** | 같은 여러 turn 대화를 직접 연결과 proxy로 실행해 cache 토큰을 비교한다. 소유자의 실제 키가 필요하다 | 차이가 없거나 설정으로 없앨 수 있다 | proxy나 설정을 고친다. base URL이 `api.anthropic.com`이 아니면 message threads가 기본으로 꺼진다 ([pi 문서](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models-configuration.md)) |
-| **S6. Quint** | 요청 2개짜리 장난감 명세를 TLC로 검사하고, 고정할 toolchain에서 quint-connect로 Rust에 재생한다. 명세와 Rust에 버그를 하나씩 넣는다. CI runner에서 설치할 것과 실행 중에 받는 파일을 적는다 | 두 버그를 각각 찾는다. 상태 수, 시간, 같은 순서를 다시 만드는 방법이 기록된다 | quint-connect만 실패하면 직접 쓴 재생 테스트. TLC가 안 되면 Apalache와 단계 상한 |
+| **S6. Quint** | 승인 규약의 명세를 TLC로 검사하고 Rust에 재생한다. 양쪽에 버그를 심어 찾는지 본다 | **끝남. 통과** ([기록](evidence/m0-s6-quint.md)). GitHub runner에서는 아직 돌리지 않음 | |
 | **S7. 호스트 명령** | 2.7절의 조건으로 macOS에서 `docker compose`, `xcrun simctl`, `xcodebuild`를 돌린다. 중단과 세션 프로세스의 `kill -9` 뒤에 남는 것을 적는다. GUI를 Finder에서 띄웠을 때의 `PATH`를 본다. 빈 디렉터리에서 `gh pr create`가 끝까지 되는지 본다. Windows의 `docker`에 공백과 따옴표가 든 인수를 준다 | 실제로 쓸 명령이 입력 없이 돌고 필요한 환경 변수 목록이 나온다 | 안 되는 명령을 소유자에게 보인다. 샌드박스에 socket을 여는 것은 대안이 아니다 |
 
 **S1의 결과.** Linux는 bwrap, macOS는 Seatbelt, Windows는 AppContainer와 Job Object로 워크스페이스 밖 쓰기, 홈 읽기, 네트워크를 막고 proxy로 가는 길만 열었다. 부모를 강제로 죽이면 떨어져 나간 자손이 Linux와 Windows에서는 끝났고 macOS에서는 갇힌 채 남았다. **실제 Windows 11, 데스크톱 Ubuntu, WSL2는 시험하지 않았다.**
 
-S2, S3, S4, S6, S7은 pi 1.10.0으로 바로 돌린다. S7은 S4와 함께 한다. S5만 소유자의 키를 기다린다.
+**S2의 결과.** rune의 `rev`는 `770d5997031ed8b092f0b4903035e06f94d26528`이다. 2026-12-26T05:01:01Z에 7일이 되므로 그 전에는 작업공간에 넣지 않는다. Windows의 debug 창은 기본 stack 1MiB에서 넘쳤고 headless 테스트는 그것을 잡지 못했다. GUI의 `build.rs`가 stack을 8MiB로 늘리고, CI는 창을 실제로 한 번 연다. Markdown의 원격 이미지와 링크는 누르기 전에는 접속을 만들지 않았다.
+
+S3, S4, S6, S7은 pi 1.10.0으로 바로 돌린다. S7은 S4와 함께 한다. S5만 소유자의 키를 기다린다.
 
 **M1b 전에 필요한 결정.** [#1](https://github.com/HyeokjaeChoi/PieCrust/issues/1)의 미정 항목이거나 어느 티켓에도 없다. S3의 결과가 권고안과 맞으면 에이전트가 ADR로 닫는다. 권고안과 다르게 해야 하면 소유자에게 묻는다.
 
 | 결정 | 권고안 | 지금의 자리 |
 |---|---|---|
-| 기본 정책: 읽기, 네트워크, 저장소 목록, `loopback_ports`의 기본값, 파일 형식 | 홈은 막고 S3에서 찾은 최소만 읽는다. 네트워크는 LLM만. 저장소와 port는 비어 있음 | #1 미정 |
-| 디렉터리 배치 | 2.6절 | #1 미정 |
-| LLM 키와 git 자격 증명을 어디서 받는가 | 환경 변수로 받지 않는다. 같은 사용자의 프로세스가 부모의 환경을 읽을 수 있기 때문이다(추론). git은 저장소를 좁히고 Workflows 권한을 뺀 token을 권한다. 나머지는 S3의 읽기 차단 결과로 고른다 | [#13](https://github.com/HyeokjaeChoi/PieCrust/issues/13) |
+| 기본 정책 (**정함**: [ADR 0006](adr/0006-default-sandbox-policy.md), 파일 형식은 M1a): 읽기, 네트워크, 저장소 목록, `loopback_ports`의 기본값, 파일 형식 | 홈은 막고 S3에서 찾은 최소만 읽는다. 네트워크는 LLM만. 저장소와 port는 비어 있음 | #1 미정 |
+| 디렉터리 배치 (**정함**: ADR 0006) | 2.6절 | #1 미정 |
+| LLM 키와 git 자격 증명을 어디서 받는가 (**정함**: [ADR 0007](adr/0007-credentials.md)) | 환경 변수로 받지 않는다. 같은 사용자의 프로세스가 부모의 환경을 읽을 수 있기 때문이다(추론). git은 저장소를 좁히고 Workflows 권한을 뺀 token을 권한다. 나머지는 S3의 읽기 차단 결과로 고른다 | [#13](https://github.com/HyeokjaeChoi/PieCrust/issues/13) |
 | OS별 샌드박스 수단과 4.5절 항목별 대응 | 2.2절 | #1 미정, [#8](https://github.com/HyeokjaeChoi/PieCrust/issues/8) |
 
 UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지연 값과 승인의 만료 시간(M3), GUI 화면 구성(M5)은 에이전트가 각 마일스톤의 spec에 초안을 적고 진행한다. 소유자가 PR에서 본다.
@@ -814,7 +816,7 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 | R8 | 게이트가 느려서 끄게 된다 | Stop이나 push 시간, `--no-verify` | 바뀐 crate만 검사한다 |
 | R9 | CI의 디스크나 시간이 부족하다 | 디스크 부족, macOS job 대기 | nextest 분할 |
 | R10 | 에이전트가 기준을 낮춘다 | PR 요약의 게이트 파일 표시 | 막는 장치는 없고 소유자가 보는 것뿐이다(6.3절) |
-| R11 | 명세의 상태 공간이 크다. quint-connect가 아직 이르다 | S6과 M3 측정, 재생 실패 | PR은 작은 범위, 주간은 큰 범위. 재생은 직접 쓴 테스트로 바꾼다 |
+| R11 | 명세의 상태 공간이 크다. | S6과 M3 측정, 재생 실패 | PR은 작은 범위, 주간은 큰 범위. 재생은 직접 쓴 테스트로 바꾼다 |
 | R12 | 줄이지 않은 범위가 크다. 병합되지 않은 PR이 길게 쌓인다 | 상한 초과, 쌓인 PR의 수 | 멈추고 소유자에게 묻는다(D-4). 앞의 PR부터 병합한다 |
 | R13 | macOS `sandbox-exec`는 man page에 deprecated로 적혀 있다(로컬 확인) | 새 macOS의 탈출 시험 실패 | CP-05가 시작을 거부한다. 대체 수단을 ADR로 정한다 |
 | R14 | Anthropic Commercial Terms D.4의 경쟁 제품 조항이 해당하는지 모른다 ([약관](https://www.anthropic.com/legal/commercial-terms)) | | 소유자가 확인한다 |
@@ -847,7 +849,7 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 | cargo-mutants | 돌기만 하고 확인하지 않는 테스트 | M1a |
 | Swatinem/rust-cache | CI 시간만 줄인다. 효과가 측정되지 않으면 뺀다 | M1a |
 | `vt100`과 `portable-pty` (dev) | 메모리 화면으로는 안 보이는 escape 출력, 터미널 복원 실패 | M2b |
-| Quint와 TLC, quint-connect (dev) | 드문 순서에서 깨지는 규약, 명세와 다르게 움직이는 Rust 상태기계 | M3, 시험은 M0 |
+| Quint와 TLC | 드문 순서에서 깨지는 규약, 명세와 다르게 움직이는 Rust 상태기계 | M3, 시험은 M0 |
 | `tsc --noEmit`, Biome, `node:test` | 확장의 타입, 형식과 금지 import, 동작 | M3 |
 
 ### 나중에와 기각
