@@ -1,0 +1,111 @@
+// Breaks one thing at a time in a copy of the repository and expects the matching rule to fail.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
+const copy = mkdtempSync(join(tmpdir(), 'piecrust-rules-'));
+after(() => rmSync(copy, { recursive: true, force: true, maxRetries: 5 }));
+const git = (...args) => spawnSync('git', ['-C', copy, ...args], { encoding: 'utf8' });
+git('init', '-q');
+git('config', 'core.autocrlf', 'false');
+for (const path of ['.cargo', '.githooks', '.github', 'clippy.toml', 'docs/critical-paths.md', 'scripts']) {
+  cpSync(join(repo, path), join(copy, path), { recursive: true });
+}
+cpSync(join(repo, 'crates/policy/clippy.toml'), join(copy, 'crates/policy/clippy.toml'));
+const lib = 'crates/policy/src/lib.rs';
+cpSync(join(repo, lib), join(copy, lib));
+git('add', '.');
+git('update-index', '--chmod=+x', '.githooks/pre-commit', '.githooks/pre-push', 'scripts/gate.sh');
+
+const rules = (args = [], input = '') => {
+  const run = spawnSync('bash', ['scripts/check-repo-rules.sh', ...args], { cwd: copy, input, encoding: 'utf8' });
+  return { status: run.status, stderr: run.stderr };
+};
+const rejects = (name, message, damage, restore) =>
+  test(`rejects ${name}`, () => {
+    damage();
+    const { status, stderr } = rules();
+    restore();
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, message);
+  });
+const edited = (name, message, file, change) => {
+  const path = join(copy, file);
+  const before = readFileSync(path, 'utf8');
+  const changed = change(before);
+  assert.notEqual(changed, before, `${name} changes nothing`);
+  rejects(name, message, () => writeFileSync(path, changed), () => writeFileSync(path, before));
+};
+const code = (name, message, text) => edited(name, message, lib, (s) => `${s}${text}\n`);
+
+test('accepts the repository as it is', () => assert.deepEqual(rules(), { status: 0, stderr: '' }));
+
+const allow = /not allow: crates\/policy\/src\/lib\.rs:\d+/;
+code('a crate-level allow with a reason', allow, '#![allow(clippy::panic, reason = "x")]');
+code('an allow over several lines', allow, '#[allow(\n    clippy::allow_attributes,\n    clippy::panic,\n)]\nfn f() {}');
+code('an allow in cfg_attr', allow, '#![cfg_attr(test, allow(clippy::panic, reason = "x"))]');
+code('an expected lint group', /not a group/, '#[expect(clippy::restriction, reason = "x")]\nfn f() {}');
+code('all warnings expected', /not a group/, '#![expect(warnings, reason = "x")]');
+code('code hidden from clippy', /hide code/, '#[cfg(not(clippy))]\nfn f() {}');
+code('a lowered unsafe_code lint', /unsafe_code lint/, '#![expect(unsafe_code, reason = "x")]');
+code('an ignored test', /skip tests/, '#[test]\n#[ignore = "slow"]\nfn cp07_x() {}');
+code('a mutation skipped in code', /mutation exceptions/, '#[mutants::skip]\nfn f() {}');
+edited('a crate without forbid(unsafe_code)', /lacks #!\[forbid/, lib, (s) => s.replace('#![forbid(unsafe_code)]\n', ''));
+edited('a dropped root clippy entry', /lacks these root entries:\n.*std::env::var"/, 'crates/policy/clippy.toml', (s) =>
+  s.replace(/^.*"std::env::var".*\n/m, ''),
+);
+edited('a commented-out root clippy entry', /lacks these root entries/, 'crates/policy/clippy.toml', (s) =>
+  s.replace('  { path = "std::env::var"', '  # { path = "std::env::var"'),
+);
+edited('a new mutation exception', /more than \d+ mutation/, '.cargo/mutants.toml', (s) =>
+  s.replace('exclude_re = [\n', "exclude_re = [\n  'f', # equivalent\n"),
+);
+edited('a mutation exception without a reason', /unexpected line/, '.cargo/mutants.toml', (s) =>
+  s.replace('exclude_re = [\n', "exclude_re = [\n  'f',\n"),
+);
+edited('a setting that narrows the mutation run', /unexpected line/, '.cargo/mutants.toml', (s) => `exclude_globs = ["*"]\n${s}`);
+edited('a CI job that ci-required ignores', /must need every other job/, '.github/workflows/ci.yml', (s) =>
+  s.replace('\njobs:\n', '\njobs:\n  extra:\n    runs-on: ubuntu-slim\n'),
+);
+const policyConfig = join(copy, 'crates/policy/clippy.toml');
+const saved = readFileSync(policyConfig, 'utf8');
+rejects('a missing policy clippy.toml', /clippy\.toml is missing/, () => rmSync(policyConfig), () => writeFileSync(policyConfig, saved));
+const hidden = join(copy, 'crates/policy/.clippy.toml');
+rejects('a .clippy.toml', /name it clippy\.toml/, () => writeFileSync(hidden, ''), () => rmSync(hidden));
+rejects(
+  'a hook that is not executable',
+  /pre-push is not committed as executable/,
+  () => git('update-index', '--chmod=-x', '.githooks/pre-push'),
+  () => git('update-index', '--chmod=+x', '.githooks/pre-push'),
+);
+
+const criticalPaths = readFileSync(join(copy, 'docs/critical-paths.md'), 'utf8');
+const required = [...criticalPaths.matchAll(/^\| CP-\d\d \| `(\w+)` \| all \|$/gm)].map((m) => m[1]);
+const list = (names) => names.map((n) => `piecrust-policy path::tests::${n}\n`).join('');
+test('accepts the required tests', () => {
+  assert.ok(required.length > 0);
+  assert.deepEqual(rules(['tests'], list([...required, 'issue_12_x', 'budget_y'])), { status: 0, stderr: '' });
+});
+for (const [name, message, names] of [
+  ['a missing required test', new RegExp(`required test is missing: ${required[0]}\n`), required.slice(1)],
+  ['a test without a reason in its name', /must start with .*: works/, [...required, 'works']],
+  ['an empty test list', /required test is missing/, []],
+]) {
+  test(`rejects ${name}`, () => {
+    const { status, stderr } = rules(['tests'], list(names));
+    assert.equal(status, 1);
+    assert.match(stderr, message);
+  });
+}
+test('rejects a required test row that it cannot read', () => {
+  appendFileSync(join(copy, 'docs/critical-paths.md'), '| CP-07 | `cp07_x` | macOS |\n');
+  const { status, stderr } = rules(['tests'], list(required));
+  writeFileSync(join(copy, 'docs/critical-paths.md'), criticalPaths);
+  assert.equal(status, 1);
+  assert.match(stderr, /unreadable row/);
+});
