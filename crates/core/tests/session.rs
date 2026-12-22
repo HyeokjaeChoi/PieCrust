@@ -325,6 +325,12 @@ fn cp09_endless_output_fills_memory() {
     // Empty items and calls that never end cost memory too.
     let mut session = Session::default();
     for n in 0..100_000_u32 {
+        if n == 2000 {
+            // Still all there, and only so many of them open.
+            let open = |(_, item): &(_, &Item)| item.is_open();
+            assert_eq!(session.transcript().iter().count(), 2000);
+            assert_eq!(session.transcript().iter().filter(open).count(), 1024);
+        }
         let started = Event::ToolStarted {
             call: n.to_string(),
             name: String::new(),
@@ -333,12 +339,6 @@ fn cp09_endless_output_fills_memory() {
         step(&mut session, started);
     }
     assert!(session.transcript().iter().count() < 80_000);
-    let open = session
-        .transcript()
-        .iter()
-        .filter(|(_, item)| item.is_open())
-        .count();
-    assert!(open <= 1024, "{open}");
 }
 
 #[test]

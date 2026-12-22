@@ -197,6 +197,12 @@ fn cp09_unknown_record_is_taken_for_a_known_one() {
     }
     let long = format!(r#"{{"type":"{}"}}"#, "é".repeat(1000));
     assert_eq!(one(&long), unknown(&"é".repeat(64)));
+    // A name from pi cannot write to the terminal that shows the log.
+    let forged = one("{\"type\":\"\\u001b[2J\"}").unwrap_err();
+    assert_eq!(
+        forged.to_string(),
+        r#"a record of the unknown type "\u{1b}[2J""#
+    );
     // Unknown fields do no harm, however deep they are nested.
     let deep = format!(
         r#"{{"new":{}{},"type":"agent_start"}}"#,
@@ -318,6 +324,7 @@ fn cp09_half_a_surrogate_pair_loses_the_message() {
         (r"\ude00 cut", "\u{fffd} cut"),
         (r"\ud83d\ud83d\ude00", "\u{fffd}\u{1f600}"),
         (r"\uD83D\uDE00", "\u{1f600}"),
+        (r"cut \uD83D", "cut \u{fffd}"),
         (r"\ud83d\n\\\ud83d\\", "\u{fffd}\n\\\u{fffd}\\"),
         (r"\ud83d한", "\u{fffd}한"),
         // An escaped backslash, so the rest is text.

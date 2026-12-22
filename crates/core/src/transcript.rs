@@ -128,7 +128,10 @@ impl Item {
                 | Self::Dismissed(text)
                 | Self::Notice(text)
                 | Self::Problem(text) => text.len(),
-                Self::Tool(tool) => tool.name.len() + tool.input.len() + tool.output.len(),
+                Self::Tool(tool) => [&tool.name, &tool.input, &tool.output]
+                    .map(Text::len)
+                    .iter()
+                    .sum(),
             }
     }
 }
