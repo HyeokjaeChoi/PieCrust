@@ -267,14 +267,14 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 | 충돌 | 결정 | 확인할 가장 작은 시험과 대안 |
 |---|---|---|
-| **Toolchain.** rune은 1.99.1을 고정했다 ([파일](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/rust-toolchain.toml)). rustc 1.100.0에서 테스트 194개가 실패한다는 이슈가 열려 있고 ([#6275](https://github.com/anomalyco/rune/issues/6275)) 원인은 모른다 | 1.100.1을 먼저 시도한다. 작업공간 전체가 toolchain 하나를 쓴다 | S2가 두 toolchain을 나란히 비교한다. 1.99.1만 통과하면 아래 표 |
+| **Toolchain.** rune은 1.99.1을 고정했다 ([파일](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/rust-toolchain.toml)). rustc 1.100.0에서 테스트 194개가 실패한다는 이슈가 열려 있고 ([#6275](https://github.com/anomalyco/rune/issues/6275)) 원인은 모른다 | **1.100.1로 정했다** ([ADR 0005](adr/0005-rust-toolchain.md)). 작업공간 전체가 toolchain 하나를 쓴다 | S2에서 둘 다 통과했다. 나중에 되돌려야 하면 아래 표 |
 | **`node:test`와 vitest** | `node:test` ([Node 24](https://nodejs.org/docs/latest-v24.x/api/test.html)) | 4.4절 |
 | **pi와 7일 규칙.** 1.11.0은 2026-12-21T22:22:18Z에 배포됐다 ([npm](https://registry.npmjs.org/@earendil-works/pi-coding-agent)) | 2026-12-11에 배포된 1.10.0으로 시작한다. RPC, 설정, diff는 그 버전에서 다시 확인했다 | 1.11.0은 2026-12-28T22:22:18Z 뒤에 보통의 업그레이드 PR로 온다 |
 
 1.99.1로 가면 1.100에만 있는 것을 이렇게 바꾼다: Cargo의 미사용 의존성 lint는 cargo-shear로, lint 상속 검사는 `arch-check.mjs`로, `registry.global-min-publish-age`는 "`Cargo.lock`은 Renovate PR로만"으로, `DropGuard`와 Windows `main_thread_handle`은 직접 쓴 작은 코드로.
 
 - 1.100.0은 쓰지 않는다. 1.100.1이 타입 추론 회귀를 고쳤다 ([릴리스 노트](https://github.com/rust-lang/rust/blob/main/RELEASES.md)). 1.99.1을 쓰면 aarch64에서 `opt-level = 1`을 금지한다. 안전한 코드를 잘못 컴파일한다 ([rune Cargo.toml](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/Cargo.toml)).
-- `rust-toolchain.toml`은 rustup의 cargo만 읽는다. Homebrew의 cargo가 `PATH` 앞에 있으면 고정이 조용히 무시된다(로컬 확인). `gate.sh`는 `rustup run <고정값> cargo`로 부른다.
+- `rust-toolchain.toml`은 rustup의 cargo만 읽는다. Homebrew의 cargo가 `PATH` 앞에 있으면 고정이 조용히 무시된다(로컬 확인). `rustup run <고정값> cargo`도 고정하지 못한다. `PATH` 앞의 Homebrew `rustc`와 clippy를 쓴다. `gate.sh`는 고정한 toolchain의 `bin`을 `PATH` 맨 앞에 두고 `rustc -V`가 다르면 멈춘다.
 
 ## 3. Critical path
 
@@ -626,8 +626,8 @@ pi는 stdout을 읽지 않으면 멈추므로 UI가 느려도 계속 읽는다. 
 
 | Spike | 가장 작은 시험 | 통과 | 실패하면 |
 |---|---|---|---|
-| **S1. 표준 runner의 샌드박스** | 네 이미지에서 샌드박스를 띄우고, 막을 것과 허용할 것을 짝으로 시험한다 | **끝남. 네 이미지 모두 통과** ([실행 기록](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51111441265)) | |
-| **S2. rune, toolchain, 빌드 비용** | `Markdown`, `virtual_rows`, `TextArea`만 있는 창과 headless 테스트 하나를 세 runner 이미지에서 1.100.1과 1.99.1로 돌린다. 이미지가 든 Markdown이 접속을 만드는지 본다. 가진 컴퓨터에서 한글을 입력해 본다. 빌드 시간과 두 target 디렉터리의 디스크를 잰다 | 세 이미지에서 1.100.1이 통과 | 1.99.1만 통과하면 2.8절의 대안. 둘 다 실패하면 다른 `rev`를 한 번 시도하고, 그래도 안 되면 소유자에게 묻는다 |
+| **S1. 표준 runner의 샌드박스** | 네 이미지에서 샌드박스를 띄우고, 막을 것과 허용할 것을 짝으로 시험한다 | **끝남. 네 이미지 모두 통과** ([기록](evidence/m0-s1-runner-sandbox.md)) | |
+| **S2. rune, toolchain, 빌드 비용** | 세 runner 이미지에서 창과 headless 테스트를 1.100.1과 1.99.1로 돌린다. 원격 이미지가 접속을 만드는지, 빌드 비용은 얼마인지 잰다 | **끝남. 둘 다 통과** ([기록](evidence/m0-s2-rune-toolchain.md)). 한글 입력은 소유자의 확인을 기다린다 | |
 | **S3. 세 OS 샌드박스 안의 pi** | [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)의 절차를 기본 정책과 디렉터리 배치의 초안으로 돌린다. 가짜 모델 서버로 프롬프트, `bash`, 파일 수정, 중단, 재개를 한 번씩. UI socket과 Docker socket을 포함해 막혀야 할 것을 시도한다. **심은 명령이 호스트의 git에서 도는가**(`commondir`, `gitdir:` 파일, 새로 만든 `.git`), 막으면 어떤 git 명령이 깨지는가. pip, npm, cargo, curl이 붙잡힌 연결을 얼마나 기다리는가, CONNECT에 세션 token(`Proxy-Authorization`)을 보내지 않는 도구는 무엇인가. pi가 보내는 LLM 요청의 필드와 `anthropic-beta` 값을 적는다. 떨어져 나간 자손을 다음 시작 때 찾을 수 있는가. Windows는 네이티브와 WSL2이고, WSL2가 runner에서 도는지도 본다. 시작 시간과 메모리를 잰다 | 세 OS에서 다섯 동작이 되고 막을 것이 막힌다 | pi를 고쳐야만 되면 같은 절차로 `goose acp`를 시험하고 하네스 결정을 다시 연다. Windows 네이티브만 실패하면 D-5 |
 | **S4. 붙잡아 두는 git push** | GitHub 저장소의 시험 branch에 샌드박스 안에서 push한다. 사람이 답할 때까지 몇 분 붙잡기, 큰 pack, 명령 목록이 조각 경계에 걸리는 chunked 본문, 압축된 본문, shallow clone, 깨진 pkt-line을 보내는 client, 두 가지로 읽히는 요청(2.7절), push option, 목록 밖 저장소의 fetch. 실제 git이 보내는 capability를 적는다. Workflows 권한이 없는 token으로 workflow 파일을 push한다 | 화면에 나온 저장소, branch, SHA만 도착하고 나머지는 거부된다. 기다리다 client가 끊으면 전달되지 않는다 | 붙잡기만 안 되면 바로 거부하고, 승인 뒤 저장소와 branch와 두 SHA가 모두 같은 다음 push 한 번을 받는다. 자격 증명 방식이 안 되면 D-3을 다시 연다 |
 | **S5. proxy 뒤의 prompt cache** | 같은 여러 turn 대화를 직접 연결과 proxy로 실행해 cache 토큰을 비교한다. 소유자의 실제 키가 필요하다 | 차이가 없거나 설정으로 없앨 수 있다 | proxy나 설정을 고친다. base URL이 `api.anthropic.com`이 아니면 message threads가 기본으로 꺼진다 ([pi 문서](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models-configuration.md)) |
@@ -636,7 +636,9 @@ pi는 stdout을 읽지 않으면 멈추므로 UI가 느려도 계속 읽는다. 
 
 **S1의 결과.** Linux는 bwrap, macOS는 Seatbelt, Windows는 AppContainer와 Job Object로 워크스페이스 밖 쓰기, 홈 읽기, 네트워크를 막고 proxy로 가는 길만 열었다. 부모를 강제로 죽이면 떨어져 나간 자손이 Linux와 Windows에서는 끝났고 macOS에서는 갇힌 채 남았다. **실제 Windows 11, 데스크톱 Ubuntu, WSL2는 시험하지 않았다.**
 
-S2, S3, S4, S6, S7은 pi 1.10.0으로 바로 돌린다. S7은 S4와 함께 한다. S5만 소유자의 키를 기다린다.
+**S2의 결과.** rune의 `rev`는 `770d5997031ed8b092f0b4903035e06f94d26528`이다. 2026-12-26T05:01:01Z에 7일이 되므로 그 전에는 작업공간에 넣지 않는다. Windows의 debug 창은 기본 stack 1MiB에서 넘쳤고 headless 테스트는 그것을 잡지 못했다. GUI의 `build.rs`가 stack을 8MiB로 늘리고, CI는 창을 실제로 한 번 연다. Markdown의 원격 이미지와 링크는 누르기 전에는 접속을 만들지 않았다.
+
+S3, S4, S6, S7은 pi 1.10.0으로 바로 돌린다. S7은 S4와 함께 한다. S5만 소유자의 키를 기다린다.
 
 **M1b 전에 필요한 결정.** [#1](https://github.com/HyeokjaeChoi/PieCrust/issues/1)의 미정 항목이거나 어느 티켓에도 없다. S3의 결과가 권고안과 맞으면 에이전트가 ADR로 닫는다. 권고안과 다르게 해야 하면 소유자에게 묻는다.
 
