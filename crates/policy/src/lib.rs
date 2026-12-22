@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
 
+#[allow(clippy::pedantic, reason = "probe")]
 pub fn is_allowed(allow: &[&str], deny: &[&str], name: &str) -> bool {
     allow.contains(&name) && !deny.contains(&name)
 }
