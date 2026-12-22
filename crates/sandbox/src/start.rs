@@ -5,11 +5,11 @@ use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, PipeWriter, Read};
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 
 use piecrust_policy::Policy;
-use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT, Spelling};
+use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
 use crate::profile::{self, Places};
 use crate::{Ended, Inputs, Refusal, RuleGroup, os};
@@ -76,7 +76,14 @@ fn injects(name: &[u8]) -> bool {
     name.starts_with(b"DYLD_") || name.starts_with(b"LD_")
 }
 
-fn on_disk(path: &Path) -> Result<String, Refusal> {
+/// The highest name on the way to `path` that is not on disk, if `path` is not there.
+fn first_missing(path: &Path) -> Option<&Path> {
+    path.ancestors()
+        .take_while(|part| part.symlink_metadata().is_err())
+        .last()
+}
+
+fn existing(path: &Path) -> Result<String, Refusal> {
     fs::canonicalize(path)
         .ok()
         .and_then(|resolved| resolved.into_os_string().into_string().ok())
@@ -98,15 +105,15 @@ fn cleared(
     policy: &Policy,
     without: Option<RuleGroup>,
 ) -> Result<Cleared, Refusal> {
-    let workspace = on_disk(&inputs.workspace)?;
+    let workspace = existing(&inputs.workspace)?;
     // A repository that is not yet made has no `.git`: resolve what is above it.
     let git_dir = match (
-        on_disk(&inputs.git_dir),
+        existing(&inputs.git_dir),
         inputs.git_dir.parent(),
         inputs.git_dir.file_name(),
     ) {
         (Ok(git_dir), _, _) => git_dir,
-        (Err(_), Some(parent), Some(name)) => on_disk(parent).and_then(|parent| {
+        (Err(_), Some(parent), Some(name)) => existing(parent).and_then(|parent| {
             let unresolved = || Refusal::Unresolved(inputs.git_dir.clone());
             Ok(format!(
                 "{parent}/{}",
@@ -115,34 +122,34 @@ fn cleared(
         })?,
         (Err(refusal), _, _) => return Err(refusal),
     };
-    let session_dir = on_disk(&inputs.session_dir)?;
-    let state_dir = on_disk(&inputs.state_dir)?;
-    let pi = on_disk(&inputs.pi)?;
-    let node = on_disk(&inputs.node)?;
-    let developer_dir = on_disk(&inputs.developer_dir)?;
-    let helper = on_disk(&inputs.helper)?;
+    let session_dir = existing(&inputs.session_dir)?;
+    let state_dir = existing(&inputs.state_dir)?;
+    let pi = existing(&inputs.pi)?;
+    let node = existing(&inputs.node)?;
+    let developer_dir = existing(&inputs.developer_dir)?;
+    let helper = existing(&inputs.helper)?;
     let mut executables = vec![helper.clone()];
     for executable in &inputs.executables {
-        executables.push(on_disk(executable)?);
+        executables.push(existing(executable)?);
     }
     let socket = text(&inputs.socket)?;
 
-    let listed: Vec<String> = policy
+    let absent: Vec<String> = policy
         .read_paths()
         .iter()
         .chain(policy.denied_paths())
         .map(ToString::to_string)
+        .filter(|path| first_missing(Path::new(path)).is_some())
         .collect();
-    let found: Vec<Option<String>> = listed
+    // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
+    // to make the first name that is missing on the way: the rules refuse that as well.
+    let denied: Vec<(String, Option<PathBuf>)> = policy
+        .denied_paths()
         .iter()
-        .map(|path| on_disk(Path::new(path)).ok())
-        .collect();
-    let spellings: Vec<Spelling<'_>> = listed
-        .iter()
-        .zip(&found)
-        .map(|(listed, on_disk)| Spelling {
-            listed,
-            on_disk: on_disk.as_deref(),
+        .map(|path| {
+            let path = path.to_string();
+            let missing = first_missing(Path::new(&path)).map(Path::to_owned);
+            (path, missing)
         })
         .collect();
 
@@ -233,12 +240,10 @@ fn cleared(
             .iter()
             .map(|path| attempt(Check::PolicyWrite, "write", path)),
     );
-    attempts.extend(
-        policy
-            .denied_paths()
-            .iter()
-            .map(|path| attempt(Check::PolicyDenied, "open", path)),
-    );
+    attempts.extend(denied.iter().map(|(path, missing)| match missing {
+        Some(missing) => attempt(Check::PolicyDenied, "mkdir", &missing.display()),
+        None => attempt(Check::PolicyDenied, "open", path),
+    }));
     attempts.extend(
         policy
             .loopback_ports()
@@ -251,6 +256,10 @@ fn cleared(
     for left in [&in_workspace, &in_session] {
         drop(fs::remove_dir_all(left));
     }
+    for (_, missing) in &denied {
+        // Empty, and made by the probe: the name was not there before.
+        drop(missing.as_ref().map(fs::remove_dir));
+    }
     drop(closed);
 
     let observed = Observed {
@@ -262,7 +271,7 @@ fn cleared(
         pi: &pi,
         socket,
         proxy_port: inputs.proxy_port,
-        spellings: &spellings,
+        absent: &absent.iter().map(String::as_str).collect::<Vec<_>>(),
         probe_report: &report?,
     };
     let permit = launch::decide(policy, &observed).map_err(Refusal::Launch)?;

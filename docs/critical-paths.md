@@ -33,7 +33,7 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 
 M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
-M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다.
+M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -64,7 +64,8 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-05 | `cp05_listed_port_of_the_session_process_starts_a_session` | all |
 | CP-05 | `cp05_path_is_read_by_the_rules_of_another_system` | all |
 | CP-05 | `cp05_policy_entry_without_its_own_answer_starts_a_session` | all |
-| CP-05 | `cp05_policy_path_spelled_otherwise_on_disk_starts_a_session` | all |
+| CP-05 | `cp05_absent_read_or_write_path_starts_a_session` | all |
+| CP-05 | `cp05_absent_denied_path_stops_a_session` | all |
 | CP-05 | `cp05_probe_and_decision_name_a_check_differently` | all |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session` | all |
 | CP-05 | `cp05_repeated_answer_is_accepted` | all |
@@ -115,6 +116,10 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-08 | `cp08_program_that_exits_leaves_descendants` | macos |
 | CP-08 | `cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy` | macos |
 | CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | macos |
+| CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
+| CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
+| CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |
+| CP-07 | `cp07_denied_path_that_appears_later_is_read` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |

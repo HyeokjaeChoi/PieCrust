@@ -265,3 +265,60 @@ fn cp05_state_where_the_sandbox_reads_starts_a_session_on_disk() -> Tried {
     );
     Ok(())
 }
+
+#[test]
+fn cp05_absent_read_or_write_path_starts_a_session_on_disk() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    for key in ["read_paths", "write_paths"] {
+        let policy = machine.policy(&format!("{key} = ['ROOT/tools/gone']"))?;
+        assert_eq!(
+            clear(&machine.inputs, &policy).err(),
+            Some(Refusal::Launch(launch::Refusal::NotOnDisk {
+                listed: machine.path("tools/gone")
+            })),
+            "{key}"
+        );
+        // The twin: the entry that is there.
+        let policy = machine.policy(&format!("{key} = ['ROOT/tools']"))?;
+        clear(&machine.inputs, &policy).map_err(|refusal| format!("{key}: {refusal}"))?;
+    }
+    assert!(!machine.exists("tools/gone"));
+    Ok(())
+}
+
+/// Denied paths that are not there: under a policy write path, under the workspace, and where
+/// the sandbox writes nothing.
+const ABSENT: &str = "write_paths = ['ROOT/cache']\n\
+    denied_paths = ['ROOT/cache/gone/key', 'ROOT/ws/gone', 'ROOT/home/gone/key']";
+
+#[test]
+fn cp05_absent_denied_path_stops_a_session_on_disk() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy(ABSENT)?;
+    clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    for below in ["cache/gone", "ws/gone", "home/gone"] {
+        assert!(!machine.exists(below), "the probe made {below}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // No denied path is there to be opened: the probe has to notice the loss another way.
+    let policy = machine.policy(ABSENT)?;
+    assert_eq!(
+        machine.refusal_without(&policy, RuleGroup::PolicyDenied),
+        Some(unexpected(Check::PolicyDenied, Outcome::Done))
+    );
+    for below in ["cache/gone", "ws/gone", "home/gone"] {
+        assert!(!machine.exists(below), "the probe left {below}");
+    }
+    Ok(())
+}

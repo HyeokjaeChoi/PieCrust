@@ -8,7 +8,7 @@ use std::num::NonZeroU16;
 
 use piecrust_policy::Policy;
 use piecrust_policy::launch::{
-    Check, Observed, Outcome, REPORT_LIMIT, Refusal, ReportError, Spelling, decide,
+    Check, Observed, Outcome, REPORT_LIMIT, Refusal, ReportError, decide,
 };
 use piecrust_policy::path::{PathError, PathFlavor};
 
@@ -68,22 +68,6 @@ denied_paths = ["/Users/me/cache/secrets"]
 loopback_ports = [5432, 6379]
 "#;
 
-/// How the disk spells the paths of `LISTING` when all is well.
-const AS_LISTED: [Spelling<'static>; 3] = [
-    Spelling {
-        listed: "/opt/tools",
-        on_disk: Some("/opt/tools"),
-    },
-    Spelling {
-        listed: "/Users/me/cache",
-        on_disk: Some("/Users/me/cache"),
-    },
-    Spelling {
-        listed: "/Users/me/cache/secrets",
-        on_disk: Some("/Users/me/cache/secrets"),
-    },
-];
-
 /// One line for each entry of `LISTING`. A write path is readable too.
 const LISTING_LINES: &str = "\
 policy-read=done
@@ -121,7 +105,7 @@ fn observed(report: &[u8]) -> Result<Observed<'_>, String> {
         pi: "/Applications/PieCrust/pi",
         socket: "/Users/me/.piecrust/1.sock",
         proxy_port: port(4000)?,
-        spellings: &[],
+        absent: &[],
         probe_report: report,
     })
 }
@@ -166,10 +150,7 @@ fn cp05_whole_sandbox_is_refused() -> Fixture {
 
     let listing = policy(PathFlavor::MacOs, LISTING)?;
     let report = format!("{LISTING_LINES}{WHOLE}");
-    let observed = Observed {
-        spellings: &AS_LISTED,
-        ..observed(report.as_bytes())?
-    };
+    let observed = observed(report.as_bytes())?;
     assert_eq!(refusal(&listing, &observed), None);
     Ok(())
 }
@@ -301,10 +282,7 @@ fn cp05_policy_entry_without_its_own_answer_starts_a_session() -> Fixture {
     for (check, line) in entries {
         // One answer short: one entry of the policy was not tried.
         let short = LISTING_LINES.replacen(line, "", 1);
-        let observed_short = Observed {
-            spellings: &AS_LISTED,
-            ..observed(short.as_bytes())?
-        };
+        let observed_short = observed(short.as_bytes())?;
         let report = format!("{short}{WHOLE}");
         let observed_short = Observed {
             probe_report: report.as_bytes(),
@@ -318,10 +296,7 @@ fn cp05_policy_entry_without_its_own_answer_starts_a_session() -> Fixture {
 
         // One answer more than the policy has entries.
         let report = format!("{LISTING_LINES}{line}{WHOLE}");
-        let observed_long = Observed {
-            spellings: &AS_LISTED,
-            ..observed(report.as_bytes())?
-        };
+        let observed_long = observed(report.as_bytes())?;
         assert_eq!(
             refusal(&listing, &observed_long),
             probe(ReportError::Repeated(check)),
@@ -364,10 +339,7 @@ fn cp05_policy_entry_without_its_own_answer_starts_a_session() -> Fixture {
     ];
     for (check, outcome, line, changed) in wrong {
         let report = format!("{}{WHOLE}", LISTING_LINES.replacen(line, changed, 1));
-        let observed = Observed {
-            spellings: &AS_LISTED,
-            ..observed(report.as_bytes())?
-        };
+        let observed = observed(report.as_bytes())?;
         assert_eq!(
             refusal(&listing, &observed),
             probe(ReportError::Unexpected { check, outcome }),
@@ -381,10 +353,7 @@ fn cp05_policy_entry_without_its_own_answer_starts_a_session() -> Fixture {
 fn cp05_program_where_the_sandbox_writes_starts_a_session() -> Fixture {
     let listing = policy(PathFlavor::MacOs, LISTING)?;
     let report = format!("{LISTING_LINES}{WHOLE}");
-    let base = Observed {
-        spellings: &AS_LISTED,
-        ..observed(report.as_bytes())?
-    };
+    let base = observed(report.as_bytes())?;
     let inside = [
         ("/Users/me/work/target/piecrust-session", "/Users/me/work"),
         // Another spelling of the workspace is the workspace on some disk.
@@ -447,10 +416,7 @@ fn cp05_program_where_the_sandbox_writes_starts_a_session() -> Fixture {
 fn cp05_state_where_the_sandbox_reads_starts_a_session() -> Fixture {
     let listing = policy(PathFlavor::MacOs, LISTING)?;
     let report = format!("{LISTING_LINES}{WHOLE}");
-    let base = Observed {
-        spellings: &AS_LISTED,
-        ..observed(report.as_bytes())?
-    };
+    let base = observed(report.as_bytes())?;
     let reachable = [
         ("/Users/me/work/.piecrust", "/Users/me/work"),
         ("/Users/me/Work/.piecrust", "/Users/me/work"),
@@ -492,77 +458,55 @@ fn cp05_state_where_the_sandbox_reads_starts_a_session() -> Fixture {
 }
 
 #[test]
-fn cp05_policy_path_spelled_otherwise_on_disk_starts_a_session() -> Fixture {
+fn cp05_absent_read_or_write_path_starts_a_session() -> Fixture {
     let listing = policy(PathFlavor::MacOs, LISTING)?;
     let report = format!("{LISTING_LINES}{WHOLE}");
     let base = observed(report.as_bytes())?;
-
-    for (entry, listed) in [
-        (0, "/opt/tools"),
-        (1, "/Users/me/cache"),
-        (2, "/Users/me/cache/secrets"),
-    ] {
-        // A symlink, another case, another normal form: the disk has another name.
-        for on_disk in [
-            "/private/opt/tools",
-            "/Users/me/Cache",
-            "/Users/me/cache/secrets/",
-        ] {
-            let mut spellings = AS_LISTED;
-            if let Some(spelling) = spellings.get_mut(entry) {
-                spelling.on_disk = Some(on_disk);
-            }
-            let observed = Observed {
-                spellings: &spellings,
-                ..base
-            };
-            assert_eq!(
-                refusal(&listing, &observed),
-                Some(Refusal::Respelled {
-                    listed: listed.to_owned(),
-                    on_disk: on_disk.to_owned(),
-                }),
-                "{listed} is {on_disk} on disk"
-            );
-        }
-
-        // Looked for and not found.
-        let mut spellings = AS_LISTED;
-        if let Some(spelling) = spellings.get_mut(entry) {
-            spelling.on_disk = None;
-        }
+    // Whatever appears under that name later would be open to the sandbox. The reason names
+    // the entry, so that the file can be fixed.
+    for listed in ["/opt/tools", "/Users/me/cache"] {
         let observed = Observed {
-            spellings: &spellings,
+            absent: &["/opt/other", listed],
             ..base
         };
-        let not_on_disk = Some(Refusal::NotOnDisk {
-            listed: listed.to_owned(),
-        });
-        assert_eq!(refusal(&listing, &observed), not_on_disk, "{listed} gone");
-
-        // Never looked for.
-        let others: Vec<Spelling<'_>> = AS_LISTED
-            .into_iter()
-            .filter(|spelling| spelling.listed != listed)
-            .collect();
-        let observed = Observed {
-            spellings: &others,
-            ..base
-        };
-        assert_eq!(refusal(&listing, &observed), not_on_disk, "{listed} unseen");
+        assert_eq!(
+            refusal(&listing, &observed),
+            Some(Refusal::NotOnDisk {
+                listed: listed.to_owned()
+            })
+        );
     }
-
-    // What the disk says about a path that the policy does not list changes nothing.
-    let mut spellings = AS_LISTED.to_vec();
-    spellings.push(Spelling {
-        listed: "/opt/other",
-        on_disk: None,
-    });
+    // The twin: all of them are there. A path that the policy does not list changes nothing.
     let observed = Observed {
-        spellings: &spellings,
+        absent: &["/opt/other"],
         ..base
     };
     assert_eq!(refusal(&listing, &observed), None);
+    Ok(())
+}
+
+#[test]
+fn cp05_absent_denied_path_stops_a_session() -> Fixture {
+    let listing = policy(PathFlavor::MacOs, LISTING)?;
+    let report = format!("{LISTING_LINES}{WHOLE}");
+    let base = observed(report.as_bytes())?;
+    // Its rule is kept for the day the path appears, and the probe still answers for it.
+    let observed = Observed {
+        absent: &["/Users/me/cache/secrets"],
+        ..base
+    };
+    assert_eq!(refusal(&listing, &observed), None);
+    // The twin: without that answer no session starts.
+    let unanswered = LISTING_LINES.replacen("policy-denied=refused\n", "", 1);
+    let report = format!("{unanswered}{WHOLE}");
+    let observed = Observed {
+        probe_report: report.as_bytes(),
+        ..observed
+    };
+    assert_eq!(
+        refusal(&listing, &observed),
+        Some(Refusal::Probe(ReportError::Missing(Check::PolicyDenied)))
+    );
     Ok(())
 }
 
@@ -742,10 +686,7 @@ fn cp05_socket_path_beyond_the_limit_starts_a_session() -> Fixture {
 fn cp05_listed_port_of_the_session_process_starts_a_session() -> Fixture {
     let listing = policy(PathFlavor::MacOs, LISTING)?;
     let report = format!("{LISTING_LINES}{WHOLE}");
-    let base = Observed {
-        spellings: &AS_LISTED,
-        ..observed(report.as_bytes())?
-    };
+    let base = observed(report.as_bytes())?;
     for own in [5432, 6379] {
         let observed = Observed {
             proxy_port: port(own)?,

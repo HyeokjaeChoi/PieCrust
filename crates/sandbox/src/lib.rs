@@ -7,8 +7,11 @@
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let (inputs, policy): (piecrust_sandbox::Inputs, piecrust_policy::Policy) = todo!();
+//! # use piecrust_policy::{Policy, path::PathFlavor};
+//! # let (inputs, text): (piecrust_sandbox::Inputs, &str) = todo!();
 //! piecrust_sandbox::harden_process()?; // first thing in `main`
+//! // The policy's paths are compared with the disk here, by `on_disk`.
+//! let policy = Policy::parse(text, PathFlavor::MacOs, piecrust_sandbox::on_disk).map_err(|error| format!("{error:?}"))?;
 //! // ... make the session directory, start the proxy listening on `inputs.proxy_port` ...
 //! let cleared = piecrust_sandbox::clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
 //! let mut running = cleared.spawn("/path/to/pi".as_ref(), &["--mode", "rpc"], &[("PI_OFFLINE", "1")])?;
@@ -34,16 +37,29 @@
 //!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`.
 //! - `state_dir` (policy file, approvals, locks, token) and every PieCrust executable lie
 //!   outside the workspace, the session directory, the git directory and the policy's paths.
-//! - Every path of the policy is on disk and listed as the disk spells it, with no symlink in
-//!   it. The probe opens each one, so [`clear`] refuses a policy that lists a path that is absent.
+//! - The policy was read with [`on_disk`] as its resolver, so that every path in it is spelled
+//!   as the disk spells it, with no symlink in it. [`clear`] does not compare them again.
+//! - Every `read_paths` and `write_paths` entry is on disk; [`clear`] refuses and names the one
+//!   that is not. A denied path may be absent: its rules are kept, and nothing inside can make
+//!   that path or a directory that is missing above it, so whatever appears there is denied.
 //! - The proxy listens on `proxy_port` before [`clear`]; no other port of the session process
 //!   is in the policy's `loopback_ports`.
 //! - Every descriptor of the session process is close-on-exec (std's default).
 //! - After [`Ended::SurvivorsPossible`], close the proxy and never reuse its port or token.
+//!
+//! # What still gets through
+//!
+//! - A hard link to a denied file that was made before the session, under a name the sandbox
+//!   may read: the rules know paths, not files.
+//! - A git repository under a policy write path: only the workspace and `git_dir` have the
+//!   rules that keep `.git` from running code on the host.
+//! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
+//!   `loopback_ports`.
 
 use std::fmt;
+use std::io;
 use std::num::NonZeroU16;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
 mod inside;
@@ -63,6 +79,28 @@ pub use inside::inside;
 pub use start::{Cleared, Running, clear, harden_process, refusal_without};
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{Cleared, Running, clear, harden_process, inside, refusal_without};
+
+/// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
+/// every name in the case and form it is stored in. Of a path that is not there, the part that
+/// is there is resolved and the rest kept as listed. `None` when the disk cannot say, as for a
+/// link to nowhere: it would lead to wherever its target appears.
+pub fn on_disk(listed: &str) -> Option<String> {
+    let listed = Path::new(listed);
+    let mut there = listed;
+    // A link to nowhere is there, and the search stops at it.
+    while let Err(error) = there.symlink_metadata() {
+        if error.kind() != io::ErrorKind::NotFound {
+            return None;
+        }
+        there = there.parent()?;
+    }
+    let rest = listed.strip_prefix(there).ok()?;
+    let mut resolved = std::fs::canonicalize(there).ok()?;
+    if !rest.as_os_str().is_empty() {
+        resolved.push(rest);
+    }
+    resolved.into_os_string().into_string().ok()
+}
 
 /// Where things are. [`clear`] resolves every path on disk; all but `git_dir` and `socket`
 /// must exist.

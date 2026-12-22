@@ -1,7 +1,8 @@
 //! Whether a session may start (CP-05).
 //!
-//! The caller observes: it resolves the paths, asks the disk how it spells them and runs
-//! a probe inside a fresh sandbox. This module only decides. What is missing, partial or
+//! The caller observes: it resolves the paths, looks which paths of the policy are on disk
+//! and runs a probe inside a fresh sandbox. This module only decides. How the disk spells
+//! the policy's paths was settled when [`Policy::parse`] asked its resolver. What is missing, partial or
 //! not understood refuses, and nothing else can make a [`Permit`].
 
 use std::num::NonZeroU16;
@@ -31,19 +32,11 @@ pub struct Observed<'a> {
     /// Where a UI connects. Only its length is judged.
     pub socket: &'a str,
     pub proxy_port: NonZeroU16,
-    /// How the disk spells each path of the policy.
-    pub spellings: &'a [Spelling<'a>],
+    /// The paths of the policy that are not on disk, as the policy shows them.
+    pub absent: &'a [&'a str],
     /// What the probe wrote inside a fresh sandbox: a line `check=outcome` for each
     /// thing it tried, in the words of [`Check::name`] and [`Outcome::word`].
     pub probe_report: &'a [u8],
-}
-
-/// One path as the policy lists it, and what resolving it on disk gave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Spelling<'a> {
-    pub listed: &'a str,
-    /// `None` when the path is not there.
-    pub on_disk: Option<&'a str>,
 }
 
 /// Proof that [`decide`] allowed one start.
@@ -58,15 +51,10 @@ pub enum Refusal {
         path: String,
         error: PathError,
     },
-    /// The policy lists a path that is not on disk, or that nobody looked for.
+    /// The policy lets the sandbox read or write a path that is not on disk. Whatever
+    /// appeared under that name later would be open. A denied path may be absent.
     NotOnDisk {
         listed: String,
-    },
-    /// The disk has another name for a path of the policy: a symlink, another case or
-    /// normal form. The sandbox compares the disk's name, so the entry would not apply.
-    Respelled {
-        listed: String,
-        on_disk: String,
     },
     /// A PieCrust executable or the pi copy lies where the sandbox writes.
     WritableProgram {
@@ -315,8 +303,12 @@ pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusa
         });
     }
 
-    for listed in policy.read_paths().iter().chain(policy.denied_paths()) {
-        as_on_disk(listed, observed.spellings)?;
+    // The read paths hold the write paths.
+    for listed in policy.read_paths() {
+        let listed = listed.to_string();
+        if observed.absent.contains(&listed.as_str()) {
+            return Err(Refusal::NotOnDisk { listed });
+        }
     }
 
     let own = [&workspace, &session_dir, &git_dir];
@@ -347,19 +339,6 @@ pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusa
 
     whole_sandbox(policy, observed.probe_report).map_err(Refusal::Probe)?;
     Ok(Permit(()))
-}
-
-fn as_on_disk(listed: &ResolvedPath, spellings: &[Spelling<'_>]) -> Result<(), Refusal> {
-    let listed = listed.to_string();
-    let seen = spellings.iter().find(|spelling| spelling.listed == listed);
-    match seen.and_then(|spelling| spelling.on_disk) {
-        Some(on_disk) if on_disk == listed => Ok(()),
-        Some(on_disk) => Err(Refusal::Respelled {
-            listed,
-            on_disk: on_disk.to_owned(),
-        }),
-        None => Err(Refusal::NotOnDisk { listed }),
-    }
 }
 
 /// The longest socket address in bytes: `sun_path` without its closing NUL on macOS and

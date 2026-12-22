@@ -10,7 +10,8 @@ use piecrust_sandbox::{Inputs, Refusal};
 
 #[test]
 fn cp05_session_starts_where_no_sandbox_exists() -> Result<(), String> {
-    let policy = Policy::parse("", PathFlavor::Linux).map_err(|error| format!("{error:?}"))?;
+    let policy = Policy::parse("", PathFlavor::Linux, piecrust_sandbox::on_disk)
+        .map_err(|error| format!("{error:?}"))?;
     let here = PathBuf::from(".");
     let inputs = Inputs {
         workspace: here.clone(),

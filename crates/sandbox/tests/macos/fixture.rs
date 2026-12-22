@@ -9,8 +9,8 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
+use piecrust_policy::{Policy, PolicyError};
 use piecrust_sandbox::{Ended, Inputs, Refusal, RuleGroup, Running};
 
 /// A broken fixture fails the test through `?`.
@@ -138,10 +138,15 @@ impl Machine {
         self.root.join(below).symlink_metadata().is_ok()
     }
 
-    /// Parses a policy in which `ROOT` stands for the root.
-    pub(crate) fn policy(&self, text: &str) -> Tried<Policy> {
+    /// Parses a policy in which `ROOT` stands for the root, the way a session does: every
+    /// path is compared with what is on disk.
+    pub(crate) fn parse(&self, text: &str) -> Result<Policy, PolicyError> {
         let text = text.replace("ROOT", self.path("").trim_end_matches('/'));
-        Policy::parse(&text, PathFlavor::MacOs, |path| Some(path.to_owned())).map_err(said)
+        Policy::parse(&text, PathFlavor::MacOs, piecrust_sandbox::on_disk)
+    }
+
+    pub(crate) fn policy(&self, text: &str) -> Tried<Policy> {
+        self.parse(text).map_err(said)
     }
 
     /// A policy with an entry of every kind, and the listener behind its loopback port.
@@ -237,6 +242,23 @@ pub(crate) fn finish(mut running: Running, input: &str) -> Tried<Ran> {
     let ended = running.wait().map_err(said)?;
     errors.join().map_err(said)?.map_err(said)?;
     Ok(Ran { stdout, ended })
+}
+
+/// Reads until the program inside has said `ready`, and returns what it said before that.
+/// The test harness of a second process writes its own lines first.
+pub(crate) fn read_ready(from: &mut impl Read) -> Tried<String> {
+    let mut said_so_far = Vec::new();
+    let mut byte = [0];
+    while !said_so_far.ends_with(b"ready\n") {
+        if from.read(&mut byte).map_err(said)? == 0 || said_so_far.len() > 4096 {
+            return Err(format!(
+                "the program did not get ready: {}",
+                String::from_utf8_lossy(&said_so_far)
+            ));
+        }
+        said_so_far.extend(byte);
+    }
+    String::from_utf8(said_so_far).map_err(said)
 }
 
 pub(crate) fn port(listener: &TcpListener) -> Tried<NonZeroU16> {

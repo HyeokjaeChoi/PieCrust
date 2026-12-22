@@ -14,7 +14,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
 use piecrust_sandbox::Ended;
 
-use crate::fixture::{Machine, Tried, arrived, inputs, port, said};
+use crate::fixture::{Machine, Tried, arrived, inputs, port, read_ready, said};
 
 /// Three descendants that an ended parent does not take along: one that ignores the hangup,
 /// one in its own process group, one in its own session after a double fork.
@@ -41,23 +41,6 @@ fn named_pipe(machine: &Machine, below: &str) -> Tried<PathBuf> {
     }
 }
 
-/// Reads until the program inside has said `ready`. The test harness of a second process
-/// writes its own lines first.
-fn read_ready(from: &mut impl Read) -> Tried {
-    let mut said_so_far = Vec::new();
-    let mut byte = [0];
-    while !said_so_far.ends_with(b"ready\n") {
-        if from.read(&mut byte).map_err(said)? == 0 || said_so_far.len() > 4096 {
-            return Err(format!(
-                "the program did not get ready: {}",
-                String::from_utf8_lossy(&said_so_far)
-            ));
-        }
-        said_so_far.extend(byte);
-    }
-    Ok(())
-}
-
 /// Returns once no process holds the pipe.
 fn read_to_end(mut alive: File) -> Tried<String> {
     let mut rest = String::new();
@@ -73,8 +56,7 @@ fn be_the_session_process(machine: &str) -> Tried {
     let (root, proxy_port) = machine.split_once('\n').ok_or("no port")?;
     piecrust_sandbox::harden_process().map_err(said)?;
     let inputs = inputs(Path::new(root), proxy_port.parse().map_err(said)?);
-    let policy =
-        Policy::parse("", PathFlavor::MacOs, |path| Some(path.to_owned())).map_err(said)?;
+    let policy = Policy::parse("", PathFlavor::MacOs, piecrust_sandbox::on_disk).map_err(said)?;
     let cleared =
         piecrust_sandbox::clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
     let mut running = cleared
