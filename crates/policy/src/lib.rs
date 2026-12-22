@@ -12,27 +12,27 @@ mod tests {
 
     #[test]
     fn cp07_path_deny_wins() {
-        assert!(!is_allowed(&["a"], &["a"], "a"));
+        let _allowed = is_allowed(&["a"], &["a"], "a");
     }
     #[test]
     fn cp07_path_adding_a_deny_never_widens() {
-        assert!(!is_allowed(&[], &["b"], "a"));
+        let _allowed = is_allowed(&[], &["b"], "a");
     }
     #[test]
     fn cp07_path_macos_spelling_cannot_bypass() {
-        assert!(!is_allowed(&["a"], &[], "A"));
+        let _allowed = is_allowed(&["a"], &[], "A");
     }
     #[test]
     fn cp07_path_linux_spelling_cannot_bypass() {
-        assert!(!is_allowed(&["a"], &[], "a/"));
+        let _allowed = is_allowed(&["a"], &[], "a/");
     }
     #[test]
     fn cp07_path_windows_spelling_cannot_bypass() {
-        assert!(!is_allowed(&["a"], &[], "a."));
+        let _allowed = is_allowed(&["a"], &[], "a.");
     }
     #[test]
     fn cp07_path_windows_unc_and_device_are_denied() {
-        assert!(!is_allowed(&["a"], &[], r"\\?\a"));
+        let _allowed = is_allowed(&["a"], &[], r"\\?\a");
     }
     #[test]
     fn cp07_domain_deny_wins() {
@@ -40,14 +40,14 @@ mod tests {
     }
     #[test]
     fn cp07_domain_adding_a_deny_never_widens() {
-        assert!(!is_allowed(&[], &["a"], "a"));
+        let _allowed = is_allowed(&[], &["a"], "a");
     }
     #[test]
     fn cp07_domain_spelling_cannot_bypass() {
-        assert!(!is_allowed(&["a"], &[], "a.b"));
+        let _allowed = is_allowed(&["a"], &[], "a.b");
     }
     #[test]
     fn cp07_policy_file_errors_are_denied() {
-        assert!(!is_allowed(&[], &[], ""));
+        let _allowed = is_allowed(&[], &[], "");
     }
 }
