@@ -17,7 +17,7 @@ name = "hardened"
 harness = false
 
 [dependencies]
-piecrust-policy = { path = "../policy" }
+piecrust-policy = { version = "0.0.0", path = "../policy" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # std has no kill, setsid, dup2, sysctl, sem_open, setrlimit or ptrace.
