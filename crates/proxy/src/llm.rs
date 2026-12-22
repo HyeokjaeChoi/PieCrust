@@ -7,7 +7,7 @@ use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{
     ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderValue,
-    RETRY_AFTER, TRANSFER_ENCODING, USER_AGENT,
+    TRANSFER_ENCODING, USER_AGENT,
 };
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -211,6 +211,5 @@ async fn send(shared: &Shared, upstream: Upstream) -> Result<Answer, Answer> {
             answer.headers_mut().append(name, value.clone());
         }
     }
-    debug_assert!(PASSED_ON.contains(&RETRY_AFTER.as_str()));
     Ok(answer)
 }

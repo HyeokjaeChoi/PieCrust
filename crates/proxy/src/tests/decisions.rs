@@ -192,10 +192,24 @@ fn cp07_ipv6_form_of_an_ipv4_address_is_called_public() {
         let translated = 0xffff_0000_0000_0000 | v4;
         let nat64 = v6_block(&("64:ff9b::", 96)).0 | v4;
         let local_nat64 = v6_block(&("64:ff9b:1::", 48)).0 | v4;
+        // Beside the NAT64 block: another value in one of the six segments before the
+        // address.
+        let beside_nat64 = [
+            "64:ff9b::1:0:0",
+            "64:ff9b:0:0:1::",
+            "64:ff9b:0:1::",
+            "64:ff9b:1::",
+            "64:ff9a::",
+            "64:ff9c::",
+            "64::",
+            "65:ff9b::",
+            "0:ff9b::",
+        ]
+        .map(|beside| v6_block(&(beside, 96)).0 | v4);
         let six_to_four = v6_block(&("2002::", 16)).0 | v4 << 80;
         let teredo = v6_block(&("2001::", 32)).0 | v4 << 64 | u128::from(!address);
         let isatap = v6_block(&("fe80::5efe:0:0", 96)).0 | v4;
-        for (form, public) in [
+        for (form, public) in beside_nat64.map(|form| (form, false)).into_iter().chain([
             (v4, false),
             (mapped, false),
             (translated, false),
@@ -204,7 +218,7 @@ fn cp07_ipv6_form_of_an_ipv4_address_is_called_public() {
             (six_to_four, false),
             (teredo, false),
             (isatap, false),
-        ] {
+        ]) {
             prop_assert_eq!(
                 is_public(Ipv6Addr::from_bits(form).into()),
                 public,
@@ -253,6 +267,12 @@ fn cp07_address_of_this_machine_or_its_network_is_called_public() {
         "64:ff9b::127.0.0.1",
         "64:ff9b::10.0.0.1",
         "64:ff9b:1::8.8.8.8",
+        "64:ff9b::1:8.8.8.8",
+        "64:ff9b:0:0:1:0:8.8.8.8",
+        "64:ff9b:0:1::8.8.8.8",
+        "64:ff9a::8.8.8.8",
+        "64::8.8.8.8",
+        "65:ff9b::8.8.8.8",
         "100::1",
         "2001::1",
         "2001:1ff:ffff::1",
