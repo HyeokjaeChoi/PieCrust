@@ -1,0 +1,429 @@
+//! CP-09: pi's output is cut and read correctly, and hostile output does no harm.
+//!
+//! The recorded session is from pi 1.10.0 in the macOS sandbox (docs/evidence/m0-s3). A test
+//! against the running pi is in crates/testkit. Each name says what is broken when it fails.
+
+use piecrust_core::{Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Turn, step};
+use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode};
+use proptest::collection::vec;
+use proptest::prelude::{Just, Strategy, any};
+use proptest::sample::{Index, select};
+use proptest::test_runner::Config;
+use proptest::{prop_assert_eq, prop_oneof, proptest};
+
+const RECORDED: &str = include_str!("fixtures/cycle.jsonl");
+
+fn decode(bytes: impl AsRef<[u8]>) -> Vec<Result<Event, Rejected>> {
+    Decoder::default().feed(bytes.as_ref())
+}
+
+/// The one result of one record.
+fn one(record: &str) -> Result<Event, Rejected> {
+    let mut results = decode(format!("{record}\n"));
+    assert_eq!(results.len(), 1, "{record}");
+    results.remove(0)
+}
+
+#[test]
+fn cp09_recorded_session_is_misread() {
+    let mut session = Session::default();
+    for event in decode(RECORDED) {
+        step(&mut session, event.unwrap());
+    }
+    let shown: Vec<_> = session
+        .transcript()
+        .iter()
+        .map(|(_, item)| match item {
+            Item::User(text) => format!("> {}", text.as_str().split(' ').next().unwrap()),
+            Item::Answer(text, progress) => format!("{progress:?}: {}", text.as_str()),
+            Item::Tool(tool) => format!(
+                "{} {} {:?}: {}",
+                tool.name.as_str(),
+                tool.input.as_str(),
+                tool.state,
+                tool.output.as_str().escape_debug()
+            ),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let expected = [
+        "> SAY",
+        "Complete: hello from the fake model ",
+        "> TOOL",
+        r#"bash {"command":"echo in-sandbox; pwd; ls"} Succeeded: in-sandbox\n/workspace\nhello.txt\n"#,
+        "Complete: tool finished ",
+        "> TOOL",
+        r#"read {"path":"hello.txt"} Succeeded: one\ntwo\n"#,
+        "Complete: tool finished ",
+        "> TOOL",
+        r#"edit {"path":"hello.txt","edits":[{"oldText":"two","newText":"TWO"}]} Succeeded: Successfully replaced 1 block(s) in hello.txt."#,
+        "Complete: tool finished ",
+        "> TOOL",
+        r#"write {"path":"sub/new.txt","content":"x"} Succeeded: Successfully wrote to sub/new.txt"#,
+        "Complete: tool finished ",
+        "> TOOL",
+        r#"bash {"command":"exit 3"} Failed: (no output)\n\nCommand exited with code 3"#,
+        "Complete: tool finished ",
+        "> SLOW",
+        "Cut: word0 word1 word2 word3 word4 word5 ",
+        "> TOOL",
+        r#"bash {"command":"echo started; sleep 61.5; echo no"} Failed: Command aborted"#,
+    ];
+    assert_eq!(shown, expected);
+    assert_eq!(session.turn(), Turn::Idle);
+}
+
+#[test]
+fn cp09_separator_other_than_lf_ends_a_record() {
+    let notice = |text: &str| Ok(Event::Notice(text.to_owned()));
+    let record = |text: &str| {
+        format!(
+            r#"{{"type":"extension_ui_request","id":"1","method":"notify","message":"{text}"}}"#
+        )
+    };
+    let text = "a\u{2028}b\u{2029}c\u{85}d";
+    assert_eq!(one(&record(text)), notice(text));
+    assert_eq!(decode(format!("{}\r\n", record("x"))), [notice("x")]);
+    // Two records without LF between them are one broken line.
+    assert_eq!(
+        decode(format!("{0}\r{0}\n", record("x"))),
+        [Err(Rejected::NotJson)]
+    );
+    // Without LF it is not a record yet.
+    assert_eq!(decode(record("x")), []);
+}
+
+#[test]
+fn cp09_broken_line_is_accepted_or_takes_the_next_one_with_it() {
+    let good = "{\"type\":\"agent_start\"}\n";
+    for broken in [
+        "",
+        "null",
+        "[\"agent_start\"]",
+        "{\"type\":\"agent_start\"",
+        "{\"type\":\"agent_start\"} {}",
+        "{\"type\":\"agent_start\",\"x\":nul}",
+        "debug output from an extension",
+    ] {
+        assert_eq!(
+            decode(format!("{broken}\n{good}")),
+            [Err(Rejected::NotJson), Ok(Event::RunStarted)],
+            "{broken}"
+        );
+    }
+    let not_utf8 = b"{\"type\":\"agent_start\",\"x\":\"\xff\"}\n";
+    assert_eq!(decode(not_utf8), [Err(Rejected::NotJson)]);
+}
+
+#[test]
+fn cp09_record_with_missing_or_repeated_fields_is_guessed_at() {
+    let long_id = "x".repeat(1025);
+    for (record, kind) in [
+        ("{}", "untyped"),
+        (r#"{"type":1}"#, "untyped"),
+        (
+            r#"{"type":"agent_start","type":"agent_settled"}"#,
+            "untyped",
+        ),
+        (r#"{"type":"message_update"}"#, "message_update"),
+        (
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"x"}}"#,
+            "message_update",
+        ),
+        (
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":-1,"delta":"x"}}"#,
+            "message_update",
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"assistant","content":[]}}"#,
+            "message_end",
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"user","role":"system","content":"x"}}"#,
+            "message_end",
+        ),
+        (
+            r#"{"type":"tool_execution_end","toolCallId":"c"}"#,
+            "tool_execution_end",
+        ),
+        (
+            r#"{"type":"response","command":"prompt","success":true}"#,
+            "response",
+        ),
+        (
+            r#"{"type":"extension_ui_request","method":"input"}"#,
+            "extension_ui_request",
+        ),
+        (
+            &format!(r#"{{"type":"tool_execution_update","toolCallId":"{long_id}"}}"#),
+            "tool_execution_update",
+        ),
+    ] {
+        assert_eq!(one(record), Err(Rejected::Malformed(kind)), "{record}");
+    }
+}
+
+#[test]
+fn cp09_unknown_record_is_taken_for_a_known_one() {
+    let unknown = |name: &str| Err(Rejected::Unknown(name.to_owned()));
+    for (record, name) in [
+        (r#"{"type":"agent_begin"}"#, "agent_begin"),
+        (
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"audio_delta","contentIndex":0}}"#,
+            "audio_delta",
+        ),
+        (
+            r#"{"type":"message_start","message":{"role":"narrator"}}"#,
+            "narrator",
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"bored"}}"#,
+            "bored",
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"video"}]}}"#,
+            "video",
+        ),
+        (
+            r#"{"type":"extension_ui_request","id":"1","method":"pay"}"#,
+            "pay",
+        ),
+        (
+            r#"{"type":"response","command":"prompt","success":true,"data":{"disposition":"lost"}}"#,
+            "lost",
+        ),
+    ] {
+        assert_eq!(one(record), unknown(name), "{record}");
+    }
+    let long = format!(r#"{{"type":"{}"}}"#, "é".repeat(1000));
+    assert_eq!(one(&long), unknown(&"é".repeat(64)));
+    // Unknown fields do no harm, however deep they are nested.
+    let deep = format!(
+        r#"{{"new":{}{},"type":"agent_start"}}"#,
+        "[".repeat(5000),
+        "]".repeat(5000)
+    );
+    assert_eq!(one(&deep), Ok(Event::RunStarted));
+}
+
+#[test]
+fn cp09_each_kind_of_record_is_misread() {
+    let tool = || Block::Tool {
+        call: "c".into(),
+        name: "t".into(),
+        input: "{\"a\": 1}".into(),
+    };
+    for (record, event) in [
+        (
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_start","contentIndex":0}}"#,
+            Event::BlockStarted {
+                block: 0,
+                content: Block::Thinking(String::new()),
+            },
+        ),
+        (
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":2,"content":"hm"}}"#,
+            Event::BlockFinished {
+                block: 2,
+                content: Block::Thinking("hm".into()),
+            },
+        ),
+        (
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"c","name":"t","arguments":{"a": 1}}}}"#,
+            Event::BlockFinished {
+                block: 1,
+                content: tool(),
+            },
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"529","content":[{"type":"thinking","thinking":"hm"},{"type":"toolCall","id":"c","name":"t","arguments":{"a": 1}}]}}"#,
+            Event::MessageFinished {
+                blocks: vec![Block::Thinking("hm".into()), tool()],
+                end: MessageEnd::Failed("529".into()),
+            },
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[]}}"#,
+            Event::MessageFinished {
+                blocks: vec![],
+                end: MessageEnd::Cut,
+            },
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"user","content":"plain"}}"#,
+            Event::UserMessage("plain".into()),
+        ),
+        (
+            r#"{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"see"},{"type":"image","data":"AAAA","mimeType":"image/png"}]}}"#,
+            Event::UserMessage("see\n[image]".into()),
+        ),
+        (
+            // An extension's tool may return anything. The call has ended all the same.
+            r#"{"type":"tool_execution_end","toolCallId":"c","result":{"content":7},"isError":false}"#,
+            Event::ToolFinished {
+                call: "c".into(),
+                output: r#"{"content":7}"#.into(),
+                failed: false,
+            },
+        ),
+        (
+            r#"{"type":"response","command":"prompt","success":true,"data":{"disposition":"queued"}}"#,
+            Event::PromptAnswered(PromptAnswer::Queued),
+        ),
+        (
+            r#"{"type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}"#,
+            Event::PromptAnswered(PromptAnswer::Handled),
+        ),
+        (
+            r#"{"type":"response","command":"prompt","success":false,"error":"no model"}"#,
+            Event::PromptAnswered(PromptAnswer::Refused("no model".into())),
+        ),
+        (
+            // Not a confirmation.
+            r#"{"type":"response","command":"abort","success":false,"error":"x"}"#,
+            Event::Problem("abort: x".into()),
+        ),
+        (
+            r#"{"type":"extension_error","extensionPath":"/e.ts","event":"input","error":"boom"}"#,
+            Event::Problem("/e.ts: boom".into()),
+        ),
+        (
+            r#"{"type":"compaction_end","reason":"overflow","aborted":false,"willRetry":false,"errorMessage":"too large"}"#,
+            Event::Problem("too large".into()),
+        ),
+    ] {
+        assert_eq!(one(record), Ok(event), "{record}");
+    }
+    for method in ["select", "confirm", "input", "editor"] {
+        let record = format!(
+            r#"{{"type":"extension_ui_request","id":"7","method":"{method}","title":"Sure?"}}"#
+        );
+        let dialog = Event::DialogOpened {
+            id: "7".into(),
+            title: "Sure?".into(),
+        };
+        assert_eq!(one(&record), Ok(dialog));
+    }
+}
+
+#[test]
+fn cp09_half_a_surrogate_pair_loses_the_message() {
+    let notice = |json: &str| {
+        one(&format!(
+            r#"{{"type":"extension_ui_request","id":"1","method":"notify","message":"{json}"}}"#
+        ))
+    };
+    for (json, text) in [
+        (r"cut \ud83d", "cut \u{fffd}"),
+        (r"\ude00 cut", "\u{fffd} cut"),
+        (r"\ud83d\ud83d\ude00", "\u{fffd}\u{1f600}"),
+        (r"\uD83D\uDE00", "\u{1f600}"),
+        (r"\ud83d\n\\\ud83d\\", "\u{fffd}\n\\\u{fffd}\\"),
+        (r"\ud83d한", "\u{fffd}한"),
+        // An escaped backslash, so the rest is text.
+        (r"\\ud83d", r"\ud83d"),
+    ] {
+        assert_eq!(notice(json), Ok(Event::Notice(text.into())), "{json}");
+    }
+}
+
+#[test]
+fn cp09_endless_line_fills_memory_or_hides_the_next_record() {
+    let good = b"{\"type\":\"agent_start\"}\n";
+    // Exactly the limit is still read.
+    let mut line = br#"{"type":"agent_start","x":""#.to_vec();
+    line.resize(MAX_LINE - 2, b'x');
+    line.extend(b"\"}\n");
+    assert_eq!(line.len(), MAX_LINE + 1);
+    assert_eq!(decode(&line), [Ok(Event::RunStarted)]);
+    line.insert(30, b'x');
+    line.extend(good);
+    assert_eq!(
+        decode(&line),
+        [Err(Rejected::TooLong), Ok(Event::RunStarted)]
+    );
+
+    // In pieces, and with an end that would be a record of its own.
+    let mut decoder = Decoder::default();
+    for _ in 0..40 {
+        assert_eq!(decoder.feed(&vec![b'x'; 1 << 20]), []);
+    }
+    assert_eq!(decoder.feed(good), [Err(Rejected::TooLong)]);
+    assert_eq!(decoder.feed(good), [Ok(Event::RunStarted)]);
+
+    // pi repeats the whole run here. Losing it is not worth a word.
+    let mut summary = br#"{"type":"agent_end","messages":[""#.to_vec();
+    summary.resize(MAX_LINE + 100, b'x');
+    summary.extend(b"\n");
+    summary.extend(good);
+    assert_eq!(decode(&summary), [Ok(Event::RunStarted)]);
+}
+
+#[test]
+fn cp09_text_breaks_out_of_the_command_sent_to_pi() {
+    let sent = |effect| String::from_utf8(encode(&effect)).unwrap();
+    assert_eq!(
+        sent(Effect::SendPrompt(
+            "a\nb\"\u{2028}\r{\"type\":\"abort\"}".into()
+        )),
+        concat!(
+            r#"{"type":"prompt","message":"a\nb\""#,
+            "\u{2028}",
+            r#"\r{\"type\":\"abort\"}","streamingBehavior":"followUp"}"#,
+            "\n"
+        )
+    );
+    assert_eq!(
+        sent(Effect::DismissDialog { id: "x\"\n".into() }),
+        "{\"type\":\"extension_ui_response\",\"id\":\"x\\\"\\n\",\"cancelled\":true}\n"
+    );
+    assert_eq!(
+        sent(Effect::SendAbort),
+        "{\"type\":\"clear_queue\"}\n{\"type\":\"abort\"}\n"
+    );
+}
+
+/// Real records, broken ones and noise.
+fn any_line() -> impl Strategy<Value = Vec<u8>> {
+    let recorded: Vec<_> = RECORDED
+        .lines()
+        .map(|line| line.as_bytes().to_vec())
+        .collect();
+    prop_oneof![
+        3 => select(recorded.clone()),
+        1 => (select(recorded), any::<Index>()).prop_map(|(mut line, at)| {
+            line.truncate(at.index(line.len()));
+            line
+        }),
+        1 => vec(any::<u8>(), 0..20),
+        1 => Just("{\"type\":\"한글\u{2028}\"}".as_bytes().to_vec()),
+        1 => "[{}\\[\\]\":,a\\\\u0-9d]{0,20}".prop_map(String::into_bytes),
+    ]
+}
+
+proptest! {
+    #![proptest_config(Config { failure_persistence: None, ..Config::default() })]
+
+    #[test]
+    fn cp09_result_depends_on_how_the_bytes_were_cut(
+        lines in vec(any_line(), 1..8),
+        cuts in vec(any::<Index>(), 0..12),
+    ) {
+        let stream = lines.iter().flat_map(|line| [line.as_slice(), b"\n"]).collect::<Vec<_>>().concat();
+        // Line by line, without any cutting, is what the pieces must give as well.
+        let expected: Vec<_> = stream
+            .split_inclusive(|byte| *byte == b'\n')
+            .flat_map(decode)
+            .collect();
+        let mut cuts: Vec<_> = cuts.iter().map(|cut| cut.index(stream.len())).collect();
+        cuts.sort_unstable();
+        let mut decoder = Decoder::default();
+        let mut results = Vec::new();
+        let mut from = 0;
+        for to in cuts.into_iter().chain([stream.len()]) {
+            results.extend(decoder.feed(&stream[from..to]));
+            from = to;
+        }
+        prop_assert_eq!(results, expected);
+    }
+}

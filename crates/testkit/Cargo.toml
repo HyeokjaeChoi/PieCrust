@@ -1,0 +1,17 @@
+[package]
+name = "piecrust-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.157"
+
+[dev-dependencies]
+piecrust-core = { path = "../core" }
+piecrust-pi = { path = "../pi" }
+
+[lints]
+workspace = true
