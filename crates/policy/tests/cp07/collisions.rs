@@ -7,6 +7,24 @@ use crate::{Fixture, policy};
 /// See the head of the file for where the rows come from.
 const TABLE: &str = include_str!("collisions.tsv");
 
+/// The two spellings of every row. One of them may be empty.
+pub(crate) fn pairs() -> Result<Vec<(String, String)>, String> {
+    let rows = TABLE.lines().filter(|line| !line.starts_with('#'));
+    rows.map(|row| {
+        let mut columns = row.split('\t');
+        let (Some(a), Some(b), Some(_file_systems), None) = (
+            columns.next(),
+            columns.next(),
+            columns.next(),
+            columns.next(),
+        ) else {
+            return Err(format!("unreadable row: {row}"));
+        };
+        Ok((spelled(a)?, spelled(b)?))
+    })
+    .collect()
+}
+
 fn spelled(code_points: &str) -> Result<String, String> {
     code_points
         .split_whitespace()
@@ -21,33 +39,26 @@ fn spelled(code_points: &str) -> Result<String, String> {
 
 #[test]
 fn cp07_name_a_real_file_system_equates_reaches_denied_path() -> Fixture {
-    let mut rows = 0;
+    let pairs = pairs()?;
+    assert_eq!(pairs.len(), 3722);
     let mut open = Vec::new();
-    for row in TABLE.lines().filter(|line| !line.starts_with('#')) {
-        let mut columns = row.split('\t');
-        let (Some(a), Some(b), Some(_file_systems), None) = (
-            columns.next(),
-            columns.next(),
-            columns.next(),
-            columns.next(),
-        ) else {
-            return Err(format!("unreadable row: {row}"));
-        };
-        let (a, b) = (spelled(a)?, spelled(b)?);
+    for (a, b) in &pairs {
         for flavor in [PathFlavor::Linux, PathFlavor::MacOs] {
-            for (denied, asked) in [(&a, &b), (&b, &a)] {
+            for (denied, asked) in [(a, b), (b, a)] {
                 let text = format!("read_paths = ['/v']\ndenied_paths = ['/v/a{denied}b']");
                 let decision =
                     policy(flavor, &text)?.check_path(&format!("/v/a{asked}b/key"), Access::Read);
                 if decision != Err(PathDenial::Denied) {
-                    open.push(row);
+                    open.push(format!(
+                        "{} {}",
+                        denied.escape_unicode(),
+                        asked.escape_unicode()
+                    ));
                 }
             }
         }
-        rows += 1;
     }
-    // Every row was read, and the denied file stayed closed under its other name.
-    assert_eq!(rows, 3722);
+    // The denied file stayed closed under its other name, in every row.
     assert_eq!(open, [""; 0]);
     Ok(())
 }

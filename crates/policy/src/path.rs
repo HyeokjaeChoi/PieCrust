@@ -260,6 +260,9 @@ fn is_reserved(name: &str) -> bool {
 
 /// Up to eight characters ending in `~` and digits, then at most a three-character
 /// extension: the shape Windows gives the generated second name of a long name.
+// ponytail: the shape is all a text can show. A FAT volume mounted on Linux with
+// `nonumtail` makes second names without `~`, and only the caller's resolver, which
+// can read the directory, is able to tell those from first names.
 fn is_short_name_shaped(name: &str) -> bool {
     let (base, extension) = name.split_once('.').unwrap_or((name, ""));
     let stem = base.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -272,7 +275,8 @@ fn is_short_name_shaped(name: &str) -> bool {
 
 /// Two names that some file system treats as one get the same fold. The fold is coarser
 /// than any one file system: compatibility decomposition, case, ignorable code points
-/// and the dots and spaces at the end all go. It is only ever used to refuse.
+/// and the dots and spaces at the end all go, in whichever order a file system takes
+/// those steps. It is only ever used to refuse.
 ///
 /// `None` is a name that FAT or NTFS may have made up as the short form of a long one.
 /// Which long one cannot be told from the text, so it is taken to match any.
@@ -292,8 +296,14 @@ fn fold(name: &str) -> Option<String> {
         .map(|c| match c {
             // The old Georgian capitals lower to Nuskhuri here and to Mkhedruli on HFS+.
             '\u{2d00}'..='\u{2d25}' => char::from_u32(u32::from(c) - 0x2d00 + 0x10d0).unwrap_or(c),
+            // The iota subscript has become the letter. As a mark again it sorts behind
+            // the other marks, wherever a file system folded it.
+            '\u{3b9}' => '\u{345}',
             _ => c,
         })
+        // Once more: marks that a dropped code point or an iota kept apart now touch,
+        // and file systems differ in whether they order those.
+        .nfkd()
         .collect();
     Some(folded)
 }

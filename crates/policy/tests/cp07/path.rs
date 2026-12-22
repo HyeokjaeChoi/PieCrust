@@ -1308,3 +1308,68 @@ fn cp07_path_of_any_length_is_read() -> Fixture {
     );
     Ok(())
 }
+
+#[test]
+fn cp07_ignorable_code_point_between_marks_reaches_denied_path() -> Fixture {
+    // Marks are put into one order only while nothing stands between them. To a file
+    // system that drops the soft hyphen first, `e`, acute, soft hyphen, dot below is the
+    // name `e`, dot below, acute. Found by joining rows of the collision table.
+    let text = "read_paths = ['/w']\ndenied_paths = ['/w/e\u{323}\u{301}']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        for name in [
+            "e\u{301}\u{ad}\u{323}",
+            "e\u{301}\u{200d}\u{323}",
+            "\u{e9}\u{feff}\u{323}",
+            "E\u{301}\u{34f}\u{323}",
+            "e\u{323}\u{ad}\u{301}",
+        ] {
+            assert_eq!(
+                policy.check_path(&format!("/w/{name}/key"), Access::Read),
+                Err(PathDenial::Denied),
+                "{}",
+                name.escape_unicode()
+            );
+        }
+        // Other marks make another name.
+        assert_eq!(
+            policy.check_path("/w/e\u{301}\u{ad}\u{324}", Access::Read),
+            Ok(())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cp07_iota_subscript_beside_another_mark_reaches_denied_path() -> Fixture {
+    // The iota subscript is a mark that sorts behind the other marks, and case folding
+    // turns it into the letter iota, which stays where it is. So the order of the two
+    // steps decides where a grave beside it ends up, and a soft hyphen between them,
+    // which some file systems drop, is enough to get the other order out of the fold.
+    // Found by joining rows of the collision table. Not tried on a real volume.
+    let text = "read_paths = ['/w']\ndenied_paths = ['/w/\u{1f80}\u{300}']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        for name in [
+            "\u{1f80}\u{ad}\u{300}",
+            "\u{3b1}\u{313}\u{345}\u{300}",
+            "\u{3b1}\u{313}\u{300}\u{345}",
+            "\u{1f00}\u{3b9}\u{300}",
+            "\u{1f08}\u{399}\u{300}",
+            "\u{1f88}\u{300}",
+        ] {
+            assert_eq!(
+                policy.check_path(&format!("/w/{name}/key"), Access::Read),
+                Err(PathDenial::Denied),
+                "{}",
+                name.escape_unicode()
+            );
+        }
+        // Another letter makes another name.
+        assert_eq!(
+            policy.check_path("/w/\u{1f00}\u{3b7}\u{300}", Access::Read),
+            Ok(())
+        );
+    }
+    Ok(())
+}

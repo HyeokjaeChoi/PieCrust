@@ -70,3 +70,5 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 | CP-07 | `cp07_host_is_resolved_through_the_search_list` | all |
 | CP-07 | `cp07_path_of_any_length_is_read` | all |
 | CP-07 | `cp07_short_name_in_an_entry_matches_every_name_beside_it` | all |
+| CP-07 | `cp07_ignorable_code_point_between_marks_reaches_denied_path` | all |
+| CP-07 | `cp07_iota_subscript_beside_another_mark_reaches_denied_path` | all |

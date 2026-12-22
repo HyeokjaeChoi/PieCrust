@@ -287,7 +287,10 @@ fn paths(
         }
         let on_disk = resolve(&text);
         let answer = on_disk.as_deref();
-        if answer.and_then(|answer| ResolvedPath::parse(flavor, answer).ok()) != Some(path.clone())
+        if answer
+            .and_then(|answer| ResolvedPath::parse(flavor, answer).ok())
+            .as_ref()
+            != Some(&path)
         {
             return Err(PolicyError::Unresolved {
                 entry: entry.to_owned(),

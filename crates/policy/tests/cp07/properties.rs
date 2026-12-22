@@ -12,9 +12,9 @@ use proptest::option;
 use proptest::prelude::{Strategy, any};
 use proptest::sample::{Index, select};
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
-use proptest::{prop_assert, prop_assert_eq};
+use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
-use crate::{Fixture, parse};
+use crate::{Fixture, collisions, parse};
 
 fn forall<S: Strategy>(
     strategy: S,
@@ -48,8 +48,11 @@ fn parsed(text: &str, flavor: PathFlavor) -> Result<Policy, TestCaseError> {
 // Paths
 // ---------------------------------------------------------------------------------------
 
-/// Spellings that at least one file system treats as the same piece of a name.
-const SAME_ON_SOME_DISK: &[&[&str]] = &[
+/// Spellings that some file system treats as the same piece of a name, written by hand.
+///
+/// The collision table says what six real file systems do. These add what others do:
+/// ZFS can be set to compare names by compatibility form, and none of the six does.
+const SAME_BY_HAND: &[&[&str]] = &[
     &["a", "A", "\u{ff41}"],
     &["k", "K", "\u{212a}"],
     &["s", "S", "\u{17f}"],
@@ -65,23 +68,35 @@ const SAME_ON_SOME_DISK: &[&[&str]] = &[
     &["_"],
 ];
 
-/// Code points that some file systems drop from names.
-const DROPPED_ON_SOME_DISK: &[&str] = &[
-    "\u{200d}", "\u{200c}", "\u{feff}", "\u{ad}", "\u{2060}", "\u{fe0f}",
-];
+/// Code points that some file system drops from names, written by hand for the same
+/// reason.
+const DROPPED_BY_HAND: &[&str] = &["\u{ad}", "\u{2060}", "\u{fe0f}"];
 
 /// One piece of a name: its spellings, the one the policy uses, the one the request uses,
 /// and a dropped code point the request may add after it.
-type Piece = (&'static [&'static str], Index, Index, Option<Index>);
+type Piece = (Vec<String>, Index, Index, Option<String>);
 
-fn names() -> impl Strategy<Value = Vec<Vec<Piece>>> {
+/// Half of the pieces come from the collision table and half from the lists above.
+fn names() -> Result<impl Strategy<Value = Vec<Vec<Piece>>>, String> {
+    let owned = |texts: &[&str]| texts.iter().map(|&text| text.to_owned()).collect();
+    let mut same: Vec<Vec<String>> = Vec::new();
+    let mut dropped: Vec<String> = owned(DROPPED_BY_HAND);
+    for (a, b) in collisions::pairs()? {
+        if a.is_empty() {
+            dropped.push(b);
+        } else if !format!("{a}{b}").contains(['<', '>']) {
+            // Windows takes neither character, and one strategy serves every flavor.
+            same.push(vec![a, b]);
+        }
+    }
+    let by_hand: Vec<Vec<String>> = SAME_BY_HAND.iter().map(|group| owned(group)).collect();
     let piece = (
-        select(SAME_ON_SOME_DISK),
+        prop_oneof![select(same), select(by_hand)],
         any::<Index>(),
         any::<Index>(),
-        option::of(any::<Index>()),
+        option::of(select(dropped)),
     );
-    vec(vec(piece, 1..4), 1..3)
+    Ok(vec(vec(piece, 1..4), 1..3))
 }
 
 fn in_policy(names: &[Vec<Piece>]) -> Vec<String> {
@@ -89,7 +104,7 @@ fn in_policy(names: &[Vec<Piece>]) -> Vec<String> {
         .iter()
         .map(|name| {
             name.iter()
-                .map(|(same, pick, _, _)| *pick.get(same))
+                .map(|(same, pick, _, _)| pick.get(same).as_str())
                 .collect()
         })
         .collect()
@@ -101,8 +116,7 @@ fn in_request(names: &[Vec<Piece>]) -> Vec<String> {
         .map(|name| {
             name.iter()
                 .map(|(same, _, pick, dropped)| {
-                    let extra = dropped.map_or("", |pick| pick.get(DROPPED_ON_SOME_DISK));
-                    format!("{}{extra}", pick.get(same))
+                    format!("{}{}", pick.get(same), dropped.as_deref().unwrap_or(""))
                 })
                 .collect()
         })
@@ -113,7 +127,7 @@ fn in_request(names: &[Vec<Piece>]) -> Vec<String> {
 fn cp07_respelled_denied_path_is_allowed_on_posix() -> Fixture {
     let flavor = select(vec![PathFlavor::Linux, PathFlavor::MacOs]);
     forall(
-        (names(), flavor, any::<bool>()),
+        (names()?, flavor, any::<bool>()),
         |(names, flavor, deeper)| {
             let denied = format!("/root/{}", in_policy(&names).join("/"));
             let mut asked = format!("/root/{}", in_request(&names).join("/"));
@@ -154,7 +168,7 @@ fn cp07_respelled_denied_path_is_allowed_on_windows() -> Fixture {
     ]);
     let spelling = (any::<bool>(), any::<bool>(), any::<bool>(), disguise);
     forall(
-        (names(), spelling),
+        (names()?, spelling),
         |(names, (verbatim, lower_drive, slashes, disguise))| {
             let denied = format!(r"C:\root\{}", in_policy(&names).join(r"\"));
             let text = format!(
