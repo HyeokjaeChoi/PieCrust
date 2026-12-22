@@ -1,17 +1,24 @@
-# Throwaway spike, not for main.
+# Throwaway spike, not for main. A job runs when the commit message names it: [linux] [win] [wsl]
 name: s3-linux-windows
 on:
   push:
     branches: [spike/s3-linux-windows]
 permissions:
   contents: read
-concurrency:
-  group: s3-lw-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  windows:
-    runs-on: windows-2025
+  linux:
+    if: contains(github.event.head_commit.message, '[linux]')
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./spike/s3-lw/lx.sh
+  windows:
+    if: contains(github.event.head_commit.message, '[win]')
+    runs-on: windows-2025
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,8 +26,9 @@ jobs:
       - run: ./spike/s3-lw/win.ps1 -Scripts disc_win.py
         shell: pwsh
   wsl:
+    if: contains(github.event.head_commit.message, '[wsl]')
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
