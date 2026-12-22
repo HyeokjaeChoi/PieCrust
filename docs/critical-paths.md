@@ -55,3 +55,6 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 | CP-07 | `cp07_unknown_key_is_ignored` | all |
 | CP-07 | `cp07_unreadable_entry_is_skipped` | all |
 | CP-07 | `cp07_empty_policy_file_allows_something` | all |
+| CP-07 | `cp07_name_under_a_denied_host_is_open` | all |
+| CP-07 | `cp07_macos_magic_root_name_reaches_denied_path` | all |
+| CP-07 | `cp07_macos_data_volume_name_reaches_denied_path` | all |

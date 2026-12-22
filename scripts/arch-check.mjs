@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 // deps: what the crate may use. dev: what only its tests may use.
 const CRATES = {
-  'piecrust-policy': { deps: [], dev: ['proptest'] },
+  'piecrust-policy': { deps: ['toml', 'unicode-normalization'], dev: ['proptest'] },
 };
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
 
