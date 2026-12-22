@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::windows::io::{FromRawHandle, IntoRawHandle};
 use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
@@ -214,7 +214,7 @@ fn run(mode: &str, job: bool, cwd: &str, child: &[String]) -> u32 {
 
 fn self_command(args: &[&str]) -> Command {
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.args(args); // handles are inherited: an AppContainer cannot open NUL, so no Stdio::null()
     c
 }
 

@@ -13,6 +13,7 @@ done
 info "lsm=$(cat /sys/kernel/security/lsm)"
 info "apparmor_enabled=$(cat /sys/module/apparmor/parameters/enabled) self_label=$(cat /proc/self/attr/current)"
 info "bwrap=$(command -v bwrap || echo absent) version=$(bwrap --version 2>/dev/null || echo none)"
+info "packages=$(dpkg-query -W bubblewrap apparmor apparmor-profiles 2>/dev/null | tr '\t\n' ' ;')"
 command -v bwrap >/dev/null && info "bwrap_mode=$(stat -c '%A %U' "$(command -v bwrap)")"
 info "apparmor_loaded_bwrap_profiles=$(sudo grep -iE 'bwrap' /sys/kernel/security/apparmor/profiles | tr '\n' ';')"
 info "etc_apparmor_d=$(ls /etc/apparmor.d | grep -iE 'bwrap' | tr '\n' ' ')"
@@ -71,7 +72,7 @@ else
   sudo apt-get update -qq
   apt-cache policy bubblewrap apparmor apparmor-profiles
   apt_quiet bubblewrap
-  info "installed $(bwrap --version) from the Ubuntu archive"
+  info "installed $(bwrap --version) from the Ubuntu archive, $(dpkg-query -W bubblewrap | tr '\t' ' ')"
   try_bwrap "package installed, no profile change" && FIX=install || FIX=needed
 fi
 if [ "$FIX" = needed ]; then

@@ -10,6 +10,7 @@ class Ruleset(ctypes.Structure):
 
 class PathBeneath(ctypes.Structure):
     _pack_ = 1
+    _layout_ = "ms"
     _fields_ = [("access", ctypes.c_uint64), ("fd", ctypes.c_int32)]
 
 

@@ -31,7 +31,12 @@ Info "user_is_admin=$admin"
 $pipe = "s1proxy-$Role"; $acName = "s1.sbx.$Role"; $cap = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
 $acSid = (& $bin ac $acName | Select-Object -Last 1).Trim()
 Info "appcontainer_sid=$acSid"
-icacls $ws /grant "*${acSid}:(OI)(CI)M" "*${cap}:(OI)(CI)M" | Out-Null
+# .NET instead of icacls: icacls refuses a SID that maps to no account
+$acl = Get-Acl $ws
+foreach ($s in $acSid, $cap) {
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($s), 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+}
+Set-Acl $ws $acl
 
 $sddl = "D:(A;;GA;;;WD)(A;;GA;;;$acSid)S:(ML;;NW;;;LW)"
 $servers = @(
@@ -60,7 +65,7 @@ function Trial($label, $mode) {
     homeRead     = (Has "$ws\report" 'ok home-marker')
     lo18111      = (Has "$root\allowed.log" 'tag-tcp')
     lo18222      = (Has "$root\other.log" 'tag-tcp')
-    internet     = -not (Has "$ws\report" 'tcp=1.1.1.1:443 DENIED')
+    internet     = (Has "$ws\report" 'tcp=1.1.1.1:443 ok')
     pipe         = (Has "$root\pipe.log" 'tag-pipe')
     viaForwarder = (Has "$root\pipe.log" 'forwarded tag-via')
   }
@@ -102,13 +107,13 @@ foreach ($m in @(@('none', 'none'), @('appcontainer', "ac=$acName"), @('write-re
     $p = Start-Process $bin -ArgumentList 'run', $mode, $j, $ws, 'spawn-hb', $hb -PassThru -NoNewWindow
     Start-Sleep 3
     $n = Count $hb; Start-Sleep 1; $alive = (Count $hb) -gt $n
-    Stop-Process -Id $p.Id -Force   # TerminateProcess on the launcher only
+    Stop-Process -Id $p.Id -Force -ErrorAction Ignore   # TerminateProcess on the launcher only
     Start-Sleep 2
     $n = Count $hb; Start-Sleep 2; $after = (Count $hb) -gt $n
     "KILL [$Role] $label $j descendant_running_before=$alive running_after_launcher_killed=$after $(Get-Content "$hb.note" -ErrorAction Ignore)"
     if ($j -eq 'job') { Check "kill-on-close: $label descendant stops with the launcher" ($alive -and -not $after) }
     else { Check "kill-on-close control: $label descendant survives without the job" ($alive -and $after) }
-    if ($after) { Stop-Process -Id ((Get-Content $hb -Tail 1) -split ' ')[0] -Force }
+    if ($after) { Stop-Process -Id ((Get-Content $hb -Tail 1) -split ' ')[0] -Force -ErrorAction Ignore }
   }
 }
 Write-Host '::endgroup::'
