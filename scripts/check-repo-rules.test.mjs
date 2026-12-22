@@ -16,7 +16,9 @@ git('config', 'core.autocrlf', 'false');
 for (const path of ['.cargo', '.githooks', '.github', 'clippy.toml', 'docs/critical-paths.md', 'scripts']) {
   cpSync(join(repo, path), join(copy, path), { recursive: true });
 }
-cpSync(join(repo, 'crates/policy/clippy.toml'), join(copy, 'crates/policy/clippy.toml'));
+for (const crate of ['policy', 'core', 'pi']) {
+  cpSync(join(repo, `crates/${crate}/clippy.toml`), join(copy, `crates/${crate}/clippy.toml`));
+}
 const lib = 'crates/policy/src/lib.rs';
 cpSync(join(repo, lib), join(copy, lib));
 git('add', '.');
@@ -85,7 +87,10 @@ rejects(
 );
 
 const criticalPaths = readFileSync(join(copy, 'docs/critical-paths.md'), 'utf8');
-const required = [...criticalPaths.matchAll(/^\| CP-\d\d \| `(\w+)` \| all \|$/gm)].map((m) => m[1]);
+const os = { darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform];
+const required = [...criticalPaths.matchAll(/^\| CP-\d\d \| `(\w+)` \| (\w+) \|$/gm)]
+  .filter(([, , on]) => on === 'all' || on === os)
+  .map(([, name]) => name);
 const list = (names) => names.map((n) => `piecrust-policy path::tests::${n}\n`).join('');
 test('accepts the required tests', () => {
   assert.ok(required.length > 0);

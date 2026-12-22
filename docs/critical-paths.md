@@ -33,6 +33,8 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 
 M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
+M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
+
 | CP | 테스트 | OS |
 |---|---|---|
 | CP-07 | `cp07_deny_rule_is_outvoted_or_widens_path_access` | all |
@@ -58,3 +60,41 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 | CP-07 | `cp07_name_under_a_denied_host_is_open` | all |
 | CP-07 | `cp07_macos_magic_root_name_reaches_denied_path` | all |
 | CP-07 | `cp07_macos_data_volume_name_reaches_denied_path` | all |
+| CP-08 | `cp08_prompt_sent_before_an_abort_still_runs` | all |
+| CP-08 | `cp08_queued_prompt_runs_after_an_abort` | all |
+| CP-08 | `cp08_prompt_leaves_while_stopping_or_ended` | all |
+| CP-08 | `cp08_forged_events_bring_a_prompt_out_while_stopping` | all |
+| CP-09 | `cp09_session_looks_busy_when_nothing_runs_or_idle_when_something_does` | all |
+| CP-09 | `cp09_turn_with_a_tool_is_misread` | all |
+| CP-09 | `cp09_interrupted_message_looks_complete_or_stays_open` | all |
+| CP-09 | `cp09_unanswered_dialog_holds_the_harness` | all |
+| CP-09 | `cp09_endless_output_fills_memory` | all |
+| CP-09 | `cp09_closed_item_changes_or_open_item_outlives_its_run` | all |
+| CP-09 | `cp09_recorded_session_is_misread` | all |
+| CP-09 | `cp09_separator_other_than_lf_ends_a_record` | all |
+| CP-09 | `cp09_broken_line_is_accepted_or_takes_the_next_one_with_it` | all |
+| CP-09 | `cp09_record_with_missing_or_repeated_fields_is_guessed_at` | all |
+| CP-09 | `cp09_unknown_record_is_taken_for_a_known_one` | all |
+| CP-09 | `cp09_each_kind_of_record_is_misread` | all |
+| CP-09 | `cp09_half_a_surrogate_pair_loses_the_message` | all |
+| CP-09 | `cp09_endless_line_fills_memory_or_hides_the_next_record` | all |
+| CP-09 | `cp09_text_breaks_out_of_the_command_sent_to_pi` | all |
+| CP-09 | `cp09_result_depends_on_how_the_bytes_were_cut` | all |
+| CP-09 | `cp09_real_pi_says_something_we_do_not_understand` | macos |
+| CP-09 | `cp09_real_pi_says_something_we_do_not_understand` | linux |
+| CP-09 | `cp09_real_pi_works_on_after_an_abort` | macos |
+| CP-09 | `cp09_real_pi_works_on_after_an_abort` | linux |
+| CP-09 | `cp09_real_pi_starts_a_prompt_that_was_aborted_before` | macos |
+| CP-09 | `cp09_real_pi_starts_a_prompt_that_was_aborted_before` | linux |
+| CP-09 | `cp09_real_pi_waits_for_an_answer_from_nobody` | macos |
+| CP-09 | `cp09_real_pi_waits_for_an_answer_from_nobody` | linux |
+| CP-10 | `cp10_raw_text_gets_into_the_session` | all |
+| CP-10 | `cp10_control_or_escape_character_reaches_the_screen` | all |
+| CP-10 | `cp10_hidden_character_goes_unnoticed` | all |
+| CP-10 | `cp10_marks_pile_up_or_land_on_a_neighbour` | all |
+| CP-10 | `cp10_long_line_stays_long` | all |
+| CP-10 | `cp10_ordinary_text_is_altered` | all |
+| CP-10 | `cp10_strict_check_accepts_text_the_screen_would_change` | all |
+| CP-10 | `cp10_unsafe_character_or_long_line_survives_in_some_text` | all |
+| CP-10 | `cp10_second_conversion_changes_the_text` | all |
+| CP-10 | `cp10_shown_text_depends_on_how_it_was_cut` | all |

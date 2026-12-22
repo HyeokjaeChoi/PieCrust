@@ -10,8 +10,8 @@ publish.workspace = true
 serde_json = "1.0.157"
 
 [dev-dependencies]
-piecrust-core = { path = "../core" }
-piecrust-pi = { path = "../pi" }
+piecrust-core = { path = "../core", version = "0.0.0" }
+piecrust-pi = { path = "../pi", version = "0.0.0" }
 
 [lints]
 workspace = true

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -11,7 +12,11 @@ const check = (input) =>
     input: typeof input === 'string' ? input : JSON.stringify({ packages: input }),
     encoding: 'utf8',
   });
-const policy = (...dependencies) => [{ name: 'piecrust-policy', dependencies }];
+// The other listed crates must be in the workspace too. Here they depend on nothing.
+const others = [...readFileSync(script, 'utf8').matchAll(/^  '(piecrust-[a-z]+)': \{/gm)]
+  .map(([, name]) => ({ name, dependencies: [] }))
+  .filter(({ name }) => name !== 'piecrust-policy');
+const policy = (...dependencies) => [{ name: 'piecrust-policy', dependencies }, ...others];
 
 test('accepts the listed dependencies', () => {
   const { status, stderr } = check(policy(proptest));

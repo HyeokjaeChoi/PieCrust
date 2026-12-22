@@ -7,7 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-piecrust-policy = { path = "../policy" }
+piecrust-policy = { path = "../policy", version = "0.0.0" }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
