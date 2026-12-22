@@ -90,6 +90,11 @@ pub enum PolicyError {
 
 /// A git repository the session may fetch from and push to. Shown as
 /// `github.com/owner/name` in lower case, which is how GitHub compares them.
+///
+/// Nothing here decides yet whether a remote URL names one of these. That comes with
+/// the git proxy in M3. Until then do not compare a URL with the text shown here:
+/// `https://github.com/Owner/Name.git` and `git@github.com:owner/name` are the same
+/// repository and neither is that text.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Repository {
     owner: String,
@@ -104,16 +109,18 @@ impl Repository {
         else {
             return None;
         };
-        let is_name = |part: &str| {
+        let is_name = |part: &str, longest: usize| {
             !matches!(part, "" | "." | "..")
+                && part.len() <= longest
                 && part
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
         };
         let (owner, name) = (owner.to_ascii_lowercase(), name.to_ascii_lowercase());
+        // The lengths are GitHub's own limits.
         let accepted = host.eq_ignore_ascii_case("github.com")
-            && is_name(&owner)
-            && is_name(&name)
+            && is_name(&owner, 39)
+            && is_name(&name, 100)
             && !name.ends_with(".git");
         accepted.then_some(Self { owner, name })
     }
@@ -177,12 +184,35 @@ impl Policy {
 
     /// Decides one access to a path that the caller has resolved: absolute, and with no
     /// symlink left in it. `Ok` is the only answer that allows.
+    ///
+    /// A refusal does not say that the sandbox cannot write there. For that question
+    /// see [`certainly_not_writable`](Self::certainly_not_writable).
     pub fn check_path(&self, resolved: &str, access: Access) -> Result<(), PathDenial> {
         self.paths.check(resolved, access)
     }
 
+    /// Whether it is certain that the sandbox can neither write to this resolved path
+    /// nor replace it: no write path is the path, holds it or lies under it, in any
+    /// spelling.
+    ///
+    /// `false` means "not certain", never "writable". A path that cannot be read as a
+    /// resolved path gets `false`. So does a denied path under a write path, because
+    /// this has to hold where the sandbox fails to keep a deny rule.
+    pub fn certainly_not_writable(&self, resolved: &str) -> bool {
+        self.paths.certainly_not_writable(resolved)
+    }
+
+    /// The directories above a denied path that may be written into: those for which
+    /// [`check_path`](Self::check_path) answers [`PathDenial::HoldsDenied`].
+    ///
+    /// The sandbox has to keep each of them from being renamed, removed or replaced.
+    /// Otherwise the denied path moves with its parent and its rule stays behind.
+    pub fn denied_ancestors(&self) -> BTreeSet<ResolvedPath> {
+        self.paths.denied_ancestors()
+    }
+
     /// Decides whether a connection to the host may be opened. `Ok` is the only answer
-    /// that allows.
+    /// that allows. Resolve the name in its [`absolute`](Host::absolute) form.
     pub fn check_host(&self, host: &Host) -> Result<(), HostDenial> {
         self.hosts.check(host)
     }
@@ -211,6 +241,7 @@ impl Policy {
         &self.paths.denied
     }
 
+    /// See [`Repository`]: there is no matcher for these before M3.
     pub fn repositories(&self) -> &BTreeSet<Repository> {
         &self.repositories
     }

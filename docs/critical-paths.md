@@ -65,3 +65,7 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 | CP-07 | `cp07_entry_that_is_not_its_path_on_disk_starts_a_session` | all |
 | CP-07 | `cp07_read_entry_under_a_write_entry_stays_writable` | all |
 | CP-07 | `cp07_backslash_escape_in_a_windows_path_is_taken_for_the_path` | all |
+| CP-07 | `cp07_path_the_sandbox_may_write_counts_as_certainly_not_writable` | all |
+| CP-07 | `cp07_writable_directory_above_a_denied_path_is_not_reported` | all |
+| CP-07 | `cp07_host_is_resolved_through_the_search_list` | all |
+| CP-07 | `cp07_path_of_any_length_is_read` | all |

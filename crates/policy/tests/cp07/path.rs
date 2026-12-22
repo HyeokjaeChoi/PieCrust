@@ -1139,3 +1139,172 @@ fn cp07_macos_symlinked_root_gives_a_rule_that_never_applies() -> Fixture {
     );
     Ok(())
 }
+
+#[test]
+fn cp07_path_the_sandbox_may_write_counts_as_certainly_not_writable() -> Fixture {
+    for flavor in POSIX {
+        let policy = policy(flavor, POSIX_POLICY)?;
+        for path in [
+            "/usr/lib/x",
+            "/usr/bin/git",
+            "/opt/homebrew/bin/gh",
+            "/workspace/tool",
+            "/wor",
+            "/usr/work/tool",
+        ] {
+            assert!(policy.certainly_not_writable(path), "{path}");
+        }
+        for path in [
+            "/work",
+            "/work/tool",
+            "/work/bin/git",
+            // The write path in a spelling that some file system takes for it.
+            "/WORK/tool",
+            "/work./tool",
+            "/WORK~1/tool",
+            "/wo\u{200d}rk/tool",
+            // A deny rule is kept by the sandbox, and this must hold without it.
+            "/work/.git/hooks/pre-commit",
+            "/work/.git",
+            // The write path lies under it.
+            "/",
+            // Not a resolved path, so nothing is known about it.
+            "work/tool",
+            "/usr/bin/../../work/tool",
+            "/usr//bin/git",
+            "/usr/bin/git/",
+            "/usr/bin/\u{0}git",
+            "",
+        ] {
+            assert!(!policy.certainly_not_writable(path), "{path}");
+        }
+    }
+    let macos = policy(PathFlavor::MacOs, POSIX_POLICY)?;
+    for path in ["/tmp/tool", "/System/Volumes/Data/usr/bin/git", "/.vol/1/2"] {
+        assert!(!macos.certainly_not_writable(path), "{path}");
+    }
+
+    let policy = windows(WINDOWS_POLICY)?;
+    for path in [r"C:\tools\git.exe", r"D:\work\git.exe", r"C:\workspace"] {
+        assert!(policy.certainly_not_writable(path), "{path}");
+    }
+    for path in [
+        r"C:\work\git.exe",
+        r"c:\WORK\git.exe",
+        r"C:\",
+        r"C:\PROGRA~1\git.exe",
+        r"C:\tools\git.exe:stream",
+        r"\\server\share\git.exe",
+        r"C:\tools\nul",
+    ] {
+        assert!(!policy.certainly_not_writable(path), "{path}");
+    }
+
+    // Without a write path nothing can be written.
+    let policy = self::policy(PathFlavor::Linux, "denied_paths = ['/usr/bin']")?;
+    assert!(policy.certainly_not_writable("/usr/bin/git"));
+    assert!(policy.certainly_not_writable("/"));
+    Ok(())
+}
+
+#[test]
+fn cp07_writable_directory_above_a_denied_path_is_not_reported() -> Fixture {
+    // Renaming `/ws/a` takes `/ws/a/secret` out from under its rule, so the sandbox has
+    // to hold such directories in place, and the policy says which they are.
+    let text = "read_paths = ['/usr']\n\
+                write_paths = ['/ws', '/data/cache']\n\
+                denied_paths = ['/ws/a/secret', '/ws/a/other', '/ws/b/c/d', '/ws/e', '/ws/e/f/g',\n\
+                '/usr/share/keys', '/data/cache/k', '/elsewhere/x']";
+    for flavor in POSIX {
+        let policy = policy(flavor, text)?;
+        let ancestors = shown(policy.denied_ancestors());
+        assert_eq!(
+            ancestors,
+            ["/data/cache", "/ws", "/ws/a", "/ws/b", "/ws/b/c"]
+        );
+        // They are the directories above a denied path that may be written into.
+        for path in &ancestors {
+            assert_eq!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::HoldsDenied),
+                "{path}"
+            );
+        }
+        for path in [
+            "/",
+            "/data",
+            "/usr",
+            "/usr/share",
+            "/elsewhere",
+            "/ws/e",
+            "/ws/e/f",
+            "/ws/a/secret",
+            "/ws/c",
+        ] {
+            assert_ne!(
+                policy.check_path(path, Access::Write),
+                Err(PathDenial::HoldsDenied),
+                "{path}"
+            );
+        }
+
+        let root = self::policy(flavor, "write_paths = ['/']\ndenied_paths = ['/a/b']")?;
+        assert_eq!(shown(root.denied_ancestors()), ["/", "/a"]);
+        let none = self::policy(flavor, "write_paths = ['/ws']\nread_paths = ['/usr']")?;
+        assert_eq!(shown(none.denied_ancestors()), [""; 0]);
+    }
+
+    let policy = windows(WINDOWS_POLICY)?;
+    assert_eq!(
+        shown(policy.denied_ancestors()),
+        [r"C:\work", r"C:\work\.git"]
+    );
+    let root = windows("write_paths = ['c:/']\ndenied_paths = ['C:/a/b', 'D:/x/y']")?;
+    assert_eq!(shown(root.denied_ancestors()), [r"C:\", r"C:\a"]);
+    assert_eq!(shown(root.write_paths()), [r"C:\"]);
+    assert_eq!(shown(root.denied_paths()), [r"C:\a\b", r"D:\x\y"]);
+    Ok(())
+}
+
+#[test]
+fn cp07_path_of_any_length_is_read() -> Fixture {
+    // No system call on Linux or macOS takes more than 4096 bytes.
+    let longest = format!("/{}a", "a/".repeat(2047));
+    let multibyte = format!("/{}a", "\u{e9}".repeat(2047));
+    for path in [&longest, &multibyte] {
+        assert_eq!(path.len(), 4096);
+        for flavor in POSIX {
+            let policy = policy(flavor, "read_paths = ['/']")?;
+            assert_eq!(policy.check_path(path, Access::Read), Ok(()));
+            assert_eq!(
+                policy.check_path(&format!("{path}a"), Access::Read),
+                unreadable(PathError::TooLong)
+            );
+            assert!(!policy.certainly_not_writable(&format!("{path}a")));
+            assert_eq!(
+                parse(&format!("denied_paths = ['{path}']"), flavor).err(),
+                None
+            );
+            assert_eq!(
+                parse(&format!("denied_paths = ['{path}a']"), flavor).err(),
+                Some(PolicyError::Path {
+                    entry: format!("{path}a"),
+                    error: PathError::TooLong
+                })
+            );
+        }
+    }
+    let policy = windows(WINDOWS_OPEN)?;
+    let longest = format!(r"C:\{}", "a".repeat(4093));
+    assert_eq!(policy.check_path(&longest, Access::Read), Ok(()));
+    assert_eq!(
+        policy.check_path(&format!("{longest}a"), Access::Read),
+        unreadable(PathError::TooLong)
+    );
+    // The length is the first thing looked at.
+    assert_eq!(
+        policy.check_path(&"\u{0}".repeat(4097), Access::Read),
+        unreadable(PathError::TooLong)
+    );
+    Ok(())
+}

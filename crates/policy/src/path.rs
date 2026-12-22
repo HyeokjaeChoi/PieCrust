@@ -11,7 +11,7 @@ use std::ops::RangeInclusive;
 use unicode_normalization::UnicodeNormalization;
 
 /// Which operating system's path syntax applies. A value, never `cfg`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PathFlavor {
     MacOs,
     Linux,
@@ -28,6 +28,9 @@ pub enum Access {
 /// Why a text cannot be read as one resolved path with certainty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathError {
+    /// More than 4096 bytes, which is more than Linux and macOS take for one path.
+    /// Windows takes longer ones, and they are refused here.
+    TooLong,
     /// NUL, a line break, an escape or another control character.
     ControlCharacter,
     /// Empty, relative, or on Windows without a drive root (`C:dir`, `\dir`).
@@ -61,6 +64,7 @@ pub enum PathDenial {
     /// It is a denied path or under one, in some spelling.
     Denied,
     /// It is listed, but a denied path lies under it, so it must not be replaced.
+    /// The sandbox may write into it all the same.
     HoldsDenied,
     /// It is under a listed path only when case, normal form or ignorable code points
     /// are disregarded. On a file system that keeps them apart it is another file.
@@ -74,21 +78,24 @@ pub enum PathDenial {
 /// The crate checks the spelling. That no symlink is left is the caller's promise.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResolvedPath {
-    text: String,
     /// Root first. On Windows the first name is the drive, such as `C:`.
     names: Vec<String>,
     /// The names as the deny rules compare them. `None` is a name shaped like a short
     /// name, which may be the second name of any file beside it.
     folded: Vec<Option<String>>,
+    flavor: PathFlavor,
 }
 
 impl ResolvedPath {
     pub(crate) fn parse(flavor: PathFlavor, text: &str) -> Result<Self, PathError> {
+        if text.len() > 4096 {
+            return Err(PathError::TooLong);
+        }
         if text.chars().any(char::is_control) {
             return Err(PathError::ControlCharacter);
         }
-        let (text, names) = match flavor {
-            PathFlavor::Linux | PathFlavor::MacOs => (text.to_owned(), posix_names(text)?),
+        let names = match flavor {
+            PathFlavor::Linux | PathFlavor::MacOs => posix_names(text)?,
             PathFlavor::Windows => windows_names(text)?,
         };
         let folded: Vec<Option<String>> = names.iter().map(|name| fold(name)).collect();
@@ -111,9 +118,9 @@ impl ResolvedPath {
             }
         }
         Ok(Self {
-            text,
             names,
             folded,
+            flavor,
         })
     }
 
@@ -126,11 +133,30 @@ impl ResolvedPath {
     pub(crate) fn is_below(&self, root: &Self) -> bool {
         self.names.len() > root.names.len() && self.is_under(root)
     }
+
+    /// The directories above this path, from the root down.
+    fn ancestors(&self) -> impl Iterator<Item = Self> {
+        // A drive has nothing above it.
+        let shortest = usize::from(self.flavor == PathFlavor::Windows);
+        (shortest..self.names.len()).map(|length| Self {
+            names: self.names.iter().take(length).cloned().collect(),
+            folded: self.folded.iter().take(length).cloned().collect(),
+            flavor: self.flavor,
+        })
+    }
 }
 
+/// `/a/b`, and on Windows `C:\a\b`, whichever accepted form was read.
 impl fmt::Display for ResolvedPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text)
+        match (self.flavor, self.names.split_first()) {
+            (PathFlavor::Windows, Some((drive, below))) => {
+                write!(f, "{drive}\\{}", below.join("\\"))
+            }
+            (PathFlavor::Windows, None) | (PathFlavor::Linux | PathFlavor::MacOs, _) => {
+                write!(f, "/{}", self.names.join("/"))
+            }
+        }
     }
 }
 
@@ -152,8 +178,8 @@ fn plain_name(name: &str) -> Result<&str, PathError> {
     }
 }
 
-/// Accepts `C:\a\b`, the same with `/`, and `\\?\C:\a\b`. Returns the first form.
-fn windows_names(text: &str) -> Result<(String, Vec<String>), PathError> {
+/// Accepts `C:\a\b`, the same with `/`, and `\\?\C:\a\b`. The first name is the drive.
+fn windows_names(text: &str) -> Result<Vec<String>, PathError> {
     let (verbatim, rest) = match text.strip_prefix(r"\\?\") {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -171,18 +197,13 @@ fn windows_names(text: &str) -> Result<(String, Vec<String>), PathError> {
             PathError::NotAbsolute
         });
     };
-    let below_drive = if tail.is_empty() {
-        Vec::new()
-    } else {
-        tail.split(is_separator)
-            .map(windows_name)
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let text = format!("{drive}:\\{}", below_drive.join("\\"));
-    let names = std::iter::once(format!("{drive}:"))
-        .chain(below_drive.into_iter().map(str::to_owned))
-        .collect();
-    Ok((text, names))
+    let mut names = vec![format!("{drive}:")];
+    if !tail.is_empty() {
+        for name in tail.split(is_separator) {
+            names.push(windows_name(name)?.to_owned());
+        }
+    }
+    Ok(names)
 }
 
 /// Splits `X:\rest` into the upper-case drive letter and `rest`.
@@ -344,6 +365,24 @@ impl PathRules {
 
     pub(crate) fn check(&self, resolved: &str, access: Access) -> Result<(), PathDenial> {
         let path = ResolvedPath::parse(self.flavor, resolved).map_err(PathDenial::Unreadable)?;
+        self.decide(&path, access)
+    }
+
+    pub(crate) fn certainly_not_writable(&self, resolved: &str) -> bool {
+        ResolvedPath::parse(self.flavor, resolved).is_ok_and(|path| {
+            let may_reach = |root: &ResolvedPath| path.is_under(root) || root.is_under(&path);
+            !self.writable.iter().any(may_reach)
+        })
+    }
+
+    pub(crate) fn denied_ancestors(&self) -> BTreeSet<ResolvedPath> {
+        let ancestors = self.denied.iter().flat_map(ResolvedPath::ancestors);
+        ancestors
+            .filter(|path| self.decide(path, Access::Write) == Err(PathDenial::HoldsDenied))
+            .collect()
+    }
+
+    fn decide(&self, path: &ResolvedPath, access: Access) -> Result<(), PathDenial> {
         if self.denied.iter().any(|denied| path.is_under(denied)) {
             return Err(PathDenial::Denied);
         }
@@ -351,10 +390,10 @@ impl PathRules {
             Access::Read => (&self.readable, false),
             Access::Write => (
                 &self.writable,
-                self.denied.iter().any(|denied| denied.is_under(&path)),
+                self.denied.iter().any(|denied| denied.is_under(path)),
             ),
         };
-        match listed.iter().map(|root| cover(root, &path)).max() {
+        match listed.iter().map(|root| cover(root, path)).max() {
             Some(Cover::Exact) if holds_denied => Err(PathDenial::HoldsDenied),
             Some(Cover::Exact) => Ok(()),
             Some(Cover::Folded) => Err(PathDenial::SpellingDiffers),

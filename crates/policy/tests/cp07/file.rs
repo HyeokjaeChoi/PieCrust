@@ -528,7 +528,7 @@ fn cp07_read_entry_under_a_write_entry_stays_writable() -> Fixture {
         (PathFlavor::Linux, "/", "/usr"),
         // Some file system takes these for names under the write path.
         (PathFlavor::MacOs, "/w", "/W/.git"),
-        (PathFlavor::Linux, "/w/long name", "/w/LONGNA~1/x"),
+        (PathFlavor::Linux, "/w/long name", "/w/long name./x"),
         (PathFlavor::Windows, r"C:\w", r"C:\W\.git"),
     ] {
         let text = format!("write_paths = ['{write}']\nread_paths = ['{read}']");
@@ -563,4 +563,18 @@ fn cp07_read_entry_under_a_write_entry_stays_writable() -> Fixture {
         Err(PathDenial::NotListed)
     );
     Ok(())
+}
+
+#[test]
+fn cp07_repository_name_of_any_length_is_accepted() {
+    // GitHub takes 39 characters for an owner and 100 for a name.
+    let error = |owner: usize, name: usize| {
+        let entry = format!("github.com/{}/{}", "o".repeat(owner), "n".repeat(name));
+        (error(&format!("git_repositories = ['{entry}']")), entry)
+    };
+    assert_eq!(error(39, 100).0, None);
+    let (refused, entry) = error(40, 100);
+    assert_eq!(refused, Some(PolicyError::Repository(entry)));
+    let (refused, entry) = error(39, 101);
+    assert_eq!(refused, Some(PolicyError::Repository(entry)));
 }

@@ -478,3 +478,14 @@ fn cp07_deny_inside_an_allowed_domain_is_called_a_conflict() -> Fixture {
     }
     Ok(())
 }
+
+#[test]
+fn cp07_host_is_resolved_through_the_search_list() -> Fixture {
+    // Without the dot at the end a resolver may try `example.com.corp.internal` first,
+    // and the connection goes to a host that no rule was asked about.
+    assert_eq!(host("example.com")?.absolute(), "example.com.");
+    assert_eq!(host("A.B.Example.COM.")?.absolute(), "a.b.example.com.");
+    // The name that is stored, compared and shown has none.
+    assert_eq!(host("example.com.")?.to_string(), "example.com");
+    Ok(())
+}

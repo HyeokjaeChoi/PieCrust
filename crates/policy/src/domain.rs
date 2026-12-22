@@ -7,6 +7,8 @@ use std::fmt;
 ///
 /// The same text is stored, compared and shown. An internationalised name exists only in
 /// its `xn--` form, which is kept as written, so look-alike letters stay visible.
+///
+/// Whoever looks the name up must use [`absolute`](Self::absolute), not the shown text.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Host(String);
 
@@ -70,6 +72,13 @@ impl Host {
             return Err(HostError::SingleLabel);
         }
         Ok(Self(name))
+    }
+
+    /// The name with the dot at the end, which is the form to hand to a resolver.
+    /// Without the dot a resolver may put its search list behind the name and connect
+    /// to `example.com.corp.internal`, a host that no rule was asked about.
+    pub fn absolute(&self) -> String {
+        format!("{}.", self.0)
     }
 }
 
