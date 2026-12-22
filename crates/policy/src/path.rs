@@ -11,7 +11,7 @@ use std::ops::RangeInclusive;
 use unicode_normalization::UnicodeNormalization;
 
 /// Which operating system's path syntax applies. A value, never `cfg`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PathFlavor {
     MacOs,
     Linux,
@@ -28,6 +28,9 @@ pub enum Access {
 /// Why a text cannot be read as one resolved path with certainty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathError {
+    /// More than 4096 bytes, which is more than Linux and macOS take for one path.
+    /// Windows takes longer ones, and they are refused here.
+    TooLong,
     /// NUL, a line break, an escape or another control character.
     ControlCharacter,
     /// Empty, relative, or on Windows without a drive root (`C:dir`, `\dir`).
@@ -36,18 +39,23 @@ pub enum PathError {
     EmptyComponent,
     /// `.` or `..`: the caller did not resolve the path.
     DotComponent,
-    /// macOS: under `/.vol`, `/.nofollow`, `/.resolve` and `/System/Volumes/Data` a file
-    /// has a second name. None of them is a symlink, so resolving a path leaves it.
+    /// macOS: `/etc`, `/tmp` and `/var` are symlinks, so no resolved path starts with
+    /// them. Under `/.vol`, `/.nofollow`, `/.resolve` and `/System/Volumes/Data` a file
+    /// has a second name that is not a symlink, so resolving a path leaves it.
     Alias,
     /// Windows UNC, `\\.\`, and `\\?\` for anything but a drive.
     NetworkOrDevice,
     /// Windows: one of `< > : " / | ? *` in a name. `:` is an alternate data stream.
+    /// In an entry of the policy file on any system: `*`, `?` or `[`. An entry names one
+    /// path, and a pattern would be taken as the name of a file.
     ForbiddenCharacter(char),
     /// Windows drops these, except behind `\\?\`.
     TrailingDotOrSpace,
     /// Windows device name such as `NUL` or `COM1`, with or without an extension.
     ReservedName,
     /// Windows 8.3 form such as `PROGRA~1`, which may be a second name of another file.
+    /// In an entry of the policy file on any system: a FAT volume gives such names too,
+    /// so in deny matching the entry would stand for every name beside it.
     ShortName,
 }
 
@@ -58,6 +66,7 @@ pub enum PathDenial {
     /// It is a denied path or under one, in some spelling.
     Denied,
     /// It is listed, but a denied path lies under it, so it must not be replaced.
+    /// The sandbox may write into it all the same.
     HoldsDenied,
     /// It is under a listed path only when case, normal form or ignorable code points
     /// are disregarded. On a file system that keeps them apart it is another file.
@@ -71,38 +80,49 @@ pub enum PathDenial {
 /// The crate checks the spelling. That no symlink is left is the caller's promise.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResolvedPath {
-    text: String,
     /// Root first. On Windows the first name is the drive, such as `C:`.
     names: Vec<String>,
-    folded: Vec<String>,
+    /// The names as the deny rules compare them. `None` is a name shaped like a short
+    /// name, which may be the second name of any file beside it.
+    folded: Vec<Option<String>>,
+    flavor: PathFlavor,
 }
 
 impl ResolvedPath {
     pub(crate) fn parse(flavor: PathFlavor, text: &str) -> Result<Self, PathError> {
+        if text.len() > 4096 {
+            return Err(PathError::TooLong);
+        }
         if text.chars().any(char::is_control) {
             return Err(PathError::ControlCharacter);
         }
-        let (text, names) = match flavor {
-            PathFlavor::Linux | PathFlavor::MacOs => (text.to_owned(), posix_names(text)?),
+        let names = match flavor {
+            PathFlavor::Linux | PathFlavor::MacOs => posix_names(text)?,
             PathFlavor::Windows => windows_names(text)?,
         };
-        let folded: Vec<String> = names.iter().map(|name| fold(name)).collect();
+        let folded: Vec<Option<String>> = names.iter().map(|name| fold(name)).collect();
         if flavor == PathFlavor::MacOs {
-            const ALIASES: [&[&str]; 4] = [
+            const ALIASES: [&[&str]; 7] = [
+                &["etc"],
+                &["tmp"],
+                &["var"],
                 &[".vol"],
                 &[".nofollow"],
                 &[".resolve"],
                 &["system", "volumes", "data"],
             ];
-            let starts_with = |alias: &&[&str]| folded.iter().take(alias.len()).eq(*alias);
+            let starts_with = |alias: &&[&str]| {
+                let names = folded.iter().take(alias.len()).map(Option::as_deref);
+                names.eq(alias.iter().copied().map(Some))
+            };
             if ALIASES.iter().any(starts_with) {
                 return Err(PathError::Alias);
             }
         }
         Ok(Self {
-            text,
             names,
             folded,
+            flavor,
         })
     }
 
@@ -110,11 +130,40 @@ impl ResolvedPath {
     pub(crate) fn is_under(&self, root: &Self) -> bool {
         cover(root, self) != Cover::Outside
     }
+
+    /// Whether `self` is under `root`, in some spelling, and not `root` itself.
+    pub(crate) fn is_below(&self, root: &Self) -> bool {
+        self.names.len() > root.names.len() && self.is_under(root)
+    }
+
+    /// Whether some name may be the short form of any other name in its directory.
+    pub(crate) fn has_short_name(&self) -> bool {
+        self.folded.contains(&None)
+    }
+
+    /// The directories above this path, from the root down.
+    fn ancestors(&self) -> impl Iterator<Item = Self> {
+        // A drive has nothing above it.
+        let shortest = usize::from(self.flavor == PathFlavor::Windows);
+        (shortest..self.names.len()).map(|length| Self {
+            names: self.names.iter().take(length).cloned().collect(),
+            folded: self.folded.iter().take(length).cloned().collect(),
+            flavor: self.flavor,
+        })
+    }
 }
 
+/// `/a/b`, and on Windows `C:\a\b`, whichever accepted form was read.
 impl fmt::Display for ResolvedPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text)
+        match (self.flavor, self.names.split_first()) {
+            (PathFlavor::Windows, Some((drive, below))) => {
+                write!(f, "{drive}\\{}", below.join("\\"))
+            }
+            (PathFlavor::Windows, None) | (PathFlavor::Linux | PathFlavor::MacOs, _) => {
+                write!(f, "/{}", self.names.join("/"))
+            }
+        }
     }
 }
 
@@ -136,8 +185,8 @@ fn plain_name(name: &str) -> Result<&str, PathError> {
     }
 }
 
-/// Accepts `C:\a\b`, the same with `/`, and `\\?\C:\a\b`. Returns the first form.
-fn windows_names(text: &str) -> Result<(String, Vec<String>), PathError> {
+/// Accepts `C:\a\b`, the same with `/`, and `\\?\C:\a\b`. The first name is the drive.
+fn windows_names(text: &str) -> Result<Vec<String>, PathError> {
     let (verbatim, rest) = match text.strip_prefix(r"\\?\") {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -155,18 +204,13 @@ fn windows_names(text: &str) -> Result<(String, Vec<String>), PathError> {
             PathError::NotAbsolute
         });
     };
-    let below_drive = if tail.is_empty() {
-        Vec::new()
-    } else {
-        tail.split(is_separator)
-            .map(windows_name)
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let text = format!("{drive}:\\{}", below_drive.join("\\"));
-    let names = std::iter::once(format!("{drive}:"))
-        .chain(below_drive.into_iter().map(str::to_owned))
-        .collect();
-    Ok((text, names))
+    let mut names = vec![format!("{drive}:")];
+    if !tail.is_empty() {
+        for name in tail.split(is_separator) {
+            names.push(windows_name(name)?.to_owned());
+        }
+    }
+    Ok(names)
 }
 
 /// Splits `X:\rest` into the upper-case drive letter and `rest`.
@@ -216,6 +260,9 @@ fn is_reserved(name: &str) -> bool {
 
 /// Up to eight characters ending in `~` and digits, then at most a three-character
 /// extension: the shape Windows gives the generated second name of a long name.
+// ponytail: the shape is all a text can show. A FAT volume mounted on Linux with
+// `nonumtail` makes second names without `~`, and only the caller's resolver, which
+// can read the directory, is able to tell those from first names.
 fn is_short_name_shaped(name: &str) -> bool {
     let (base, extension) = name.split_once('.').unwrap_or((name, ""));
     let stem = base.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -227,16 +274,38 @@ fn is_short_name_shaped(name: &str) -> bool {
 }
 
 /// Two names that some file system treats as one get the same fold. The fold is coarser
-/// than any one file system: compatibility decomposition, case, and ignorable code
-/// points all go. It is only ever used to refuse.
-fn fold(name: &str) -> String {
+/// than any one file system: compatibility decomposition, case, ignorable code points
+/// and the dots and spaces at the end all go, in whichever order a file system takes
+/// those steps. It is only ever used to refuse.
+///
+/// `None` is a name that FAT or NTFS may have made up as the short form of a long one.
+/// Which long one cannot be told from the text, so it is taken to match any.
+fn fold(name: &str) -> Option<String> {
+    // FAT drops the dots at the end of a name and Windows the spaces as well.
+    let name = name.trim_end_matches(['.', ' ']);
+    if is_short_name_shaped(name) {
+        return None;
+    }
     // Lower, upper, lower: upper and lower alone leave U+1E9E apart from `ss`.
-    name.nfkd()
+    let folded = name
+        .nfkd()
         .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
         .filter(|c| !IGNORABLE.iter().any(|range| range.contains(c)))
-        .collect()
+        .map(|c| match c {
+            // The old Georgian capitals lower to Nuskhuri here and to Mkhedruli on HFS+.
+            '\u{2d00}'..='\u{2d25}' => char::from_u32(u32::from(c) - 0x2d00 + 0x10d0).unwrap_or(c),
+            // The iota subscript has become the letter. As a mark again it sorts behind
+            // the other marks, wherever a file system folded it.
+            '\u{3b9}' => '\u{345}',
+            _ => c,
+        })
+        // Once more: marks that a dropped code point or an iota kept apart now touch,
+        // and file systems differ in whether they order those.
+        .nfkd()
+        .collect();
+    Some(folded)
 }
 
 /// Unicode `Default_Ignorable_Code_Point`. HFS+ ignores some of these in names and
@@ -271,9 +340,14 @@ enum Cover {
 }
 
 fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
+    let may_be_same = |(root, name): (&Option<String>, &Option<String>)| {
+        root.is_none() || name.is_none() || root == name
+    };
     if path.names.starts_with(&root.names) {
         Cover::Exact
-    } else if path.folded.starts_with(&root.folded) {
+    } else if root.folded.len() <= path.folded.len()
+        && root.folded.iter().zip(&path.folded).all(may_be_same)
+    {
         Cover::Folded
     } else {
         Cover::Outside
@@ -308,6 +382,24 @@ impl PathRules {
 
     pub(crate) fn check(&self, resolved: &str, access: Access) -> Result<(), PathDenial> {
         let path = ResolvedPath::parse(self.flavor, resolved).map_err(PathDenial::Unreadable)?;
+        self.decide(&path, access)
+    }
+
+    pub(crate) fn certainly_not_writable(&self, resolved: &str) -> bool {
+        ResolvedPath::parse(self.flavor, resolved).is_ok_and(|path| {
+            let may_reach = |root: &ResolvedPath| path.is_under(root) || root.is_under(&path);
+            !self.writable.iter().any(may_reach)
+        })
+    }
+
+    pub(crate) fn denied_ancestors(&self) -> BTreeSet<ResolvedPath> {
+        let ancestors = self.denied.iter().flat_map(ResolvedPath::ancestors);
+        ancestors
+            .filter(|path| self.decide(path, Access::Write) == Err(PathDenial::HoldsDenied))
+            .collect()
+    }
+
+    fn decide(&self, path: &ResolvedPath, access: Access) -> Result<(), PathDenial> {
         if self.denied.iter().any(|denied| path.is_under(denied)) {
             return Err(PathDenial::Denied);
         }
@@ -315,10 +407,10 @@ impl PathRules {
             Access::Read => (&self.readable, false),
             Access::Write => (
                 &self.writable,
-                self.denied.iter().any(|denied| denied.is_under(&path)),
+                self.denied.iter().any(|denied| denied.is_under(path)),
             ),
         };
-        match listed.iter().map(|root| cover(root, &path)).max() {
+        match listed.iter().map(|root| cover(root, path)).max() {
             Some(Cover::Exact) if holds_denied => Err(PathDenial::HoldsDenied),
             Some(Cover::Exact) => Ok(()),
             Some(Cover::Folded) => Err(PathDenial::SpellingDiffers),
