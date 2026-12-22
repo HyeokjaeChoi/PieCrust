@@ -11,6 +11,10 @@ mod tests {
     use super::is_allowed;
 
     #[test]
+    fn works() {
+        assert!(is_allowed(&["a"], &[], "a"));
+    }
+    #[test]
     fn cp07_path_deny_wins() {
         assert!(!is_allowed(&["a"], &["a"], "a"));
     }
