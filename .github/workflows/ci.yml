@@ -88,7 +88,8 @@ jobs:
       - name: Require an issue in the PR body
         if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'renovate[bot]'
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' | grep -qiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[1-9]' || {
+          body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          grep -qiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[1-9]' <<<"$body" || {
             echo "::error::The PR body must contain 'Closes #N'."
             exit 1
           }

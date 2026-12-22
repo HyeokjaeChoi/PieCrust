@@ -55,6 +55,7 @@ case "${1:-}" in
       exit 0
     fi
     . scripts/toolchain.sh
+    echo "gate: $versions"
     fmt
     arch
     node --test scripts/*.test.mjs .claude/hooks/*.test.mjs
