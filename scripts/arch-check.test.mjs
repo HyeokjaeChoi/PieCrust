@@ -11,7 +11,11 @@ const check = (input) =>
     input: typeof input === 'string' ? input : JSON.stringify({ packages: input }),
     encoding: 'utf8',
   });
-const policy = (...dependencies) => [{ name: 'piecrust-policy', dependencies }];
+const policy = (...dependencies) => [
+  { name: 'piecrust-policy', dependencies },
+  { name: 'piecrust-proxy', dependencies: [] },
+];
+const fake = { name: 'piecrust-proxy', kind: null, source: null, features: ['fake-outside'] };
 
 test('accepts the listed dependencies', () => {
   const { status, stderr } = check(policy(proptest));
@@ -24,6 +28,7 @@ for (const [name, input, message] of [
   ['a test dependency in a build script', policy({ ...proptest, kind: 'build' }), /proptest \(build\): not allowed/],
   ['a git source', policy({ ...proptest, source: 'git+https://example.com/x' }), /not from crates\.io/],
   ['a path outside the workspace', policy({ ...proptest, source: null }), /not from crates\.io/],
+  ['a fake outside in normal code', policy(fake), /piecrust-proxy: fake-outside is for tests/],
   ['a crate that is not listed', [...policy(), { name: 'new', dependencies: [] }], /new: not listed/],
   ['an empty workspace', [], /not in the workspace/],
   ['unreadable input', '', /SyntaxError/],

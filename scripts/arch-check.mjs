@@ -27,6 +27,8 @@ for (const { name, dependencies } of packages) {
     const listed = d.kind === 'dev' ? [...allowed.deps, ...allowed.dev] : allowed.deps;
     if (!listed.includes(d.name)) errors.push(`${name} -> ${d.name} (${d.kind ?? 'normal'}): not allowed`);
     if (!members.has(d.name) && d.source !== CRATES_IO) errors.push(`${name} -> ${d.name}: not from crates.io`);
+    // The feature lets a caller replace the network and the trusted roots of the proxy.
+    if (d.kind !== 'dev' && d.features?.includes('fake-outside')) errors.push(`${name} -> ${d.name}: fake-outside is for tests`);
   }
 }
 for (const e of errors) console.error(`arch-check: ${e}`);

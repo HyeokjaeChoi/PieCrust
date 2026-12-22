@@ -3,8 +3,6 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use hyper::StatusCode;
-use hyper::upgrade::OnUpgrade;
-use hyper_util::rt::TokioIo;
 use piecrust_policy::Policy;
 use piecrust_policy::domain::{Host, HostDenial};
 use piecrust_policy::llm;
@@ -118,25 +116,7 @@ pub(crate) async fn open(shared: &Shared, host: &str) -> Result<TcpStream, Answe
     })
 }
 
-/// Both ends of a tunnel, once the client has been told that it is open.
-pub(crate) struct Tunnel {
-    pub(crate) client: OnUpgrade,
-    pub(crate) host: TcpStream,
-}
-
-impl Tunnel {
-    /// Carries bytes both ways until either side closes. What is inside is the client's
-    /// TLS with the host, and is not read.
-    pub(crate) async fn run(mut self) {
-        if let Ok(client) = self.client.await {
-            // An error here is one side going away, which is how every tunnel ends.
-            let _ended =
-                tokio::io::copy_bidirectional(&mut TokioIo::new(client), &mut self.host).await;
-        }
-    }
-}
-
-/// The answer to an authenticated `CONNECT`.
+/// The host's end of the tunnel that an authenticated `CONNECT` asks for.
 pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<TcpStream, Answer> {
     let decision = match shared.policy.lock() {
         Ok(policy) => target(&policy, authority),

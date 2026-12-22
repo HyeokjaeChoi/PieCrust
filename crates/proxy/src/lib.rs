@@ -14,6 +14,12 @@
 //! token keeps out everything else on this machine. The real key never leaves this
 //! process except inside TLS to the LLM API.
 //!
+//! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby send the
+//! token with their first `CONNECT`, and git sends it after the 407 that asks for it. Node
+//! reads `HTTPS_PROXY` only with `NODE_USE_ENV_PROXY=1`. A tool that does not read it
+//! connects directly, which the sandbox refuses. `docs/evidence/m1b-proxy.md` has what
+//! each tool sent.
+//!
 //! ```no_run
 //! # async fn example(policy: piecrust_policy::Policy) -> std::io::Result<()> {
 //! use std::sync::{Arc, Mutex};
@@ -43,6 +49,10 @@
 //! ```
 //!
 //! [`Proxy::start`] must be called inside a tokio runtime, and the proxy lives on it.
+//!
+//! A test of another crate replaces the network and the trusted roots with `Fake`, behind
+//! the feature `fake-outside`. `scripts/arch-check.mjs` refuses that feature outside
+//! dev-dependencies, and nothing else can point the proxy at another LLM host.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
@@ -55,6 +65,7 @@ mod tests;
 mod tunnel;
 
 use std::convert::Infallible;
+use std::future::poll_fn;
 use std::io;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
@@ -65,15 +76,17 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{
     CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION,
 };
-use hyper::server::conn::http1;
+use hyper::server::conn::http1::{self, Parts};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use piecrust_policy::Policy;
 use secrecy::{ExposeSecret, SecretString};
+use tokio::io::{AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
@@ -81,7 +94,6 @@ use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
-use crate::tunnel::Tunnel;
 
 /// What one session's proxy works with.
 #[derive(Debug)]
@@ -255,39 +267,54 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
 
 /// One connection, one request. A second request on the same connection is never read.
 async fn serve(shared: Arc<Shared>, stream: TcpStream, _slot: OwnedSemaphorePermit) {
-    let waiting = Arc::new(Mutex::new(None));
-    let service = service_fn(|request| answer(&shared, &waiting, request));
-    let connection = http1::Builder::new()
+    let tunnel = Mutex::new(None);
+    let service = service_fn(|request| Box::pin(answer(&shared, &tunnel, request)));
+    let mut connection = http1::Builder::new()
         .keep_alive(false)
         .max_buf_size(shared.limits.head_bytes)
         .max_headers(shared.limits.headers)
         .timer(TokioTimer::new())
         .header_read_timeout(shared.limits.head_time)
-        .serve_connection(TokioIo::new(stream), service)
-        .with_upgrades();
-    if connection.await.is_err() {
+        .serve_connection(TokioIo::new(stream), service);
+    // hyper answers, well or not, and gives the socket back unclosed.
+    let _answered = poll_fn(|context| connection.poll_without_shutdown(context)).await;
+    let Parts { io, read_buf, .. } = connection.into_parts();
+    let mut client = io.into_inner();
+
+    let host = tunnel.lock().ok().and_then(|mut host| host.take());
+    if let Some(mut host) = host {
+        // Carries bytes both ways until either side closes, first what the client sent
+        // right behind its request. Inside is the client's TLS with the host, unread.
+        if host.write_all(&read_buf).await.is_ok() {
+            // An error here is one side going away, which is how every tunnel ends.
+            let _ended = copy_bidirectional(&mut client, &mut host).await;
+        }
         return;
     }
-    let tunnel: Option<Tunnel> = waiting.lock().ok().and_then(|mut waiting| waiting.take());
-    if let Some(tunnel) = tunnel {
-        tunnel.run().await;
-    }
+    // Closing while the client still sends resets the connection, and the answer can be
+    // lost with it. So the client is told that nothing more comes, and what it sends is
+    // read and dropped until it leaves, for a bounded time.
+    let leaving = async {
+        client.shutdown().await?;
+        tokio::io::copy(&mut client, &mut tokio::io::sink()).await
+    };
+    let _left = timeout(shared.limits.head_time, leaving).await;
 }
 
 async fn answer(
     shared: &Shared,
-    waiting: &Mutex<Option<Tunnel>>,
+    tunnel: &Mutex<Option<TcpStream>>,
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
-    Ok(route(shared, waiting, request)
+    Ok(route(shared, tunnel, request)
         .await
         .unwrap_or_else(|refused| refused))
 }
 
 async fn route(
     shared: &Shared,
-    waiting: &Mutex<Option<Tunnel>>,
-    mut request: Request<Incoming>,
+    tunnel: &Mutex<Option<TcpStream>>,
+    request: Request<Incoming>,
 ) -> Result<Answer, Answer> {
     // A browser adds `Origin` to what a page makes it send. Nothing in the sandbox does.
     if request.headers().contains_key(ORIGIN) {
@@ -309,12 +336,18 @@ async fn route(
             .authority()
             .map(|authority| authority.as_str().to_owned());
         let authority = authority.ok_or_else(other_host)?;
-        // `Host` repeats the target, or is left out as in HTTP/1.0.
+        // `Host` repeats the target, with the port or as Node's fetch does without it,
+        // or is left out as in HTTP/1.0.
+        let repeats = |host: &HeaderValue| {
+            let without_port = authority.strip_suffix(":443");
+            [Some(authority.as_str()), without_port]
+                .into_iter()
+                .flatten()
+                .any(|target| host.as_bytes().eq_ignore_ascii_case(target.as_bytes()))
+        };
         let mut hosts = request.headers().get_all(HOST).iter();
         let host = hosts.next();
-        if hosts.next().is_some()
-            || host.is_some_and(|host| !host.as_bytes().eq_ignore_ascii_case(authority.as_bytes()))
-        {
+        if hosts.next().is_some() || host.is_some_and(|host| !repeats(host)) {
             return Err(other_host());
         }
         let given = sole(request.headers(), PROXY_AUTHORIZATION.as_str());
@@ -326,12 +359,9 @@ async fn route(
             return Err(refusal(StatusCode::PROXY_AUTHENTICATION_REQUIRED, message));
         }
         let host = tunnel::connect(shared, &authority).await?;
-        let tunnel = Tunnel {
-            client: hyper::upgrade::on(&mut request),
-            host,
-        };
-        match waiting.lock() {
-            Ok(mut waiting) => *waiting = Some(tunnel),
+        // The tunnel runs on this connection once hyper has written the answer.
+        match tunnel.lock() {
+            Ok(mut tunnel) => *tunnel = Some(host),
             Err(_) => {
                 return Err(refusal(
                     StatusCode::BAD_GATEWAY,

@@ -43,6 +43,9 @@ impl Authority {
         let key = KeyPair::generate().unwrap();
         let mut params = CertificateParams::new(Vec::new()).unwrap();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        // Its own name: OpenSSL takes a certificate whose issuer has its name for self-signed.
+        let name = &mut params.distinguished_name;
+        name.push(rcgen::DnType::CommonName, "authority of one test");
         let root = params.self_signed(&key).unwrap().der().to_vec();
         Self { root, params, key }
     }

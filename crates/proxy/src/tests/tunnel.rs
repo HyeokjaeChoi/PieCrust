@@ -98,7 +98,12 @@ async fn ask(world: &World, request: &[u8]) -> (u16, TcpStream) {
         let byte = stream.read_u8().await.unwrap();
         head.push(byte);
     }
-    (Reply::parse(&head).status, stream)
+    let reply = Reply::parse(&head);
+    // A tunnel starts right behind the head: an answer that announced a body would have
+    // the tool wait for it, or take the host's first bytes for it.
+    let framed = reply.head.contains("content-length") || reply.head.contains("transfer-encoding");
+    assert!(reply.status != 200 || !framed, "{}", reply.head);
+    (reply.status, stream)
 }
 
 async fn read(stream: &mut TcpStream, count: usize) -> String {
@@ -181,6 +186,42 @@ async fn cp07_tunnel_reaches_another_host_or_address_than_the_one_checked() {
 }
 
 #[tokio::test]
+async fn cp07_tunnel_asked_for_as_a_tool_does_it_is_refused() {
+    let world = World::new(
+        POLICY,
+        names(&[("allowed.example.", &[A])], host("open ").await),
+    )
+    .await;
+    let given = credential(&world);
+    // The heads that the tools sent to a listener on this machine, with `HTTPS_PROXY`
+    // set as `https_proxy()` gives it. `docs/evidence/m1b-proxy.md` has the versions.
+    let heads = [
+        // curl, and git and cargo with their own User-Agent.
+        "CONNECT allowed.example:443 HTTP/1.1\r\nHost: allowed.example:443\r\nProxy-Authorization: {}\r\nUser-Agent: curl/8.7.1\r\nProxy-Connection: Keep-Alive\r\n\r\n",
+        // fetch of Node with NODE_USE_ENV_PROXY: no port in Host, and a Connection header.
+        "CONNECT allowed.example:443 HTTP/1.1\r\nhost: allowed.example\r\nconnection: close\r\nproxy-authorization: {}\r\nproxy-connection: keep-alive\r\n\r\n",
+        // https of Node with NODE_USE_ENV_PROXY.
+        "CONNECT allowed.example:443 HTTP/1.1\r\nproxy-authorization: {}\r\nproxy-connection: keep-alive\r\nhost: allowed.example:443\r\n\r\n",
+        // Python's urllib, and pip.
+        "CONNECT allowed.example:443 HTTP/1.0\r\nProxy-Authorization: {}\r\n\r\n",
+        // npm.
+        "CONNECT allowed.example:443 HTTP/1.1\r\nProxy-Authorization: {}\r\nHost: allowed.example:443\r\nProxy-Connection: Keep-Alive\r\n\r\n",
+        // pnpm.
+        "CONNECT allowed.example:443 HTTP/1.1\r\nHost: allowed.example:443\r\nuser-agent: pnpm/12.21.0 npm/? node/? darwin arm64\r\nproxy-authorization: {}\r\n\r\n",
+        // Ruby's net/http.
+        "CONNECT allowed.example:443 HTTP/1.1\r\nHost: allowed.example:443\r\nProxy-Authorization: {}\r\n\r\n",
+    ];
+    for head in heads {
+        let (status, mut stream) = ask(&world, head.replace("{}", &given).as_bytes()).await;
+        assert_eq!(status, 200, "{head}");
+        assert_eq!(read(&mut stream, 5).await, "open ", "{head}");
+        stream.write_all(b"hello").await.unwrap();
+        assert_eq!(read(&mut stream, 5).await, "hello", "{head}");
+    }
+    assert_eq!(world.dialed(), [SocketAddr::new(A, 443); 7]);
+}
+
+#[tokio::test]
 async fn cp07_tunnel_without_the_session_token_is_opened() {
     let world = World::new(
         POLICY,
@@ -246,8 +287,9 @@ async fn cp07_tunnel_without_the_session_token_is_opened() {
     // A Host that names another target than the request line does.
     for other in [
         "denied.example:443",
-        "allowed.example",
+        "denied.example",
         "allowed.example:80",
+        "allowed.example:",
         "",
     ] {
         let headers = [
@@ -505,22 +547,19 @@ async fn cp07_host_that_cannot_be_reached_is_reported_as_an_open_tunnel() {
 
 #[tokio::test]
 async fn cp08_dropped_proxy_keeps_a_tunnel_open() {
-    let world = World::new(
-        POLICY,
-        names(&[("allowed.example.", &[A])], host("open ").await),
-    )
-    .await;
-    let (status, mut stream) = ask(&world, &connect(&world, "allowed.example:443")).await;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let world = World::new(POLICY, names(&[("allowed.example.", &[A])], at)).await;
+    let (status, mut client) = ask(&world, &connect(&world, "allowed.example:443")).await;
     assert_eq!(status, 200);
-    assert_eq!(read(&mut stream, 5).await, "open ");
+    let (mut host, _) = listener.accept().await.unwrap();
+    client.write_all(b"ping").await.unwrap();
+    assert_eq!(read(&mut host, 4).await, "ping");
+
     drop(world);
-    let mut rest = Vec::new();
-    let _closed = stream.read_to_end(&mut rest).await;
-    assert_eq!(rest, b"");
-    // Nothing is carried any more.
-    let mut written = Ok(());
-    for _ in 0..64 {
-        written = written.and(stream.write_all(&[0; 1024]).await);
-    }
-    assert!(written.is_err());
+    // Both ends are told, and nothing more arrives at either.
+    let (mut at_client, mut at_host) = (Vec::new(), Vec::new());
+    let _closed = client.read_to_end(&mut at_client).await;
+    let _closed = host.read_to_end(&mut at_host).await;
+    assert_eq!((at_client, at_host), (Vec::new(), Vec::new()));
 }

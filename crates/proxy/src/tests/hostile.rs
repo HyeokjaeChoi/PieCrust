@@ -458,7 +458,7 @@ async fn cp06_second_request_on_a_connection_is_served() {
         let mut stream = world.connect().await;
         stream.write_all(&both).await.unwrap();
         let mut answers = Vec::new();
-        let _closed = stream.read_to_end(&mut answers).await;
+        stream.read_to_end(&mut answers).await.unwrap();
         let answers = String::from_utf8(answers).unwrap();
         assert_eq!(answers.matches("HTTP/1.1 ").count(), 1, "{answers}");
         assert!(
@@ -468,4 +468,59 @@ async fn cp06_second_request_on_a_connection_is_served() {
         assert!(requests.recv().await.is_some() && requests.try_recv().is_err());
     }
     assert_eq!(world.dialed().len(), 2);
+}
+
+#[tokio::test]
+async fn cp06_answer_to_a_refused_request_is_lost_in_a_reset() {
+    let (world, mut requests) = world_with_llm(OK).await;
+    // A megabyte that the proxy has no reason to read. Closing on it resets the
+    // connection, and a client that is still writing may never see why it was refused.
+    let megabyte = " ".repeat(1 << 20);
+    let chunked = with(world.pi(0), "content-length", &[]);
+    let cases = [
+        (with(world.pi(megabyte.len()), "x-api-key", &["wrong"]), 401),
+        (
+            with(world.pi(megabyte.len()), "host", &["evil.example"]),
+            403,
+        ),
+        (world.pi(33_554_433), 413),
+        (with(chunked, "transfer-encoding", &["chunked"]), 400),
+        (with(world.pi(0), "x-filler", &[&megabyte]), 431),
+    ];
+    for (headers, status) in cases {
+        let mut stream = world.connect().await;
+        let request = render(TARGET, &headers, &megabyte);
+        stream.write_all(&request).await.unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).await.unwrap();
+        assert_eq!(Reply::parse(&answer).status, status);
+    }
+    assert!(world.dialed().is_empty() && requests.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn cp06_client_that_stays_after_its_answer_keeps_its_place() {
+    let authority = Authority::new();
+    let (address, _requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let limits = Limits {
+        connections: 1,
+        ..IMPATIENT
+    };
+    let world = World::with("", outside(&authority, address), limits).await;
+
+    // Answered, and still here, sending.
+    let mut staying = world.connect().await;
+    let refused = with(world.pi(0), "x-api-key", &["wrong"]);
+    staying
+        .write_all(&render(TARGET, &refused, ""))
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    staying.read_to_end(&mut answer).await.unwrap();
+    assert_eq!(Reply::parse(&answer).status, 401);
+    staying.write_all(b"still here").await.unwrap();
+
+    // The one place comes free without it leaving.
+    assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
+    drop(staying);
 }
