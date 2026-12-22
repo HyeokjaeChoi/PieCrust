@@ -6,6 +6,7 @@
 mod file;
 mod host;
 mod path;
+mod properties;
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;

@@ -12,5 +12,8 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "std"
 # std has no Unicode normalisation; denied names must match in every normal form.
 unicode-normalization = "0.1.26"
 
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true
