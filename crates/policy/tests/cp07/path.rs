@@ -549,7 +549,7 @@ fn cp07_macos_inode_path_is_interpreted() -> Fixture {
     for path in ["/.vol/16777220/2", "/.VOL/16777220/2", "/.vol"] {
         assert_eq!(
             policy.check_path(path, Access::Read),
-            unreadable(PathError::InodeReference),
+            unreadable(PathError::Alias),
             "{path}"
         );
     }
@@ -563,7 +563,96 @@ fn cp07_macos_inode_path_is_interpreted() -> Fixture {
         Policy::parse("read_paths = ['/.vol/16777220']", PathFlavor::MacOs).err(),
         Some(PolicyError::Path {
             entry: "/.vol/16777220".to_owned(),
-            error: PathError::InodeReference
+            error: PathError::Alias
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_macos_magic_root_name_reaches_denied_path() -> Fixture {
+    // `/.nofollow/x` and `/.resolve/1/x` open `/x`, and they are directories, not symlinks.
+    let text = "read_paths = ['/']\ndenied_paths = ['/Users/me/.ssh']";
+    let policy = policy(PathFlavor::MacOs, text)?;
+    for path in [
+        "/.nofollow/Users/me/.ssh/id_ed25519",
+        "/.NoFollow/Users/me/.ssh",
+        "/.nofollow",
+        "/.resolve/1/Users/me/.ssh/id_ed25519",
+        "/.RESOLVE/0/Users/me",
+        "/.resolve",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::Alias),
+            "{path}"
+        );
+    }
+    // Only as the first name, and only those names.
+    for path in [
+        "/work/.nofollow/x",
+        "/work/.resolve/1/x",
+        "/.nofollowing/x",
+        "/.file/x",
+    ] {
+        assert_eq!(policy.check_path(path, Access::Read), Ok(()), "{path}");
+    }
+    let linux = self::policy(PathFlavor::Linux, text)?;
+    assert_eq!(
+        linux.check_path("/.nofollow/Users/me/.ssh", Access::Read),
+        Ok(())
+    );
+    assert_eq!(
+        linux.check_path("/.resolve/1/Users/me/.ssh", Access::Read),
+        Ok(())
+    );
+    Ok(())
+}
+
+#[test]
+fn cp07_macos_data_volume_name_reaches_denied_path() -> Fixture {
+    // `/Users` and `/System/Volumes/Data/Users` are one directory and neither is a
+    // symlink, so resolving a path leaves both names standing.
+    let text = "read_paths = ['/']\ndenied_paths = ['/Users/me/.ssh']";
+    let policy = policy(PathFlavor::MacOs, text)?;
+    for path in [
+        "/System/Volumes/Data/Users/me/.ssh/id_ed25519",
+        "/system/volumes/DATA/Users/me/.ssh",
+        "/System/Volumes/Data/tmp",
+        "/System/Volumes/Data",
+    ] {
+        assert_eq!(
+            policy.check_path(path, Access::Read),
+            unreadable(PathError::Alias),
+            "{path}"
+        );
+    }
+    // Only those three names at the root. Their neighbours are ordinary paths.
+    for path in [
+        "/System/Volumes",
+        "/System/Volumes/Preboot/x",
+        "/System/Volumes/Database/x",
+        "/System/Library/Data",
+        "/Volumes/Data/x",
+        "/work/System/Volumes/Data/x",
+    ] {
+        assert_eq!(policy.check_path(path, Access::Read), Ok(()), "{path}");
+    }
+    // Elsewhere it is an ordinary path.
+    let linux = self::policy(PathFlavor::Linux, text)?;
+    assert_eq!(
+        linux.check_path("/System/Volumes/Data/Users/me/.ssh", Access::Read),
+        Ok(())
+    );
+    assert_eq!(
+        Policy::parse(
+            "write_paths = ['/System/Volumes/Data/Users/me/work']",
+            PathFlavor::MacOs
+        )
+        .err(),
+        Some(PolicyError::Path {
+            entry: "/System/Volumes/Data/Users/me/work".to_owned(),
+            error: PathError::Alias
         })
     );
     Ok(())

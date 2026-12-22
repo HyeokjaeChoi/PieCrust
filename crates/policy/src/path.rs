@@ -36,8 +36,9 @@ pub enum PathError {
     EmptyComponent,
     /// `.` or `..`: the caller did not resolve the path.
     DotComponent,
-    /// macOS `/.vol/...`, which names a file by number instead of by path.
-    InodeReference,
+    /// macOS: under `/.vol`, `/.nofollow`, `/.resolve` and `/System/Volumes/Data` a file
+    /// has a second name. None of them is a symlink, so resolving a path leaves it.
+    Alias,
     /// Windows UNC, `\\.\`, and `\\?\` for anything but a drive.
     NetworkOrDevice,
     /// Windows: one of `< > : " / | ? *` in a name. `:` is an alternate data stream.
@@ -82,17 +83,22 @@ impl ResolvedPath {
             return Err(PathError::ControlCharacter);
         }
         let (text, names) = match flavor {
-            PathFlavor::Linux => (text.to_owned(), posix_names(text)?),
-            PathFlavor::MacOs => {
-                let names = posix_names(text)?;
-                if names.first().is_some_and(|first| fold(first) == ".vol") {
-                    return Err(PathError::InodeReference);
-                }
-                (text.to_owned(), names)
-            }
+            PathFlavor::Linux | PathFlavor::MacOs => (text.to_owned(), posix_names(text)?),
             PathFlavor::Windows => windows_names(text)?,
         };
-        let folded = names.iter().map(|name| fold(name)).collect();
+        let folded: Vec<String> = names.iter().map(|name| fold(name)).collect();
+        if flavor == PathFlavor::MacOs {
+            const ALIASES: [&[&str]; 4] = [
+                &[".vol"],
+                &[".nofollow"],
+                &[".resolve"],
+                &["system", "volumes", "data"],
+            ];
+            let starts_with = |alias: &&[&str]| folded.iter().take(alias.len()).eq(*alias);
+            if ALIASES.iter().any(starts_with) {
+                return Err(PathError::Alias);
+            }
+        }
         Ok(Self {
             text,
             names,
