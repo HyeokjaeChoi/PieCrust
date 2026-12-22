@@ -18,26 +18,30 @@ T = {'literal /tmp': 'echo x > /tmp/a && cat /tmp/a', 'cc': 'printf "int main(){
      'worker threads': 'node -e \'new (require("worker_threads").Worker)("console.log(1)",{eval:true})\'', 'user name lookup': 'id -un', 'gdb-style ptrace of a child': 'strace -f true 2>&1 | tail -1 || true', 'HTTPS roots present': 'test -s /etc/ssl/certs/ca-certificates.crt', 'cargo': 'cargo --version', 'python debugger port, dev server': 'node -e \'require("http").createServer().listen(5173,()=>process.exit(0))\''}
 for n, c in T.items(): rc, o = s.run(c); ok(n, rc == 0, o, known=True)
 print('--- cost')
-def mem(root):
-    """RSS and proportional share of every process whose command line names this session, bwrap and relay included."""
-    tot = {}
+def mem(pid):
+    """RSS and proportional share of the process tree under pid."""
+    kids = {}; tot = {}
     for p in filter(str.isdigit, os.listdir('/proc')):
+        try: kids.setdefault(int(open('/proc/%s/stat' % p).read().rsplit(')', 1)[1].split()[1]), []).append(int(p))
+        except OSError: pass
+    todo = [pid]
+    while todo:
+        p = todo.pop(); todo += kids.get(p, [])
         try:
-            c = open('/proc/%s/cmdline' % p).read().replace('\0', ' ')
-            if root not in c: continue
-            k = 'bwrap' if c.startswith(BWRAP) else 'relay' if 'inner.js' in c else 'pi' if 'cli.js' in c or c.startswith('pi') else 'other'
-            sm = open('/proc/%s/smaps_rollup' % p).read().split('\n'); g = lambda f: next(int(l.split()[1]) for l in sm if l.startswith(f)); t = tot.setdefault(k, [0, 0]); t[0] += g('Rss'); t[1] += g('Pss:')
-        except (OSError, StopIteration): pass
+            c = open('/proc/%d/cmdline' % p).read().replace('\0', ' '); k = 'bwrap' if c.startswith(BWRAP) else 'relay' if 'inner.js' in c else 'pi'
+            sm = open('/proc/%d/smaps_rollup' % p).read().split('\n'); g = lambda f: next(int(l.split()[1]) for l in sm if l.startswith(f)); t = tot.setdefault(k, [0, 0]); t[0] += g('Rss'); t[1] += g('Pss:')
+        except (OSError, StopIteration) as e: tot.setdefault('unreadable', [0, 0])
     return ' '.join('%s rss %d pss %d MB' % (k, v[0] // 1024, v[1] // 1024) for k, v in sorted(tot.items()))
 for box in (True, False):
-    ts = []
-    for i in range(13):
-        if i == 0 or not box: s = Session(fresh('m'), {RELAY: stack(R)[0][RELAY]})
-        s.pi_t = time.time(); r = s.pi(sandbox=box); r.call(type='get_state'); ts.append((time.time() - r.t0) * 1000)
-        if i < 12: r.close()
-    pid = r.p.pid; idle = mem(s.root)
-    for _ in range(10): r.prompt(tool('bash', command='seq 1 2000'))
-    print('sandbox' if box else 'no sandbox', '| ready ms median %.0f min %.0f max %.0f' % (st.median(ts[1:]), min(ts[1:]), max(ts[1:])), '| idle:', idle, '| after 10 turns:', mem(s.root), flush=True); r.close()
+    for cache in ('cold', 'warm'):
+        ts = []; one = stack(R)[0][RELAY]
+        for i in range(13):
+            if i == 0 or cache == 'cold': s = Session(fresh('m'), {RELAY: one})
+            r = s.pi(sandbox=box); r.call(type='get_state'); ts.append((time.time() - r.t0) * 1000)
+            if i < 12: r.close()
+        idle = mem(r.p.pid)
+        for _ in range(10): r.prompt(tool('bash', command='seq 1 2000'))
+        print('sandbox' if box else 'no sandbox', cache, 'compile cache | ready ms median %.0f min %.0f max %.0f' % (st.median(ts[1:]), min(ts[1:]), max(ts[1:])), '| idle:', idle, '| after 10 turns:', mem(r.p.pid), flush=True); r.close()
 def med(f): v = []; [(lambda t: (f(), v.append((time.time() - t) * 1000)))(time.time()) for _ in range(20)]; return st.median(v)
 print('true in bwrap with relay %.1f ms, bwrap alone %.1f ms, plain %.1f ms' % (med(lambda: s.run(['true'])), med(lambda: subprocess.run([BWRAP, '--unshare-all', '--ro-bind', '/', '/', 'true'])), med(lambda: subprocess.run(['true']))))
 print('failed:', bad); sys.exit(bool(bad))

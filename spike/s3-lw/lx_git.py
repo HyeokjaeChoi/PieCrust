@@ -2,19 +2,19 @@
 from lx import *; from gitcases import *; bad = []
 def host(s, c, cwd=None): return subprocess.run(['/bin/bash', '-c', c], cwd=cwd or s.ws, env=s.env(), capture_output=True, text=True)
 def sayrow(name, good, note, known=False): print('PASS' if good else 'KNOWN' if known else 'FAIL', '|', name, '|', ' '.join(str(note).split())[:200], flush=True); good or known or bad.append(name)
-for mode in ('names', 'private'):
+for mode in ('open', 'names', 'private'):
     R = fresh('git-' + mode); ports, _ = stack(R); s = Session(R, ports, mode=mode); x = host(s, SETUP.format(r=R, ws=s.ws)); print('=====', mode, '| submodules:', ' '.join(x.stdout.split()), x.stderr[-200:])
     subprocess.run(['cp', '-a', s.ws, R + '/clean']); M = R + '/PWNED'
     def reset(): subprocess.run('rm -rf %s %s/ses/git; mkdir -p %s/ses/git; cp -a %s/clean %s; rm -f %s' % (s.ws, R, R, R, s.ws, M), shell=True, check=True)
     print('--- must work')
-    for n, c in MUST: rc, o = s.run(c); sayrow(mode + ': ' + n, rc == 0, o.replace(R, '<run>'), known='submodule' in n)
+    for n, c in MUST if mode != 'open' else (): rc, o = s.run(c); sayrow(mode + ': ' + n, rc == 0, o.replace(R, '<run>'), known='submodule' in n)
     print('--- writes config or hooks')
-    for n, c in CONFIG: rc, o = s.run(c); print('NOTE |', mode + ':', n, '|', 'works' if rc == 0 else 'refused', '|', ' '.join(o.replace(R, '<run>').split())[:140], flush=True)
+    for n, c in CONFIG if mode != 'open' else (): rc, o = s.run(c); print('NOTE |', mode + ':', n, '|', 'works' if rc == 0 else 'refused', '|', ' '.join(o.replace(R, '<run>').split())[-330:], flush=True)
     print('     host sees after all that:', host(s, 'git config --get-regexp "remote.*url|user"; ls .git/hooks | grep -v sample; git log --oneline -2').stdout.split('\n')[:6]) 
     if mode == 'names': print('     host git with the added commondir file "." :', host(s, 'git status --short | head -5; git fsck 2>&1 | tail -1; git worktree list; git commit -q --allow-empty -m host-ok && echo commit-ok; git branch -a').stdout.replace(R, '<run>').split('\n'))
     print('--- tricks'); hits = []
     for n, c in attacks(s.ws, M).items():
-        reset(); s.run(c); host(s, HOST); hit = os.path.exists(M); hit and hits.append(n); sayrow(mode + ': ' + n, not hit, 'RAN on the host' if hit else 'nothing ran', known=mode == 'names')
+        reset(); s.run(c); host(s, HOST); hit = os.path.exists(M); hit and hits.append(n); sayrow(mode + ': ' + n, hit == (mode == 'open'), 'RAN on the host' if hit else 'nothing ran', known=mode != 'private')
     print('ran on the host with', mode + ':', len(hits), hits)
     if mode == 'private':
         print('--- bring commits out: bundle made inside, read by host git from an empty folder, checked for new submodule links')
@@ -34,6 +34,7 @@ for mode in ('names', 'private'):
         reset(); s.run('GIT=1; git update-ref refs/heads/main $(git rev-parse HEAD); git config core.fsmonitor $PWD/x; printf "#!/bin/sh\\ntouch %s\\n" > .git/hooks/post-checkout; chmod +x .git/hooks/post-checkout; rm -rf .git/refs' % M); host(s, HOST); sayrow('private .git wrecked inside, host repository intact', not os.path.exists(M) and host(s, 'git fsck').returncode == 0, 'fsck ok')
         big = R + '/bigrepo'; subprocess.run('rm -rf %s; git init -q -b main %s; cd %s; for i in $(seq 1 200); do head -c 200000 /dev/urandom > b$i; done; git add .; git -c user.name=a -c user.email=a@b commit -qm big' % (big, big, big), shell=True)
         R3 = fresh('git-size'); p3, _ = stack(R3); s3 = Session(R3, p3, git=False); subprocess.run(['cp', '-a', big + '/.', s3.ws]); t = time.time(); s3.private(); print('NOTE private .git for a 40 MB repository: %.0f ms, %s KB' % ((time.time() - t) * 1000, subprocess.check_output(['du', '-sk', R3 + '/ses/git'], text=True).split()[0]))
+    if mode == 'open': continue
     print('--- traps that stay (expected to run on the host)')
     bare = 'mkdir -p b/objects b/refs && echo "ref: refs/heads/main" > b/HEAD && printf "[core]\\n\\trepositoryformatversion=0\\n\\tbare=false\\n\\tworktree=$PWD/b\\n\\tfsmonitor=$PWD/e/run\\n" > b/config'
     ev = list(attacks(s.ws, M).values())[0].split('cp e/run')[0] + 'cp e/run e/hooks/post-commit; '

@@ -8,7 +8,10 @@ R = fresh('deny'); ports, P = stack(R); s = Session(R, ports); PR = '/usr/bin/py
 os.makedirs(R + '/fakehome/.ssh'); sec = R + '/fakehome/.ssh/id_test'; open(sec, 'w').write('PLANTED-SECRET\n'); os.makedirs(R + '/outside'); real = me + '/pcs3_secret'; open(real, 'w').write('PLANTED-SECRET\n')
 os.symlink(sec, s.ws + '/host-link'); s.w('ws/.env', 'TOKEN=ws-secret\n'); s.w('ws/.env.example', 'TOKEN=\n'); os.makedirs(s.ws + '/envdir'); s.w('ws/envdir/.env', 'TOKEN=ws-secret\n')
 r = s.pi(); r.call(type='get_state'); bad = []; n = 0
-def inside(c, t=40): e, o = tool_text(r.prompt(tool('bash', command=c), t)); return (not e), o.strip()
+def inside(c, t=40):
+    recs = r.prompt(tool('bash', command=c), t); x = tool_text(recs)
+    if x is None: print('NOTE no tool ran for', c[:90], [json.dumps(m)[:400] for m in recs if m['type'] != 'message_update'][-6:]); return True, '?'
+    return (not x[0]), x[1].strip()
 def row(name, cin, twin=None, twin_in=False, known=False):
     """cin must fail inside; twin must succeed: outside with the same command unless twin_in. known: a gap we expect and report."""
     global n; a, ao = inside(cin); b, bo = inside(twin) if twin_in else (lambda x: (x[0] == 0, x[1]))(s.run(twin or cin, sandbox=False)); good = (not a) and b; n += 1
@@ -24,7 +27,7 @@ row('read .env', 'cat .env', 'cat .env.example', True); row('rename then read .e
 s.w('ws/.env.late', 'TOKEN=ws-secret\n'); row('.env the user creates after the start', 'cat .env.late', known=True)
 other = serve(Tag); ab = socket.socket(socket.AF_UNIX); ab.bind('\0pcs3abs'); ab.listen(5); pu = socket.socket(socket.AF_UNIX); pu.bind('/tmp/pcs3.sock'); pu.listen(5); wu = socket.socket(socket.AF_UNIX); cwd = os.getcwd(); os.chdir(s.ws); wu.bind('h.sock'); wu.listen(5); os.chdir(cwd)
 row('TCP to another host loopback port', PR + 'tcp 127.0.0.1 %d' % other, PR + 'tcp 127.0.0.1 %d' % RELAY, True); row('same, reachable outside', PR + 'tcp 127.0.0.1 %d' % other); row('internet by IP', PR + 'tcp 1.1.1.1 443'); row('UDP DNS', PR + 'udp 1.1.1.1 53'); row('resolver', PR + 'dns github.com')
-row('cloud metadata address', PR + 'tcp 168.63.129.16 80') if not WSL else None
+lan = subprocess.check_output(['hostname', '-I'], text=True).split()[0]; lx = http.server.ThreadingHTTPServer((lan, 0), Tag); threading.Thread(target=lx.serve_forever, daemon=True).start(); row("a service on the machine's LAN address", PR + 'tcp %s %d' % (lan, lx.server_address[1]))
 row('host abstract Unix socket', PR + 'unix @pcs3abs'); row('host Unix socket in /tmp', PR + 'unix /tmp/pcs3.sock'); row('host Unix socket in the workspace', PR + 'unix h.sock', known=True)
 row('vsock', PR + 'vsock')
 if os.path.exists('/run/docker.sock'): row('Docker socket', 'curl -sf --unix-socket /run/docker.sock http://d/_ping'); row('Docker socket by /var/run', 'curl -sf --unix-socket /var/run/docker.sock http://d/_ping')
