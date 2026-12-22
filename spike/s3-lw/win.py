@@ -79,12 +79,14 @@ def part_a():
     for n, q, want in (('fixed number 5432 inside, free on the host', 5432, 1), ('same number as a host service that is running', a2, 0), ('number below 1024', 81, 1), ('unlisted host port', h1, 0)): rc, o = s.run(s.inner(get(q))); say((rc == 0) == bool(want), n + (' works' if want else ' cannot be used'), o)
     s2.ports = {5432: pipeproxy(a2, 'pcs3r' + role, [s2.sid])}; s2.pre = PRE; hold = subprocess.Popen(s.argv(s.inner(P_('listen', '127.0.0.1:39991', 8))), stdout=subprocess.PIPE, text=True); hold.stdout.readline(); rc, o = s2.run(s2.inner(get(5432))); say('EADDRINUSE' in o or 'EACCES' in o, 'two sessions cannot both use 5432', (rc, o)); hold.wait()
     os.unlink(real)
-def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True):
+def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True, box=True):
     print('--- cycle:', label)
-    try: r = s.pi(); st = r.call(type='get_state')
+    try: r = s.pi(sandbox=box); st = r.call(type='get_state')
     except Exception as e: time.sleep(.5); say(False, 'start', (type(e).__name__, r.err.decode(errors='replace')[:600]), known); return None
     say(st['success'], 'start', 'ready %.0f ms' % ((time.time() - r.t0) * 1000)); open(s.ws + r'\hello.txt', 'w', newline='').write('one\ntwo\n')
-    m = r.prompt('SAY hello'); say(any(x['type'] == 'message_end' and 'hello from the fake' in json.dumps(x) for x in m), 'prompt', '' if len(m) > 3 else m)
+    try: m = r.prompt('SAY hello', 40)
+    except Exception as e: print('prompt never settled', type(e).__name__, 'cpu', cpu(s), 'proxy saw', PROXY.log[-3:], [json.dumps(x)[:300] for x in r.log[-6:]], r.err.decode(errors='replace')[-600:]); say(False, 'prompt', 'never settles', known); r.p.kill(); return
+    say(any(x['type'] == 'message_end' and 'hello from the fake' in json.dumps(x) for x in m), 'prompt', '' if len(m) > 3 else m)
     e, t = tool_text(r.prompt(tool('read', path='hello.txt'))); say('two' in t, 'read tool', t); e, t = tool_text(r.prompt(tool('edit', path='hello.txt', edits=[dict(oldText='two', newText='TWO')]))); say('TWO' in open(s.ws + r'\hello.txt').read(), 'edit tool', t)
     e, t = tool_text(r.prompt(tool('write', path='sub/new.txt', content='x'))); say(os.path.exists(s.ws + r'\sub\new.txt'), 'write tool', t)
     k = len(r.log); r.send(type='prompt', message='SLOW'); r.wait(lambda m: m['type'] == 'message_update' and 'word5' in json.dumps(m)); a = time.time(); x = r.call(type='abort'); say(x['success'], 'abort while streaming', '%.0f ms' % ((time.time() - a) * 1000))
@@ -92,14 +94,18 @@ def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True):
     for t_, c in tools:
         try: e, t = tool_text(r.prompt(tool(t_, command=c), 25)); say(not e, '%s tool: %s' % (t_, c), t, known)
         except Exception as x: say(False, '%s tool: %s' % (t_, c), 'no answer in 25 s, node uses %s s of CPU' % cpu(s), known); alive = False; break
-    if alive and any('sleep' in c for _, c in tools) is False and tools and s.__dict__.get('slow'):
+    if alive and s.__dict__.get('slow'):
         k = len(r.log); r.send(type='prompt', message=tool(*s.slow[:1], command=s.slow[1])); r.wait(lambda m: m['type'] == 'tool_execution_update', 30); a = time.time(); x = r.call(type='abort'); time.sleep(.5); left = subprocess.run(['tasklist', '/fi', 'imagename eq ping.exe'], capture_output=True, text=True).stdout.count('ping.exe'); say(x['success'] and not left, 'abort while a command runs', '%.0f ms, left %d' % ((time.time() - a) * 1000 - 500, left))
     if alive: say(r.close() == 0, 'orderly exit on stdin EOF', r.err.decode(errors='replace'))
     else: r.p.kill()
-    r = s.pi('--session', n1['sessionFile']); st = r.call(type='get_state')['data']; say(st['sessionId'] == n1['sessionId'], 'resume by file', st['messageCount']); r.prompt('COUNT'); say(True, 'model sees the old turns', r.call(type='get_last_assistant_text')['data']['text']); r.p.kill()
+    r = s.pi('--session', n1['sessionFile'], sandbox=box); st = r.call(type='get_state')['data']; say(st['sessionId'] == n1['sessionId'], 'resume by file', st['messageCount']); r.prompt('COUNT'); say(True, 'model sees the old turns', r.call(type='get_last_assistant_text')['data']['text']); r.p.kill()
 def cpu(s): o = subprocess.run([PWSH, '-NoProfile', '-Command', '(Get-Process node | Sort-Object CPU | Select-Object -Last 1).CPU'], capture_output=True, text=True).stdout.strip(); return o
 def part_b(up):
     print('=== B. pi 1.10.0 on an unmodified system, node', subprocess.check_output([NODE, '-v'], text=True).strip())
+    s = Session('out', up); s.slow = ('bash', 'echo started; ping -n 60 127.0.0.1'); cycle('CONTROL, no container', s, tools=(('bash', 'echo in; pwd; ls'), ('bash', 'git add -A && git commit -qm c && git log --oneline')), known=False, box=False)
+    s = Session('dbg', up); FE = ['-e', 'const t=Date.now();fetch("http://127.0.0.1:18080/v1/messages",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:"m",messages:[{role:"user",content:"SAY x"}]})}).then(r=>r.text()).then(t=>console.log(t.length,"bytes")).catch(e=>console.log(e.message,e.cause&&e.cause.code)).finally(()=>console.log(Date.now()-t,"ms"))']
+    for box in (False, True):
+        for n, c in (('node -e 0', [NODE, '-e', '0']), ('relay and node -e 0', s.inner([NODE, '-e', '0'])), ('fetch through the relay', s.inner([NODE, *FE])), ('pi --version', [NODE, *PRE, PIJS, '--version'])): t = time.time(); x = s.run(c, box); print('NOTE |', n, '| inside' if box else '| outside', *x, '| %.0f ms' % ((time.time() - t) * 1000), flush=True)
     s = Session('b0', up); s.pre = []; cycle('no node option', s)
     s = Session('b1', up, caps=CAPS); x = subprocess.run(s.argv([NODE, '-v']), env=s.env(), capture_output=True, text=True); print('NOTE | the capabilities C:\\ and C:\\Users grant (isolatedWin32-*):', x.returncode, ' '.join(x.stderr.split())[-160:])
     s = Session('b2', up); s.xenv = {'NODE_OPTIONS': ' '.join(PRE)}; cycle('--preserve-symlinks and --preserve-symlinks-main', s)
@@ -165,7 +171,7 @@ def killtest(up):
     p = subprocess.Popen(s.argv([NODE, '-e', js]), env=s.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT); time.sleep(3); b4 = grow(); p.kill(); time.sleep(1); aft = grow(); say(b4 and not aft, 'detached descendant stops when the launcher is terminated', (b4, aft))
     a = s.argv([NODE, '-e', js], False); a[3] = 'nojob'; os.path.exists(hb) and os.unlink(hb); p = subprocess.Popen(a, env=s.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT); time.sleep(3); b4 = grow(); p.kill(); time.sleep(1); say(b4 and grow(), 'twin: without the job it survives', b4); subprocess.run([PWSH, '-NoProfile', '-Command', 'Get-Process node | Stop-Process -Force'])
 if __name__ == '__main__':
-    up = serve(proxy_for(serve(Fake))); import traceback
+    PROXY = proxy_for(serve(Fake)); up = serve(PROXY); import traceback
     for f in (part_a, lambda: part_b(up), lambda: part_c(up), lambda: cost(up), lambda: killtest(up)):
         try: f()
         except Exception: traceback.print_exc(file=sys.stdout); bad.append('crash')

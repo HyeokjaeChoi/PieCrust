@@ -17,7 +17,9 @@ if ($Roles -match 'std') {
   $cred = [pscredential]::new("$env:COMPUTERNAME\sbxstd", (ConvertTo-SecureString $pw -AsPlainText -Force))
   foreach ($s in $Scripts) {
     "##### std $s"
-    $p = Start-Process $py -ArgumentList '-u', "$b\h\$s", 'std' -Credential $cred -LoadUserProfile -WorkingDirectory "$b\std" -RedirectStandardOutput "$b\std.out" -RedirectStandardError "$b\std.err" -PassThru
+    # the new user's own folders: Start-Process -Credential passes this process's environment on
+    $c = "foreach (`$v in @{USERPROFILE='UserProfile';APPDATA='ApplicationData';LOCALAPPDATA='LocalApplicationData'}.GetEnumerator()) { Set-Item env:`$(`$v.Key) ([Environment]::GetFolderPath(`$v.Value)) }; `$env:TEMP = `$env:TMP = `$env:LOCALAPPDATA + '\Temp'; & '$py' -u '$b\h\$s' std; exit `$LASTEXITCODE"
+    $p = Start-Process "$PSHOME\pwsh.exe" -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))) -Credential $cred -LoadUserProfile -WorkingDirectory "$b\std" -RedirectStandardOutput "$b\std.out" -RedirectStandardError "$b\std.err" -PassThru
     if (-not $p.WaitForExit(600000)) { $p.Kill($true); 'TIMEOUT'; $fail++ } elseif ($p.ExitCode) { $fail++ }
     Get-Content "$b\std.out", "$b\std.err"
   }
