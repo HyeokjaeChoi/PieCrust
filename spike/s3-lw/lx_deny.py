@@ -67,6 +67,6 @@ ok = before and not after; ok or bad.append('kill parent'); print('PASS' if ok e
 u = subprocess.Popen(['/usr/bin/python3', H + '/daemon.py', R + '/hb2']); u.wait(); time.sleep(.5); hb = R + '/hb2'; x = growing(); print('PASS' if x else bad.append('twin') or 'FAIL', '| twin: the same descendant without the sandbox survives its parent'); subprocess.run(['pkill', '-9', '-f', 'daemon.py'])
 # --- PR_SET_PDEATHSIG follows the thread that spawned, not the process
 d = {}
-def spawn(): d['p'] = subprocess.Popen(s.argv(['sleep', '20']), stdin=subprocess.DEVNULL)
-t = threading.Thread(target=spawn); t.start(); t.join(); time.sleep(1); print('NOTE sandbox started from a thread that then ends: exit code', d['p'].poll(), '(None would mean it still runs)')
+def spawn(): d['p'] = subprocess.Popen(s.argv(['sleep', '20']), stdin=subprocess.DEVNULL); time.sleep(2); d['alive'] = d['p'].poll()
+t = threading.Thread(target=spawn); t.start(); t.join(); time.sleep(1); print('NOTE sandbox started from a thread that then ends: while the thread lived', d['alive'], ', after', d['p'].poll(), '(None = still running)')
 print('rows', n, 'failed:', bad); sys.exit(bool(bad))

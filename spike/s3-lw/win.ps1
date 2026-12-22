@@ -6,6 +6,7 @@ Copy-Item "$PSScriptRoot\*" "$b\h" -Recurse -Force
 rustc -O --edition 2021 -o "$b\bin\winbox.exe" "$PSScriptRoot\winbox.rs"; if ($LASTEXITCODE) { throw 'rustc failed' }
 Copy-Item "$PSScriptRoot\package*.json" "$b\pi"
 Push-Location "$b\pi"; npm ci --ignore-scripts --no-audit --no-fund | Out-Null; if ($LASTEXITCODE) { throw 'npm failed' }; Pop-Location
+Copy-Item "$env:ProgramFiles\nodejs\node.exe" "$b\bin"
 # What an installer would do: programs readable by every AppContainer (and by the standard user)
 icacls "$b\bin" "$b\pi" "$b\h" /grant '*S-1-1-0:(OI)(CI)RX' '*S-1-15-2-1:(OI)(CI)RX' /T /Q | Out-Null
 $py = (Get-Command python).Source; $fail = 0

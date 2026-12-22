@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: ./spike/s3-lw/win.ps1 -Scripts disc_win.py
+      - run: ./spike/s3-lw/win.ps1 -Scripts win.py
         shell: pwsh
   wsl:
     if: contains(github.event.head_commit.message, '[wsl]')

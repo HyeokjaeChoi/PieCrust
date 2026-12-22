@@ -1,5 +1,5 @@
 //! Throwaway S3 launcher, relay end and probes for Windows. std only: `rustc -O --edition 2021 winbox.rs`
-//!   run <none|ac=NAME> <job|nojob> <cwd> <exe> <args...>   stdio passes through, only those three handles are inherited
+//!   run <none|ac=NAME[,capability...]> <job|nojob> <cwd> <exe> <args...>   stdio passes through, only those three handles are inherited
 //!   ac <name> | delac <name> | acl <path> <sid> <hexmask> <inherit> [prot] | sddl <path> | nullsddl | nullgrant <sid>
 //!   pipeproxy <pipe> <sddl> <tcpport>      host side: named pipe to 127.0.0.1:tcpport
 //!   p <probe> <args...>                    prints OK or NO, exit 0 or 1
@@ -18,6 +18,8 @@ struct StartupInfoEx { cb: u32, reserved: *mut u16, desktop: *mut u16, title: *m
 struct ProcessInfo { process: H, thread: H, pid: u32, tid: u32 }
 #[repr(C)]
 struct SecurityCapabilities { sid: P, capabilities: P, count: u32, reserved: u32 }
+#[repr(C)]
+struct SidAndAttributes { sid: P, attributes: u32 }
 #[repr(C)]
 struct SecurityAttributes { length: u32, descriptor: P, inherit: i32 }
 #[repr(C)]
@@ -51,9 +53,10 @@ extern "system" {
     fn CreateFileW(name: *const u16, access: u32, share: u32, sa: P, disp: u32, flags: u32, t: H) -> H;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> H;
     fn TerminateProcess(h: H, code: u32) -> i32;
-    fn LocalFree(p: P) -> P;
     fn CreateFileMappingW(h: H, sa: P, prot: u32, hi: u32, lo: u32, name: *const u16) -> H;
     fn GetLastError() -> u32;
+    fn GetModuleHandleW(name: *const u16) -> H;
+    fn GetProcAddress(m: H, name: *const u8) -> *const c_void;
 }
 #[link(name = "advapi32")]
 extern "system" {
@@ -99,6 +102,20 @@ fn container(name: &str) -> P {
     s
 }
 
+/// The capability SID Windows derives from a name, e.g. isolatedWin32-volumeRootMinimal, which C:\\ already grants read-attributes to.
+fn capability(name: &str) -> P {
+    type F = extern "system" fn(*const u16, *mut *mut P, *mut u32, *mut *mut P, *mut u32) -> i32;
+    unsafe {
+        let f = GetProcAddress(GetModuleHandleW(w("kernelbase.dll").as_ptr()), b"DeriveCapabilitySidsFromName\0".as_ptr());
+        assert!(!f.is_null(), "no DeriveCapabilitySidsFromName");
+        let f: F = std::mem::transmute(f);
+        let (mut g, mut gn, mut s, mut sn) = (null_mut(), 0, null_mut(), 0);
+        win(f(w(name).as_ptr(), &mut g, &mut gn, &mut s, &mut sn) != 0, "DeriveCapabilitySidsFromName");
+        *s
+    }
+}
+fn sid_text(s: P) -> String { unsafe { let mut t = null_mut(); win(ConvertSidToStringSidW(s, &mut t) != 0, "sid string"); uw(t) } }
+
 /// The quoting CommandLineToArgvW and the MSVC runtime undo.
 fn quote(a: &str) -> String {
     if !a.is_empty() && !a.contains([' ', '\t', '"', '\n']) { return a.into(); }
@@ -125,8 +142,12 @@ fn run(mode: &str, job: bool, cwd: &str, child: &[String]) -> u32 {
         let mut hs = si.h.to_vec(); hs.dedup();
         win(UpdateProcThreadAttribute(l, 0, 0x20002, hs.as_mut_ptr().cast(), 8 * hs.len(), null_mut(), null_mut()) != 0, "HANDLE_LIST");
         let mut caps = SecurityCapabilities { sid: null_mut(), capabilities: null_mut(), count: 0, reserved: 0 };
-        if let Some(name) = mode.strip_prefix("ac=") {
+        let mut names = mode.strip_prefix("ac=").unwrap_or("").split(',');
+        let name = names.next().unwrap();
+        let mut list2: Vec<SidAndAttributes> = names.map(|c| SidAndAttributes { sid: capability(c), attributes: 4 }).collect();
+        if !name.is_empty() {
             caps.sid = container(name);
+            if !list2.is_empty() { caps.capabilities = list2.as_mut_ptr().cast(); caps.count = list2.len() as u32; }
             win(UpdateProcThreadAttribute(l, 0, 0x20009, (&mut caps as *mut SecurityCapabilities).cast(), std::mem::size_of::<SecurityCapabilities>(), null_mut(), null_mut()) != 0, "SECURITY_CAPABILITIES");
         }
         si.attributes = l;
@@ -275,7 +296,8 @@ fn main() {
     let hex = |s: &str| u32::from_str_radix(s, 16).unwrap();
     match a[0].as_str() {
         "run" => std::process::exit(run(&a[1], a[2] == "job", &a[3], &a[4..]) as i32),
-        "ac" => unsafe { let mut s = null_mut(); win(ConvertSidToStringSidW(container(&a[1]), &mut s) != 0, "sid string"); println!("{}", uw(s)); LocalFree(s.cast()); },
+        "ac" => println!("{}", sid_text(container(&a[1]))),
+        "capsid" => println!("{}", sid_text(capability(&a[1]))),
         "delac" => println!("delete 0x{:08x}", unsafe { DeleteAppContainerProfile(w(&a[1]).as_ptr()) }),
         "acl" => acl(&a[1], &a[2], hex(&a[3]), hex(&a[4]), a.len() > 5),
         "sddl" => unsafe { let (mut d, mut sd) = (null_mut(), null_mut()); assert_eq!(GetNamedSecurityInfoW(w(&a[1]).as_ptr(), 1, 4, null_mut(), null_mut(), &mut d, null_mut(), &mut sd), 0); println!("{}", show(sd)); },
