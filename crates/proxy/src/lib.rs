@@ -1,0 +1,475 @@
+//! The sandbox's only way out. One loopback listener per session, on a port the system
+//! picks, with two routes:
+//!
+//! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
+//!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
+//!   LLM API as a new request with the real key, and the answer is passed on as it arrives.
+//! - **`CONNECT`**: a tunnel to port 443 of a host that the policy opens. The name is
+//!   resolved here, every address must be public, and the connection goes to an address
+//!   that was checked. The LLM host is never tunnelled. Tools authenticate with
+//!   `Proxy-Authorization`, which they take from [`Proxy::https_proxy`].
+//!
+//! Every request needs the session token and must be free of `Origin`. A request on the
+//! LLM route must name this listener in `Host`. Code in the sandbox knows the token; the
+//! token keeps out everything else on this machine. The real key never leaves this
+//! process except inside TLS to the LLM API.
+//!
+//! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby send the
+//! token with their first `CONNECT`, and git sends it after the 407 that asks for it. Node
+//! reads `HTTPS_PROXY` only with `NODE_USE_ENV_PROXY=1`. A tool that does not read it
+//! connects directly, which the sandbox refuses. `docs/evidence/m1b-proxy.md` has what
+//! each tool sent.
+//!
+//! ```no_run
+//! # async fn example(policy: piecrust_policy::Policy) -> std::io::Result<()> {
+//! use std::sync::{Arc, Mutex};
+//!
+//! use piecrust_proxy::{Config, Outside, Proxy};
+//! use secrecy::ExposeSecret;
+//!
+//! let proxy = Proxy::start(Config {
+//!     llm_key: "the user's key".into(),
+//!     policy: Arc::new(Mutex::new(policy)),
+//!     outside: Outside::real(),
+//! })
+//! .await?;
+//!
+//! // The sandbox may open this one loopback port and no other address.
+//! let port = proxy.port();
+//! // For pi: where its API is, and what it sends as its key.
+//! let (base_url, api_key) = (proxy.llm_base_url(), proxy.token().expose_secret());
+//! // For tools, as `HTTPS_PROXY` and `https_proxy`. It holds the token.
+//! let https_proxy = proxy.https_proxy();
+//! # let _ = (port, base_url, api_key, https_proxy);
+//!
+//! // Dropping the proxy closes the listener, every tunnel and every request in flight.
+//! drop(proxy);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! [`Proxy::start`] must be called inside a tokio runtime, and the proxy lives on it.
+//!
+//! A test of another crate replaces the network and the trusted roots with `Fake`, behind
+//! the feature `fake-outside`. `scripts/arch-check.mjs` refuses that feature outside
+//! dev-dependencies, and nothing else can point the proxy at another LLM host.
+
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing)]
+
+mod llm;
+mod outside;
+#[cfg(test)]
+#[expect(clippy::indexing_slicing, reason = "a test may panic")]
+mod tests;
+mod tunnel;
+
+use std::convert::Infallible;
+use std::future::poll_fn;
+use std::io;
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use http_body_util::{Either, Full};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{
+    CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION,
+};
+use hyper::server::conn::http1::{self, Parts};
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use piecrust_policy::Policy;
+use secrecy::{ExposeSecret, SecretString};
+use tokio::io::{AsyncWriteExt, copy_bidirectional};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinSet;
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::ClientConfig;
+use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
+
+#[cfg(any(test, feature = "fake-outside"))]
+pub use crate::outside::Fake;
+pub use crate::outside::Outside;
+
+/// What one session's proxy works with.
+#[derive(Debug)]
+pub struct Config {
+    /// The user's key for the LLM API. It is sent to the LLM host only.
+    pub llm_key: SecretString,
+    /// The session's policy. The proxy reads it for every tunnel, so a host that the
+    /// session approves or refuses later counts from then on.
+    pub policy: Arc<Mutex<Policy>>,
+    pub outside: Outside,
+}
+
+/// A running proxy. Dropping it stops it.
+#[derive(Debug)]
+pub struct Proxy {
+    port: u16,
+    token: SecretString,
+    /// The task that accepts connections. It owns every connection's task, and dropping
+    /// a `JoinSet` stops its tasks.
+    _accepting: JoinSet<()>,
+}
+
+/// Bounds on what one session's sandbox can make this process hold.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// Connections served at once, tunnels included. More wait in the system's queue.
+    connections: usize,
+    /// The request line and all headers.
+    head_bytes: usize,
+    headers: usize,
+    head_time: Duration,
+    /// From the head to the last byte of the body, waiting for memory included.
+    body_time: Duration,
+    /// Request bodies held at once, in KiB, read or about to be read.
+    bodies_kib: usize,
+    /// Resolving a name and connecting, and again for the TLS handshake.
+    dial_time: Duration,
+}
+
+impl Limits {
+    const PRODUCT: Self = Self {
+        connections: 128,
+        head_bytes: 16 << 10,
+        headers: 64,
+        head_time: Duration::from_secs(10),
+        body_time: Duration::from_secs(60),
+        bodies_kib: 64 << 10,
+        dial_time: Duration::from_secs(10),
+    };
+}
+
+struct Shared {
+    port: u16,
+    token: SecretString,
+    /// The one `Proxy-Authorization` that is accepted.
+    proxy_authorization: SecretString,
+    key: SecretString,
+    policy: Arc<Mutex<Policy>>,
+    outside: Outside,
+    tls: TlsConnector,
+    limits: Limits,
+    bodies: Semaphore,
+}
+
+/// An answer to the client: made here, or the LLM API's passed on.
+type Answer = Response<Either<Full<Bytes>, llm::Relay>>;
+
+impl Proxy {
+    /// Listens on a loopback port that the system picks, with a new session token.
+    pub async fn start(config: Config) -> io::Result<Self> {
+        Self::start_with(config, Limits::PRODUCT).await
+    }
+
+    async fn start_with(config: Config, limits: Limits) -> io::Result<Self> {
+        // A key with a line break in it would write a header of its own.
+        if HeaderValue::from_str(config.llm_key.expose_secret()).is_err() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the LLM key is not a header value",
+            ));
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+
+        let provider = provider();
+        let mut random = [0u8; 32];
+        let filled = provider.secure_random.fill(&mut random);
+        filled.map_err(|_| io::Error::other("the system gave no random bytes"))?;
+        let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+
+        let tls =
+            ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions();
+        let mut tls = tls
+            .map_err(io::Error::other)?
+            .with_root_certificates(config.outside.roots()?)
+            .with_no_client_auth();
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+
+        let shared = Arc::new(Shared {
+            port,
+            proxy_authorization: format!(
+                "Basic {}",
+                base64(format!("piecrust:{token}").as_bytes())
+            )
+            .into(),
+            token: token.clone().into(),
+            key: config.llm_key,
+            policy: config.policy,
+            outside: config.outside,
+            tls: TlsConnector::from(Arc::new(tls)),
+            limits,
+            bodies: Semaphore::new(limits.bodies_kib),
+        });
+        let mut accepting = JoinSet::new();
+        accepting.spawn(accept(listener, shared));
+        Ok(Self {
+            port,
+            token: token.into(),
+            _accepting: accepting,
+        })
+    }
+
+    /// The loopback port. It is the one address the sandbox may connect to.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The session token: what pi is given as its API key.
+    pub fn token(&self) -> &SecretString {
+        &self.token
+    }
+
+    /// The base URL of the LLM API as pi must see it.
+    pub fn llm_base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// The value of `HTTPS_PROXY` and `https_proxy` for tools in the sandbox. It holds
+    /// the token, which tools send as `Proxy-Authorization`.
+    pub fn https_proxy(&self) -> SecretString {
+        format!(
+            "http://piecrust:{}@127.0.0.1:{}",
+            self.token.expose_secret(),
+            self.port
+        )
+        .into()
+    }
+}
+
+async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+    let slots = Arc::new(Semaphore::new(shared.limits.connections));
+    let mut connections = JoinSet::new();
+    loop {
+        // A slot first: without one, a client waits in the system's queue and costs nothing.
+        let Ok(slot) = slots.clone().acquire_owned().await else {
+            return;
+        };
+        while connections.try_join_next().is_some() {}
+        match listener.accept().await {
+            Ok((stream, _)) => drop(connections.spawn(serve(shared.clone(), stream, slot))),
+            // Out of file descriptors, most likely. One comes back when a connection ends;
+            // with none open, the listener itself is broken and the sandbox has no way out.
+            Err(_) => {
+                if connections.join_next().await.is_none() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// One connection, one request. A second request on the same connection is never read.
+async fn serve(shared: Arc<Shared>, stream: TcpStream, _slot: OwnedSemaphorePermit) {
+    let tunnel = Mutex::new(None);
+    let service = service_fn(|request| Box::pin(answer(&shared, &tunnel, request)));
+    let mut connection = http1::Builder::new()
+        .keep_alive(false)
+        .max_buf_size(shared.limits.head_bytes)
+        .max_headers(shared.limits.headers)
+        .timer(TokioTimer::new())
+        .header_read_timeout(shared.limits.head_time)
+        .serve_connection(TokioIo::new(stream), service);
+    // hyper answers, well or not, and gives the socket back unclosed.
+    let _answered = poll_fn(|context| connection.poll_without_shutdown(context)).await;
+    let Parts { io, read_buf, .. } = connection.into_parts();
+    let mut client = io.into_inner();
+
+    let host = tunnel.lock().ok().and_then(|mut host| host.take());
+    if let Some(mut host) = host {
+        // Carries bytes both ways until either side closes, first what the client sent
+        // right behind its request. Inside is the client's TLS with the host, unread.
+        if host.write_all(&read_buf).await.is_ok() {
+            // An error here is one side going away, which is how every tunnel ends.
+            let _ended = copy_bidirectional(&mut client, &mut host).await;
+        }
+        return;
+    }
+    // Closing while the client still sends resets the connection, and the answer can be
+    // lost with it. So the client is told that nothing more comes, and what it sends is
+    // read and dropped until it leaves, for a bounded time.
+    let leaving = async {
+        client.shutdown().await?;
+        tokio::io::copy(&mut client, &mut tokio::io::sink()).await
+    };
+    let _left = timeout(shared.limits.head_time, leaving).await;
+}
+
+async fn answer(
+    shared: &Shared,
+    tunnel: &Mutex<Option<TcpStream>>,
+    request: Request<Incoming>,
+) -> Result<Answer, Infallible> {
+    Ok(route(shared, tunnel, request)
+        .await
+        .unwrap_or_else(|refused| refused))
+}
+
+async fn route(
+    shared: &Shared,
+    tunnel: &Mutex<Option<TcpStream>>,
+    request: Request<Incoming>,
+) -> Result<Answer, Answer> {
+    // A browser adds `Origin` to what a page makes it send. Nothing in the sandbox does.
+    if request.headers().contains_key(ORIGIN) {
+        return Err(refusal(
+            StatusCode::FORBIDDEN,
+            "PieCrust refused this request: it has an Origin",
+        ));
+    }
+    let other_host = || {
+        refusal(
+            StatusCode::FORBIDDEN,
+            "PieCrust refused this request: its Host is another one",
+        )
+    };
+
+    if request.method() == Method::CONNECT {
+        let authority = request
+            .uri()
+            .authority()
+            .map(|authority| authority.as_str().to_owned());
+        let authority = authority.ok_or_else(other_host)?;
+        // `Host` repeats the target, with the port or as Node's fetch does without it,
+        // or is left out as in HTTP/1.0.
+        let repeats = |host: &HeaderValue| {
+            let without_port = authority.strip_suffix(":443");
+            [Some(authority.as_str()), without_port]
+                .into_iter()
+                .flatten()
+                .any(|target| host.as_bytes().eq_ignore_ascii_case(target.as_bytes()))
+        };
+        let mut hosts = request.headers().get_all(HOST).iter();
+        let host = hosts.next();
+        if hosts.next().is_some() || host.is_some_and(|host| !repeats(host)) {
+            return Err(other_host());
+        }
+        let given = sole(request.headers(), PROXY_AUTHORIZATION.as_str());
+        if !given
+            .is_some_and(|given| same(given, shared.proxy_authorization.expose_secret().as_bytes()))
+        {
+            // curl and git send the token only after this answer asks for it.
+            let message = "PieCrust needs the session token as Proxy-Authorization";
+            return Err(refusal(StatusCode::PROXY_AUTHENTICATION_REQUIRED, message));
+        }
+        let host = tunnel::connect(shared, &authority).await?;
+        // The tunnel runs on this connection once hyper has written the answer.
+        match tunnel.lock() {
+            Ok(mut tunnel) => *tunnel = Some(host),
+            Err(_) => {
+                return Err(refusal(
+                    StatusCode::BAD_GATEWAY,
+                    "PieCrust could not reach the host",
+                ));
+            }
+        }
+        return Ok(Response::new(Either::Left(Full::default())));
+    }
+
+    // This listener by its address, as pi was told it. A name that resolves to it does
+    // not count: that is how a page in a browser reaches loopback.
+    let here = format!("127.0.0.1:{}", shared.port);
+    if sole(request.headers(), HOST.as_str()) != Some(here.as_bytes()) {
+        return Err(other_host());
+    }
+    let given = sole(request.headers(), "x-api-key");
+    if !given.is_some_and(|given| same(given, shared.token.expose_secret().as_bytes())) {
+        return Err(refusal(
+            StatusCode::UNAUTHORIZED,
+            "PieCrust needs the session token as x-api-key",
+        ));
+    }
+    llm::forward(shared, request).await
+}
+
+/// TLS and random bytes from ring.
+#[expect(
+    deprecated,
+    reason = "rustls prefers aws-lc-rs for its post-quantum key exchange; ring needs no C library build"
+)]
+fn provider() -> Arc<CryptoProvider> {
+    Arc::new(ring::default_provider())
+}
+
+/// The value of a header that is there exactly once.
+fn sole<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a [u8]> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?;
+    values.next().is_none().then_some(value.as_bytes())
+}
+
+/// Whether two secrets are equal, in a time that depends on their lengths only.
+fn same(given: &[u8], expected: &[u8]) -> bool {
+    let differing = given
+        .iter()
+        .zip(expected)
+        .fold(0, |differing, (a, b)| differing | (a ^ b));
+    given.len() == expected.len() && differing == 0
+}
+
+/// Base64 with padding, as RFC 7617 has tools write `user:password` for a proxy.
+fn base64(bytes: &[u8]) -> String {
+    let symbol = |six: u32| match u8::try_from(six & 63) {
+        Ok(upper @ 0..=25) => b'A' + upper,
+        Ok(lower @ 26..=51) => b'a' + lower - 26,
+        Ok(digit @ 52..=61) => b'0' + digit - 52,
+        Ok(62) => b'+',
+        _ => b'/',
+    };
+    let mut text = String::new();
+    for group in bytes.chunks(3) {
+        let bits = group
+            .iter()
+            .fold(0u32, |bits, byte| bits << 8 | u32::from(*byte));
+        // Three bytes are four symbols. A short last group is filled up with zero bits,
+        // and its symbols that hold no byte are written as `=`.
+        let bits = bits << (8 * (3 - group.len()));
+        for place in 0..4 {
+            let padding = place > group.len();
+            text.push(if padding {
+                '='
+            } else {
+                char::from(symbol(bits >> (18 - 6 * place)))
+            });
+        }
+    }
+    text
+}
+
+/// An answer made here, in the form of the LLM API's own errors, which pi shows as they
+/// are. `message` is this crate's text: no secret, no address and nothing from upstream.
+fn refusal(status: StatusCode, message: &str) -> Answer {
+    let kind = match status {
+        StatusCode::BAD_REQUEST => "invalid_request_error",
+        StatusCode::UNAUTHORIZED | StatusCode::PROXY_AUTHENTICATION_REQUIRED => {
+            "authentication_error"
+        }
+        StatusCode::FORBIDDEN => "permission_error",
+        StatusCode::NOT_FOUND => "not_found_error",
+        StatusCode::PAYLOAD_TOO_LARGE => "request_too_large",
+        _ => "api_error",
+    };
+    // A name from the request is in some messages. `policy::llm` cuts it down to letters,
+    // digits and four signs; this keeps the JSON whole whatever a later message holds.
+    let message: String = message
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\\') && !c.is_control())
+        .collect();
+    let body = format!(r#"{{"type":"error","error":{{"type":"{kind}","message":"{message}"}}}}"#);
+    let mut answer = Response::new(Either::Left(Full::new(Bytes::from(body))));
+    *answer.status_mut() = status;
+    answer
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        let basic = HeaderValue::from_static(r#"Basic realm="piecrust""#);
+        answer.headers_mut().insert(PROXY_AUTHENTICATE, basic);
+    }
+    answer
+}

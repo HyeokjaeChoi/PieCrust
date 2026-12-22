@@ -7,7 +7,7 @@ allow-dbg-in-tests = true
 
 disallowed-methods = [
   { path = "std::process::Command::new", reason = "only sandbox and client start processes" },
-  { path = "tokio::process::Command::new", reason = "only sandbox and client start processes" },
+  { path = "tokio::process::Command::new", reason = "only sandbox and client start processes", allow-invalid = true },
   { path = "std::process::exit", reason = "skips Drop, so the terminal and children are not cleaned up" },
   { path = "std::env::var", reason = "read the environment in one place" },
   { path = "std::env::var_os", reason = "read the environment in one place" },

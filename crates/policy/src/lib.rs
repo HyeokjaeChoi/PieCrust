@@ -5,6 +5,7 @@
 pub mod display;
 pub mod domain;
 mod file;
+pub mod llm;
 pub mod path;
 
 pub use file::{Policy, PolicyError, Repository};

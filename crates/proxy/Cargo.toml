@@ -1,0 +1,39 @@
+[package]
+name = "piecrust-proxy"
+description = "The sandbox's only way out: the LLM route and the domain proxy of one session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# For tests of other crates: names, routes and the trust root come from the test. TLS stays
+# on and the LLM host stays the same. No crate may turn this on outside its dev-dependencies.
+fake-outside = []
+
+[dependencies]
+piecrust-policy = { version = "0.0.0", path = "../policy" }
+# HTTP/1.1 parsing and framing on both sides. Hostile clients are its daily work, and
+# `src/tests/hostile.rs` pins how it treats them.
+hyper = { version = "1.13.1", default-features = false, features = ["http1", "server", "client"] }
+# hyper's own adapters for tokio sockets and timers.
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+# Bounded reading of a request body, and the body types of a response.
+http-body-util = "0.1.5"
+tokio = { version = "1.54.2", default-features = false, features = ["net", "rt", "io-util", "sync", "time"] }
+# TLS to the LLM API, with ring. No hand-written TLS and no system OpenSSL.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+# The certificate authorities of the public web, the same on every system.
+webpki-roots = "1.0.12"
+# The key and the token do not show in `Debug` and are wiped when dropped.
+secrecy = "0.10.3"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", default-features = false, features = ["macros"] }
+# A certificate authority that lives for one test, for the fake LLM API.
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

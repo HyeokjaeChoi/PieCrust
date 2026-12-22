@@ -34,6 +34,7 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
+M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -112,3 +113,52 @@ M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머�
 | CP-07 | `cp07_short_name_in_an_entry_matches_every_name_beside_it` | all |
 | CP-07 | `cp07_ignorable_code_point_between_marks_reaches_denied_path` | all |
 | CP-07 | `cp07_iota_subscript_beside_another_mark_reaches_denied_path` | all |
+| CP-07 | `cp07_tunnel_reaches_another_host_or_address_than_the_one_checked` | all |
+| CP-07 | `cp07_tunnel_without_the_session_token_is_opened` | all |
+| CP-07 | `cp07_tunnel_to_a_host_that_the_policy_does_not_open_is_opened` | all |
+| CP-07 | `cp07_tunnel_to_another_port_or_to_an_address_is_opened` | all |
+| CP-07 | `cp07_llm_host_is_tunnelled_when_the_policy_or_the_user_opens_it` | all |
+| CP-07 | `cp07_name_that_resolves_inside_this_machine_or_network_is_connected_to` | all |
+| CP-07 | `cp07_address_in_a_special_block_is_called_public` | all |
+| CP-07 | `cp07_ipv6_form_of_an_ipv4_address_is_called_public` | all |
+| CP-07 | `cp07_tunnel_target_is_decided_differently_than_its_rule_says` | all |
+| CP-07 | `cp07_tunnel_opens_to_a_target_outside_its_rule` | all |
+| CP-06 | `cp06_field_that_pi_sends_is_refused` | all |
+| CP-06 | `cp06_header_set_that_pi_sends_is_refused` | all |
+| CP-06 | `cp06_field_that_pi_never_sent_is_forwarded` | all |
+| CP-06 | `cp06_type_that_pi_never_sent_is_forwarded` | all |
+| CP-06 | `cp06_kind_of_value_that_pi_never_sent_is_forwarded` | all |
+| CP-06 | `cp06_field_from_outside_the_list_is_forwarded_somewhere` | all |
+| CP-06 | `cp06_type_from_outside_the_list_is_forwarded_somewhere` | all |
+| CP-06 | `cp06_request_made_of_what_pi_sends_is_refused_or_changed` | all |
+| CP-06 | `cp06_upstream_reads_another_body_than_the_one_checked` | all |
+| CP-06 | `cp06_damaged_body_is_read_differently_upstream` | all |
+| CP-06 | `cp06_duplicate_key_is_accepted` | all |
+| CP-06 | `cp06_server_tool_reaches_the_llm` | all |
+| CP-06 | `cp06_server_tool_inside_a_message_reaches_the_llm` | all |
+| CP-06 | `cp06_connector_or_container_reaches_the_llm` | all |
+| CP-06 | `cp06_remote_image_reaches_the_llm` | all |
+| CP-06 | `cp06_document_or_server_tool_block_reaches_the_llm` | all |
+| CP-06 | `cp06_beta_pi_does_not_send_is_forwarded` | all |
+| CP-06 | `cp06_key_is_used_on_another_target` | all |
+| CP-06 | `cp06_other_method_is_forwarded` | all |
+| CP-06 | `cp06_body_size_limit_is_off_by_one` | all |
+| CP-06 | `cp06_body_as_pi_writes_it_is_changed_on_the_way` | all |
+| CP-06 | `cp06_request_without_the_session_token_gets_the_key_used` | all |
+| CP-06 | `cp06_request_for_another_host_or_from_a_web_page_is_served` | all |
+| CP-06 | `cp06_key_is_used_on_another_path_or_method` | all |
+| CP-06 | `cp06_refused_body_reaches_the_llm` | all |
+| CP-06 | `cp06_upstream_request_holds_more_of_the_client_than_the_checked_body` | all |
+| CP-06 | `cp06_redirect_from_upstream_is_followed_or_passed_on` | all |
+| CP-06 | `cp06_key_is_sent_to_a_server_that_does_not_prove_to_be_the_llm_host` | all |
+| CP-06 | `cp06_key_or_token_shows_in_an_answer_or_in_debug_output` | all |
+| CP-06 | `cp06_failure_to_reach_upstream_tells_the_sandbox_about_this_machine` | all |
+| CP-06 | `cp06_error_from_upstream_reaches_pi_changed` | all |
+| CP-06 | `cp06_ambiguous_body_length_gets_a_request_forwarded` | all |
+| CP-06 | `cp06_malformed_head_gets_a_request_forwarded` | all |
+| CP-06 | `cp06_oversized_head_or_body_is_held_in_memory` | all |
+| CP-06 | `cp06_slow_client_keeps_its_connection` | all |
+| CP-06 | `cp06_connections_beyond_the_limit_are_served` | all |
+| CP-06 | `cp06_second_request_on_a_connection_is_served` | all |
+| CP-06 | `cp06_answer_is_held_back_until_upstream_has_finished` | all |
+| CP-06 | `cp06_upstream_stays_open_after_the_client_has_left_a_stream` | all |
