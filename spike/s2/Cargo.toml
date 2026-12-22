@@ -1,0 +1,15 @@
+# Throwaway spike S2: rune + ratatui + tokio build check. Not product code.
+[workspace]
+resolver = "3"
+members = ["gui", "tui"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

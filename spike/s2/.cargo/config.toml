@@ -1,0 +1,3 @@
+# Refuse crate versions published less than 7 days ago (cargo 1.100+).
+[registry]
+global-min-publish-age = "7 days"

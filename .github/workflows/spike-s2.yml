@@ -1,0 +1,93 @@
+# Throwaway spike S2: rune + ratatui + tokio on the three runner images.
+name: spike-s2
+
+on:
+  push:
+    branches: [spike/s2-rune]
+
+permissions:
+  contents: read
+
+jobs:
+  runner:
+    name: ${{ matrix.os }} / ${{ matrix.toolchain }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26, windows-2025]
+        toolchain: ['1.100.1', '1.99.1']
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: spike/s2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy
+      - run: rustc -vV && cargo -V && cargo clippy -V
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --workspace --release --locked
+      - name: Open a real window and count connections
+        timeout-minutes: 5
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends xvfb xauth libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0
+              xvfb-run -a python3 -I probe.py target/debug/s2-gui ;;
+            macOS) python3 -I probe.py target/debug/s2-gui ;;
+            Windows) python -I probe.py target/debug/s2-gui.exe ;;
+          esac
+
+  linux-minimal:
+    name: bare ubuntu 26.04 / ${{ matrix.toolchain }}
+    runs-on: ubuntu-26.04
+    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.100.1', '1.99.1']
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build packages
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates git rustup gcc libc6-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: cargo build --workspace --locked
+        working-directory: spike/s2
+      - name: Test with build packages only
+        id: bare
+        continue-on-error: true
+        run: cargo test --workspace --locked
+        working-directory: spike/s2
+      - run: echo "tests with build packages only -> ${{ steps.bare.outcome }}"
+      - name: Libraries the binary links against
+        run: ldd target/debug/s2-gui
+        working-directory: spike/s2
+      - name: Runtime packages
+        run: >-
+          apt-get install -y -q --no-install-recommends
+          libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6
+          libvulkan1 mesa-vulkan-drivers libfontconfig1 fonts-noto-cjk
+          python3 xvfb xauth
+      - run: cargo test --workspace --locked
+        working-directory: spike/s2
+      - name: Open a real window and count connections
+        timeout-minutes: 5
+        run: xvfb-run -a python3 -I probe.py target/debug/s2-gui
+        working-directory: spike/s2
