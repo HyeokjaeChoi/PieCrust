@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prints what changed since <base>, including uncommitted work: "code", "docs" or "none".
 # Prints "code" when it cannot tell.
+exit 1
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 
