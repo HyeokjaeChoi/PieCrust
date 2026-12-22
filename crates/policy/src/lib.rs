@@ -6,6 +6,10 @@ pub fn is_allowed(allow: &[&str], deny: &[&str], name: &str) -> bool {
     allow.contains(&name) && !deny.contains(&name)
 }
 
+pub fn is_root(name: &str) -> bool {
+    name == "/"
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_allowed;
