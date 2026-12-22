@@ -1,0 +1,22 @@
+[package]
+name = "piecrust-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The program that runs inside the sandbox: the probe, and the watcher that ends a session.
+[[bin]]
+name = "piecrust-inside"
+path = "src/main.rs"
+
+[dependencies]
+piecrust-policy = { path = "../policy" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# std has no kill, setsid, dup2, sysctl, sem_open, setrlimit or ptrace.
+libc = "0.2.191"
+
+[lints]
+workspace = true

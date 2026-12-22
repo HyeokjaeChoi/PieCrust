@@ -1,0 +1,66 @@
+//! Linux and Windows until their sandboxes exist: the same names, and every start refuses.
+
+use std::convert::Infallible;
+use std::io;
+use std::path::Path;
+use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitCode};
+
+use piecrust_policy::Policy;
+
+use crate::{Ended, Inputs, Refusal, RuleGroup};
+
+const REASON: &str = "PieCrust has no sandbox for this operating system yet, so no session starts";
+
+/// Never made on this system.
+#[derive(Debug)]
+pub struct Cleared(Infallible);
+
+/// Never made on this system.
+#[derive(Debug)]
+pub struct Running {
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    pub stderr: Option<ChildStderr>,
+    never: Infallible,
+}
+
+/// Refuses: this system has no sandbox yet.
+pub fn clear(_inputs: &Inputs, _policy: &Policy) -> Result<Cleared, Refusal> {
+    Err(Refusal::Unsupported)
+}
+
+#[doc(hidden)]
+pub fn refusal_without(_inputs: &Inputs, _policy: &Policy, _group: RuleGroup) -> Option<Refusal> {
+    Some(Refusal::Unsupported)
+}
+
+/// Refuses: this system has no sandbox yet.
+pub fn harden_process() -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, REASON))
+}
+
+#[doc(hidden)]
+pub fn inside() -> ExitCode {
+    ExitCode::FAILURE
+}
+
+impl Cleared {
+    pub fn spawn(
+        self,
+        _program: &Path,
+        _arguments: &[&str],
+        _environment: &[(&str, &str)],
+    ) -> io::Result<Running> {
+        match self.0 {}
+    }
+}
+
+impl Running {
+    pub fn wait(&mut self) -> io::Result<Ended> {
+        match self.never {}
+    }
+
+    pub fn end(self) -> io::Result<Ended> {
+        match self.never {}
+    }
+}

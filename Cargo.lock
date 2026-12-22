@@ -105,6 +105,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "piecrust-sandbox"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "piecrust-policy",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
