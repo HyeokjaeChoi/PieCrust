@@ -25,13 +25,15 @@
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. 뿌리에서 호스트의 git을 부르는 `gh` 같은 이름은 거부한다. 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 
-CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
+CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
 ## 필수 테스트
 
 `scripts/check-repo-rules.sh tests`가 아래 표를 `cargo nextest list`와 비교한다. 이름이 하나라도 없으면 `gate.sh check`, `gate.sh full`, CI가 실패한다. 셋째 칸은 그 테스트가 있어야 하는 OS이고 `all`, `macos`, `linux`, `windows` 중 하나다. 읽을 수 없는 줄도 실패다. 마일스톤이 새 CP를 필수로 만들면 같은 PR에서 줄을 더한다.
 
 M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
+
+M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -58,3 +60,60 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 | CP-07 | `cp07_name_under_a_denied_host_is_open` | all |
 | CP-07 | `cp07_macos_magic_root_name_reaches_denied_path` | all |
 | CP-07 | `cp07_macos_data_volume_name_reaches_denied_path` | all |
+| CP-05 | `cp05_git_directory_under_another_name_starts_a_session` | all |
+| CP-05 | `cp05_listed_port_of_the_session_process_starts_a_session` | all |
+| CP-05 | `cp05_path_is_read_by_the_rules_of_another_system` | all |
+| CP-05 | `cp05_policy_entry_without_its_own_answer_starts_a_session` | all |
+| CP-05 | `cp05_policy_path_spelled_otherwise_on_disk_starts_a_session` | all |
+| CP-05 | `cp05_probe_and_decision_name_a_check_differently` | all |
+| CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session` | all |
+| CP-05 | `cp05_repeated_answer_is_accepted` | all |
+| CP-05 | `cp05_report_beyond_the_limit_is_read` | all |
+| CP-05 | `cp05_report_that_is_not_understood_starts_a_session` | all |
+| CP-05 | `cp05_session_starts_when_a_check_did_not_run` | all |
+| CP-05 | `cp05_session_starts_when_a_check_went_the_other_way` | all |
+| CP-05 | `cp05_session_starts_without_a_probe_report` | all |
+| CP-05 | `cp05_socket_path_beyond_the_limit_starts_a_session` | all |
+| CP-05 | `cp05_state_where_the_sandbox_reads_starts_a_session` | all |
+| CP-05 | `cp05_unresolved_path_starts_a_session` | all |
+| CP-05 | `cp05_whole_sandbox_is_refused` | all |
+| CP-04 | `cp04_controlling_terminal_is_opened` | macos |
+| CP-04 | `cp04_descriptor_of_the_session_process_is_inherited` | macos |
+| CP-04 | `cp04_dotenv_file_is_read` | macos |
+| CP-04 | `cp04_environment_of_the_session_process_is_inherited` | macos |
+| CP-04 | `cp04_file_outside_the_workspace_is_written` | macos |
+| CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | macos |
+| CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | macos |
+| CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | macos |
+| CP-04 | `cp04_process_outside_is_signalled_or_read` | macos |
+| CP-04 | `cp04_secret_outside_the_workspace_is_read` | macos |
+| CP-04 | `cp04_service_of_the_host_is_reached` | macos |
+| CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | macos |
+| CP-05 | `cp05_probe_leaves_something_in_the_workspace` | macos |
+| CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
+| CP-05 | `cp05_sandbox_without_dotenv_rule_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_file_event_rule_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_git_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_injected_settings_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_loopback_port_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_policy_deny_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_policy_read_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_policy_write_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_process_argument_rule_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_process_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_proxy_rule_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_semaphore_rule_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_system_rules_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_user_lookup_rule_starts_a_session` | macos |
+| CP-05 | `cp05_sandbox_without_workspace_rules_starts_a_session` | macos |
+| CP-05 | `cp05_state_where_the_sandbox_reads_starts_a_session_on_disk` | macos |
+| CP-07 | `cp07_denied_path_is_read_under_another_name` | macos |
+| CP-07 | `cp07_moved_or_cloned_parent_exposes_a_denied_path` | macos |
+| CP-07 | `cp07_policy_path_under_another_name_than_on_disk_starts_a_session` | macos |
+| CP-08 | `cp08_descendant_outlives_a_killed_session_process` | macos |
+| CP-08 | `cp08_descendant_outlives_an_ended_session` | macos |
+| CP-08 | `cp08_program_that_exits_leaves_descendants` | macos |
+| CP-08 | `cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy` | macos |
+| CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | macos |
+| CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
+| CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
