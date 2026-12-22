@@ -1,17 +1,22 @@
 //! The sandbox policy file: TOML, read once when a session starts.
 //!
 //! ```toml
-//! read_paths = ["/usr/lib"]
-//! write_paths = ["/home/me/.cache/tool"]
-//! denied_paths = ["/home/me/.cache/tool/secrets"]
-//! domains = ["crates.io", "*.crates.io"]
-//! denied_domains = ["evil.crates.io"]
-//! git_repositories = ["github.com/owner/name"]
+//! read_paths = ['/usr/lib']
+//! write_paths = ['/home/me/.cache/tool']
+//! denied_paths = ['/home/me/.cache/tool/secrets']
+//! domains = ['crates.io', '*.crates.io']
+//! denied_domains = ['evil.crates.io']
+//! git_repositories = ['github.com/owner/name']
 //! loopback_ports = [5432]
 //! ```
 //!
 //! Every key may be left out and then lists nothing. Anything else in the file is an
 //! error, and an error means the session does not start.
+//!
+//! Strings go in single quotes, where TOML takes every character as written:
+//! `'C:\work'`. In double quotes a backslash starts an escape, and `"C:/build\x64"`
+//! is the path `C:\buildd`. A backslash in a double-quoted string is therefore an
+//! error.
 //!
 //! A path is one resolved path, not a pattern, and covers everything under it. A write
 //! path can also be read. To keep part of a write path from being written, deny it or
@@ -49,6 +54,10 @@ pub enum PolicyError {
     UnknownKey(String),
     /// The key does not hold a list of strings, or of integers for `loopback_ports`.
     WrongType(String),
+    /// A double-quoted string with a backslash in it, as written. TOML reads the
+    /// backslash as an escape, so the string is not the text between the quotes. Single
+    /// quotes say what they mean.
+    Escape(String),
     Path {
         entry: String,
         error: PathError,
@@ -140,15 +149,14 @@ impl Policy {
 
         for (key, value) in table.get_ref() {
             let (key, value) = (key.get_ref().as_ref(), value.get_ref());
+            let strings = || strings(text, key, value);
             match key {
-                "read_paths" => read = paths(flavor, &strings(key, value)?, &mut resolve)?,
-                "write_paths" => write = paths(flavor, &strings(key, value)?, &mut resolve)?,
-                "denied_paths" => {
-                    denied_paths = paths(flavor, &strings(key, value)?, &mut resolve)?;
-                }
-                "domains" => domains = patterns(&strings(key, value)?)?,
-                "denied_domains" => denied_domains = patterns(&strings(key, value)?)?,
-                "git_repositories" => repositories = repos(&strings(key, value)?)?,
+                "read_paths" => read = paths(flavor, &strings()?, &mut resolve)?,
+                "write_paths" => write = paths(flavor, &strings()?, &mut resolve)?,
+                "denied_paths" => denied_paths = paths(flavor, &strings()?, &mut resolve)?,
+                "domains" => domains = patterns(&strings()?)?,
+                "denied_domains" => denied_domains = patterns(&strings()?)?,
+                "git_repositories" => repositories = repos(&strings()?)?,
                 "loopback_ports" => loopback_ports = ports(key, value)?,
                 _ => return Err(PolicyError::UnknownKey(key.to_owned())),
             }
@@ -212,12 +220,18 @@ impl Policy {
     }
 }
 
-fn strings<'a>(key: &str, value: &'a DeValue<'_>) -> Result<Vec<&'a str>, PolicyError> {
+fn strings<'a>(text: &str, key: &str, value: &'a DeValue<'_>) -> Result<Vec<&'a str>, PolicyError> {
     let wrong_type = || PolicyError::WrongType(key.to_owned());
     let items = value.as_array().ok_or_else(wrong_type)?;
     items
         .iter()
-        .map(|item| item.get_ref().as_str().ok_or_else(wrong_type))
+        .map(|item| {
+            let written = text.get(item.span()).ok_or_else(wrong_type)?;
+            if written.starts_with('"') && written.contains('\\') {
+                return Err(PolicyError::Escape(written.to_owned()));
+            }
+            item.get_ref().as_str().ok_or_else(wrong_type)
+        })
         .collect()
 }
 

@@ -258,29 +258,49 @@ fn cp07_unreadable_entry_is_skipped() {
 
 #[test]
 fn cp07_backslash_escape_in_a_windows_path_is_taken_for_the_path() {
-    // In double quotes TOML reads `\t` as a tab, rejects `\w`, and reads `\x41` as `A`.
-    // None of them may end up as a path that the user did not write.
+    // In double quotes TOML reads a backslash as an escape: `\t` is a tab and `\x64` is
+    // `d`, so `"C:/build\x64"` is the path `C:\buildd`, which nobody wrote. Only some
+    // escapes give a path that is refused, so every one of them is.
     let windows = |text: &str| parse(text, PathFlavor::Windows).err();
+    for written in [
+        r#""C:/build\x64""#,
+        r#""C:\tools""#,
+        r#""C:\x41bc""#,
+        r#""C:\\tools""#,
+        r#""C:/caf\u00e9""#,
+        r#""""C:\\tools""""#,
+        "\"\"\"C:/to\\\n  ols\"\"\"",
+    ] {
+        for key in ["read_paths", "write_paths", "denied_paths"] {
+            assert_eq!(
+                windows(&format!("{key} = ['C:\\a', {written}]")),
+                Some(PolicyError::Escape(written.to_owned())),
+                "{key} {written}"
+            );
+        }
+    }
     assert_eq!(
-        windows(r#"read_paths = ["C:\tools"]"#),
-        Some(PolicyError::Path {
-            entry: "C:\tools".to_owned(),
-            error: PathError::ControlCharacter
-        })
+        windows(r#"domains = ["exa\u006dple.com"]"#),
+        Some(PolicyError::Escape(r#""exa\u006dple.com""#.to_owned()))
     );
+    assert_eq!(
+        windows(r#"git_repositories = ["github.com/o\u002fn/x"]"#),
+        Some(PolicyError::Escape(r#""github.com/o\u002fn/x""#.to_owned()))
+    );
+    // An escape that TOML does not know was never read as a path.
     assert!(matches!(
         windows(r#"read_paths = ["C:\work"]"#),
         Some(PolicyError::Syntax(_))
     ));
+    // Single quotes take the backslash as written, and without one both kinds agree.
     assert_eq!(
-        windows(r#"read_paths = ["C:\x41bc"]"#),
-        Some(PolicyError::Path {
-            entry: "C:Abc".to_owned(),
-            error: PathError::NotAbsolute
-        })
+        windows(r#"read_paths = ['C:\tools', '''C:\work''', "C:/x64", """C:/y"""]"#),
+        None
     );
-    // Doubled backslashes or single quotes say what they mean.
-    assert_eq!(windows(r#"read_paths = ["C:\\tools", 'C:\work']"#), None);
+    assert_eq!(
+        parse(r#"read_paths = ["/usr/lib"]"#, PathFlavor::Linux).err(),
+        None
+    );
 }
 
 #[test]
