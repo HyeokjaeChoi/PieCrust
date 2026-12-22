@@ -8,12 +8,12 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use piecrust_policy::Policy;
 use piecrust_policy::domain::{Host, HostDenial};
-use piecrust_policy::path::PathFlavor;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::sample::select;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
+use super::parsed;
 use crate::tunnel::{Denial, is_public, target};
 use crate::{base64, same};
 
@@ -349,7 +349,7 @@ fn cp07_address_on_the_public_internet_is_refused() {
 fn policy() -> Policy {
     let text =
         "domains = ['allowed.example', '*.wild.example']\ndenied_domains = ['denied.example']";
-    let mut policy = Policy::parse(text, PathFlavor::Linux).unwrap();
+    let mut policy = parsed(text).unwrap();
     // The user said yes to the LLM host. It stays closed to tunnels.
     policy.approve_host(Host::parse("api.anthropic.com").unwrap());
     policy.approve_host(Host::parse("approved.example").unwrap());

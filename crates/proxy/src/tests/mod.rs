@@ -69,6 +69,11 @@ impl Authority {
     }
 }
 
+/// A policy from the text of its file, if the file is one. Only its hosts matter here.
+fn parsed(text: &str) -> Option<Policy> {
+    Policy::parse(text, PathFlavor::Linux).ok()
+}
+
 /// An outside in which the LLM host is the listener `llm` and trust comes from `authority`.
 fn outside(authority: &Authority, llm: SocketAddr) -> Fake {
     Fake {
@@ -95,9 +100,7 @@ impl World {
 
     async fn with(policy: &str, fake: Fake, limits: Limits) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
-        let policy = Arc::new(Mutex::new(
-            Policy::parse(policy, PathFlavor::Linux).unwrap(),
-        ));
+        let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
         let config = Config {
             llm_key: KEY.into(),
             policy: policy.clone(),

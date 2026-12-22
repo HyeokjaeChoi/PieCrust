@@ -3,14 +3,12 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use piecrust_policy::Policy;
 use piecrust_policy::domain::Host;
-use piecrust_policy::path::PathFlavor;
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{Fake, Reply, World, find, render};
+use super::{Fake, Reply, World, find, parsed, render};
 
 /// Public addresses. Nothing is sent to them: the fake outside routes them to the test.
 const A: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34));
@@ -425,7 +423,7 @@ async fn cp07_llm_host_is_tunnelled_when_the_policy_or_the_user_opens_it() {
     ];
     let text = texts
         .into_iter()
-        .find(|text| Policy::parse(text, PathFlavor::Linux).is_ok())
+        .find(|text| parsed(text).is_some())
         .unwrap();
     let world = World::new(
         text,
