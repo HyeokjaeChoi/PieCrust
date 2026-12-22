@@ -1,7 +1,8 @@
 //! CP-09: pi's output is cut and read correctly, and hostile output does no harm.
 //!
-//! The recorded session is from pi 1.10.0 in the macOS sandbox (docs/evidence/m0-s3). A test
-//! against the running pi is in crates/testkit. Each name says what is broken when it fails.
+//! The recorded session is from pi 1.10.0 in the macOS sandbox, see
+//! docs/evidence/m0-s3-pi-macos-sandbox.md. A test against the running pi is in crates/testkit.
+//! Each name says what is broken when it fails.
 
 use piecrust_core::{Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Turn, step};
 use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode};

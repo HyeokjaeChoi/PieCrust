@@ -11,6 +11,7 @@
 ```sh
 rustup toolchain install                       # rust-toolchain.toml의 버전
 cargo install --locked cargo-nextest@0.9.154
+corepack enable; pnpm install --frozen-lockfile --prod   # 계약 테스트가 띄울 pi
 git config core.hooksPath .githooks            # commit과 push 전에 게이트를 돌린다
 scripts/gate.sh full
 ```
@@ -20,7 +21,7 @@ scripts/gate.sh full
 | 명령 | 하는 일 |
 |---|---|
 | `scripts/gate.sh fast` | repo 규칙과 형식. commit 전에 돈다 |
-| `scripts/gate.sh check` | 코드가 바뀌었으면 lint와 `policy` 테스트까지. 에이전트가 멈출 때 돈다 |
+| `scripts/gate.sh check` | 코드가 바뀌었으면 lint와 순수 crate의 테스트까지. 에이전트가 멈출 때 돈다 |
 | `scripts/gate.sh full` | 전부. push 전과 CI에서 돈다 |
 
 ## 저장소 설정 (소유자)
