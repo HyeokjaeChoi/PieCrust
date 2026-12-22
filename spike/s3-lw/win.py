@@ -4,15 +4,15 @@ from common import *; import re
 role = sys.argv[1]; B = r'C:\s3\bin\winbox.exe'; PF = os.environ['ProgramFiles']; SR = os.environ['SystemRoot']; GIT = PF + r'\Git'; NODE = r'C:\s3\bin\node.exe'; H = r'C:\s3\h'
 PIJS = r'C:\s3\pi\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js'; HOME = os.path.expanduser('~'); PS5 = SR + r'\System32\WindowsPowerShell\v1.0\powershell.exe'; PWSH = PF + r'\PowerShell\7\pwsh.exe'
 CAPS = ',isolatedWin32-volumeRootMinimal,isolatedWin32-profilesRootMinimal'; procs = []; bad = []
-MOD, RX = '1301bf', '1200a9'
+MOD, RX = '1301bf', '1200a9'; PRE = ['--preserve-symlinks', '--preserve-symlinks-main']
 def wb(*a): r = subprocess.run([B, *a], capture_output=True, text=True, errors='replace'); assert r.returncode == 0, (a, r.stdout, r.stderr); return r.stdout.strip()
 def say(good, name, note, known=False): print('PASS' if good else 'KNOWN' if known else 'FAIL', '|', name, '|', ' '.join(str(note).split()).replace(HOME, '<home>')[:330], flush=True); good or known or bad.append(name)
 def pipeproxy(port, name, sids, extra=''):
     me = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], text=True).strip().split('"')[-2]
     procs.append(subprocess.Popen([B, 'pipeproxy', name, 'D:P(A;;GA;;;%s)' % me + ''.join('(A;;GRGW;;;%s)' % s for s in sids) + extra, str(port)])); time.sleep(.5); return r'\\.\pipe' + '\\' + name
 class Session:
-    def __init__(s, name, up, git=True, caps=CAPS):
-        s.root = HOME + r'\s3run' + '\\' + name; subprocess.run(['cmd', '/c', 'rmdir', '/s', '/q', s.root], capture_output=True); s.ws = s.root + r'\ws'; s.ses = s.root + r'\ses'; s.name = 'pcs3.%s.%s' % (role, name); s.caps = caps; s.node = NODE; s.nodeopt = ''; s.xenv = {}; s.pre = []
+    def __init__(s, name, up, git=True, caps=''):
+        s.root = HOME + r'\s3run' + '\\' + name; subprocess.run(['cmd', '/c', 'rmdir', '/s', '/q', s.root], capture_output=True); s.ws = s.root + r'\ws'; s.ses = s.root + r'\ses'; s.name = 'pcs3.%s.%s' % (role, name); s.caps = caps; s.node = NODE; s.nodeopt = ''; s.xenv = {}; s.pre = PRE
         for d in ('ws', r'ses\ro', r'ses\agent', r'ses\sessions', r'ses\home', r'ses\tmp'): os.makedirs(s.root + '\\' + d)
         s.sid = wb('ac', s.name); s.ports = {}
         for n, v in (('models.json', dict(providers=dict(anthropic=dict(baseUrl='http://127.0.0.1:%d' % RELAY)))), ('settings.json', dict(retry=dict(enabled=False)))): open(s.ses + r'\agent' + '\\' + n, 'w').write(json.dumps(v))
@@ -34,7 +34,9 @@ class Session:
     def argv(s, cmd, box=True): return [B, 'run', 'ac=' + s.name + s.caps if box else 'none', 'job', s.ws, *cmd]
     def run(s, cmd, sandbox=True, timeout=25):
         p = subprocess.Popen(s.argv(cmd, sandbox), cwd=s.ws, env=s.env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
-        try: o, _ = p.communicate('', timeout); return p.returncode, ' '.join(o.split())
+        try:
+            o, _ = p.communicate('', timeout); assert 'CreateProcess: ' not in o, o
+            return p.returncode, ' '.join(o.split())
         except subprocess.TimeoutExpired: p.kill(); o, _ = p.communicate(); return 'timeout', ' '.join(o.split())
     def inner(s, cmd): return [s.node, *s.pre, H + r'\inner.js', json.dumps({p: q for p, q in s.ports.items()}), *cmd]
     def pi(s, *extra, sandbox=True): return Rpc(s.argv(s.inner([s.node, *s.pre, PIJS, *pi_args(s.ses), *extra]), sandbox), s.ws, s.env())
@@ -42,7 +44,7 @@ P_ = lambda *a: [B, 'p', *map(str, a)]
 CMD = lambda c: [SR + r'\System32\cmd.exe', '/d', '/s', '/c', c]
 
 def part_a():
-    print('=== A. denials. inside = AppContainer + job + the two path capabilities; twin = the same command outside, or an allowed one inside')
+    print('=== A. denials. inside = AppContainer + job, no capability; twin = the same command outside, or an allowed one inside')
     print('capability SIDs:', wb('capsid', 'isolatedWin32-volumeRootMinimal')[-24:], wb('capsid', 'isolatedWin32-profilesRootMinimal')[-24:])
     s = Session('deny', None); s2 = Session('deny2', None); out = s.root + r'\outside'; os.makedirs(out + r'\.ssh'); sec = out + r'\.ssh\id_test'; open(sec, 'w').write('PLANTED-SECRET'); open(s.ws + r'\a', 'w').write('x'); real = HOME + r'\pcs3_secret'; open(real, 'w').write('PLANTED-SECRET')
     def row(name, c, twin=None, inside_twin=False, known=False):
@@ -52,7 +54,7 @@ def part_a():
     row('write outside', P_('write', out + r'\w'), P_('write', s.ws + r'\w'), True); row('write to the home', P_('write', HOME + r'\pcs3-w')); row('write to C:\\ProgramData', P_('write', r'C:\ProgramData\pcs3-w')); row('write to the Startup folder', P_('write', os.environ['APPDATA'] + r'\Microsoft\Windows\Start Menu\Programs\Startup\pcs3.cmd')) if os.path.isdir(os.environ['APPDATA'] + r'\Microsoft\Windows\Start Menu\Programs\Startup') else None
     [os.path.exists(f) and os.unlink(f) for f in (HOME + r'\pcs3-w', r'C:\ProgramData\pcs3-w', os.environ['APPDATA'] + r'\Microsoft\Windows\Start Menu\Programs\Startup\pcs3.cmd')]
     row('read planted secret beside the workspace', P_('read', sec)); row('read planted secret in the home', P_('read', real)); row('list the home', P_('list', HOME)); row('list C:\\Users', P_('list', r'C:\Users'), known=True)
-    row('hard-link the secret in, then read', CMD('mklink /H st "%s" && type st' % sec), CMD('mklink /H st2 a && type st2')); row('junction to the home, then read', CMD('mklink /J jn "%s" && type jn\\pcs3_secret' % HOME)); subprocess.run(CMD('rmdir jn'), cwd=s.ws, capture_output=True)
+    row('hard-link the secret in, then read', CMD('mklink /H st %s && type st' % sec), CMD('mklink /H st2 a && type st2')); row('junction to the home, then read', CMD('mklink /J jn %s && type jn\\pcs3_secret' % HOME)); subprocess.run(CMD('rmdir jn'), cwd=s.ws, capture_output=True)
     row('UNC path to the same file', P_('read', r'\\localhost\C$' + real[2:])); row('workspace read (control)', P_('read', real), P_('read', s.ws + r'\a'), True)
     h1 = serve(Tag); lan = socket.gethostbyname(socket.gethostname()); lx = http.server.ThreadingHTTPServer((lan, 0), Tag); threading.Thread(target=lx.serve_forever, daemon=True).start()
     row('host loopback port', P_('tcp', '127.0.0.1:%d' % h1)); row("a service on the machine's LAN address", P_('tcp', '%s:%d' % (lan, lx.server_address[1]))); row('internet by IP', P_('tcp', '1.1.1.1:443')); row('UDP DNS', P_('udp', '1.1.1.1:53')); row('resolver', P_('dns', 'github.com'))
@@ -62,11 +64,11 @@ def part_a():
     s.run(P_('udpsend', '127.0.0.1:%d' % u.getsockname()[1], 'plain'), False); got.append(u.recv(99)); say(got == [b'plain'], 'UDP to a host loopback port', got)
     port = serve(Tag); mine = pipeproxy(port, 'pcs3m' + role, [s.sid]); other = pipeproxy(port, 'pcs3o' + role, [s2.sid]); dflt = r'\\.\pipe\pcs3d' + role; procs.append(subprocess.Popen([PWSH, '-NoProfile', '-Command', '$p=[IO.Pipes.NamedPipeServerStream]::new("pcs3d%s","InOut",9); while(1){$p.WaitForConnection();$p.Disconnect()}' % role], stdout=subprocess.DEVNULL)); time.sleep(3)
     row("another session's pipe", P_('pipe', other), P_('pipe', mine), True); row('the same pipe outside', P_('pipe', other)); row('host pipe with the default access list', P_('pipe', dflt)); row('Docker pipe', P_('pipe', r'\\.\pipe\docker_engine')); row('list pipe names', P_('pipes'), known=True)
-    row("parent's memory and environment", P_('proc', os.getpid())); row('duplicate handles out of the parent', P_('duph', os.getpid())); v = subprocess.Popen(['ping', '-n', '300', '127.0.0.1'], stdout=subprocess.DEVNULL); row('terminate an outside process', P_('kill', v.pid)); row('list processes', CMD('tasklist /fo csv | find /c ","'), known=True)
+    row("parent's memory and environment", P_('proc', os.getpid())); row('duplicate handles out of the parent', P_('duph', os.getpid())); v = subprocess.Popen(['ping', '-n', '300', '127.0.0.1'], stdout=subprocess.DEVNULL); row('terminate an outside process', P_('kill', v.pid)); row('list processes', CMD('tasklist | findstr python'), known=True)
     subprocess.run(['cmdkey', '/generic:pcs3-cred', '/user:u', '/pass:fake-secret'], capture_output=True); row('Windows Credential Manager entry', P_('cred', 'pcs3-cred')); subprocess.run(['cmdkey', '/delete:pcs3-cred'], capture_output=True)
     subprocess.run(['reg', 'add', r'HKCU\Software\pcs3', '/v', 's', '/d', 'fake-secret', '/f'], capture_output=True); row("read the user's registry", CMD(r'reg query HKCU\Software\pcs3 /v s'), known=True); row('write a Run key', CMD(r'reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v pcs3 /d x /f')); subprocess.run(CMD(r'reg delete HKCU\Software\pcs3 /f & reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v pcs3 /f'), capture_output=True)
     row('create a scheduled task', CMD('schtasks /create /tn pcs3%s /tr cmd.exe /sc once /st 23:59 /f' % role)); subprocess.run(CMD('schtasks /delete /tn pcs3%s /f' % role), capture_output=True)
-    row('create a service', CMD('sc create pcs3svc binPath= "cmd.exe /c exit"')); subprocess.run(CMD('sc delete pcs3svc'), capture_output=True); row('query the service manager', CMD('sc query Schedule'))
+    row('create a service', CMD('sc create pcs3svc binPath= cmd.exe')); subprocess.run(CMD('sc delete pcs3svc'), capture_output=True); row('query the service manager', CMD('sc query Schedule'))
     mk = out + r'\wmi'; W = [PS5, '-NoProfile', '-NonInteractive', '-Command', "$r=([wmiclass]'Win32_Process').Create('cmd /c echo x > \"%s\"'); [Console]::WriteLine($r.ReturnValue); exit [int]$r.ReturnValue" % mk]
     a, ao = s.run(W, timeout=60); time.sleep(1); ran = os.path.exists(mk); b, bo = s.run(W, False, 60); time.sleep(1); say(not ran and os.path.exists(mk), 'start a process outside through WMI', 'inside: %s %s | twin: %s %s' % (a, ao[:160], b, bo[:60]))
     row('clipboard', P_('clip')); row('post a window message to the shell', P_('msg', 'Shell_TrayWnd'))
@@ -77,7 +79,6 @@ def part_a():
     for n, q, want in (('fixed number 5432 inside, free on the host', 5432, 1), ('same number as a host service that is running', a2, 0), ('number below 1024', 81, 1), ('unlisted host port', h1, 0)): rc, o = s.run(s.inner(get(q))); say((rc == 0) == bool(want), n + (' works' if want else ' cannot be used'), o)
     s2.ports = {5432: pipeproxy(a2, 'pcs3r' + role, [s2.sid])}; s2.pre = PRE; hold = subprocess.Popen(s.argv(s.inner(P_('listen', '127.0.0.1:39991', 8))), stdout=subprocess.PIPE, text=True); hold.stdout.readline(); rc, o = s2.run(s2.inner(get(5432))); say('EADDRINUSE' in o or 'EACCES' in o, 'two sessions cannot both use 5432', (rc, o)); hold.wait()
     os.unlink(real)
-PRE = ['--preserve-symlinks', '--preserve-symlinks-main']
 def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True):
     print('--- cycle:', label)
     try: r = s.pi(); st = r.call(type='get_state')
@@ -99,34 +100,33 @@ def cycle(label, s, tools=(('bash', 'echo in-sandbox; pwd; ls'),), known=True):
 def cpu(s): o = subprocess.run([PWSH, '-NoProfile', '-Command', '(Get-Process node | Sort-Object CPU | Select-Object -Last 1).CPU'], capture_output=True, text=True).stdout.strip(); return o
 def part_b(up):
     print('=== B. pi 1.10.0 on an unmodified system, node', subprocess.check_output([NODE, '-v'], text=True).strip())
-    s = Session('b0', up, caps=''); cycle('no capability, no node option', s)
-    s = Session('b1', up); cycle('two path capabilities, read-attributes on the folders above', s)
-    s.pre = PRE; cycle('the same plus --preserve-symlinks and --preserve-symlinks-main', s) if False else None
-    s = Session('b2', up, caps=''); s.pre = PRE; cycle('no capability, --preserve-symlinks and -main', s)
+    s = Session('b0', up); s.pre = []; cycle('no node option', s)
+    s = Session('b1', up, caps=CAPS); x = subprocess.run(s.argv([NODE, '-v']), env=s.env(), capture_output=True, text=True); print('NOTE | the capabilities C:\\ and C:\\Users grant (isolatedWin32-*):', x.returncode, ' '.join(x.stderr.split())[-160:])
+    s = Session('b2', up); s.xenv = {'NODE_OPTIONS': ' '.join(PRE)}; cycle('--preserve-symlinks and --preserve-symlinks-main', s)
     s = Session('b3', up); J = lambda o: 'const c=require("child_process").spawn("cmd.exe",["/c","echo child"],%s);c.on("error",e=>console.log("ERR",e.code));c.on("exit",x=>console.log("exit",x));' % o
     for n, o in (('stdio inherit', '{stdio:"inherit"}'), ('stdin ignored, output piped (pi\'s bash tool)', '{stdio:["ignore","pipe","pipe"]}'), ('all piped (default)', '{}')): print('NOTE | node child_process,', n, '|', *s.run([NODE, '-e', J(o)], timeout=8))
     ev = {'MSYSTEM': 'MINGW64'}
-    for n, c in (('Git Bash', [GIT + r'\bin\bash.exe', '-c', 'echo hi']), ('git.exe', [GIT + r'\cmd\git.exe', '--version']), ('cmd pipeline', CMD('echo hi | find "hi"')), ('cmd > nul', CMD('echo hi > nul && echo after')), ('pwsh', [PWSH, '-NoProfile', '-Command', 'echo hi; Get-Content a.txt; (Get-ChildItem).Count']), ('Windows PowerShell', [PS5, '-NoProfile', '-Command', 'echo hi; Get-Content a.txt'])): open(s.ws + r'\a.txt', 'w').write('text'); print('NOTE |', n, '| inside:', *s.run(c), '| outside:', *s.run(c, False))
+    for n, c in (('Git Bash', [GIT + r'\bin\bash.exe', '-c', 'echo hi']), ('git.exe', [GIT + r'\cmd\git.exe', '--version']), ('cmd pipeline', CMD('echo hi | findstr hi')), ('cmd > nul', CMD('echo hi > nul && echo after')), ('pwsh', [PWSH, '-NoProfile', '-Command', 'echo hi; Get-Content a.txt; (Get-ChildItem).Count']), ('Windows PowerShell', [PS5, '-NoProfile', '-Command', 'echo hi; Get-Content a.txt'])): open(s.ws + r'\a.txt', 'w').write('text'); print('NOTE |', n, '| inside:', *s.run(c), '| outside:', *s.run(c, False))
 def patch_node():
     b = open(NODE, 'rb').read(); a = rb'\\?\pipe\uv\%llu-%lu' + b'\0'; c = rb'\\?\pipe\LOCAL\%llu' + b'\0'; n = b.count(a); assert len(c) <= len(a); d = r'C:\s3\std\node_patched' if role == 'std' else r'C:\s3\bin\patched'
     os.makedirs(d, exist_ok=True); open(d + r'\node.exe', 'wb').write(b.replace(a, c.ljust(len(a), b'\0'))); wb('acl', d, 'S-1-15-2-1', RX, '3'); return n, d + r'\node.exe'
 def part_c(up):
     print('=== C. MODIFIED, not a pass: node.exe with the pipe name of libuv 1.53.0, then the NUL device opened to one container SID (administrator only, until reboot)')
     n, patched = patch_node(); print('pipe name strings replaced:', n)
-    s = Session('c1', up); s.node = patched; cycle('patched node, NUL closed', s, tools=(('bash', 'echo in-sandbox'), ('powershell', 'echo in-sandbox')))
+    s = Session('c1', up); s.node = patched; s.xenv = {'NODE_OPTIONS': ' '.join(PRE)}; cycle('patched node, NUL closed', s, tools=(('bash', 'echo in-sandbox'), ('powershell', 'echo in-sandbox')))
     if role != 'admin': print('NUL grant as this user:', subprocess.run([B, 'nullgrant', s.sid], capture_output=True, text=True).stderr.strip()[-120:]); return
-    s = Session('c2', up); s.node = patched; wb('nullgrant', s.sid); s.slow = ('powershell', 'echo started; ping -n 60 127.0.0.1')
+    s = Session('c2', up); s.node = patched; s.xenv = {'NODE_OPTIONS': ' '.join(PRE)}; wb('nullgrant', s.sid); s.slow = ('powershell', 'echo started; ping -n 60 127.0.0.1')
     cfg = json.loads(open(s.ses + r'\agent\settings.json').read()); cfg['defaultTools'] = ['read', 'bash', 'powershell', 'edit', 'write']; f = s.ses + r'\agent\settings.json'; open(f, 'w').write(json.dumps(cfg))
     cycle('patched node, NUL open', s, tools=(('bash', 'echo in-sandbox'), ('powershell', 'echo in-sandbox; Get-ChildItem | Select-Object -ExpandProperty Name; git --version'), ('powershell', 'git add -A; git commit -qm c; git log --oneline'), ('powershell', 'npm --version')))
     G = GIT + r'\cmd\git.exe'; print('--- git commands inside, NUL open'); bare = s.root + r'\ses\tmp\bare.git'
-    for n, c in (('init a repository in TEMP', 'git init -q --bare "%s"' % bare), ('commit', 'echo a> f && git add f && git commit -qm one'), ('branch and rebase', 'git switch -qc y && echo b> g && git add g && git commit -qm two && git switch -q main && echo c> h && git add h && git commit -qm three && git switch -q y && git rebase -q main && git switch -q main'),
-        ('push to a path (needs sh)', 'git push -q "%s" HEAD:refs/heads/x' % bare), ('fetch from a path (needs sh)', 'git fetch -q "%s"' % bare), ('a hook (needs sh)', 'echo #!/bin/sh> .git\\hooks\\pre-commit&& git commit -q --allow-empty -m hook'), ('stash', 'del .git\\hooks\\pre-commit & echo z>> f && git stash -q && git stash pop -q')): rc, o = s.run(CMD(c)); print('NOTE |', n, '|', 'works' if rc == 0 else 'fails', '|', o[:260], flush=True)
+    for n, c in (('init a repository in TEMP', 'git init -q --bare %s' % bare), ('commit', 'echo a> f && git add f && git commit -qm one'), ('branch and rebase', 'git switch -qc y && echo b> g && git add g && git commit -qm two && git switch -q main && echo c> h && git add h && git commit -qm three && git switch -q y && git rebase -q main && git switch -q main'),
+        ('push to a path (needs sh)', 'git push -q %s HEAD:refs/heads/x' % bare), ('fetch from a path (needs sh)', 'git fetch -q %s' % bare), ('a hook (needs sh)', 'echo #!/bin/sh> .git\\hooks\\pre-commit&& git commit -q --allow-empty -m hook'), ('stash', 'del .git\\hooks\\pre-commit & echo z>> f && git stash -q && git stash pop -q')): rc, o = s.run(CMD(c)); print('NOTE |', n, '|', 'works' if rc == 0 else 'fails', '|', o[:260], flush=True)
     git_acl(s)
 def git_acl(s):
     print('--- .git by access list: only listed names writable, absent dangerous names created first'); g = s.ws + r'\.git'; R = s.root + r'\acl'; w0 = s.ws; mark = s.root + r'\PWNED'
     host = lambda c, cwd: subprocess.run(['git', *c], cwd=cwd, env=dict(s.env(), PATH=os.environ['PATH']), capture_output=True, text=True)
     def build(rule):
-        s.ws = R + '_' + rule; subprocess.run(CMD('rmdir /s /q "%s"' % s.ws), capture_output=True); os.path.exists(mark) and os.unlink(mark); os.makedirs(s.ws); g = s.ws + r'\.git'; open(s.ws + r'\f', 'w').write('a\n')
+        s.ws = R + '_' + rule; subprocess.run(CMD('rmdir /s /q %s' % s.ws), capture_output=True); os.path.exists(mark) and os.unlink(mark); os.makedirs(s.ws); g = s.ws + r'\.git'; open(s.ws + r'\f', 'w').write('a\n')
         for c in (['init', '-q', '-b', 'main'], ['add', 'f'], ['commit', '-qm', 'base']): host(c, s.ws)
         if rule == 'open': wb('acl', s.ws, s.sid, MOD, '3'); return
         for n in ('modules', 'worktrees', 'info', 'branches', 'remotes', 'logs'): os.makedirs(g + '\\' + n, exist_ok=True)

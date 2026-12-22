@@ -8,7 +8,7 @@ Copy-Item "$PSScriptRoot\package*.json" "$b\pi"
 Push-Location "$b\pi"; npm ci --ignore-scripts --no-audit --no-fund | Out-Null; if ($LASTEXITCODE) { throw 'npm failed' }; Pop-Location
 Copy-Item "$env:ProgramFiles\nodejs\node.exe" "$b\bin"
 # What an installer would do: programs readable by every AppContainer (and by the standard user)
-icacls "$b\bin" "$b\pi" "$b\h" /grant '*S-1-1-0:(OI)(CI)RX' '*S-1-15-2-1:(OI)(CI)RX' /T /Q | Out-Null
+foreach ($d in 'bin', 'pi', 'h') { icacls "$b\$d" /grant '*S-1-1-0:(OI)(CI)RX' '*S-1-15-2-1:(OI)(CI)RX' /T /Q | Out-Null; if ($LASTEXITCODE) { throw 'icacls failed' } }
 $py = (Get-Command python).Source; $fail = 0
 if ($Roles -match 'admin') { foreach ($s in $Scripts) { "##### admin $s"; & $py -u "$b\h\$s" admin; if ($LASTEXITCODE) { $fail++ } } }
 if ($Roles -match 'std') {
