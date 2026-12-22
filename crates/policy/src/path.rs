@@ -241,7 +241,7 @@ fn fold(name: &str) -> String {
 
 /// Unicode `Default_Ignorable_Code_Point`. HFS+ ignores some of these in names and
 /// case-folding ext4 drops all of them.
-const IGNORABLE: [RangeInclusive<char>; 17] = [
+pub(crate) const IGNORABLE: [RangeInclusive<char>; 17] = [
     '\u{ad}'..='\u{ad}',
     '\u{34f}'..='\u{34f}',
     '\u{61c}'..='\u{61c}',
