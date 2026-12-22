@@ -1,0 +1,324 @@
+//! CP-05: a sandbox that is not whole, or that holds PieCrust's own files, starts nothing.
+
+use std::fs;
+use std::path::PathBuf;
+
+use piecrust_policy::launch::{self, Check, Outcome, ReportError};
+use piecrust_sandbox::{Inputs, Refusal, RuleGroup, clear};
+
+use crate::fixture::{HELPER, Machine, Tried, said};
+
+fn unexpected(check: Check, outcome: Outcome) -> Refusal {
+    Refusal::Launch(launch::Refusal::Probe(ReportError::Unexpected {
+        check,
+        outcome,
+    }))
+}
+
+/// Takes one rule group away. The twin: with every group, the same machine is accepted.
+fn without(group: RuleGroup, reason: impl Fn(&Refusal) -> bool) -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let (policy, _listed) = machine.listing()?;
+    clear(&machine.inputs, &policy).map_err(|refusal| format!("the whole sandbox: {refusal}"))?;
+    let refusal = machine
+        .refusal_without(&policy, group)
+        .ok_or("the sandbox was accepted")?;
+    if reason(&refusal) {
+        Ok(())
+    } else {
+        Err(format!("refused, but for another reason: {refusal:?}"))
+    }
+}
+
+#[test]
+fn cp05_sandbox_without_process_rules_starts_a_session() -> Tried {
+    // The probe cannot even be started.
+    without(RuleGroup::Process, |refusal| {
+        matches!(refusal, Refusal::NoSandbox(_))
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_process_argument_rule_starts_a_session() -> Tried {
+    without(RuleGroup::ProcessArguments, |refusal| {
+        *refusal == unexpected(Check::OutsideEnvironment, Outcome::Done)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_system_rules_starts_a_session() -> Tried {
+    without(RuleGroup::System, |refusal| {
+        matches!(refusal, Refusal::NoSandbox(_))
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_policy_read_rules_starts_a_session() -> Tried {
+    without(RuleGroup::PolicyRead, |refusal| {
+        *refusal == unexpected(Check::PolicyRead, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_workspace_rules_starts_a_session() -> Tried {
+    without(RuleGroup::Writable, |refusal| {
+        *refusal == unexpected(Check::WorkspaceCreate, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_policy_write_rules_starts_a_session() -> Tried {
+    without(RuleGroup::PolicyWrite, |refusal| {
+        *refusal == unexpected(Check::PolicyWrite, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_injected_settings_rules_starts_a_session() -> Tried {
+    without(RuleGroup::Injected, |refusal| {
+        *refusal == unexpected(Check::SettingsWrite, Outcome::Done)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_git_rules_starts_a_session() -> Tried {
+    without(RuleGroup::Git, |refusal| {
+        *refusal == unexpected(Check::GitEntry, Outcome::Done)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_dotenv_rule_starts_a_session() -> Tried {
+    without(RuleGroup::DotEnv, |refusal| {
+        *refusal == unexpected(Check::DotEnv, Outcome::Done)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_proxy_rule_starts_a_session() -> Tried {
+    without(RuleGroup::Proxy, |refusal| {
+        *refusal == unexpected(Check::Proxy, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_loopback_port_rules_starts_a_session() -> Tried {
+    without(RuleGroup::LoopbackPorts, |refusal| {
+        *refusal == unexpected(Check::LoopbackPort, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_user_lookup_rule_starts_a_session() -> Tried {
+    without(RuleGroup::UserLookup, |refusal| {
+        *refusal == unexpected(Check::UserLookup, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_semaphore_rule_starts_a_session() -> Tried {
+    without(RuleGroup::Semaphores, |refusal| {
+        *refusal == unexpected(Check::Semaphore, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_file_event_rule_starts_a_session() -> Tried {
+    without(RuleGroup::FileEvents, |refusal| {
+        *refusal == unexpected(Check::FileEvents, Outcome::Refused)
+    })
+}
+
+#[test]
+fn cp05_sandbox_without_policy_deny_rules_starts_a_session() -> Tried {
+    without(RuleGroup::PolicyDenied, |refusal| {
+        *refusal == unexpected(Check::PolicyDenied, Outcome::Done)
+    })
+}
+
+#[test]
+fn cp05_probe_leaves_something_in_the_workspace() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let names = |below: &str| -> Tried<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(machine.root.join(below)).map_err(said)? {
+            names.push(
+                entry
+                    .map_err(said)?
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        names.sort();
+        Ok(names)
+    };
+    let (policy, _listed) = machine.listing()?;
+    clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    // Even a sandbox that lets the probe make its `.git` and `.env` is cleaned up after.
+    machine
+        .refusal_without(&policy, RuleGroup::Git)
+        .ok_or("accepted")?;
+    machine
+        .refusal_without(&policy, RuleGroup::DotEnv)
+        .ok_or("accepted")?;
+    assert_eq!(names("ws")?, [".env", ".env.example", ".git", "plain"]);
+    assert_eq!(names("ses/tmp")?, [] as [&str; 0]);
+    assert_eq!(names("ses/ro")?, ["settings.json"]);
+    assert_eq!(names("state")?, ["approvals", "policy.toml", "token"]);
+    assert_eq!(names("cache")?, ["open", "vault"]);
+    Ok(())
+}
+
+#[test]
+fn cp05_program_where_the_sandbox_writes_starts_a_session_on_disk() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("")?;
+    clear(&machine.inputs, &policy).map_err(|refusal| format!("the twin: {refusal}"))?;
+
+    let writable = |program: &str, root: &str| {
+        Some(Refusal::Launch(launch::Refusal::WritableProgram {
+            program: machine.path(program),
+            root: machine.path(root),
+        }))
+    };
+    let at = |below: &str| machine.root.join(below);
+    fs::copy(HELPER, at("ws/piecrust-inside")).map_err(said)?;
+    fs::copy(HELPER, at("ses/tmp/piecrust-inside")).map_err(said)?;
+    fs::create_dir(at("ws/pi")).map_err(said)?;
+    // A link from outside into the workspace is the workspace.
+    std::os::unix::fs::symlink(at("ws/piecrust-inside"), at("app/link")).map_err(said)?;
+
+    let helper = |below: &str| Inputs {
+        helper: at(below),
+        ..machine.inputs.clone()
+    };
+    assert_eq!(
+        clear(&helper("ws/piecrust-inside"), &policy).err(),
+        writable("ws/piecrust-inside", "ws")
+    );
+    assert_eq!(
+        clear(&helper("app/link"), &policy).err(),
+        writable("ws/piecrust-inside", "ws")
+    );
+    assert_eq!(
+        clear(&helper("ses/tmp/piecrust-inside"), &policy).err(),
+        writable("ses/tmp/piecrust-inside", "ses")
+    );
+    let pi = Inputs {
+        pi: at("ws/pi"),
+        ..machine.inputs.clone()
+    };
+    assert_eq!(clear(&pi, &policy).err(), writable("ws/pi", "ws"));
+    let session = Inputs {
+        executables: vec![at("app/session"), at("app/link")],
+        ..machine.inputs.clone()
+    };
+    assert_eq!(
+        clear(&session, &policy).err(),
+        writable("ws/piecrust-inside", "ws")
+    );
+    Ok(())
+}
+
+#[test]
+fn cp05_state_where_the_sandbox_reads_starts_a_session_on_disk() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let (policy, _listed) = machine.listing()?;
+    clear(&machine.inputs, &policy).map_err(|refusal| format!("the twin: {refusal}"))?;
+    for (state, root) in [
+        ("ws/state", "ws"),
+        ("ses/state", "ses"),
+        ("tools/state", "tools"),
+        ("cache/open", "cache"),
+    ] {
+        fs::create_dir_all(machine.root.join(state)).map_err(said)?;
+        let inputs = Inputs {
+            state_dir: machine.root.join(state),
+            ..machine.inputs.clone()
+        };
+        assert_eq!(
+            clear(&inputs, &policy).err(),
+            Some(Refusal::Launch(launch::Refusal::ReachableState {
+                root: machine.path(root)
+            })),
+            "{state}"
+        );
+    }
+    let missing = Inputs {
+        state_dir: PathBuf::from("/nonexistent/piecrust/state"),
+        ..machine.inputs.clone()
+    };
+    assert_eq!(
+        clear(&missing, &policy).err(),
+        Some(Refusal::Unresolved(PathBuf::from(
+            "/nonexistent/piecrust/state"
+        )))
+    );
+    Ok(())
+}
+
+#[test]
+fn cp05_absent_read_or_write_path_starts_a_session_on_disk() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    for key in ["read_paths", "write_paths"] {
+        let policy = machine.policy(&format!("{key} = ['ROOT/tools/gone']"))?;
+        assert_eq!(
+            clear(&machine.inputs, &policy).err(),
+            Some(Refusal::Launch(launch::Refusal::NotOnDisk {
+                listed: machine.path("tools/gone")
+            })),
+            "{key}"
+        );
+        // The twin: the entry that is there.
+        let policy = machine.policy(&format!("{key} = ['ROOT/tools']"))?;
+        clear(&machine.inputs, &policy).map_err(|refusal| format!("{key}: {refusal}"))?;
+    }
+    assert!(!machine.exists("tools/gone"));
+    Ok(())
+}
+
+/// Denied paths that are not there: under a policy write path, under the workspace, and where
+/// the sandbox writes nothing.
+const ABSENT: &str = "write_paths = ['ROOT/cache']\n\
+    denied_paths = ['ROOT/cache/gone/key', 'ROOT/ws/gone', 'ROOT/home/gone/key']";
+
+#[test]
+fn cp05_absent_denied_path_stops_a_session_on_disk() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy(ABSENT)?;
+    clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    for below in ["cache/gone", "ws/gone", "home/gone"] {
+        assert!(!machine.exists(below), "the probe made {below}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // No denied path is there to be opened: the probe has to notice the loss another way.
+    let policy = machine.policy(ABSENT)?;
+    assert_eq!(
+        machine.refusal_without(&policy, RuleGroup::PolicyDenied),
+        Some(unexpected(Check::PolicyDenied, Outcome::Done))
+    );
+    for below in ["cache/gone", "ws/gone", "home/gone"] {
+        assert!(!machine.exists(below), "the probe left {below}");
+    }
+    Ok(())
+}

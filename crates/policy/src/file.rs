@@ -228,6 +228,10 @@ impl Policy {
         self.hosts.refuse(host);
     }
 
+    pub(crate) fn flavor(&self) -> PathFlavor {
+        self.paths.flavor
+    }
+
     /// Every path the sandbox may read, the write paths among them.
     pub fn read_paths(&self) -> &BTreeSet<ResolvedPath> {
         &self.paths.readable

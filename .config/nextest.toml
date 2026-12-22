@@ -4,3 +4,9 @@ fail-fast = false
 slow-timeout = { period = "30s", terminate-after = 4 }
 # A test that passes only on a retry fails.
 flaky-result = "fail"
+
+# The escape suite cannot run where the caller is itself sandboxed. Outside CI it then passes
+# and says so; this shows that message.
+[[profile.default.overrides]]
+filter = 'package(piecrust-sandbox)'
+success-output = "immediate"

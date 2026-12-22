@@ -11,6 +11,7 @@ const CRATES = {
     deps: ['piecrust-policy', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],
     dev: ['rcgen', 'proptest'],
   },
+  'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
 };
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
 

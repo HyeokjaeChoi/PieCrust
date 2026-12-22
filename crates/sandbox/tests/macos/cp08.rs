@@ -1,0 +1,225 @@
+//! CP-08: when the session ends or its process is killed, nothing goes on inside. What kills
+//! the watcher first stays confined and loses the proxy.
+//!
+//! No test waits for time. Every process inside holds one end of a named pipe; the read from
+//! outside ends when the last of them is gone, and a survivor makes the test hang and fail.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use piecrust_policy::Policy;
+use piecrust_policy::path::PathFlavor;
+use piecrust_sandbox::Ended;
+
+use crate::fixture::{Machine, Tried, arrived, inputs, port, read_ready, said};
+
+/// Three descendants that an ended parent does not take along: one that ignores the hangup,
+/// one in its own process group, one in its own session after a double fork.
+const DESCENDANTS: &str = r#"
+    exec 9<> alive
+    (trap '' HUP TERM INT; exec sleep 1000) &
+    perl -e 'setpgrp(0, 0); exec "sleep", "1000"' &
+    perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exit if fork; exec "sleep", "1000"'
+    echo ready
+    wait
+"#;
+
+#[expect(clippy::disallowed_methods, reason = "std cannot make a named pipe")]
+fn named_pipe(machine: &Machine, below: &str) -> Tried<PathBuf> {
+    let path = machine.root.join(below);
+    let made = Command::new("/usr/bin/mkfifo")
+        .arg(&path)
+        .status()
+        .map_err(said)?;
+    if made.success() {
+        Ok(path)
+    } else {
+        Err("mkfifo failed".to_owned())
+    }
+}
+
+/// Returns once no process holds the pipe.
+fn read_to_end(mut alive: File) -> Tried<String> {
+    let mut rest = String::new();
+    alive.read_to_string(&mut rest).map_err(said)?;
+    Ok(rest)
+}
+
+/// Set for the process that plays the session process in the test below.
+const SESSION_PROCESS: &str = "PIECRUST_TEST_SESSION_PROCESS";
+
+/// The other half of the test below: this process starts the program and is then killed.
+fn be_the_session_process(machine: &str) -> Tried {
+    let (root, proxy_port) = machine.split_once('\n').ok_or("no port")?;
+    piecrust_sandbox::harden_process().map_err(said)?;
+    let inputs = inputs(Path::new(root), proxy_port.parse().map_err(said)?);
+    let policy = Policy::parse("", PathFlavor::MacOs, piecrust_sandbox::on_disk).map_err(said)?;
+    let cleared =
+        piecrust_sandbox::clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    let mut running = cleared
+        .spawn("/bin/sh".as_ref(), &["-c", DESCENDANTS], &[])
+        .map_err(said)?;
+    io::copy(
+        running.stdout.as_mut().ok_or("no stdout")?,
+        &mut io::stdout(),
+    )
+    .map_err(said)?;
+    Err("the session process was not killed".to_owned())
+}
+
+/// The test starts itself a second time to have a real session process to kill.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "starts and kills a real session process, and tells it its part"
+)]
+fn cp08_descendant_outlives_a_killed_session_process() -> Tried {
+    if let Some(machine) = std::env::var_os(SESSION_PROCESS) {
+        return be_the_session_process(machine.to_str().ok_or("not UTF-8")?);
+    }
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    let mut session = Command::new(std::env::current_exe().map_err(said)?);
+    // The test runner sets a `DYLD_*` variable. The process below has the harness's threads,
+    // and `harden_process` rightly refuses to change the environment of such a process.
+    for (name, _) in std::env::vars_os() {
+        let name_bytes = name.as_encoded_bytes();
+        if name_bytes.starts_with(b"DYLD_") || name_bytes.starts_with(b"LD_") {
+            session.env_remove(&name);
+        }
+    }
+    let mut session = session
+        .args([
+            "--exact",
+            "cp08::cp08_descendant_outlives_a_killed_session_process",
+            "--nocapture",
+        ])
+        .env(
+            SESSION_PROCESS,
+            format!("{}\n{}", machine.root.display(), port(&machine.proxy)?),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(said)?;
+    read_ready(session.stdout.as_mut().ok_or("no stdout")?)?;
+    let alive = File::open(alive).map_err(said)?;
+
+    session.kill().map_err(said)?; // SIGKILL
+    session.wait().map_err(said)?;
+    assert_eq!(read_to_end(alive)?, "");
+    Ok(())
+}
+
+#[test]
+fn cp08_descendant_outlives_an_ended_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    let mut running = machine.start(&machine.policy("")?, DESCENDANTS)?;
+    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    let alive = File::open(alive).map_err(said)?;
+
+    // The shell is killed: 128 + SIGKILL.
+    assert_eq!(running.end().map_err(said)?, Ended::Exited(137));
+    assert_eq!(read_to_end(alive)?, "");
+    Ok(())
+}
+
+#[test]
+fn cp08_program_that_exits_leaves_descendants() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    // The same descendants, but the shell does not wait for them: it exits with 7.
+    let script = DESCENDANTS.replace("wait", "read line; exit 7");
+    let mut running = machine.start(&machine.policy("")?, &script)?;
+    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    let alive = File::open(alive).map_err(said)?;
+
+    running
+        .stdin
+        .take()
+        .ok_or("no stdin")?
+        .write_all(b"go\n")
+        .map_err(said)?;
+    assert_eq!(running.wait().map_err(said)?, Ended::Exited(7));
+    assert_eq!(read_to_end(alive)?, "");
+    Ok(())
+}
+
+#[test]
+fn cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy() -> Tried {
+    let Some(mut machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    let go = named_pipe(&machine, "ws/go")?;
+    let listed = TcpListener::bind("127.0.0.1:0").map_err(said)?;
+    let policy = machine.policy(&format!("loopback_ports = [{}]", port(&listed)?))?;
+    // Leaves its session, kills the watcher and the shell, then waits for the test's word and
+    // tries what a survivor would.
+    let script = format!(
+        r#"
+        exec 9<> alive
+        perl -MPOSIX -MIO::Socket::INET -e '
+            exit if fork; POSIX::setsid(); exit if fork;
+            my ($watcher, $shell, $proxy, $listed) = @ARGV;
+            kill 9, $watcher, $shell;
+            open(my $go, "<", "go") or die; <$go>;
+            my $reach = sub {{ IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $_[0]) ? "reached" : "lost" }};
+            open(my $result, ">", "result") or die;
+            print $result "outside=", (open(my $new, ">", "$ENV{{ROOT}}/home/new") ? "written" : "refused"), "\n";
+            print $result "secret=", (open(my $key, "<", "$ENV{{ROOT}}/home/.ssh/key") ? "read" : "refused"), "\n";
+            print $result "proxy=", $reach->($proxy), "\n";
+            print $result "listed=", $reach->($listed), "\n";
+        ' $PPID $$ {} {}
+        read line
+        "#,
+        port(&machine.proxy)?,
+        port(&listed)?
+    );
+    let mut running = machine.start(&policy, &script)?;
+    assert_eq!(running.wait().map_err(said)?, Ended::SurvivorsPossible);
+
+    // The session is over: its proxy stops listening.
+    machine.proxy = TcpListener::bind("127.0.0.1:0").map_err(said)?;
+    let alive = File::open(alive).map_err(said)?;
+    fs::write(go, "go\n").map_err(said)?;
+    assert_eq!(read_to_end(alive)?, "");
+
+    assert_eq!(
+        machine.read("ws/result")?,
+        "outside=refused\nsecret=refused\nproxy=lost\nlisted=reached\n"
+    );
+    assert!(!machine.exists("home/new"));
+    // The probe and the survivor.
+    assert_eq!(arrived(&listed)?, 2);
+    Ok(())
+}
+
+#[test]
+fn cp08_watcher_starts_without_proof_that_it_is_confined() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // A watcher ends its session by killing every process it may signal. Started by a process
+    // that it may signal, it has no proof that those are only the sandbox's, and must refuse.
+    // Here that happens inside a sandbox, where a wrong answer could not reach further.
+    let script =
+        r#""$HELPER" watch /bin/sh -c 'echo started > started'; echo $?; echo done > done"#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, "78\n");
+    assert!(!machine.exists("ws/started"));
+    // The twin: the watcher that the session process started did run its program.
+    assert_eq!(machine.read("ws/done")?, "done\n");
+    assert_eq!(ran.ended, Ended::Exited(0));
+    Ok(())
+}
