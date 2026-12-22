@@ -34,6 +34,8 @@
 //!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`.
 //! - `state_dir` (policy file, approvals, locks, token) and every PieCrust executable lie
 //!   outside the workspace, the session directory, the git directory and the policy's paths.
+//! - Every path of the policy is on disk and listed as the disk spells it, with no symlink in
+//!   it. The probe opens each one, so [`clear`] refuses a policy that lists a path that is absent.
 //! - The proxy listens on `proxy_port` before [`clear`]; no other port of the session process
 //!   is in the policy's `loopback_ports`.
 //! - Every descriptor of the session process is close-on-exec (std's default).
