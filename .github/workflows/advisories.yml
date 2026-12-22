@@ -28,6 +28,9 @@ jobs:
           tool: osv-scanner@2.7.1
           fallback: none
       - run: osv-scanner scan source --lockfile Cargo.lock
+      # Also when the first scan failed, so that the log holds both.
+      - if: success() || failure()
+        run: osv-scanner scan source --lockfile pnpm-lock.yaml
       - name: Open or update the issue
         if: failure()
         env:

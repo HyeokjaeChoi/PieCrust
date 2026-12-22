@@ -116,6 +116,16 @@ jobs:
         with:
           tool: cargo-nextest@0.9.154
           fallback: none
+      # A test talks to the real pi. Windows does not run it before M4.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: runner.os != 'Windows'
+        with:
+          node-version: 24.22.1
+      - name: Install pi
+        if: runner.os != 'Windows'
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --prod
       - run: scripts/gate.sh full
 
   deps:
@@ -134,6 +144,22 @@ jobs:
       - run: cargo deny --locked check bans licenses sources
       # Exits non-zero when it finds no package in the lockfile.
       - run: osv-scanner scan source --lockfile Cargo.lock
+      - run: osv-scanner scan source --lockfile pnpm-lock.yaml
+
+  # Fails if the lockfile does not match package.json, a version is too new or a script wants to run.
+  harness:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile --prod
+      - run: test "$(packages/pi-extension/node_modules/.bin/pi --version)" = 1.10.0
 
   mutation-critical:
     runs-on: ubuntu-26.04
@@ -153,7 +179,7 @@ jobs:
   # The only required check. It must need every other job; check-repo-rules.sh compares the lists.
   ci-required:
     if: always()
-    needs: [changes, repo-rules, rust, deps, mutation-critical]
+    needs: [changes, repo-rules, rust, deps, harness, mutation-critical]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
