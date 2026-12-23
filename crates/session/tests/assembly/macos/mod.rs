@@ -44,6 +44,7 @@ tests! {
         cp08_killed_ui_takes_its_turn_along
         cp08_session_outlives_its_last_ui
         cp08_turn_without_any_ui_never_ends
+        cp08_abort_is_lost_when_the_ui_opens_another_session
         cp08_descendant_outlives_a_killed_turn
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
@@ -68,6 +69,7 @@ tests! {
         cp11_flood_from_pi_keeps_a_ui_out
         cp11_connection_without_the_token_is_answered
         cp11_prompts_without_end_stop_the_session
+        cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
 }

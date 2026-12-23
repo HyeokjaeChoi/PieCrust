@@ -5,7 +5,7 @@
 //! use piecrust_core::{Session, step};
 //!
 //! let config = Config::beside_this_program()?;
-//! let Link { updates, commands } = connect(config, Open::New("/work/project".into()));
+//! let Link { updates, commands } = connect(config, Some(Open::New("/work/project".into())));
 //! let mut session = Session::default();
 //! // A thread of the UI. `commands` may be used from any other.
 //! for update in updates {
@@ -42,10 +42,11 @@ mod link;
 mod reach;
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::SessionEntry;
+use tokio::sync::mpsc;
 
 /// Updates and commands that wait for the other side. A UI that does not take its updates is cut
 /// by the session process at some point, attaches again and gets the whole session.
@@ -117,7 +118,8 @@ pub enum Update {
     /// own [`Command::Submit`] and [`Command::Abort`] come back this way too, so it changes
     /// nothing before.
     Event(Event),
-    /// A prompt that the session did not take: it is stopping or over, or the prompt is too long.
+    /// A prompt that the session did not take: it is stopping or over, does not keep up, or the
+    /// prompt is too long.
     Returned(String),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
@@ -147,14 +149,17 @@ pub enum Command {
 #[derive(Debug)]
 pub struct Link {
     pub updates: Receiver<Update>,
-    /// Full only when the session process does not answer: use `try_send` and say so.
-    pub commands: SyncSender<Command>,
+    /// For any thread: `try_send` never waits. A command that does not fit, or comes after the
+    /// link has ended, is in the error.
+    pub commands: mpsc::Sender<Command>,
 }
 
-/// Opens a session on threads of its own. It returns at once; the first update says how it went.
-pub fn connect(config: Config, open: Open) -> Link {
+/// Opens a session on threads of its own. It returns at once; the first update says how it went,
+/// and if it did not go well the link ends. Without a session to open, the link waits for the
+/// first [`Command::ListSessions`] or [`Command::Open`].
+pub fn connect(config: Config, open: Option<Open>) -> Link {
     let (updates_in, updates) = sync_channel(WAITING);
-    let (commands, commands_out) = sync_channel(WAITING);
+    let (commands, commands_out) = mpsc::channel(WAITING);
     start(config, open, commands_out, updates_in);
     Link { updates, commands }
 }
@@ -164,7 +169,12 @@ use link::start;
 
 /// Refuses: this system has no sandbox yet, and so no session process.
 #[cfg(not(target_os = "macos"))]
-fn start(_: Config, _: Open, _: Receiver<Command>, updates: SyncSender<Update>) {
+fn start(
+    _: Config,
+    _: Option<Open>,
+    _: mpsc::Receiver<Command>,
+    updates: std::sync::mpsc::SyncSender<Update>,
+) {
     let sentence = "이 운영체제에서는 아직 세션을 열 수 없습니다";
     // There is room for one, and nobody to tell if the UI has gone.
     drop(updates.try_send(Update::Problem(Text::new(sentence))));

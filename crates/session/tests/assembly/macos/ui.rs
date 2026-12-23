@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command as Program, ExitCode, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use piecrust_client::{Command, Config, Link, Open, Update, connect};
@@ -17,6 +17,7 @@ use piecrust_protocol::{
 };
 use piecrust_session::World;
 use piecrust_testkit::Reply;
+use tokio::sync::mpsc::Sender;
 
 use super::fixture::{PATIENCE, Place, Root, Tried, said, world};
 
@@ -67,7 +68,7 @@ impl Home {
     }
 
     pub(crate) fn open(&self, open: Open) -> Tried<Ui> {
-        Ui::attached(connect(self.config.clone(), open))
+        Ui::attached(connect(self.config.clone(), Some(open)))
     }
 
     /// A session process that is a child of the test, so that the test can wait for its end.
@@ -133,7 +134,7 @@ pub(crate) fn be_a_ui(home: &str, workspace: &str) -> Tried {
         program: std::env::current_exe().map_err(said)?,
         home: home.into(),
     };
-    let mut ui = Ui::attached(connect(config, Open::New(workspace.into())))?;
+    let mut ui = Ui::attached(connect(config, Some(Open::New(workspace.into()))))?;
     writeln!(std::io::stdout(), "{}", ui.id).map_err(said)?;
     ui.submit("go on")?;
     loop {
@@ -146,11 +147,11 @@ pub(crate) struct Ui {
     pub(crate) id: String,
     pub(crate) session: Session,
     pub(crate) updates: Receiver<Update>,
-    pub(crate) commands: SyncSender<Command>,
+    pub(crate) commands: Sender<Command>,
 }
 
 impl Ui {
-    fn attached(link: Link) -> Tried<Self> {
+    pub(crate) fn attached(link: Link) -> Tried<Self> {
         let Link { updates, commands } = link;
         let mut ui = Self {
             id: String::new(),
@@ -228,7 +229,7 @@ pub(crate) fn words(session: &Session) -> Vec<String> {
 
 /// The sentences that a link brings until it ends.
 pub(crate) fn told(config: Config, open: Open) -> Tried<Vec<String>> {
-    let link = connect(config, open);
+    let link = connect(config, Some(open));
     let mut told = Vec::new();
     loop {
         match link.updates.recv_timeout(PATIENCE) {

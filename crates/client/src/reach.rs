@@ -16,8 +16,8 @@ use std::thread;
 use std::time::Duration;
 
 use piecrust_protocol::{
-    Attached, Hello, Incoming, MAX_SOCKET_PATH, MAX_TO_UI, PROTOCOL, Places, SessionId, TAKEN,
-    ToSession, ToUi, Token, build, encode,
+    Attached, Hello, Incoming, MAX_PROMPT, MAX_SOCKET_PATH, MAX_TO_UI, PROTOCOL, Places, SessionId,
+    TAKEN, ToSession, ToUi, Token, build, encode,
 };
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -44,6 +44,9 @@ pub(crate) struct Connection {
     incoming: Incoming<ToUi>,
     /// What was read beyond the last message.
     left: Vec<u8>,
+    /// What is not written yet. [`receive`](Self::receive) writes it while it waits: the other side
+    /// may be waiting for this one to read.
+    out: Vec<u8>,
 }
 
 pub(crate) struct Reached {
@@ -196,8 +199,9 @@ impl Reach {
             stream,
             incoming: Incoming::new(MAX_TO_UI),
             left: Vec::new(),
+            out: Vec::new(),
         };
-        connection.send(&ToSession::Hello { hello, token }).await;
+        connection.send(&ToSession::Hello { hello, token });
         match connection.receive().await? {
             ToUi::Hello(theirs) => Some((connection, theirs)),
             _ => None,
@@ -266,11 +270,19 @@ impl Connection {
         &self.id
     }
 
-    /// An error is found when the answer is read.
-    pub(crate) async fn send(&mut self, message: &ToSession) {
-        if let Ok(bytes) = encode(message) {
-            drop(self.stream.write_all(&bytes).await);
-        }
+    /// The end of a connection that is broken is found by reading it.
+    pub(crate) fn send(&mut self, message: &ToSession) {
+        self.out.extend(encode(message).unwrap_or_default());
+    }
+
+    /// Whether the session process has not read what it was sent before.
+    pub(crate) fn is_behind(&self) -> bool {
+        self.out.len() > MAX_PROMPT
+    }
+
+    /// Writes what is left, for a UI that goes and reads no answer.
+    pub(crate) async fn flush(&mut self) {
+        drop(timeout(PATIENCE, self.stream.write_all(&self.out)).await);
     }
 
     /// The next message, or `None` when the connection is closed or what comes is not
@@ -285,8 +297,15 @@ impl Connection {
                 return message;
             }
             self.left.reserve(READ);
-            if self.stream.read_buf(&mut self.left).await.ok()? == 0 {
-                return None;
+            let (mut read, mut write) = self.stream.split();
+            tokio::select! {
+                read = read.read_buf(&mut self.left) => if read.ok()? == 0 {
+                    return None;
+                },
+                written = write.write(&self.out), if !self.out.is_empty() => {
+                    let written = written.unwrap_or(self.out.len());
+                    self.out.drain(..written);
+                }
             }
         }
     }

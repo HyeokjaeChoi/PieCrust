@@ -454,6 +454,33 @@ pub(crate) fn cp08_session_outlives_its_last_ui() -> Tried {
     ui.end()
 }
 
+/// The UI that aborts shows another session at once and never sees whether it worked.
+pub(crate) fn cp08_abort_is_lost_when_the_ui_opens_another_session() -> Tried {
+    let root = Root::new()?;
+    let forever = bash("echo up > ready; exec sleep 1000");
+    // Which of two things the link does first is chance.
+    let rounds = 6;
+    let home = Home::new(&root, vec![forever; rounds])?;
+    named_pipe(&home.place.path("ws/ready"))?;
+    let mut ui = home.open(home.new_session())?;
+    for _ in 0..rounds {
+        ui.submit("go on")?;
+        on_runtime(async {
+            let ready = listen(home.place.path("ws/ready")).await?;
+            same("ready", &*hear(ready).await?, "up\n")
+        })?;
+        let left = ui.id.clone();
+        let mut other = home.open(Open::Existing(left.clone()))?;
+        ui.send(piecrust_client::Command::Abort)?;
+        ui.send(piecrust_client::Command::Open(home.new_session()))?;
+        other.until_turn(Turn::Idle)?;
+        while ui.id == left {
+            ui.next()?;
+        }
+    }
+    ui.end()
+}
+
 pub(crate) fn cp08_turn_without_any_ui_never_ends() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [bash("exec 9<> alive; echo up > ready; sleep 1000")])?;

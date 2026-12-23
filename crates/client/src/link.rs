@@ -1,7 +1,7 @@
 //! One UI's side of the conversation, on a thread of its own.
 
 use std::process::Stdio;
-use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::mpsc::SyncSender;
 use std::{io::Read, thread};
 
 use piecrust_core::{Event, Text};
@@ -20,31 +20,36 @@ struct Gone;
 
 pub(crate) fn start(
     config: Config,
-    open: Open,
-    commands: Receiver<Command>,
+    open: Option<Open>,
+    mut commands: mpsc::Receiver<Command>,
     updates: SyncSender<Update>,
 ) {
-    let (commands_in, commands_out) = mpsc::channel(1);
-    // Ends with the UI's sender, or at the next command after the link has ended.
-    thread::spawn(move || {
-        while let Ok(command) = commands.recv() {
-            if commands_in.blocking_send(command).is_err() {
-                return;
-            }
-        }
-    });
     thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
-        let link = Link {
+        let mut link = Link {
             updates,
             reach: Reach::new(config),
             seat: None,
         };
         match runtime {
-            // Either the UI is gone, or it has been told why the link ends.
-            Ok(runtime) => drop(runtime.block_on(link.run(open, commands_out))),
+            Ok(runtime) => runtime.block_on(async {
+                // Either the UI is gone, or it has been told why the link ends.
+                drop(link.run(open, &mut commands).await);
+                if let Some(seat) = &mut link.seat {
+                    seat.connection.flush().await;
+                }
+                // From here on a command goes back to the UI when it sends it.
+                commands.close();
+                let mut left = Vec::new();
+                while let Some(command) = commands.recv().await {
+                    if let Command::Submit(text) = command {
+                        left.push(text);
+                    }
+                }
+                drop(link.give_back(left));
+            }),
             Err(error) => drop(link.problem(&error.to_string())),
         }
     });
@@ -70,10 +75,16 @@ struct Link {
 }
 
 impl Link {
-    async fn run(mut self, open: Open, mut commands: mpsc::Receiver<Command>) -> Result<(), Gone> {
-        self.open(open).await?;
-        if self.seat.is_none() {
-            return Ok(());
+    async fn run(
+        &mut self,
+        open: Option<Open>,
+        commands: &mut mpsc::Receiver<Command>,
+    ) -> Result<(), Gone> {
+        if let Some(open) = open {
+            self.open(open).await?;
+            if self.seat.is_none() {
+                return Ok(());
+            }
         }
         loop {
             let message = async {
@@ -116,19 +127,20 @@ impl Link {
                 self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"))
             }
             Command::Submit(text) => {
-                let Some(seat) = self.seat.as_mut().filter(|seat| seat.next.is_some()) else {
+                let takes = |seat: &&mut Seat| seat.next.is_some() && !seat.connection.is_behind();
+                let Some(seat) = self.seat.as_mut().filter(takes) else {
                     return self.tell(Update::Returned(text));
                 };
                 seat.sent.push(text.clone());
-                seat.connection.send(&ToSession::Submit(text)).await;
+                seat.connection.send(&ToSession::Submit(text));
                 Ok(())
             }
             Command::Abort => {
-                self.ask(ToSession::Abort).await;
+                self.ask(ToSession::Abort);
                 Ok(())
             }
             Command::End => {
-                self.ask(ToSession::End).await;
+                self.ask(ToSession::End);
                 // The other build shows no end of its own.
                 match self.seat.take_if(|seat| seat.next.is_none()) {
                     Some(mut seat) => {
@@ -139,7 +151,7 @@ impl Link {
                 }
             }
             Command::Restart => {
-                self.ask(ToSession::End).await;
+                self.ask(ToSession::End);
                 let Some(mut seat) = self.seat.take() else {
                     return Ok(());
                 };
@@ -156,10 +168,9 @@ impl Link {
         }
     }
 
-    /// The end of a connection that is broken is found by reading it.
-    async fn ask(&mut self, message: ToSession) {
+    fn ask(&mut self, message: ToSession) {
         if let Some(seat) = &mut self.seat {
-            seat.connection.send(&message).await;
+            seat.connection.send(&message);
             seat.asked = Some(message);
         }
     }
@@ -167,14 +178,16 @@ impl Link {
     /// Shows this session, or says why not and leaves everything as it is.
     async fn open(&mut self, open: Open) -> Result<(), Gone> {
         match self.reach.open(open).await {
-            Ok(reached) => self.sit(reached),
+            Ok(reached) => self.sit(reached).await,
             Err(problem) => self.problem(&problem),
         }
     }
 
-    fn sit(&mut self, reached: Reached) -> Result<(), Gone> {
+    async fn sit(&mut self, reached: Reached) -> Result<(), Gone> {
         let Reached { connection, whole } = reached;
-        if let Some(before) = self.seat.take() {
+        if let Some(mut before) = self.seat.take() {
+            // An abort may be among it.
+            before.connection.flush().await;
             self.give_back(before.sent)?;
         }
         self.seat = Some(Seat {
@@ -245,9 +258,9 @@ impl Link {
         let id = seat.connection.id().clone();
         drop(seat.connection);
         if let Some(reached) = self.reach.again(&id).await {
-            self.sit(reached)?;
+            self.sit(reached).await?;
             if let Some(asked) = seat.asked {
-                self.ask(asked).await;
+                self.ask(asked);
             }
             return Ok(true);
         }

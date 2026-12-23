@@ -297,6 +297,7 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 | CP-06 | `cp06_session_runs_on_without_its_way_out` | macos |
 | CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
 | CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
+| CP-08 | `cp08_abort_is_lost_when_the_ui_opens_another_session` | macos |
 | CP-08 | `cp08_abort_leaves_the_command_running` | macos |
 | CP-08 | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` | macos |
 | CP-08 | `cp08_descendant_outlives_a_killed_turn` | macos |
@@ -329,6 +330,7 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 | CP-11 | `cp11_flood_from_pi_keeps_a_ui_out` | macos |
 | CP-11 | `cp11_list_shows_another_session_than_there_is` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
+| CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |
 | CP-11 | `cp11_prompts_without_end_stop_the_session` | macos |
 | CP-11 | `cp11_start_that_fails_gives_no_reason` | macos |
 | CP-11 | `cp11_two_uis_start_two_processes_for_one_session` | macos |

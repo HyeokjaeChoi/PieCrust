@@ -255,6 +255,45 @@ pub(crate) fn cp11_continued_session_has_forgotten_the_conversation() -> Tried {
     last.end()
 }
 
+pub(crate) fn cp11_prompts_that_come_back_hold_the_link() -> Tried {
+    const PROMPTS: usize = 40;
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    home.node(&harness(&root, "exec sleep 1000")?)?;
+    let prompt = "x".repeat(MAX_PROMPT);
+    let send_all = |ui: &Ui| -> Tried {
+        (0..PROMPTS).try_for_each(|_| ui.send(Command::Submit(prompt.clone())))
+    };
+    let come_back = |ui: &mut Ui, prompts: usize| -> Tried {
+        let mut back = 0;
+        while back < prompts {
+            back += usize::from(ui.next()? == Update::Returned(prompt.clone()));
+        }
+        Ok(())
+    };
+
+    // pi never confirms the abort, and until then the session takes no prompt. Both sides have
+    // much to write, and neither may wait for the other to read first.
+    let mut ui = home.open(home.new_session())?;
+    ui.submit("go on")?;
+    ui.send(Command::Abort)?;
+    send_all(&ui)?;
+    come_back(&mut ui, PROMPTS)?;
+    ui.end()?;
+
+    // A session process that stands still takes nothing at all. The UI need not keep it all.
+    let id = SessionId::new(11);
+    let mut process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let pid = process.id().to_string();
+    outside("/bin/kill", &["-STOP", &pid], &root.0)?;
+    send_all(&ui)?;
+    come_back(&mut ui, 1)?;
+    process.kill().map_err(said)?; // SIGKILL
+    process.wait().map_err(said)?;
+    come_back(&mut ui, PROMPTS - 1)
+}
+
 /// The same program under another signature is another file, as after a new build.
 fn other_build(root: &Root, config: &Config) -> Tried<Config> {
     let program = root.0.join("other-build");
@@ -288,7 +327,7 @@ pub(crate) fn cp11_process_of_another_build_is_not_noticed() -> Tried {
     same("after a prompt", raw.receive()?, None)?;
 
     let config = other_build(&root, &home.config)?;
-    let link = connect(config, Open::Existing(old.id.clone()));
+    let link = connect(config, Some(Open::Existing(old.id.clone())));
     let next = || link.updates.recv_timeout(PATIENCE).map_err(said);
     same("the first update", next()?, Update::OtherBuild)?;
     let prompt = Command::Submit("kept".to_owned());
@@ -440,7 +479,7 @@ pub(crate) fn cp11_ui_goes_on_after_a_gap_in_the_events() -> Tried {
         first,
         events: vec![Event::Notice(text.to_owned())],
     };
-    let link = connect(home.config.clone(), Open::Existing(id.to_string()));
+    let link = connect(home.config.clone(), Some(Open::Existing(id.to_string())));
     let greet = |messages: [ToUi; 3]| -> Tried<Raw> {
         let mut raw = Raw::new(listener.accept().map_err(said)?.0)?;
         for message in [ToUi::Hello(hello.clone())].into_iter().chain(messages) {
@@ -683,9 +722,19 @@ pub(crate) fn cp11_list_shows_another_session_than_there_is() -> Tried {
     fs::create_dir(sessions.join("not a session")).map_err(said)?;
     fs::create_dir(sessions.join("ffffffffffffffff")).map_err(said)?;
     fs::write(sessions.join("ffffffffffffffff/about.json"), "{").map_err(said)?;
-    let mut ui = home.open(Open::Existing(old.id.clone()))?;
-    let shown = list(&mut ui)?;
+    // A UI may begin with the list.
+    let link = connect(home.config.clone(), None);
+    link.commands
+        .try_send(Command::ListSessions)
+        .map_err(said)?;
+    let first = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    let Update::Sessions(shown) = first else {
+        return Err(format!("no list: {first:?}"));
+    };
     let ids: Vec<&str> = shown.iter().map(|entry| entry.id.as_str()).collect();
     same("after the empty one is over", ids, vec![&*old.id])?;
+    let open = Command::Open(Open::Existing(old.id.clone()));
+    link.commands.try_send(open).map_err(said)?;
+    let mut ui = Ui::attached(link)?;
     ui.end()
 }
