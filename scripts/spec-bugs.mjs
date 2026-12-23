@@ -23,9 +23,8 @@ const SPEC = [
     'else if (m.isIn(id, RecordingIntent)) m.move(id, Closing(why)).announce(id, Stopped(why))',
     'else if (m.isIn(id, RecordingIntent) and why == Abandoned) m.announce(id, Stopped(why))\n' +
     '    else if (m.isIn(id, RecordingIntent)) m.move(id, Closing(why)).announce(id, Stopped(why))'],
-  ['a restart asks again under the old ID', 'nothingFromBeforeRestartStarts',
-    '    requests: Map(),\n    unknown: mayHaveRun(j),',
-    '    requests: mayHaveRun(j).keys().mapBy(id => { act: mayHaveRun(j).get(id), phase: Pending }),\n    unknown: Map(),'],
+  ['a restart repeats the request IDs', 'nothingFromBeforeRestartStarts',
+    '    process: process,\n    next: 1,', '    process: 1,\n    next: 1,'],
   ['an aborted request goes on', 'confirmedAbortNeverStarts',
     'else if (m.isIn(id, RecordingIntent)) m.move(id, Closing(why)).announce(id, Stopped(why))',
     'else if (m.isIn(id, RecordingIntent)) m.announce(id, Stopped(why))'],

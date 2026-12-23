@@ -662,7 +662,12 @@ module approval {
   def answerIs(id: Id, a: Answer): bool =
     watch.answers.keys().contains(id) and watch.answers.get(id).answer == a
   invariant firstAnswerDecides = ids.forall(id =>
-    if (watch.ended.keys().contains(id)) (watch.ended.get(id) == Refused) == answerIs(id, Deny)
+    if (watch.ended.keys().contains(id)) match watch.ended.get(id) {
+      | Refused => answerIs(id, Deny)
+      | Expired => not(watch.answers.keys().contains(id))
+      | Stopped(_) => not(answerIs(id, Deny))
+      | _ => answerIs(id, Approve)
+    }
     else if (pending(manager).contains(id)) not(watch.answers.keys().contains(id))
     else answerIs(id, Approve))
   invariant uisShowTheSame = UIS.forall(ui =>
