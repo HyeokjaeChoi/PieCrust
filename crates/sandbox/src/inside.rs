@@ -4,10 +4,10 @@
 //! `launch` to judge. `watch <program> <argument>...` runs the program and ends the session.
 
 use std::ffi::{CString, OsString};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, ExitCode};
 use std::sync::mpsc::sync_channel;
@@ -16,6 +16,7 @@ use std::time::Duration;
 use piecrust_policy::launch::Outcome;
 
 use crate::os;
+use crate::start::unguessable;
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
 const MISUSED: u8 = 78;
@@ -106,7 +107,7 @@ fn attempt(operation: &str, target: &str) -> Option<Outcome> {
     Some(match operation {
         "mkdir" => outcome(&fs::create_dir(target)),
         "rmdir" => outcome(&fs::remove_dir(target)),
-        "open" => outcome(&File::open(target)),
+        "open" => outcome(&at_once().read(true).open(target)),
         "write" => write(target),
         "setuid" => set_user_id(target),
         "connect" => connect(target.parse().ok()?),
@@ -122,11 +123,19 @@ fn attempt(operation: &str, target: &str) -> Option<Outcome> {
     })
 }
 
+/// Code inside an earlier sandbox may have put a named pipe there: nobody waits for its other
+/// end.
+fn at_once() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.custom_flags(libc::O_NONBLOCK);
+    options
+}
+
 /// Opens a file for appending and writes nothing; in a directory, makes an entry and removes it.
 fn write(target: &str) -> Outcome {
-    match OpenOptions::new().append(true).open(target) {
+    match at_once().append(true).open(target) {
         Err(error) if error.raw_os_error() == Some(libc::EISDIR) => {
-            let entry = format!("{target}/.piecrust-probe-{}", std::process::id());
+            let entry = format!("{target}/.piecrust-probe-{}", unguessable());
             let made = fs::create_dir(&entry);
             if made.is_ok() {
                 drop(fs::remove_dir(&entry));

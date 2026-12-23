@@ -132,6 +132,7 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-04 | `cp04_host_git_writes_through_a_link_in_the_git_directory` | macos |
 | CP-04 | `cp04_objects_of_another_repository_are_named_in_the_git_directory` | macos |
 | CP-04 | `cp04_directory_above_the_workspace_is_moved` | macos |
+| CP-04 | `cp04_system_v_object_outlives_the_session` | macos |
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | macos |
 | CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | macos |
 | CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | macos |
@@ -144,6 +145,8 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | macos |
 | CP-05 | `cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session` | macos |
+| CP-05 | `cp05_earlier_session_keeps_the_next_one_from_starting` | macos |
+| CP-05 | `cp05_named_pipe_in_the_policy_holds_up_the_start` | macos |
 | CP-05 | `cp05_sandbox_without_dotenv_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_file_event_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_git_rules_starts_a_session` | macos |
@@ -171,6 +174,7 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-08 | `cp08_stopped_watcher_holds_the_session_process` | macos |
 | CP-08 | `cp08_dropped_session_leaves_a_stopped_watcher` | macos |
 | CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
+| CP-08 | `cp08_watcher_starts_with_a_lifeline_that_never_closes` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
 | CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |

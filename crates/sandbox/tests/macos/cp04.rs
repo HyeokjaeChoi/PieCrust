@@ -202,6 +202,29 @@ fn cp04_udp_or_unix_socket_leaves_the_sandbox() -> Tried {
 }
 
 #[test]
+fn cp04_system_v_object_outlives_the_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The kernel keeps these until somebody removes them, and has room for 32 shared memory
+    // segments. The sandbox refuses to use and to remove them, but not to make them.
+    // 01600 is IPC_CREAT and the mode, 0 the private key and IPC_RMID.
+    let script = r#"
+        exec perl -e '
+            my @made = (shmget(0, 4096, 01600), msgget(0, 01600), semget(0, 1, 01600));
+            print defined $_ ? "made " : "refused " for @made;
+            shmctl($made[0], 0, 0) if defined $made[0];
+            msgctl($made[1], 0, 0) if defined $made[1];
+            semctl($made[2], 0, 0, 0) if defined $made[2];
+        '
+    "#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, "refused refused refused ");
+    assert_eq!(machine.outside(script)?, "made made made ");
+    Ok(())
+}
+
+#[test]
 fn cp04_service_of_the_host_is_reached() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());

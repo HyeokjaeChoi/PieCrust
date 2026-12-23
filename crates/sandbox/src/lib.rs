@@ -185,7 +185,8 @@ impl fmt::Display for Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
     /// Nothing is left inside. Holds the program's exit code, or 128 plus the signal that
-    /// ended it.
+    /// ended it. A program that never started ends like this too, and stderr says why: 127 if
+    /// it could not be started, 78 if the watcher refused, 65 or 71 if `sandbox-exec` did.
     Exited(i32),
     /// The watcher was killed or stopped, so processes may be left. They stay confined.
     SurvivorsPossible,

@@ -120,6 +120,8 @@ const PROCESS: &str = r###"; --- processes: anything may run, only inside this s
 (allow sysctl-read)
 ; mechanics every process needs under version 3
 (allow syscall* system-fcntl system-mac-syscall socket-option* socket-ioctl mach-bootstrap dynamic-code-generation process-codesigning)
+; System V queues, semaphores and shared memory outlive the session. Without ipc-sysv* they cannot be used or removed, but still be made.
+(deny syscall-unix (syscall-number SYS_msgget SYS_semget SYS_shmget))
 "###;
 
 /// S3. Below `(allow sysctl-read)`.
@@ -135,6 +137,8 @@ const SYSTEM: &str = r###"; --- system reads: OS, shells, toolchains. No /Users,
   (subpath "/opt/homebrew/bin") (subpath "/opt/homebrew/lib") (subpath "/opt/homebrew/opt")
   (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/share")
   (subpath (param "DEV")) (subpath (param "NODE")) (subpath (param "PI")))
+; On Intel, Homebrew keeps the configuration and data of its services below /usr/local. Those of /opt/homebrew are not listed above.
+(deny file-read-data file-map-executable (subpath "/usr/local/etc") (subpath "/usr/local/var"))
 (allow file-read* file-test-existence
   (literal "/") (literal "/private/etc/passwd") (literal "/private/etc/hosts") (literal "/private/etc/services")
   (literal "/private/etc/protocols") (literal "/private/etc/shells") (literal "/private/etc/zshenv") (literal "/etc/localtime") (literal "/private/etc/localtime")
@@ -169,8 +173,10 @@ const WRITABLE: &str = r###"; --- writable: workspace, session state, session te
 "###;
 
 /// One `write_paths` entry; the read rules above cover it too. Set-user-ID bits stay refused:
-/// under version 3 `file-write*` does not hold `file-write-setugid`.
+/// under version 3 `file-write*` does not hold `file-write-setugid`. A listed directory stays
+/// where it is: without it, or with something else in its place, the next session cannot start.
 const POLICY_WRITE: &str = r###"(allow file-write* file-link file-clone (subpath (param "@")))
+(deny file-write-unlink (require-all (literal (param "@")) (vnode-type DIRECTORY)))
 "###;
 
 /// S3, and the way to the places that the rules name: a policy write path above the workspace
