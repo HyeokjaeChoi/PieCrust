@@ -813,9 +813,11 @@ pub(crate) fn cp04_large_files_change_in_a_way_that_the_user_is_not_told_of() ->
     )?;
     check(started.uses_lfs, "the repository", "nothing is said")?;
     let ran = machine.finish(started)?;
-    // On macOS git says first that it cannot read a file in `/etc`.
-    let committed = ran.stdout.ends_with("nobody\ntold x x@example.com x\n");
-    check(committed, "inside", &ran.stdout)?;
+    same(
+        "inside",
+        &*ran.stdout,
+        "large pointer\nchanged\nnew\npointer",
+    )?;
     same("the folder", &*machine.host("cat b.bin")?, "pointer")
 }
 
