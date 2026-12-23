@@ -2,6 +2,8 @@
 
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use secrecy::ExposeSecret;
@@ -13,7 +15,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use super::{Authority, Limits, Reply, Seen, World, find, outside, read_request, tls_server};
-use crate::{Fake, Question};
+use crate::{Fake, GitToken, Question};
 
 /// Stands for the user's token. It must show up at the fake GitHub and nowhere else.
 pub(super) const TOKEN: &str = "github_pat_MARKER-OF-THE-GIT-TOKEN";
@@ -518,14 +520,79 @@ async fn cp06_failed_fetch_says_no_reason() {
 async fn cp06_git_is_served_without_a_credential() {
     let authority = Authority::new();
     let (github, _seen) = github(authority.server("github.com"), well).await;
-    let world = World::without_git_token(LISTED, only_github(&authority, github)).await;
-    let reply = world.ask_git(REFS, &[], b"").await;
-    assert_eq!(reply.status, 403);
-    assert_eq!(
-        reply.body,
-        "PieCrust: this session has no token for GitHub\n"
+    let none: GitToken = Arc::new(|| Ok(None));
+    let unread: GitToken = Arc::new(|| Err("the user said no".to_owned()));
+    let broken: GitToken = Arc::new(|| panic!("a broken credential store"));
+    for (token, reason) in [
+        (none, "this session has no token for GitHub"),
+        (unread, "the user said no"),
+        (broken, "the token for GitHub could not be read"),
+    ] {
+        let world = World::with_git_token(LISTED, only_github(&authority, github), token).await;
+        for first in [REFS, FETCH, PUSH] {
+            let reply = world.ask_git(first, &[], b"").await;
+            assert_eq!(reply.status, 403);
+            assert_eq!(reply.body, format!("PieCrust: {reason}\n"));
+        }
+        assert!(world.asked().is_empty());
+    }
+}
+
+/// The system may put a question before the user when the token is read. Code inside must not
+/// be able to raise that question at will, and nothing may stand still while it is open.
+#[tokio::test]
+async fn cp06_git_token_is_read_too_early_or_again() {
+    let authority = Authority::new();
+    let (github, mut seen) = github(authority.server("github.com"), well).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    // The user takes until the test says so.
+    let (yes, answer) = std::sync::mpsc::sync_channel::<()>(1);
+    let (counter, answer) = (Arc::clone(&asked), Mutex::new(answer));
+    let token: GitToken = Arc::new(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        answer.lock().unwrap().recv().unwrap();
+        Ok(Some(TOKEN.into()))
+    });
+    let world = World::with_git_token(LISTED, only_github(&authority, github), token).await;
+
+    // Nothing of this gets as far as GitHub.
+    let without = format!(
+        "GET /git/owner/name.git/info/refs?service=git-upload-pack HTTP/1.1\r\nhost: 127.0.0.1:{}\r\n\r\n",
+        world.port
     );
-    assert!(world.asked().is_empty());
+    assert_eq!(world.exchange(without.as_bytes()).await.status, 403);
+    for first in [
+        "GET /git/owner/other.git/info/refs?service=git-upload-pack",
+        "GET /git/owner/name.git/info/refs?service=git-archive",
+        "GET /git/owner/name.git/HEAD",
+    ] {
+        assert_eq!(world.ask_git(first, &[], b"").await.status, 403, "{first}");
+    }
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
+
+    // Clients that ask and leave, and two that stay.
+    for _ in 0..3 {
+        let mut client = world.connect().await;
+        let request = world.git_request(REFS, &[], b"");
+        client.write_all(&request).await.unwrap();
+        while asked.load(Ordering::Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+    }
+    let both = async { tokio::join!(world.ask_git(REFS, &[], b""), world.ask_git(REFS, &[], b"")) };
+    let meanwhile = async {
+        // It is served although the user has not answered.
+        let other = "GET /git/owner/other.git/info/refs?service=git-upload-pack";
+        assert_eq!(world.ask_git(other, &[], b"").await.status, 403);
+        assert!(world.dialed().is_empty());
+        yes.send(()).unwrap();
+    };
+    let ((one, two), ()) = tokio::join!(both, meanwhile);
+    assert_eq!((one.status, two.status), (200, 200));
+    assert_eq!(world.ask_git(REFS, &[], b"").await.status, 200);
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    let sent = seen.recv().await.unwrap();
+    assert!(find(sent.head.as_bytes(), BASIC.as_bytes()).is_some());
 }
 
 /// Every answer that this route can make, good and bad, and what `Debug` shows.

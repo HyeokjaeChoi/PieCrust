@@ -35,7 +35,7 @@
 //!    [`Started::earlier`], or in [`NotStarted`] if one of the next steps refuses.
 //! 7. The session gets a git directory of its own ([`repository`]) and a `git` that uses it.
 //! 8. The journal of the approvals is opened, and whoever asks is heard from then on.
-//! 9. [`Start::llm_key`] and [`Start::git_token`] are asked. The system may put a question before the user for that, so
+//! 9. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
 //!    nothing that is known to be refused gets here.
 //! 10. The proxy listens, with a new port and a new token. The port is none that something inside
 //!     an earlier sandbox may still know.
@@ -96,7 +96,7 @@ pub use commits::{
 };
 pub use host_command::UserEnvironment;
 use piecrust_policy::PolicyError;
-pub use piecrust_proxy::Outside;
+pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 
@@ -113,8 +113,6 @@ pub const POLICY_FILE: &str = "policy.toml";
 /// Asked once, on a thread of its own, and only when nothing else speaks against the session: the
 /// system may ask the user.
 pub type LlmKey = Box<dyn FnOnce() -> Result<SecretString, Refusal> + Send>;
-/// The same for the token for GitHub. `None` if the user has given none.
-pub type GitToken = Box<dyn FnOnce() -> Result<Option<SecretString>, Refusal> + Send>;
 
 /// What one session starts from.
 pub struct Start {
@@ -140,8 +138,8 @@ pub struct Start {
     pub environment: UserEnvironment,
     /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it.
     pub llm_key: LlmKey,
-    /// The user's token for GitHub, from [`git_token`]. Only the proxy gets it. Without one,
-    /// git reaches no repository, and says why.
+    /// Reads the user's token for GitHub, like [`git_token`]. Only the proxy calls it, for the
+    /// first fetch or push. If it gives none, git reaches no repository, and says why.
     pub git_token: GitToken,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,
@@ -171,8 +169,6 @@ pub enum Refusal {
     Process(String),
     /// The credential store gave no key.
     Key(String),
-    /// The credential store has a git token and did not give it.
-    GitToken(String),
     Policy {
         file: PathBuf,
         error: PolicyError,
@@ -228,11 +224,6 @@ impl fmt::Display for Refusal {
                  without asking you, `security` itself neither. An older entry keeps its own list, \
                  so take it away first with: security delete-generic-password -s {KEY_SERVICE} \
                  -a {KEY_ACCOUNT}"
-            ),
-            Self::GitToken(problem) => write!(
-                f,
-                "the git token cannot be read: {problem}. Allow it, or remove the entry \
-                 {GIT_ACCOUNT} of {KEY_SERVICE} to go on without one"
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -324,6 +315,7 @@ impl From<Refusal> for NotStarted {
 /// Where the LLM key and the git token lie in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
 const KEY_ACCOUNT: &str = "anthropic-api-key";
+#[cfg(target_os = "macos")]
 const GIT_ACCOUNT: &str = "github-token";
 
 #[cfg(test)]

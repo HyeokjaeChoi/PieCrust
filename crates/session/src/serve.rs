@@ -78,6 +78,7 @@ fn serve(
             first_prompt: String::new(),
             last_used: now(),
             directory: None,
+            approvals: 0,
         },
         (None, None) => return Err(unknown()),
     };
@@ -227,6 +228,7 @@ async fn attend(
     let name = started.directory().and_then(Path::file_name);
     let name = name.and_then(|name| name.to_str());
     about.directory = name.and_then(|name| name.parse().ok());
+    about.approvals = 0;
     // Without this the next process does not find what a killed one leaves. It can still run.
     drop(held.write_about(&about));
     let id = id.clone();

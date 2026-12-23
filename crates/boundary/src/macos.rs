@@ -129,15 +129,22 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
 /// The user's token for GitHub, from the Keychain (ADR 0007), or `None` if there is none. The
-/// system may ask the user to allow it. Only the session process calls this, once, when it starts.
-pub fn git_token() -> Result<Option<SecretString>, Refusal> {
+/// system may ask the user to allow it. Only the session process calls this, once, for the first
+/// fetch or push. The error is for whoever runs git.
+pub fn git_token() -> Result<Option<SecretString>, String> {
+    let unread = |problem: &str| {
+        format!(
+            "the token for GitHub cannot be read: {problem}. Allow it and start the session \
+             again, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} from the Keychain"
+        )
+    };
     match security_framework::passwords::get_generic_password(KEY_SERVICE, GIT_ACCOUNT) {
         Ok(token) => match String::from_utf8(token) {
             Ok(token) => Ok(Some(token.into())),
-            Err(_) => Err(Refusal::GitToken("it is not text".to_owned())),
+            Err(_) => Err(unread("it is not text")),
         },
         Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-        Err(error) => Err(Refusal::GitToken(error.to_string())),
+        Err(error) => Err(unread(&error.to_string())),
     }
 }
 
@@ -233,9 +240,6 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     .await?;
 
     // Without a limit: a person may have to answer.
-    let git_token = spawn_blocking(git_token)
-        .await
-        .map_err(|error| Refusal::GitToken(error.to_string()))??;
     let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;
@@ -244,7 +248,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let proxy = loop {
         let config = Config {
             llm_key: llm_key.clone(),
-            git_token: git_token.clone(),
+            git_token: Arc::clone(&git_token),
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),

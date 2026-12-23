@@ -545,21 +545,20 @@ async fn cp06_key_or_token_shows_in_an_answer_or_in_debug_output() {
         let _closed = stream.read_to_end(&mut answer).await;
         shown.push(String::from_utf8_lossy(&answer).into_owned());
     }
-    // A proxy that could not start, and its configuration.
+    // A proxy that could not start.
     let config = crate::Config {
         llm_key: format!("{KEY}\r\nx-injected: 1").into(),
-        git_token: None,
+        git_token: Arc::new(|| Ok(None)),
         policy: world.policy.clone(),
         packs: world.packs.0.clone(),
         questions: tokio::sync::mpsc::channel(1).0,
         outside: crate::Outside::real(),
     };
-    shown.push(format!("{config:?}"));
     shown.push(format!(
         "{:?}",
         crate::Proxy::start(config).await.map(|_| ()).unwrap_err()
     ));
-    assert_eq!(shown.len(), 13);
+    assert_eq!(shown.len(), 12);
     for text in shown {
         assert!(!text.contains(KEY) && !text.contains(&token), "{text}");
         // Sixteen characters of either would be most of a secret.

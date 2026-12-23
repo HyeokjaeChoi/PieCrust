@@ -71,7 +71,7 @@
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
-//!     git_token: Some("the user's token".into()),
+//!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
@@ -131,7 +131,7 @@ use std::future::poll_fn;
 use std::io;
 use std::net::{self, Ipv4Addr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use http_body_util::{Either, Full};
@@ -164,14 +164,18 @@ pub use crate::outside::Outside;
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
-/// What one session's proxy works with.
-#[derive(Debug)]
+/// The user's token for GitHub, `None` if there is none, or why it cannot be read. It is sent to
+/// `github.com` only, with git's requests for a repository that the policy lists.
+///
+/// The first such request of a session asks for it, once and on a thread of its own: the system
+/// may put a question before the user.
+pub type GitToken = Arc<dyn Fn() -> Result<Option<SecretString>, String> + Send + Sync>;
+
+/// What one session's proxy works with. It has no `Debug`, so nothing can print its secrets.
 pub struct Config {
     /// The user's key for the LLM API. It is sent to the LLM host only.
     pub llm_key: SecretString,
-    /// The user's token for GitHub. It is sent to `github.com` only, with git's requests for a
-    /// repository that the policy lists. Without one, git reaches nothing through the proxy.
-    pub git_token: Option<SecretString>,
+    pub git_token: GitToken,
     /// The session's policy. The proxy reads it for every tunnel, so a host that the
     /// session approves or refuses later counts from then on.
     pub policy: Arc<Mutex<Policy>>,
@@ -290,8 +294,9 @@ struct Shared {
     /// The one `Proxy-Authorization` that is accepted, and the one `Authorization` of git.
     proxy_authorization: SecretString,
     key: SecretString,
-    /// The `Authorization` for GitHub.
-    git_authorization: Option<SecretString>,
+    git_token: GitToken,
+    /// The `Authorization` for GitHub, once somebody has asked for it.
+    git_authorization: OnceLock<watch::Receiver<Option<git::Authorization>>>,
     policy: Arc<Mutex<Policy>>,
     outside: Outside,
     tls: TlsConnector,
@@ -335,11 +340,6 @@ impl Proxy {
         if HeaderValue::from_str(config.llm_key.expose_secret()).is_err() {
             return Err(unfit("the LLM key is not a header value"));
         }
-        // GitHub takes a token of any kind as the password of any user.
-        let basic = |token: SecretString| {
-            let pair = SecretString::from(format!("x-access-token:{}", token.expose_secret()));
-            format!("Basic {}", base64(pair.expose_secret().as_bytes())).into()
-        };
         let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
@@ -372,7 +372,8 @@ impl Proxy {
             .into(),
             token: token.clone().into(),
             key: config.llm_key,
-            git_authorization: config.git_token.map(basic),
+            git_token: config.git_token,
+            git_authorization: OnceLock::new(),
             policy: config.policy,
             outside: config.outside,
             tls: TlsConnector::from(Arc::new(tls)),

@@ -95,8 +95,8 @@ async fn cp07_host_that_takes_pushes_is_asked_about_without_the_warning() {
     let session = outer.session().await;
     let mut ui = session.approvals.attach().await;
     for (host, warnings) in [
-        ("github.com", vec![TAKES_PUSHES]),
-        ("api.github.com", vec![TAKES_PUSHES]),
+        ("github.com", vec![TAKES_PUSHES.to_owned()]),
+        ("api.github.com", vec![TAKES_PUSHES.to_owned()]),
         ("github.com.example", vec![]),
     ] {
         let _tool = connect(&session, host);

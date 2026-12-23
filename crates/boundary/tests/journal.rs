@@ -459,9 +459,9 @@ fn cp03_full_journal_takes_no_result_after_a_failed_write() {
         let (mut journal, _) = open(&dir);
         let used = START[0].len() + command(1, String::new()).to_text().len();
         let filler = usize::try_from(MAX_LEN).unwrap() - used - (100 << 10);
-        assert!(takes(&mut journal, &command(1, "x".repeat(filler))));
+        assert!(takes(&mut journal, &command(1, filling(filler))));
         // There is room for this one, but the disk ends in the middle of it.
-        assert!(!takes(&mut journal, &command(2, "x".repeat(70 << 10))));
+        assert!(!takes(&mut journal, &command(2, filling(70 << 10))));
         assert!(!takes(&mut journal, &result(1, 1)));
         let reason = journal.repair(1).unwrap_err().to_string();
         assert_eq!(reason, "the approval journal is full");

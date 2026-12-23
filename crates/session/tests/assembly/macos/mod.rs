@@ -1,3 +1,4 @@
+mod approvals;
 mod bring_out;
 mod cp04;
 mod cp05;
@@ -26,6 +27,9 @@ macro_rules! tests {
 }
 
 tests! {
+    approvals:
+        cp11_answer_goes_over_a_link_that_did_not_bring_the_question
+        cp11_question_or_its_answer_reaches_only_some_uis;
     bring_out:
         cp04_commit_of_the_session_does_not_reach_the_users_branch
         cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told
@@ -54,6 +58,7 @@ tests! {
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
+        cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;

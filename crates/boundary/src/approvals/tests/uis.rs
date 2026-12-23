@@ -13,6 +13,8 @@ async fn cp11_question_needs_a_ui_that_is_there_or_is_answered_twice() {
     let git = outer.git(&PUSH);
     let shown = asked(&mut early).await;
     drop(early);
+    let mut waiting = session.approvals.waiting();
+    assert_eq!(*waiting.borrow(), 1);
 
     let mut tui = session.approvals.attach().await;
     let mut gui = session.approvals.attach().await;
@@ -21,6 +23,9 @@ async fn cp11_question_needs_a_ui_that_is_there_or_is_answered_twice() {
     assert_eq!(asked(&mut gui).await, question);
     tui.answer(question.id, 0, Answer::Approve).await;
     assert_eq!(next(&mut gui).await, Event::Approved(question.id));
+    let none = timeout(PATIENCE, waiting.wait_for(|waiting| *waiting == 0)).await;
+    none.expect("it counts as waiting after the answer")
+        .unwrap();
     gui.answer(question.id, 0, Answer::Deny).await;
     let (id, ending) = (question.id, Ending::Done);
     assert_eq!(next(&mut gui).await, Event::Ended { id, ending });
@@ -81,7 +86,12 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
     let hold = hold(&journal);
-    let mut hands = Hands::new(Arc::clone(&journal), Arc::new(Mutex::new(policy)), WAIT);
+    let mut hands = Hands::new(
+        Arc::clone(&journal),
+        Arc::new(Mutex::new(policy)),
+        commands(&outer.directory()),
+        WAIT,
+    );
     // One of a repair that nobody waits for any more, and the same one twice.
     let full = "no space\u{202e} left";
     let fail = [(9, "old news"), (0, full), (0, full)].map(|(number, reason)| {
@@ -125,13 +135,19 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
-    let mut hands = Hands::new(journal, Arc::new(Mutex::new(policy)), WAIT);
+    let mut hands = Hands::new(
+        journal,
+        Arc::new(Mutex::new(policy)),
+        commands(&outer.directory()),
+        WAIT,
+    );
     hands.tasks.spawn(async { panic!("a bug") });
     let (_questions, asked) = mpsc::channel(1);
     let (approvals, _driver) = drive(state, hands, asked);
     let mut ui = approvals.attach().await;
     let end = timeout(Duration::from_secs(20), ui.next()).await;
     assert_eq!(end, Ok(None));
+    assert!(approvals.are_over());
 }
 
 /// What an earlier session ran is told, also by a session that does not start.
@@ -139,7 +155,7 @@ async fn cp03_work_that_died_is_waited_for_forever() {
 fn cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back() {
     let fields = ["empty", "/opt/bin/tool", "/opt/lib/tool", "", "two\nlines"];
     let command = HostCommand::from_fields(&fields).unwrap();
-    let id = RequestId {
+    let id = rules::RequestId {
         process: 1,
         number: 2,
     };
@@ -151,5 +167,5 @@ fn cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back() {
         directory: Directory::Empty,
     };
     let told = super::super::unknown(&OpenError::Full { unknown });
-    assert_eq!(told, [(id, what)]);
+    assert_eq!(told, [(sent(id), what)]);
 }
