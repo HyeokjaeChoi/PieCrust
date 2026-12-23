@@ -134,6 +134,19 @@ pub(crate) fn cp11_ui_that_comes_while_the_session_ends_finds_none() -> Tried {
     next.end()
 }
 
+/// Waits until the session has come to rest for the first time and is on the disk. The UIs are
+/// told before.
+fn until_kept(home: &Home, id: &str) -> Tried {
+    let lock = home.places.lock(&id.parse().map_err(said)?);
+    let view = lock.with_file_name("view.json");
+    let patience = Instant::now() + PATIENCE;
+    while !view.exists() {
+        check(Instant::now() < patience, "no view", &view)?;
+        thread::yield_now();
+    }
+    Ok(())
+}
+
 pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [done(), done()])?;
@@ -142,13 +155,7 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     let mut ui = home.open(Open::Existing(id.to_string()))?;
     ui.turn()?;
     let before = words(&ui.session);
-    // It is written while the UI is told already.
-    let view = home.places.lock(&id).with_file_name("view.json");
-    let patience = Instant::now() + PATIENCE;
-    while !view.exists() {
-        check(Instant::now() < patience, "no view", &view)?;
-        thread::yield_now();
-    }
+    until_kept(&home, id.as_str())?;
     process.kill().map_err(said)?; // SIGKILL
     process.wait().map_err(said)?;
 
@@ -206,6 +213,7 @@ pub(crate) fn cp11_continued_session_has_forgotten_the_conversation() -> Tried {
             bash("echo remembered > file; cat file"),
             Reply::Message(vec![Block::Text("the first answer")]),
             Reply::Message(vec![Block::Text("the second answer")]),
+            bash("sleep 1000"),
         ],
     )?;
     let mut ui = home.open(home.new_session())?;
@@ -236,7 +244,15 @@ pub(crate) fn cp11_continued_session_has_forgotten_the_conversation() -> Tried {
         "what the model is told",
         sent,
     )?;
-    again.end()
+
+    // Nor what was said in a turn that the end of the session cut off.
+    let cut_off = |session: &Session| words(session).contains(&"> cut off".to_owned());
+    again.submit("cut off")?;
+    again.until(cut_off)?;
+    again.end()?;
+    let mut last = home.open(Open::Existing(ui.id))?;
+    check(cut_off(&last.session), "the last prompt", &last.session)?;
+    last.end()
 }
 
 /// The same program under another signature is another file, as after a new build.
@@ -292,7 +308,7 @@ pub(crate) fn cp11_process_of_another_build_is_not_noticed() -> Tried {
 }
 
 /// A harness that counts aloud, each number in a write of its own, until it gets a prompt. Then
-/// it says one last thing.
+/// it says one last thing and rests.
 fn counting(root: &Root) -> Tried<PathBuf> {
     harness(
         root,
@@ -301,6 +317,9 @@ fn counting(root: &Root) -> Tried<PathBuf> {
         read -r prompt
         kill $!; wait
         say 'the end'
+        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        echo '{"type":"agent_start"}'
+        echo '{"type":"agent_settled","aborted":false}'
         exec sleep 1000"#,
     )
 }
@@ -345,8 +364,12 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
     let mut reads = Raw::attach(&home, &sleeps.id)?;
     read_past_the_limit(&mut reads)?;
     reads.send(&ToSession::Submit("stop".to_owned()))?;
-    // It is given what was on its way when it was cut, and then the whole session.
+    // Now the only UI is one that was cut and has not come back, and the session rests. It has
+    // to wait.
+    drop(reads);
     let id = sleeps.id.clone();
+    until_kept(&home, &id)?;
+    // It is given what was on its way when it was cut, and then the whole session.
     sleeps.id.clear();
     while sleeps.id.is_empty() {
         sleeps.next()?;
@@ -366,16 +389,26 @@ pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
         r#"exec yes "{\"type\":\"extension_ui_request\",\"id\":\"1\",\"method\":\"notify\",\"message\":\"$(printf '%4000s' x)\"}""#,
     )?)?;
     let mut ui = home.open(home.new_session())?;
-    // Until the pipe and the queue behind it are full. Later the state itself is large, and a
-    // debug build takes its time to write and read it.
+    // Until the pipe and the queue behind it are full.
     for _ in 0..100 {
         ui.next()?;
     }
-    let begin = Instant::now();
-    let mut late = Raw::attach(&home, &ui.id)?;
-    let waited = begin.elapsed();
-    check(waited < Duration::from_secs(1), "attached after", waited)?;
-    late.send(&ToSession::End)?;
+    // Other tests run beside this one, so one slow time says nothing. The whole session is
+    // written by its first byte; to read it is slow in a debug build, and has nothing to do with
+    // the flood.
+    let mut waited = Vec::new();
+    for _ in 0..3 {
+        let (hello, token) = hello(&home, &ui.id)?;
+        let begin = Instant::now();
+        let mut raw = Raw::connect(&home, &ui.id)?;
+        raw.send(&ToSession::Hello { hello, token })?;
+        check(raw.receive()?.is_some(), "the hello", &raw.stream)?;
+        raw.stream.read_exact(&mut [0]).map_err(said)?;
+        waited.push(begin.elapsed());
+    }
+    let second = Duration::from_secs(1);
+    check(waited.iter().any(|one| *one < second), "waited", waited)?;
+    Raw::attach(&home, &ui.id)?.send(&ToSession::End)?;
     home.wait_for_the_end(&ui.id)
 }
 
