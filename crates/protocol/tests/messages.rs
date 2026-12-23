@@ -170,7 +170,10 @@ const TO_UI: &str = include_str!("../messages/v1-to-ui.jsonl");
 
 #[test]
 fn cp11_message_changes_without_a_new_version() {
-    let to_session = [ToSession::Submit("가\n\"\u{1b}".into()), ToSession::Abort];
+    let to_session = [
+        ToSession::Submit("가\n\"\u{1b}".into()),
+        ToSession::Abort(2),
+    ];
     let to_ui = [
         ToUi::Attached(Box::new(Attached {
             id: id(),
@@ -189,7 +192,7 @@ fn cp11_message_changes_without_a_new_version() {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
-            ToSession::Submit(_) | ToSession::Abort => {}
+            ToSession::Submit(_) | ToSession::Abort(_) => {}
         }
     }
     for kind in &to_ui {
@@ -297,8 +300,10 @@ fn cp11_message_that_is_not_understood_is_guessed_at() {
         "null",
         "\"Quit\"",
         "\"End\" \"End\"",
-        r#"{"End":null,"Abort":null}"#,
+        r#"{"End":null,"Abort":1}"#,
         r#"{"Submit":1}"#,
+        "\"Abort\"",
+        r#"{"Abort":-1}"#,
         r#"{"Submit":"a","Submit":"b"}"#,
         r#"{"Hello":{"hello":{"protocol":1,"build":""}}}"#,
         r#"{"Hello":{"hello":{"protocol":1,"build":""},"token":"","more":1}}"#,

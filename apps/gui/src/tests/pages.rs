@@ -141,7 +141,7 @@ fn cp12_gui_escape_stops_work_that_is_out_of_sight() {
         assert_eq!(ui.sent(), []);
         assert_eq!(inputs(&ui), ["메시지"]);
         ui.press(Key::Escape);
-        assert_eq!(ui.sent(), [Command::Abort]);
+        assert_eq!(ui.sent(), [Command::Abort(0)]);
     }
 }
 

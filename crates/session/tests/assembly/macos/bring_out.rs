@@ -142,7 +142,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         check(
             first
                 .iter()
-                .all(|line| line.starts_with("Your branch \"main\" is at ")),
+                .all(|line| line.starts_with("branch \"main\"를 세션의 commit ")),
             "first",
             &first,
         )?;
@@ -156,7 +156,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         open.turn().await?;
         let second = hear(2).await?;
         check(
-            second[1].contains("not in your repository yet"),
+            second[1].contains("아직 저장소로 옮기지 못했습니다"),
             "second",
             &second,
         )?;

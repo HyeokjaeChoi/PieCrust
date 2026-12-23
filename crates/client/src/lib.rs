@@ -141,8 +141,10 @@ pub enum Update {
 pub enum Command {
     Submit(String),
     /// Stops the run and everything queued. While the session is idle it stops what earlier runs
-    /// left running, a server for example, so do not send it by accident then.
-    Abort,
+    /// left running, a server for example, so do not send it by accident then. It names the run
+    /// that the UI shows, by [`Session::run`], and does nothing if that one is over and none goes
+    /// on. [`Desk::stop`] sends it.
+    Abort(u64),
     /// Ends the session, whatever runs. `Turn::Ended` follows, and the link stays: another
     /// session can be opened.
     End,

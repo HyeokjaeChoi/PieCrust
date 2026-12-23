@@ -227,7 +227,7 @@ fn cp08_stop_key_waits_for_a_terminal_that_takes_no_output() {
         ))));
     }
     running.key(KeyCode::Esc);
-    assert_eq!(running.far.wait(), Some(Command::Abort));
+    assert_eq!(running.far.wait(), Some(Command::Abort(0)));
     // Leaving gives up on the frame as well.
     running.send(Message::Stop(7));
     assert_eq!(running.ui.join().unwrap(), 7);

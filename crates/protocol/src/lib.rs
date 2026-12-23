@@ -91,8 +91,9 @@ pub enum ToSession {
     /// A prompt of at most [`MAX_PROMPT`] bytes. It comes back as an event, or as
     /// [`ToUi::Returned`].
     Submit(String),
-    /// Stops the run and everything queued.
-    Abort,
+    /// Stops the run and everything queued. It names the run that the UI shows, by
+    /// [`Session::run`]: one that comes after that run is over does not reach the idle session.
+    Abort(u64),
 }
 
 /// From the session process to a UI.

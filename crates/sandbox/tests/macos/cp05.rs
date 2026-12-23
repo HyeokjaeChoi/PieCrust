@@ -266,7 +266,7 @@ fn cp05_probe_that_hangs_holds_the_start() -> Tried {
     assert!(took < Duration::from_secs(20), "{took:?}");
     assert_eq!(
         refusal.map(|refusal| refusal.to_string()).as_deref(),
-        Some("the sandbox probe did not run: it did not end within 10 seconds")
+        Some("샌드박스를 시험하지 못했습니다: 10초 안에 끝나지 않았습니다")
     );
     // The end of the pipe: nobody holds it any more. A read that would wait is an error here.
     let mut said_inside = String::new();
@@ -286,11 +286,11 @@ fn cp05_probe_that_is_killed_refuses_without_a_reason() -> Tried {
     for (script, reason) in [
         (
             "kill -9 $$",
-            "the sandbox probe did not run: signal: 9 (SIGKILL)",
+            "샌드박스를 시험하지 못했습니다: signal: 9 (SIGKILL)",
         ),
         (
             "echo no such file >&2; exit 3",
-            "the sandbox probe did not run: exit status: 3: no such file",
+            "샌드박스를 시험하지 못했습니다: exit status: 3: no such file",
         ),
     ] {
         let helper = machine.root.join("app/helper");

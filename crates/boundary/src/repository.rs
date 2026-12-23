@@ -206,7 +206,7 @@ impl Held {
                 Ok(told) if told == line => return Ok(true),
                 Ok(_) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(false),
-                Err(RecvTimeoutError::Timeout) => return Err(problem("it did not end in time")),
+                Err(RecvTimeoutError::Timeout) => return Err(problem("제때 끝나지 않았습니다")),
             }
         }
     }
@@ -217,7 +217,7 @@ impl Held {
         }
         match self.hears("commit: ok")? {
             true => Ok(()),
-            false => Err(problem("the branch did not move")),
+            false => Err(problem("branch가 옮겨지지 않았습니다")),
         }
     }
 }
@@ -259,19 +259,19 @@ pub(crate) fn read_all<S: Write + Send + 'static>(
                 && io::copy(&mut stdout.take(limit + 1), &mut sink)? > limit
             {
                 return Err(io::Error::other(format!(
-                    "it wrote more than {limit} bytes"
+                    "출력이 {limit}바이트를 넘었습니다"
                 )));
             }
             let said = listening
                 .join()
-                .map_err(|_| io::Error::other("the reader of stderr is gone"))??;
+                .map_err(|_| io::Error::other("stderr를 읽지 못했습니다"))??;
             Ok((sink, said))
         })
     };
     // The receiver is gone if the time was up.
     thread::Builder::new().spawn(move || drop(tell.send(read())))?;
     told.recv_timeout(until.saturating_duration_since(Instant::now()))
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "it did not end in time"))?
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "제때 끝나지 않았습니다"))?
 }
 
 /// Reads a file that has to be small. `None` if it is not there.
@@ -285,7 +285,7 @@ pub(crate) fn small(path: &Path) -> Result<Option<Vec<u8>>, String> {
         .read_to_end(&mut content)
         .map_err(at(path))?;
     if content.len() as u64 > SMALL {
-        return Err(format!("{} is too long", path.display()));
+        return Err(format!("{}이 너무 깁니다", path.display()));
     }
     Ok(Some(content))
 }
@@ -345,7 +345,7 @@ impl Host {
             Some(branch) if branch.starts_with("refs/heads/") => {}
             None if host.start.is_some() => {}
             _ => {
-                let problem = "its HEAD names neither a branch nor a commit";
+                let problem = "HEAD가 branch도 commit도 가리키지 않습니다";
                 return Err(problem.to_owned().into());
             }
         }
@@ -435,7 +435,7 @@ impl Host {
         if resolved == self.git_dir && inode == self.inode {
             Ok(())
         } else {
-            Err(format!("{} was replaced", self.git_dir.display()))
+            Err(format!("{}이 도중에 바뀌었습니다", self.git_dir.display()))
         }
     }
 
@@ -468,9 +468,7 @@ impl Host {
                 }
             }
             if stores.len() > STORES {
-                return Err("it borrows objects from too many repositories"
-                    .to_owned()
-                    .into());
+                return Err("너무 많은 저장소에서 object를 빌립니다".to_owned().into());
             }
         }
         Ok(stores)

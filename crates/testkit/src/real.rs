@@ -37,6 +37,10 @@ impl RealHome {
             model: FakeAnthropic::start_tls(script)?,
         };
         fs::create_dir(made.workspace())?;
+        made.git(&["init", "-q", "-b", "main"])?;
+        fs::write(made.workspace().join("README"), "하나\n둘\n")?;
+        made.git(&["add", "."])?;
+        made.git(&["commit", "-q", "-m", "처음"])?;
         fs::create_dir(made.home.join("bin"))?;
         let program = built("examples/made-up-world")?;
         for name in ["piecrust-session", "piecrust-inside"] {
@@ -68,6 +72,23 @@ impl RealHome {
             program: self.home.join("bin/piecrust-session"),
             home: self.home.clone(),
         }
+    }
+
+    /// The user's own git in the workspace, with no setting of the machine.
+    pub fn git(&self, arguments: &[&str]) -> io::Result<String> {
+        #[expect(clippy::disallowed_methods, reason = "plays the user's git")]
+        let answer = Command::new("/usr/bin/git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(arguments)
+            .current_dir(self.workspace())
+            .env("HOME", &self.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()?;
+        if !answer.status.success() {
+            let said = String::from_utf8_lossy(&answer.stderr).into_owned();
+            return Err(io::Error::other(said));
+        }
+        String::from_utf8(answer.stdout).map_err(io::Error::other)
     }
 
     /// The program of a UI, beside the programs that it looks for. `name` as cargo builds it.

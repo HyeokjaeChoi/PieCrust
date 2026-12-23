@@ -77,7 +77,7 @@ fn cp08_stop_key_ends_a_server_that_an_earlier_run_left() {
     ui.key(KeyCode::Esc, NONE);
     ui.key(KeyCode::Esc, NONE);
     ui.ctrl('c');
-    assert_eq!(ui.sent(), [Command::Abort]);
+    assert_eq!(ui.sent(), [Command::Abort(1)]);
     assert!(!ui.app.is_done());
 }
 

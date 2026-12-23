@@ -453,7 +453,7 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
     let Some(output) = run_within(command, PROBE_PATIENCE).map_err(no_sandbox)? else {
         let seconds = PROBE_PATIENCE.as_secs();
         return Err(Refusal::NoSandbox(format!(
-            "it did not end within {seconds} seconds"
+            "{seconds}초 안에 끝나지 않았습니다"
         )));
     };
     let status = output.status;

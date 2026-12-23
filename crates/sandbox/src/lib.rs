@@ -203,29 +203,33 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unsupported => f.write_str(
-                "PieCrust has no sandbox for this operating system yet, so no session starts",
+                "이 운영체제에는 아직 PieCrust의 샌드박스가 없어 세션을 시작하지 않습니다",
             ),
             Self::Unresolved(path) => {
-                write!(f, "{} is not on disk or is not UTF-8", path.display())
+                write!(
+                    f,
+                    "{}이 디스크에 없거나 이름이 UTF-8이 아닙니다",
+                    path.display()
+                )
             }
-            Self::NoSandbox(said) => write!(f, "the sandbox probe did not run: {said}"),
+            Self::NoSandbox(said) => write!(f, "샌드박스를 시험하지 못했습니다: {said}"),
             Self::GitDirMoved(git_dir) => write!(
                 f,
-                "{} was replaced while the session started. Start it again",
+                "세션을 시작하는 동안 {}이 바뀌었습니다. 다시 시작하세요",
                 git_dir.display()
             ),
             Self::RepositoryInWorkspace(head) => write!(
                 f,
-                "{} could make git take the workspace itself for a repository: rename it",
+                "{} 때문에 git이 워크스페이스 자체를 저장소로 볼 수 있습니다. 이름을 바꾸세요",
                 head.display()
             ),
             Self::FileSystem(place, kind) => write!(
                 f,
-                "{} is on a disk of the kind {kind}. There, code inside could make a repository \
-                 that PieCrust does not notice. Move it to an APFS disk",
+                "{}이 있는 디스크의 형식이 {kind}입니다. 거기서는 안의 코드가 PieCrust 모르게 \
+                 저장소를 만들 수 있습니다. APFS 디스크로 옮기세요",
                 place.display()
             ),
-            Self::Launch(refusal) => write!(f, "the session may not start: {refusal:?}"),
+            Self::Launch(refusal) => write!(f, "세션을 시작할 수 없습니다: {refusal}"),
         }
     }
 }

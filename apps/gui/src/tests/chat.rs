@@ -151,7 +151,7 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
 fn cp12_gui_work_cannot_be_stopped() {
     let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(3));
     ui.press(Key::Escape);
-    assert_eq!(ui.sent(), [Command::Abort]);
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
     // Esc ends the composition first.
     ui.window
         .ime(Ime::Preedit("하".into(), Some((3, 3)), Vec::new()));
@@ -165,7 +165,7 @@ fn cp12_gui_work_cannot_be_stopped() {
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.events(fixtures::stream_without_breaks(3));
     ui.click("button", "작업 중단");
-    assert_eq!(ui.sent(), [Command::Abort]);
+    assert_eq!(ui.sent(), [Command::Abort(1)]);
     // Nothing runs, so there is nothing to stop. An abort would end what earlier runs left.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.press(Key::Escape);

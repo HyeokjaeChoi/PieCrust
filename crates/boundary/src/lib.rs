@@ -193,14 +193,16 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Process(problem) => write!(f, "PieCrust cannot run here: {problem}"),
+            Self::Process(problem) => {
+                write!(f, "여기서는 PieCrust를 실행할 수 없습니다: {problem}")
+            }
             Self::Key(problem) => write!(
                 f,
-                "no LLM key: {problem}. Store one with: security add-generic-password \
-                 -s {KEY_SERVICE} -a {KEY_ACCOUNT} -T \"\" -w\nThe empty -T lets no program read it \
-                 without asking you, `security` itself neither. An older entry keeps its own list, \
-                 so take it away first with: security delete-generic-password -s {KEY_SERVICE} \
-                 -a {KEY_ACCOUNT}"
+                "LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: security \
+                 add-generic-password -s {KEY_SERVICE} -a {KEY_ACCOUNT} -T \"\" -w\n-T를 비워 두면 \
+                 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
+                 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
+                 delete-generic-password -s {KEY_SERVICE} -a {KEY_ACCOUNT}"
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -211,8 +213,7 @@ impl fmt::Display for Refusal {
             Self::PolicyFile { file, problem } => {
                 write!(
                     f,
-                    "the policy file {} cannot be read: {problem}. It must be a text file itself, \
-                     not a link to one",
+                    "정책 파일 {}을 읽을 수 없습니다: {problem}. link가 아닌 텍스트 파일이어야 합니다",
                     file.display()
                 )
             }
@@ -226,22 +227,22 @@ impl fmt::Display for Refusal {
             ),
             Self::Git(link) => write!(
                 f,
-                "{} is a link, or the repository it names does not list this folder as its \
-                 worktree. Start the session in the main checkout, or make the worktree with git",
+                "{}이 link이거나, 거기 적힌 저장소가 이 폴더를 worktree로 알지 못합니다. 원래 \
+                 checkout에서 시작하거나 git으로 worktree를 만드세요",
                 link.display()
             ),
             Self::Repository { git_dir, problem } => write!(
                 f,
-                "the repository {} cannot be used: {problem}",
+                "저장소 {}을 쓸 수 없습니다: {problem}",
                 git_dir.display()
             ),
-            Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
+            Self::Proxy(problem) => write!(f, "proxy가 시작되지 않았습니다: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
-            Self::Harness(problem) => write!(f, "pi did not start: {problem}"),
+            Self::Harness(problem) => write!(f, "pi가 시작되지 않았습니다: {problem}"),
             Self::TooSlow => write!(
                 f,
-                "the session did not start in time. A disk that does not answer, such as a network \
-                 volume, can be the reason"
+                "세션이 제때 시작되지 않았습니다. 네트워크 볼륨처럼 응답하지 않는 디스크 때문일 수 \
+                 있습니다"
             ),
         }
     }
@@ -286,7 +287,7 @@ mod tests {
     /// entry that was made so keeps its list.
     #[test]
     fn cp06_advice_for_the_key_lets_every_program_read_it() {
-        let advice = Refusal::Key("it is not there".to_owned()).to_string();
+        let advice = Refusal::Key("항목이 없습니다".to_owned()).to_string();
         let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n";
         assert!(advice.contains(command), "{advice}");
         assert!(!advice.contains("-U"), "{advice}");
