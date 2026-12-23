@@ -386,7 +386,14 @@ pub(crate) fn cp04_work_that_the_session_put_aside_is_lost() -> Tried {
         same("the newest", &*seen, "again\n")?;
         same("the directory", entries(&machine.place.path("r"))?, vec![])?;
     }
-    Ok(())
+    // What cannot be read is not taken for nothing.
+    let machine = Machine::new()?;
+    machine.host(edit)?;
+    let broken = "git stash -q; unlink $(git rev-parse --git-dir)/logs/refs/stash";
+    let (started, _) = machine.session(broken)?;
+    let left = machine.end(started).1;
+    let left = left.err().ok_or("no word about the stash")?;
+    check(left.directory.exists(), "the directory", left)
 }
 
 pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {

@@ -329,13 +329,21 @@ impl Session {
 
     /// Every entry of the session's stash, the newest first.
     fn stash(&self) -> Result<Vec<(String, String)>, NotBrought> {
-        let asked = ["rev-list", "--walk-reflogs", STASH, "--"];
-        let (code, listed) = self.confined(&asked, Vec::new(), LISTING_LIMIT)?;
-        // It fails if there is no stash.
-        let listed = if code == 0 { listed } else { Vec::new() };
-        Ok(String::from_utf8_lossy(&listed)
-            .lines()
-            .enumerate()
+        let there = ["for-each-ref", "--format=%(objectname)", STASH];
+        let entries = ["rev-list", "--walk-reflogs", STASH, "--"];
+        let (found, newest) = self.confined(&there, Vec::new(), LISTING_LIMIT)?;
+        if found == 0 && newest.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (read, listed) = self.confined(&entries, Vec::new(), LISTING_LIMIT)?;
+        let listed = String::from_utf8_lossy(&listed);
+        let is_id = |line: &str| line.bytes().all(|byte| byte.is_ascii_hexdigit());
+        // The directory is removed after this, so what cannot be read may not count as nothing.
+        if (found, read) != (0, 0) || listed.is_empty() || !listed.lines().all(is_id) {
+            return Err(problem("the session's stash cannot be read").into());
+        }
+        let entries = listed.lines().enumerate();
+        Ok(entries
             .map(|(index, commit)| (format!("{STASH}/{index}"), commit.to_owned()))
             .collect())
     }
@@ -480,7 +488,8 @@ impl Session {
             branches.push(("HEAD", commit));
         }
         if branches.len() + stash.len() > BRANCHES {
-            return Err(format!("the session made more than {BRANCHES} branches").into());
+            let problem = "the session made more branches and stash entries than";
+            return Err(format!("{problem} {BRANCHES}").into());
         }
         if branches.is_empty() {
             // Without a name `fetch` would choose one itself.
