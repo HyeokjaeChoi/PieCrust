@@ -1,14 +1,18 @@
 //! The request line: which requests may use the credential.
 
-use piecrust_policy::push::{Operation, Refusal, Request};
+use piecrust_policy::git::{Advertised, Forward, Refusal, Request};
 
-use crate::{Fixture, policy};
+use crate::{EMPTY_PACK, Fixture, NEW, OLD, packet, policy};
 
 const PUSH: &str = "git-receive-pack";
 
 fn read(method: &str, target: &str) -> Result<Result<Request, Refusal>, String> {
     let policy = policy("'github.com/Owner/Name.js', 'github.com/other/lib'")?;
-    Ok(Request::read(method, target, &policy))
+    Ok(Request::read(method, target, None, &policy))
+}
+
+fn refusal(method: &str, target: &str) -> Result<Option<Refusal>, String> {
+    Ok(read(method, target)?.err())
 }
 
 #[test]
@@ -30,7 +34,11 @@ fn cp06_unlisted_repository_gets_the_credential() -> Fixture {
             ("POST", PUSH),
         ] {
             let target = format!("/git/{path}/{rest}");
-            assert_eq!(read(method, &target)?, Err(expected.clone()), "{target}");
+            assert_eq!(
+                refusal(method, &target)?,
+                Some(expected.clone()),
+                "{target}"
+            );
         }
     }
     Ok(())
@@ -39,11 +47,23 @@ fn cp06_unlisted_repository_gets_the_credential() -> Fixture {
 #[test]
 fn cp06_empty_policy_gives_the_credential_to_a_repository() -> Fixture {
     let target = "/git/owner/name.git/git-receive-pack";
-    assert_eq!(
-        Request::read("POST", target, &policy("")?),
-        Err(Refusal::Repository("github.com/owner/name".to_owned()))
-    );
+    let refusal = Request::read("POST", target, None, &policy("")?).err();
+    let expected = Refusal::Repository("github.com/owner/name".to_owned());
+    assert_eq!(refusal, Some(expected));
     Ok(())
+}
+
+/// Everything that is sent to GitHub without a question.
+fn forwarded(request: Request) -> Result<Forward, String> {
+    match request {
+        Request::Refs(refs) => Ok(refs),
+        Request::Fetch(fetch) => {
+            let end = b"00000009done\n".to_vec();
+            let fetch = fetch.check(end, &Advertised::default());
+            fetch.map_err(|refusal| refusal.to_string())
+        }
+        Request::Push(_) => Err("a push".to_owned()),
+    }
 }
 
 /// GitHub answered each of these spellings of `git/git` with that repository.
@@ -55,35 +75,100 @@ fn cp06_other_spelling_of_a_listed_repository_is_another_one() -> Fixture {
         "Owner/Name.js.git",
         "OWNER/NAME.JS",
     ] {
-        let request = read("POST", &format!("/git/{path}/{PUSH}"))?;
+        let request = read("POST", &format!("/git/{path}/git-upload-pack"))?;
         let request = request.map_err(|refusal| format!("{path}: {refusal}"))?;
-        assert_eq!(request.repository().to_string(), "github.com/owner/name.js");
         // The request to GitHub has one spelling, whatever the client wrote.
-        assert_eq!(request.upstream(), "/owner/name.js.git/git-receive-pack");
+        assert_eq!(
+            forwarded(request)?.path,
+            "/owner/name.js.git/git-upload-pack"
+        );
     }
     Ok(())
 }
 
 #[test]
 fn cp06_git_request_is_taken_for_another_one() -> Fixture {
-    for (method, rest, operation) in [
-        (
-            "GET",
-            "info/refs?service=git-upload-pack",
-            Operation::FetchRefs,
-        ),
-        ("POST", "git-upload-pack", Operation::Fetch),
-        (
-            "GET",
-            "info/refs?service=git-receive-pack",
-            Operation::PushRefs,
-        ),
-        ("POST", "git-receive-pack", Operation::Push),
+    for (method, rest) in [
+        ("GET", "info/refs?service=git-upload-pack"),
+        ("POST", "git-upload-pack"),
+        ("GET", "info/refs?service=git-receive-pack"),
     ] {
         let request = read(method, &format!("/git/other/lib.git/{rest}"))?;
         let request = request.map_err(|refusal| format!("{rest}: {refusal}"))?;
-        assert_eq!(request.operation(), operation);
-        assert_eq!(request.upstream(), format!("/other/lib.git/{rest}"));
+        let forward = forwarded(request)?;
+        assert_eq!(forward.method, method);
+        assert_eq!(forward.path, format!("/other/lib.git/{rest}"));
+        assert_eq!(forward.body.is_empty(), method == "GET");
+    }
+    Ok(())
+}
+
+/// The path that is sent to is the one that was asked about, with two repositories listed.
+#[test]
+fn cp01_push_is_sent_to_another_repository_than_shown() -> Fixture {
+    for (path, shown, sent) in [
+        (
+            "OTHER/Lib",
+            "github.com/other/lib",
+            "/other/lib.git/git-receive-pack",
+        ),
+        (
+            "owner/name.js.git",
+            "github.com/owner/name.js",
+            "/owner/name.js.git/git-receive-pack",
+        ),
+    ] {
+        let request = read("POST", &format!("/git/{path}/{PUSH}"))?;
+        let Ok(Request::Push(reader)) = request else {
+            return Err(format!("{path}: {request:?}"));
+        };
+        let line = format!("{OLD} {NEW} refs/heads/main\0report-status");
+        let body = [packet(line.as_bytes()), b"0000".to_vec()].concat();
+        let commands = match reader.read(&body) {
+            Ok(piecrust_policy::git::Progress::Done(Some(commands), _)) => commands,
+            other => return Err(format!("{path}: {other:?}")),
+        };
+        let upload = commands.decide().map(crate::complete);
+        let upload = upload.map_err(|refusal| refusal.to_string())?;
+        assert_eq!(upload.push().repository().to_string(), shown);
+        let sending = upload.send();
+        assert_eq!(sending.path, sent);
+        assert_eq!(
+            sending.content_length,
+            (sending.section.len() + EMPTY_PACK.len()) as u64
+        );
+    }
+    Ok(())
+}
+
+/// Protocol 1 and whatever else a client writes there become protocol 0. A push has no
+/// version, and a header with one would change what its offer looks like.
+#[test]
+fn cp06_protocol_header_of_the_client_reaches_github() -> Fixture {
+    let policy = policy("'github.com/other/lib'")?;
+    for (header, expected) in [
+        (None, None),
+        (Some("version=2"), Some("version=2")),
+        (Some("version=1"), None),
+        (Some("version=0"), None),
+        (Some("version=2:x"), None),
+        (Some("Version=2"), None),
+        (Some(""), None),
+    ] {
+        for (method, rest) in [
+            ("GET", "info/refs?service=git-upload-pack"),
+            ("GET", "info/refs?service=git-receive-pack"),
+        ] {
+            let target = format!("/git/other/lib/{rest}");
+            let request = Request::read(method, &target, header, &policy);
+            let request = request.map_err(|refusal| refusal.to_string())?;
+            let expected = expected.filter(|_| rest.contains("upload"));
+            assert_eq!(
+                forwarded(request)?.git_protocol,
+                expected,
+                "{header:?} {rest}"
+            );
+        }
     }
     Ok(())
 }
@@ -169,8 +254,8 @@ fn cp06_request_that_git_never_sends_gets_the_credential() -> Fixture {
         ("POST", ""),
     ] {
         assert_eq!(
-            read(method, target)?,
-            Err(Refusal::Request),
+            refusal(method, target)?,
+            Some(Refusal::Request),
             "{method} {target}"
         );
     }

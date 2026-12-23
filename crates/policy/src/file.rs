@@ -91,11 +91,9 @@ pub enum PolicyError {
 /// A git repository the session may fetch from and push to. Shown as
 /// `github.com/owner/name` in lower case, which is how GitHub compares them.
 ///
-/// Outside this crate every value stands for a listed repository: [`Policy::parse`] and
-/// [`push::Request::read`](crate::push::Request::read) are where they come from. The latter
-/// is also what decides whether a request names one. Do not compare a URL with the text
-/// shown here: `https://github.com/Owner/Name.git` is the same repository and is not that
-/// text.
+/// A value is a name and no permission. [`git::Request::read`](crate::git::Request::read)
+/// decides whether a request is for a listed one. Do not compare a URL with the text shown
+/// here: `https://github.com/Owner/Name.git` is the same repository and is not that text.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Repository {
     owner: String,
@@ -103,7 +101,11 @@ pub struct Repository {
 }
 
 impl Repository {
-    fn parse(text: &str) -> Option<Self> {
+    /// The one place that decides which hosts there are. Before a second one is added, check
+    /// for it what holds for GitHub: it compares repositories without case, as this type does,
+    /// and branches with case, as [`push::Branch`](crate::push::Branch) does. git's own server
+    /// on a disk that knows no case moved `main` after a push to `MAIN`.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split('/');
         let (Some(host), Some(owner), Some(name), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -258,7 +260,7 @@ impl Policy {
     }
 
     /// Whether a request is for one of these is decided by
-    /// [`push::Request::read`](crate::push::Request::read).
+    /// [`git::Request::read`](crate::git::Request::read).
     pub fn repositories(&self) -> &BTreeSet<Repository> {
         &self.repositories
     }

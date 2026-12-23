@@ -1,25 +1,27 @@
 //! The ref updates, line by line.
 
-use piecrust_policy::push::{CommandReader, Progress, Refusal, check_pack};
+use piecrust_policy::git::{Progress, Refusal};
 
-use crate::{CAPABILITIES, Fixture, NEW, OLD, Outcome, ZERO, asked, body, outcome, packet, update};
+use crate::{
+    CAPABILITIES, Fate, Fixture, NEW, OLD, ZERO, asked, body, fate, packet, reader, update,
+};
 
 /// 32 KiB of packets.
 const LIMIT: usize = 32_768;
 
-fn with(capabilities: &str) -> Outcome {
-    outcome(&body([format!(
+fn with(capabilities: &str) -> Fate {
+    fate(&body([format!(
         "{OLD} {NEW} refs/heads/main\0{capabilities}"
     )]))
 }
 
-fn unknown(capability: &str) -> Outcome {
-    Outcome::Unreadable(Refusal::Capability(capability.to_owned()))
+fn unknown(capability: &str) -> Fate {
+    Fate::Unreadable(Refusal::Capability(capability.to_owned()))
 }
 
 #[test]
 fn cp01_line_with_two_readings_is_accepted() {
-    let malformed = Outcome::Unreadable(Refusal::Command);
+    let malformed = Fate::Unreadable(Refusal::Command);
     let upper = NEW.to_uppercase();
     for line in [
         // git reads upper case, another server may not.
@@ -58,13 +60,13 @@ fn cp01_line_with_two_readings_is_accepted() {
         format!("{OLD} {NEW} main\0{CAPABILITIES}"),
         format!("{OLD} {NEW} Refs/heads/main\0{CAPABILITIES}"),
     ] {
-        assert_eq!(outcome(&body([&line])), malformed, "{line:?}");
+        assert_eq!(fate(&body([&line])), malformed, "{line:?}");
     }
 }
 
 #[test]
 fn cp01_second_line_hides_from_the_reader() {
-    let malformed = Outcome::Unreadable(Refusal::Command);
+    let malformed = Fate::Unreadable(Refusal::Command);
     for second in [
         // git takes capabilities from every line that has a NUL in it.
         format!("{ZERO} {NEW} refs/heads/x\0 push-options"),
@@ -74,7 +76,7 @@ fn cp01_second_line_hides_from_the_reader() {
         "ci.skip".to_owned(),
     ] {
         let body = body([update("refs/heads/main"), second.clone()]);
-        assert_eq!(outcome(&body), malformed, "{second:?}");
+        assert_eq!(fate(&body), malformed, "{second:?}");
     }
 }
 
@@ -158,13 +160,10 @@ fn cp02_unknown_or_repeated_capability_is_accepted() {
 #[test]
 fn cp02_client_that_cannot_be_told_of_a_refusal_is_asked_about() {
     for capabilities in ["", " ", " side-band-64k agent=x"] {
-        assert_eq!(with(capabilities), Outcome::Unreadable(Refusal::NoReport));
+        assert_eq!(with(capabilities), Fate::Unreadable(Refusal::NoReport));
     }
     let bare = format!("{OLD} {NEW} refs/heads/main");
-    assert_eq!(
-        outcome(&body([bare])),
-        Outcome::Unreadable(Refusal::NoReport)
-    );
+    assert_eq!(fate(&body([bare])), Fate::Unreadable(Refusal::NoReport));
 }
 
 #[test]
@@ -182,7 +181,7 @@ fn cp02_deletion_or_second_command_is_asked_about() {
         (body([update("refs/heads")]), Refusal::NotABranch),
         (shallow, Refusal::Shallow),
     ] {
-        assert_eq!(outcome(&body), Outcome::Refused(refusal));
+        assert_eq!(fate(&body), Fate::Refused(refusal));
     }
     // A shallow line has an object ID and nothing else.
     for line in [
@@ -191,30 +190,16 @@ fn cp02_deletion_or_second_command_is_asked_about() {
         format!("shallow {OLD}\0{CAPABILITIES}"),
     ] {
         let body = body([line.clone(), update("refs/heads/main")]);
-        assert_eq!(
-            outcome(&body),
-            Outcome::Unreadable(Refusal::Command),
-            "{line:?}"
-        );
+        assert_eq!(fate(&body), Fate::Unreadable(Refusal::Command), "{line:?}");
     }
 }
 
 #[test]
 fn cp02_list_without_commands_is_asked_about() {
-    assert_eq!(outcome(b"0000"), Outcome::Nothing(4));
-    assert_eq!(outcome(b"0000PACK"), Outcome::Nothing(4));
+    assert_eq!(fate(b"0000"), Fate::Nothing(4));
+    assert_eq!(fate(b"0000PACK"), Fate::Nothing(4));
     let shallow = body([format!("shallow {OLD}")]);
-    assert_eq!(outcome(&shallow), Outcome::Nothing(shallow.len() - 4));
-}
-
-#[test]
-fn cp02_push_without_a_pack_is_asked_about() {
-    for bytes in [0, 31, (2 << 30) + 1, u64::MAX] {
-        assert_eq!(check_pack(bytes), Err(Refusal::Pack), "{bytes}");
-    }
-    for bytes in [32, 2 << 30] {
-        assert_eq!(check_pack(bytes), Ok(()), "{bytes}");
-    }
+    assert_eq!(fate(&shallow), Fate::Nothing(shallow.len() - 4));
 }
 
 /// Such an update could be carried out again and again.
@@ -222,10 +207,7 @@ fn cp02_push_without_a_pack_is_asked_about() {
 fn cp03_update_that_changes_nothing_is_accepted() {
     for id in [OLD, ZERO] {
         let line = format!("{id} {id} refs/heads/main\0{CAPABILITIES}");
-        assert_eq!(
-            outcome(&body([line])),
-            Outcome::Unreadable(Refusal::Command)
-        );
+        assert_eq!(fate(&body([line])), Fate::Unreadable(Refusal::Command));
     }
 }
 
@@ -257,8 +239,8 @@ fn cp01_name_that_git_refuses_is_accepted() {
         "refs//heads/a",
         "refs/./heads/a",
     ] {
-        let malformed = Outcome::Unreadable(Refusal::Command);
-        assert_eq!(outcome(&body([update(name)])), malformed, "{name:?}");
+        let malformed = Fate::Unreadable(Refusal::Command);
+        assert_eq!(fate(&body([update(name)])), malformed, "{name:?}");
     }
 }
 
@@ -287,14 +269,27 @@ fn cp01_branch_is_shown_that_looks_like_another() {
         "main\u{a0}",
         "\u{d7a4}",
         "\u{abff}",
+        // A shell runs these where a script pastes the name in, and reads the quotes.
+        "a$(id)",
+        "a`id`",
+        "a;id",
+        "a|id",
+        "a&id",
+        "a>id",
+        "a<id",
+        "a'id",
+        "a\"id",
+        "a{id,x}",
+        // Each of them alone.
+        "a$",
+        "a(",
+        "a)",
+        "a{",
+        "a}",
     ];
     for name in misleading {
         let body = body([update(&format!("refs/heads/{name}"))]);
-        assert_eq!(
-            outcome(&body),
-            Outcome::Refused(Refusal::BranchName),
-            "{name:?}"
-        );
+        assert_eq!(fate(&body), Fate::Refused(Refusal::BranchName), "{name:?}");
     }
     let mut not_utf8 = update("refs/heads/mainXX").into_bytes();
     let place = not_utf8
@@ -302,10 +297,7 @@ fn cp01_branch_is_shown_that_looks_like_another() {
         .position(|byte| *byte == b'X')
         .unwrap_or_default();
     not_utf8.splice(place..place + 2, [0xc3, 0x28]);
-    assert_eq!(
-        outcome(&body([not_utf8])),
-        Outcome::Refused(Refusal::BranchName)
-    );
+    assert_eq!(fate(&body([not_utf8])), Fate::Refused(Refusal::BranchName));
 }
 
 #[test]
@@ -315,7 +307,7 @@ fn cp01_ordinary_branch_name_is_refused_or_changed() -> Fixture {
         "Main",
         "feature/a-b_c.d",
         "dependabot/npm_and_yarn/@types/node-20",
-        "user's#1+2=3!%&(x),\"y\";<z>|$`{}",
+        "user#1+2=3!%,x_y",
         "@",
         "head",
         "a-",
@@ -340,8 +332,8 @@ fn cp01_ref_name_limit_is_off_by_one() {
     // GitHub counts the whole ref: "refs longer than 255 bytes are not allowed".
     let name = |length: usize| format!("refs/heads/{}", "a".repeat(length - 11));
     assert!(asked(&body([update(&name(255))])).is_some());
-    let malformed = Outcome::Unreadable(Refusal::Command);
-    assert_eq!(outcome(&body([update(&name(256))])), malformed);
+    let malformed = Fate::Unreadable(Refusal::Command);
+    assert_eq!(fate(&body([update(&name(256))])), malformed);
 }
 
 #[test]
@@ -358,16 +350,16 @@ fn cp01_endless_command_list_fills_memory() {
     let last = |length: usize| command(&"x".repeat(length - command("").len()));
     let left = LIMIT - section.len();
     for (length, expected) in [
-        (left, Outcome::Refused(Refusal::Several)),
-        (left + 1, Outcome::Unreadable(Refusal::TooLong)),
+        (left, Fate::Refused(Refusal::Several)),
+        (left + 1, Fate::Unreadable(Refusal::TooLong)),
     ] {
         let body = [&section[..], &last(length), b"0000PACK"].concat();
-        assert_eq!(outcome(&body), expected);
+        assert_eq!(fate(&body), expected);
     }
     // The announced length is enough: nothing of the line has to arrive.
-    assert_eq!(outcome(b"ffff"), Outcome::Unreadable(Refusal::TooLong));
-    assert_eq!(outcome(b"8001"), Outcome::Unreadable(Refusal::TooLong));
-    assert_eq!(outcome(b"8000"), Outcome::Unfinished);
+    assert_eq!(fate(b"ffff"), Fate::Unreadable(Refusal::TooLong));
+    assert_eq!(fate(b"8001"), Fate::Unreadable(Refusal::TooLong));
+    assert_eq!(fate(b"8000"), Fate::Unfinished);
 }
 
 /// Every packet length but the right one, in front of the same bytes.
@@ -378,12 +370,13 @@ fn cp01_broken_framing_is_read_as_a_push() -> Fixture {
     let right = whole.len() - 8;
     for size in (0..=0xffff).filter(|size| *size != right) {
         let body = [format!("{size:04x}").as_bytes(), rest].concat();
-        match (size, outcome(&body)) {
-            (0, Outcome::Nothing(4)) => {}
-            (1..=4, Outcome::Unreadable(Refusal::Framing)) => {}
-            (5.., Outcome::Unreadable(_)) if size < right + 8 || size > LIMIT => {}
+        match (size, fate(&body)) {
+            (0, Fate::Nothing(4)) => {}
+            // A delimiter has a meaning only in a fetch.
+            (1..=4, Fate::Unreadable(Refusal::Framing)) => {}
+            (5.., Fate::Unreadable(_)) if size < right + 8 || size > LIMIT => {}
             // It waits for bytes that a longer body could still bring.
-            (5.., Outcome::Unfinished) if size > right => {}
+            (5.., Fate::Unfinished) if size > right => {}
             (_, other) => return Err(format!("{size:04x}: {other:?}")),
         }
     }
@@ -394,11 +387,7 @@ fn cp01_broken_framing_is_read_as_a_push() -> Fixture {
         for byte in (0..=u8::MAX).filter(|byte| !matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
             let mut body = whole.clone();
             body.splice(place..=place, [byte]);
-            assert_eq!(
-                outcome(&body),
-                Outcome::Unreadable(Refusal::Framing),
-                "{byte:#x}"
-            );
+            assert_eq!(fate(&body), Fate::Unreadable(Refusal::Framing), "{byte:#x}");
         }
     }
     Ok(())
@@ -409,12 +398,9 @@ fn cp01_unfinished_command_list_is_decided() {
     let whole = body([format!("shallow {OLD}"), update("refs/heads/main")]);
     let section = whole.len() - 4;
     for end in 0..section {
-        assert_eq!(outcome(&whole[..end]), Outcome::Unfinished, "{end}");
+        assert_eq!(fate(&whole[..end]), Fate::Unfinished, "{end}");
     }
-    assert_eq!(
-        outcome(&whole[..section]),
-        Outcome::Refused(Refusal::Shallow)
-    );
+    assert_eq!(fate(&whole[..section]), Fate::Refused(Refusal::Shallow));
 }
 
 /// The bytes behind the flush packet are the caller's, to the last one.
@@ -424,15 +410,15 @@ fn cp01_pack_loses_a_byte() {
     let section = whole.len() - 4;
     for split in 0..=whole.len() {
         let (front, back) = whole.split_at(split);
-        let mut reader = CommandReader::default();
+        let mut commands = Some(reader());
         let mut pack = None;
         for piece in [front, back] {
             match pack.take() {
                 Some(before) => pack = Some([before, piece.to_vec()].concat()),
-                None => match std::mem::take(&mut reader).read(piece) {
-                    Ok(Progress::More(next)) => reader = next,
-                    Ok(Progress::Done(_, rest)) => pack = Some(rest.to_vec()),
-                    Err(refusal) => unreachable!("{refusal}"),
+                None => match commands.take().map(|reader| reader.read(piece)) {
+                    Some(Ok(Progress::More(next))) => commands = Some(next),
+                    Some(Ok(Progress::Done(_, rest))) => pack = Some(rest.to_vec()),
+                    other => unreachable!("{other:?}"),
                 },
             }
         }

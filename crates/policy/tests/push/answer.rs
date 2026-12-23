@@ -1,52 +1,36 @@
-//! What is written: the new request to GitHub, the refusal to git, and the shortened offer.
+//! What is written: the new request to GitHub and the refusals to git.
 
-use piecrust_policy::push::{OfferReader, Progress, Refusal};
+use piecrust_policy::git::{Fetch, Refusal};
 
-use crate::{Fixture, NEW, OLD, Outcome, ZERO, body, outcome, packet, read, update};
-
-/// The section that is sent for a body, as text.
-fn section(line: &str) -> Result<String, String> {
-    match outcome(&body([line])) {
-        Outcome::Asked(push, answer, _) => {
-            Ok(String::from_utf8_lossy(&push.command_section(answer)).into_owned())
-        }
-        other => Err(format!("{other:?}")),
-    }
-}
+use crate::{Fixture, NEW, OLD, ZERO, body, packet, pushed, read, update};
 
 fn refusal(lines: &[String], reason: &str) -> Result<Vec<u8>, String> {
-    let (outcome, commands) = read([body(lines).as_slice()]);
-    Ok(commands.ok_or(format!("{outcome:?}"))?.refuse(reason))
+    let (fate, decided) = read([body(lines).as_slice()]);
+    Ok(decided.ok_or(format!("{fate:?}"))?.0.refuse(reason))
 }
 
-/// GitHub took a request of this form in the spike (docs/evidence, S4).
+/// The same request for every client. GitHub took one of this form in the spike
+/// (docs/evidence, S4).
 #[test]
 fn cp01_new_request_differs_from_the_approved_push() -> Fixture {
     let main = "refs/heads/main";
-    for (line, expected) in [
-        (
-            format!("{OLD} {NEW} {main}\0 report-status-v2 side-band-64k quiet agent=evil"),
-            format!(
-                "00b1{OLD} {NEW} {main}\0 report-status-v2 side-band-64k quiet \
-                 object-format=sha1 agent=git/piecrust0000"
-            ),
-        ),
-        (
-            format!("{ZERO} {NEW} {main}\0 report-status atomic ofs-delta session-id=evil"),
-            format!(
-                "009a{ZERO} {NEW} {main}\0 report-status object-format=sha1 \
-                 agent=git/piecrust0000"
-            ),
-        ),
-        (
-            format!("{OLD} {NEW} {main}\0report-status report-status-v2 side-band-64k"),
-            format!(
-                "00ab{OLD} {NEW} {main}\0 report-status-v2 side-band-64k \
-                 object-format=sha1 agent=git/piecrust0000"
-            ),
-        ),
+    let sent = |old: &str| {
+        format!(
+            "00ae{old} {NEW} {main}\0 report-status side-band-64k quiet object-format=sha1 \
+             agent=git/piecrust0000"
+        )
+    };
+    for (old, capabilities) in [
+        (OLD, " report-status-v2 side-band-64k quiet agent=evil"),
+        (ZERO, " report-status atomic ofs-delta session-id=evil"),
+        (OLD, "report-status report-status-v2 side-band-64k"),
     ] {
-        assert_eq!(section(&line)?, expected);
+        let (_, upload) = pushed(&format!("{old} {NEW} {main}\0{capabilities}"))?;
+        let sending = upload.send();
+        assert_eq!(String::from_utf8_lossy(&sending.section), sent(old));
+        assert_eq!(sending.path, "/owner/name.git/git-receive-pack");
+        // The section and the 32 bytes of the pack.
+        assert_eq!(sending.content_length, 0xae + 4 + 32);
     }
     Ok(())
 }
@@ -105,63 +89,6 @@ fn cp02_long_refusal_does_not_fit_a_packet() -> Fixture {
     Ok(())
 }
 
-fn offer(answer: &[u8]) -> Result<Vec<u8>, Refusal> {
-    match OfferReader::default().read(answer)? {
-        Progress::Done(head, rest) => Ok([head.as_slice(), rest].concat()),
-        Progress::More(_) => Err(Refusal::Framing),
-    }
-}
-
-fn advertised(first: &str) -> Vec<u8> {
-    [
-        b"001f# service=git-receive-pack\n0000".as_slice(),
-        &packet(first.as_bytes()),
-        b"0000",
-    ]
-    .concat()
-}
-
-#[test]
-fn cp02_offer_of_an_empty_repository_is_refused_or_changed() -> Fixture {
-    // git offers capabilities on a line of their own where there is no ref.
-    let offered = advertised(&format!(
-        "{ZERO} capabilities^{{}}\0report-status push-options new-thing agent=github/x\n"
-    ));
-    let expected = advertised(&format!(
-        "{ZERO} capabilities^{{}}\0report-status agent=github/x\n"
-    ));
-    let filtered = offer(&offered).map_err(|refusal| refusal.to_string())?;
-    assert_eq!(
-        String::from_utf8_lossy(&filtered),
-        String::from_utf8_lossy(&expected)
-    );
-    // An answer in the format of another service or protocol, or no such answer.
-    for answer in [
-        b"001e# service=git-upload-pack\n0000".as_slice(),
-        b"001e# service=git-upload-pack\n00000006a\0",
-        b"001f# service=git-receive-pack\n0006a\x000000",
-        b"001f# service=git-receive-pack\n00000000",
-        b"001f# service=git-receive-pack\n0000000eversion 1\n",
-        b"000000000006a\0",
-        b"0006a\x0000000006a\0",
-        b"<html>",
-    ] {
-        let refused = offer(answer);
-        let text = String::from_utf8_lossy(answer);
-        let by_protocol = matches!(refused, Err(Refusal::Offer));
-        assert!(
-            by_protocol || matches!(refused, Err(Refusal::Framing)),
-            "{text}: {refused:?}"
-        );
-    }
-    assert_eq!(offer(b"<html>"), Err(Refusal::Framing));
-    assert_eq!(
-        offer(b"001f# service=git-receive-pack\n0000000eversion 1\n"),
-        Err(Refusal::Offer)
-    );
-    Ok(())
-}
-
 /// The user's git prints these. None may hold a character that git or a terminal obeys.
 #[test]
 fn cp02_refusal_cannot_be_shown_on_one_line() {
@@ -170,6 +97,7 @@ fn cp02_refusal_cannot_be_shown_on_one_line() {
         Refusal::Repository("github.com/owner/name".to_owned()),
         Refusal::Framing,
         Refusal::TooLong,
+        Refusal::Fetch,
         Refusal::Command,
         Refusal::Signed,
         Refusal::Capability("push-options".to_owned()),
@@ -199,4 +127,18 @@ fn cp02_refusal_cannot_be_shown_on_one_line() {
             .to_string()
             .contains("'x-y'")
     );
+}
+
+/// `git` prints "remote error: " and what follows `ERR `.
+#[test]
+fn cp06_reason_of_a_refused_fetch_breaks_the_answer() {
+    let cases = [
+        ("no\n0000\0\u{1b}[2J", "0011ERR no0000[2J"),
+        ("", "0008ERR "),
+    ];
+    for (reason, expected) in cases {
+        assert_eq!(Fetch::refuse(reason), expected.as_bytes());
+    }
+    let expected = format!("00d0ERR {}", "x".repeat(200));
+    assert_eq!(Fetch::refuse(&"x".repeat(5000)), expected.as_bytes());
 }

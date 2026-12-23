@@ -5,14 +5,15 @@
 use std::fmt::Debug;
 
 use piecrust_policy::display::DisplayText;
-use piecrust_policy::push::{OfferReader, Progress, Refusal};
+use piecrust_policy::git::{Advertised, Refusal, Request};
+use piecrust_policy::push::Push;
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::sample::{Index, select, subsequence};
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
-use crate::{Fixture, Outcome, ZERO, asked, body, outcome, packet, read, shown};
+use crate::{Fate, Fixture, ZERO, asked, body, fate, packet, policy, read, shown};
 
 fn forall<S: Strategy>(
     strategy: S,
@@ -126,7 +127,7 @@ fn pieces<'a>(bytes: &'a [u8], cuts: &[Index]) -> Vec<&'a [u8]> {
 #[test]
 fn cp01_answer_depends_on_how_the_body_was_cut() -> Fixture {
     forall((bytes(), vec(any::<Index>(), 0..12)), |(bytes, cuts)| {
-        let whole = outcome(&bytes);
+        let whole = fate(&bytes);
         prop_assert_eq!(&read(pieces(&bytes, &cuts)).0, &whole);
         prop_assert_eq!(&read(bytes.chunks(1)).0, &whole);
         Ok(())
@@ -138,7 +139,7 @@ fn cp01_answer_depends_on_how_the_body_was_cut() -> Fixture {
 #[test]
 fn cp01_something_is_asked_that_the_bytes_do_not_say() -> Fixture {
     forall(bytes(), |bytes| {
-        let Outcome::Asked(push, _, pack) = outcome(&bytes) else {
+        let Fate::Asked(push, pack) = fate(&bytes) else {
             return Ok(());
         };
         let (repository, branch, old, new) = shown(&push);
@@ -161,15 +162,19 @@ fn cp01_something_is_asked_that_the_bytes_do_not_say() -> Fixture {
     })
 }
 
+/// GitHub reads the new request as the push that was asked about, and so does the journal.
 #[test]
 fn cp01_written_and_read_push_disagree() -> Fixture {
     forall(push(), |lines| {
-        let Outcome::Asked(push, answer, _) = outcome(&body(lines)) else {
+        let (_, Some((_, Ok(upload)))) = read([body(lines).as_slice()]) else {
             return Ok(());
         };
-        let section = push.command_section(answer);
-        let again = Outcome::Asked(push, answer, section.len());
-        prop_assert_eq!(outcome(&section), again);
+        let push = upload.push().clone();
+        let fields = push.fields();
+        let restored = Push::from_fields(fields.each_ref().map(String::as_str));
+        prop_assert_eq!(restored.as_ref(), Some(&push));
+        let section = upload.send().section;
+        prop_assert_eq!(fate(&section), Fate::Asked(push, section.len()));
         Ok(())
     })
 }
@@ -217,19 +222,17 @@ fn cp02_offer_keeps_a_capability_that_is_refused_later() -> Fixture {
             b"0000",
         ]
         .concat();
-        let mut reader = OfferReader::default();
-        let mut head = None;
+        let failed = |error: String| TestCaseError::fail(error);
+        let policy = policy("'github.com/owner/name'").map_err(failed)?;
+        let target = "/git/owner/name/info/refs?service=git-receive-pack";
+        let Ok(Request::Refs(mut refs)) = Request::read("GET", target, None, &policy) else {
+            return Err(TestCaseError::fail("no refs"));
+        };
+        let mut head = Vec::new();
         for piece in pieces(&answer, &cuts) {
-            match &mut head {
-                Some(head) => Vec::extend_from_slice(head, piece),
-                None => match std::mem::take(&mut reader).read(piece) {
-                    Ok(Progress::More(next)) => reader = next,
-                    Ok(Progress::Done(start, rest)) => head = Some([&start, rest].concat()),
-                    Err(refusal) => return Err(TestCaseError::fail(refusal.to_string())),
-                },
-            }
+            let passed = refs.answer.read(piece, &mut Advertised::default());
+            head.extend(passed.map_err(|refusal| failed(refusal.to_string()))?);
         }
-        let head = head.unwrap_or_default();
         let kept = String::from_utf8_lossy(&head).into_owned();
         let kept = kept
             .split_once('\0')
@@ -242,8 +245,8 @@ fn cp02_offer_keeps_a_capability_that_is_refused_later() -> Fixture {
                 crate::NEW
             );
             let refused = matches!(
-                outcome(&body([line])),
-                Outcome::Unreadable(Refusal::Capability(_))
+                fate(&body([line])),
+                Fate::Unreadable(Refusal::Capability(_))
             );
             prop_assert_eq!(
                 kept.split(' ').any(|kept| kept == word),

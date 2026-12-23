@@ -1,4 +1,4 @@
-//! What git's client sends for a push, and what git's server does with it.
+//! What git's client sends for a push or a fetch, and what git's server does with it.
 //!
 //! `crates/policy/tests/fixtures/git_push_2.54.0.json` was written by this file. To record
 //! again, run its test and copy `git_push.json` from `CARGO_TARGET_TMPDIR`.
@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 use crate::harness::{GITHUB, Place, Request, SERVER, serve};
 
 /// Enough of a body to see where its pack begins.
-const KEPT: usize = 512;
+const KEPT: usize = 768;
 
-/// One push that nobody checks or changes on its way.
+/// One push or fetch that nobody checks or changes on its way.
 pub(crate) struct Scenario {
     pub(crate) name: &'static str,
     push: &'static [&'static str],
@@ -42,7 +42,25 @@ const DECLINED: Scenario = Scenario {
     ..PLAIN
 };
 
+const FETCH: Scenario = Scenario {
+    prepare: |place| {
+        place.done(SERVER, &["tag", "-a", "-m", "tag", "v1", "old"]);
+        place.commit_on_the_server();
+    },
+    ..PLAIN
+};
+
 const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "fetch_protocol_0",
+        push: &["-c", "protocol.version=0", "fetch", "--tags", "origin"],
+        ..FETCH
+    },
+    Scenario {
+        name: "fetch_protocol_2",
+        push: &["-c", "protocol.version=2", "fetch", "--tags", "origin"],
+        ..FETCH
+    },
     Scenario {
         name: "create_protocol_0",
         push: &["-c", "protocol.version=0", "push", "origin", "main:feature"],

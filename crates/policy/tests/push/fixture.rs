@@ -1,21 +1,21 @@
-//! Against the recording of git 2.54.0: what its client sent for one push after another,
-//! and what became of the refs of a server that carried them out unasked.
+//! Against the recording of git 2.54.0: what its client sent for one push or fetch after
+//! another, and what became of the refs of a server that carried them out unasked.
 
 use std::collections::BTreeMap;
 
-use piecrust_policy::push::{OfferReader, Operation, Progress, Refusal, Request, check_pack};
+use piecrust_policy::git::{Advertised, Forward, Refusal, Request};
 use serde_json::Value;
 
-use crate::{Fixture, OLD, Outcome, Shown, asked, outcome, packet, policy, read, shown};
+use crate::{Fate, Fixture, OLD, Shown, asked, fate, packet, policy, read, shown};
 
 const RECORDING: &str = include_str!("../fixtures/git_push_2.54.0.json");
 
 struct Exchange {
     method: String,
     target: String,
+    git_protocol: Option<String>,
+    /// The start of it. The pack of a push is mostly left out.
     body: Vec<u8>,
-    /// The body can be longer than what was kept of it.
-    body_length: usize,
     answer: Vec<u8>,
 }
 
@@ -88,8 +88,8 @@ fn one(push: &Value) -> Option<Recorded> {
         Some(Exchange {
             method: text(&value["method"])?,
             target: text(&value["target"])?,
+            git_protocol: text(&value["headers"]["git-protocol"]),
             body: bytes(&value["body"])?,
-            body_length: usize::try_from(value["body_length"].as_u64()?).ok()?,
             answer: bytes(&value["answer"])?,
         })
     };
@@ -125,17 +125,12 @@ fn cp01_push_is_shown_as_something_else_than_the_server_does() -> Fixture {
             new.clone(),
         );
         let push = recorded.push()?;
-        let Outcome::Asked(seen, _, pack) = outcome(&push.body) else {
-            return Err(format!("{name}: {:?}", outcome(&push.body)));
+        let Fate::Asked(seen, pack) = fate(&push.body) else {
+            return Err(format!("{name}: {:?}", fate(&push.body)));
         };
         assert_eq!(shown(&seen), expected, "{name}");
         assert_eq!(seen.may_drop_commits(), old.is_some(), "{name}");
         assert_eq!(push.body.get(pack..pack + 4), Some(&b"PACK"[..]), "{name}");
-        assert_eq!(
-            check_pack((push.body_length - pack) as u64),
-            Ok(()),
-            "{name}"
-        );
     }
     Ok(())
 }
@@ -161,19 +156,19 @@ fn cp01_request_says_that_it_is_forced_and_nobody_reads_it() -> Fixture {
 #[test]
 fn cp02_real_push_of_something_else_than_one_branch_is_asked_about() -> Fixture {
     let expected = BTreeMap::from([
-        ("refused_deletion", Outcome::Refused(Refusal::Deletion)),
-        ("refused_tag", Outcome::Refused(Refusal::NotABranch)),
-        ("refused_note", Outcome::Refused(Refusal::NotABranch)),
-        ("refused_two", Outcome::Refused(Refusal::Several)),
-        ("refused_shallow", Outcome::Refused(Refusal::Shallow)),
+        ("refused_deletion", Fate::Refused(Refusal::Deletion)),
+        ("refused_tag", Fate::Refused(Refusal::NotABranch)),
+        ("refused_note", Fate::Refused(Refusal::NotABranch)),
+        ("refused_two", Fate::Refused(Refusal::Several)),
+        ("refused_shallow", Fate::Refused(Refusal::Shallow)),
         (
             "refused_option",
-            Outcome::Unreadable(Refusal::Capability("push-options".to_owned())),
+            Fate::Unreadable(Refusal::Capability("push-options".to_owned())),
         ),
-        ("refused_signed", Outcome::Unreadable(Refusal::Signed)),
+        ("refused_signed", Fate::Unreadable(Refusal::Signed)),
         (
             "refused_sha256",
-            Outcome::Unreadable(Refusal::Capability("object-format?sha256".to_owned())),
+            Fate::Unreadable(Refusal::Capability("object-format?sha256".to_owned())),
         ),
     ]);
     let pushes = recorded("refused")?;
@@ -183,7 +178,7 @@ fn cp02_real_push_of_something_else_than_one_branch_is_asked_about() -> Fixture 
         assert_ne!(recorded.changes(), [], "{name}");
         let push = recorded.push()?;
         assert_eq!(
-            Some(&outcome(&push.body)),
+            Some(&fate(&push.body)),
             expected.get(name.as_str()),
             "{name}"
         );
@@ -200,7 +195,7 @@ fn cp02_test_before_a_large_push_is_asked_about() -> Fixture {
         return Err("git sent no test".to_owned());
     };
     assert_eq!(test.body, b"0000");
-    assert_eq!(outcome(&test.body), Outcome::Nothing(4));
+    assert_eq!(fate(&test.body), Fate::Nothing(4));
     // The server had nothing to say to it either.
     assert_eq!(test.answer, b"");
     Ok(())
@@ -214,9 +209,9 @@ fn cp02_refusal_differs_from_the_one_git_writes() -> Fixture {
     for (name, recorded) in pushes {
         assert_eq!(recorded.changes(), [], "{name}");
         let push = recorded.push()?;
-        let (_, commands) = read([push.body.as_slice()]);
-        let commands = commands.ok_or(format!("{name}: unreadable"))?;
-        let refusal = commands.refuse("pre-receive hook declined");
+        let (_, decided) = read([push.body.as_slice()]);
+        let (answer, _) = decided.ok_or(format!("{name}: unreadable"))?;
+        let refusal = answer.refuse("pre-receive hook declined");
         assert_eq!(
             String::from_utf8_lossy(&refusal),
             String::from_utf8_lossy(&push.answer),
@@ -251,11 +246,12 @@ fn cp02_client_is_offered_what_would_be_refused() -> Fixture {
         let recorded = recorded(name)?;
         let recorded = recorded.get(name).ok_or("not recorded")?;
         let refs = recorded.exchanges.first().ok_or("no exchange")?;
-        let Ok(Progress::Done(head, rest)) = OfferReader::default().read(&refs.answer) else {
-            return Err(format!("{name}: refused or unfinished"));
-        };
+        let mut forward = forwarded(refs, &Advertised::default())?;
+        let offered = forward
+            .answer
+            .read(&refs.answer, &mut Advertised::default());
         assert_eq!(
-            String::from_utf8_lossy(&[head.as_slice(), rest].concat()),
+            String::from_utf8_lossy(&offered.map_err(|refusal| refusal.to_string())?),
             String::from_utf8_lossy(&expected),
             "{name}"
         );
@@ -263,22 +259,66 @@ fn cp02_client_is_offered_what_would_be_refused() -> Fixture {
     Ok(())
 }
 
+/// What goes to GitHub for a request that is no push.
+fn forwarded(exchange: &Exchange, advertised: &Advertised) -> Result<Forward, String> {
+    let policy = policy("'github.com/owner/name'")?;
+    let protocol = exchange.git_protocol.as_deref();
+    let request = Request::read(&exchange.method, &exchange.target, protocol, &policy);
+    let forward = match request {
+        Ok(Request::Refs(refs)) => Ok(refs),
+        Ok(Request::Fetch(fetch)) => fetch.check(exchange.body.clone(), advertised),
+        Ok(Request::Push(_)) => return Err("a push".to_owned()),
+        Err(refusal) => Err(refusal),
+    };
+    forward.map_err(|refusal| format!("{}: {refusal}", exchange.target))
+}
+
 #[test]
 fn cp06_request_that_git_sends_is_not_recognised() -> Fixture {
     let policy = policy("'github.com/owner/name'")?;
     for (name, recorded) in recorded("")? {
-        for exchange in &recorded.exchanges {
-            let request = Request::read(&exchange.method, &exchange.target, &policy);
-            let expected = match exchange.method.as_str() {
-                "GET" => (
-                    Operation::PushRefs,
-                    "/owner/name.git/info/refs?service=git-receive-pack",
-                ),
-                _ => (Operation::Push, "/owner/name.git/git-receive-pack"),
-            };
-            let request = request.map_err(|refusal| format!("{name}: {refusal}"))?;
-            assert_eq!((request.operation(), request.upstream().as_str()), expected);
+        if name.starts_with("fetch") {
+            continue;
         }
+        for exchange in &recorded.exchanges {
+            if exchange.method == "GET" {
+                let forward = forwarded(exchange, &Advertised::default())?;
+                let expected = "/owner/name.git/info/refs?service=git-receive-pack";
+                assert_eq!(forward.path, expected);
+                continue;
+            }
+            let request = Request::read(&exchange.method, &exchange.target, None, &policy);
+            assert!(matches!(request, Ok(Request::Push(_))), "{name}");
+        }
+    }
+    Ok(())
+}
+
+/// A whole fetch in each protocol: list, question, objects. The client gets what the server
+/// said, but for the offers that are taken out.
+#[test]
+fn cp06_fetch_that_git_sends_is_refused_or_changed() -> Fixture {
+    let pushes = recorded("fetch")?;
+    assert_eq!(pushes.len(), 2);
+    for (name, recorded) in pushes {
+        let mut advertised = Advertised::default();
+        for exchange in &recorded.exchanges {
+            let mut forward = forwarded(exchange, &advertised)?;
+            assert_eq!(forward.body, exchange.body, "{name}");
+            assert_eq!(
+                forward.git_protocol,
+                exchange.git_protocol.as_deref(),
+                "{name}"
+            );
+            let passed = forward.answer.read(&exchange.answer, &mut advertised);
+            let passed = passed.map_err(|refusal| format!("{name}: {refusal}"))?;
+            let said = String::from_utf8_lossy(&exchange.answer);
+            let expected = said.replace("0012server-option\n", "");
+            assert_eq!(String::from_utf8_lossy(&passed), expected, "{name}");
+        }
+        // Without the list the same fetch is refused.
+        let fetch = recorded.exchanges.last().ok_or("no exchange")?;
+        assert!(forwarded(fetch, &Advertised::default()).is_err());
     }
     Ok(())
 }

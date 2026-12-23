@@ -279,6 +279,92 @@
         "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
       ]
     },
+    "fetch_protocol_0": {
+      "command": "git -c protocol.version=0 fetch --tags origin",
+      "exchanges": [
+        {
+          "answer": "001e# service=git-upload-pack\n0000011213aae95fa2f180d5bcc914a031d9623bc5886c1d HEAD\u0000multi_ack thin-pack side-band side-band-64k ofs-delta shallow deepen-since deepen-not deepen-relative no-progress include-tag multi_ack_detailed no-done symref=HEAD:refs/heads/main object-format=sha1 agent=git/2.54.0-Darwin\n003d13aae95fa2f180d5bcc914a031d9623bc5886c1d refs/heads/main\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n003a0cfef0ee9fa3b028bf2c1b3c350a245600becdf4 refs/tags/v1\n003d82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/tags/v1^{}\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-upload-pack"
+        },
+        {
+          "answer": "0038ACK 82dee4b3a01d682d57518b4c36aaab26bcff4482 common\n0037ACK 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 ready\n0038ACK 9e80398ee0a2b268e1a5d309ad0063926cf797d1 common\n0031ACK 9e80398ee0a2b268e1a5d309ad0063926cf797d1\n012a\u0001PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0002\u009c\fx\u009c\u0095\u008bM\n\u00c20\u0010F\u00f79E\u00f6\u0082L\u00a7\u00c9$\u0003\"\u001e\u00c2\u000b\u00e4\u00e7+\u0015Z+iD\u008fo\u00af\u00e0[\u00bc\u00c5\u0083\u00d7\u001b`]\u008e\u00eck\u0011\u00c7%\u000b\u00b2&\u0012\u0082wy\u008aU\u0094c\u009c2\u00e0\u0094\u009cy\u00a5\u0086g\u00b7\u008aH\u00a3F\u0080\u0012g\u0096\u0088!\u00f9:\u0092\u00a6J$\u00a3\u00b2\u0094)h\u00a8\u0083I\u00ef>o\u00cd\u00de\u00b1w{\u00e9\u0087o\u00f8\u00a6\u00f5\u00b5\u00e0\\\u00b6\u00f5j\u0087 \u0081\u00d9\u000b\u0091=\u00d1\u00819\u00ea\u00fa\u00e8\u001d\u007f,\u0006\u00cb\u008e\u00cf\u008c\u0006\u00f3\u0003\"b<o\u00c8\u0007x\u009c\u0015\u008bA\n\u00c30\f\u0004\u00ef~\u0085\u00ee\u0085`+\u00b6\u00ecC)}D? 9JH\u00a9IhDi\u007f_g\u000f;,\u00ccn\u00f2\u00d4jPpR\u008d2\u00b2\u000f\u0013\u00f5\u0091r\nEb\u001d\u0089\u0099\u0005I\u00ea<\u00c7X\u00d0\u00d9oW\u00a8[k\u00ab9\u00e3\u0005>\u00e1\u00c4\u00a2ox\u00e8ap\u00b5\u00dew\u00fdr\u00db_:t\u00ef\u0006!SFL\u00e4=\\|\u008f;\u000f\u00ee\u000f\u00d4\u00f3$!\u008a\u00d0'\u00d9\u000e0\u00e9T\u00018\u00bc\u00a1$\u00adt\u00aa\u009f\u0094|0006\u000160000",
+          "body": "00abwant 13aae95fa2f180d5bcc914a031d9623bc5886c1d multi_ack_detailed no-done side-band-64k thin-pack no-progress ofs-delta deepen-since deepen-not agent=git/2.54.0-Darwin\n0032want 0cfef0ee9fa3b028bf2c1b3c350a245600becdf4\n00000032have 82dee4b3a01d682d57518b4c36aaab26bcff4482\n0032have 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079\n0032have 9e80398ee0a2b268e1a5d309ad0063926cf797d1\n0009done\n",
+          "body_length": 384,
+          "headers": {
+            "accept": "application/x-git-upload-pack-result",
+            "content-type": "application/x-git-upload-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-upload-pack"
+        }
+      ],
+      "server_after": [
+        "13aae95fa2f180d5bcc914a031d9623bc5886c1d refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old",
+        "0cfef0ee9fa3b028bf2c1b3c350a245600becdf4 refs/tags/v1"
+      ],
+      "server_before": [
+        "13aae95fa2f180d5bcc914a031d9623bc5886c1d refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old",
+        "0cfef0ee9fa3b028bf2c1b3c350a245600becdf4 refs/tags/v1"
+      ]
+    },
+    "fetch_protocol_2": {
+      "command": "git -c protocol.version=2 fetch --tags origin",
+      "exchanges": [
+        {
+          "answer": "000eversion 2\n001cagent=git/2.54.0-Darwin\n0013ls-refs=unborn\n0020fetch=shallow wait-for-done\n0012server-option\n0017object-format=sha1\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*",
+            "git-protocol": "version=2"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-upload-pack"
+        },
+        {
+          "answer": "005013aae95fa2f180d5bcc914a031d9623bc5886c1d HEAD symref-target:refs/heads/main\n003d13aae95fa2f180d5bcc914a031d9623bc5886c1d refs/heads/main\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n006a0cfef0ee9fa3b028bf2c1b3c350a245600becdf4 refs/tags/v1 peeled:82dee4b3a01d682d57518b4c36aaab26bcff4482\n0000",
+          "body": "0014command=ls-refs\n001bagent=git/2.54.0-Darwin0016object-format=sha100010009peel\n000csymrefs\n000bunborn\n001bref-prefix refs/heads/\n001aref-prefix refs/tags/\n0014ref-prefix HEAD\n0000",
+          "body_length": 182,
+          "headers": {
+            "accept": "application/x-git-upload-pack-result",
+            "content-type": "application/x-git-upload-pack-request",
+            "git-protocol": "version=2"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-upload-pack"
+        },
+        {
+          "answer": "0014acknowledgments\n0031ACK 82dee4b3a01d682d57518b4c36aaab26bcff4482\n0031ACK 9e80398ee0a2b268e1a5d309ad0063926cf797d1\n000aready\n0001000dpackfile\n012a\u0001PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0002\u009c\fx\u009c\u0095\u008bM\n\u00c20\u0010F\u00f79E\u00f6\u0082L\u00a7\u00c9$\u0003\"\u001e\u00c2\u000b\u00e4\u00e7+\u0015Z+iD\u008fo\u00af\u00e0[\u00bc\u00c5\u0083\u00d7\u001b`]\u008e\u00eck\u0011\u00c7%\u000b\u00b2&\u0012\u0082wy\u008aU\u0094c\u009c2\u00e0\u0094\u009cy\u00a5\u0086g\u00b7\u008aH\u00a3F\u0080\u0012g\u0096\u0088!\u00f9:\u0092\u00a6J$\u00a3\u00b2\u0094)h\u00a8\u0083I\u00ef>o\u00cd\u00de\u00b1w{\u00e9\u0087o\u00f8\u00a6\u00f5\u00b5\u00e0\\\u00b6\u00f5j\u0087 \u0081\u00d9\u000b\u0091=\u00d1\u00819\u00ea\u00fa\u00e8\u001d\u007f,\u0006\u00cb\u008e\u00cf\u008c\u0006\u00f3\u0003\"b<o\u00c8\u0007x\u009c\u0015\u008bA\n\u00c30\f\u0004\u00ef~\u0085\u00ee\u0085`+\u00b6\u00ecC)}D? 9JH\u00a9IhDi\u007f_g\u000f;,\u00ccn\u00f2\u00d4jPpR\u008d2\u00b2\u000f\u0013\u00f5\u0091r\nEb\u001d\u0089\u0099\u0005I\u00ea<\u00c7X\u00d0\u00d9oW\u00a8[k\u00ab9\u00e3\u0005>\u00e1\u00c4\u00a2ox\u00e8ap\u00b5\u00dew\u00fdr\u00db_:t\u00ef\u0006!SFL\u00e4=\\|\u008f;\u000f\u00ee\u000f\u00d4\u00f3$!\u008a\u00d0'\u00d9\u000e0\u00e9T\u00018\u00bc\u00a1$\u00adt\u00aa\u009f\u0094|0006\u000160000",
+          "body": "0011command=fetch001bagent=git/2.54.0-Darwin0016object-format=sha10001000dthin-pack000fno-progress000dofs-delta0032want 13aae95fa2f180d5bcc914a031d9623bc5886c1d\n0032want 0cfef0ee9fa3b028bf2c1b3c350a245600becdf4\n0032have 82dee4b3a01d682d57518b4c36aaab26bcff4482\n0032have 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079\n0032have 9e80398ee0a2b268e1a5d309ad0063926cf797d1\n0000",
+          "body_length": 365,
+          "headers": {
+            "accept": "application/x-git-upload-pack-result",
+            "content-type": "application/x-git-upload-pack-request",
+            "git-protocol": "version=2"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-upload-pack"
+        }
+      ],
+      "server_after": [
+        "13aae95fa2f180d5bcc914a031d9623bc5886c1d refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old",
+        "0cfef0ee9fa3b028bf2c1b3c350a245600becdf4 refs/tags/v1"
+      ],
+      "server_before": [
+        "13aae95fa2f180d5bcc914a031d9623bc5886c1d refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old",
+        "0cfef0ee9fa3b028bf2c1b3c350a245600becdf4 refs/tags/v1"
+      ]
+    },
     "refused_deletion": {
       "command": "git push origin --delete old",
       "exchanges": [
@@ -453,7 +539,7 @@
       "command": "git push --signed origin main",
       "exchanges": [
         {
-          "answer": "001f# service=git-receive-pack\n000001039e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-cert=1797987049-9258ffa41410d5fa7a76c0f090ed5c3eebec2cb7 push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "answer": "001f# service=git-receive-pack\n000001039e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-cert=1798005298-a68ce5048c7692e5cb3912d5ddfd02a1a1e860a9 push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
           "body": "",
           "body_length": 0,
           "headers": {
@@ -464,7 +550,7 @@
         },
         {
           "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
-          "body": "005epush-cert\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin001ccertificate version 0.1\n0034pusher Test <test@example.com> 1797987049 +0000\n0036pushee http://127.0.0.1:50425/git/Owner/Name.git/\n003enonce 1797987049-9258ffa41410d5fa7a76c0f090ed5c3eebec2cb7\n0005\n00669e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\n0022-----BEGIN PGP SIGNATURE-----\n0005\n0009none\n0020-----END PGP SIGNATURE-----\n0012push-cert-end\n0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098",
+          "body": "005epush-cert\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin001ccertificate version 0.1\n0034pusher Test <test@example.com> 1798005298 +0000\n0036pushee http://127.0.0.1:62075/git/Owner/Name.git/\n003enonce 1798005298-a68ce5048c7692e5cb3912d5ddfd02a1a1e860a9\n0005\n00669e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\n0022-----BEGIN PGP SIGNATURE-----\n0005\n0009none\n0020-----END PGP SIGNATURE-----\n0012push-cert-end\n0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
           "body_length": 675,
           "headers": {
             "accept": "application/x-git-receive-pack-result",
@@ -681,7 +767,7 @@
         },
         {
           "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
-          "body": "00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 14ccd2b4749e02d5e07ad02d61ce9b108428d1f9 refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0004\u0098\fx\u009c\u0095\u008cK\n\u00c20\u0014E\u00e7YE\u00e6\u0082\u00e4\u00db4 \u00c5E\u00b8\u0081\u0097\u00e4>\u0015Z[\u00e2\u0013\\\u00be\u00d9\u0082wp\u0006\u0007\u00ce\u0095\u000e\u00e8\u0099\u00c9U\u00ef\u001ag;\u00e7hs\u0002\u0093\u00b75\u0084\u0096\u0002\"[K\u00a5\u0095\u0090\u00a0\u000e\u00eax\u0089\u00b6\u0089\u000b3\u00db\u00c2.\u0011\u00b7\u0010\u0090\u00c9\u0013\u0002*\u00fbB%V.\u0098M\u00ca\u008a>\u00f2\u00d8\u00bb\u00be\u00e1-\u00fa\"\u0083W|i;V\u009c\u00eb\u00be-\u00e3gJ\u00ce\u00c5\u00c9\u0018}2cj\u00d8\u00ed)\u0082?\u0012\u00b5R\u00bfC\u00fd\u0000OS<\u00ec\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00a1\u0002x\u009c340031Q\u00c8I,JOe\u0010\u00dfxF\u007f\u00a5\u00d8w\u00d7\u0082",
+          "body": "00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 14ccd2b4749e02d5e07ad02d61ce9b108428d1f9 refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0004\u0098\fx\u009c\u0095\u008cK\n\u00c20\u0014E\u00e7YE\u00e6\u0082\u00e4\u00db4 \u00c5E\u00b8\u0081\u0097\u00e4>\u0015Z[\u00e2\u0013\\\u00be\u00d9\u0082wp\u0006\u0007\u00ce\u0095\u000e\u00e8\u0099\u00c9U\u00ef\u001ag;\u00e7hs\u0002\u0093\u00b75\u0084\u0096\u0002\"[K\u00a5\u0095\u0090\u00a0\u000e\u00eax\u0089\u00b6\u0089\u000b3\u00db\u00c2.\u0011\u00b7\u0010\u0090\u00c9\u0013\u0002*\u00fbB%V.\u0098M\u00ca\u008a>\u00f2\u00d8\u00bb\u00be\u00e1-\u00fa\"\u0083W|i;V\u009c\u00eb\u00be-\u00e3gJ\u00ce\u00c5\u00c9\u0018}2cj\u00d8\u00ed)\u0082?\u0012\u00b5R\u00bfC\u00fd\u0000OS<\u00ec\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00a1\u0002x\u009c340031Q\u00c8I,JOe\u0010\u00dfxF\u007f\u00a5\u00d8w\u00d7\u0082\rR\u00ce\n\u008c\u00f7\u00d9\u00a2+\u00ddc\u0000\u00b0,\u000b\u0013\u00b8\u0093#x\u009c\u0000.@\u00d1\u00bf\u0015|J\u007f\u00b9y7\u009e*\u00f8\u0094\u00fer\u00f3n<?t\u00df},m\u00a6\u00daT\u00f0)\u00fd\u00e5\u00e6\u00ddxilt|\u009f`\u0015\u0017~\u00e8\u00be\u00fbX\u00daL\u00b5\u0093d\t{\u0012T\u0084S\u00a8\u00e0S\u00fa\u00cb\u00cd\u00bb\u00f1\u00bd\\\u009ey\u0085G\u00f3\u008f\u00d2\u00d8\u00e8\u00f8>\u00c1*.\u00e7T3x\u00f8:b\u00cc\u00fc\u00d0}\u00f7\u00b1\u00b4\u0099j\u0011M\u00c8vk.\u00d1\b&\u00c9\u0012\u00f6$\u00a8\b\u00a7;E]u\u00de!@EP\u00c1\u00a7\u00f4\u0097\u009bw\u00e3e=\u00f2sQ\u0015\u00af\u0081z\u00b9<\u00f3\n\u008f\u00e6\u001f\u008f5\u0087r\u00c4\b\u001e\u00be\u00a4\u00b1\u00d1\u00f1}\u0082U\\\u00b9-\u001cq7\u00fc\u008c\u00fa\u00ce\u00a9f\u00f0\u00f0u\u00c4\u0098\u00e3%\u00b1o\u00aa\u00ef\u00fb6\u00f8\u00a1\u00fb\u00eeci3\u00d5\r\u001eFn\u001d\u00e3js\"\u009a\u0090\u00ed\u00d6\\\u00a2\u00117\u0016\u00dbl\u0090\u00d6\u00d9\u00afL\u0092%\u00ecIP\u0011Na\u000epk\u0003\u00ca",
           "body_length": 72574,
           "headers": {
             "accept": "application/x-git-receive-pack-result",

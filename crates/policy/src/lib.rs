@@ -5,6 +5,7 @@
 pub mod display;
 pub mod domain;
 mod file;
+pub mod git;
 pub mod launch;
 pub mod llm;
 pub mod path;

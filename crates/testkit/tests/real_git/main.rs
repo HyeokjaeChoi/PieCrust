@@ -1,4 +1,5 @@
-//! `policy::push` against the installed git: its client, its HTTP server and its rules.
+//! `policy::git` and `policy::push` against the installed git: its client, its HTTP server
+//! and its rules.
 //!
 //! Nothing here reaches a network. git runs without this machine's configuration, and the
 //! server is `git http-backend` behind a loopback socket. Windows follows in M4.
@@ -17,24 +18,36 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::{fs, thread};
 
-use piecrust_policy::Policy;
-use piecrust_policy::path::PathFlavor;
-use piecrust_policy::push::{CommandReader, Progress, Push, Refusal};
+use piecrust_policy::git::{Progress, Refusal, Request};
+use piecrust_policy::push::{CommandReader, Outcome, Push};
 use serde_json::Value;
 
 use harness::{GITHUB, Place, SERVER, feed};
 use recording::Scenario;
+use session::ONE;
 
 const ZERO: &str = "0000000000000000000000000000000000000000";
+
+/// Reads the body of a push to `owner/name`.
+fn reader() -> CommandReader {
+    let target = "/git/owner/name.git/git-receive-pack";
+    match Request::read("POST", target, None, &session::policy(ONE)) {
+        Ok(Request::Push(reader)) => reader,
+        other => panic!("{other:?}"),
+    }
+}
 
 /// The refs after this push and nothing else.
 fn carried_out(before: &[String], push: &Push) -> BTreeSet<String> {
     let mut refs: BTreeSet<String> = before.iter().cloned().collect();
     let line = |id: &str| format!("{id} refs/heads/{}", push.branch().as_str());
     if let Some(old) = push.old_id() {
-        assert!(refs.remove(&line(old.as_str())), "{push:?} on {before:?}");
+        assert!(
+            refs.remove(&line(&old.to_string())),
+            "{push:?} on {before:?}"
+        );
     }
-    assert!(refs.insert(line(push.new_id().as_str())));
+    assert!(refs.insert(line(&push.new_id().to_string())));
     refs
 }
 
@@ -48,7 +61,7 @@ fn cp01_approved_push_and_what_the_server_does_differ() {
             scope.spawn(move || {
                 let place = scenario.place("approved");
                 let before = place.refs();
-                let (url, journal) = session::start(&place, scenario, true);
+                let (url, journal) = session::start(&place, Some(scenario), ONE, true);
                 let output = scenario.push(&place, &url);
                 assert!(output.status.success(), "{}: {output:?}", scenario.name);
                 let journal = journal.lock().unwrap();
@@ -56,9 +69,10 @@ fn cp01_approved_push_and_what_the_server_does_differ() {
                     panic!("{}: {journal:?}", scenario.name);
                 };
                 let pushed = place.done("work", &["rev-parse", "main"]);
-                assert_eq!(push.new_id().as_str(), pushed, "{}", scenario.name);
+                assert_eq!(push.new_id().to_string(), pushed, "{}", scenario.name);
                 let after: BTreeSet<String> = place.refs().into_iter().collect();
                 assert_eq!(after, carried_out(&before, push), "{}", scenario.name);
+                assert_eq!(journal.outcomes, [Outcome::Succeeded], "{}", scenario.name);
             });
         }
     });
@@ -82,7 +96,10 @@ fn cp02_refused_push_is_sent_or_says_no_reason() {
         ("refused_option", "does not support push options"),
         ("refused_signed", "does not support --signed push"),
         ("refused_shallow", "run git fetch --unshallow first)"),
-        ("refused_sha256", "fatal: protocol error"),
+        (
+            "refused_sha256",
+            "GitHub did not answer with a list of refs",
+        ),
         // The same refusal in each form of the report that a client can ask for.
         (
             "declined_v2_band",
@@ -109,7 +126,7 @@ fn cp02_refused_push_is_sent_or_says_no_reason() {
                 assert_eq!(scenario.name, name);
                 let place = scenario.place("refused");
                 let before = place.refs();
-                let (url, journal) = session::start(&place, scenario, true);
+                let (url, journal) = session::start(&place, Some(scenario), ONE, true);
                 let output = scenario.push(&place, &url);
                 let said = String::from_utf8_lossy(&output.stderr);
                 assert!(!output.status.success(), "{name}: {said}");
@@ -127,7 +144,7 @@ fn cp01_declined_push_is_sent_or_looks_like_a_success() {
     for scenario in Scenario::all("update_large") {
         let place = scenario.place("no");
         let before = place.refs();
-        let (url, journal) = session::start(&place, scenario, false);
+        let (url, journal) = session::start(&place, Some(scenario), ONE, false);
         let output = scenario.push(&place, &url);
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{said}");
@@ -138,26 +155,117 @@ fn cp01_declined_push_is_sent_or_looks_like_a_success() {
     }
 }
 
-/// The same bytes again, and the same bytes after somebody else moved the branch.
+/// The same bytes again, and the same bytes after somebody else moved the branch. Once the
+/// branch is back at its old commit the server takes them again. So what keeps a push from
+/// being carried out twice is that it is sent once, and not the server.
 #[test]
-fn cp03_approved_push_is_carried_out_twice_or_on_another_base() {
+fn cp03_server_is_believed_to_refuse_every_second_push() {
     let scenario = Scenario::all("update_forced")[0];
     let target = "/owner/name.git/git-receive-pack";
     let again = |place: &Place, body: &[u8]| {
         let before = place.refs();
         let (_, _, answer) = place.backend("POST", target, None, body);
-        let answer = String::from_utf8_lossy(&answer).into_owned();
-        assert!(answer.contains("ng refs/heads/main "), "{answer}");
-        assert_eq!(place.refs(), before);
+        let refused = String::from_utf8_lossy(&answer).contains("ng refs/heads/main ");
+        assert_eq!(place.refs() == before, refused);
+        refused
     };
     let place = scenario.place("twice");
     let old = place.done(SERVER, &["rev-parse", "old"]);
-    let (url, journal) = session::start(&place, scenario, true);
+    let base = place.done(SERVER, &["rev-parse", "main"]);
+    let (url, journal) = session::start(&place, Some(scenario), ONE, true);
     assert!(scenario.push(&place, &url).status.success());
     let body = journal.lock().unwrap().sent[0].clone();
-    again(&place, &body);
+    assert!(again(&place, &body));
     place.done(SERVER, &["update-ref", "refs/heads/main", &old]);
-    again(&place, &body);
+    assert!(again(&place, &body));
+    place.done(SERVER, &["update-ref", "refs/heads/main", &base]);
+    assert!(!again(&place, &body), "git no longer carries it out again");
+}
+
+/// Two repositories are listed. The one that is asked about is the one that moves.
+#[test]
+fn cp01_push_goes_to_another_repository_than_shown() {
+    let place = Place::new("two", "sha1");
+    let other = "server/owner/other.git";
+    place.done(".", &["clone", "-q", "--bare", SERVER, other]);
+    let both = "'github.com/owner/name', 'github.com/owner/other'";
+    let (url, journal) = session::start(&place, None, both, true);
+    let before = (place.refs(), place.refs_of(other));
+    let address = "https://github.com/Owner/Other";
+    let output = place.push(&url, &["push", address, "main"]);
+    assert!(output.status.success(), "{output:?}");
+    let journal = journal.lock().unwrap();
+    let [push] = journal.asked.as_slice() else {
+        panic!("{journal:?}");
+    };
+    assert_eq!(push.repository().to_string(), "github.com/owner/other");
+    assert_eq!(place.refs(), before.0);
+    let after: BTreeSet<String> = place.refs_of(other).into_iter().collect();
+    assert_eq!(after, carried_out(&before.1, push));
+}
+
+/// A hook writes what looks like a report where git shows text to people, and then accepts or
+/// refuses the push. A third push is refused because the branch has moved on.
+#[test]
+fn cp03_outcome_is_not_what_the_server_did() {
+    let scenario = Scenario::all("update")[0];
+    let reports = "echo 'ok refs/heads/main'; echo 'ng refs/heads/main no'; \
+                   printf '000eunpack ok\\n0019ok refs/heads/main\\n00000000'";
+    for (name, end, outcome, said) in [
+        ("accepted", "exit 0", Outcome::Succeeded, "main -> main"),
+        (
+            "refused",
+            "exit 1",
+            Outcome::Refused("pre-receive hook declined".to_owned()),
+            "main -> main (pre-receive hook declined)",
+        ),
+        (
+            "moved",
+            "git update-ref refs/heads/main old",
+            Outcome::Refused("incorrect old value provided".to_owned()),
+            "main -> main (incorrect old value provided)",
+        ),
+    ] {
+        let place = scenario.place(&format!("outcome_{name}"));
+        // git keeps hooks from refs while it holds a push back, so the last one is told off.
+        let hook = format!("#!/bin/sh\nunset GIT_QUARANTINE_PATH\n{reports}\n{end}\n");
+        place.program("server/owner/name.git/hooks/pre-receive", &hook);
+        let before = place.refs();
+        let (url, journal) = session::start(&place, Some(scenario), ONE, true);
+        let output = scenario.push(&place, &url);
+        let shown = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            outcome == Outcome::Succeeded,
+            "{shown}"
+        );
+        assert!(shown.contains(said), "{shown}");
+        assert!(shown.contains("remote: ok refs/heads/main"), "{shown}");
+        let journal = journal.lock().unwrap();
+        assert_eq!(journal.outcomes, [outcome], "{name}");
+        let pushed = carried_out(&before, &journal.asked[0]);
+        let is_there = place.refs().into_iter().collect::<BTreeSet<_>>() == pushed;
+        assert_eq!(is_there, name == "accepted");
+    }
+}
+
+/// git's own server takes a second push behind the pack for nothing at all. It is not sent.
+#[test]
+fn cp01_bytes_behind_the_pack_are_sent() {
+    let scenario = Scenario::all("update")[0];
+    let place = scenario.place("behind");
+    let (url, journal) = session::start(&place, Some(scenario), ONE, true);
+    assert!(scenario.push(&place, &url).status.success());
+    let body = journal.lock().unwrap().sent[0].clone();
+    let Ok(Progress::Done(Some(commands), pack)) = reader().read(&body) else {
+        panic!("what was sent cannot be read");
+    };
+    let answer = commands.answer();
+    let mut reader = commands.decide().unwrap();
+    reader.add(pack).unwrap();
+    reader.add(&body).unwrap();
+    assert!(matches!(reader.finish(), Err(Refusal::Pack)));
+    assert!(answer.refuse("no").ends_with(b"00000000"));
 }
 
 #[test]
@@ -166,7 +274,7 @@ fn cp06_unlisted_repository_is_served_or_a_listed_one_is_not() {
     let place = scenario.place("listed");
     let other = "server/owner/other.git";
     place.done(".", &["clone", "-q", "--bare", SERVER, other]);
-    let (url, journal) = session::start(&place, scenario, true);
+    let (url, journal) = session::start(&place, Some(scenario), ONE, true);
     // Any spelling that GitHub takes, in both protocols that a fetch can use.
     for (version, address) in [
         ("protocol.version=0", GITHUB),
@@ -193,6 +301,112 @@ fn cp06_unlisted_repository_is_served_or_a_listed_one_is_not() {
         assert!(output.stdout.is_empty(), "{arguments:?}: {output:?}");
     }
     assert!(journal.lock().unwrap().asked.is_empty());
+}
+
+/// Clones, updates and shallow clones, in both protocols, with bodies that git has packed.
+#[test]
+fn cp06_ordinary_fetch_is_refused_or_incomplete() {
+    thread::scope(|scope| {
+        for version in ["protocol.version=0", "protocol.version=2"] {
+            scope.spawn(move || {
+                let place = Place::new(&format!("fetch_{version}"), "sha1");
+                for number in 0..40 {
+                    place.commit_on_the_server();
+                    let branch = format!("refs/heads/branch-{number}");
+                    place.done(SERVER, &["update-ref", &branch, "main"]);
+                }
+                place.done(SERVER, &["tag", "-a", "-m", "tag", "v1", "old"]);
+                let (url, _) = session::start(&place, None, ONE, false);
+                let run = |arguments: &[&str]| {
+                    let output = place.push(&url, &[&["-c", version], arguments].concat());
+                    let said = String::from_utf8_lossy(&output.stderr);
+                    assert!(output.status.success(), "{version} {arguments:?}: {said}");
+                };
+                let all = "+refs/*:refs/*";
+                let is_whole = |clone: &str| {
+                    assert_eq!(place.refs_of(clone), place.refs(), "{version} {clone}");
+                    place.done(clone, &["fsck", "--strict", "--connectivity-only"]);
+                };
+                run(&["clone", "-q", "--mirror", GITHUB, "../whole"]);
+                is_whole("whole");
+                // Without the offer git ignores the filter and says so.
+                let partial = ["--filter=blob:none", "--mirror", GITHUB, "../partial"];
+                run(&[&["clone", "-q"], &partial[..]].concat());
+                is_whole("partial");
+                run(&["clone", "-q", "--mirror", "--depth=1", GITHUB, "../shallow"]);
+                run(&["-C", "../shallow", "fetch", "-q", "--unshallow"]);
+                is_whole("shallow");
+                place.commit_on_the_server();
+                run(&["-C", "../whole", "fetch", "-q", GITHUB, all]);
+                is_whole("whole");
+                // The ID of a branch is as good as its name.
+                let tip = place.done(SERVER, &["rev-parse", "old"]);
+                run(&["init", "-q", "../bare"]);
+                run(&["-C", "../bare", "fetch", "-q", GITHUB, &tip]);
+            });
+        }
+    });
+}
+
+/// The fork is listed and shares its objects with a repository that is not. git's own server
+/// tells of the neighbour's commits and hands them out, which is checked here too.
+#[test]
+fn cp06_neighbour_of_a_listed_repository_is_read() {
+    let place = Place::new("neighbour", "sha1");
+    let fork = "server/owner/fork.git";
+    place.done(".", &["clone", "-q", "--bare", "--shared", SERVER, fork]);
+    place.commit_on_the_server();
+    let secret = place.done(SERVER, &["rev-parse", "main"]);
+    let github = "https://github.com/owner/fork.git";
+    let fetch = |url: &str, clone: &str, version: &str| {
+        let version = format!("protocol.version={version}");
+        place.done(".", &["init", "-q", clone]);
+        let clone = format!("../{clone}");
+        let fetch = ["-C", &clone, "-c", &version, "fetch", "-q", github, &secret];
+        let output = place.push(url, &fetch);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), said)
+    };
+
+    let open = harness::serve({
+        let place = place.clone();
+        move |request| {
+            let target = request.target.trim_start_matches("/git");
+            let protocol = request.header("git-protocol");
+            place.backend(&request.method, target, protocol, &request.body)
+        }
+    });
+    assert!(fetch(&open, "open", "2").0, "git no longer hands it out");
+    let offer = "/owner/fork.git/info/refs?service=git-receive-pack";
+    let (_, _, offer) = place.backend("GET", offer, None, b"");
+    let told = |offer: &[u8]| String::from_utf8_lossy(offer).contains(&secret);
+    assert!(told(&offer), "git no longer tells of it");
+
+    let (url, _) = session::start(&place, None, "'github.com/owner/fork'", false);
+    let (is_there, said) = fetch(&url, "protocol-2", "2");
+    assert!(!is_there);
+    let reason = format!("remote error: GitHub listed no branch or tag at {secret}");
+    assert!(said.contains(&reason), "{said}");
+    // Protocol 0 is not offered it, so git itself refuses.
+    let (is_there, said) = fetch(&url, "protocol-0", "0");
+    assert!(!is_there);
+    assert!(
+        said.contains("not allow request for unadvertised object"),
+        "{said}"
+    );
+    // A push is told nothing either, and works.
+    let trace = [
+        "-c",
+        "protocol.version=0",
+        "push",
+        github,
+        "old:refs/heads/new",
+    ];
+    place.done("work", &["branch", "old", "main~2"]);
+    let mut push = place.push_command(&url, &trace);
+    let output = push.env("GIT_TRACE_PACKET", "1").output().unwrap();
+    assert!(!told(&output.stderr) && !output.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("you declined this push"));
 }
 
 /// Names under `refs/heads/`: every byte at every place, and every short row of the parts
@@ -239,7 +453,7 @@ fn cp01_rule_for_ref_names_differs_from_the_one_of_git() {
     let mut expected = packet(b"unpack ok\n");
     let mut refused = 0;
     for name in &names {
-        let reason = match CommandReader::default().read(&deletion(name)) {
+        let reason = match reader().read(&deletion(name)) {
             Ok(_) => "deletion prohibited",
             Err(Refusal::Command) => "funny refname",
             Err(other) => panic!("{}: {other}", String::from_utf8_lossy(name)),
@@ -273,15 +487,30 @@ fn cp01_name_that_git_takes_for_no_branch_is_asked_about() {
         assert_eq!(git.output().unwrap().status.success(), is_branch, "{name}");
         let line = format!("{ZERO} {} refs/heads/{name}\0report-status", "1".repeat(40));
         let body = format!("{:04x}{line}0000", line.len() + 4);
-        let Ok(Progress::Done(Some(commands), _)) = CommandReader::default().read(body.as_bytes())
-        else {
+        let Ok(Progress::Done(Some(commands), _)) = reader().read(body.as_bytes()) else {
             panic!("{name}");
         };
-        let policy = "git_repositories = ['github.com/owner/name']";
-        let policy = Policy::parse(policy, PathFlavor::Linux, |_| None).unwrap();
-        let repository = policy.repositories().first().unwrap();
-        assert_eq!(commands.decide(repository).is_ok(), is_branch, "{name}");
+        assert_eq!(commands.decide().is_ok(), is_branch, "{name}");
     }
+}
+
+/// The words of a request, up to its pack or its signature, without the version of git.
+fn lines(body: &str) -> Vec<Vec<&str>> {
+    let mut lines = Vec::new();
+    let mut rest = body;
+    while let Some((size, _)) = rest.split_at_checked(4) {
+        let Ok(size) = usize::from_str_radix(size, 16) else {
+            break;
+        };
+        let (line, after) = rest.split_at(size.max(4));
+        rest = after;
+        if line.contains("certificate version") {
+            break;
+        }
+        let words = line.split_at(4).1.split(' ');
+        lines.push(words.filter(|word| !word.starts_with("agent=")).collect());
+    }
+    lines
 }
 
 /// The recording that the tests of `piecrust-policy` read. Lengths of packs, the version of
@@ -293,16 +522,12 @@ fn cp01_recording_is_not_what_git_sends() {
         for (name, push) in recording["pushes"].as_object().unwrap() {
             for exchange in push["exchanges"].as_array().unwrap() {
                 let body = exchange["body"].as_str().unwrap();
-                let end = ["PACK", "certificate version"].map(|end| body.find(end));
-                let end = end.into_iter().flatten().min().unwrap_or(body.len());
-                let agent = |word: &str| !word.starts_with("agent=");
-                let words = body.split_at(end).0.split(' ').filter(|word| agent(word));
                 sent.push(format!(
                     "{name} {} {} {} {:?}",
                     exchange["method"],
                     exchange["target"],
                     exchange["headers"],
-                    words.collect::<Vec<_>>(),
+                    lines(body),
                 ));
             }
             sent.push(format!(

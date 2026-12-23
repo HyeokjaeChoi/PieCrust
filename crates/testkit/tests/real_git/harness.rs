@@ -75,14 +75,31 @@ fn read(client: &TcpStream) -> Option<Request> {
             let chunk = bytes(&mut reader, size)?;
             line(&mut reader)?;
             if size == 0 {
-                return Some(request);
+                break;
             }
             request.body.extend(chunk);
         }
+    } else {
+        let length = request.header("content-length").unwrap_or("0");
+        request.body = bytes(&mut reader, length.parse().ok()?)?;
     }
-    let length = request.header("content-length").unwrap_or("0");
-    request.body = bytes(&mut reader, length.parse().ok()?)?;
+    // git packs the body of a longer fetch.
+    if request.header("content-encoding") == Some("gzip") {
+        request.body = unzip(&request.body);
+    }
     Some(request)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a system tool saves this test a crate"
+)]
+fn unzip(body: &[u8]) -> Vec<u8> {
+    let mut gzip = Command::new("gzip");
+    gzip.arg("-dc");
+    let output = feed(gzip, body);
+    assert!(output.status.success(), "{output:?}");
+    output.stdout
 }
 
 fn line(reader: &mut impl BufRead) -> Option<String> {
@@ -154,9 +171,14 @@ impl Place {
 
     /// Runs git in `work` with GitHub's addresses led to the server at `url`, as in a session.
     pub(crate) fn push(&self, url: &str, arguments: &[&str]) -> Output {
+        self.push_command(url, arguments).output().unwrap()
+    }
+
+    pub(crate) fn push_command(&self, url: &str, arguments: &[&str]) -> Command {
         let instead = format!("url.{url}/git/.insteadOf=https://github.com/");
         let mut git = self.git("work", &["-c", &instead]);
-        git.args(arguments).output().unwrap()
+        git.args(arguments);
+        git
     }
 
     /// git without this machine's configuration, credentials or repositories.
@@ -221,10 +243,28 @@ impl Place {
         (status, content_type.to_owned(), body.to_vec())
     }
 
+    /// Adds a commit to `main` on the server that `work` does not have.
+    pub(crate) fn commit_on_the_server(&self) {
+        let commit = [
+            "commit-tree",
+            "main^{tree}",
+            "-p",
+            "main",
+            "-m",
+            "elsewhere",
+        ];
+        let commit = self.done(SERVER, &commit);
+        self.done(SERVER, &["update-ref", "refs/heads/main", &commit]);
+    }
+
     /// Every ref of the server's repository, as `<object ID> <name>`.
     pub(crate) fn refs(&self) -> Vec<String> {
+        self.refs_of(SERVER)
+    }
+
+    pub(crate) fn refs_of(&self, repository: &str) -> Vec<String> {
         let format = "--format=%(objectname) %(refname)";
-        let refs = self.done(SERVER, &["for-each-ref", format]);
+        let refs = self.done(repository, &["for-each-ref", format]);
         refs.lines().map(str::to_owned).collect()
     }
 }
