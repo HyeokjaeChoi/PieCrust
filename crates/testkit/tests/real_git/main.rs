@@ -227,7 +227,7 @@ fn cp03_outcome_is_not_what_the_server_did() {
         ),
     ] {
         let place = scenario.place(&format!("outcome_{name}"));
-        // git keeps hooks from refs while it holds a push back, so the last one is told off.
+        // With this variable set, git refuses the `update-ref` of the last hook.
         let hook = format!("#!/bin/sh\nunset GIT_QUARANTINE_PATH\n{reports}\n{end}\n");
         place.program("server/owner/name.git/hooks/pre-receive", &hook);
         let before = place.refs();
@@ -249,7 +249,8 @@ fn cp03_outcome_is_not_what_the_server_did() {
     }
 }
 
-/// git's own server takes a second push behind the pack for nothing at all. It is not sent.
+/// A second push behind the pack is not sent. A client that also computes a checksum over
+/// both gets it through, and then git's own server must take no notice of it.
 #[test]
 fn cp01_bytes_behind_the_pack_are_sent() {
     let scenario = Scenario::all("update")[0];
@@ -260,12 +261,35 @@ fn cp01_bytes_behind_the_pack_are_sent() {
     let Ok(Progress::Done(Some(commands), pack)) = reader().read(&body) else {
         panic!("what was sent cannot be read");
     };
-    let answer = commands.answer();
+    let second = place.done(SERVER, &["rev-parse", "old"]);
+    let second = format!("{ZERO} {second} refs/heads/second\0report-status");
+    let second = format!("{:04x}{second}0000", second.len() + 4);
+    let two = [pack, second.as_bytes(), pack].concat();
     let mut reader = commands.decide().unwrap();
-    reader.add(pack).unwrap();
-    reader.add(&body).unwrap();
+    reader.add(&two).unwrap();
     assert!(matches!(reader.finish(), Err(Refusal::Pack)));
-    assert!(answer.refuse("no").ends_with(b"00000000"));
+
+    let sum = harness::tool("shasum", &[], &two);
+    let sum = sum.split_at(40).0.as_chunks::<2>().0.iter();
+    let sum = sum.map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap());
+    let two = [two, sum.collect()].concat();
+    let fresh = scenario.place("behind_unseen");
+    let before = fresh.refs();
+    let section = body.split_at(body.len() - pack.len()).0;
+    let Ok(Progress::Done(Some(commands), _)) = self::reader().read(section) else {
+        panic!("what was sent cannot be read");
+    };
+    let mut reader = commands.decide().unwrap();
+    reader.add(&two).unwrap();
+    let upload = reader.finish().unwrap();
+    assert_eq!(upload.push().pack_bytes(), two.len() as u64);
+    let expected = carried_out(&before, upload.push());
+    let mut sending = upload.send();
+    let body = [&sending.section[..], &two].concat();
+    let (status, _, answer) = fresh.backend("POST", &sending.path, None, &body);
+    sending.report.read(&answer);
+    assert_eq!(sending.report.finish(status).0, Outcome::Succeeded);
+    assert_eq!(fresh.refs().into_iter().collect::<BTreeSet<_>>(), expected);
 }
 
 #[test]

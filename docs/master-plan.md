@@ -56,7 +56,7 @@ PieCrust/
 ├── package.json  pnpm-workspace.yaml  pnpm-lock.yaml  biome.json
 ├── .cargo/{config.toml, mutants.toml}      .config/nextest.toml
 ├── crates/                    # UI를 모르는 부분. 일반 feature 모듈
-│   ├── policy/                #   path/ domain/ llm/ push/ host_command/ launch/ approval/ recovery/ display/  순수
+│   ├── policy/                #   path/ domain/ llm/ git/ push/ host_command/ launch/ approval/ recovery/ display/  순수
 │   ├── core/                  #   session/ transcript/ diff/ approval/              순수
 │   ├── pi/                    #   frame/ rpc/(비공개) translate/                    순수
 │   ├── protocol/              #   UI와 세션 프로세스의 메시지, 버전                  순수
@@ -86,7 +86,7 @@ crate로 나누는 기준은 셋이다. 무언가를 못 보게 막아야 하거
 
 | 패키지 | 책임 | 허용된 내부 의존 | 혼자만 쓰는 외부 의존 | `unsafe` | async |
 |---|---|---|---|---|---|
-| `piecrust-policy` | 모든 안전 판정: 경로, 도메인, LLM과 push와 호스트 명령 요청의 해석, 시작, 승인 상태기계, 충돌 뒤 복구, 표시용 변환 | 없음 | | 금지 | 금지 |
+| `piecrust-policy` | 모든 안전 판정: 경로, 도메인, LLM과 git과 호스트 명령 요청의 해석, 시작, 승인 상태기계, 충돌 뒤 복구, 표시용 변환 | 없음 | | 금지 | 금지 |
 | `piecrust-core` | 화면에 필요한 세션 상태: transcript, turn, diff, 대기 중인 승인의 사본(권한 없음) | `policy` | | 금지 | 금지 |
 | `piecrust-pi` | pi RPC 바이트와 core의 사건, 명령을 서로 바꾼다. I/O는 하지 않는다 | `core` | | 금지 | 금지 |
 | `piecrust-protocol` | UI와 세션 프로세스가 주고받는 타입과 버전 | `core` | | 금지 | 금지 |

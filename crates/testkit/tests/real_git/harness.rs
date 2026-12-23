@@ -85,7 +85,7 @@ fn read(client: &TcpStream) -> Option<Request> {
     }
     // git packs the body of a longer fetch.
     if request.header("content-encoding") == Some("gzip") {
-        request.body = unzip(&request.body);
+        request.body = tool("gzip", &["-dc"], &request.body);
     }
     Some(request)
 }
@@ -94,10 +94,10 @@ fn read(client: &TcpStream) -> Option<Request> {
     clippy::disallowed_methods,
     reason = "a system tool saves this test a crate"
 )]
-fn unzip(body: &[u8]) -> Vec<u8> {
-    let mut gzip = Command::new("gzip");
-    gzip.arg("-dc");
-    let output = feed(gzip, body);
+pub(crate) fn tool(name: &str, arguments: &[&str], input: &[u8]) -> Vec<u8> {
+    let mut tool = Command::new(name);
+    tool.args(arguments);
+    let output = feed(tool, input);
     assert!(output.status.success(), "{output:?}");
     output.stdout
 }

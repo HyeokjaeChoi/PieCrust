@@ -11,7 +11,7 @@ use piecrust_policy::push::{CommandReader, Outcome, Push};
 use crate::harness::{Answer, Place, Request, serve};
 use crate::recording::Scenario;
 
-/// The answer that every scenario gets which does not say otherwise.
+/// What the policy lists in most tests.
 pub(crate) const ONE: &str = "'github.com/owner/name'";
 
 /// What reached the user, the bodies that were sent on after a yes, and how that went.
