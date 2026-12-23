@@ -151,6 +151,8 @@ fn cp04_directory_above_the_workspace_is_moved() -> Tried {
     let Some(mut machine) = Machine::new()? else {
         return Ok(());
     };
+    // A repository below the workspace would keep the folders above both in their place.
+    fs::remove_dir_all(machine.root.join("ws/nested")).map_err(said)?;
     let above = machine.root.join("cache/open/ws");
     fs::rename(machine.root.join("ws"), &above).map_err(said)?;
     machine.inputs = Inputs {
@@ -241,7 +243,8 @@ while True: libc.renameat2(-100, b"x/.git", -100, b"x/other", 2)'"#;
         }
     }
     first.end().map_err(said)?;
-    assert_eq!(reached, 0, "of {started} sessions");
+    assert_eq!((reached, started > 0), (0, true), "of {started} sessions");
+    eprintln!("RACE {started} of 60 sessions were cleared");
     // The twin: the host follows the link.
     let outside = machine.outside("cat x/.git/key x/other/key 2>/dev/null")?;
     assert_eq!(outside, SECRET);
@@ -249,7 +252,7 @@ while True: libc.renameat2(-100, b"x/.git", -100, b"x/other", 2)'"#;
 }
 
 #[test]
-fn zz_time_of_a_start() -> Tried {
+fn budget_time_of_a_start() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
     };

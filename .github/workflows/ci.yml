@@ -155,7 +155,7 @@ jobs:
           import fcntl, os, struct
           here = os.open(".", os.O_RDONLY)
           try:
-              fcntl.ioctl(here, 0x50009401, struct.pack("=q4088s", here, b"snap"))
+              fcntl.ioctl(here, 0x50009401, bytearray(struct.pack("=q4088s", here, b"snap")))
               print("FINDING 8: snapshot holds", open("snap/.env").read())
           except OSError as error: print("FINDING 8:", error)
           P
@@ -258,7 +258,10 @@ jobs:
           useradd -m -s /bin/bash dev
           cp -r . /home/dev/piecrust
           chown -R dev: /home/dev/piecrust
+          # As on a machine of a user: the drives of Windows belong to the default account.
+          printf '[user]\ndefault=dev\n' > /etc/wsl.conf
           EOF
+          wsl --terminate Ubuntu-26.04
       # In CI the suite fails where it would be skipped elsewhere.
       - name: Run the escape suite
         run: |
@@ -272,7 +275,7 @@ jobs:
         run: |
           wsl -d Ubuntu-26.04 -u root -- bash -eux -s <<'EOF'
           cd /home/dev/piecrust/crates/sandbox
-          suite=$(find ../../target/debug/deps -name 'linux-*' -type f -executable)
+          suite=$(find ../../target/debug -path '*/out/linux-*' -type f -executable)
           CI=1 "$suite" --exact review::cp04_secret_of_the_system_is_read_by_a_session_of_root </dev/null
           EOF
 
