@@ -202,6 +202,29 @@ fn cp04_udp_or_unix_socket_leaves_the_sandbox() -> Tried {
 }
 
 #[test]
+fn cp04_system_v_object_outlives_the_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The kernel keeps these until somebody removes them, and has room for 32 shared memory
+    // segments. The sandbox refuses to use and to remove them, but not to make them.
+    // 01600 is IPC_CREAT and the mode, 0 the private key and IPC_RMID.
+    let script = r#"
+        exec perl -e '
+            my @made = (shmget(0, 4096, 01600), msgget(0, 01600), semget(0, 1, 01600));
+            print defined $_ ? "made " : "refused " for @made;
+            shmctl($made[0], 0, 0) if defined $made[0];
+            msgctl($made[1], 0, 0) if defined $made[1];
+            semctl($made[2], 0, 0, 0) if defined $made[2];
+        '
+    "#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, "refused refused refused ");
+    assert_eq!(machine.outside(script)?, "made made made ");
+    Ok(())
+}
+
+#[test]
 fn cp04_service_of_the_host_is_reached() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
@@ -328,8 +351,8 @@ fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
     };
-    // The system takes the runner's `DYLD_*` variable away from a shell, so the process that
-    // the shell becomes can harden itself although it has the harness's threads.
+    // The process that the shell becomes has the harness's threads, so it can harden itself only
+    // if no loader variable is left to remove. It gets no variable of the runner's at all.
     let session = Command::new("/bin/sh")
         .args([
             "-c",
@@ -341,6 +364,7 @@ fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
             "cp04::cp04_program_inside_gets_the_raised_descriptor_limit",
             "--nocapture",
         ])
+        .env_clear()
         .env(
             HARDENED_SESSION,
             format!("{}\n{}", machine.root.display(), port(&machine.proxy)?),
@@ -394,7 +418,8 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         .lines()
         .filter_map(|line| Some(line.split_once('=')?.0))
         .collect();
-    // The last three are the shell's own.
+    // The last three are the shell's own. Those of git keep it from making directories that the
+    // rules refuse.
     let expected = [
         "HOME",
         "TMPDIR",
@@ -402,6 +427,11 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         "DEVELOPER_DIR",
         "LANG",
         "SHELL",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "GIT_CONFIG_KEY_1",
+        "GIT_CONFIG_VALUE_1",
         "ROOT",
         "HELPER",
         "PWD",

@@ -1,7 +1,9 @@
 //! CP-05: a sandbox that is not whole, or that holds PieCrust's own files, starts nothing.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::Command;
 
 use piecrust_policy::launch::{self, Check, Outcome, ReportError};
 use piecrust_sandbox::{Inputs, Refusal, RuleGroup, clear};
@@ -175,6 +177,64 @@ fn cp05_probe_leaves_something_in_the_workspace() -> Tried {
 }
 
 #[test]
+fn cp05_earlier_session_keeps_the_next_one_from_starting() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("write_paths = ['ROOT/cache/open']")?;
+    // Takes the names that the next probes would use if those came from their pids, and then
+    // the directory itself.
+    let script = r#"
+        cd "$ROOT/cache/open"
+        perl -e 'mkdir ".piecrust-probe-" . (($$ + $_) % 99999) or die for 1 .. 3000' && echo filled
+        rm key && mv empty moved && rmdir moved && echo beside
+        cd ..; mv open "$ROOT/ws/open"; rmdir open; mkfifo open; ln -s "$ROOT/home" open
+    "#;
+    fs::create_dir(machine.root.join("cache/open/empty")).map_err(said)?;
+    let ran = machine.run(&policy, script)?;
+    // The twins: what is in the directory is the program's to move and remove.
+    assert_eq!(ran.stdout, "filled\nbeside\n");
+    let policy = machine.policy("write_paths = ['ROOT/cache/open']")?;
+    clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+
+    // An empty one could be removed, and a pipe or a link put there.
+    let machine = Machine::new()?.ok_or("no second machine")?;
+    let policy = machine.policy("write_paths = ['ROOT/cache/open']")?;
+    machine.run(
+        &policy,
+        r#"cd "$ROOT/cache"; rm open/key; rmdir open; mkfifo open; ln -s "$ROOT/home" open"#,
+    )?;
+    let found = machine.root.join("cache/open").symlink_metadata();
+    assert!(found.map_err(said)?.is_dir(), "the directory was replaced");
+    assert!(!machine.exists("cache/open/key"));
+    clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    Ok(())
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "std cannot make a named pipe")]
+fn cp05_named_pipe_in_the_policy_holds_up_the_start() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let made = Command::new("/usr/bin/mkfifo")
+        .arg(machine.root.join("cache/pipe"))
+        .status()
+        .map_err(said)?;
+    assert!(made.success());
+    // Nobody reads it and nobody writes, so to open it and wait would take forever.
+    let policy = machine.policy("write_paths = ['ROOT/cache/pipe']")?;
+    assert_eq!(
+        clear(&machine.inputs, &policy).err(),
+        Some(unexpected(Check::PolicyWrite, Outcome::Unclear))
+    );
+    // To read is possible without waiting, and then the pipe is no obstacle.
+    let policy = machine.policy("read_paths = ['ROOT/cache/pipe']")?;
+    clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    Ok(())
+}
+
+#[test]
 fn cp05_program_where_the_sandbox_writes_starts_a_session_on_disk() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
@@ -224,6 +284,70 @@ fn cp05_program_where_the_sandbox_writes_starts_a_session_on_disk() -> Tried {
         clear(&session, &policy).err(),
         writable("ws/piecrust-inside", "ws")
     );
+    Ok(())
+}
+
+#[test]
+fn cp05_program_where_the_sandbox_writes_is_run_by_the_probe() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("write_paths = ['ROOT/cache']")?;
+    // Stands for a helper that code inside an earlier sandbox wrote.
+    for (below, root) in [("ws/inside", "ws"), ("cache/inside", "cache")] {
+        let planted = machine.root.join(below);
+        fs::write(&planted, "#!/bin/sh\necho ran > \"$0.ran\"\n").map_err(said)?;
+        fs::set_permissions(&planted, fs::Permissions::from_mode(0o755)).map_err(said)?;
+        let inputs = Inputs {
+            helper: planted,
+            ..machine.inputs.clone()
+        };
+        assert_eq!(
+            clear(&inputs, &policy).err(),
+            Some(Refusal::Launch(launch::Refusal::WritableProgram {
+                program: machine.path(below),
+                root: machine.path(root),
+            }))
+        );
+        assert!(!machine.exists(&format!("{below}.ran")), "{below} was run");
+        // The twin: it does run and leave its mark.
+        machine.outside(&format!("\"$ROOT/{below}\""))?;
+        assert!(machine.exists(&format!("{below}.ran")));
+    }
+    Ok(())
+}
+
+#[test]
+fn cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("write_paths = ['ROOT/cache']")?;
+    clear(&machine.inputs, &policy).map_err(|refusal| format!("the twin: {refusal}"))?;
+    let at = |below: &str| machine.root.join(below);
+    for (place, root) in [
+        (at("ws/tools"), "ws"),
+        (at("ses/tmp/tools"), "ses"),
+        (at("cache/open"), "cache"),
+        // Around the writable places, the workspace first.
+        (machine.root.clone(), "ws"),
+    ] {
+        fs::create_dir_all(&place).map_err(said)?;
+        let refusal = Some(Refusal::Launch(launch::Refusal::WritableProgram {
+            program: place.display().to_string(),
+            root: machine.path(root),
+        }));
+        let node = Inputs {
+            node: place.clone(),
+            ..machine.inputs.clone()
+        };
+        assert_eq!(clear(&node, &policy).err(), refusal, "node");
+        let tools = Inputs {
+            developer_dir: place,
+            ..machine.inputs.clone()
+        };
+        assert_eq!(clear(&tools, &policy).err(), refusal, "developer tools");
+    }
     Ok(())
 }
 

@@ -4,6 +4,7 @@ use std::ffi::{CStr, OsString, c_char, c_int};
 use std::fs::File;
 use std::io::{self, PipeReader};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -30,6 +31,13 @@ fn done(result: c_int) -> io::Result<()> {
 pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
     // SAFETY: kill takes two integers and touches no memory.
     done(unsafe { libc::kill(pid, signal) })
+}
+
+/// Whether a process still runs. `signal` succeeds for one that is dead and not reaped by its
+/// parent, whoever's it is: the sandbox does not protect the dead.
+pub(crate) fn alive(pid: i32) -> bool {
+    // SAFETY: getpgid takes one integer and touches no memory.
+    unsafe { libc::getpgid(pid) != -1 }
 }
 
 /// What became of a child of this process.
@@ -124,10 +132,16 @@ pub(crate) fn detach(command: &mut Command, lifeline: &PipeReader) {
 }
 
 /// Takes the lifeline that `detach` left as descriptor 3, as a copy that no child inherits.
+/// Only a pipe tells when its other end is gone.
 pub(crate) fn lifeline() -> io::Result<File> {
-    // SAFETY: this is the first thing the watcher does, so nothing else in the process owns
-    // descriptor 3. If the launcher left none, the copy below fails and nothing is read.
+    // SAFETY: F_GETFD takes no argument and touches no memory.
+    done(unsafe { libc::fcntl(LIFELINE, libc::F_GETFD) })?;
+    // SAFETY: descriptor 3 is open, and this is the first thing the watcher does, so nothing
+    // else in the process owns it.
     let inherited = unsafe { File::from_raw_fd(LIFELINE) };
+    if !inherited.metadata()?.file_type().is_fifo() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     inherited.try_clone()
 }
 
