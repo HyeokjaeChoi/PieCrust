@@ -52,7 +52,7 @@ security add-generic-password -s PieCrust -a anthropic-api-key -T "" -w
 
 ### Linux
 
-Ubuntu 26.04에서 시험한다. 다른 배포판에서는 같은 것을 그 이름으로 설치한다. Node는 nvm이나 fnm처럼 자기 폴더를 따로 두는 방법으로 설치한다.
+Ubuntu 26.04에서 시험한다. 다른 배포판에서는 같은 것을 그 이름으로 설치한다. git은 2.34부터 되고, 바뀐 내용을 보려면 2.41 이상이어야 한다. Node는 nvm이나 fnm처럼 자기 폴더를 따로 두는 방법으로 설치한다.
 
 ```sh
 sudo apt install bubblewrap git build-essential curl                   # 샌드박스와 빌드

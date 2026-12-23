@@ -157,7 +157,9 @@ jobs:
           echo "0a0bd5c85eafb688025d68e69f49919591b22abf8b7d608d7e64307714d361ca  git.deb" | sha256sum -c
           sudo dpkg-deb -x git.deb /
           test "$(/usr/bin/git version)" = 'git version 2.34.1'
-          cargo nextest run --locked -p piecrust-boundary -p piecrust-session -E 'test(/^cp04_/)'
+          # The diff says that it needs git 2.41.
+          cargo nextest run --locked -p piecrust-boundary -p piecrust-session \
+            -E 'test(/^cp04_/) - test(/^cp04_diff_/)'
       # Headless tests do not see a window that cannot open.
       - name: Open a real window once
         # Also when a test failed: this tells something else.
@@ -334,22 +336,27 @@ jobs:
           EOF
           wsl --terminate Ubuntu-26.04
       # In CI the suite fails where it would be skipped elsewhere.
-      - name: Run the escape suite, whole sessions and both UIs
+      - name: Run the escape suite and whole sessions
         run: |
           wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
           cd ~/piecrust
           export PATH="/opt/node/bin:$PATH"
           COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile --prod </dev/null
           # One at a time: a test that stops everything it has started may not meet another.
-          CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -p piecrust-boundary -p piecrust-session \
-            -p piecrust-tui -p piecrust-gui -- --test-threads=1 </dev/null
+          CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -p piecrust-boundary -p piecrust-session -- --test-threads=1 </dev/null
           EOF
-      # WSLg shows it to a user of Windows. Nothing is installed for it above.
-      - name: Open a real window once
-        timeout-minutes: 5
-        run: >
-          wsl -d Ubuntu-26.04 -u dev --cd /home/dev/piecrust --
-          /opt/node/bin/node scripts/open-window.mjs target/debug/examples/gui-replay
+      # The rest of their tests see nothing of WSL. The step above has built the other programs.
+      # WSLg shows the window to a user of Windows, and nothing is installed for it above.
+      - name: Run both UIs with whole sessions and open a real window once
+        run: |
+          wsl -d Ubuntu-26.04 -u dev -- bash -eux -s <<'EOF'
+          cd ~/piecrust
+          export CI=1 PATH="/opt/node/bin:$PATH"
+          cargo test --locked -p piecrust-tui --test real -- --test-threads=1 </dev/null
+          cargo test --locked -p piecrust-gui --lib -- --test-threads=1 tests::real </dev/null
+          cargo build --locked -p piecrust-gui --example gui-replay </dev/null
+          node scripts/open-window.mjs target/debug/examples/gui-replay </dev/null
+          EOF
       - name: Start a session as root
         run: |
           wsl -d Ubuntu-26.04 -u root -- bash -eux -s <<'EOF'

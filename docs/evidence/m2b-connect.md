@@ -65,6 +65,7 @@ GUI의 메모리에는 화면을 PNG로 읽어 내는 버퍼 13.6 MB가 들어 �
 |---|---|
 | 폴더의 파일을 읽는 git | `bwrap` 안에서 돈다. 워크스페이스는 읽기 전용이다. `.env`, 정책이 닫은 파일, socket, 사용자의 `.git`, 워크스페이스 안의 다른 저장소의 `.git`을 덮는다 |
 | 그 시험이 보는 것 | 보호 다섯 가지(읽기 전용, 비밀, 정책, `.git`, 다른 저장소)를 하나씩 빼면 `cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes`가 실패한다 |
+| git | 2.41보다 오래된 git으로는 바뀐 내용을 볼 수 없고 화면이 그렇게 말한다. 워크스페이스의 `.gitattributes`를 무시하게 하는 `--attr-source`가 거기서 생겼다. Ubuntu 22.04의 2.34가 그렇다. commit을 꺼내는 일은 2.34에서도 된다 |
 | commit의 작성자 | `PieCrust <piecrust@localhost>`. 이것이 없으면 이 시험의 첫 commit이 "Please tell me who you are"로 실패한다. macOS의 git은 계정과 컴퓨터의 이름으로 짓지만 Linux의 git은 대개 짓지 못한다 |
 | 창에 필요한 것 | WSL2의 Ubuntu에는 이미 다 있다. 진짜 창이 WSLg의 Wayland로 열렸다. X11로 열려면 `libxkbcommon-x11-0`이 더 필요하다 |
 
