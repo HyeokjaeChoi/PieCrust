@@ -614,31 +614,3 @@ fn cp06_two_long_lines_become_one_broken_packet() -> Fixture {
     assert_eq!(refused, Err("Offer".to_owned()));
     Ok(())
 }
-
-/// GitHub is not hostile, but a list is remembered for the whole session.
-#[test]
-fn cp06_endless_list_fills_memory() -> Fixture {
-    let mut advertised = Advertised::default();
-    let mut add = |from: usize, to: usize| {
-        let Request::Refs(mut refs) = request("owner/name", FETCH, V0)? else {
-            return Err("no refs".to_owned());
-        };
-        let start = packet(b"# service=git-upload-pack");
-        let first = packet(format!("{:040x} refs/heads/0\0x", from).as_bytes());
-        let start = [&start[..], b"0000", &first].concat();
-        let mut read = |bytes: &[u8]| refs.answer.read(bytes, &mut advertised).map(|_| ());
-        let mut result = read(&start);
-        for number in from..to {
-            if result.is_ok() {
-                result = read(&packet(format!("{number:040x} refs/heads/x").as_bytes()));
-            }
-        }
-        Ok(result)
-    };
-    let limit = 1 << 20;
-    assert_eq!(add(1, limit + 1)?, Ok(()));
-    // The same ones again cost nothing.
-    assert_eq!(add(1, 10)?, Ok(()));
-    assert_eq!(add(limit + 1, limit + 2)?, Err(Refusal::TooLong));
-    Ok(())
-}

@@ -831,3 +831,30 @@ fn question(line: &[u8]) -> Result<(), Refusal> {
         false => Err(Refusal::Fetch),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Advertised, MAX_ADVERTISED, ObjectId, Refusal};
+    use crate::file::Repository;
+
+    /// GitHub is not hostile, but a list is remembered for the whole session. Inside the crate,
+    /// because it starts just below the limit: a million objects take seconds, for every mutant.
+    #[test]
+    fn cp06_endless_list_fills_memory() -> Result<(), String> {
+        assert_eq!(MAX_ADVERTISED, 1_048_576);
+        let mut advertised = Advertised {
+            count: MAX_ADVERTISED - 2,
+            ..Advertised::default()
+        };
+        let one = Repository::new("owner", "name").ok_or("a name")?;
+        let two = Repository::new("owner", "other").ok_or("a name")?;
+        let mut add = |to: &Repository, id: u8| advertised.add(to, ObjectId([id; 20]));
+        assert_eq!(add(&one, 1), Ok(()));
+        assert_eq!(add(&two, 1), Ok(()));
+        // The same ones again cost nothing.
+        assert_eq!(add(&one, 1), Ok(()));
+        assert_eq!(add(&two, 1), Ok(()));
+        assert_eq!(add(&one, 2), Err(Refusal::TooLong));
+        Ok(())
+    }
+}
