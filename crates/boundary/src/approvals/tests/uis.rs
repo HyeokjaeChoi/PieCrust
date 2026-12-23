@@ -97,6 +97,8 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
     let (_questions, asked) = mpsc::channel(1);
     let (approvals, _driver) = drive(state, hands, asked);
     let mut ui = approvals.attach().await;
+    // Its attachment is through as well, then.
+    approvals.abort().await;
     for fail in fail {
         fail.send(()).unwrap();
     }
@@ -111,6 +113,23 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
     for ui in [&mut ui, &mut late] {
         assert_eq!(next(ui).await, Event::Records);
     }
+}
+
+/// Nobody knows what work did that died in a bug. The approvals end, and the next process says
+/// what may have run.
+#[tokio::test]
+async fn cp03_work_that_died_is_waited_for_forever() {
+    let outer = Outer::new("died", at_once);
+    let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
+    let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
+    let journal = Arc::new(Mutex::new(journal));
+    let mut hands = Hands::new(journal, Arc::new(Mutex::new(policy)), WAIT);
+    hands.tasks.spawn(async { panic!("a bug") });
+    let (_questions, asked) = mpsc::channel(1);
+    let (approvals, _driver) = drive(state, hands, asked);
+    let mut ui = approvals.attach().await;
+    let end = timeout(Duration::from_secs(20), ui.next()).await;
+    assert_eq!(end, Ok(None));
 }
 
 /// What an earlier session ran is only told, also by a session that does not start. A command may

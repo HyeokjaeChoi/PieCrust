@@ -23,12 +23,13 @@
 //!
 //! An event about a request that this UI never showed is still news to the user, except
 //! `Approved`. A UI that does not read is cut off: [`Ui::next`] ends, and it may attach again.
+//! If that one ends without any event, the approvals are over for this session.
 //!
 //! # The end of a session
 //!
 //! [`Approvals::abort`] for "stop": when it returns, nothing that waited can start any more.
 //! Dropping the [`Driver`] ends everything at once, also a push that is on its way. That one is
-//! unknown to the next session process.
+//! unknown to the next session process. So does a panic in the work for a request.
 //!
 //! # What still gets through
 //!
@@ -370,6 +371,9 @@ async fn run(
                     Some(event) => event,
                     None => continue,
                 },
+                // It died in a bug, and nobody knows what it did. The next session process says
+                // what may have run.
+                Err(lost) if lost.is_panic() => return,
                 // It was no longer needed.
                 Err(_) => continue,
             },

@@ -1,19 +1,23 @@
 //! The sandbox's only way out. One loopback listener per session, on a port the system
-//! picks, with two routes:
+//! picks, with three routes:
 //!
 //! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
 //!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
 //!   LLM API as a new request with the real key, and the answer is passed on as it arrives.
 //! - **`CONNECT`**: a tunnel to port 443 of a host that the policy opens. The name is
 //!   resolved here, every address must be public, and the connection goes to an address
-//!   that was checked. The LLM host is never tunnelled. A tunnel carries TLS and nothing
+//!   that was checked. A host that nobody has decided about is a [`Question`] first. The LLM host is never tunnelled. A tunnel carries TLS and nothing
 //!   else, and its hello must name the same host. Tools authenticate with
 //!   `Proxy-Authorization`, which they take from [`Proxy::https_proxy`].
+//! - **git**: fetch and push for the repositories that the policy lists, which
+//!   `piecrust_policy::{git, push}` decide. git is led here by [`Proxy::git_config`]. A push is
+//!   stored and is a [`Question`]. With the approval of that very push it is sent once, as a new
+//!   request with the user's token.
 //!
 //! Every request needs the session token and must be free of `Origin`. A request on the
 //! LLM route must name this listener in `Host`. Code in the sandbox knows the token; the
 //! token keeps out everything else on this machine. The real key never leaves this
-//! process except inside TLS to the LLM API.
+//! process except inside TLS to the LLM API, and the git token except inside TLS to GitHub.
 //!
 //! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby's open-uri
 //! send the token with their first `CONNECT`, and git sends it after the 407 that asks for
@@ -54,15 +58,20 @@
 //! tells the owner.
 //!
 //! ```no_run
-//! # async fn example(policy: piecrust_policy::Policy) -> std::io::Result<()> {
+//! # async fn example(policy: piecrust_policy::Policy, private: std::path::PathBuf)
+//! # -> std::io::Result<()> {
 //! use std::sync::{Arc, Mutex};
 //!
 //! use piecrust_proxy::{Config, Outside, Proxy};
 //! use secrecy::ExposeSecret;
 //!
+//! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
+//!     git_token: Some("the user's token".into()),
 //!     policy: Arc::new(Mutex::new(policy)),
+//!     packs: private,
+//!     questions,
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -73,7 +82,15 @@
 //! let (base_url, api_key) = (proxy.llm_base_url(), proxy.token().expose_secret());
 //! // For tools, as `HTTPS_PROXY` and `https_proxy`. It holds the token.
 //! let https_proxy = proxy.https_proxy();
-//! # let _ = (port, base_url, api_key, https_proxy);
+//! // For git, as a configuration file. It holds the token too.
+//! let git_config = proxy.git_config();
+//! # let _ = (port, base_url, api_key, https_proxy, git_config);
+//!
+//! // All the time: whoever drops a question refuses it.
+//! while let Some(question) = asked.recv().await {
+//!     // ... ask the user ...
+//!     # drop(question);
+//! }
 //!
 //! // Beside the session, for as long as it runs: the sandbox has lost its way out.
 //! proxy.stalled().await;

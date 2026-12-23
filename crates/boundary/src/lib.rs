@@ -81,8 +81,8 @@ pub struct Start {
     pub programs: Programs,
     /// The user's key for the LLM API, from [`llm_key`]. Only the proxy gets it.
     pub llm_key: SecretString,
-    /// The user's token for GitHub, from [`git_token`]. Only the proxy gets it. Without one, only
-    /// what everybody may read can be fetched.
+    /// The user's token for GitHub, from [`git_token`]. Only the proxy gets it. Without one,
+    /// git reaches no repository, and says why.
     pub git_token: Option<SecretString>,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,

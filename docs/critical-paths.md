@@ -499,6 +499,8 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-03 | `cp03_refusal_of_github_is_called_done_or_unknown` | linux |
 | CP-03 | `cp03_killed_session_process_pushes_twice_or_forgets_what_it_did` | macos |
 | CP-03 | `cp03_killed_session_process_pushes_twice_or_forgets_what_it_did` | linux |
+| CP-03 | `cp03_work_that_died_is_waited_for_forever` | macos |
+| CP-03 | `cp03_work_that_died_is_waited_for_forever` | linux |
 | CP-06 | `cp06_git_token_is_in_a_question_or_a_file_or_reaches_git` | macos |
 | CP-06 | `cp06_git_token_is_in_a_question_or_a_file_or_reaches_git` | linux |
 | CP-07 | `cp07_host_is_asked_about_twice_or_opened_without_a_yes` | macos |
