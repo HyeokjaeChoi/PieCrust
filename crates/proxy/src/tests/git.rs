@@ -332,7 +332,6 @@ async fn cp06_refused_git_request_is_sent_or_says_no_reason() {
         ("POST /git/owner/other/git-upload-pack", not_listed),
         ("GET /git/owner/name.git/info/refs", only),
         ("GET /git/owner/name.git/HEAD", only),
-        ("POST /git/owner/name.git/info/lfs/objects/batch", only),
         ("PUT /git/owner/name.git/git-upload-pack", only),
         ("GET /git/", only),
         (
@@ -348,6 +347,15 @@ async fn cp06_refused_git_request_is_sent_or_says_no_reason() {
             "{first}: {reply:?}"
         );
     }
+    // git LFS shows the message of such an answer. Of any other it says that access is denied.
+    let batch = "POST /git/owner/name.git/info/lfs/objects/batch";
+    let reply = world.ask_git(batch, &[], b"{}").await;
+    let message = "PieCrust: git LFS is not forwarded; \
+                   the user can fetch and push its files outside this session";
+    assert_eq!(reply.status, 403);
+    assert_eq!(reply.body, format!("{{\"message\":\"{message}\"}}"));
+    let kind = "content-type: application/vnd.git-lfs+json\r\n";
+    assert!(reply.head.contains(kind), "{reply:?}");
     // A request line for a forwarding proxy is no request for this route.
     let absolute = "GET http://github.com/git/owner/name.git/info/refs?service=git-upload-pack";
     assert!(world.ask_git(absolute, &[], b"").await.status >= 400);

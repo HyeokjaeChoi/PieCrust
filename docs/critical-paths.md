@@ -483,6 +483,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-06 | `cp06_protocol_header_of_the_client_reaches_github` | all |
 | CP-06 | `cp06_reason_of_a_refused_fetch_breaks_the_answer` | all |
 | CP-06 | `cp06_request_that_git_never_sends_gets_the_credential` | all |
+| CP-06 | `cp06_large_files_are_forwarded_or_refused_without_a_reason` | all |
 | CP-06 | `cp06_request_that_git_sends_is_not_recognised` | all |
 | CP-06 | `cp06_two_long_lines_become_one_broken_packet` | all |
 | CP-06 | `cp06_unfinished_or_endless_fetch_is_forwarded` | all |

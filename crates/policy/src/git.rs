@@ -88,6 +88,8 @@ pub(crate) const FLUSH: &[u8] = b"0000";
 pub enum Refusal {
     /// Not one of git's four requests.
     Request,
+    /// One of git LFS, which reads its answers as JSON.
+    LargeFiles,
     /// The policy does not list this repository.
     Repository(String),
     /// Not cut into packets as git does it.
@@ -128,6 +130,9 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Request => "only git fetch and git push over smart HTTP are forwarded",
+            Self::LargeFiles => {
+                "git LFS is not forwarded; the user can fetch and push its files outside this session"
+            }
             Self::Repository(name) => {
                 return write!(f, "the policy of this session does not list {name}");
             }
@@ -256,6 +261,7 @@ impl Request {
                 })
             },
             ("POST", "git-receive-pack") => &|to| Self::Push(CommandReader::new(to)),
+            _ if rest.starts_with("info/lfs/") => return Err(Refusal::LargeFiles),
             _ => return Err(Refusal::Request),
         };
         let name = name.strip_suffix(".git").unwrap_or(name);
