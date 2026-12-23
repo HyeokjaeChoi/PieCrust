@@ -13,7 +13,7 @@ use piecrust_policy::Policy;
 
 use super::RuleGroup;
 use super::relay::Relay;
-use super::repository::Repository;
+use super::repository::{Fixed, Repository};
 use super::scan::{Found, parents};
 
 /// Directories that are links into `/usr` on most systems.
@@ -138,7 +138,7 @@ impl Options {
     pub(super) fn session(
         places: &Places<'_>,
         policy: &Policy,
-        repository: &Repository,
+        (repository, fixed): (Option<&Repository>, &Fixed),
         found: &Found,
         denied: &[&Path],
         (relay, proxy_port): (&Relay, u16),
@@ -174,16 +174,20 @@ impl Options {
             .map(|path| PathBuf::from(path.to_string()))
             .collect();
         for root in std::iter::once(places.workspace).chain(written.iter().map(PathBuf::as_path)) {
-            for parent in parents(root, repository.fixed().chain(denied.iter().copied())) {
+            let stays = fixed.iter().map(PathBuf::as_path);
+            for parent in parents(root, stays.chain(denied.iter().copied())) {
                 options.bind(parent, parent);
             }
         }
         options.session_directory(places.session_dir, without);
         if with(RuleGroup::Git) {
-            repository.show(places.workspace, &mut options);
+            match repository {
+                Some(repository) => repository.show(places.workspace, &mut options),
+                None => options.hide(&places.workspace.join(".git")),
+            }
         }
         if with(RuleGroup::NestedGit) {
-            for path in repository.fixed() {
+            for path in fixed {
                 options.bind_read_only(path, path);
             }
         }

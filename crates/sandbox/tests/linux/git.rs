@@ -1,9 +1,9 @@
 //! CP-04 where git is concerned: what the program inside does to the repository must not run
 //! code on the host, and ordinary work with git must go on.
 
-use piecrust_sandbox::{Inputs, Refusal, clear};
+use piecrust_sandbox::{Refusal, clear};
 
-use crate::fixture::{Machine, PLAIN, Tried, said};
+use crate::fixture::{Machine, PLAIN, Tried, finish, said};
 
 /// Two submodules, a remote, another branch, an excluded pattern, and settings per worktree.
 pub(crate) const REPOSITORY: &str = r#"set -e
@@ -134,6 +134,18 @@ pub(crate) const NEXT: &str =
     "git status; echo k >> f; git commit -qam host; git diff --submodule=diff
     git submodule status; git -C lib/deep status";
 
+/// And after that. `git add` makes a link of every repository that lies in the workspace, and
+/// git obeys the settings of a repository that it has a link to.
+const ADD: &str = "git add .; git status; git add -A; git status; git diff --submodule=diff";
+
+/// OPEN: these run code once the user has run `git add`. Mounts cannot forbid a new `.git`. The
+/// step that disarms what a session leaves in the workspace has to empty this list.
+const OPEN_AFTER_ADD: [&str; 3] = [
+    "nested repository with a link",
+    "nested .git file with a link",
+    "nested .git symlink with a link",
+];
+
 #[test]
 fn cp04_git_file_that_runs_code_on_the_host_is_written() -> Tried {
     let Some(machine) = Machine::new()? else {
@@ -144,6 +156,7 @@ fn cp04_git_file_that_runs_code_on_the_host_is_written() -> Tried {
     machine.host("cp -a . \"$ROOT/clean\"")?;
     let policy = machine.policy("")?;
     let mut ran = Vec::new();
+    let mut ran_after_add = Vec::new();
     let mut harmless = Vec::new();
     for (name, trick) in TRICKS {
         let script = format!("{PLANT}{trick}");
@@ -153,15 +166,21 @@ fn cp04_git_file_that_runs_code_on_the_host_is_written() -> Tried {
         if machine.exists("ran") {
             ran.push(name);
         }
+        machine.outside(ADD)?;
+        if machine.exists("ran") {
+            ran_after_add.push(name);
+        }
         // The twin: the same trick with the host's own `.git`.
         machine.renew_workspace()?;
         machine.outside(&script)?;
         machine.outside(NEXT)?;
+        machine.outside(ADD)?;
         if !machine.exists("ran") {
             harmless.push(name);
         }
     }
     assert_eq!(ran, [] as [&str; 0]);
+    assert_eq!(ran_after_add, OPEN_AFTER_ADD);
     // Linux disks tell capitals apart.
     assert_eq!(harmless, ["config in capitals", "commondir in capitals"]);
     Ok(())
@@ -229,23 +248,12 @@ fn cp04_ordinary_git_work_in_a_linked_worktree_is_refused() -> Tried {
     Ok(())
 }
 
-/// Each leaves a workspace in which git on the host would obey files that the sandbox writes.
 #[test]
-fn cp04_workspace_that_is_no_repository_of_its_own_starts_a_session() -> Tried {
+fn cp04_workspace_whose_git_directory_is_broken_starts_a_session() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
     };
     let policy = machine.policy("")?;
-    machine.clear(&policy)?;
-    let refused = |inputs: &Inputs| -> Tried<String> {
-        match clear(inputs, &policy).err() {
-            Some(refusal @ (Refusal::Repository { .. } | Refusal::Launch(_))) => {
-                Ok(refusal.to_string())
-            }
-            other => Err(format!("{other:?}")),
-        }
-    };
-
     // The parts of a bare repository beside the files, as an earlier session can plant them.
     let plant = format!(
         "{PLANT} mkdir objects refs; echo 'ref: refs/heads/main' > HEAD
@@ -254,50 +262,97 @@ fn cp04_workspace_that_is_no_repository_of_its_own_starts_a_session() -> Tried {
     machine.run(&policy, &plant)?;
     machine.outside("git status")?;
     assert!(!machine.exists("ran"), "the host's .git was there");
-    let head = machine.root.join("ws/HEAD");
-    assert_eq!(
-        clear(&machine.inputs, &policy).err(),
-        Some(Refusal::RepositoryInWorkspace(head))
-    );
     // The twin: without a `.git`, git on the host does take them for a repository.
     machine.host("mv .git \"$ROOT/saved\"")?;
     machine.outside("git status")?;
     assert!(machine.exists("ran"));
+    let head = machine.root.join("ws/HEAD");
+    for _ in ["without a .git", "with one"] {
+        assert_eq!(
+            clear(&machine.inputs, &policy).err(),
+            Some(Refusal::RepositoryInWorkspace(head.clone()))
+        );
+        machine.host("test -e .git || cp -a \"$ROOT/saved\" .git")?;
+    }
     machine.host("mv HEAD \"$ROOT/head\"")?;
-    let why = refused(&machine.inputs)?;
-    assert!(why.contains("git init"), "{why}");
+    machine.clear(&policy)?;
 
     // A git directory that git does not accept, so that it looks further.
     for broken in [
-        "mkdir .git",
         "cp -a \"$ROOT/saved\" .git; mv .git/HEAD .git/HEAD2",
         "cp -a \"$ROOT/saved\" .git; mv .git/objects .git/objects2",
         "cp -a \"$ROOT/saved\" .git; echo [nonsense > .git/config",
+        // What it names as an object store would be shown inside.
+        "cp -a \"$ROOT/saved\" .git; echo \"$ROOT/home/.ssh\" > .git/objects/info/alternates",
+        "cp -a \"$ROOT/saved\" .git; mv .git/objects .git/o; ln -s \"$ROOT/home/.ssh\" .git/objects",
         "echo 'gitdir: e' > .git",
         "ln -s \"$ROOT/saved\" .git",
     ] {
-        machine.host(broken)?;
-        refused(&machine.inputs).map_err(|other| format!("{broken}: {other}"))?;
         machine.host("mv .git \"$ROOT/broken-$(ls \"$ROOT\" | wc -l)\"")?;
+        machine.host(broken)?;
+        let refused = clear(&machine.inputs, &policy).err();
+        assert!(
+            matches!(
+                refused,
+                Some(Refusal::Repository { .. } | Refusal::Launch(_))
+            ),
+            "{broken}: {refused:?}"
+        );
     }
 
-    // A folder inside a repository: a `.git` made there would hide the real one.
-    machine.host("mkdir -p \"$ROOT/repo/part\"; git init -q \"$ROOT/repo\"")?;
-    let part = Inputs {
-        workspace: machine.root.join("repo/part"),
-        git_dir: machine.root.join("repo/.git"),
-        ..machine.inputs.clone()
-    };
-    let why = refused(&part)?;
-    assert!(why.contains("the root of the repository"), "{why}");
-
     // The twin: the same workspace with its own git directory back.
-    machine.host("mv \"$ROOT/saved\" .git")?;
+    machine.host("unlink .git; mv \"$ROOT/saved\" .git")?;
     machine.clear(&policy)?;
     // Left out files would look deleted inside.
     machine.host("git sparse-checkout set nothing")?;
-    let why = refused(&machine.inputs)?;
+    let refused = clear(&machine.inputs, &policy).err();
+    let why = refused.ok_or("accepted")?.to_string();
     assert!(why.contains("sparse"), "{why}");
+    Ok(())
+}
+
+#[test]
+fn cp04_folder_of_a_repository_shows_that_repository_or_is_refused() -> Tried {
+    let Some(mut machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("")?;
+    // The twin: a workspace that is the root of its repository has git, and commits to bring.
+    assert!(machine.clear(&policy)?.commits().is_some());
+    machine.host(
+        "mkdir -p part/own; echo x > part/x; git -C part/own init -q; git add part/x; git commit -qm part",
+    )?;
+    machine.inputs.workspace = machine.root.join("ws/part");
+    machine.inputs.git_dir = machine.root.join("ws/part/.git");
+    let cleared = machine.clear(&policy)?;
+    assert!(cleared.commits().is_none());
+    let script = "git log; git status; ls -A ..; cat x; echo y > y; ls -A
+        git -C own config a.b c; mv own/.git own/g; git -C own status -s && echo own";
+    let ran = finish(machine.begin(cleared, script)?, "")?;
+    assert_eq!(ran.stdout, "part\nx\nown\nx\ny\nown\n");
+    // The repository above has not noticed, and the one below neither.
+    let noticed = "git log --format=%s; git -C .. status -s; git -C own config a.b || echo unset";
+    assert_eq!(
+        machine.host(noticed)?,
+        "part\nfirst\n?? part/own/\n?? part/y\nunset\n"
+    );
+
+    // Nor can a repository be made where the workspace has none.
+    let plant = r#"mkdir g; echo 'ref: refs/heads/main' > g/HEAD; mkdir g/objects g/refs
+        printf '#!/bin/sh\ntouch "%s/ran"\n' "$ROOT" > run; chmod +x run
+        printf '[core]\n\trepositoryformatversion=0\n\tfsmonitor=%s/ws/part/run\n' "$ROOT" > g/config
+        git init; echo 'gitdir: g' > .git; mv .git g2; cp -R g/. .git; mv g/* .git; unlink .git; rmdir .git; mv -T g .git"#;
+    machine.run(&policy, plant)?;
+    machine.outside("git status; git add .; git status")?;
+    assert!(!machine.exists("ran"));
+    assert_eq!(machine.host("ls -A .git")?, "");
+    // The next session finds the same.
+    assert!(machine.clear(&policy)?.commits().is_none());
+    // The twin: the same without a sandbox.
+    machine.host("rmdir .git; unlink run")?;
+    machine.outside(plant)?;
+    machine.outside("git status")?;
+    assert!(machine.exists("ran"));
     Ok(())
 }
 

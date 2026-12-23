@@ -48,8 +48,9 @@
 //!   after it, and before the session directory is removed. Give the session `GIT_AUTHOR_NAME`,
 //!   `GIT_AUTHOR_EMAIL` and the two for the committer: nothing of the user's git settings is
 //!   inside.
-//! - The workspace must be the root of a git repository. Without a `.git` in that place, git on
-//!   the host would obey one that the program inside makes.
+//! - A workspace without a `.git`, as a folder inside a repository is, gets a session without
+//!   git: the repository above it is not in the sandbox, and `Cleared::commits` is `None`. An
+//!   empty folder `.git` stays behind. git ignores it, and it keeps the name taken.
 //! - A denied path must be there if the sandbox can see its place. Only what is there can be
 //!   covered.
 //! - Code inside can use neither io_uring, vsock, the session keyring, bpf and a few more, nor
@@ -90,7 +91,10 @@
 //!   kills the watcher, and if that process is dead too, the watcher stays stopped. macOS has no
 //!   public call that finds the processes of a sandbox from outside.
 //! - Linux: a new repository in a folder of the workspace. Mounts cannot forbid its `.git`, and
-//!   once the user has run `git add` on that folder, git on the host obeys its settings.
+//!   once the user has run `git add` on that folder, git on the host obeys its settings. In a
+//!   workspace without a `.git` of its own the program inside can put the parts of a bare
+//!   repository beside the files, and then `git status` is enough. Whoever ends the session has
+//!   to disarm these, and until then the user runs no git there.
 //! - Linux: `.env` files, sockets and repositories below the workspace that appear on the host
 //!   after the start, and a `.env` that an editor replaces, are open inside.
 //!

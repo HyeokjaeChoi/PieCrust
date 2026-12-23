@@ -196,6 +196,7 @@ M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운�
 | CP-04 | `cp04_file_outside_the_workspace_is_written` | linux |
 | CP-04 | `cp04_file_that_gives_its_user_away_is_made` | linux |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | linux |
+| CP-04 | `cp04_folder_of_a_repository_shows_that_repository_or_is_refused` | linux |
 | CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | linux |
 | CP-04 | `cp04_kernel_interface_past_the_namespaces_is_used` | linux |
 | CP-04 | `cp04_leftover_of_the_private_git_directory_is_followed` | linux |
@@ -217,7 +218,7 @@ M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운�
 | CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | linux |
 | CP-04 | `cp04_uncommitted_work_of_the_user_is_lost` | linux |
 | CP-04 | `cp04_users_settings_that_name_a_program_run_it_while_commits_come_out` | linux |
-| CP-04 | `cp04_workspace_that_is_no_repository_of_its_own_starts_a_session` | linux |
+| CP-04 | `cp04_workspace_whose_git_directory_is_broken_starts_a_session` | linux |
 | CP-05 | `cp05_absent_denied_path_that_the_sandbox_could_see_starts_a_session` | linux |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | linux |
 | CP-05 | `cp05_folder_that_cannot_be_searched_hides_a_secret_only_from_the_start` | linux |

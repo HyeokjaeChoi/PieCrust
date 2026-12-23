@@ -10,7 +10,7 @@ impl Machine {
     /// Runs a script inside to its end and gives the handle on its commits.
     fn session(&self, script: &str) -> Tried<Commits> {
         let cleared = self.clear(&self.policy("")?)?;
-        let commits = cleared.commits();
+        let commits = cleared.commits().ok_or("no git")?;
         finish(self.begin(cleared, script)?, "")?;
         Ok(commits)
     }
@@ -48,7 +48,7 @@ fn cp04_commit_of_the_session_does_not_reach_the_users_branch() -> Tried {
         return Ok(());
     };
     let cleared = machine.clear(&machine.policy("")?)?;
-    let mut commits = cleared.commits();
+    let mut commits = cleared.commits().ok_or("no git")?;
     assert_eq!(bring_out(&mut commits)?, []);
     let mut running = machine.begin(
         cleared,

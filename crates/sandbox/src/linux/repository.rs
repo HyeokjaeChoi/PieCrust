@@ -49,8 +49,6 @@ pub(super) struct Repository {
     linked: bool,
     /// The host's object stores: the repository's own, those it borrows from, the submodules'.
     stores: Vec<PathBuf>,
-    /// Entries of the workspace that the sandbox may read but not change.
-    fixed: BTreeSet<PathBuf>,
     session_dir: PathBuf,
 }
 
@@ -217,6 +215,10 @@ impl Host {
     }
 }
 
+fn is_empty(directory: &Path) -> bool {
+    fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none())
+}
+
 pub(super) fn make(directory: &Path) -> Result<(), String> {
     DirBuilder::new()
         .recursive(true)
@@ -232,8 +234,14 @@ pub(super) fn write(file: &Path, content: &[u8]) -> Result<(), String> {
 }
 
 /// The object store, and every store that it borrows from.
-fn stores(own: PathBuf) -> Result<Vec<PathBuf>, String> {
-    let mut stores = vec![own];
+fn stores(own: &Path) -> Result<Vec<PathBuf>, String> {
+    // The sandbox gets to read these, and a repository that came from elsewhere may name any
+    // folder of the user.
+    let is_store = |store: PathBuf| match store.file_name() {
+        Some(name) if name == "objects" => Ok(store),
+        _ => Err(format!("{} is no object store", store.display())),
+    };
+    let mut stores = vec![is_store(fs::canonicalize(own).map_err(at(own))?)?];
     let mut read = 0;
     while let Some(store) = stores.get(read).cloned() {
         read += 1;
@@ -251,7 +259,7 @@ fn stores(own: PathBuf) -> Result<Vec<PathBuf>, String> {
             if let Ok(named) = fs::canonicalize(named)
                 && !stores.contains(&named)
             {
-                stores.push(named);
+                stores.push(is_store(named)?);
             }
         }
         if stores.len() > STORES {
@@ -261,8 +269,17 @@ fn stores(own: PathBuf) -> Result<Vec<PathBuf>, String> {
     Ok(stores)
 }
 
+/// Paths of the workspace that the sandbox may read, and neither change nor move: the `.git` of
+/// every repository below it, and the empty folders of submodules.
+pub(super) type Fixed = BTreeSet<PathBuf>;
+
 impl Repository {
-    /// Makes the private git directory anew. The error says why the workspace cannot have one.
+    /// Makes the private git directory anew, or `None` if the workspace has no `.git`. Then the
+    /// sandbox has no git: a repository above the workspace is not in it. The error says why a
+    /// `.git` that is there cannot have a private one.
+    ///
+    /// Without a `.git` the workspace gets an empty one, which is covered inside. git on the
+    /// host does not take it for a repository, and nothing inside can put one in its place.
     ///
     /// `git_dir` is the common git directory. `found` is what lies in the workspace.
     pub(super) fn borrow(
@@ -270,9 +287,18 @@ impl Repository {
         git_dir: &Path,
         session_dir: &Path,
         found: &Found,
-    ) -> Result<Self, String> {
+    ) -> Result<(Option<Self>, Fixed), String> {
+        let mut fixed = Fixed::new();
+        for nested in &found.repositories {
+            let kind = fs::symlink_metadata(nested).map_err(at(nested))?;
+            // A link cannot be a mount point, so what holds it is fixed.
+            let holder = nested.parent().unwrap_or(workspace);
+            fixed.insert(if kind.is_symlink() { holder } else { nested }.to_owned());
+        }
         let entry = workspace.join(".git");
         let own = match fs::symlink_metadata(&entry) {
+            // From an earlier session without git.
+            Ok(there) if there.is_dir() && is_empty(&entry) => return Ok((None, fixed)),
             Ok(there) if there.is_dir() && entry == git_dir => entry.clone(),
             Ok(there) if there.is_file() => named_by(&entry)
                 .filter(|named| {
@@ -281,14 +307,9 @@ impl Repository {
                         .is_some_and(|parent| parent == git_dir.join("worktrees"))
                 })
                 .ok_or("its .git file does not name a worktree of the repository")?,
-            // Without a repository here, git on the host would take one that the program
-            // inside makes: a `.git`, or the parts of a bare repository beside the files.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(
-                    "it is not the root of a git repository. Run `git init` there, or \
-                     start the session in the root of the repository that holds it"
-                        .to_owned(),
-                );
+                make(&entry)?;
+                return Ok((None, fixed));
             }
             _ => return Err("its .git is not the repository's own".to_owned()),
         };
@@ -311,18 +332,13 @@ impl Repository {
             host,
             private: private.clone(),
             stores: Vec::new(),
-            fixed: BTreeSet::new(),
             session_dir: session_dir.to_owned(),
         };
         let mut links = Vec::new();
         let mut modules = BTreeSet::new();
         repository.add(workspace, &private, None, &mut links)?;
         for nested in &found.repositories {
-            let kind = fs::symlink_metadata(nested).map_err(at(nested))?;
             let holder = nested.parent().unwrap_or(workspace);
-            // A link cannot be a mount point, so what holds it is fixed.
-            let fixed = if kind.is_symlink() { holder } else { nested };
-            repository.fixed.insert(fixed.to_owned());
             // Only the host writes in the repository's `modules`. Any other place that a
             // `.git` file names can be the choice of an earlier session.
             if let Some(module) = named_by(nested)
@@ -336,7 +352,7 @@ impl Repository {
             }
         }
         for link in links {
-            if repository.fixed.contains(&link.join(".git")) {
+            if fixed.contains(&link.join(".git")) {
                 continue;
             }
             // Not checked out. Nothing may make a `.git` there.
@@ -348,9 +364,9 @@ impl Repository {
                     link.display()
                 ));
             }
-            repository.fixed.insert(link);
+            fixed.insert(link);
         }
-        Ok(repository)
+        Ok((Some(repository), fixed))
     }
 
     /// Makes the private copy of the repository itself or of one submodule, and adds the paths
@@ -367,7 +383,7 @@ impl Repository {
             None => self.host.clone(),
         };
         let mut alternates = String::new();
-        for store in stores(host.common.join("objects"))? {
+        for store in stores(&host.common.join("objects"))? {
             alternates.push_str(&format!("{SOCKETS}/objects/{}\n", self.stores.len()));
             self.stores.push(store);
         }
@@ -407,11 +423,5 @@ impl Repository {
                 );
             }
         }
-    }
-
-    /// The `.git` of every repository below the workspace, and the empty folders of submodules.
-    /// The sandbox may read them, and neither change nor move them.
-    pub(super) fn fixed(&self) -> impl Iterator<Item = &Path> {
-        self.fixed.iter().map(PathBuf::as_path)
     }
 }

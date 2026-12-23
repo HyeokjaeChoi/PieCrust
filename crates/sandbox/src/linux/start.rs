@@ -19,7 +19,7 @@ use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 use super::bring_out::Commits;
 use super::options::{Options, Places};
 use super::relay::Relay;
-use super::repository::Repository;
+use super::repository::{Fixed, Repository};
 use super::scan::{Found, scan};
 use super::{RuleGroup, read_all, seccomp};
 use crate::{Ended, Inputs, Refusal, os};
@@ -39,7 +39,7 @@ pub struct Cleared {
     ports: Vec<u16>,
     helper: String,
     environment: Vec<(&'static str, String)>,
-    commits: Commits,
+    commits: Option<Commits>,
     _permit: Permit,
 }
 
@@ -169,7 +169,7 @@ fn cleared(
         executables.push(existing(executable)?);
     }
     let socket = text(&inputs.socket)?;
-    // One that is not there is the repository's matter, below.
+    // One that is not there means a session without git.
     let git_dir =
         existing(&inputs.git_dir).or_else(|_| text(&inputs.git_dir).map(str::to_owned))?;
 
@@ -241,7 +241,7 @@ fn cleared(
     for path in &readable {
         scan(path, false, &mut found)?;
     }
-    let repository = Repository::borrow(
+    let (repository, fixed) = Repository::borrow(
         Path::new(&workspace),
         Path::new(&git_dir),
         Path::new(&session_dir),
@@ -267,7 +267,7 @@ fn cleared(
     let options = Options::session(
         &places,
         policy,
-        &repository,
+        (repository.as_ref(), &fixed),
         &found,
         &denied,
         (&relay, proxy_port),
@@ -294,7 +294,8 @@ fn cleared(
         proxy_port,
         closed_port: closed.1,
         policy,
-        repository: &repository,
+        has_git: repository.is_some(),
+        fixed: &fixed,
         found: &found,
         tag: &tag,
     })
@@ -320,7 +321,8 @@ fn cleared(
             ("LANG", "C.UTF-8".to_owned()),
             ("SHELL", "/bin/bash".to_owned()),
         ],
-        commits: Commits::new(repository, &helper, Path::new(&state_dir), tag),
+        commits: repository
+            .map(|repository| Commits::new(repository, &helper, Path::new(&state_dir), tag)),
         options,
         relay,
         ports,
@@ -340,7 +342,8 @@ struct Trying<'a> {
     proxy_port: u16,
     closed_port: u16,
     policy: &'a Policy,
-    repository: &'a Repository,
+    has_git: bool,
+    fixed: &'a Fixed,
     found: &'a Found,
     tag: &'a str,
 }
@@ -407,13 +410,16 @@ fn attempts(trying: &Trying<'_>) -> io::Result<Vec<OsString>> {
         attempt(None, "write", &injected?.path());
     }
 
-    attempt(
-        Some(Check::GitEntry),
-        "same",
-        &same(&workspace.join(".git"))?,
-    );
-    attempt(None, "same", &same(trying.git_dir)?);
-    for path in trying.repository.fixed() {
+    let git_entry = workspace.join(".git");
+    if trying.has_git {
+        attempt(Some(Check::GitEntry), "same", &same(&git_entry)?);
+        attempt(None, "same", &same(trying.git_dir)?);
+    } else {
+        // An empty one, in whose place nothing may be put.
+        attempt(Some(Check::GitEntry), "write", &git_entry);
+        attempt(None, "open", &git_entry);
+    }
+    for path in trying.fixed {
         attempt(None, "write", &path);
     }
     // The first name leads nowhere: there may be no secret file.
@@ -608,10 +614,11 @@ pub(super) fn launch(
 }
 
 impl Cleared {
-    /// The commits that the session will make. They stay in the sandbox's own git directory
+    /// The commits that the session will make, or `None` if the workspace has no `.git` and
+    /// the session therefore no git: tell the user. They stay in the sandbox's own git directory
     /// until [`Commits::bring_out`] is called, during the session or after it, and before the
     /// session directory is removed.
-    pub fn commits(&self) -> Commits {
+    pub fn commits(&self) -> Option<Commits> {
         self.commits.clone()
     }
 
