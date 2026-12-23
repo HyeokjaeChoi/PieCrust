@@ -312,11 +312,16 @@ impl App {
                 self.sessions.found(&typed, hits, unread);
             }
             (_, KeptAnswer::Renamed) => self.list(),
-            (_, KeptAnswer::Deleted(lines)) => {
+            (kept, KeptAnswer::Deleted(lines)) => {
                 let said = lines.iter().map(Text::as_str);
                 let said: Vec<&str> = ["세션을 지웠습니다"].into_iter().chain(said).collect();
                 self.sessions.tell(Text::new(&said.join("\n")));
                 self.list();
+                if let Kept::Delete { id, .. } = kept
+                    && let Some(sent) = self.desk.deleted(id.as_str())
+                {
+                    self.sent(sent);
+                }
             }
             // More may have come since the user was asked the last time.
             (Kept::Weigh(id) | Kept::Delete { id, .. }, KeptAnswer::Weighed(weighed)) => {

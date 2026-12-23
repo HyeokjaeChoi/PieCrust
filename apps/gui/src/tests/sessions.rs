@@ -75,6 +75,22 @@ fn cp04_gui_session_is_deleted_without_saying_what_is_lost() {
 }
 
 #[test]
+fn cp04_gui_session_that_was_deleted_stays_on_the_screen() {
+    let mut ui = listed(WIDE);
+    ui.update(attached(3, "~/work", Session::default()));
+    drop(ui.sent());
+    let kept = Kept::Delete {
+        id: of(3),
+        told: Some(0),
+    };
+    ui.update(Update::Kept(kept, KeptAnswer::Deleted(Vec::new())));
+    let new = Command::Open(Open::New("~/work".into()));
+    assert_eq!(ui.sent(), [Command::ListSessions, new]);
+    ui.update(attached(4, "~/work", Session::default()));
+    assert!(ui.shows("세션을 지웠습니다"));
+}
+
+#[test]
 fn cp04_gui_question_whether_to_delete_comes_over_something_else() {
     let mut ui = listed(USUAL);
     delete(&mut ui, 3);

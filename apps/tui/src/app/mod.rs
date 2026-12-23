@@ -46,6 +46,8 @@ enum Page {
 enum Told {
     /// Something failed.
     Problem(Text),
+    /// The same of a session that is gone. The one that comes in its place leaves it there.
+    Left(Text),
     Hint(&'static str),
 }
 
@@ -315,7 +317,7 @@ impl App {
         self.session = session;
         self.busy_since = None;
         self.looks_around = false;
-        self.told = None;
+        self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
         if let Some((id, words)) = self.looks_for.take()
@@ -341,12 +343,17 @@ impl App {
             (_, KeptAnswer::Renamed) => {
                 self.list();
             }
-            (_, KeptAnswer::Deleted(lines)) => {
-                // Before the lines: a list that is asked for takes away what was told.
+            (kept, KeptAnswer::Deleted(lines)) => {
+                // Before the lines: what is asked for takes away what was told.
                 self.list();
+                if let Kept::Delete { id, .. } = kept
+                    && let Some(sent) = self.desk.deleted(id.as_str())
+                {
+                    self.sent(sent);
+                }
                 if !lines.is_empty() {
                     let lines: Vec<&str> = lines.iter().map(Text::as_str).collect();
-                    self.tell(Told::Problem(Text::new(&lines.join("\n"))));
+                    self.tell(Told::Left(Text::new(&lines.join("\n"))));
                 }
                 self.say("세션을 지웠습니다");
             }
@@ -852,7 +859,7 @@ impl App {
     /// At the bottom, below the page. Returns its height.
     fn draw_told(&self, buffer: &mut Buffer, page: Rect) -> u16 {
         let (text, style) = match &self.told {
-            Some(Told::Problem(text)) => (text.as_str(), theme::BAD),
+            Some(Told::Problem(text) | Told::Left(text)) => (text.as_str(), theme::BAD),
             Some(Told::Hint(text)) => (*text, theme::BUSY),
             None => return 0,
         };

@@ -90,6 +90,24 @@ fn cp04_session_is_deleted_without_saying_what_is_lost() {
 }
 
 #[test]
+fn cp04_session_that_was_deleted_stays_on_the_screen() {
+    let mut ui = at(3);
+    ui.update(attached(3, "~/work", Session::default()));
+    ui.sent();
+    let kept = Kept::Delete {
+        id: of(3),
+        told: Some(0),
+    };
+    let line = Text::new("남은 파일이 있습니다");
+    ui.update(Update::Kept(kept, KeptAnswer::Deleted(vec![line])));
+    let new = Command::Open(Open::New("~/work".into()));
+    assert_eq!(ui.sent(), [Command::ListSessions, new]);
+    // What there is to say of the old one is there with the new one.
+    ui.update(attached(4, "~/work", Session::default()));
+    assert!(ui.screen().contains("남은 파일이"), "{}", ui.screen());
+}
+
+#[test]
 fn cp04_question_whether_to_delete_comes_over_something_else() {
     let mut ui = delete(3);
     ui.key(KeyCode::Esc, NONE);

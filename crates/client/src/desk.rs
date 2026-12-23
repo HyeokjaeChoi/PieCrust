@@ -236,6 +236,12 @@ impl Desk {
         }
     }
 
+    /// Call it when a session was deleted. If the UI shows that one, another begins in its folder.
+    pub fn deleted(&mut self, id: &str) -> Option<Sent> {
+        let shown = self.id() == Some(id) && !self.is_opening();
+        shown.then(|| self.open_new())
+    }
+
     /// Opens the session of this UI again, after the link was lost or the session has ended.
     pub fn open_again(&mut self) -> Sent {
         match self.again.clone() {
@@ -381,6 +387,16 @@ mod tests {
         assert!(desk.open_new().is_ok());
         assert!(desk.open_new().is_err());
         // The folder of the session on the screen, not the one that the UI was started with.
+        assert_eq!(sent(&dialled), [Command::Open(Open::New("/work".into()))]);
+    }
+
+    #[test]
+    fn cp04_deleted_session_is_kept_open_or_another_one_is_left() {
+        let (mut desk, dialled) = desk(Some(existing("a")));
+        desk.take(&attached("a"));
+        assert!(desk.deleted("b").is_none());
+        assert!(desk.deleted("a").is_some_and(|sent| sent.is_ok()));
+        assert!(desk.deleted("a").is_none(), "another one is on its way");
         assert_eq!(sent(&dialled), [Command::Open(Open::New("/work".into()))]);
     }
 
