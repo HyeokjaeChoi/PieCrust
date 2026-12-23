@@ -973,3 +973,5 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-12 | `cp12_menu_picks_what_was_picked_for_other_letters` | all |
 | CP-14 | `cp14_empty_directory_lies_beside_the_policy` | macos |
 | CP-14 | `cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen` | macos |
+| CP-09 | `cp09_real_pi_has_a_command_that_the_menu_does_not_know` | macos |
+| CP-09 | `cp09_real_pi_has_a_command_that_the_menu_does_not_know` | linux |
