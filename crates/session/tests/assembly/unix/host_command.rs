@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use piecrust_boundary::SessionId;
@@ -31,6 +31,17 @@ const STAYS: &str = "exec 9<> alive
     (trap '' HUP; exec sleep 1000) &
     sleep 1000 &
     echo up > ready
+    wait";
+
+/// The same with one child. On a word it kills its watcher and says when that is gone.
+#[cfg(target_os = "linux")]
+const STRAYS: &str = "exec 9<> alive
+    sleep 1000 &
+    echo up > ready
+    read -r _ < cue
+    kill -KILL $PPID
+    while read -r _ _ _ parent _ < /proc/$$/stat && [ \"$parent\" = $PPID ]; do :; done
+    echo alone > alone
     wait";
 
 /// The model asks for this program.
@@ -258,7 +269,7 @@ pub(crate) fn cp08_silent_ui_ends_a_command_or_keeps_it_running() -> Tried {
     }
 }
 
-/// The other half of the next test: this process runs a command and is then killed.
+/// The other half of the next tests: this process runs a command and is then killed.
 pub(crate) fn be_the_session_process(root: &Path) -> Tried {
     let root = Root(root.to_owned());
     let place = Place::new(&root, "a", [host("stay", "", "workspace")])?;
@@ -278,22 +289,62 @@ pub(crate) fn be_the_session_process(root: &Path) -> Tried {
     clippy::disallowed_methods,
     reason = "starts a real session process to end it from outside"
 )]
-pub(crate) fn cp03_command_of_a_killed_session_process_runs_on_or_runs_again() -> Tried {
-    let root = Root::new()?;
-    let place = Place::new(&root, "a", [done()])?;
-    stay(&place)?;
-    let mut session = Command::new(std::env::current_exe().map_err(said)?)
+fn session_process(root: &Root) -> Tried<Child> {
+    Command::new(std::env::current_exe().map_err(said)?)
         .arg(SESSION_PROCESS)
         .arg(&root.0)
         .stdin(Stdio::null())
         .spawn()
-        .map_err(said)?;
+        .map_err(said)
+}
+
+/// The pipe that the command of the other process holds, once it runs.
+async fn running(place: &Place) -> Tried<File> {
+    let go = place.path("ws/go");
+    let go = patiently("the command does not run", move || fs::read_to_string(go)).await?;
+    same("the other process", &*go, "go\n")?;
+    listen(place.path("ws/alive")).await
+}
+
+/// Only the next session is left to end it.
+#[cfg(target_os = "linux")]
+pub(crate) fn cp08_command_without_its_watcher_outlives_the_next_start() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [done()])?;
+    stay(&place)?;
+    for pipe in ["ws/cue", "ws/alone"] {
+        named_pipe(&place.path(pipe))?;
+    }
+    install(&place, "host/stay", STRAYS)?;
+    let mut session = session_process(&root)?;
     on_runtime(async {
-        // It writes there when the program runs.
-        let go = place.path("ws/go");
-        let go = patiently("the command does not run", move || fs::read_to_string(go)).await?;
-        same("the other process", &*go, "go\n")?;
-        let alive = listen(place.path("ws/alive")).await?;
+        let mut alive = running(&place).await?;
+        // The session process would end the command itself.
+        outside("/bin/kill", &["-STOP", &session.id().to_string()], &root.0)?;
+        let cue = place.path("ws/cue");
+        patiently("nobody hears the cue", move || fs::write(cue, "go\n")).await?;
+        let alone = hear(listen(place.path("ws/alone")).await?).await?;
+        same("the watcher", &*alone, "alone\n")?;
+        session.kill().map_err(said)?;
+        session.wait().map_err(said)?;
+
+        let open = place.open().await?;
+        // Nobody holds it any more, so this does not wait.
+        let left = patiently("the command runs on", move || {
+            std::io::Read::read(&mut alive, &mut [0])
+        });
+        same("alive", left.await?, 0)?;
+        open.end().await.map(drop)
+    })
+}
+
+pub(crate) fn cp03_command_of_a_killed_session_process_runs_on_or_runs_again() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [done()])?;
+    stay(&place)?;
+    let mut session = session_process(&root)?;
+    on_runtime(async {
+        let alive = running(&place).await?;
         session.kill().map_err(said)?; // SIGKILL
         session.wait().map_err(said)?;
         same("alive", &*hear(alive).await?, "")?;

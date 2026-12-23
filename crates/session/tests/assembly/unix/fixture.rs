@@ -70,6 +70,16 @@ pub(crate) fn outside(program: &str, arguments: &[&str], directory: &Path) -> Tr
     }
 }
 
+/// The arguments of all processes, with the environments of those that this user may look at.
+pub(crate) fn processes() -> Tried<String> {
+    let all = if cfg!(target_os = "macos") {
+        "-axEww"
+    } else {
+        "axeww"
+    };
+    outside("/bin/ps", &[all, "-o", "command"], Path::new("/"))
+}
+
 /// False where the caller is itself sandboxed, so that no sandbox can be started: the tests
 /// then have nothing to say and pass, outside CI only.
 #[expect(

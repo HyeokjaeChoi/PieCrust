@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use piecrust_boundary::{Refusal, Start};
 
 use super::fixture::{
-    PASSING, Place, Root, Tried, bash, check, done, entries, on_runtime, output, outside, said,
+    PASSING, Place, Root, Tried, bash, check, done, entries, on_runtime, output, processes, said,
     same,
 };
 
@@ -85,12 +85,7 @@ pub(crate) fn cp06_llm_key_is_found_inside_the_sandbox() -> Tried {
                 files.push_str(&String::from_utf8_lossy(&fs::read(file).map_err(said)?));
             }
         }
-        let all = if cfg!(target_os = "macos") {
-            "-axEww"
-        } else {
-            "axeww"
-        };
-        let processes = outside("/bin/ps", &[all, "-o", "command"], Path::new("/"))?;
+        let processes = processes()?;
         for (what, text) in [
             ("the environment inside", output(&session)?),
             ("what the user sees", format!("{session:?}")),

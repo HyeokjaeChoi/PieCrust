@@ -124,6 +124,7 @@ tests! {
     host_command:
         cp03_command_of_a_killed_session_process_runs_on_or_runs_again
         cp04_command_runs_code_from_the_workspace_through_git
+        #[cfg(target_os = "linux")] cp08_command_without_its_watcher_outlives_the_next_start
         cp08_command_outlives_an_abort_or_whoever_asked_for_it
         cp08_silent_ui_ends_a_command_or_keeps_it_running
         cp14_command_runs_without_a_yes_or_with_more_than_was_shown;

@@ -341,6 +341,17 @@ fn cp03_command_without_its_watcher_counts_as_done() -> Tried {
     Ok(())
 }
 
+/// On Linux only SIGKILL ends the watcher before the command.
+#[cfg(target_os = "linux")]
+#[test]
+fn cp03_signal_to_the_watcher_loses_the_end_of_a_command() -> Tried {
+    let place = Place::new()?;
+    let script = "kill -HUP $PPID; kill -TERM $PPID; exit 3";
+    let done = finished(&place.0, "/bin/sh", &["-c", script])?;
+    assert_eq!(done.end, End::Exited(3));
+    Ok(())
+}
+
 /// A process that calls `setsid` gets away on macOS. It must not hold up the report as well.
 #[test]
 fn cp08_detached_process_holds_up_the_report() -> Tried {

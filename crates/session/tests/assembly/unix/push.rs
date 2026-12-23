@@ -1,7 +1,6 @@
 //! git in a whole session: the real client in the real sandbox, and git's own server outside.
 
 use std::fs;
-use std::path::Path;
 
 use piecrust_boundary::Refusal;
 use piecrust_boundary::approvals::{Answer, Ending, Event, Question, Ui, What};
@@ -10,8 +9,8 @@ use piecrust_testkit::{FakeGitHub, Fate, Place as Repositories, SERVER};
 
 use super::cp06::everything;
 use super::fixture::{
-    Open, Place, Root, Tried, bash, check, done, entries, on_runtime, output, outside, said, same,
-    with_github,
+    Open, Place, Root, Tried, bash, check, done, entries, on_runtime, output, processes, said,
+    same, with_github,
 };
 
 /// A session in a clone of a repository that its policy lists, with a commit that GitHub does
@@ -124,7 +123,7 @@ fn look(clone: &Clone, open: &Open) -> Tried<Vec<(&'static str, String)>> {
         }
     }
     check(files.contains(&open.token), "the search misses", "a token")?;
-    let processes = outside("/bin/ps", &["-axEww", "-o", "command"], Path::new("/"))?;
+    let processes = processes()?;
     Ok(vec![
         ("the files of the session", files),
         ("arguments and environments of all processes", processes),

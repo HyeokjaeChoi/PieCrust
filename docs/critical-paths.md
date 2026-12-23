@@ -912,6 +912,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-08 | `cp08_command_outlives_a_killed_session_process` | linux |
 | CP-03 | `cp03_command_without_its_watcher_counts_as_done` | macos |
 | CP-03 | `cp03_command_without_its_watcher_counts_as_done` | linux |
+| CP-03 | `cp03_signal_to_the_watcher_loses_the_end_of_a_command` | linux |
 | CP-08 | `cp08_detached_process_holds_up_the_report` | macos |
 | CP-08 | `cp08_detached_process_holds_up_the_report` | linux |
 | CP-08 | `cp08_command_outlives_its_killed_watcher` | linux |
@@ -922,6 +923,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_command_runs_code_from_the_workspace_through_git` | linux |
 | CP-08 | `cp08_command_outlives_an_abort_or_whoever_asked_for_it` | macos |
 | CP-08 | `cp08_command_outlives_an_abort_or_whoever_asked_for_it` | linux |
+| CP-08 | `cp08_command_without_its_watcher_outlives_the_next_start` | linux |
 | CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | macos |
 | CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | linux |
 | CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | macos |
