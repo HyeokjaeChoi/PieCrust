@@ -6,7 +6,8 @@
 //!   LLM API as a new request with the real key, and the answer is passed on as it arrives.
 //! - **`CONNECT`**: a tunnel to port 443 of a host that the policy opens. The name is
 //!   resolved here, every address must be public, and the connection goes to an address
-//!   that was checked. The LLM host is never tunnelled. Tools authenticate with
+//!   that was checked. The LLM host is never tunnelled. A tunnel carries TLS and nothing
+//!   else, and its hello must name the same host. Tools authenticate with
 //!   `Proxy-Authorization`, which they take from [`Proxy::https_proxy`].
 //!
 //! Every request needs the session token and must be free of `Origin`. A request on the
@@ -14,11 +15,43 @@
 //! token keeps out everything else on this machine. The real key never leaves this
 //! process except inside TLS to the LLM API.
 //!
-//! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby send the
-//! token with their first `CONNECT`, and git sends it after the 407 that asks for it. Node
-//! reads `HTTPS_PROXY` only with `NODE_USE_ENV_PROXY=1`. A tool that does not read it
-//! connects directly, which the sandbox refuses. `docs/evidence/m1b-proxy.md` has what
+//! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby's open-uri
+//! send the token with their first `CONNECT`, and git sends it after the 407 that asks for
+//! it. Node reads `HTTPS_PROXY` only with `NODE_USE_ENV_PROXY=1`. A tool that does not read
+//! it connects directly, which the sandbox refuses. `docs/evidence/m1b-proxy.md` has what
 //! each tool sent.
+//!
+//! # What a tunnel is checked for
+//!
+//! One address often serves many sites and picks one by the server name in the TLS hello.
+//! `piecrust_policy::tls` reads that name before the host gets a byte, and again in the
+//! second hello that a server may ask for. After that both sides are encrypted, and the
+//! proxy cannot see:
+//!
+//! - an HTTP request inside whose `Host` names another site of the same server,
+//! - a TLS 1.2 renegotiation that names another host.
+//!
+//! So a host in the policy opens what its server is willing to serve under that name.
+//!
+//! By then the client has its `200` and expects TLS, so a refusal is a TLS alert, not a
+//! text: 110 for an Encrypted ClientHello, 112 for another name, 109 for none, 47 for one
+//! that is repeated, 50 for what is not a hello.
+//!
+//! **Encrypted ClientHello (RFC 9849) is refused always.** It hides the real name, and a
+//! made-up one (GREASE) looks the same. Browsers based on Chromium put one into every
+//! hello, and Firefox does by default, so they cannot use this proxy unless it is turned
+//! off in them. Chrome shows `ERR_SSL_PROTOCOL_ERROR`. No other tool that was measured
+//! sends it.
+//!
+//! A tunnel ends ten seconds after either side has finished, after ten minutes without a
+//! byte, and with the next byte once the user has refused its host.
+//!
+//! # When it runs out
+//!
+//! Connections without the token have places of their own, for three seconds each. So have
+//! tunnels and requests to the LLM API: one too many waits as long, and gets a 503. When this
+//! process has no descriptor left, new connections are closed at once, and [`Proxy::stalled`]
+//! tells the owner.
 //!
 //! ```no_run
 //! # async fn example(policy: piecrust_policy::Policy) -> std::io::Result<()> {
@@ -41,6 +74,9 @@
 //! // For tools, as `HTTPS_PROXY` and `https_proxy`. It holds the token.
 //! let https_proxy = proxy.https_proxy();
 //! # let _ = (port, base_url, api_key, https_proxy);
+//!
+//! // Beside the session, for as long as it runs: the sandbox has lost its way out.
+//! proxy.stalled().await;
 //!
 //! // Dropping the proxy closes the listener, every tunnel and every request in flight.
 //! drop(proxy);
@@ -126,7 +162,8 @@ pub struct Proxy {
 #[derive(Debug, Clone, Copy)]
 struct Limits {
     /// Connections that have not shown the token yet. More wait in the system's queue. Any
-    /// program on this machine can take one of these places, for `head_time` at most.
+    /// program on this machine can take one of these places, for `head_time` at most, so
+    /// there are as many as macOS lets wait in that queue: one round of them delays pi.
     pending: usize,
     /// Tunnels at once, and requests to the LLM API at once. They do not share their places,
     /// so that a tool with many connections cannot keep pi from the LLM. One more waits for
@@ -156,12 +193,13 @@ struct Limits {
 
 impl Limits {
     /// A connection takes one descriptor, and one more to the outside once it has a place:
-    /// 16 + 2 * (64 + 16) = 176. That fits in the 256 which macOS gives a process for
-    /// everything, and `piecrust_sandbox::harden_process` raises them to 1024.
+    /// 128 + 2 * (128 + 32) = 448. macOS gives a process 256 for everything, so its owner has
+    /// to raise that first, as `piecrust_sandbox::harden_process` does. With too few of them
+    /// the proxy goes on as [`Proxy::stalled`] says.
     const PRODUCT: Self = Self {
-        pending: 16,
-        tunnels: 64,
-        requests: 16,
+        pending: 128,
+        tunnels: 128,
+        requests: 32,
         head_bytes: 16 << 10,
         headers: 64,
         head_time: Duration::from_secs(3),
