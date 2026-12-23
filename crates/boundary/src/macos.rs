@@ -1,6 +1,6 @@
 //! The start and the end of a session on macOS.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::num::NonZeroU16;
@@ -258,12 +258,23 @@ fn private_file(path: &Path, content: &str) -> io::Result<()> {
         .write_all(content.as_bytes())
 }
 
-/// The text of a file of at most `limit` bytes.
+/// From `<sys/fcntl.h>`. std has no names for them, and only the sandbox crate has `libc`.
+const O_NONBLOCK: i32 = 0x4;
+const O_NOFOLLOW: i32 = 0x100;
+
+/// The text of a regular file of at most `limit` bytes. Some of these files lie where code in a
+/// sandbox writes, so what is judged is the file that was opened: no link is followed, and a
+/// named pipe does not hold up the start.
 fn small_text(path: &Path, limit: u64) -> io::Result<String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK | O_NOFOLLOW)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
     let mut text = String::new();
-    File::open(path)?
-        .take(limit + 1)
-        .read_to_string(&mut text)?;
+    file.take(limit + 1).read_to_string(&mut text)?;
     if text.len() as u64 > limit {
         return Err(io::Error::other(format!("more than {limit} bytes")));
     }
@@ -274,9 +285,9 @@ fn small_text(path: &Path, limit: u64) -> io::Result<String> {
 /// No file is the empty policy.
 fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
     let file = state_dir.join(POLICY_FILE);
-    let text = match fs::symlink_metadata(&file) {
+    let text = match small_text(&file, MAX_POLICY_FILE) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        _ => small_text(&file, MAX_POLICY_FILE).map_err(|error| Refusal::PolicyFile {
+        read => read.map_err(|error| Refusal::PolicyFile {
             file: file.clone(),
             problem: error.to_string(),
         })?,
@@ -286,13 +297,19 @@ fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
 }
 
 /// The common git directory of the workspace. `clear` resolves it and judges its name.
+///
+/// `.git` is part of the workspace, so a link is not followed: it could name any repository of
+/// the user, and the sandbox may read and write in the one that is returned here.
 fn git_dir(workspace: &Path) -> Result<PathBuf, Refusal> {
     let dot_git = workspace.join(".git");
-    match fs::metadata(&dot_git) {
-        Ok(found) if found.is_file() => linked_worktree(&dot_git).ok_or(Refusal::Git(dot_git)),
-        // A directory, or a repository that is not made yet.
-        _ => Ok(dot_git),
-    }
+    let common = match fs::symlink_metadata(&dot_git) {
+        // A repository that is not made yet.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(dot_git.clone()),
+        Ok(found) if found.is_dir() => Some(dot_git.clone()),
+        Ok(found) if found.is_file() => linked_worktree(&dot_git),
+        _ => None,
+    };
+    common.ok_or(Refusal::Git(dot_git))
 }
 
 /// The repository of a linked worktree, from the worktree's `.git` file.

@@ -114,7 +114,7 @@ pub enum Refusal {
         path: PathBuf,
         problem: String,
     },
-    /// `.git` in the workspace is neither a git directory nor the link of a worktree that the
+    /// `.git` in the workspace is neither a git directory nor the file of a worktree that the
     /// repository it names knows about.
     Git(PathBuf),
     Proxy(String),
@@ -141,16 +141,16 @@ impl fmt::Display for Refusal {
             Self::PolicyFile { file, problem } => {
                 write!(
                     f,
-                    "the policy file {} cannot be read: {problem}",
+                    "the policy file {} cannot be read: {problem}. It must be a text file itself, \
+                     not a link to one",
                     file.display()
                 )
             }
             Self::Directory { path, problem } => write!(f, "{}: {problem}", path.display()),
             Self::Git(link) => write!(
                 f,
-                "{} is not a git directory, and the repository it names does not list this \
-                 folder as its worktree. Start the session in the main checkout, or make the \
-                 worktree with git",
+                "{} is a link, or the repository it names does not list this folder as its \
+                 worktree. Start the session in the main checkout, or make the worktree with git",
                 link.display()
             ),
             Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
