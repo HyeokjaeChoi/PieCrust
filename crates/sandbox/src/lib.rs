@@ -1,7 +1,8 @@
 //! Starts the untrusted program inside one OS sandbox, and ends everything in it.
 //! The only crate with `unsafe`: all of it is in `os.rs`.
 //!
-//! macOS confines with Seatbelt. Linux and Windows compile and refuse every start.
+//! macOS confines with Seatbelt, Linux with `bwrap`, a system call filter and a private git
+//! directory. WSL2 is Linux. Windows itself compiles and refuses every start.
 //!
 //! # For the session process
 //!
@@ -31,6 +32,28 @@
 //! it signal exactly the processes of its own sandbox, so descendants that left the process
 //! group or session die too. Code that kills the watcher first survives: [`Ended::SurvivorsPossible`].
 //!
+//! # On Linux
+//!
+//! - The sandbox has its own processes, network and root directory. What it cannot see it cannot
+//!   touch: beside the system's `/usr` and `/etc` only the paths of [`Inputs`] and the policy
+//!   are in it, under the names they have outside.
+//! - `piecrust-inside watch` is the first process inside. No signal from inside reaches it, and
+//!   the kernel ends every other process with it, so [`Ended::SurvivorsPossible`] means only
+//!   that `bwrap` itself was killed.
+//! - The way out: `piecrust-inside` listens on `proxy_port` and the policy's `loopback_ports`
+//!   on 127.0.0.1 inside and passes connections on through Unix sockets.
+//! - Inside, `.git` is a git directory of the session's own that starts at the user's HEAD.
+//!   `Cleared::commits` gives the handle that brings the new commits out, during the session or
+//!   after it, and before the session directory is removed. Give the session `GIT_AUTHOR_NAME`,
+//!   `GIT_AUTHOR_EMAIL` and the two for the committer: nothing of the user's git settings is
+//!   inside.
+//! - The workspace must be the root of a git repository. Without a `.git` in that place, git on
+//!   the host would obey one that the program inside makes.
+//! - A denied path must be there if the sandbox can see its place. Only what is there can be
+//!   covered.
+//! - Code inside can use neither io_uring, vsock, the session keyring, bpf and a few more, nor
+//!   make a user namespace or a file with the set-user-ID bit.
+//!
 //! # What the caller must provide
 //!
 //! - `session_dir` holds `ro/` (injected settings, read-only inside), `agent/`, `home/` (`HOME`)
@@ -53,8 +76,10 @@
 //!   may read: the rules know paths, not files.
 //! - A git repository under a policy write path: only the workspace and `git_dir` have the
 //!   rules that keep `.git` from running code on the host.
-//! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
-//!   `loopback_ports`.
+//! - macOS: code that kills the watcher lives on, confined: it keeps the workspace and the
+//!   policy's `loopback_ports`.
+//! - Linux: `.env` files, sockets and repositories below the workspace that appear on the host
+//!   after the start, and a `.env` that an editor replaces, are open inside.
 
 use std::fmt;
 use std::io;
@@ -63,21 +88,32 @@ use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
 mod inside;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "calls the OS to confine and end processes")]
+mod os;
+#[cfg(target_os = "linux")]
+#[path = "linux/os.rs"]
 #[expect(unsafe_code, reason = "calls the OS to confine and end processes")]
 mod os;
 #[cfg(target_os = "macos")]
 mod profile;
 #[cfg(target_os = "macos")]
 mod start;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
 
 #[cfg(target_os = "macos")]
 pub use inside::inside;
+#[cfg(target_os = "linux")]
+pub use linux::{
+    Brought, Cleared, Commits, Kept, Landed, NotBrought, RuleGroup, Running, clear, harden_process,
+    inside, refusal_without,
+};
 #[cfg(target_os = "macos")]
 pub use start::{Cleared, Running, clear, harden_process, refusal_without};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use unsupported::{Cleared, Running, clear, harden_process, inside, refusal_without};
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
@@ -116,7 +152,8 @@ pub struct Inputs {
     pub pi: PathBuf,
     /// The node installation; its `bin` goes on `PATH`.
     pub node: PathBuf,
-    /// Xcode or the command line tools: git and the compilers.
+    /// Xcode or the command line tools: git and the compilers. On Linux `/usr`, which is
+    /// always there, or tools beside it.
     pub developer_dir: PathBuf,
     /// `piecrust-inside`.
     pub helper: PathBuf,
@@ -130,8 +167,22 @@ pub struct Inputs {
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// This operating system has no sandbox yet.
+    /// This operating system has no sandbox.
     Unsupported,
+    /// Linux: `bwrap` is not installed.
+    NoBwrap,
+    /// Linux: `bwrap` is there and the system does not let it make a sandbox. Holds what it
+    /// said.
+    BwrapBlocked(String),
+    /// Linux: the workspace cannot have a git directory of its own.
+    Repository {
+        workspace: PathBuf,
+        problem: String,
+    },
+    /// Linux: a denied path is not there, and the sandbox can see its place.
+    DeniedNotOnDisk(PathBuf),
+    /// Linux: nobody but root may listen on this one of the policy's `loopback_ports`.
+    LowPort(NonZeroU16),
     /// A path of [`Inputs`] is not on disk or is not UTF-8.
     Unresolved(PathBuf),
     /// The probe did not run to its end inside a sandbox. Holds what it wrote to stderr.
@@ -139,11 +190,42 @@ pub enum Refusal {
     Launch(piecrust_policy::launch::Refusal),
 }
 
+/// What to do about a `bwrap` that is missing or blocked. Ubuntu keeps user namespaces from
+/// programs without an AppArmor profile, and has the profile for `bwrap` in a package.
+const INSTALL: &str = "On Ubuntu run: sudo apt install bubblewrap apparmor-profiles && \
+    sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
+    /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict. On other \
+    systems install the package bubblewrap.";
+
+const UNSUPPORTED: &str = "PieCrust has no sandbox for this operating system, so no session \
+    starts. On Windows run PieCrust inside WSL2: `wsl --install -d Ubuntu` installs it";
+
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unsupported => f.write_str(
-                "PieCrust has no sandbox for this operating system yet, so no session starts",
+            Self::Unsupported => f.write_str(UNSUPPORTED),
+            Self::NoBwrap => write!(
+                f,
+                "/usr/bin/bwrap is not installed, so no session starts. {INSTALL}"
+            ),
+            Self::BwrapBlocked(said) => write!(
+                f,
+                "this system does not let bwrap make a sandbox, so no session starts. {INSTALL} \
+                 There is no need to turn the restriction off for other programs. bwrap said: \
+                 {said}"
+            ),
+            Self::Repository { workspace, problem } => {
+                write!(f, "no session starts in {}: {problem}", workspace.display())
+            }
+            Self::DeniedNotOnDisk(path) => write!(
+                f,
+                "the policy denies {}, which is not on disk. Make it, or remove it from the \
+                 policy",
+                path.display()
+            ),
+            Self::LowPort(port) => write!(
+                f,
+                "the policy opens port {port}, and ports below 1024 cannot be opened on Linux"
             ),
             Self::Unresolved(path) => {
                 write!(f, "{} is not on disk or is not UTF-8", path.display())
@@ -165,6 +247,7 @@ pub enum Ended {
 }
 
 /// One part of the sandbox's rules. The probe must notice the loss of each.
+#[cfg(not(target_os = "linux"))]
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleGroup {
@@ -185,6 +268,7 @@ pub enum RuleGroup {
     PolicyDenied,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl RuleGroup {
     /// In the order the rules are written: the last rule that matches wins.
     pub const ALL: [Self; 15] = [

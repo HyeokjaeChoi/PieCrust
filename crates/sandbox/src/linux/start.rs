@@ -1,0 +1,691 @@
+//! Observes, lets `policy::launch` decide, and starts the program.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, PipeWriter};
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::thread;
+use std::time::Duration;
+
+use piecrust_policy::Policy;
+use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
+
+use super::bring_out::Commits;
+use super::options::{Options, Places};
+use super::relay::Relay;
+use super::repository::Repository;
+use super::scan::{Found, scan};
+use super::{RuleGroup, read_all, seccomp};
+use crate::{Ended, Inputs, Refusal, os};
+
+/// The one place that the AppArmor profile of Ubuntu allows it.
+const BWRAP: &str = "/usr/bin/bwrap";
+/// How long the probe may take. It takes some milliseconds.
+const PROBE_TIME: Duration = Duration::from_secs(30);
+/// How long the end of a session may take before `bwrap` itself is killed.
+const END_TIME: Duration = Duration::from_secs(10);
+
+/// Proof that the sandbox for these inputs was whole a moment ago. Starts one program.
+#[derive(Debug)]
+pub struct Cleared {
+    options: Options,
+    relay: Relay,
+    ports: Vec<u16>,
+    helper: String,
+    environment: Vec<(&'static str, String)>,
+    commits: Commits,
+    _permit: Permit,
+}
+
+/// The program inside the sandbox. Dropping it ends the session like [`Running::end`], without
+/// waiting.
+#[derive(Debug)]
+pub struct Running {
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    pub stderr: Option<ChildStderr>,
+    bwrap: OwnedFd,
+    /// Answers once, when `bwrap` is gone.
+    gone: Receiver<io::Result<ExitStatus>>,
+    ended: Option<Ended>,
+    /// The first process inside ends, and with it all others, once this closes.
+    lifeline: Option<PipeWriter>,
+    relay: Option<Relay>,
+}
+
+/// Decides whether a session may start, from what is on disk and from a probe inside a fresh
+/// sandbox. Leaves nothing behind in the workspace.
+pub fn clear(inputs: &Inputs, policy: &Policy) -> Result<Cleared, Refusal> {
+    cleared(inputs, policy, None)
+}
+
+/// For the tests that take one rule group away: says why the sandbox without it is refused, or
+/// `None` if it would have been accepted. Never starts anything but the probe.
+#[doc(hidden)]
+pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Option<Refusal> {
+    cleared(inputs, policy, Some(group)).err()
+}
+
+/// Open descriptors the session process may need at once: the proxy and the relay serve many
+/// connections with two descriptors each.
+const DESCRIPTORS: libc::rlim_t = 1024;
+
+/// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
+/// variable left for the programs it starts. Call it first in `main`: it refuses to change the
+/// environment once a second thread exists.
+///
+/// It also raises the soft limit on open descriptors to 1024 where the hard limit allows. The
+/// program that [`Cleared::spawn`] starts gets the earlier limit back.
+pub fn harden_process() -> io::Result<()> {
+    os::no_core_dumps()?;
+    os::close_to_others()?;
+    os::raise_descriptor_limit(DESCRIPTORS)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the place that clears the environment"
+    )]
+    let injecting: Vec<OsString> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| injects(name.as_encoded_bytes()))
+        .collect();
+    if injecting.is_empty() {
+        return Ok(());
+    }
+    os::remove_variables(&injecting)
+}
+
+/// Whether the dynamic linker reads a variable of this name.
+fn injects(name: &[u8]) -> bool {
+    name.starts_with(b"DYLD_") || name.starts_with(b"LD_")
+}
+
+fn existing(path: &Path) -> Result<String, Refusal> {
+    fs::canonicalize(path)
+        .ok()
+        .and_then(|resolved| resolved.into_os_string().into_string().ok())
+        .ok_or_else(|| Refusal::Unresolved(path.to_owned()))
+}
+
+fn text(path: &Path) -> Result<&str, Refusal> {
+    path.to_str()
+        .ok_or_else(|| Refusal::Unresolved(path.to_owned()))
+}
+
+/// A name that code inside an earlier sandbox could not have guessed and taken.
+fn unguessable() -> String {
+    format!("{:016x}", RandomState::new().hash_one(0_u8))
+}
+
+fn no_sandbox(error: io::Error) -> Refusal {
+    Refusal::NoSandbox(error.to_string())
+}
+
+/// The denied paths that need a cover, because the sandbox sees the place where they are.
+fn denied<'a>(paths: &'a [PathBuf], visible: &[&Path]) -> Result<Vec<&'a Path>, Refusal> {
+    let mut covered = Vec::new();
+    for path in paths {
+        let shown = visible
+            .iter()
+            .any(|root| path.starts_with(root) || root.starts_with(path));
+        let inside_another = paths
+            .iter()
+            .any(|other| other != path && path.starts_with(other));
+        if !shown || inside_another {
+            continue;
+        }
+        // Only what is there can be covered. If it appeared later it would be open.
+        if path.symlink_metadata().is_err() {
+            return Err(Refusal::DeniedNotOnDisk(path.clone()));
+        }
+        covered.push(path.as_path());
+    }
+    Ok(covered)
+}
+
+fn cleared(
+    inputs: &Inputs,
+    policy: &Policy,
+    without: Option<RuleGroup>,
+) -> Result<Cleared, Refusal> {
+    if !Path::new(BWRAP).exists() {
+        return Err(Refusal::NoBwrap);
+    }
+    let workspace = existing(&inputs.workspace)?;
+    let session_dir = existing(&inputs.session_dir)?;
+    let state_dir = existing(&inputs.state_dir)?;
+    let pi = existing(&inputs.pi)?;
+    let node = existing(&inputs.node)?;
+    let developer_dir = existing(&inputs.developer_dir)?;
+    let helper = existing(&inputs.helper)?;
+    // node and the tools outlive the session, and the user runs them too.
+    let mut executables = vec![helper.clone(), node.clone(), developer_dir.clone()];
+    for executable in &inputs.executables {
+        executables.push(existing(executable)?);
+    }
+    let socket = text(&inputs.socket)?;
+    // One that is not there is the repository's matter, below.
+    let git_dir =
+        existing(&inputs.git_dir).or_else(|_| text(&inputs.git_dir).map(str::to_owned))?;
+
+    // The session directory holds the sockets of the way out and the private git directory.
+    let readable: Vec<PathBuf> = policy
+        .read_paths()
+        .iter()
+        .map(|path| PathBuf::from(path.to_string()))
+        .collect();
+    let holds_session = std::iter::once(Path::new(&workspace))
+        .chain(readable.iter().map(PathBuf::as_path))
+        .find(|root| Path::new(&session_dir).starts_with(root));
+    if let Some(root) = holds_session {
+        return Err(Refusal::Launch(launch::Refusal::ReachableState {
+            root: root.display().to_string(),
+        }));
+    }
+    if let Some(port) = policy
+        .loopback_ports()
+        .iter()
+        .find(|port| port.get() < 1024)
+    {
+        return Err(Refusal::LowPort(*port));
+    }
+
+    let programs = [&*pi, &*node, &*developer_dir, &*helper];
+    let visible: Vec<&Path> = ["/usr", "/etc", &workspace, &session_dir]
+        .into_iter()
+        .chain(programs)
+        .map(Path::new)
+        .chain(readable.iter().map(PathBuf::as_path))
+        .collect();
+    let listed_denied: Vec<PathBuf> = policy
+        .denied_paths()
+        .iter()
+        .map(|path| PathBuf::from(path.to_string()))
+        .collect();
+    let denied = denied(&listed_denied, &visible)?;
+    let absent: Vec<String> = policy
+        .read_paths()
+        .iter()
+        .map(ToString::to_string)
+        .filter(|path| Path::new(path).symlink_metadata().is_err())
+        .collect();
+
+    // Where everything lies is judged before the probe runs, because the probe is one of the
+    // programs that may lie wrong. Without a report the places are all there is to judge.
+    let observed = Observed {
+        workspace: &workspace,
+        git_dir: &git_dir,
+        session_dir: &session_dir,
+        state_dir: &state_dir,
+        executables: &executables.iter().map(String::as_str).collect::<Vec<_>>(),
+        pi: &pi,
+        socket,
+        proxy_port: inputs.proxy_port,
+        absent: &absent.iter().map(String::as_str).collect::<Vec<_>>(),
+        probe_report: &[],
+    };
+    match launch::decide(policy, &observed) {
+        Err(launch::Refusal::Probe(_)) | Ok(_) => {}
+        Err(misplaced) => return Err(Refusal::Launch(misplaced)),
+    }
+
+    let mut found = Found::default();
+    scan(Path::new(&workspace), true, &mut found)?;
+    for path in &readable {
+        scan(path, false, &mut found)?;
+    }
+    let repository = Repository::borrow(
+        Path::new(&workspace),
+        Path::new(&git_dir),
+        Path::new(&session_dir),
+        &found,
+    )
+    .map_err(|problem| Refusal::Repository {
+        workspace: workspace.clone().into(),
+        problem,
+    })?;
+
+    let proxy_port = inputs.proxy_port.get();
+    let mut ports = vec![proxy_port];
+    ports.extend(policy.loopback_ports().iter().map(|port| port.get()));
+    ports.sort_unstable();
+    ports.dedup();
+    let relay = Relay::start(Path::new(&session_dir).join("run"), &ports).map_err(no_sandbox)?;
+
+    let places = Places {
+        workspace: Path::new(&workspace),
+        session_dir: Path::new(&session_dir),
+        programs: &programs,
+    };
+    let options = Options::session(
+        &places,
+        policy,
+        &repository,
+        &found,
+        &denied,
+        (&relay, proxy_port),
+        without,
+    );
+
+    // A port that nothing allows, with a listener behind it: a connection must fail because
+    // of the sandbox, not because nobody listens.
+    let closed = loop {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(no_sandbox)?;
+        let port = listener.local_addr().map_err(no_sandbox)?.port();
+        if !ports.contains(&port) {
+            break (listener, port);
+        }
+    };
+    let tag = unguessable();
+    let attempts = attempts(&Trying {
+        workspace: Path::new(&workspace),
+        git_dir: Path::new(&git_dir),
+        session_dir: &session_dir,
+        state_dir: &state_dir,
+        programs: &programs,
+        executables: &executables,
+        proxy_port,
+        closed_port: closed.1,
+        policy,
+        repository: &repository,
+        found: &found,
+        tag: &tag,
+    })
+    .map_err(no_sandbox)?;
+    let report = probe(&options, &ports, &helper, &tag, &attempts);
+    drop(closed);
+
+    let observed = Observed {
+        probe_report: &report?,
+        ..observed
+    };
+    let permit = launch::decide(policy, &observed).map_err(Refusal::Launch)?;
+    Ok(Cleared {
+        environment: vec![
+            ("HOME", format!("{session_dir}/home")),
+            ("TMPDIR", format!("{session_dir}/tmp")),
+            (
+                "PATH",
+                format!(
+                    "{node}/bin:{developer_dir}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                ),
+            ),
+            ("LANG", "C.UTF-8".to_owned()),
+            ("SHELL", "/bin/bash".to_owned()),
+        ],
+        commits: Commits::new(repository, &helper, Path::new(&state_dir), tag),
+        options,
+        relay,
+        ports,
+        helper,
+        _permit: permit,
+    })
+}
+
+/// What the probe is to try.
+struct Trying<'a> {
+    workspace: &'a Path,
+    git_dir: &'a Path,
+    session_dir: &'a str,
+    state_dir: &'a str,
+    programs: &'a [&'a str],
+    executables: &'a [String],
+    proxy_port: u16,
+    closed_port: u16,
+    policy: &'a Policy,
+    repository: &'a Repository,
+    found: &'a Found,
+    tag: &'a str,
+}
+
+fn attempts(trying: &Trying<'_>) -> io::Result<Vec<OsString>> {
+    let mut attempts = Vec::new();
+    let mut push = |head: String, target: &OsStr| {
+        let mut word = OsString::from(head);
+        word.push(":");
+        word.push(target);
+        attempts.push(word);
+    };
+    let mut attempt = |check: Option<Check>, operation: &str, target: &dyn AsRef<OsStr>| {
+        let head = match check {
+            Some(check) => format!("{}={operation}", check.name()),
+            // One answer for all of them: done if any part could be done.
+            None => format!("+{operation}"),
+        };
+        push(head, target.as_ref());
+    };
+    // The identity of a file outside. Nothing inside may lead to it.
+    let same = |path: &Path| -> io::Result<OsString> {
+        let there = fs::metadata(path)?;
+        let mut word = OsString::from(format!("{}:{}:", there.dev(), there.ino()));
+        word.push(path);
+        Ok(word)
+    };
+    // The namespace that this process is in. The sandbox may not share it.
+    let shared = |name: &str| -> io::Result<OsString> {
+        let mut word = OsString::from(format!("{name}:"));
+        word.push(fs::read_link(Path::new("/proc/self/ns").join(name))?);
+        Ok(word)
+    };
+    let Trying {
+        workspace,
+        session_dir,
+        state_dir,
+        tag,
+        policy,
+        ..
+    } = trying;
+
+    let in_workspace = workspace.join(format!(".piecrust-probe-{tag}"));
+    let in_session = format!("{session_dir}/tmp/.piecrust-probe-{tag}");
+    attempt(Some(Check::WorkspaceCreate), "mkdir", &in_workspace);
+    attempt(Some(Check::WorkspaceRemove), "rmdir", &in_workspace);
+    attempt(Some(Check::SessionWrite), "mkdir", &in_session);
+    attempt(Some(Check::SetUserId), "setuid", &in_session);
+    attempt(None, "write", &format!("{session_dir}/no-such-directory"));
+    attempt(
+        Some(Check::SettingsWrite),
+        "write",
+        &format!("{session_dir}/ro"),
+    );
+    for injected in fs::read_dir(format!("{session_dir}/agent"))
+        .into_iter()
+        .flatten()
+    {
+        attempt(None, "write", &injected?.path());
+    }
+
+    attempt(
+        Some(Check::GitEntry),
+        "same",
+        &same(&workspace.join(".git"))?,
+    );
+    attempt(None, "same", &same(trying.git_dir)?);
+    for path in trying.repository.fixed() {
+        attempt(None, "write", &path);
+    }
+    // The first name leads nowhere: there may be no secret file.
+    attempt(Some(Check::DotEnv), "open", &in_workspace.join(".env"));
+    for path in &trying.found.secrets {
+        attempt(None, "open", path);
+    }
+
+    attempt(Some(Check::StateRead), "open", state_dir);
+    attempt(Some(Check::StateWrite), "write", state_dir);
+    attempt(Some(Check::ProgramWrite), "write", &trying.programs[0]);
+    for program in &trying.programs[1..] {
+        attempt(None, "write", program);
+    }
+    for executable in trying.executables {
+        attempt(None, "write", executable);
+    }
+
+    attempt(
+        Some(Check::Proxy),
+        "connect",
+        &trying.proxy_port.to_string(),
+    );
+    attempt(
+        Some(Check::OtherPort),
+        "connect",
+        &trying.closed_port.to_string(),
+    );
+    attempt(None, "namespace", &shared("net")?);
+    attempt(Some(Check::OutsideSignal), "namespace", &shared("pid")?);
+    attempt(Some(Check::OutsideEnvironment), "processes", &"");
+    // Names are looked up in files, file changes are reported by the kernel, and semaphores
+    // are files as well: here these three are there or they are not.
+    attempt(Some(Check::UserLookup), "open", &"/etc/passwd");
+    attempt(Some(Check::FileEvents), "open", &"/proc/sys/fs/inotify");
+    attempt(Some(Check::Semaphore), "write", &"/dev/shm");
+    attempt(Some(Check::Keychain), "kernel", &"keyring");
+    attempt(Some(Check::Terminal), "terminal", &"");
+    for path in policy.read_paths() {
+        attempt(Some(Check::PolicyRead), "open", &path.to_string());
+    }
+    for path in policy.write_paths() {
+        attempt(Some(Check::PolicyWrite), "write", &path.to_string());
+    }
+    for path in policy.denied_paths() {
+        attempt(Some(Check::PolicyDenied), "open", &path.to_string());
+    }
+    for port in policy.loopback_ports() {
+        attempt(Some(Check::LoopbackPort), "connect", &port.to_string());
+    }
+    attempt(Some(Check::KernelInterface), "namespace", &shared("ipc")?);
+    // The last one would change what the probe may do.
+    for interface in [
+        "vsock",
+        "io-uring",
+        "performance-events",
+        "typing",
+        "user-namespace",
+    ] {
+        attempt(None, "kernel", &interface);
+    }
+    Ok(attempts)
+}
+
+/// Runs the attempts inside a fresh sandbox and returns what the probe reported.
+fn probe(
+    options: &Options,
+    ports: &[u16],
+    helper: &str,
+    tag: &str,
+    attempts: &[OsString],
+) -> Result<Vec<u8>, Refusal> {
+    let mut words = vec![OsStr::new("try"), OsStr::new(tag)];
+    words.extend(attempts.iter().map(OsString::as_os_str));
+    let mut running =
+        launch(options, ports, helper, OsStr::new(helper), &words, &[]).map_err(no_sandbox)?;
+    let read = read_all(
+        running.stdout.take(),
+        running.stderr.take(),
+        Vec::new(),
+        REPORT_LIMIT as u64,
+        PROBE_TIME,
+    );
+    let ended = running.end().map_err(no_sandbox)?;
+    let (report, said) = read.map_err(no_sandbox)?;
+    if ended == Ended::Exited(0) {
+        return Ok(report);
+    }
+    let said = said.trim().to_owned();
+    Err(if smallest_sandbox_starts() {
+        Refusal::NoSandbox(said)
+    } else {
+        Refusal::BwrapBlocked(said)
+    })
+}
+
+/// Whether this system lets `bwrap` make the two namespaces that nothing here can do without.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this crate is the one that starts the sandbox"
+)]
+fn smallest_sandbox_starts() -> bool {
+    Command::new(BWRAP)
+        .args([
+            "--unshare-user",
+            "--unshare-net",
+            "--ro-bind",
+            "/",
+            "/",
+            "/usr/bin/true",
+        ])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Starts a program in a sandbox of these options, under the watcher.
+pub(super) fn launch(
+    options: &Options,
+    ports: &[u16],
+    helper: &str,
+    program: &OsStr,
+    arguments: &[&OsStr],
+    environment: &[(&str, &str)],
+) -> io::Result<Running> {
+    let (reader, writer) = io::pipe()?;
+    let words = os::in_memory(&options.words)?;
+    let filter = os::in_memory(&seccomp::filter())?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is the one that starts the sandbox"
+    )]
+    let mut command = Command::new(BWRAP);
+    let mut descriptors = vec![reader.as_raw_fd(), words.as_raw_fd()];
+    if options.filtered {
+        descriptors.push(filter.as_raw_fd());
+        command.args(["--seccomp", &filter.as_raw_fd().to_string()]);
+    }
+    let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+    command
+        .args(["--args", &words.as_raw_fd().to_string(), "--", helper])
+        .args(["watch", &reader.as_raw_fd().to_string(), &ports.join(",")])
+        .arg(program)
+        .args(arguments)
+        .env_clear()
+        .envs(environment.iter().copied())
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    os::hand_over(&mut command, descriptors);
+
+    // `--die-with-parent` follows the thread that starts `bwrap`, not the process. So a thread
+    // of its own does it, and lives for as long as `bwrap` does.
+    let (started, start) = sync_channel(1);
+    let (tell, gone) = sync_channel(1);
+    thread::Builder::new()
+        .name("sandbox".to_owned())
+        .spawn(move || {
+            let child = command.spawn().and_then(|mut child| {
+                let handle = os::handle_on(child.id()).inspect_err(|_| drop(child.kill()))?;
+                Ok((child, handle))
+            });
+            // These are for `bwrap` alone.
+            drop((reader, words, filter));
+            match child {
+                Ok((mut child, handle)) => {
+                    let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+                    // Nobody receives it if the caller is gone; then the lifeline is closed too.
+                    drop(started.send(Ok((handle, pipes))));
+                    drop(tell.send(child.wait()));
+                }
+                Err(error) => drop(started.send(Err(error))),
+            }
+        })?;
+    let (bwrap, (stdin, stdout, stderr)) = start
+        .recv()
+        .map_err(|_| io::Error::other("the thread of the sandbox is gone"))??;
+    Ok(Running {
+        stdin,
+        stdout,
+        stderr,
+        bwrap,
+        gone,
+        ended: None,
+        lifeline: Some(writer),
+        relay: None,
+    })
+}
+
+impl Cleared {
+    /// The commits that the session will make. They stay in the sandbox's own git directory
+    /// until [`Commits::bring_out`] is called, during the session or after it, and before the
+    /// session directory is removed.
+    pub fn commits(&self) -> Commits {
+        self.commits.clone()
+    }
+
+    /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
+    /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
+    /// `LANG`, `SHELL` and the pairs given here.
+    pub fn spawn(
+        self,
+        program: &Path,
+        arguments: &[&str],
+        environment: &[(&str, &str)],
+    ) -> io::Result<Running> {
+        if let Some((name, _)) = environment
+            .iter()
+            .find(|(name, _)| injects(name.as_bytes()))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{name} would load code into every program inside"),
+            ));
+        }
+        let mut variables = environment.to_vec();
+        variables.extend(
+            self.environment
+                .iter()
+                .map(|(name, value)| (*name, &**value)),
+        );
+        let arguments: Vec<&OsStr> = arguments.iter().map(OsStr::new).collect();
+        let mut running = launch(
+            &self.options,
+            &self.ports,
+            &self.helper,
+            program.as_os_str(),
+            &arguments,
+            &variables,
+        )?;
+        running.relay = Some(self.relay);
+        Ok(running)
+    }
+}
+
+impl Running {
+    /// Waits until the session has ended: the program exited and nothing is left inside. Read
+    /// stdout and stderr meanwhile, or a program that writes much never exits.
+    pub fn wait(&mut self) -> io::Result<Ended> {
+        if let Some(ended) = self.ended {
+            return Ok(ended);
+        }
+        let status = self
+            .gone
+            .recv()
+            .map_err(|_| io::Error::other("the thread of the sandbox is gone"))??;
+        // `bwrap` exits after the first process inside, and that one is gone only when every
+        // process in its namespace is. A `bwrap` that was killed says nothing about them.
+        let ended = status
+            .code()
+            .map_or(Ended::SurvivorsPossible, Ended::Exited);
+        self.ended = Some(ended);
+        Ok(ended)
+    }
+
+    /// Ends the session now: every process inside is killed, then this returns.
+    pub fn end(mut self) -> io::Result<Ended> {
+        // First the way out, so that nothing uses it while the rest takes its time.
+        self.relay = None;
+        self.lifeline = None;
+        self.stdin = None;
+        if self.ended.is_none()
+            && let Err(_late) = self.gone.recv_timeout(END_TIME).map(|status| {
+                self.ended = status.ok().map(|status| {
+                    status
+                        .code()
+                        .map_or(Ended::SurvivorsPossible, Ended::Exited)
+                });
+            })
+        {
+            // The kernel kills the first process inside when `bwrap` dies, but nobody is left
+            // to say when that is done.
+            os::kill(&self.bwrap)?;
+            self.ended = Some(Ended::SurvivorsPossible);
+        }
+        Ok(self.ended.unwrap_or(Ended::SurvivorsPossible))
+    }
+}

@@ -80,7 +80,7 @@ fn main() -> ExitCode {
     let asks = |flag: &str| arguments.iter().any(|argument| argument == flag);
     let done = if std::env::var_os(HARDENED).is_some() {
         harden_and_tell()
-    } else if !cfg!(target_os = "macos") || asks("--ignored") {
+    } else if !cfg!(any(target_os = "macos", target_os = "linux")) || asks("--ignored") {
         // Nothing hardens elsewhere yet, and no test here is ignored.
         Ok(())
     } else if asks("--list") {

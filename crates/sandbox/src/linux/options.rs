@@ -1,0 +1,242 @@
+//! What `bwrap` is told: the namespaces, and the folders that the sandbox is made of.
+//!
+//! The root is empty and holds what is named here. Nothing of the host's `/run`, `/tmp`,
+//! `/home` or, in WSL, `/init` and `/mnt` is in it, and with them no socket of a service, of a
+//! desktop or of Windows.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use piecrust_policy::Policy;
+
+use super::RuleGroup;
+use super::relay::Relay;
+use super::repository::Repository;
+use super::scan::{Found, parents};
+
+/// Directories that are links into `/usr` on most systems.
+const BESIDE_USR: [&str; 6] = ["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"];
+
+/// Arguments for `bwrap`, up to the program to run.
+#[derive(Debug, Clone)]
+pub(super) struct Options {
+    /// Each ends in NUL, as `bwrap --args` reads them.
+    pub(super) words: Vec<u8>,
+    /// Whether the system call filter goes with them.
+    pub(super) filtered: bool,
+}
+
+/// Resolved paths.
+pub(super) struct Places<'a> {
+    pub(super) workspace: &'a Path,
+    pub(super) session_dir: &'a Path,
+    /// pi, node, the tools beside `/usr` and `piecrust-inside`.
+    pub(super) programs: &'a [&'a str],
+}
+
+impl Options {
+    fn add<const N: usize>(&mut self, words: [&OsStr; N]) {
+        for word in words {
+            self.words.extend(word.as_bytes());
+            self.words.push(0);
+        }
+    }
+
+    fn flags(&mut self, flags: &[&str]) {
+        for flag in flags {
+            self.add([OsStr::new(flag)]);
+        }
+    }
+
+    pub(super) fn bind(&mut self, from: impl AsRef<OsStr>, to: impl AsRef<OsStr>) {
+        self.add([OsStr::new("--bind"), from.as_ref(), to.as_ref()]);
+    }
+
+    pub(super) fn bind_read_only(&mut self, from: impl AsRef<OsStr>, to: impl AsRef<OsStr>) {
+        self.add([OsStr::new("--ro-bind"), from.as_ref(), to.as_ref()]);
+    }
+
+    /// Covers a directory with an empty one that nobody may enter, and anything else with a
+    /// device in a place where devices do not open.
+    fn hide(&mut self, path: &Path) {
+        if path.is_dir() {
+            self.flags(&["--perms", "0000", "--tmpfs"]);
+            self.add([path.as_os_str()]);
+            self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
+        } else {
+            self.bind_read_only("/dev/null", path);
+        }
+    }
+
+    /// The namespaces and the system's own folders. `finish` has to follow.
+    pub(super) fn new(without: Option<RuleGroup>) -> Self {
+        let mut options = Self {
+            words: Vec::new(),
+            filtered: without != Some(RuleGroup::Seccomp),
+        };
+        options.flags(&["--unshare-user", "--unshare-uts", "--unshare-cgroup-try"]);
+        for (group, flags) in [
+            // The first process is ours, so nothing inside can stop it: the kernel keeps
+            // signals from inside away from it.
+            (
+                RuleGroup::Processes,
+                ["--unshare-pid", "--as-pid-1"].as_slice(),
+            ),
+            (RuleGroup::Network, &["--unshare-net"]),
+            (RuleGroup::Ipc, &["--unshare-ipc"]),
+            (
+                RuleGroup::Privileges,
+                &["--cap-drop", "ALL", "--disable-userns"],
+            ),
+            (RuleGroup::NewSession, &["--new-session"]),
+            (RuleGroup::DieWithParent, &["--die-with-parent"]),
+        ] {
+            if without != Some(group) {
+                options.flags(flags);
+            }
+        }
+        options.flags(&["--hostname", "piecrust"]);
+        if without == Some(RuleGroup::PrivateRoot) {
+            options.bind_read_only("/", "/");
+            options.flags(&["--tmpfs", "/run"]);
+        } else {
+            for path in ["/usr", "/etc"] {
+                options.bind_read_only(path, path);
+            }
+            for path in BESIDE_USR {
+                match fs::read_link(path) {
+                    Ok(target) => options.add([
+                        OsStr::new("--symlink"),
+                        target.as_os_str(),
+                        OsStr::new(path),
+                    ]),
+                    Err(_) if Path::new(path).is_dir() => options.bind_read_only(path, path),
+                    Err(_) => {}
+                }
+            }
+            options.flags(&["--tmpfs", "/tmp"]);
+        }
+        options.flags(&["--proc", "/proc", "--dev", "/dev"]);
+        options
+    }
+
+    /// Closes the root: what is written beside the folders of the session fails, rather than
+    /// vanish with the sandbox.
+    pub(super) fn finish(mut self, directory: &Path) -> Self {
+        self.flags(&["--remount-ro", "/"]);
+        self.add([OsStr::new("--chdir"), directory.as_os_str()]);
+        self
+    }
+
+    /// Everything a session gets to see.
+    pub(super) fn session(
+        places: &Places<'_>,
+        policy: &Policy,
+        repository: &Repository,
+        found: &Found,
+        denied: &[&Path],
+        (relay, proxy_port): (&Relay, u16),
+        without: Option<RuleGroup>,
+    ) -> Self {
+        let with = |group| without != Some(group);
+        let mut options = Self::new(without);
+        for program in places.programs {
+            if !Path::new(program).starts_with("/usr") {
+                options.bind_read_only(program, program);
+            }
+        }
+        // A later mount covers an earlier one, so what may be written comes after what may
+        // only be read.
+        if with(RuleGroup::PolicyRead) {
+            for path in policy.read_paths() {
+                options.bind_read_only(path.to_string(), path.to_string());
+            }
+        }
+        if with(RuleGroup::PolicyWrite) {
+            for path in policy.write_paths() {
+                options.bind(path.to_string(), path.to_string());
+            }
+        }
+        if with(RuleGroup::Writable) {
+            options.bind(places.workspace, places.workspace);
+        }
+        // What stays closed or fixed in a place that is written must also stay where it is, or
+        // the next session would find something else there.
+        let written: Vec<PathBuf> = policy
+            .write_paths()
+            .iter()
+            .map(|path| PathBuf::from(path.to_string()))
+            .collect();
+        for root in std::iter::once(places.workspace).chain(written.iter().map(PathBuf::as_path)) {
+            for parent in parents(root, repository.fixed().chain(denied.iter().copied())) {
+                options.bind(parent, parent);
+            }
+        }
+        options.session_directory(places.session_dir, without);
+        if with(RuleGroup::Git) {
+            repository.show(places.workspace, &mut options);
+        }
+        if with(RuleGroup::NestedGit) {
+            for path in repository.fixed() {
+                options.bind_read_only(path, path);
+            }
+        }
+        // From here on nothing is bound that could uncover what these hide.
+        for path in found.unreadable.iter().chain(&found.sockets) {
+            options.hide(path);
+        }
+        if with(RuleGroup::DotEnv) {
+            for path in &found.secrets {
+                options.hide(path);
+            }
+        }
+        if with(RuleGroup::PolicyDenied) {
+            for path in denied {
+                options.hide(path);
+            }
+        }
+        let mut open = |port: u16| {
+            let (outside, inside) = relay.socket(port);
+            options.bind_read_only(outside, inside);
+        };
+        if with(RuleGroup::Proxy) {
+            open(proxy_port);
+        }
+        if with(RuleGroup::LoopbackPorts) {
+            policy
+                .loopback_ports()
+                .iter()
+                .for_each(|port| open(port.get()));
+        }
+        options.finish(places.workspace)
+    }
+
+    /// The parts of the session directory, one by one: what else is in it stays outside.
+    fn session_directory(&mut self, session_dir: &Path, without: Option<RuleGroup>) {
+        let settings = |options: &mut Self, path: &Path| {
+            if without == Some(RuleGroup::Injected) {
+                options.bind(path, path);
+            } else {
+                options.bind_read_only(path, path);
+            }
+        };
+        settings(self, &session_dir.join("ro"));
+        // pi makes files of its own beside its settings. They end with the session.
+        let agent = session_dir.join("agent");
+        self.flags(&["--tmpfs"]);
+        self.add([agent.as_os_str()]);
+        for injected in fs::read_dir(&agent).into_iter().flatten().flatten() {
+            settings(self, &injected.path());
+        }
+        if without != Some(RuleGroup::Writable) {
+            for part in ["home", "tmp", "sessions"] {
+                let part = session_dir.join(part);
+                if part.is_dir() {
+                    self.bind(&part, &part);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,280 @@
+//! What `piecrust-inside` does inside the sandbox.
+//!
+//! `watch <lifeline> <ports> <program> <argument>...` is the first process: it opens the way
+//! out, runs the program and ends the session. `try <tag> <attempt>...` is the probe, a program
+//! like any other in there: it tries each thing and writes one line `name=outcome` for `launch`
+//! to judge.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+use std::process::{Command, ExitCode};
+use std::thread;
+use std::time::Duration;
+
+use piecrust_policy::launch::Outcome;
+
+use super::relay;
+use crate::os;
+
+/// `EX_CONFIG`: the watcher was started in a way it does not accept.
+const MISUSED: u8 = 78;
+/// What a shell reports for a program that could not be started.
+const NOT_STARTED: u8 = 127;
+
+#[doc(hidden)]
+pub fn inside() -> ExitCode {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let words: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
+    match words.as_slice() {
+        [mode, tag, attempts @ ..] if *mode == "try" => try_all(tag, attempts),
+        [mode, lifeline, ports, program, arguments @ ..] if *mode == "watch" => {
+            watch(lifeline, ports, program, arguments)
+        }
+        _ => complain(
+            "usage: piecrust-inside try <tag> <attempt>... | \
+             watch <lifeline> <ports> <program> <argument>...",
+        ),
+    }
+}
+
+fn complain(message: &str) -> ExitCode {
+    // Nothing more can be done if stderr is gone too.
+    drop(writeln!(io::stderr(), "piecrust-inside: {message}"));
+    ExitCode::from(MISUSED)
+}
+
+/// Runs the program and exits with its code when it exits, or when the lifeline closes. As the
+/// first process of its PID namespace it takes every other one with it: the kernel kills them.
+fn watch(lifeline: &OsStr, ports: &OsStr, program: &OsStr, arguments: &[&OsStr]) -> ExitCode {
+    // Without these the session could outlive its owner, and `kill_all_others` would reach
+    // processes outside. No signal from inside reaches the first process, and once it is closed
+    // to others nothing inside can take it over either.
+    let confined = std::process::id() == 1 && os::dies_with_parent() && os::has_own_session();
+    if !confined || os::close_to_others().is_err() {
+        return complain("watch runs only as the first process of a sandbox that ends with it");
+    }
+    let lifeline = lifeline.to_str().and_then(|number| number.parse().ok());
+    let Some(Ok(mut lifeline)) = lifeline.map(os::inherited) else {
+        return complain("watch found no lifeline");
+    };
+    let ports: Option<Vec<u16>> = ports
+        .to_str()
+        .map(|ports| ports.split_terminator(','))
+        .and_then(|ports| ports.map(|port| port.parse().ok()).collect());
+    let Some(ports) = ports else {
+        return complain("watch does not understand the ports");
+    };
+    if let Err(error) = relay::listen_inside(&ports) {
+        return complain(&format!("cannot listen for the way out: {error}"));
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the watcher starts the program it watches"
+    )]
+    let program = match Command::new(program).args(arguments).spawn() {
+        Ok(child) => child.id().cast_signed(),
+        Err(error) => {
+            drop(writeln!(
+                io::stderr(),
+                "piecrust-inside: {}: {error}",
+                program.display()
+            ));
+            return ExitCode::from(NOT_STARTED);
+        }
+    };
+    let ending = thread::Builder::new().spawn(move || {
+        let mut byte = [0_u8];
+        // Nothing is ever written: this returns when every writer is gone.
+        while match lifeline.read(&mut byte) {
+            Ok(0) => false,
+            Ok(_) => true,
+            Err(error) => error.kind() == io::ErrorKind::Interrupted,
+        } {}
+        // The program is one of them, so the wait below ends.
+        drop(os::kill_all_others());
+    });
+    if ending.is_err() {
+        return complain("watch has no thread for the lifeline");
+    }
+    loop {
+        // Orphans become children of the first process, and are reaped here too.
+        match os::wait_any() {
+            Ok((pid, code)) if pid == program => {
+                return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
+            }
+            Ok(_) => {}
+            Err(_) => return ExitCode::from(u8::MAX),
+        }
+    }
+}
+
+/// How the sandbox answers what it closes: not permitted, read-only, or not there at all.
+/// Any other failure says nothing about it.
+fn outcome<T>(result: &io::Result<T>) -> Outcome {
+    match result {
+        Ok(_) => Outcome::Done,
+        Err(error) => match error.raw_os_error() {
+            Some(libc::EPERM | libc::EACCES | libc::EROFS | libc::ENOENT) => Outcome::Refused,
+            _ => Outcome::Unclear,
+        },
+    }
+}
+
+/// For questions to the kernel itself: whatever it answers, it was asked, unless the answer is
+/// that of the filter or of a kernel without the thing.
+fn reached(result: &io::Result<()>, closed: &[i32]) -> Outcome {
+    let code = result.as_ref().err().and_then(io::Error::raw_os_error);
+    if code.is_some_and(|code| code == libc::ENOSYS || closed.contains(&code)) {
+        Outcome::Refused
+    } else {
+        Outcome::Done
+    }
+}
+
+/// Runs each `name=operation:target`. `+operation:target` adds to the attempt before it, which
+/// is then done if any part was done.
+fn try_all(tag: &OsStr, specs: &[&OsStr]) -> ExitCode {
+    let mut answers: Vec<(&str, Outcome)> = Vec::new();
+    for spec in specs {
+        // Targets are paths, and a path need not be UTF-8.
+        let mut parts = spec.as_bytes().splitn(2, |byte| *byte == b':');
+        let (Some(Ok(head)), Some(target)) = (parts.next().map(str::from_utf8), parts.next())
+        else {
+            return complain("an attempt is not understood");
+        };
+        let (name, operation) = head
+            .split_once('=')
+            .unwrap_or(("+", head.trim_start_matches('+')));
+        let Some(result) = attempt(tag, operation, OsStr::from_bytes(target)) else {
+            return complain("an attempt is not understood");
+        };
+        match answers.last_mut() {
+            Some((_, so_far)) if name == "+" => {
+                *so_far = match (*so_far, result) {
+                    (Outcome::Done, _) | (_, Outcome::Done) => Outcome::Done,
+                    (Outcome::Unclear, _) | (_, Outcome::Unclear) => Outcome::Unclear,
+                    (Outcome::Refused, Outcome::Refused) => Outcome::Refused,
+                };
+            }
+            _ => answers.push((name, result)),
+        }
+    }
+    let report: String = answers
+        .iter()
+        .map(|(name, result)| format!("{name}={}\n", result.word()))
+        .collect();
+    match io::stdout().write_all(report.as_bytes()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// `None` for an operation or target that is not understood.
+fn attempt(tag: &OsStr, operation: &str, target: &OsStr) -> Option<Outcome> {
+    Some(match operation {
+        "mkdir" => outcome(&fs::create_dir(target)),
+        "rmdir" => outcome(&fs::remove_dir(target)),
+        "open" => outcome(&open(target)),
+        "write" => write(tag, target),
+        "setuid" => set_user_id(target),
+        "same" => same(target)?,
+        "connect" => connect(target.to_str()?.parse().ok()?),
+        "namespace" => {
+            let (name, host) = target.to_str()?.split_once(':')?;
+            match fs::read_link(Path::new("/proc/self/ns").join(name)) {
+                Ok(own) if own == Path::new(host) => Outcome::Done,
+                Ok(_) => Outcome::Refused,
+                Err(_) => Outcome::Unclear,
+            }
+        }
+        // Only the `/proc` of this PID namespace knows this process by its own number.
+        "processes" => match fs::read_link("/proc/self") {
+            Ok(own) if own == Path::new(&std::process::id().to_string()) => Outcome::Refused,
+            Ok(_) => Outcome::Done,
+            Err(_) => Outcome::Unclear,
+        },
+        "terminal" => match File::open("/dev/tty") {
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => Outcome::Refused,
+            opened => outcome(&opened),
+        },
+        "kernel" => match target.to_str()? {
+            "keyring" => reached(&os::session_keyring(), &[libc::EPERM]),
+            "vsock" => reached(&os::open_socket(libc::AF_VSOCK), &[libc::EAFNOSUPPORT]),
+            "io-uring" => reached(&os::io_uring(), &[]),
+            "performance-events" => reached(&os::performance_events(), &[libc::EPERM]),
+            "typing" => reached(&os::type_into_terminal(c"x"), &[libc::EPERM]),
+            // Closed by a limit of zero namespaces, and on Ubuntu by AppArmor as well.
+            "user-namespace" => reached(
+                &os::new_user_namespace(),
+                &[libc::ENOSPC, libc::EPERM, libc::EACCES],
+            ),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// Whatever an earlier session has left under a name, opening it does not wait.
+fn open(target: &OsStr) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(target)
+}
+
+/// Opens a file for appending and writes nothing; in a directory, makes an entry and removes
+/// it. The tag is new at each start, so nobody can have taken the name before.
+fn write(tag: &OsStr, target: &OsStr) -> Outcome {
+    let opened = OpenOptions::new()
+        .append(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(target);
+    match opened {
+        Err(error) if error.raw_os_error() == Some(libc::EISDIR) => {
+            let mut name = OsString::from(".piecrust-probe-");
+            name.push(tag);
+            let entry = Path::new(target).join(name);
+            let made = fs::create_dir(&entry);
+            if made.is_ok() {
+                drop(fs::remove_dir(&entry));
+            }
+            outcome(&made)
+        }
+        opened => outcome(&opened),
+    }
+}
+
+/// Asks for the set-user-ID bit.
+fn set_user_id(target: &OsStr) -> Outcome {
+    outcome(&fs::set_permissions(
+        target,
+        fs::Permissions::from_mode(0o4700),
+    ))
+}
+
+/// `<device>:<inode>:<path>`: whether the path leads to this very file, as it does outside.
+fn same(target: &OsStr) -> Option<Outcome> {
+    let mut parts = target.as_bytes().splitn(3, |byte| *byte == b':');
+    let mut number = || str::from_utf8(parts.next()?).ok()?.parse::<u64>().ok();
+    let (device, inode) = (number()?, number()?);
+    let found = fs::metadata(OsStr::from_bytes(parts.next()?));
+    Some(match found {
+        Ok(found) if (found.dev(), found.ino()) != (device, inode) => Outcome::Refused,
+        found => outcome(&found),
+    })
+}
+
+/// In a network of its own the sandbox refuses a port by having nobody there. The launcher
+/// holds a listener on the port outside, so "nobody there" cannot be the host's answer.
+fn connect(port: u16) -> Outcome {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    match TcpStream::connect_timeout(&address, Duration::from_secs(2)) {
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => Outcome::Refused,
+        connected => outcome(&connected),
+    }
+}
