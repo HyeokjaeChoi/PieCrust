@@ -57,10 +57,14 @@ fn test() -> Result<(), String> {
         .output()
         .map_err(said)?;
     let told = String::from_utf8(hardened.stdout).map_err(said)?;
-    // The twin is the first line: a core dump was possible and the variables were there.
-    let expected = "before: core [\"0\", \"unlimited\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-                    after: core [\"0\", \"0\"], loader []\n";
-    if hardened.status.success() && told == expected {
+    // The twin is the first line: a core dump was possible and the variables were there. The
+    // soft limit differs between systems.
+    let before = "\"unlimited\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]";
+    let after = "after: core [\"0\", \"0\"], loader []\n";
+    let as_expected = told
+        .split_once('\n')
+        .is_some_and(|(first, second)| first.ends_with(before) && second == after);
+    if hardened.status.success() && as_expected {
         Ok(())
     } else {
         Err(format!(

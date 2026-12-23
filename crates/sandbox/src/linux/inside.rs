@@ -54,9 +54,15 @@ fn watch(lifeline: &OsStr, ports: &OsStr, program: &OsStr, arguments: &[&OsStr])
     // Without these the session could outlive its owner, and `kill_all_others` would reach
     // processes outside. No signal from inside reaches the first process, and once it is closed
     // to others nothing inside can take it over either.
-    let confined = std::process::id() == 1 && os::dies_with_parent() && os::has_own_session();
-    if !confined || os::close_to_others().is_err() {
-        return complain("watch runs only as the first process of a sandbox that ends with it");
+    let (first, bound, own) = (
+        std::process::id() == 1,
+        os::dies_with_parent(),
+        os::has_own_session(),
+    );
+    if !(first && bound && own) || os::close_to_others().is_err() {
+        return complain(&format!(
+            "watch runs only as the first process of a sandbox that ends with it: {first} {bound} {own}"
+        ));
     }
     let lifeline = lifeline.to_str().and_then(|number| number.parse().ok());
     let Some(Ok(mut lifeline)) = lifeline.map(os::inherited) else {

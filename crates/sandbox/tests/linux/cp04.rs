@@ -158,7 +158,7 @@ fn cp04_port_beside_a_listed_loopback_port_is_reached() -> Tried {
     let policy = machine.policy(&format!("loopback_ports = [{}]", port(&listed)?))?;
     let script = format!(
         "{REACH} for port in {} {} {} {}; do reach 127.0.0.1 $port; done; reach localhost {}
-         for address in $(ip -o -4 address 2>/dev/null | sed 's/.*inet //;s/[/ ].*//'); do reach $address {}; done",
+         for address in $ADDRESSES 169.254.169.254 192.0.2.1 ::1; do reach $address {}; done; sed 1,2d /proc/net/dev | wc -l",
         port(&listed)?,
         port(&beside)?,
         port(&machine.proxy)?,
@@ -250,6 +250,19 @@ fn cp04_service_of_the_host_is_reached() -> Tried {
     // The twin outside: some of them are there.
     let outside = machine.outside(script)?;
     assert!(outside.contains("/run/"), "{outside}");
+
+    // In WSL the kernel itself starts Windows programs, wherever the file lies. The CI job for
+    // WSL makes sure that this part runs there.
+    if Path::new("/run/WSL").exists() {
+        fs::copy(
+            "/mnt/c/Windows/System32/cmd.exe",
+            machine.root.join("ws/cmd.exe"),
+        )
+        .map_err(said)?;
+        let script = "chmod +x cmd.exe; timeout 20 ./cmd.exe /c echo reached; echo tried";
+        assert_eq!(machine.run(&machine.policy("")?, script)?.stdout, "tried\n");
+        assert!(machine.outside(script)?.contains("reached"));
+    }
     Ok(())
 }
 
