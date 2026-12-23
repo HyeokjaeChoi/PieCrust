@@ -10,7 +10,7 @@
 
 | ID | 불변식 | 깨지면 | 첫 시험 | 강화 | 필수 |
 |---|---|---|---|---|---|
-| CP-01 | 승인은 요청 ID에 저장된 바뀌지 않는 `Action` 하나에 묶인다. 화면은 모든 필드를 고치지 않고 보여 준다. 전달하는 push의 본문은 그 필드를 읽어 낸 바로 그 바이트이고, 실행하는 명령은 저장된 값 그대로다 | A를 승인하고 B가 일어난다 | 상태기계 단위. 가짜 git 서버와 probe에 도착한 것을 화면과 비교. 깨진 pkt-line, 쪼갠 본문, 두 가지로 읽히는 요청(2.7절), push option | Quint, 해석 함수 property, mutant 0 | M3 |
+| CP-01 | 승인은 요청 ID에 저장된 바뀌지 않는 `Action` 하나에 묶인다. 화면은 모든 필드를 고치지 않고 보여 준다. 전달하는 push의 명령 목록은 그 필드로 새로 쓰고, pack은 크기를 센 바로 그 바이트다. 실행하는 명령은 저장된 값 그대로다 | A를 승인하고 B가 일어난다 | 상태기계 단위. 가짜 git 서버와 probe에 도착한 것을 화면과 비교. 깨진 pkt-line, 쪼갠 본문, 두 가지로 읽히는 요청(2.7절), push option | Quint, 해석 함수 property, mutant 0 | M3 |
 | CP-02 | 살아 있는 승인 없이는 아무 `Action`도 수행되지 않는다. 오류, 만료, 해석 실패는 거부다. 답할 UI가 없으면 만료까지 기다렸다가 거부다. push와 호스트 명령은 요청자의 연결 종료도 거부다 | 비신뢰 코드가 밖에서 행동한다 | 상태기계 단위(판정표) | Quint, mutant 0 | M3 |
 | CP-03 | push와 호스트 명령은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
 | CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스** | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
@@ -40,7 +40,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 
 보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`와 ref는 막지 못하므로 테스트가 없고, 남은 위험으로 [기록](evidence/m0-s3-pi-macos-sandbox.md)에 적었다.
 
-M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부분이다. 화면의 값과 새로 쓴 요청의 일치(CP-01), 묻지 않고 거부하는 push(CP-02), 같은 push를 두 번 보냈을 때(CP-03), 자격 증명을 쓸 수 있는 저장소와 경로(CP-06)를 본다. `crates/policy/tests/push`는 순수 함수라 모든 OS에서 돌고, git 2.54.0의 client가 보낸 요청을 기록해 둔 것과 비교한다. `crates/testkit/tests/real_git`은 설치된 git의 client와 `git http-backend`를 같은 판정에 물려 본다. GitHub에는 접속하지 않고, Windows는 M4에 더한다. 승인 상태기계와 proxy를 거친 전달은 여기 없다. 그 줄은 각각을 만드는 PR이 더한다.
+M3의 `policy::git`과 `policy::push`가 더한 것은 git의 요청과 GitHub의 답에서 정해지는 부분이다. 화면의 값과 새로 쓴 요청의 일치(CP-01), 묻지 않고 거부하는 push(CP-02), 답에서 읽는 결과와 같은 push를 두 번 보냈을 때(CP-03), 자격 증명으로 읽을 수 있는 저장소와 object(CP-06)를 본다. `crates/policy/tests/push`는 순수 함수라 모든 OS에서 돌고, git 2.54.0의 client와 서버가 주고받은 것을 기록해 두고 비교한다. `crates/testkit/tests/real_git`은 설치된 git의 client와 `git http-backend`를 같은 판정에 물려 본다. GitHub에는 접속하지 않고, Windows는 M4에 더한다. 승인 상태기계와 proxy를 거친 전달은 여기 없다. 그 줄은 각각을 만드는 PR이 더한다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -307,6 +307,7 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-01 | `cp01_branch_is_shown_that_looks_like_another` | all |
 | CP-01 | `cp01_broken_framing_is_read_as_a_push` | all |
 | CP-01 | `cp01_capability_hides_behind_other_white_space` | all |
+| CP-01 | `cp01_checksum_differs_from_the_standard` | all |
 | CP-01 | `cp01_endless_command_list_fills_memory` | all |
 | CP-01 | `cp01_generated_pushes_are_never_asked_about` | all |
 | CP-01 | `cp01_line_as_other_git_clients_write_it_is_refused` | all |
@@ -315,10 +316,13 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-01 | `cp01_new_request_differs_from_the_approved_push` | all |
 | CP-01 | `cp01_ordinary_branch_name_is_refused_or_changed` | all |
 | CP-01 | `cp01_pack_loses_a_byte` | all |
+| CP-01 | `cp01_push_is_sent_to_another_repository_than_shown` | all |
 | CP-01 | `cp01_push_is_shown_as_something_else_than_the_server_does` | all |
 | CP-01 | `cp01_ref_name_limit_is_off_by_one` | all |
+| CP-01 | `cp01_refusal_waits_for_the_end_of_the_pack` | all |
 | CP-01 | `cp01_request_says_that_it_is_forced_and_nobody_reads_it` | all |
 | CP-01 | `cp01_second_line_hides_from_the_reader` | all |
+| CP-01 | `cp01_something_else_than_one_whole_pack_is_asked_about` | all |
 | CP-01 | `cp01_something_is_asked_that_the_bytes_do_not_say` | all |
 | CP-01 | `cp01_unfinished_command_list_is_decided` | all |
 | CP-01 | `cp01_written_and_read_push_disagree` | all |
@@ -328,34 +332,66 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-02 | `cp02_list_without_commands_is_asked_about` | all |
 | CP-02 | `cp02_long_refusal_does_not_fit_a_packet` | all |
 | CP-02 | `cp02_offer_keeps_a_capability_that_is_refused_later` | all |
-| CP-02 | `cp02_offer_of_an_empty_repository_is_refused_or_changed` | all |
-| CP-02 | `cp02_push_without_a_pack_is_asked_about` | all |
+| CP-02 | `cp02_ordinary_fetch_is_refused` | all |
+| CP-02 | `cp02_pack_of_git_is_refused_or_has_another_size` | all |
 | CP-02 | `cp02_real_push_of_something_else_than_one_branch_is_asked_about` | all |
 | CP-02 | `cp02_reason_of_a_refusal_breaks_the_answer` | all |
 | CP-02 | `cp02_refusal_cannot_be_shown_on_one_line` | all |
 | CP-02 | `cp02_refusal_differs_from_the_one_git_writes` | all |
 | CP-02 | `cp02_test_before_a_large_push_is_asked_about` | all |
 | CP-02 | `cp02_unknown_or_repeated_capability_is_accepted` | all |
+| CP-03 | `cp03_answer_of_git_is_read_as_something_else` | all |
+| CP-03 | `cp03_client_is_told_another_outcome` | all |
+| CP-03 | `cp03_damaged_record_is_shown_as_a_push` | all |
+| CP-03 | `cp03_doubtful_answer_is_a_success_or_a_refusal` | all |
+| CP-03 | `cp03_endless_answer_fills_memory` | all |
+| CP-03 | `cp03_reason_of_github_writes_the_report` | all |
+| CP-03 | `cp03_recorded_push_is_shown_as_another_one` | all |
+| CP-03 | `cp03_status_is_taken_for_the_outcome` | all |
+| CP-03 | `cp03_text_for_people_changes_the_outcome` | all |
 | CP-03 | `cp03_update_that_changes_nothing_is_accepted` | all |
+| CP-06 | `cp06_answer_that_is_no_list_is_passed_on` | all |
+| CP-06 | `cp06_client_is_offered_what_a_fetch_may_not_ask_for` | all |
+| CP-06 | `cp06_client_is_told_of_objects_of_a_neighbour` | all |
 | CP-06 | `cp06_empty_policy_gives_the_credential_to_a_repository` | all |
+| CP-06 | `cp06_endless_list_fills_memory` | all |
+| CP-06 | `cp06_fetch_is_forwarded_that_nobody_understands` | all |
+| CP-06 | `cp06_fetch_that_git_sends_is_refused_or_changed` | all |
 | CP-06 | `cp06_git_request_is_taken_for_another_one` | all |
+| CP-06 | `cp06_list_of_protocol_2_is_changed_or_not_remembered` | all |
+| CP-06 | `cp06_object_that_this_repository_did_not_list_is_fetched` | all |
+| CP-06 | `cp06_objects_are_changed_on_their_way` | all |
 | CP-06 | `cp06_other_spelling_of_a_listed_repository_is_another_one` | all |
+| CP-06 | `cp06_protocol_header_of_the_client_reaches_github` | all |
+| CP-06 | `cp06_reason_of_a_refused_fetch_breaks_the_answer` | all |
 | CP-06 | `cp06_request_that_git_never_sends_gets_the_credential` | all |
 | CP-06 | `cp06_request_that_git_sends_is_not_recognised` | all |
+| CP-06 | `cp06_two_long_lines_become_one_broken_packet` | all |
+| CP-06 | `cp06_unfinished_or_endless_fetch_is_forwarded` | all |
 | CP-06 | `cp06_unlisted_repository_gets_the_credential` | all |
 | CP-01 | `cp01_approved_push_and_what_the_server_does_differ` | macos |
 | CP-01 | `cp01_approved_push_and_what_the_server_does_differ` | linux |
+| CP-01 | `cp01_bytes_behind_the_pack_are_sent` | macos |
+| CP-01 | `cp01_bytes_behind_the_pack_are_sent` | linux |
 | CP-01 | `cp01_declined_push_is_sent_or_looks_like_a_success` | macos |
 | CP-01 | `cp01_declined_push_is_sent_or_looks_like_a_success` | linux |
 | CP-01 | `cp01_name_that_git_takes_for_no_branch_is_asked_about` | macos |
 | CP-01 | `cp01_name_that_git_takes_for_no_branch_is_asked_about` | linux |
+| CP-01 | `cp01_push_goes_to_another_repository_than_shown` | macos |
+| CP-01 | `cp01_push_goes_to_another_repository_than_shown` | linux |
 | CP-01 | `cp01_recording_is_not_what_git_sends` | macos |
 | CP-01 | `cp01_recording_is_not_what_git_sends` | linux |
 | CP-01 | `cp01_rule_for_ref_names_differs_from_the_one_of_git` | macos |
 | CP-01 | `cp01_rule_for_ref_names_differs_from_the_one_of_git` | linux |
 | CP-02 | `cp02_refused_push_is_sent_or_says_no_reason` | macos |
 | CP-02 | `cp02_refused_push_is_sent_or_says_no_reason` | linux |
-| CP-03 | `cp03_approved_push_is_carried_out_twice_or_on_another_base` | macos |
-| CP-03 | `cp03_approved_push_is_carried_out_twice_or_on_another_base` | linux |
+| CP-03 | `cp03_outcome_is_not_what_the_server_did` | macos |
+| CP-03 | `cp03_outcome_is_not_what_the_server_did` | linux |
+| CP-03 | `cp03_server_is_believed_to_refuse_every_second_push` | macos |
+| CP-03 | `cp03_server_is_believed_to_refuse_every_second_push` | linux |
+| CP-06 | `cp06_neighbour_of_a_listed_repository_is_read` | macos |
+| CP-06 | `cp06_neighbour_of_a_listed_repository_is_read` | linux |
+| CP-06 | `cp06_ordinary_fetch_is_refused_or_incomplete` | macos |
+| CP-06 | `cp06_ordinary_fetch_is_refused_or_incomplete` | linux |
 | CP-06 | `cp06_unlisted_repository_is_served_or_a_listed_one_is_not` | macos |
 | CP-06 | `cp06_unlisted_repository_is_served_or_a_listed_one_is_not` | linux |

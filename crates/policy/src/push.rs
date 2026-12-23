@@ -105,9 +105,9 @@
 //! - **Whether commits are lost.** A forced push has the same form as any other; no client
 //!   says which one it is. See [`Push::may_drop_commits`].
 //! - **What is in the commit.** The object ID fixes the content, and nobody here has looked
-//!   at it. The object may not even be in the pack, or not be a commit: git's server accepts
-//!   the push if it has the object from elsewhere, and refuses one that it lacks or that is
-//!   no commit. GitHub's server was not tested on either.
+//!   at it. The object may not even be in the pack, or not be a commit. git's server accepts
+//!   the push if it has the object from elsewhere, a neighbour of the repository included. It
+//!   refuses one that it lacks or that is no commit. GitHub's was not tested on any of this.
 
 mod sha1;
 

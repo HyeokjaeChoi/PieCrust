@@ -48,6 +48,9 @@
 //! hears of no such ID (the `.have` lines of an offer), and an object can be asked for only
 //! if this repository listed it in this session.
 //!
+//! Two things remain. The server still says whether it knows an ID that the client claims to
+//! have. And an approved push can put a branch at a neighbour's commit, which lists it here.
+//!
 //! That ends some honest uses: fetching a commit by its bare ID, a submodule at a commit that
 //! no branch or tag of its repository leads to or that is fetched with `--depth`, and partial
 //! clones (`--filter`), which fetch missing files by ID later.
@@ -65,6 +68,9 @@ pub const PREFIX: &str = "/git/";
 
 /// Bytes of a fetch: about 160,000 lines. A clone writes one for each branch and tag.
 pub const MAX_FETCH: usize = 8 << 20;
+/// Bytes of a line in a list of refs. A line can take over the capabilities of another, and
+/// both have to fit one packet.
+const MAX_LISTED: usize = 32_000;
 /// Objects that a session remembers as listed, 20 bytes each.
 const MAX_ADVERTISED: usize = 1 << 20;
 /// Characters of a reason that git shows.
@@ -522,6 +528,11 @@ impl AnswerReader {
 
     fn packet(&mut self, packet: &Packet, advertised: &mut Advertised) -> Result<Vec<u8>, Refusal> {
         const VERSION_2: &[u8] = b"version 2";
+        if let Packet::Line(line) = packet
+            && line.len() > MAX_LISTED
+        {
+            return Err(Refusal::Offer);
+        }
         let (stage, passed) = match (self.stage, packet) {
             (Stage::Service, Packet::Line(line)) if chomp(line) == self.service() => {
                 (Stage::ServiceEnd, self::packet(line))
@@ -690,8 +701,8 @@ impl Fetch {
             part = match (part, &packet) {
                 (Part::Wants { first }, Packet::Line(line)) => {
                     let line = match first {
-                        true => without_capabilities(chomp(line))?,
-                        false => chomp(line),
+                        true => without_capabilities(plain(line)?)?,
+                        false => plain(line)?,
                     };
                     match self.argument(line, advertised)? {
                         Argument::Wants => Part::Wants { first: false },
@@ -700,13 +711,13 @@ impl Fetch {
                 }
                 (Part::Wants { .. } | Part::Haves, Packet::Flush) => Part::Haves,
                 (Part::Haves, Packet::Line(line)) => {
-                    match self.argument(chomp(line), advertised)? {
+                    match self.argument(plain(line)?, advertised)? {
                         Argument::Haves => Part::Haves,
                         Argument::Wants | Argument::Option => return Err(Refusal::Fetch),
                     }
                 }
                 (Part::Command, Packet::Line(line)) => {
-                    answer = match chomp(line) {
+                    answer = match plain(line)? {
                         b"command=ls-refs" => Stage::Listing,
                         b"command=fetch" => Stage::Unread,
                         _ => return Err(Refusal::Fetch),
@@ -714,16 +725,16 @@ impl Fetch {
                     Part::Capabilities
                 }
                 (Part::Capabilities, Packet::Line(line))
-                    if is_known(&["object-format=sha1"], chomp(line)) =>
+                    if is_known(&["object-format=sha1"], plain(line)?) =>
                 {
                     Part::Capabilities
                 }
                 (Part::Capabilities, Packet::Delimiter) => Part::Arguments,
                 (Part::Arguments, Packet::Line(line)) => {
                     if answer == Stage::Listing {
-                        question(chomp(line))?;
+                        question(plain(line)?)?;
                     } else {
-                        self.argument(chomp(line), advertised)?;
+                        self.argument(plain(line)?, advertised)?;
                     }
                     Part::Arguments
                 }
@@ -775,6 +786,15 @@ impl Fetch {
             b"deepen" | b"deepen-since" | b"deepen-not" => Ok(Argument::Wants),
             _ => Err(Refusal::Fetch),
         }
+    }
+}
+
+/// A line without its line feed. git writes no other control character in a fetch.
+fn plain(line: &[u8]) -> Result<&[u8], Refusal> {
+    let line = chomp(line);
+    match line.iter().any(u8::is_ascii_control) {
+        true => Err(Refusal::Fetch),
+        false => Ok(line),
     }
 }
 

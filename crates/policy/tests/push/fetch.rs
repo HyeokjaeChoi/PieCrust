@@ -486,6 +486,11 @@ fn cp06_fetch_is_forwarded_that_nobody_understands() -> Fixture {
         known(&format!("want {NEW}\nwant {SECRET}")),
         known("filter blob:none"),
         known("deepen"),
+        // git writes no control characters but one line feed at the end.
+        known(&format!("deepen-not x\nwant {SECRET}")),
+        known("deepen-not x\n\n"),
+        known("deepen-not x\0"),
+        known("deepen 1\r"),
         known("shallow x"),
         known("want-ref refs/heads/main"),
         known("done"),
@@ -519,6 +524,8 @@ fn cp06_fetch_is_forwarded_that_nobody_understands() -> Fixture {
         command("ls-refs", &[], &[&format!("want {OLD}")]),
         command("ls-refs", &[], &["peel x"]),
         command("ls-refs", &[], &["ref-prefix"]),
+        command("ls-refs", &[], &["ref-prefix x\ny"]),
+        command("fetch", &[], &["deepen-not x\0y"]),
         // A second command behind the end, or a second list of arguments.
         command("fetch", &[], &[]).repeat(2),
         b"0011command=fetch000100010000".to_vec(),
@@ -562,6 +569,49 @@ fn cp06_unfinished_or_endless_fetch_is_forwarded() -> Fixture {
     assert_eq!(refused(V0, &body)?, None);
     body.extend_from_slice(b"0000");
     assert_eq!(refused(V0, &body)?, Some(Refusal::TooLong));
+    Ok(())
+}
+
+/// The first ref that is left takes the capabilities, and a packet holds 65531 bytes.
+#[test]
+fn cp06_two_long_lines_become_one_broken_packet() -> Fixture {
+    let long = |length: usize, end: &str| {
+        let start = format!("{OLD} .have\0agent=");
+        let start = if end.is_empty() {
+            start
+        } else {
+            format!("{OLD} refs/heads/")
+        };
+        format!("{start}{}", "x".repeat(length - start.len()))
+    };
+    let answer = |length: usize| {
+        let lines = [
+            packet(long(length, "").as_bytes()),
+            packet(long(length, "ref").as_bytes()),
+        ];
+        [
+            b"001f# service=git-receive-pack\n0000",
+            &lines.concat()[..],
+            b"0000",
+        ]
+        .concat()
+    };
+    let passed = offered(PUSH, V0, &answer(32_000))?;
+    let agent = 32_000 - format!("{OLD} .have\0").len();
+    let expected = format!(
+        "001f# service=git-receive-pack\n0000{:04x}{}\0agent={}\n0000",
+        4 + 32_000 + 1 + agent + 1,
+        long(32_000, "ref"),
+        "x".repeat(agent - "agent=".len()),
+    );
+    assert!(
+        passed == expected,
+        "{} and {}",
+        passed.len(),
+        expected.len()
+    );
+    let refused = offered(PUSH, V0, &answer(32_001));
+    assert_eq!(refused, Err("Offer".to_owned()));
     Ok(())
 }
 
