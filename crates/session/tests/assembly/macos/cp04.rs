@@ -258,7 +258,9 @@ pub(crate) fn cp04_workspace_or_policy_opens_the_directories_of_piecrust() -> Tr
     let home = Home::new(&root, [])?;
     let refused = |what: &str, workspace: &Path| {
         let told = told(home.config.clone(), Open::New(workspace.to_owned()))?;
-        let whole = matches!(&*told, [one] if one.contains("PieCrust가 쓰는"));
+        let by_either_check =
+            |one: &String| one.contains("PieCrust가 쓰는") || one.contains("ReachableState");
+        let whole = matches!(&*told, [one] if by_either_check(one));
         check(whole, what, told)
     };
     refused("the home as the workspace", &root.0)?;

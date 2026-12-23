@@ -17,8 +17,6 @@ harness = false
 piecrust-boundary = { version = "0.0.0", path = "../boundary" }
 piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-pi = { version = "0.0.0", path = "../pi" }
-# The type of the LLM key on its way to `boundary`.
-secrecy = "0.10.3"
 # Bounded channels, one loop over them, and the runtime that the proxy lives on.
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros"] }
 

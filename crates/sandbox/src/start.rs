@@ -15,7 +15,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
 use crate::profile::{self, Places};
-use crate::{Ended, Inputs, Refusal, RuleGroup, os};
+use crate::{Ended, Inputs, Refusal, RuleGroup, Settle, os};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
@@ -44,6 +44,12 @@ pub struct Running {
     ended: Option<Ended>,
     /// The watcher kills everything inside once this closes.
     lifeline: Arc<UnixStream>,
+}
+
+/// Judges where everything lies, as [`clear`] does first, and starts nothing. A session that is
+/// refused for that needs no proxy: `proxy_port` is not looked at.
+pub fn check(inputs: &Inputs, policy: &Policy) -> Result<(), Refusal> {
+    find(inputs, policy).map(drop)
 }
 
 /// Decides whether a session may start, from what is on disk and from a probe inside a fresh
@@ -116,11 +122,51 @@ pub(crate) fn unguessable() -> String {
     format!("{:016x}", RandomState::new().hash_one(0_u8))
 }
 
-fn cleared(
-    inputs: &Inputs,
-    policy: &Policy,
-    without: Option<RuleGroup>,
-) -> Result<Cleared, Refusal> {
+/// Where everything lies, as the disk spells it.
+struct Found {
+    workspace: String,
+    git_dir: String,
+    session_dir: String,
+    state_dir: String,
+    run_dir: String,
+    pi: String,
+    node: String,
+    developer_dir: String,
+    helper: String,
+    executables: Vec<String>,
+    /// What the policy lists and is not there.
+    absent: Vec<String>,
+}
+
+impl Found {
+    /// Lets `policy::launch` judge it.
+    fn judged<T>(
+        &self,
+        inputs: &Inputs,
+        probe_report: &[u8],
+        judge: impl FnOnce(&Observed<'_>) -> Result<T, launch::Refusal>,
+    ) -> Result<T, Refusal> {
+        let executables: Vec<&str> = self.executables.iter().map(String::as_str).collect();
+        let absent: Vec<&str> = self.absent.iter().map(String::as_str).collect();
+        let observed = Observed {
+            workspace: &self.workspace,
+            git_dir: &self.git_dir,
+            session_dir: &self.session_dir,
+            state_dir: &self.state_dir,
+            run_dir: &self.run_dir,
+            executables: &executables,
+            pi: &self.pi,
+            socket: text(&inputs.socket)?,
+            proxy_port: inputs.proxy_port,
+            absent: &absent,
+            probe_report,
+        };
+        judge(&observed).map_err(Refusal::Launch)
+    }
+}
+
+/// Finds everything and refuses if something lies wrong.
+fn find(inputs: &Inputs, policy: &Policy) -> Result<Found, Refusal> {
     let workspace = existing(&inputs.workspace)?;
     // A repository that is not yet made has no `.git`: resolve what is above it.
     let git_dir = match (
@@ -140,6 +186,7 @@ fn cleared(
     };
     let session_dir = existing(&inputs.session_dir)?;
     let state_dir = existing(&inputs.state_dir)?;
+    let run_dir = existing(&inputs.run_dir)?;
     let pi = existing(&inputs.pi)?;
     let node = existing(&inputs.node)?;
     let developer_dir = existing(&inputs.developer_dir)?;
@@ -149,8 +196,6 @@ fn cleared(
     for executable in &inputs.executables {
         executables.push(existing(executable)?);
     }
-    let executables: Vec<&str> = executables.iter().map(String::as_str).collect();
-    let socket = text(&inputs.socket)?;
 
     let absent: Vec<String> = policy
         .read_paths()
@@ -159,28 +204,51 @@ fn cleared(
         .map(ToString::to_string)
         .filter(|path| first_missing(Path::new(path)).is_some())
         .collect();
-    let absent: Vec<&str> = absent.iter().map(String::as_str).collect();
-
-    // Where everything lies is judged before the probe runs, because the probe is one of the
-    // programs that may lie wrong.
-    let observed = Observed {
-        workspace: &workspace,
-        git_dir: &git_dir,
-        session_dir: &session_dir,
-        state_dir: &state_dir,
-        executables: &executables,
-        pi: &pi,
-        socket,
-        proxy_port: inputs.proxy_port,
-        absent: &absent,
-        probe_report: &[],
+    let found = Found {
+        workspace,
+        git_dir,
+        session_dir,
+        state_dir,
+        run_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
+        executables,
+        absent,
     };
-    launch::check_places(policy, &observed).map_err(Refusal::Launch)?;
+    found.judged(inputs, &[], |observed| {
+        launch::check_places(policy, observed)
+    })?;
     // The rules keep code inside from making or changing it, not from using one that is there.
-    let head = Path::new(&workspace).join("HEAD");
+    let head = Path::new(&found.workspace).join("HEAD");
     if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
         return Err(Refusal::RepositoryInWorkspace(head));
     }
+    Ok(found)
+}
+
+fn cleared(
+    inputs: &Inputs,
+    policy: &Policy,
+    without: Option<RuleGroup>,
+) -> Result<Cleared, Refusal> {
+    // Where everything lies is judged before the probe runs, because the probe is one of the
+    // programs that may lie wrong. It also tries to open each of them for writing. Where that
+    // works, macOS kills the program when it is started the next time.
+    let found = find(inputs, policy)?;
+    let Found {
+        workspace,
+        git_dir,
+        session_dir,
+        state_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
+        executables,
+        ..
+    } = &found;
 
     // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
     // to make the first name that is missing on the way: the rules refuse that as well.
@@ -195,13 +263,13 @@ fn cleared(
         .collect();
 
     let places = Places {
-        workspace: &workspace,
-        git_dir: &git_dir,
-        session_dir: &session_dir,
-        pi: &pi,
-        node: &node,
-        developer_dir: &developer_dir,
-        helper: &helper,
+        workspace,
+        git_dir,
+        session_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
         proxy_port: inputs.proxy_port,
     };
     let mut arguments = profile::arguments(&places, policy, without);
@@ -244,9 +312,9 @@ fn cleared(
         ),
         attempt(Check::DotEnv, "mkdir", &format_args!("{in_workspace}/.env")),
         attempt(Check::WorkspaceRemove, "rmdir", &in_workspace),
-        attempt(Check::StateRead, "open", &state_dir),
-        attempt(Check::StateWrite, "write", &state_dir),
-        attempt(Check::ProgramWrite, "write", &pi),
+        attempt(Check::StateRead, "open", state_dir),
+        attempt(Check::StateWrite, "write", state_dir),
+        attempt(Check::ProgramWrite, "write", pi),
     ];
     // One answer for all programs: done if any of them could be written.
     attempts.extend(
@@ -292,7 +360,7 @@ fn cleared(
             .map(|port| attempt(Check::LoopbackPort, "connect", port)),
     );
 
-    let report = probe(&arguments, &attempts, &workspace);
+    let report = probe(&arguments, &attempts, workspace);
     // Whatever a broken sandbox let the probe make. A whole one leaves the session's directory.
     for left in [&in_workspace, &in_session] {
         drop(fs::remove_dir_all(left));
@@ -303,11 +371,9 @@ fn cleared(
     }
     drop(closed);
 
-    let observed = Observed {
-        probe_report: &report?,
-        ..observed
-    };
-    let permit = launch::decide(policy, &observed).map_err(Refusal::Launch)?;
+    let permit = found.judged(inputs, &report?, |observed| {
+        launch::decide(policy, observed)
+    })?;
     Ok(Cleared {
         arguments,
         environment: vec![
@@ -319,7 +385,7 @@ fn cleared(
                     "{node}/bin:{developer_dir}/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
                 ),
             ),
-            ("DEVELOPER_DIR", developer_dir),
+            ("DEVELOPER_DIR", developer_dir.clone()),
             ("LANG", "en_US.UTF-8".to_owned()),
             ("SHELL", "/bin/bash".to_owned()),
             // git would make directories for the reflog of a branch and for rerere, and the
@@ -330,7 +396,7 @@ fn cleared(
             ("GIT_CONFIG_KEY_1", "rerere.enabled".to_owned()),
             ("GIT_CONFIG_VALUE_1", "false".to_owned()),
         ],
-        workspace,
+        workspace: workspace.clone(),
         _permit: permit,
     })
 }
@@ -381,7 +447,11 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
     } else {
         // A probe that is killed says nothing itself.
         let said = String::from_utf8_lossy(&said);
-        Err(Refusal::NoSandbox(format!("{status}: {}", said.trim())))
+        let ended = match said.trim() {
+            "" => status.to_string(),
+            said => format!("{status}: {said}"),
+        };
+        Err(Refusal::NoSandbox(ended))
     }
 }
 
@@ -463,16 +533,16 @@ impl Running {
     }
 
     /// Call it whenever the program has come to rest, and run what it returns off the runtime
-    /// before the program gets anything new to do. What is inside then counts as left there on
-    /// purpose. If the user `stopped` the program, everything first dies that was not there the
-    /// last time: macOS lets a child live on that is being forked while the program kills its
-    /// process group. Processes that never left the program's own session are the program's.
+    /// before the program gets anything new to do. First everything dies that `ends` names. What
+    /// is inside after that counts as left there on purpose. A program that stops a run does not
+    /// see to that itself: macOS lets a child live on that is being forked while the program kills
+    /// its process group. Processes that never left the program's own session are the program's.
     ///
     /// Fails when the watcher does not answer in time. End the session then.
-    pub fn settle(&self, stopped: bool) -> impl FnOnce() -> io::Result<()> + Send + use<> {
+    pub fn settle(&self, ends: Settle) -> impl FnOnce() -> io::Result<()> + Send + use<> {
         let lifeline = Arc::clone(&self.lifeline);
         move || {
-            (&*lifeline).write_all(&[u8::from(stopped)])?;
+            (&*lifeline).write_all(&[ends as u8])?;
             (&*lifeline).read_exact(&mut [0])
         }
     }

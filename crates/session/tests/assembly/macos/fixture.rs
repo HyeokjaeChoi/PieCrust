@@ -180,6 +180,7 @@ impl Place {
 
     pub(crate) fn inputs(&self) -> Tried<Start> {
         let own = std::env::current_exe().map_err(said)?;
+        let key = self.key.clone();
         Ok(Start {
             workspace: self.path("ws"),
             state_dir: self.path("s"),
@@ -187,7 +188,7 @@ impl Place {
             private: Vec::new(),
             record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
-            llm_key: self.key.clone().into(),
+            llm_key: Box::new(|| Ok(key.into())),
             outside: self.world().into(),
         })
     }

@@ -21,7 +21,8 @@
 //!
 //! When pi comes to rest, the loop waits until the sandbox has settled: after an abort nothing
 //! that the stopped run started is left inside. What an earlier run left there on purpose, a
-//! server for example, stays.
+//! server for example, stays. An abort while pi says that it rests ends those too: they are all
+//! that it can mean then.
 //!
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the session directory goes.
@@ -40,7 +41,8 @@
 //!
 //! Code inside the sandbox can forge everything pi says. So the state decides what to draw and
 //! when to give up on an abort, and nothing else. Only [`Handle::end`] and the end of this
-//! process are sure to stop what runs inside.
+//! process are sure to stop what runs inside. PieCrust's own words are an item of their own
+//! ([`Item::Announcement`](piecrust_core::Item::Announcement)), which pi cannot make.
 #![forbid(unsafe_code)]
 
 #[cfg(target_os = "macos")]
@@ -58,10 +60,9 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
-use piecrust_boundary::{Ended, Outside, Programs, Started};
+use piecrust_boundary::{Ended, LlmKey, Outside, Programs, Settle, Started};
 use piecrust_core::{Event, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
-use secrecy::SecretString;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -90,10 +91,9 @@ type Records = Vec<Result<Event, Rejected>>;
 
 /// What a session needs of the machine it runs on. The tests bring a model and a clock of their
 /// own.
-#[derive(Debug)]
 pub struct World {
     pub programs: Programs,
-    pub llm_key: SecretString,
+    pub llm_key: LlmKey,
     pub outside: Outside,
     /// How long a run goes on without any UI. [`UNATTENDED`].
     pub unattended: Duration,
@@ -140,7 +140,9 @@ impl Handle {
         }
     }
 
-    /// Stops the run and everything queued. pi that does not confirm it in time is ended.
+    /// Stops the run and everything queued. While the session is idle it stops what earlier runs
+    /// left running, a server for example, so a UI should not send it by accident then. pi that
+    /// does not confirm it in time is ended.
     pub async fn abort(&self) {
         // Over already is as good as aborted.
         drop(self.commands.send(Command::Abort).await);
@@ -179,8 +181,10 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
-    /// Set when pi has come to rest, until the sandbox has settled. True if an abort did it.
-    rested: Option<bool>,
+    /// What the last abort ends.
+    aborted: Settle,
+    /// Set when pi has come to rest, until the sandbox has settled.
+    rested: Option<Settle>,
     logged: usize,
 }
 
@@ -221,6 +225,7 @@ fn begin(
         commands,
         records,
         to_harness,
+        aborted: Settle::New,
         rested: None,
         logged: 0,
     };
@@ -248,7 +253,10 @@ impl Loop {
                 // Whoever wrote to it is dead. A survivor could hold it open for ever.
                 let said = timeout(Duration::from_secs(1), said).await;
                 let said = said.ok().and_then(Result::ok).unwrap_or_default();
-                self.explain(format!("pi ended by itself. {said}"));
+                self.explain("pi ended by itself.".to_owned());
+                if !said.is_empty() {
+                    drop(self.step(Event::HarnessStderr(said)));
+                }
             }
             Reason::IgnoredAbort => {
                 self.explain("pi did not stop in time, so PieCrust ended the session.".to_owned());
@@ -293,9 +301,9 @@ impl Loop {
         ended
     }
 
-    /// Leaves a line in the transcript for the user.
+    /// Leaves a line of PieCrust's own in the transcript.
     fn explain(&mut self, text: String) {
-        drop(self.step(Event::Problem(text)));
+        drop(self.step(Event::Announced(text)));
     }
 
     async fn until_over(&mut self, started: &Started) -> Reason {
@@ -363,7 +371,14 @@ impl Loop {
             let told = match next {
                 Ok(None | Some(Command::End)) => return Reason::Asked,
                 Err(None) => return Reason::HarnessGone,
-                Ok(Some(Command::Abort)) => self.step(Event::Abort),
+                Ok(Some(Command::Abort)) => {
+                    match self.session.borrow().turn() {
+                        Turn::Idle => self.aborted = Settle::All,
+                        Turn::Waiting | Turn::Running => self.aborted = Settle::New,
+                        Turn::Stopping | Turn::Ended => {}
+                    }
+                    self.step(Event::Abort)
+                }
                 Ok(Some(Command::Submit(text, answer))) => {
                     // A UI that sends without end must not fill the queue: pi would look as if
                     // it did not read.
@@ -383,8 +398,8 @@ impl Loop {
                 return Reason::DoesNotRead;
             }
             // Before the next command is taken, so that nothing of a run that was asked for is hit.
-            if let Some(stopped) = self.rested.take()
-                && started.settle(stopped).await.is_err()
+            if let Some(ends) = self.rested.take()
+                && started.settle(ends).await.is_err()
             {
                 return Reason::Unwatched;
             }
@@ -407,7 +422,7 @@ impl Loop {
         if let Some(served) = &mut self.served {
             events = served.send(events);
         }
-        let rested = &mut self.rested;
+        let (aborted, rested) = (self.aborted, &mut self.rested);
         self.session.send_modify(|session| {
             for event in events {
                 let before = session.turn();
@@ -416,7 +431,12 @@ impl Loop {
                 }
                 // Here, because the next event may say that pi runs again.
                 if before != Turn::Idle && session.turn() == Turn::Idle {
-                    *rested = Some(before == Turn::Stopping || *rested == Some(true));
+                    let ends = if before == Turn::Stopping {
+                        aborted
+                    } else {
+                        Settle::Nothing
+                    };
+                    *rested = (*rested).max(Some(ends));
                 }
             }
         });

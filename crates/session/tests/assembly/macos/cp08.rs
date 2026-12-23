@@ -53,11 +53,12 @@ async fn up(root: &Root) -> Tried<File> {
     listen(root.0.join("a/ws/alive")).await
 }
 
-fn problems(session: &Session) -> Vec<&str> {
+/// What PieCrust itself tells the user.
+fn announced(session: &Session) -> Vec<&str> {
     let items = session.transcript().iter();
     items
         .filter_map(|(_, item)| match item {
-            Item::Problem(text) => Some(text.as_str()),
+            Item::Announcement(text) => Some(text.as_str()),
             _ => None,
         })
         .collect()
@@ -129,7 +130,7 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         open.submit("go on").await?;
         // Nobody asked for the end: the session noticed it.
         same("ended", open.over().await?, Ended::SurvivorsPossible)?;
-        let told = problems(&session.borrow()).join("\n");
+        let told = announced(&session.borrow()).join("\n");
         check(
             told.contains("Something may still run"),
             "what the user is told",
@@ -255,6 +256,37 @@ pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tri
     })
 }
 
+/// The run says that it is over and leaves a command behind. For the user the session rests.
+pub(crate) fn cp08_abort_does_nothing_while_pi_claims_to_rest() -> Tried {
+    let root = Root::new()?;
+    pipes(&root, &["alive"])?;
+    let node = harness(
+        &root,
+        &format!(
+            r#"{LEFT}
+            read -r prompt; left alive; begin; echo '{{"type":"agent_settled","aborted":false}}'
+            stopped; confirm
+            read -r prompt; begin; read -r end"#
+        ),
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("go on").await?;
+        open.until(Turn::Idle).await?;
+        let alive = listen(place.path("ws/alive")).await?;
+        open.handle.abort().await;
+        same("alive", &*hear(alive).await?, "")?;
+
+        // The twin: pi itself lives on and takes the next prompt.
+        open.submit("go on").await?;
+        open.until(Turn::Running).await?;
+        open.end().await.map(drop)
+    })
+}
+
 pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
     let root = Root::new()?;
     // The parent of the harness is the watcher.
@@ -272,7 +304,7 @@ pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
         open.until(Turn::Running).await?;
         open.handle.abort().await;
         let session = open.until(Turn::Ended).await?;
-        let told = problems(&session).join("\n");
+        let told = announced(&session).join("\n");
         check(
             told.contains("watches the sandbox"),
             "what the user is told",
@@ -303,7 +335,7 @@ pub(crate) fn cp08_harness_that_ignores_an_abort_runs_on() -> Tried {
         let session = open.until(Turn::Ended).await?;
         same(
             "what the user is told",
-            problems(&session),
+            announced(&session),
             vec!["pi did not stop in time, so PieCrust ended the session."],
         )?;
         same("alive", &*hear(alive).await?, "")?;
@@ -503,6 +535,10 @@ pub(crate) fn cp08_turn_without_any_ui_never_ends() -> Tried {
     same("alive", &*on_runtime(hear(alive))?, "")?;
     let mut ui = home.open(Open::Existing(id.to_string()))?;
     let told = words(&ui.session).join("\n");
-    check(told.contains("! 화면 없이"), "what the user is told", told)?;
+    check(
+        told.contains("PieCrust: 화면 없이"),
+        "what the user is told",
+        told,
+    )?;
     ui.end()
 }

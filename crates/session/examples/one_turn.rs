@@ -78,7 +78,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         private: Vec::new(),
         record: None,
         programs: piecrust_session::programs(env::current_exe()?, Vec::new())?,
-        llm_key: KEY.to_owned().into(),
+        llm_key: Box::new(|| Ok(KEY.to_owned().into())),
         outside: fake.into(),
     };
 

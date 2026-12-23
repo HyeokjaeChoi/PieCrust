@@ -134,6 +134,8 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Submit(String),
+    /// Stops the run and everything queued. While the session is idle it stops what earlier runs
+    /// left running, a server for example, so do not send it by accident then.
     Abort,
     /// Ends the session, whatever runs. `Turn::Ended` follows, and the link stays: another
     /// session can be opened.

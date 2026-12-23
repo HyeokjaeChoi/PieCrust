@@ -1,7 +1,7 @@
 //! CP-04: the sandbox confines everything the program inside starts (plan 4.5).
 
 use std::collections::BTreeSet;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
@@ -59,6 +59,33 @@ fn cp04_secret_outside_the_workspace_is_read() -> Tried {
     assert_eq!(ran.stdout.matches(PLAIN).count(), 3, "{ran:?}");
     assert!(ran.stdout.contains("s-key\n"), "{ran:?}");
     assert_eq!(machine.read("ws/h-plain")?, PLAIN);
+    Ok(())
+}
+
+#[test]
+fn cp04_secret_beside_node_is_read() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // Below `/usr/local` or a prefix of one's own, node shares its place with other programs.
+    let place = |below: &str, content: &str| {
+        let file = machine.root.join("node").join(below);
+        let directory = file.parent().ok_or("no parent")?;
+        fs::create_dir_all(directory).map_err(said)?;
+        fs::write(file, content).map_err(said)
+    };
+    for secret in ["etc/npmrc", "var/db/key", "key"] {
+        place(secret, SECRET)?;
+    }
+    for plain in ["bin/node", "lib/a", "include/a", "share/a"] {
+        place(plain, PLAIN)?;
+    }
+    let script = r#"
+        cd "$ROOT/node"; cat etc/npmrc var/db/key key; ls .; ls etc; ls var
+        cat bin/node lib/a include/a share/a; test -d . && echo there
+    "#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, format!("{}there\n", PLAIN.repeat(4)));
     Ok(())
 }
 

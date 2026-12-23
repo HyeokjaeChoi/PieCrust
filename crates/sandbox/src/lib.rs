@@ -23,7 +23,8 @@
 //!
 //! [`clear`] resolves the paths on disk, runs a probe (`piecrust-inside try`) inside a fresh
 //! sandbox built from the same rules, and asks `policy::launch::decide`. Nothing else makes a
-//! [`Cleared`], and a `Cleared` starts one program.
+//! [`Cleared`], and a `Cleared` starts one program. [`check`] is the part of it that starts
+//! nothing, for a caller that wants to know before it goes on.
 //!
 //! The program runs under `piecrust-inside watch`, the first process in the sandbox. When the
 //! program exits, when [`Running::end`] is called or `Running` is dropped, and when the session
@@ -36,8 +37,9 @@
 //!
 //! - `session_dir` holds `ro/` (injected settings, read-only inside), `agent/`, `home/` (`HOME`)
 //!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`.
-//! - `state_dir` (policy file, approvals, locks, token) lies outside the workspace, the session
-//!   directory, the git directory and the policy's paths.
+//! - `state_dir` (policy file, approvals, locks, token) and `run_dir` (the directories of all
+//!   sessions) lie outside the workspace, the session directory, the git directory and the
+//!   policy's paths, and hold none of them but the session directory.
 //! - No program (PieCrust's own, `pi`, `node`, `developer_dir`) lies in a place that the
 //!   sandbox writes, or around one.
 //! - The policy was read with [`on_disk`] as its resolver, so that every path in it is spelled
@@ -94,9 +96,9 @@ mod unsupported;
 #[cfg(target_os = "macos")]
 pub use inside::inside;
 #[cfg(target_os = "macos")]
-pub use start::{Cleared, Running, clear, harden_process, refusal_without};
+pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{Cleared, Running, clear, harden_process, inside, refusal_without};
+pub use unsupported::{Cleared, Running, check, clear, harden_process, inside, refusal_without};
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
 /// every name in the case and form it is stored in. Of a path that is not there, the part that
@@ -130,9 +132,12 @@ pub struct Inputs {
     pub git_dir: PathBuf,
     pub session_dir: PathBuf,
     pub state_dir: PathBuf,
+    /// Where the directories of all sessions and the sockets of the UIs lie.
+    pub run_dir: PathBuf,
     /// The pi copy.
     pub pi: PathBuf,
-    /// The node installation; its `bin` goes on `PATH`.
+    /// The node installation; its `bin` goes on `PATH`. Its `bin`, `lib`, `include` and `share`
+    /// can be read.
     pub node: PathBuf,
     /// Xcode or the command line tools: git and the compilers.
     pub developer_dir: PathBuf,
@@ -179,6 +184,18 @@ impl fmt::Display for Refusal {
             Self::Launch(refusal) => write!(f, "the session may not start: {refusal:?}"),
         }
     }
+}
+
+/// What dies inside when the program has come to rest: see [`Running::settle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Settle {
+    /// Nothing. The program came to rest by itself.
+    Nothing,
+    /// What was not there the last time that it came to rest. The user stopped a run.
+    New,
+    /// Everything that is not in the program's own session. The user stopped the program while it
+    /// said that it rests.
+    All,
 }
 
 /// How a session ended.

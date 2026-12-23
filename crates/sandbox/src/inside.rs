@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use piecrust_policy::launch::Outcome;
 
-use crate::os;
 use crate::start::unguessable;
+use crate::{Settle, os};
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
 const MISUSED: u8 = 78;
@@ -234,31 +234,32 @@ fn watch(program: &OsString, arguments: &[OsString]) -> ExitCode {
     }
 }
 
-/// Does what `Running::settle` asks for, as long as it asks: each byte says whether the user
-/// stopped the program, and goes back when all is done.
+/// Does what `Running::settle` asks for, as long as it asks: each byte is a [`Settle`], and goes
+/// back when all is done.
 fn settle(lifeline: &mut File) {
     // This process leads the session that the program is in. The program starts each command in
     // a session of its own, and all that comes of the command stays in that one, unless it
     // opens another: then that one was not there before either.
     let own = os::session_of(0);
     let mut settled = Vec::new();
-    let mut stopped = [0_u8];
+    let mut ends = [0_u8];
     loop {
-        match lifeline.read(&mut stopped) {
+        match lifeline.read(&mut ends) {
             Ok(1..) => {}
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => return,
         }
-        let ended = stopped == [0]
+        let new_only = ends == [Settle::New as u8];
+        let ended = ends == [Settle::Nothing as u8]
             || end_all(|pid| {
                 let session = os::session_of(pid);
-                session == own || settled.contains(&session)
+                session == own || new_only && settled.contains(&session)
             });
         settled = others().map(os::session_of).collect();
         settled.sort_unstable();
         settled.dedup();
         // Something keeps coming back: then the session ends.
-        if !ended || lifeline.write_all(&stopped).is_err() {
+        if !ended || lifeline.write_all(&ends).is_err() {
             return;
         }
     }

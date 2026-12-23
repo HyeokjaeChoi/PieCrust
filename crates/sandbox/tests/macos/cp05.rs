@@ -234,6 +234,41 @@ fn cp05_named_pipe_in_the_policy_holds_up_the_start() -> Tried {
     Ok(())
 }
 
+/// macOS kills a program without a word if its file was opened for writing just before, as an
+/// update does it, and the program had run already.
+#[test]
+fn cp05_probe_that_is_killed_refuses_without_a_reason() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("")?;
+    for (script, reason) in [
+        (
+            "kill -9 $$",
+            "the sandbox probe did not run: signal: 9 (SIGKILL)",
+        ),
+        (
+            "echo no such file >&2; exit 3",
+            "the sandbox probe did not run: exit status: 3: no such file",
+        ),
+    ] {
+        let helper = machine.root.join("app/helper");
+        fs::write(&helper, format!("#!/bin/sh\n{script}\n")).map_err(said)?;
+        let executable = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(&helper, executable).map_err(said)?;
+        let inputs = Inputs {
+            helper,
+            ..machine.inputs.clone()
+        };
+        let refusal = clear(&inputs, &policy).err();
+        assert_eq!(
+            refusal.map(|refusal| refusal.to_string()).as_deref(),
+            Some(reason)
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn cp05_program_where_the_sandbox_writes_starts_a_session_on_disk() -> Tried {
     let Some(machine) = Machine::new()? else {

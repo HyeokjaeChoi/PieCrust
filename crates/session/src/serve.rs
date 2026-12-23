@@ -24,7 +24,7 @@ use crate::{World, begin};
 /// - `--list` prints the sessions as a JSON list of
 ///   [`SessionEntry`](piecrust_protocol::SessionEntry).
 ///
-/// `world` is asked for once, off the runtime: the credential store may ask the user first.
+/// `world` is asked for once, off the runtime: looking for the programs starts some.
 pub fn run(
     places: &Places,
     arguments: &[String],
@@ -172,7 +172,7 @@ async fn attend(
             problems.push("에이전트의 기록이 남아 있지 않아, 에이전트는 지난 대화를 모릅니다.");
         }
         for problem in problems {
-            drop(step(&mut session, Event::Problem(problem.to_owned())));
+            drop(step(&mut session, Event::Announced(problem.to_owned())));
         }
     }
     let name = started

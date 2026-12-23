@@ -136,7 +136,10 @@ const SYSTEM: &str = r###"; --- system reads: OS, shells, toolchains. No /Users,
   (subpath "/private/var/db/timezone") (subpath "/var/db/timezone") (subpath "/private/etc/ssl") (subpath "/etc/ssl")
   (subpath "/opt/homebrew/bin") (subpath "/opt/homebrew/lib") (subpath "/opt/homebrew/opt")
   (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/share")
-  (subpath (param "DEV")) (subpath (param "NODE")) (subpath (param "PI")))
+  (subpath (param "DEV")) (subpath (param "PI"))
+; What belongs to node, and not the settings and data of other programs beside it, such as etc/npmrc
+  (subpath (string-append (param "NODE") "/bin")) (subpath (string-append (param "NODE") "/lib"))
+  (subpath (string-append (param "NODE") "/include")) (subpath (string-append (param "NODE") "/share")))
 ; On Intel, Homebrew keeps the configuration and data of its services below /usr/local. Those of /opt/homebrew are not listed above.
 (deny file-read-data file-map-executable (subpath "/usr/local/etc") (subpath "/usr/local/var"))
 (allow file-read* file-test-existence
@@ -148,7 +151,7 @@ const SYSTEM: &str = r###"; --- system reads: OS, shells, toolchains. No /Users,
 (allow file-read-metadata file-test-existence
   (literal "/etc") (literal "/tmp") (literal "/var")
   (path-ancestors (param "WS")) (path-ancestors (param "SES")) (path-ancestors (param "PI"))
-  (path-ancestors (param "NODE")) (path-ancestors (param "DEV")) (path-ancestors "/private/var/select/sh"))
+  (literal (param "NODE")) (path-ancestors (param "NODE")) (path-ancestors (param "DEV")) (path-ancestors "/private/var/select/sh"))
 ; pnpm looks for its workspace file, and npm run for programs, in every parent folder. They give up on "not permitted" where they expect
 ; "not found". Existence of these names only: reading or running one that is there still fails.
 (allow file-test-existence (regex #"/(pnpm-workspace\.yaml|node_modules(/\.bin(/[^/]*)?)?)$"))

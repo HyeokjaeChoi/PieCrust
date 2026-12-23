@@ -112,7 +112,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
         }
         Ok(World {
             programs,
-            llm_key: "sk-ant-MARKER".to_owned().into(),
+            llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
             outside: world(
                 address.parse().map_err(said)?,
                 (0..root.len()).step_by(2).filter_map(byte).collect(),
@@ -221,6 +221,7 @@ pub(crate) fn words(session: &Session) -> Vec<String> {
         Item::User(text) => Some(format!("> {}", text.as_str())),
         Item::Answer(text, _) => Some(text.as_str().to_owned()),
         Item::Problem(text) => Some(format!("! {}", text.as_str())),
+        Item::Announcement(text) => Some(format!("PieCrust: {}", text.as_str())),
         _ => None,
     };
     let items = session.transcript().iter();

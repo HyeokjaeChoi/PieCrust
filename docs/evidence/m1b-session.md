@@ -49,13 +49,14 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 - **git이 세션 안에서 전혀 돌지 않았다.** `/etc/gitconfig`를 읽다가 "Operation not permitted"로 끝난다. git은 "없음"만 넘어간다. `GIT_CONFIG_NOSYSTEM=1`과 `GIT_ATTR_NOSYSTEM=1`을 넣어 고쳤다. 이름과 메일은 넣지 않으므로 commit하려면 에이전트가 직접 준다.
 - **`.git`이 symlink이면 다른 저장소가 열렸다.** `.git`은 안쪽 코드가 쓰는 곳에 있고, 샌드박스는 거기서 나온 저장소에 쓰기를 연다. 이제 링크를 따라가지 않고, 연 파일이 보통 파일인지 본다. named pipe가 시작을 붙잡던 것도 이것으로 막는다.
 - **pi가 중단을 확인해도 명령이 남는 일이 있었다.** macOS는 프로세스 그룹의 구성원에게 signal을 하나씩 보낸다. pi는 `SIGSTOP`과 `SIGKILL`을 잇달아 보내지만, 그때 fork 중이던 자식은 둘 다 놓친다. 셸이 죽고 자식 `sleep`만 부모 1로 남은 것을 `ps`로 보았다. 고치기 전에는 `cp08_abort_leaves_the_command_running`이 510번 중 3번, fork 시점을 kill 언저리에 흩어 놓으면 200번 중 4번 이렇게 실패했다. 고친 뒤에는 450번과 500번 중 한 번도 남지 않았다.
-- **node가 `~/.local/bin`이나 `~/bin`에 있으면 시작을 거부한다.** 샌드박스에는 node의 설치 디렉터리 전체가 읽기로 열리는데, 그 자리에서는 `~/.local`이나 홈 전체가 된다(`cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox`).
+- **안쪽에서 PieCrust인 척 말할 수 있었다.** PieCrust가 하는 말과 pi가 알린 오류가 같은 항목(`Item::Problem`)이었고, pi의 stderr는 PieCrust의 문장 뒤에 이어 붙었다. 이제 PieCrust의 말은 `Item::Announcement`뿐이고, stderr는 `Item::HarnessStderr`로 따로 온다(`cp09_code_inside_speaks_as_piecrust`). UI는 이 항목을 다른 항목이 흉내 낼 수 없는 모양으로 그려야 한다. `one_turn`이 쓰는 stream에는 그럴 방법이 없어서 PieCrust의 말을 넣지 않고, 제품 바이너리가 끝난 뒤 자기 stderr에 쓴다.
+- **node가 `~/.local/bin`이나 `~/bin`에 있으면 시작을 거부한다.** 샌드박스에는 node 설치 디렉터리의 `bin`, `lib`, `include`, `share`가 읽기로 열리는데, 그 자리에서는 `~/.local`이나 홈에 있는 남의 것이 된다(`cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox`).
 
 ## 4. 확인하지 못했거나 남는 것
 
 | 무엇 | 지금 |
 |---|---|
-| Keychain에서 키 읽기, 제품 바이너리 | 컴파일만 했다. 소유자의 키가 필요하다 |
+| Keychain에서 키 읽기, 제품 바이너리 | 컴파일만 했다. 소유자의 키가 필요하다. 키를 묻는 순서는 가짜 함수로 확인했다. 정책이나 워크스페이스, 프로그램의 자리로 거부되는 시작은 키를 묻지 않는다(`cp06_key_is_read_for_a_session_that_is_refused`) |
 | 실제 모델 | 돌리지 않았다. S5에서 본다 |
 | Linux, Windows | 조립한 세션의 테스트는 없다. 이 기계에서 `cfg`를 바꿔 컴파일해 보니 `one_turn`과 제품 바이너리가 까닭을 찍고 1로 끝났다. 그 OS에서 돌린 것은 아니다 |
 | `kill -9`로 죽은 세션이 남긴 디렉터리와 자손 | 지우거나 찾지 않는다. 디렉터리는 이 사용자만 읽고 그 안의 token은 죽어 있다. 자손은 갇힌 채 정책의 loopback port에는 계속 닿는다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
@@ -65,11 +66,11 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 | `bash` 도구의 시간 초과 | pi가 같은 방법으로 죽이므로 같은 틈이 있다. 사용자가 중단하지 않으면 빠져나간 자식은 배경 프로그램처럼 세션 끝까지 산다 |
 | 중단한 실행이 앞서 띄운 서버 | 함께 끝난다. 남는 것은 그 실행이 시작되기 전부터 있던 것뿐이다 |
 | 출력이 끊이지 않을 때의 기한 | 5초보다 늦을 수 있다. 명시적인 시계 확인을 빼면 한 번은 24.7초였지만, 테스트는 늦음이 아니라 끝남만 본다 |
-| node 설치 디렉터리 안의 `etc/npmrc` | 안쪽에서 읽힌다. registry token을 거기 둔 사용자는 그것을 내준다 |
+| node 설치 디렉터리 안의 `etc/npmrc` | 이제 읽히지 않는다(`cp04_secret_beside_node_is_read`). 거기에 registry 설정을 둔 사용자는 안쪽 npm에서 그 설정을 잃는다 |
 
 ## 5. 소유자가 정할 것
 
-- **Keychain 항목의 접근 목록.** `security add-generic-password`로 만든 항목은 만든 프로그램인 `/usr/bin/security`를 믿는다고 알려져 있다. 그러면 같은 사용자의 다른 프로그램도 그 명령으로 묻지 않고 읽을 수 있다. 실제 Keychain을 건드리지 않으려고 여기서 확인하지 않았다. 샌드박스 안에서는 Keychain에 닿지 못한다. 안내하는 명령에 `-T ""`를 붙일지 정한다.
+- **Keychain 항목의 접근 목록.** `security add-generic-password`로 만든 항목은 만든 프로그램인 `/usr/bin/security`를 믿는다고 알려져 있다. 그러면 같은 사용자의 다른 프로그램도 그 명령으로 묻지 않고 읽을 수 있다. 그래서 안내하는 명령에 `-T ""`를 붙이고 `-U`를 뺐다. 전에 만든 항목은 제 목록을 지니므로 먼저 지우라고 안내한다. **이 문단은 모두 시험하지 않았다.** 이 프로젝트는 지금 실제 Keychain을 건드리지 않는다. `-T ""`로 만든 항목을 읽을 때 macOS가 묻는지, 허락이 다시 빌드한 바이너리에도 남는지 확인해야 한다. 샌드박스 안에서는 Keychain에 닿지 못한다.
 - **정책 파일의 자리.** `~/Library/Application Support/PieCrust/workspaces/<워크스페이스 경로>/policy.toml`로 했다. 워크스페이스마다 하나이고 공통 정책은 없다.
 - **5초.** 중단을 확인하지 않는 pi를 끝낼 때까지의 기한이다. S3에서 잰 pi의 중단은 2 ms였다.
 - **`security-framework` 3.7.0.** Keychain을 읽는 새 의존성이다. 2026-02-20에 나왔고, 함께 오는 crate까지 모두 MIT 또는 Apache-2.0이다.

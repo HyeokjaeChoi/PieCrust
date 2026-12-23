@@ -506,7 +506,6 @@ dependencies = [
  "piecrust-proxy",
  "piecrust-sandbox",
  "piecrust-testkit",
- "secrecy",
  "serde_json",
  "tokio",
 ]

@@ -30,7 +30,7 @@ const CRATES = {
     dev: [],
   },
   'piecrust-session': {
-    deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'secrecy', 'serde_json', 'tokio'],
+    deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'serde_json', 'tokio'],
     dev: ['piecrust-client', 'piecrust-proxy', 'piecrust-sandbox', 'piecrust-testkit'],
   },
 };

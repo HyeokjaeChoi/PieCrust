@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
-use piecrust_sandbox::{Ended, Inputs, Running};
+use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Refusal, Start};
@@ -92,10 +92,30 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let git_dir = git_dir(&workspace)?;
     let run_dir = own_directory(&run_dir)?;
     let reached = [&workspace, &git_dir, &programs.pi, &programs.node];
-    let own = [&state_dir, &run_dir].into_iter().chain(&private);
-    keep_apart(own, &reached, &policy)?;
+    keep_apart(&private, &reached, &policy)?;
     let (mut directory, name) = session_directory(&run_dir, &state_dir)?;
+    let session_dir = &directory.path;
+    let node = programs.node.join("bin/node");
+    let mut inputs = Inputs {
+        workspace,
+        git_dir,
+        session_dir: session_dir.clone(),
+        state_dir,
+        pi: programs.pi,
+        node: programs.node,
+        developer_dir: programs.developer_dir,
+        helper: programs.helper,
+        executables: programs.executables,
+        socket: run_dir.join(format!("{name}.sock")),
+        run_dir,
+        // The proxy's, once it listens. `check` does not look at it.
+        proxy_port: NonZeroU16::MIN,
+    };
+    piecrust_sandbox::check(&inputs, &policy).map_err(Refusal::Sandbox)?;
 
+    let llm_key = tokio::task::spawn_blocking(llm_key)
+        .await
+        .map_err(|error| Refusal::Key(error.to_string()))??;
     let policy = Arc::new(Mutex::new(policy));
     let config = Config {
         llm_key,
@@ -105,12 +125,11 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let proxy = Proxy::start(config)
         .await
         .map_err(|error| Refusal::Proxy(error.to_string()))?;
-    let proxy_port = NonZeroU16::new(proxy.port())
+    inputs.proxy_port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("it listens on no port".to_owned()))?;
 
     // pi's key is the session token, and it comes in a file, not in the arguments that every
     // process of this user can list.
-    let session_dir = &directory.path;
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
     let models = format!(
         r#"{{"providers":{{"anthropic":{{"baseUrl":"{}","apiKey":"{}"}}}}}}"#,
@@ -139,9 +158,8 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
         path.to_str().map(str::to_owned).ok_or_else(not_text)
     };
-    let node = programs.node.join("bin/node");
     let arguments = [
-        text(programs.pi_cli.clone())?,
+        text(programs.pi_cli)?,
         "--mode".to_owned(),
         "rpc".to_owned(),
         "--offline".to_owned(),
@@ -160,19 +178,6 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         text(session_dir.join(RECORD))?,
     ];
     let https_proxy = proxy.https_proxy();
-    let inputs = Inputs {
-        workspace,
-        git_dir,
-        session_dir: session_dir.clone(),
-        state_dir,
-        pi: programs.pi,
-        node: programs.node,
-        developer_dir: programs.developer_dir,
-        helper: programs.helper,
-        executables: programs.executables,
-        socket: run_dir.join(format!("{name}.sock")),
-        proxy_port,
-    };
 
     // The probe and the start of pi block for as long as a process takes.
     let starting = tokio::task::spawn_blocking(move || {
@@ -227,13 +232,12 @@ impl Started {
         self.proxy.stalled().await;
     }
 
-    /// Call it whenever pi has come to rest, before pi gets anything new to do. If the user
-    /// `stopped` pi, nothing is left inside after this but pi and what was there when it came to
-    /// rest the last time. pi alone does not see to that on macOS.
+    /// Call it whenever pi has come to rest, before pi gets anything new to do. `ends` says what
+    /// must be gone then. pi alone does not see to that on macOS when the user stops it.
     ///
     /// Fails when what watches the sandbox does not answer in time. End the session then.
-    pub async fn settle(&self, stopped: bool) -> io::Result<()> {
-        tokio::task::spawn_blocking(self.running.settle(stopped)).await?
+    pub async fn settle(&self, ends: Settle) -> io::Result<()> {
+        tokio::task::spawn_blocking(self.running.settle(ends)).await?
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every
@@ -286,13 +290,10 @@ pub(crate) fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
     Ok(resolved)
 }
 
-/// Refuses when code inside could reach a directory of PieCrust's own: one of the roots that the
-/// sandbox opens holds it, or lies in it. The session directory itself is the one exception.
-fn keep_apart<'a>(
-    own: impl Iterator<Item = &'a PathBuf>,
-    reached: &[&PathBuf],
-    policy: &Policy,
-) -> Result<(), Refusal> {
+/// Refuses when code inside could reach one of these directories: one of the roots that the
+/// sandbox opens holds it, or lies in it. `piecrust_sandbox::check` does the same for the
+/// directories that it knows.
+fn keep_apart(own: &[PathBuf], reached: &[&PathBuf], policy: &Policy) -> Result<(), Refusal> {
     let listed = policy.read_paths().iter().chain(policy.write_paths());
     let listed: Vec<PathBuf> = listed.map(|path| path.to_string().into()).collect();
     let roots: Vec<&PathBuf> = reached.iter().copied().chain(&listed).collect();

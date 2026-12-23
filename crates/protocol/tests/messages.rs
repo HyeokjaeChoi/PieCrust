@@ -61,7 +61,9 @@ fn events() -> Vec<Event> {
             Event::RunStarted => Event::UserMessage("go".into()),
             Event::UserMessage(_) => Event::Notice("n".into()),
             Event::Notice(_) => Event::Problem("\u{1b}[31m가\r\n\"\\".into()),
-            Event::Problem(_) => Event::DialogOpened {
+            Event::Problem(_) => Event::Announced("a".into()),
+            Event::Announced(_) => Event::HarnessStderr("e".into()),
+            Event::HarnessStderr(_) => Event::DialogOpened {
                 id: "d".into(),
                 title: "Sure?".into(),
             },
@@ -211,6 +213,8 @@ fn cp11_message_changes_without_a_new_version() {
     assert!(seen(|item| matches!(item, Item::Dismissed(_))));
     assert!(seen(|item| matches!(item, Item::Notice(_))));
     assert!(seen(|item| matches!(item, Item::Problem(_))));
+    assert!(seen(|item| matches!(item, Item::Announcement(_))));
+    assert!(seen(|item| matches!(item, Item::HarnessStderr(_))));
     assert!(seen(
         |item| matches!(item, Item::Tool(tool) if item.is_open() && tool.output.as_str().is_empty())
     ));

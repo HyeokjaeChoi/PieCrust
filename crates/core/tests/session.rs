@@ -52,6 +52,8 @@ fn lines(session: &Session) -> Vec<String> {
         Item::Dismissed(text) => format!("dismissed {}", text.as_str()),
         Item::Notice(text) => format!("notice {}", text.as_str()),
         Item::Problem(text) => format!("problem {}", text.as_str()),
+        Item::HarnessStderr(text) => format!("stderr {}", text.as_str()),
+        Item::Announcement(text) => format!("announcement {}", text.as_str()),
     };
     session
         .transcript()
@@ -85,6 +87,18 @@ fn cp08_queued_prompt_runs_after_an_abort() {
     assert_eq!(step(&mut session, late), [Effect::SendAbort]);
     step(&mut session, Event::RunSettled);
     step(&mut session, Event::AbortConfirmed);
+    assert_eq!(session.turn(), Turn::Stopping);
+    step(&mut session, Event::AbortConfirmed);
+    assert_eq!(session.turn(), Turn::Idle);
+}
+
+#[test]
+fn cp08_abort_is_dropped_while_the_harness_claims_to_rest() {
+    let mut session = after(running());
+    step(&mut session, Event::RunSettled);
+    assert_eq!(session.turn(), Turn::Idle);
+    assert_eq!(step(&mut session, Event::Abort), [Effect::SendAbort]);
+    // So the time limit of an abort counts here too.
     assert_eq!(session.turn(), Turn::Stopping);
     step(&mut session, Event::AbortConfirmed);
     assert_eq!(session.turn(), Turn::Idle);

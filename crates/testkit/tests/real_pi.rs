@@ -179,6 +179,8 @@ impl Pi {
             Item::Dismissed(text) => format!("dismissed: {}", text.as_str()),
             Item::Notice(text) => format!("notice: {}", text.as_str()),
             Item::Problem(text) => format!("problem: {}", text.as_str()),
+            Item::HarnessStderr(text) => format!("stderr: {}", text.as_str()),
+            Item::Announcement(text) => format!("announcement: {}", text.as_str()),
         };
         self.session
             .transcript()
@@ -272,6 +274,9 @@ fn cp09_real_pi_works_on_after_an_abort() {
     assert!(model.client_left(), "pi kept the request open");
     assert_eq!(pi.lines(), ["> hang", "Cut: half an "]);
 
+    // It also confirms an abort when nothing runs.
+    pi.apply(Event::Abort);
+    pi.until_idle();
     pi.submit("go on");
     pi.until_idle();
     assert_eq!(pi.lines()[2..], ["> go on", "Complete: next"]);

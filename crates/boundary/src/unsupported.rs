@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::io;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 
-use piecrust_sandbox::Ended;
+use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 
 use crate::{Refusal, Start};
@@ -42,7 +42,7 @@ impl Started {
         match self.never {}
     }
 
-    pub async fn settle(&self, _stopped: bool) -> io::Result<()> {
+    pub async fn settle(&self, _ends: Settle) -> io::Result<()> {
         match self.never {}
     }
 

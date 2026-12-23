@@ -259,6 +259,8 @@ impl Link {
         drop(seat.connection);
         if let Some(reached) = self.reach.again(&id).await {
             self.sit(reached).await?;
+            // An abort may act twice so. It must not be lost because the session looks idle now:
+            // only pi says that it is.
             if let Some(asked) = seat.asked {
                 self.ask(asked);
             }
