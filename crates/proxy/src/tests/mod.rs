@@ -3,18 +3,26 @@
 //! Expected values are constants, never output of the crate. Each name says what is
 //! broken when the test fails.
 
+mod ask;
 mod decisions;
+mod git;
 mod hostile;
 #[cfg(unix)]
 mod listener;
 mod llm;
+mod push;
 mod tunnel;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use piecrust_policy::Policy;
+use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
+use piecrust_policy::domain::Host;
 use piecrust_policy::path::PathFlavor;
+use piecrust_policy::recovery::{read, recover};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -26,13 +34,39 @@ use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
-use crate::{Config, Fake, Limits, Proxy, provider};
+use crate::{Config, Fake, GitToken, Limits, Proxy, Question, provider};
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
 const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
 /// A public address. Nothing is sent to it: the fake outside routes it to the test.
 const LLM_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(160, 79, 104, 10));
 const TARGET: &str = "POST /v1/messages?beta=true";
+
+/// What a user's yes to this host gives. No other way leads to an `Approved`.
+fn approved(name: &str) -> Approved<Host> {
+    let policy = Policy::parse("", PathFlavor::Linux, |_| None).unwrap();
+    let mut approvals = recover(read(b"").unwrap(), &policy);
+    let ui = UiId(1);
+    step(&mut approvals, Event::UiAttached(ui)).for_each(drop);
+    let action = Action::OpenHost(Host::parse(name).unwrap());
+    let shown = step(&mut approvals, Event::Submitted(action)).last();
+    let Some(Effect::Show { id, unknown, .. }) = shown else {
+        panic!("no question: {shown:?}");
+    };
+    let answer = Answer::Approve;
+    let answered = Event::Answered {
+        ui,
+        id,
+        unknown,
+        answer,
+    };
+    step(&mut approvals, answered).for_each(drop);
+    let effect = step(&mut approvals, Event::IntentRecorded(id)).next();
+    let Some(Effect::AllowHost(approved)) = effect else {
+        panic!("not approved: {effect:?}");
+    };
+    approved
+}
 
 /// A certificate authority that lives for one test.
 struct Authority {
@@ -98,6 +132,16 @@ struct World {
     policy: Arc<Mutex<Policy>>,
     asked: Arc<Mutex<Vec<String>>>,
     dialed: Arc<Mutex<Vec<SocketAddr>>>,
+    /// Where the packs of waiting pushes are stored. Of this world alone.
+    packs: Packs,
+}
+
+struct Packs(PathBuf);
+
+impl Drop for Packs {
+    fn drop(&mut self) {
+        let _removed = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl World {
@@ -105,12 +149,44 @@ impl World {
         Self::with(policy, fake, Limits::PRODUCT).await
     }
 
+    /// Nobody can be asked for an approval.
     async fn with(policy: &str, fake: Fake, limits: Limits) -> Self {
+        Self::asking(policy, fake, limits).await.0
+    }
+
+    async fn asking(policy: &str, fake: Fake, limits: Limits) -> (Self, mpsc::Receiver<Question>) {
+        let (ask, questions) = mpsc::channel(4);
+        let token: GitToken = Arc::new(|| Ok(Some(git::TOKEN.into())));
+        (
+            Self::start(policy, fake, limits, token, ask).await,
+            questions,
+        )
+    }
+
+    async fn with_git_token(policy: &str, fake: Fake, token: GitToken) -> Self {
+        Self::start(policy, fake, Limits::PRODUCT, token, mpsc::channel(1).0).await
+    }
+
+    async fn start(
+        policy: &str,
+        fake: Fake,
+        limits: Limits,
+        git_token: GitToken,
+        questions: mpsc::Sender<Question>,
+    ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
         let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let packs = format!("piecrust-packs-{}-{number}", std::process::id());
+        let packs = std::env::temp_dir().join(packs);
+        std::fs::create_dir(&packs).unwrap();
         let config = Config {
             llm_key: KEY.into(),
+            git_token,
             policy: policy.clone(),
+            packs: packs.clone(),
+            questions,
             outside: fake.into(),
         };
         let proxy = Proxy::start_with(config, limits).await.unwrap();
@@ -121,6 +197,7 @@ impl World {
             policy,
             asked,
             dialed,
+            packs: Packs(packs),
         }
     }
 

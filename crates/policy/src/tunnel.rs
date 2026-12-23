@@ -8,7 +8,7 @@ use crate::domain::{Host, HostDenial};
 use crate::llm;
 
 /// Why a tunnel is not opened, decided from the request target alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Denial {
     /// The target is not a host, a colon and `443`.
     Port,
@@ -17,8 +17,12 @@ pub enum Denial {
     /// The LLM API is reached through the LLM route only. A tunnel to it would carry a
     /// key of the caller's own choosing and a body that nothing has read.
     LlmHost,
-    /// `NotListed` is where the user is asked from M3 on. Until then it refuses at once.
-    Closed(HostDenial),
+    /// The policy file denies the host. Never ask.
+    DeniedByPolicy,
+    /// The user refused the host earlier in this session. Never ask again.
+    RefusedThisSession,
+    /// Nobody has decided about this host. The only denial that may be put to the user.
+    NotListed(Host),
 }
 
 /// Decides a `CONNECT` to `authority`, the `host:port` of its request line, before any
@@ -33,8 +37,12 @@ pub fn target(policy: &Policy, authority: &str) -> Result<Host, Denial> {
     if host.to_string().trim_end_matches('.') == llm::HOST {
         return Err(Denial::LlmHost);
     }
-    policy.check_host(&host).map_err(Denial::Closed)?;
-    Ok(host)
+    match policy.check_host(&host) {
+        Ok(()) => Ok(host),
+        Err(HostDenial::DeniedByPolicy) => Err(Denial::DeniedByPolicy),
+        Err(HostDenial::RefusedThisSession) => Err(Denial::RefusedThisSession),
+        Err(HostDenial::NotListed) => Err(Denial::NotListed(host)),
+    }
 }
 
 /// Whether an address is on the public internet. A name that resolves to anything else

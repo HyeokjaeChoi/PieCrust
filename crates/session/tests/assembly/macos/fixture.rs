@@ -7,6 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use piecrust_boundary::{Ended, Refusal, Start};
@@ -128,11 +129,12 @@ impl Drop for Root {
     }
 }
 
-/// Where one session lives, the model it talks to and the user's key.
+/// Where one session lives, the model it talks to and the user's secrets.
 pub(crate) struct Place {
     pub(crate) root: PathBuf,
     pub(crate) model: FakeAnthropic,
     pub(crate) key: String,
+    pub(crate) git_token: String,
 }
 
 /// What the user is told first in every session here, because no [`Place`] is a repository.
@@ -150,6 +152,7 @@ impl Place {
             model: FakeAnthropic::start_tls(script).map_err(said)?,
             // Of this run alone, so that a search of the whole machine finds only ours.
             key: format!("sk-ant-MARKER-{}", random()),
+            git_token: format!("github_pat_MARKER-{}", random()),
         };
         fs::create_dir_all(place.path("ws")).map_err(said)?;
         Ok(place)
@@ -185,15 +188,18 @@ impl Place {
 
     pub(crate) fn inputs(&self) -> Tried<Start> {
         let own = std::env::current_exe().map_err(said)?;
-        let key = self.key.clone();
+        let (key, git_token) = (self.key.clone(), self.git_token.clone());
         Ok(Start {
             workspace: self.path("ws"),
             state_dir: self.path("s"),
+            // One for each session, like the product.
+            journal: self.path(&format!("s/approvals-{}", random())),
             run_dir: self.path("r"),
             private: Vec::new(),
             record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
             llm_key: Box::new(|| Ok(key.into())),
+            git_token: Arc::new(move || Ok(Some(git_token.clone().into()))),
             outside: self.world().into(),
         })
     }

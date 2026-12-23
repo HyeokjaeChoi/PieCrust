@@ -2,7 +2,7 @@ use piecrust_policy::domain::{Host, HostDenial, HostError};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::{Policy, PolicyError};
 
-use crate::{Fixture, parse, policy};
+use crate::{Fixture, approved, parse, policy};
 
 fn canonical(text: &str) -> Result<String, HostError> {
     Host::parse(text).map(|host| host.to_string())
@@ -318,7 +318,7 @@ fn cp07_name_under_a_denied_host_is_open() -> Fixture {
         Err(HostDenial::NotListed)
     );
     // Approval does not reopen a name under a denied one.
-    policy.approve_host(host("a.internal.example.com")?);
+    policy.approve_host(approved(host("a.internal.example.com")?)?);
     assert_eq!(
         policy.check_host(&host("a.internal.example.com")?),
         Err(HostDenial::DeniedByPolicy)
@@ -331,7 +331,7 @@ fn cp07_approval_does_not_open_the_host() -> Fixture {
     let mut policy = hosts("")?;
     let wanted = host("crates.io")?;
     assert_eq!(policy.check_host(&wanted), Err(HostDenial::NotListed));
-    policy.approve_host(wanted.clone());
+    policy.approve_host(approved(wanted.clone())?);
     assert_eq!(policy.check_host(&wanted), Ok(()));
     Ok(())
 }
@@ -339,7 +339,7 @@ fn cp07_approval_does_not_open_the_host() -> Fixture {
 #[test]
 fn cp07_approval_opens_more_than_one_host() -> Fixture {
     let mut policy = hosts("")?;
-    policy.approve_host(host("crates.io")?);
+    policy.approve_host(approved(host("crates.io")?)?);
     assert_eq!(
         policy.check_host(&host("static.crates.io")?),
         Err(HostDenial::NotListed)
@@ -358,8 +358,8 @@ fn cp07_approval_opens_more_than_one_host() -> Fixture {
 #[test]
 fn cp07_approval_opens_a_host_the_policy_denies() -> Fixture {
     let mut policy = hosts("denied_domains = ['evil.example', '*.evil.example']")?;
-    policy.approve_host(host("evil.example")?);
-    policy.approve_host(host("cdn.evil.example")?);
+    policy.approve_host(approved(host("evil.example")?)?);
+    policy.approve_host(approved(host("cdn.evil.example")?)?);
     assert_eq!(
         policy.check_host(&host("evil.example")?),
         Err(HostDenial::DeniedByPolicy)
@@ -381,7 +381,7 @@ fn cp07_host_refused_in_this_session_is_opened() -> Fixture {
         Err(HostDenial::RefusedThisSession)
     );
     // A later approval does not reopen it.
-    policy.approve_host(refused.clone());
+    policy.approve_host(approved(refused.clone())?);
     assert_eq!(
         policy.check_host(&refused),
         Err(HostDenial::RefusedThisSession)
@@ -398,7 +398,7 @@ fn cp07_host_refused_in_this_session_is_opened() -> Fixture {
 #[test]
 fn cp07_refusal_loses_to_an_earlier_allowance() -> Fixture {
     let mut policy = hosts("domains = ['allowed.example']")?;
-    policy.approve_host(host("approved.example")?);
+    policy.approve_host(approved(host("approved.example")?)?);
     policy.refuse_host(host("allowed.example")?);
     policy.refuse_host(host("approved.example")?);
     assert_eq!(

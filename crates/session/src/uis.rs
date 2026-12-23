@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_boundary::index::{About, Held};
 use piecrust_core::{Event, Session, Text, Turn};
+use piecrust_protocol::approval;
 use piecrust_protocol::{
     Attached, Incoming, MAX_PROMPT, MAX_TO_SESSION, SessionId, ToSession, ToUi, encode,
 };
@@ -60,10 +61,12 @@ pub(crate) struct Served {
     /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
     handle: Handle,
     uis: Vec<Ui>,
-    /// The tasks of `uis`. A UI that has left is found here.
-    tasks: JoinSet<()>,
+    /// The tasks of `uis`. A UI that has left is found here, with true if it was cut.
+    tasks: JoinSet<bool>,
     /// Other builds, which can only end the session.
     others: JoinSet<()>,
+    /// How many requests wait for the user, for the list of sessions.
+    waiting: watch::Receiver<usize>,
     /// The number of the next event.
     next: u64,
     /// When the last UI left, or when the session began.
@@ -95,6 +98,7 @@ impl Served {
             about,
             unsaved: false,
             saving: None,
+            waiting: handle.approvals().waiting(),
             handle,
             uis: Vec::new(),
             tasks: JoinSet::new(),
@@ -109,13 +113,20 @@ impl Served {
         }
     }
 
-    /// Waits until a UI came or left, and does what follows from it. It may be dropped anywhere.
+    /// Waits until a UI came or left or another number of requests waits, and does what follows
+    /// from it. It may be dropped anywhere.
     pub(crate) async fn change(&mut self, session: &watch::Sender<Session>) {
         tokio::select! {
             Some(arrival) = self.door.arrivals.recv() => self.welcome(arrival, session),
-            Some(_) = self.tasks.join_next() => {
+            Some(left) = self.tasks.join_next() => {
                 self.uis.retain(|ui| !ui.task.is_finished());
                 self.alone_since = Instant::now();
+                self.awaited |= left.unwrap_or_default();
+            }
+            Ok(()) = self.waiting.changed() => {
+                let waiting = *self.waiting.borrow_and_update();
+                self.about.approvals = u32::try_from(waiting).unwrap_or(u32::MAX);
+                drop(self.held.write_about(&self.about));
             }
             Some(_) = self.others.join_next() => {}
             // The door is closed and nobody is left.
@@ -277,15 +288,18 @@ impl Ui {
     }
 }
 
-/// Talks to one UI until either side has had enough.
+/// Talks to one UI until either side has had enough. True if the UI may come back: it was cut,
+/// because it did not read what it was told of the approvals.
 async fn converse(
     stream: UnixStream,
     handle: Handle,
     whole: Attached,
     mut queued: mpsc::Receiver<Arc<[u8]>>,
     waiting: Arc<AtomicUsize>,
-) {
+) -> bool {
     let (mut read, mut write) = stream.into_split();
+    let mut approvals = handle.approvals().attach().await;
+    let answers = approvals.answers();
     let (back_in, mut back) = mpsc::channel(1);
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
@@ -296,6 +310,11 @@ async fn converse(
                 ToSession::Hello { .. } => return,
                 ToSession::End => handle.end().await,
                 ToSession::Abort(run) => handle.abort_run(run).await,
+                ToSession::Answer {
+                    id,
+                    unknown,
+                    answer,
+                } => answers.answer(id, unknown, answer).await,
                 ToSession::Submit(text) => {
                     let taken = if text.len() > MAX_PROMPT {
                         Err(text)
@@ -316,6 +335,7 @@ async fn converse(
         let whole = spawn_blocking(move || encode(&ToUi::Attached(Box::new(whole))));
         let whole = whole.await.map_err(io::Error::other)?;
         write.write_all(&whole.map_err(io::Error::other)?).await?;
+        let mut over = false;
         loop {
             tokio::select! {
                 bytes = queued.recv() => match bytes {
@@ -328,10 +348,18 @@ async fn converse(
                         if let Ok(message) = back.try_recv() {
                             write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
                         }
-                        return write.shutdown().await;
+                        return write.shutdown().await.map(|()| false);
                     }
                 },
                 Some(message) = back.recv() => {
+                    write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
+                }
+                event = approvals.next(), if !over => {
+                    over = event.is_none();
+                    if over && !handle.approvals().are_over() {
+                        return Ok(true);
+                    }
+                    let message = ToUi::Approval(event.unwrap_or(approval::Event::Over));
                     write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
                 }
             }
@@ -341,13 +369,14 @@ async fn converse(
     let written = tokio::select! {
         // Reading comes first, so that `back` has its message before the end is written.
         biased;
-        () = &mut reading => return,
+        () = &mut reading => return false,
         written = writing => written,
     };
     // The UI is gone. What it said last still counts: a prompt, or that the session shall end.
     if written.is_err() {
         reading.await;
     }
+    written.unwrap_or_default()
 }
 
 /// Another build understands nothing but this. The connection closes when the session is over, so

@@ -39,6 +39,7 @@ fn run() -> Result<ExitCode, String> {
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
             llm_key: Box::new(piecrust_boundary::llm_key),
+            git_token: std::sync::Arc::new(piecrust_boundary::git_token),
             outside: Outside::real(),
             unattended: UNATTENDED,
         })

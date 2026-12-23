@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -187,17 +187,24 @@ struct Process {
     on_list: Option<fn()>,
 }
 
-type Sent<T = ()> = Result<T, SendError<Update>>;
+/// The UI has gone.
+struct Gone;
+
+type Sent<T = ()> = Result<T, Gone>;
 
 impl Process {
+    fn tell(&self, update: Update) -> Sent {
+        self.to_ui.send(update).map_err(|_| Gone)
+    }
+
     fn begin(&mut self, replay: &Replay, open: Option<Open>, commands: &Receiver<Command>) -> Sent {
         match (replay.name.as_str(), open) {
             ("connecting", _) | (_, None) => {}
             ("refused", _) => {
                 let why = "node가 PATH에 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다";
-                return self.to_ui.send(Update::Problem(Text::new(why)));
+                return self.tell(Update::Problem(Text::new(why)));
             }
-            ("build", _) => self.to_ui.send(Update::OtherBuild)?,
+            ("build", _) => self.tell(Update::OtherBuild)?,
             (_, Some(_)) => {
                 let events = replay.events().unwrap_or_default();
                 self.attach(1, "~/work/parser", events)?;
@@ -215,12 +222,12 @@ impl Process {
         self.answer.clear();
         self.queued.clear();
         self.said.clear();
-        self.to_ui.send(attached(number, workspace, session))
+        self.tell(attached(number, workspace, session))
     }
 
     fn event(&mut self, event: Event) -> Sent<Vec<Effect>> {
         let effects = step(&mut self.session, event.clone());
-        self.to_ui.send(Update::Event(event))?;
+        self.tell(Update::Event(event))?;
         Ok(effects)
     }
 
@@ -236,13 +243,14 @@ impl Process {
                 Ok(Command::Submit(text)) => match text.as_str() {
                     "quit" => return Ok(()),
                     "panic" => panic!("asked to panic"),
-                    "refuse" => self.to_ui.send(Update::Returned(text))?,
+                    "refuse" => self.tell(Update::Returned(text))?,
                     "say" => {
                         self.event(Event::Announced(ANNOUNCED.into()))?;
                     }
                     _ => self.submit(text)?,
                 },
                 Ok(Command::Abort(_)) => self.abort()?,
+                Ok(Command::Answer { .. }) => {}
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;
@@ -253,7 +261,7 @@ impl Process {
                         on_list();
                     }
                     let sessions = if self.first { Vec::new() } else { sessions() };
-                    self.to_ui.send(Update::Sessions(sessions))?;
+                    self.tell(Update::Sessions(sessions))?;
                 }
                 Ok(Command::Open(Open::New(workspace))) => {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
@@ -273,7 +281,7 @@ impl Process {
             .find(|(entry, _)| entry.id.as_str() == id);
         let Some((entry, number)) = found else {
             let why = format!("{id}: 그런 세션이 없습니다");
-            return self.to_ui.send(Update::Problem(Text::new(&why)));
+            return self.tell(Update::Problem(Text::new(&why)));
         };
         let prompt = entry.first_prompt.as_str();
         let events = match number {

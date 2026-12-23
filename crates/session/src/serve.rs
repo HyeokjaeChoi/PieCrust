@@ -78,6 +78,7 @@ fn serve(
             first_prompt: String::new(),
             last_used: now(),
             directory: None,
+            approvals: 0,
         },
         (None, None) => return Err(unknown()),
     };
@@ -141,6 +142,7 @@ async fn start(
     let World {
         programs,
         llm_key,
+        git_token,
         outside,
         unattended,
     } = spawn_blocking(world)
@@ -161,11 +163,13 @@ async fn start(
     let start = Start {
         workspace: about.workspace.clone(),
         state_dir: places.policy(&about.workspace),
+        journal: held.approvals(),
         run_dir: places.running().to_owned(),
         private: vec![places.kept().to_owned()],
         record: Some(held.record()),
         programs,
         llm_key,
+        git_token,
         outside,
     };
     let started = piecrust_boundary::start(start).await;
@@ -224,6 +228,7 @@ async fn attend(
     let name = started.directory().and_then(Path::file_name);
     let name = name.and_then(|name| name.to_str());
     about.directory = name.and_then(|name| name.parse().ok());
+    about.approvals = 0;
     // Without this the next process does not find what a killed one leaves. It can still run.
     drop(held.write_about(&about));
     let id = id.clone();

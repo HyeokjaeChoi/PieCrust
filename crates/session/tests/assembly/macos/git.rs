@@ -737,13 +737,15 @@ pub(crate) fn cp06_token_in_the_settings_of_the_users_repository_is_found_inside
     ))?;
     machine.policy("git_repositories = ['github.com/owner/name']")?;
     let script = "for place in .git nested \"$(git rev-parse --git-dir)\" \"$HOME\" \"$TMPDIR\"; do grep -rl marker \"$place\" 2>/dev/null; done
-        env | grep marker; git config --list | grep -i -e marker -e header; git for-each-ref --format='%(refname)'";
+        env | grep marker; git config --list | grep -i -e marker -e header | grep -v '^http.http://127.0.0.1:'
+        git for-each-ref --format='%(refname)'";
     let ran = machine.run(&format!(
-        "{script}\ngit remote get-url origin; git status -sb"
+        "{script}\ngit config remote.origin.url; git status -sb"
     ))?;
     same(
         "inside",
         &*ran.stdout,
+        // The one header left out is PieCrust's own, with the token of the session.
         // What the user has staged is in the workspace, and not staged inside.
         "refs/heads/main\nrefs/remotes/origin/main\nhttps://github.com/owner/name.git\n## main...origin/main [ahead 1]\n?? mine\n?? nested/\n",
     )?;

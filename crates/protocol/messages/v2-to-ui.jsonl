@@ -1,0 +1,21 @@
+{"Attached":{"id":"0123456789abcdef","workspace":{"shown":"/w","dropped":0},"next":3,"session":{"turn":"Running","run":0,"prompts":0,"aborts":0,"transcript":{"items":[{"Problem":{"shown":"no","dropped":0}},{"User":{"shown":"go","dropped":0}},{"Notice":{"shown":"n","dropped":0}},{"Problem":{"shown":"␛[31m가\n\"\\","dropped":0}},{"Announcement":{"shown":"a","dropped":0}},{"HarnessStderr":{"shown":"e","dropped":0}},{"Dismissed":{"shown":"Sure?","dropped":0}},{"Answer":[{"shown":"a","dropped":0},"Complete"]},{"Thinking":[{"shown":"t","dropped":0},"Complete"]},{"Tool":{"name":{"shown":"bash","dropped":0},"input":{"shown":"{}","dropped":0},"output":{"shown":"1","dropped":0},"state":"Failed"}},{"Problem":{"shown":"529","dropped":0}},{"Answer":[{"shown":"ab","dropped":0},"Streaming"]},{"Tool":{"name":{"shown":"read","dropped":0},"input":{"shown":"","dropped":0},"output":{"shown":"","dropped":0},"state":"Requested"}}],"forgotten":0},"blocks":{"0":11,"7":12},"tools":{"open":12}}}}
+{"Events":{"first":3,"events":[{"Submit":"go"},{"PromptAnswered":"Started"},{"PromptAnswered":"Queued"},{"PromptAnswered":"Handled"},{"PromptAnswered":{"Refused":"no"}},"RunStarted",{"UserMessage":"go"},{"Notice":"n"},{"Problem":"\u001b[31m가\r\n\"\\"},{"Announced":"a"},{"HarnessStderr":"e"},{"DialogOpened":{"id":"d","title":"Sure?"}},"MessageStarted",{"MessageFinished":{"blocks":[{"Answer":"a"},{"Thinking":"t"},{"Tool":{"call":"c","name":"bash","input":"{}"}}],"end":"Complete"}},{"MessageFinished":{"blocks":[],"end":"Cut"}},{"MessageFinished":{"blocks":[],"end":{"Failed":"529"}}},{"ToolStarted":{"call":"c","name":"bash","input":"{}"}},{"ToolOutput":{"call":"c","output":"1"}},{"ToolFinished":{"call":"c","output":"1","failed":true}},{"BlockStarted":{"block":0,"content":{"Answer":"a"}}},{"BlockGrew":{"block":0,"text":"b"}},{"BlockFinished":{"block":0,"content":{"Answer":"ab"}}},"RunSettled","Abort","AbortConfirmed","HarnessExited"]}}
+{"Returned":"later"}
+{"Approval":{"Unknown":[[{"process":18446744073709551615,"number":2},{"Command":{"program":"/bin/echo","arguments":["a b",""]}}],[{"process":18446744073709551615,"number":2},{"Push":{"repository":"github.com/owner/name","branch":"main","old":null,"new":"17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079","bytes":32}}]]}}
+{"Approval":{"Asked":{"id":{"process":18446744073709551615,"number":2},"what":{"Push":{"repository":"github.com/owner/name","branch":"main","old":"9e80398ee0a2b268e1a5d309ad0063926cf797d1","new":"17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079","bytes":32}},"warnings":["가."],"unknown":1,"unanswered":"Expired","hold":{"secs":1,"nanos":0}}}}
+{"Approval":{"Asked":{"id":{"process":18446744073709551615,"number":2},"what":{"Host":"example.com"},"warnings":[],"unknown":0,"unanswered":null,"hold":{"secs":0,"nanos":500000000}}}}
+{"Approval":{"Approved":{"process":18446744073709551615,"number":2}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":"Refused"}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":"Expired"}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":"Aborted"}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":"Left"}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":"NotRecorded"}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":"Done"}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":{"Failed":"no"}}}}
+{"Approval":{"Ended":{"id":{"process":18446744073709551615,"number":2},"ending":"Unknown"}}}
+{"Approval":{"TooLate":{"process":18446744073709551615,"number":2}}}
+{"Approval":{"NotCounted":{"process":18446744073709551615,"number":2}}}
+{"Approval":{"CannotRecord":"disk full"}}
+{"Approval":"Records"}
+{"Approval":"Over"}
+{"Refused":{"shown":"no key","dropped":0}}

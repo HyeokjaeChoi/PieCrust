@@ -1,5 +1,14 @@
 packages:
   - packages/*
+  - specs
+
+# Quint 0.35.0 lists @octokit/request and never loads it. Left in, the install stops at
+# trustPolicy: @octokit/endpoint@9.0.6 has a weaker publisher proof than earlier versions.
+overrides:
+  '@informalsystems/quint>@octokit/request': '-'
+  # Quint unpacks its own downloads with tar 7, which has 22 known vulnerabilities. Ours come
+  # from scripts/spec-setup.sh, so this only has to load.
+  '@informalsystems/quint>tar': 8.1.9
 
 # Nothing published less than 7 days ago.
 minimumReleaseAge: 10080

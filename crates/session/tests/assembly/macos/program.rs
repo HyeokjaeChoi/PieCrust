@@ -35,6 +35,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         Ok(World {
             programs,
             llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
+            git_token: std::sync::Arc::new(|| Ok(None)),
             outside: world(
                 address.parse().map_err(said)?,
                 (0..root.len()).step_by(2).filter_map(byte).collect(),

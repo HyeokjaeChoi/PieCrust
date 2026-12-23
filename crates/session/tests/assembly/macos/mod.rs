@@ -1,3 +1,4 @@
+mod approvals;
 mod bring_out;
 mod cp04;
 mod cp05;
@@ -9,6 +10,7 @@ mod cp11;
 mod fixture;
 mod git;
 mod program;
+mod push;
 mod served;
 mod ui;
 
@@ -26,6 +28,9 @@ macro_rules! tests {
 }
 
 tests! {
+    approvals:
+        cp11_answer_goes_over_a_link_that_did_not_bring_the_question
+        cp11_question_or_its_answer_reaches_only_some_uis;
     bring_out:
         cp04_commit_of_the_session_does_not_reach_the_users_branch
         cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told
@@ -54,6 +59,7 @@ tests! {
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
+        cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
@@ -107,6 +113,11 @@ tests! {
         cp04_repository_of_another_kind_loses_its_history_inside
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
+    push:
+        cp02_push_without_anybody_to_ask_is_sent_or_waits
+        cp03_session_starts_without_knowing_what_was_done
+        cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token
+        cp08_push_waits_on_after_an_abort;
     served:
         cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them
         cp04_killed_session_process_takes_the_commits_or_the_record_along
