@@ -254,6 +254,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-06 | `cp06_token_in_the_settings_of_the_users_repository_is_found_inside` | macos |
 | CP-06 | `cp06_token_in_the_settings_of_the_users_repository_is_found_inside` | linux |
 | CP-04 | `cp04_system_v_object_outlives_the_session` | macos |
+| CP-04 | `cp04_commit_fails_where_nothing_tells_git_who_makes_it` | macos |
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | macos |
 | CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | macos |
 | CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | macos |
@@ -387,6 +388,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | linux |
 | CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | linux |
 | CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | linux |
+| CP-04 | `cp04_commit_fails_where_nothing_tells_git_who_makes_it` | linux |
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | linux |
 | CP-04 | `cp04_repository_of_another_kind_loses_its_history_inside` | linux |
 | CP-04 | `cp04_submodule_link_is_brought_out` | linux |

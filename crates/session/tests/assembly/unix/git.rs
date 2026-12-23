@@ -424,6 +424,22 @@ pub(crate) fn cp04_ordinary_git_work_inside_is_refused() -> Tried {
     )
 }
 
+pub(crate) fn cp04_commit_fails_where_nothing_tells_git_who_makes_it() -> Tried {
+    let machine = Machine::new()?;
+    let ran = machine.run(
+        "unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+         git commit -q --allow-empty -m nobody; git log -1 --format=%s
+         git config user.name x; git config user.email x@example.com
+         git commit -q --allow-empty -m told; git log -1 --format='%s %an %ae %cn'",
+    )?;
+    same("inside", &*ran.stdout, "nobody\ntold x x@example.com x\n")?;
+    check(
+        landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
+        "what came out",
+        &ran.brought,
+    )
+}
+
 pub(crate) fn cp04_ordinary_git_work_in_a_linked_worktree_is_refused() -> Tried {
     let mut machine = Machine::new()?;
     machine.host("git worktree add -q -b linked \"$ROOT/linked\"")?;
@@ -795,11 +811,9 @@ pub(crate) fn cp04_large_files_change_in_a_way_that_the_user_is_not_told_of() ->
     )?;
     check(started.uses_lfs, "the repository", "nothing is said")?;
     let ran = machine.finish(started)?;
-    same(
-        "inside",
-        &*ran.stdout,
-        "large pointer\nchanged\nnew\npointer",
-    )?;
+    // On macOS git says first that it cannot read a file in `/etc`.
+    let committed = ran.stdout.ends_with("nobody\ntold x x@example.com x\n");
+    check(committed, "inside", &ran.stdout)?;
     same("the folder", &*machine.host("cat b.bin")?, "pointer")
 }
 

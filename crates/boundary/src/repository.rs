@@ -535,12 +535,17 @@ impl Host {
             .as_ref()
             .and_then(|b| b.strip_prefix("refs/heads/"));
         let mut refs = String::new();
-        let mut remote = String::new();
+        let mut more = String::new();
+        // A session does not get to know the user's. On macOS git makes them up from the account
+        // and the machine. On Linux it often cannot, and then refuses every commit.
+        if cfg!(target_os = "linux") {
+            more.push_str("[user]\n\tname = PieCrust\n\temail = piecrust@localhost\n");
+        }
         if let Some(origin) = origin(policy, told("remote.origin.url")) {
-            remote = format!(
+            more.push_str(&format!(
                 "[remote \"origin\"]\n\turl = https://{origin}.git\n\
                  \tfetch = +refs/heads/*:refs/remotes/origin/*\n"
-            );
+            ));
             if let Some(short) = short {
                 let quoted = short.replace('\\', "\\\\").replace('"', "\\\"");
                 let follows = told(&format!("branch.{short}.remote")) == Some("origin");
@@ -549,7 +554,7 @@ impl Host {
                     .and_then(|merge| merge.strip_prefix("refs/heads/"))
                     .unwrap_or(short);
                 let merge_quoted = merge.replace('\\', "\\\\").replace('"', "\\\"");
-                remote.push_str(&format!(
+                more.push_str(&format!(
                     "[branch \"{quoted}\"]\n\tremote = origin\n\tmerge = \"refs/heads/{merge_quoted}\"\n"
                 ));
                 // Without it `git status` calls the upstream gone.
@@ -559,7 +564,7 @@ impl Host {
                 }
             }
         }
-        self.layout(directory, &core(&settings), &remote)?;
+        self.layout(directory, &core(&settings), &more)?;
         // What the user keeps out of `git status`.
         self.hand(directory, "info/exclude")?;
         let head = match (&self.branch, &self.start) {
