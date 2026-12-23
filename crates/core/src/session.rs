@@ -13,7 +13,8 @@ pub enum Event {
     /// Send a prompt. During a run it waits for the end of that run. While the session is
     /// [`Turn::Stopping`] or [`Turn::Ended`] it does nothing, so check first and keep the input.
     Submit(String),
-    /// Stop the run and everything queued.
+    /// Stop the run and everything queued. It counts while the session is [`Turn::Idle`] too: that
+    /// the harness rests is only what the harness says.
     Abort,
 
     // From the process that runs the harness.
@@ -229,8 +230,8 @@ impl Session {
 
     fn abort(&mut self) -> Vec<Effect> {
         match self.turn {
-            Turn::Idle | Turn::Stopping | Turn::Ended => Vec::new(),
-            Turn::Waiting | Turn::Running => {
+            Turn::Stopping | Turn::Ended => Vec::new(),
+            Turn::Idle | Turn::Waiting | Turn::Running => {
                 self.turn = Turn::Stopping;
                 self.send_abort()
             }

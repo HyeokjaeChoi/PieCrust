@@ -27,6 +27,7 @@ tests! {
     cp05:
         cp05_linked_worktree_starts_without_its_repository
         cp05_forged_git_link_opens_another_repository
+        cp05_directory_of_all_sessions_is_open_to_one_of_them
         cp05_refused_start_leaves_something_behind;
     cp06:
         cp06_llm_key_is_found_inside_the_sandbox
@@ -40,6 +41,7 @@ tests! {
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
         cp08_command_that_outran_the_kill_lives_on_after_an_abort
+        cp08_abort_does_nothing_while_pi_claims_to_rest
         cp08_stopped_watcher_holds_an_abort
         cp08_harness_that_ignores_an_abort_runs_on
         cp08_flood_from_the_harness_holds_off_the_deadline;

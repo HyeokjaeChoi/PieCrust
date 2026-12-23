@@ -62,7 +62,7 @@ pub use bring_out::Commits;
 pub use commits::{Brought, Kept, Landed, Left, NotBrought, WithoutGit};
 use piecrust_policy::PolicyError;
 pub use piecrust_proxy::Outside;
-pub use piecrust_sandbox::Ended;
+pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 
 #[cfg(target_os = "macos")]

@@ -91,6 +91,18 @@ fn cp08_queued_prompt_runs_after_an_abort() {
 }
 
 #[test]
+fn cp08_abort_is_dropped_while_the_harness_claims_to_rest() {
+    let mut session = after(running());
+    step(&mut session, Event::RunSettled);
+    assert_eq!(session.turn(), Turn::Idle);
+    assert_eq!(step(&mut session, Event::Abort), [Effect::SendAbort]);
+    // So the time limit of an abort counts here too.
+    assert_eq!(session.turn(), Turn::Stopping);
+    step(&mut session, Event::AbortConfirmed);
+    assert_eq!(session.turn(), Turn::Idle);
+}
+
+#[test]
 fn cp08_prompt_leaves_while_stopping_or_ended() {
     let mut session = after(running());
     step(&mut session, Event::Abort);

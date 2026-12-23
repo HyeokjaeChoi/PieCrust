@@ -105,6 +105,33 @@ pub(crate) fn cp05_forged_git_link_opens_another_repository() -> Tried {
     Ok(())
 }
 
+/// The directories of all sessions lie in it, and later the sockets of the UIs.
+pub(crate) fn cp05_directory_of_all_sessions_is_open_to_one_of_them() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        for (run_dir, workspace) in [("ws/r", "ws"), ("r", "r/other")] {
+            place.private(run_dir)?;
+            place.private(workspace)?;
+            let mut inputs = place.inputs()?;
+            inputs.run_dir = place.path(run_dir);
+            inputs.workspace = place.path(workspace);
+            let refusal = piecrust_boundary::start(inputs).await.err();
+            let root = fs::canonicalize(place.path(workspace)).map_err(said)?;
+            same(
+                run_dir,
+                refusal,
+                Some(Refusal::Sandbox(piecrust_sandbox::Refusal::Launch(
+                    piecrust_policy::launch::Refusal::ReachableState {
+                        root: root.display().to_string(),
+                    },
+                ))),
+            )?;
+        }
+        Ok(())
+    })
+}
+
 pub(crate) fn cp05_refused_start_leaves_something_behind() -> Tried {
     let root = Root::new()?;
     let place = Place::new(&root, "a", [])?;

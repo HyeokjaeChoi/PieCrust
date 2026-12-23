@@ -251,6 +251,37 @@ pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tri
     })
 }
 
+/// The run says that it is over and leaves a command behind. For the user the session rests.
+pub(crate) fn cp08_abort_does_nothing_while_pi_claims_to_rest() -> Tried {
+    let root = Root::new()?;
+    pipes(&root, &["alive"])?;
+    let node = harness(
+        &root,
+        &format!(
+            r#"{LEFT}
+            read -r prompt; left alive; begin; echo '{{"type":"agent_settled","aborted":false}}'
+            stopped; confirm
+            read -r prompt; begin; read -r end"#
+        ),
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("go on").await?;
+        open.until(Turn::Idle).await?;
+        let alive = listen(place.path("ws/alive")).await?;
+        open.handle.abort().await;
+        same("alive", &*hear(alive).await?, "")?;
+
+        // The twin: pi itself lives on and takes the next prompt.
+        open.submit("go on").await?;
+        open.until(Turn::Running).await?;
+        open.end().await.map(drop)
+    })
+}
+
 pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
     let root = Root::new()?;
     // The parent of the harness is the watcher.

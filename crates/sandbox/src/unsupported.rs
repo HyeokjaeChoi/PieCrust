@@ -7,7 +7,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitCode};
 
 use piecrust_policy::Policy;
 
-use crate::{Ended, Inputs, Reading, Refusal, RuleGroup};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle};
 
 const REASON: &str = "PieCrust has no sandbox for this operating system yet, so no session starts";
 
@@ -65,9 +65,8 @@ impl Running {
         match self.never {}
     }
 
-    pub fn settle(&self, _stopped: bool) -> impl FnOnce() -> io::Result<()> + Send + use<> {
-        let never = self.never;
-        move || match never {}
+    pub fn settle(&self, _ends: Settle) -> fn() -> io::Result<()> {
+        match self.never {}
     }
 
     pub fn end(self) -> io::Result<Ended> {

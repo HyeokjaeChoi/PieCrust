@@ -40,8 +40,9 @@
 //! - git inside works on a git directory in `session_dir` that borrows the host's objects. The
 //!   caller makes it and puts a `git` into `ro/bin` that uses it. The rules do not know it: a
 //!   program that asks the workspace's own `.git` finds no repository there.
-//! - `state_dir` (policy file, approvals, locks, token) lies outside the workspace, the session
-//!   directory, the git directory and the policy's paths.
+//! - `state_dir` (policy file, approvals, locks, token) and `run_dir` (the directories of all
+//!   sessions) lie outside the workspace, the session directory, the git directory and the
+//!   policy's paths, and hold none of them but the session directory.
 //! - No program (PieCrust's own, `pi`, `node`, `developer_dir`) lies in a place that the
 //!   sandbox writes, or around one.
 //! - The policy was read with [`on_disk`] as its resolver, so that every path in it is spelled
@@ -134,6 +135,8 @@ pub struct Inputs {
     pub submodules: Vec<PathBuf>,
     pub session_dir: PathBuf,
     pub state_dir: PathBuf,
+    /// Where the directories of all sessions and the sockets of the UIs lie.
+    pub run_dir: PathBuf,
     /// The pi copy.
     pub pi: PathBuf,
     /// The node installation; its `bin` goes on `PATH`.
@@ -202,6 +205,18 @@ impl fmt::Display for Refusal {
             Self::Launch(refusal) => write!(f, "the session may not start: {refusal:?}"),
         }
     }
+}
+
+/// What dies inside when the program has come to rest: see [`Running::settle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Settle {
+    /// Nothing. The program came to rest by itself.
+    Nothing,
+    /// What was not there the last time that it came to rest. The user stopped a run.
+    New,
+    /// Everything that is not in the program's own session. The user stopped the program while it
+    /// said that it rests.
+    All,
 }
 
 /// How a session ended.

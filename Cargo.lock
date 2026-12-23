@@ -476,6 +476,7 @@ dependencies = [
  "piecrust-boundary",
  "piecrust-core",
  "piecrust-pi",
+ "piecrust-policy",
  "piecrust-proxy",
  "piecrust-sandbox",
  "piecrust-testkit",
