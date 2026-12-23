@@ -1,6 +1,12 @@
 //! `piecrust` as the user starts it, in a real terminal, with the real session process, the real
 //! sandbox and the real pi. Only the home, the key and the model are made up.
 #![cfg(target_os = "macos")]
+#![expect(
+    clippy::unwrap_used,
+    clippy::disallowed_methods,
+    reason = "clippy exempts test functions, but not the helpers they share. The test looks at the \
+              files that the agent made, and the UI opens none"
+)]
 
 use std::error::Error;
 use std::ffi::OsStr;
@@ -157,12 +163,13 @@ fn cp12_crash_of_the_session_process_loses_the_conversation() -> Tried {
 
 #[test]
 fn cp11_new_build_cannot_open_the_session_of_the_old_one() -> Tried {
-    let home = RealHome::new([says("옛 빌드의 답"), says("새 빌드의 답")])?;
+    let home = RealHome::new([bash("echo old-build; sleep 600"), says("새 빌드의 답")])?;
     let Some(home) = home else { return Ok(()) };
     let mut shell = start(&home, &[])?;
     shell.until_shows("새 대화입니다");
     shell.write("질문\r");
-    shell.until_shows("옛 빌드의 답");
+    shell.until_shows("old-build");
+    // The run goes on without a UI, in the old build.
     let id = id_after_leaving(shell);
     home.rebuild()?;
 
@@ -176,7 +183,7 @@ fn cp11_new_build_cannot_open_the_session_of_the_old_one() -> Tried {
     shell.write("\r");
     shell.until_shows("이 세션을 돌리고 있습니다");
     shell.write(&format!("{DOWN}\r"));
-    shell.until_shows("옛 빌드의 답");
+    shell.until_shows("▸ 질문");
     shell.write("또 질문\r");
     shell.until_shows("새 빌드의 답");
     end(shell);

@@ -246,11 +246,16 @@ pub(crate) fn cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home() ->
         path.join("record.jsonl").exists()
     })?;
     same("after a second name", read(&kept)?, record)?;
-    // The twin: a file is kept, whatever is in it.
-    replaced("echo new > record.jsonl", |path| {
-        path.join("record.jsonl").exists()
-    })?;
-    same("after a file", &*read(&kept)?, "new\n")
+    // The twin: a file is kept, whatever is in it, and nobody inside chooses where.
+    let elsewhere = format!(
+        "echo new > record.jsonl; cp ../ro/record-goes-to note; rm ../ro/record-goes-to
+        echo '{secret}/record.jsonl' > ../ro/record-goes-to; mv ../ro ../aside"
+    );
+    let note = |path: &Path| path.join("note").exists() && path.join("record.jsonl").exists();
+    replaced(&elsewhere, note)?;
+    same("after a file", &*read(&kept)?, "new\n")?;
+    let other = home.place.path("private/record.jsonl");
+    same("a file of the home", &*read(&other)?, "secret")
 }
 
 pub(crate) fn cp04_workspace_or_policy_opens_the_directories_of_piecrust() -> Tried {

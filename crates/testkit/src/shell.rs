@@ -123,7 +123,8 @@ impl Shell {
     fn said(&self, name: &str) -> Option<String> {
         let raw = String::from_utf8_lossy(&self.raw);
         let (_, value) = raw.rsplit_once(&format!("{name}="))?;
-        Some(value.split_once(".\r\n")?.0.to_owned())
+        // The end of the line may be missing its return, if a killed program left raw mode on.
+        Some(value.split_once('.')?.0.to_owned())
     }
 
     /// Sends a signal to the program.
@@ -151,7 +152,7 @@ impl Shell {
         assert!(!screen.bracketed_paste(), "pasting stays marked");
         assert_eq!(screen.fgcolor(), vt100::Color::Default);
         let raw = String::from_utf8_lossy(&self.raw);
-        let before = raw.split_once("before=").unwrap().1.split_once(".\r\n");
+        let before = raw.split_once("before=").unwrap().1.split_once('.');
         let before = before.map(|(value, _)| value);
         assert_eq!(self.said("after").as_deref(), before);
         over

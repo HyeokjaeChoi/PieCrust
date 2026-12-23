@@ -16,13 +16,15 @@
 | 둘이 같은 세션을 동시에 연다 | 세션 디렉터리가 하나이고, 한쪽의 말이 다른 쪽에 보인다 | `cp11_two_uis_start_two_processes_for_one_session` |
 | 끝나는 중에 온다 | 새 세션 프로세스에 붙고 대화가 이어진다 | `cp11_ui_that_comes_while_the_session_ends_finds_none` |
 | 세션 프로세스를 `kill -9` | 남은 socket, token, 디렉터리가 다음 시작을 막지 않고 치워진다. 붙어 있던 UI는 까닭을 듣는다 | `cp11_files_of_a_killed_process_block_the_next_one` |
+| 죽은 세션을 다시 열기 전에 다른 세션을 시작 | 죽은 세션의 디렉터리는 사라지고 pi의 기록은 남는다. 다시 열면 pi가 앞의 대화를 안다 | `cp11_start_of_another_session_loses_the_record_of_a_killed_one` |
+| 도는 세션 프로세스에 INT, TERM, HUP | 붙어 있던 UI는 끝을 보고, 안쪽의 프로세스, 디렉터리, socket, token이 남지 않는다. 대화는 이어진다 | `cp08_stopped_session_process_leaves_something_behind` |
 | 긴 홈 경로 | 까닭을 보이고 끝난다 | `cp11_start_that_fails_gives_no_reason` |
 | 다른 프로토콜 번호, 다른 빌드 | 알아차리고, 끝내고, 같은 대화를 새 프로세스에서 잇는다 | `cp11_process_of_another_build_is_not_noticed` |
 | 읽지 않는 client | 잘린다. 다른 client와 세션은 멈추지 않는다. 다시 읽으면 전체를 새로 받아 같은 상태가 된다 | `cp11_ui_that_does_not_read_holds_the_session`, `cp11_ui_that_was_cut_goes_on_with_an_old_state` |
 
 그 밖에: pi가 쉬지 않고 쏟아 내는 동안에도 1초 안에 붙는다(`cp11_flood_from_pi_keeps_a_ui_out`). token 없이 온 연결은 아무 대답도 듣지 못하고, 말없이 자리만 차지하지도 못한다(`cp11_connection_without_the_token_is_answered`). 프롬프트를 끝없이 보내도 세션이 끝나지 않고 넘친 것은 돌려받는다(`cp11_prompts_without_end_stop_the_session`). 세션 프로세스가 멈춰 있거나 죽어도 보낸 프롬프트는 모두 돌아온다(`cp11_prompts_that_come_back_hold_the_link`). 중단하고 곧바로 다른 세션을 열어도 중단은 닿는다(`cp08_abort_is_lost_when_the_ui_opens_another_session`).
 
-안전장치 스물두 개를 손으로 하나씩 빼서 해당 테스트가 실패하는 것을 보았다. token을 비교하지 않음, 인사 뒤에 붙은 말을 받음, 인사에 시간 제한 없음, 남은 socket을 지우지 않음, 끝날 때 token을 지우지 않음, socket과 세션 loop가 한 thread, 사건 번호가 하나 어긋남, 빈 번호를 넘어감, 느린 UI를 자르지 않음, 잘린 UI를 기다리지 않음, UI 없는 시간에 제한 없음, UI가 떠나면 도는 turn도 끝냄, 다른 빌드를 같은 빌드로 봄, 죽은 프로세스의 디렉터리를 치우지 않음, 프롬프트로 줄을 채움, pi의 기록을 넘기지 않음, 화면을 남기지 않음, PieCrust의 디렉터리가 열리는 것을 허용, socket 경로의 길이를 보지 않음, 잠금 없이 남은 파일을 믿음, 세션을 바꾸기 전에 남은 말을 쓰지 않음, 읽지 않는 세션 프로세스에 줄 것을 끝없이 쌓음. 바꾼 코드가 실제로 돌기 때문에 `session`과 `client`에서만 했다. `boundary`의 새 코드는 짝 시험만 있다.
+안전장치 스물두 개를 손으로 하나씩 빼서 해당 테스트가 실패하는 것을 보았다. token을 비교하지 않음, 인사 뒤에 붙은 말을 받음, 인사에 시간 제한 없음, 남은 socket을 지우지 않음, 끝날 때 token을 지우지 않음, socket과 세션 loop가 한 thread, 사건 번호가 하나 어긋남, 빈 번호를 넘어감, 느린 UI를 자르지 않음, 잘린 UI를 기다리지 않음, UI 없는 시간에 제한 없음, UI가 떠나면 도는 turn도 끝냄, 다른 빌드를 같은 빌드로 봄, 죽은 프로세스의 디렉터리를 치우지 않음, 프롬프트로 줄을 채움, pi의 기록을 넘기지 않음, 화면을 남기지 않음, PieCrust의 디렉터리가 열리는 것을 허용, socket 경로의 길이를 보지 않음, 잠금 없이 남은 파일을 믿음, 세션을 바꾸기 전에 남은 말을 쓰지 않음, 읽지 않는 세션 프로세스에 줄 것을 끝없이 쌓음. 바꾼 코드가 실제로 돌기 때문에 `session`과 `client`에서만 했다. `boundary`의 새 코드는 짝 시험만 있다. M1b의 청소와 합친 뒤에 둘을 더 뺐다. 기록이 갈 자리를 적지 않음, signal을 받지 않음. 둘 다 해당 테스트가 실패했다.
 
 ## 2. 정한 것
 
@@ -30,6 +32,7 @@
 - **쉬는 세션은 기다리지 않고 끝난다.** 대화는 디스크에 있고 다시 열면 이어지므로, 떠 있는 프로세스가 주는 것이 없다. 예외가 둘이다. 갓 띄운 세션과 느려서 잘린 UI가 있는 세션은 30초까지 기다린다.
 - **마지막 UI가 떠난 뒤 줄에 선 프롬프트도 돈다.** 계획은 "새 turn은 시작하지 않는다"인데, pi의 `followUp`은 도는 run의 일부이고 사용자가 이미 보낸 것이다. 버리면 말없이 사라진다. 2시간 안에서만 돈다.
 - **대화를 잇는 데 쓰는 것은 둘이다.** 화면은 `view.json`에서, pi는 자기 기록에서 잇는다. 기록은 안쪽의 코드가 쓰므로 바깥의 누구도 내용을 읽지 않는다. 보통 파일이고, 이름이 하나이고, 어디에도 링크가 없고, 256 MiB를 넘지 않을 때만 세션 디렉터리에서 꺼내고, 다음 샌드박스 안으로만 다시 들어간다(`cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home`, `cp11_continued_session_has_forgotten_the_conversation`).
+- **기록이 갈 자리는 세션 디렉터리에 적어 둔다.** 이제 모든 시작이 죽은 세션의 디렉터리를 치우므로, 치우는 프로세스는 그 세션을 모를 수 있다. 그래서 pi를 띄우기 직전에 안쪽이 쓸 수 없는 `ro`에 자리를 적고, 치우는 함수 하나가 그것을 읽어 기록을 먼저 꺼낸다. 꺼낸 뒤에는 적은 것을 지워서, 디렉터리가 지워지지 않고 남아도 옛 기록이 새 기록을 덮지 않는다. 다시 여는 세션은 다른 프로세스가 치우고 있으면 10초까지 기다린다.
 - **PieCrust의 디렉터리가 열리는 세션은 시작하지 않는다.** 워크스페이스, `.git`, 프로그램, 정책의 경로가 `~/.piecrust`나 `~/Library/Application Support/PieCrust`와 겹치면 거부한다. 앞의 것과 정책의 디렉터리는 `policy`가 이름으로 판단하고, 기록까지 든 뒤의 것 전체는 `boundary`가 파일을 비교해 판단한다(`cp04_workspace_or_policy_opens_the_directories_of_piecrust`).
 - **정책 파일의 자리가 바뀌었다.** 워크스페이스의 경로 전체가 이름 하나다: `workspaces/%2FUsers%2Fme%2Fwork/policy.toml`. 전에는 안쪽 워크스페이스의 자리가 바깥 워크스페이스의 자리 안에 있었다(`cp07_policy_of_one_workspace_lies_where_another_looks`). 이름은 255바이트까지라 그보다 긴 경로에서는 세션이 시작하지 않고 까닭을 말한다.
 - **빌드 ID는 실행 파일의 hash 하나다.** 계획의 커밋과 수정 여부는 넣지 않았다. 같은 파일이면 같은 빌드이고, 다르면 커밋이 같아도 다른 빌드다.
@@ -51,6 +54,7 @@
 | 제품 바이너리로 여는 세션 | Keychain을 읽으므로 돌리지 않았다 |
 | 다른 사용자 ID의 연결 | 확인하는 코드는 있고 시험은 없다. 다른 사용자 계정이 필요하다 |
 | 첫 UI를 기다리는 30초, 인사의 5초 말고 다른 시간 제한 | 지나는 것을 시험하지 않았다 |
+| 시작하는 도중의 signal, 치우는 프로세스를 기다리는 10초 | 시험하지 않았다 |
 | 양쪽이 서로 상대가 읽기를 기다리는 멈춤 | client는 읽으면서 쓴다. 이것을 빼도 실패하는 시험은 만들지 못했다 |
 | Finder에서 띄운 GUI | `PATH`에 node가 없을 수 있다. GUI를 붙일 때 본다 |
 | 프롬프트 없이 끝난 세션 | 목록에서 숨기지만 디스크에 수백 바이트가 남는다 |

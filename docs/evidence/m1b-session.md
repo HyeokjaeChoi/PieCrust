@@ -21,11 +21,18 @@
 | 깨졌거나 모르는 key나 디스크에 없는 경로가 있거나 symlink이거나 named pipe이거나 너무 큰 정책 파일 | 시작을 거부하고 어느 파일이나 경로인지 말한다. 파일이 없으면 빈 정책이다 | `cp07_policy_file_that_is_not_understood_starts_a_session` |
 | 정책이 허용한 host, 그 밖의 host | tunnel이 열린다, 403 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` |
 | 도는 turn의 세션 프로세스를 `kill -9` | 협조적인 자손이 남지 않는다 | `cp08_descendant_outlives_a_killed_turn` |
+| 세션 프로세스에 INT, TERM, HUP | 세션을 평소 순서로 끝낸다. 프로세스도 디렉터리도 port 기록도 남지 않는다 | `cp08_stopped_session_process_leaves_something_behind` |
+| `kill -9`로 죽은 세션이 있던 자리에서 다음 세션을 시작 | 죽은 세션의 디렉터리만 사라진다. 옆에서 도는 세션의 것은 그대로다(짝) | `cp08_files_of_a_killed_session_stay` |
+| 안쪽에서 닫거나 잠근 파일, 1,500단까지 재 본 깊은 디렉터리 | 모두 지운다. 정말 지울 수 없으면 어느 디렉터리인지 알리고 다음 시작이 다시 지운다 | `cp08_code_inside_keeps_its_directory_from_being_removed`, `cp08_files_of_a_session_outlive_it` |
+| `Started`를 끝내지 않고 버림 | `end()`와 같은 순서로 끝난다 | `cp08_dropped_session_leaves_its_files` |
+| 남은 자손이 아는 port를 시스템이 다시 줌 | 쓰지 않고 다른 port를 받는다 | `cp08_session_gets_a_port_that_a_survivor_knows` |
 | `setsid`와 이중 fork로 떨어져 watcher까지 죽인 자손 | 살아남지만 바깥 파일과 네트워크에 닿지 못하고, 다음 세션의 proxy도 쓰지 못한다 | `cp08_survivor_reaches_files_or_the_next_session` |
 | `bash`가 도는 동안 중단 | 명령이 끝나고 세션은 다음 프롬프트를 받는다 | `cp08_abort_leaves_the_command_running` |
 | 명령의 자식이 pi의 kill을 빠져나간 채 pi가 중단을 확인 | 그 자식도 끝난다. 그 전 실행이 남긴 서버는 산다(짝) | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` |
 | 샌드박스를 지켜보는 프로세스를 멈춰 놓고 중단을 확인 | 5초 뒤 세션을 끝내고 남은 것이 있을 수 있다고 알린다 | `cp08_stopped_watcher_holds_an_abort` |
 | 중단을 무시하는 하네스, 무시하면서 출력을 쏟는 하네스 | 기한(5초)이 지나면 세션을 끝낸다 | `cp08_harness_that_ignores_an_abort_runs_on`, `cp08_flood_from_the_harness_holds_off_the_deadline` |
+| 15 MB짜리 기록을 끝없이 쓰는 하네스 | 같은 runtime의 다른 일과 세션을 읽는 일이 밀리지 않고, 메모리는 300 MB 아래다 | `cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory` |
+| 내용 조각이 4,096개보다 많은 메시지 | 그 기록만 건너뛴다 | `cp09_message_of_countless_parts_is_taken_apart` |
 | stdin을 읽지 않는 하네스, 스스로 끝난 하네스 | 세션을 끝내고 까닭을 남긴다 | `cp09_harness_that_does_not_read_holds_the_session`, `cp09_harness_that_is_gone_leaves_the_session_open` |
 
 안전장치를 손으로 하나씩 빼서 해당 테스트가 실패하는 것을 보았다. 기한 없음, 기록이 올 때마다 기한을 미룸, 가득 찬 쓰기 줄을 기다림, 중단을 pi에 전하지 않음, 링크를 따라 파일을 엶, 키를 세션 파일에 씀, 세션 디렉터리를 지우지 않음, 파일 권한 0644, 디렉터리 권한을 보지 않음. mutation 시험은 돌리지 않았다. 바꾼 코드가 이 기계에서 실제로 돌기 때문이다.
@@ -51,6 +58,17 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 - **pi가 중단을 확인해도 명령이 남는 일이 있었다.** macOS는 프로세스 그룹의 구성원에게 signal을 하나씩 보낸다. pi는 `SIGSTOP`과 `SIGKILL`을 잇달아 보내지만, 그때 fork 중이던 자식은 둘 다 놓친다. 셸이 죽고 자식 `sleep`만 부모 1로 남은 것을 `ps`로 보았다. 고치기 전에는 `cp08_abort_leaves_the_command_running`이 510번 중 3번, fork 시점을 kill 언저리에 흩어 놓으면 200번 중 4번 이렇게 실패했다. 고친 뒤에는 450번과 500번 중 한 번도 남지 않았다.
 - **시작에 끝이 없었다.** probe는 시스템 서비스에 묻고, 그 답이 오지 않으면 시작이 끝없이 기다렸다. 이제 probe는 10초 뒤에 죽고 까닭이 남는다(`cp05_probe_that_hangs_holds_the_start`). 디스크를 읽는 나머지 부분은 30초 뒤에 `Refusal::TooSlow`로 거부한다. 답하지 않는 디스크를 만들 수 없어서 이 30초는 시험하지 않았다. 키를 묻는 동안에는 기한이 없다. 사람이 답해야 할 수 있기 때문이다.
 - **안쪽에서 PieCrust인 척 말할 수 있었다.** PieCrust가 하는 말과 pi가 알린 오류가 같은 항목(`Item::Problem`)이었고, pi의 stderr는 PieCrust의 문장 뒤에 이어 붙었다. 이제 PieCrust의 말은 `Item::Announcement`뿐이고, stderr는 `Item::HarnessStderr`로 따로 온다(`cp09_code_inside_speaks_as_piecrust`). UI는 이 항목을 다른 항목이 흉내 낼 수 없는 모양으로 그려야 한다. `one_turn`이 쓰는 stream에는 그럴 방법이 없어서 PieCrust의 말을 넣지 않고, 제품 바이너리가 끝난 뒤 자기 stderr에 쓴다.
+- **끝난 세션이 디렉터리를 남겼다.** 안쪽 코드가 `chmod 500`만 해도 지우기가 조용히 실패했고, `kill -9`나 Ctrl-C로 끝난 세션의 것은 아무도 지우지 않았다. 이제 세션 프로세스는 자기 디렉터리의 잠금(`flock`)을 끝까지 쥐고, 다음 시작은 잠금이 풀린 것만 지운다. 지우는 일은 시스템의 `rm`, `chflags`, `chmod`가 그 디렉터리에만 쓸 수 있는 샌드박스 안에서 한다. 남은 자손이 그 사이에 링크를 끼워 넣어도 바깥 파일은 바뀌지 않는다. 다음 시작이 여기에 쓰는 시간은 모두 5초까지다.
+- **끝난 세션의 port를 다음 세션이 받을 수 있었다.** 남은 자손은 자기가 아는 port에만 닿으므로, 그 port가 다시 쓰이면 다른 세션의 proxy에 닿는다. 이제 pi를 띄우기 전에 port를 `~/.piecrust/ports`에 적고, 아무것도 남지 않았을 때만 지운다. macOS는 49152부터 65535까지를 차례로 주므로 원래도 드문 일이었다.
+- **안쪽의 출력이 세션 프로세스 전체를 붙잡았다.** 15 MB짜리 기록이 이어지면 하나에 50 ms쯤 걸리는 변환이 쉬지 않고 돌아, proxy와 같은 thread의 다른 일이 몇 초씩 밀렸다. 이제 loop는 제 thread에서 돌고, 큰 기록은 세션의 사본에 적용한 뒤 바꿔 넣는다. 읽은 것이 기다리는 줄은 한 칸이라 기록 하나의 상한(16 MiB)이 줄의 상한이다. 메모리의 대부분은 살아 있는 것이 아니라 macOS가 돌려받지 않은 빈 덩어리였다. 줄 buffer를 다시 써서 없앴다. 그래서 가장 길었던 줄만큼(16 MiB까지)은 세션 끝까지 쥐고 있다. 빈 조각 60만 개를 담은 기록은 풀면 몇백 MB가 되어서 조각 수에 상한을 두었다.
+
+  | 6초 동안 끝없이(opt-level 3) | 다른 일이 밀린 최댓값 | 세션을 읽으려고 기다린 최댓값 | footprint 최댓값 |
+  |---|---|---|---|
+  | 1 MB 글 15개짜리 기록, 고치기 전 | 8.2초 | (다른 일과 함께 밀림) | 1,622 MB |
+  | 같은 것, 고친 뒤 | 1.3~5.1 ms (세 번) | 0.2 ms | 213~264 MB |
+  | 빈 조각 60만 개짜리 기록, 고치기 전 | 37 ms | (다른 일과 함께 밀림) | 3,119 MB |
+  | 같은 것, 고친 뒤 | 1.3~5.5 ms | 0.1 ms 아래 | 21 MB (기록을 건너뛴다) |
+
 - **node가 `~/.local/bin`이나 `~/bin`에 있으면 시작을 거부한다.** 샌드박스에는 node 설치 디렉터리의 `bin`, `lib`, `include`, `share`가 읽기로 열리는데, 그 자리에서는 `~/.local`이나 홈에 있는 남의 것이 된다(`cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox`).
 
 ## 4. 확인하지 못했거나 남는 것
@@ -60,8 +78,10 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 | Keychain에서 키 읽기, 제품 바이너리 | 컴파일만 했다. 소유자의 키가 필요하다. 키를 묻는 순서는 가짜 함수로 확인했다. 정책이나 워크스페이스, 프로그램의 자리로 거부되는 시작은 키를 묻지 않는다(`cp06_key_is_read_for_a_session_that_is_refused`) |
 | 실제 모델 | 돌리지 않았다. S5에서 본다 |
 | Linux, Windows | 조립한 세션의 테스트는 없다. 이 기계에서 `cfg`를 바꿔 컴파일해 보니 `one_turn`과 제품 바이너리가 까닭을 찍고 1로 끝났다. 그 OS에서 돌린 것은 아니다 |
-| `kill -9`로 죽은 세션이 남긴 디렉터리와 자손 | 지우거나 찾지 않는다. 디렉터리는 이 사용자만 읽고 그 안의 token은 죽어 있다. 자손은 갇힌 채 정책의 loopback port에는 계속 닿는다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
-| 안쪽에서 쓰기 권한을 없앤 디렉터리(예: Go module cache) | 세션 디렉터리를 다 지우지 못할 수 있고, 그 사실을 알리지 않는다 |
+| 떨어져 나간 채 남은 자손 | 찾지 않는다. 갇힌 채 정책의 loopback port에는 계속 닿는다. 세션 프로세스가 죽은 뒤에는 자기 디렉터리의 잠금을 쥐어, 살아 있는 동안 지워지지 않게 할 수 있다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
+| `~/.piecrust/ports`의 목록 | `kill -9`나 남은 자손이 있을 때마다 하나씩 는다. 재시작해도 줄지 않는다. 줄 수 있는 port가 16,384개라 지금은 그대로 둔다 |
+| 시작하는 도중의 INT, TERM, HUP | 시작을 그만두고 1로 끝난다. 이 길은 시험하지 않았다. 그때 만들던 디렉터리는 남더라도 다음 시작이 지운다 |
+| `nohup`으로 띄운 `piecrust-session` | HUP을 다시 받아들이므로 터미널을 닫으면 끝난다 |
 | 끝난 세션의 pi 기록 | 세션 디렉터리와 함께 지운다. 재개(M2a)에는 옮길 곳이 필요하다 |
 | proxy의 listener가 죽었을 때 | proxy가 알리는 길이 생기면 `Loop::until_over`에 까닭 하나로 넣는다. 자리만 남겼다 |
 | `bash` 도구의 시간 초과 | pi가 같은 방법으로 죽이므로 같은 틈이 있다. 사용자가 중단하지 않으면 빠져나간 자식은 배경 프로그램처럼 세션 끝까지 산다 |

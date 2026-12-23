@@ -89,16 +89,21 @@ impl RealHome {
         killed.success().then_some(()).ok_or_else(failed)
     }
 
-    /// Session processes of another build from now on.
+    /// Another build from now on. What runs goes on with the old one.
     pub fn rebuild(&self) -> io::Result<()> {
-        // What is appended to a program changes nothing but its bytes. The running one keeps its
-        // file, so the new one takes its place.
         let program = self.home.join("bin/piecrust-session");
-        let mut bytes = fs::read(&program)?;
-        bytes.push(0);
         let new = self.home.join("bin/new");
         fs::copy(&program, &new)?;
-        fs::write(&new, bytes)?;
+        // Another signature makes another file, which macOS still starts.
+        #[expect(clippy::disallowed_methods, reason = "signs a program of this test")]
+        let signed = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--identifier", "other"])
+            .arg(&new)
+            .stderr(Stdio::null())
+            .status()?;
+        let failed = || io::Error::other("codesign failed");
+        signed.success().then_some(()).ok_or_else(failed)?;
+        // In its place, because the running one keeps its file.
         fs::rename(new, program)
     }
 }

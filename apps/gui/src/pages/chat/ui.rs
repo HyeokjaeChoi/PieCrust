@@ -177,7 +177,7 @@ impl<S: 'static> Row<S> {
             Item::Tool(tool) => self.tool(chat, id, tool),
             Item::Dismissed(text) => event(k, None, "답하지 않고 닫은 질문", text),
             Item::Notice(text) => event(k, None, "알림", text),
-            Item::HarnessStderr(text) => event(k, None, "pi의 오류 출력", text),
+            Item::HarnessStderr(text) => event(k, None, "샌드박스 안 pi의 오류 출력", text),
             Item::Announcement(text) => announcement(k, text),
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.c.danger.icon);

@@ -112,13 +112,15 @@ impl App {
     /// For the normal screen, after the UI has left it.
     pub(crate) fn farewell(&self) -> Option<String> {
         let id = self.desk.id()?;
-        let goes_on = match self.session.turn() {
-            Turn::Ended => return None,
-            Turn::Waiting | Turn::Running => "작업은 계속됩니다.",
-            Turn::Idle | Turn::Stopping => "세션은 남아 있습니다.",
-        };
         // The id is ours: 16 digits.
-        Some(format!("{goes_on} 돌아오려면: piecrust --resume {id}"))
+        let command = format!("piecrust --resume {id}");
+        match self.session.turn() {
+            Turn::Ended => None,
+            Turn::Waiting | Turn::Running if self.link() == State::Attached => {
+                Some(format!("작업은 계속됩니다. 돌아오려면: {command}"))
+            }
+            _ => Some(format!("이 대화를 이어서 하려면: {command}")),
+        }
     }
 
     /// The one place where the changes will arrive, once the session process sends them.

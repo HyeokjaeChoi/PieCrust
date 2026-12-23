@@ -266,7 +266,7 @@ fn draw_label(buffer: &mut Buffer, area: Rect, item: &Item, folded: usize, about
         }
         Item::Dismissed(_) => ("답하지 않고 닫은 질문", theme::BUSY),
         Item::Notice(_) => ("알림", theme::STRONG),
-        Item::HarnessStderr(_) => ("pi의 오류 출력", theme::STRONG),
+        Item::HarnessStderr(_) => ("샌드박스 안 pi의 오류 출력", theme::STRONG),
         Item::Problem(_) => ("오류", theme::BAD),
         Item::Tool(tool) => {
             let (state, style) = match tool.state {

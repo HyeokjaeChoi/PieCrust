@@ -1,6 +1,7 @@
 //! Linux and Windows until their sandboxes exist: the same names, and every start refuses.
 
 use std::convert::Infallible;
+use std::fmt;
 use std::io;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 
@@ -10,11 +11,24 @@ use secrecy::SecretString;
 use crate::{Refusal, Start};
 
 /// Never made on this system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotRemoved {
+    never: Infallible,
+}
+
+impl fmt::Display for NotRemoved {
+    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.never {}
+    }
+}
+
+/// Never made on this system.
 #[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    pub not_removed: Vec<NotRemoved>,
     never: Infallible,
 }
 
@@ -46,7 +60,7 @@ impl Started {
         match self.never {}
     }
 
-    pub fn end(self) -> Ended {
+    pub fn end(self) -> (Ended, Option<NotRemoved>) {
         match self.never {}
     }
 }

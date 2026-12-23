@@ -22,7 +22,8 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
     let on_disk = |path: &str, remedy: &str| {
         fs::canonicalize(path).map_err(|error| format!("{path}: {error}. {remedy}"))
     };
-    let install = "PieCrust 폴더에서 pi를 설치하세요: corepack enable; pnpm install --frozen-lockfile --prod";
+    let install =
+        "PieCrust 폴더에서 pi를 설치하세요: corepack enable; pnpm install --frozen-lockfile --prod";
     #[expect(
         clippy::disallowed_methods,
         reason = "the one place that looks for programs in PATH"
@@ -33,7 +34,10 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
         pi: on_disk(MODULES, install)?,
         pi_cli: on_disk(PI_CLI, install)?,
         node: node(&path, home.as_deref())?,
-        developer_dir: on_disk(DEVELOPER_DIR, "개발자 도구를 설치하세요: xcode-select --install")?,
+        developer_dir: on_disk(
+            DEVELOPER_DIR,
+            "개발자 도구를 설치하세요: xcode-select --install",
+        )?,
         helper,
         executables,
     })
