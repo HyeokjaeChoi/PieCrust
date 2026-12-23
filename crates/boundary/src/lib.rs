@@ -134,8 +134,8 @@ impl fmt::Display for Refusal {
             ),
             Self::Policy { file, error } => write!(
                 f,
-                "the policy file {} is not accepted: {error:?}. Correct it, or move it away to \
-                 start with the empty policy",
+                "정책 파일 {}에 고칠 곳이 있습니다. {error}. 고치거나, 파일을 옮기면 빈 정책으로 \
+                 시작합니다",
                 file.display()
             ),
             Self::PolicyFile { file, problem } => {
