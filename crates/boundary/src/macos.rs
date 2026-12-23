@@ -23,7 +23,7 @@ use crate::bring_out::{Commits, PRIVATE};
 use crate::commits::Left;
 use crate::repositories::{DotGit, remember};
 use crate::repository::{Host, Unusable};
-use crate::run_dir::{Directory, change_ports, make, ports};
+use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::{
     KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim,
 };
@@ -42,7 +42,7 @@ const END_PATIENCE: Duration = Duration::from_mins(2);
 /// session holds may have been made to take long.
 /// ponytail: about 1 GB of commits at most, or else the directory stays and the user hears of it
 /// each time.
-const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
+pub(crate) const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
@@ -144,6 +144,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         workspace,
         state_dir,
         run_dir,
+        private,
+        record,
         programs,
         llm_key,
         outside,
@@ -152,17 +154,22 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let pi_cli = programs.pi_cli.clone();
     let node = programs.node.join("bin/node");
     let (prepared, left) =
-        part(move || prepare(&workspace, &state_dir, &run_dir, programs)).await?;
+        part(move || prepare(&workspace, &state_dir, &run_dir, &private, programs)).await?;
     let Prepared {
         policy,
         mut inputs,
         own,
         mut directory,
     } = prepared;
-    // First, because the session's git directory begins where the user's branch is then.
+    // First, because the session's git directory begins where the user's branch is then, and
+    // because one of them may have held the record that goes in here.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
+    let kept = record.clone();
     let (policy, mut inputs, commits) = part(move || {
+        if let Some(record) = &kept {
+            continue_record(record, &inputs.session_dir)?;
+        }
         let commits = match own {
             None => Err(WithoutGit::NotTheRoot),
             Some(own) => own_git(&own, &mut inputs, &policy)?,
@@ -209,8 +216,12 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         proxy.llm_base_url(),
         proxy.token().expose_secret()
     );
-    private_file(&session_dir.join("agent/models.json"), &models).map_err(settings)?;
-    private_file(&session_dir.join("agent/settings.json"), "{}").map_err(settings)?;
+    let settings_file = |name: &str, content: &str| {
+        let mut file = private_file(&session_dir.join(name))?;
+        file.write_all(content.as_bytes())
+    };
+    settings_file("agent/models.json", &models).map_err(settings)?;
+    settings_file("agent/settings.json", "{}").map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
@@ -231,7 +242,11 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         text(session_dir.join("agent"))?,
         "--session-dir".to_owned(),
         text(session_dir.join("sessions"))?,
+        // Continues what the file holds, and makes the file if it is not there.
+        "--session".to_owned(),
+        text(session_dir.join(RECORD))?,
     ];
+    let record = record.map(text).transpose()?;
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
@@ -274,6 +289,11 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             ports.insert(port.get());
         })
         .map_err(|error| directory_problem(&inputs.run_dir, error))?;
+        // Only now: a start that was refused must not replace what was kept.
+        if let Some(record) = record {
+            let noted = directory.bring_record_to(&record);
+            noted.map_err(|error| directory_problem(&directory.path, error))?;
+        }
         let running = cleared
             .spawn(&node, &arguments, &environment)
             .map_err(|error| Refusal::Harness(error.to_string()))?;
@@ -313,6 +333,7 @@ fn prepare(
     workspace: &Path,
     state_dir: &Path,
     run_dir: &Path,
+    private: &[PathBuf],
     programs: Programs,
 ) -> Result<(Prepared, Vec<Directory>), Refusal> {
     let state_dir = own_directory(state_dir)?;
@@ -322,15 +343,16 @@ fn prepare(
     let unresolved =
         |_| Refusal::Sandbox(piecrust_sandbox::Refusal::Unresolved(workspace.to_owned()));
     let workspace = fs::canonicalize(workspace).map_err(unresolved)?;
-    let found = git_dir(&workspace)?;
-    let run_dir = own_directory(run_dir)?;
-    let made = make(&run_dir).map_err(|error| directory_problem(&run_dir, error))?;
-    let (directory, left) = made;
-    fill(&directory.path, &run_dir, &state_dir)?;
-    let (own, git_dir) = match found {
+    let (own, git_dir) = match git_dir(&workspace)? {
         Some((own, common)) => (Some(own), common),
         None => (None, workspace.join(".git")),
     };
+    let run_dir = own_directory(run_dir)?;
+    let reached = [&workspace, &git_dir, &programs.pi, &programs.node];
+    keep_apart(private, &reached, &policy)?;
+    let made = make(&run_dir).map_err(|error| directory_problem(&run_dir, error))?;
+    let (directory, left) = made;
+    fill(&directory.path, &run_dir, &state_dir)?;
     let inputs = Inputs {
         git_dir,
         workspace,
@@ -359,7 +381,11 @@ fn prepare(
 
 /// Takes away the directories that dead sessions have left. Their commits go into the repositories
 /// that they belong to before.
-fn sweep(left: Vec<Directory>, developer_dir: &Path, helper: &Path) -> Result<Vec<Left>, Refusal> {
+pub(crate) fn sweep(
+    left: Vec<Directory>,
+    developer_dir: &Path,
+    helper: &Path,
+) -> Result<Vec<Left>, Refusal> {
     if left.is_empty() {
         return Ok(Vec::new());
     }
@@ -381,6 +407,17 @@ fn sweep(left: Vec<Directory>, developer_dir: &Path, helper: &Path) -> Result<Ve
         }
     };
     Ok(left.into_iter().map(sweep).collect())
+}
+
+/// Puts what is kept of a conversation into the directory of the session that continues it.
+fn continue_record(record: &Path, session_dir: &Path) -> Result<(), Refusal> {
+    let kept = match fs::File::open(record) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        kept => kept,
+    };
+    kept.and_then(|mut kept| io::copy(&mut kept, &mut private_file(&session_dir.join(RECORD))?))
+        .map(drop)
+        .map_err(|error| directory_problem(record, error))
 }
 
 /// Gives the session a git directory of its own and a `git` that uses it. `own` is the
@@ -439,6 +476,13 @@ fn own_git(
 }
 
 impl Started {
+    /// The session directory, for [`index::Held::recover`](crate::index::Held::recover) should
+    /// this process be killed.
+    pub fn directory(&self) -> Option<&Path> {
+        let inside = self.inside.0.as_ref()?;
+        Some(&inside.directory.path)
+    }
+
     /// Returns when the proxy takes no more connections, so the sandbox has lost its way out.
     /// End the session then.
     pub async fn way_out_lost(&self) {
@@ -490,7 +534,7 @@ impl Started {
     }
 }
 
-fn directory_problem(path: &Path, problem: impl ToString) -> Refusal {
+pub(crate) fn directory_problem(path: &Path, problem: impl ToString) -> Refusal {
     Refusal::Directory {
         path: path.to_owned(),
         problem: problem.to_string(),
@@ -499,7 +543,7 @@ fn directory_problem(path: &Path, problem: impl ToString) -> Refusal {
 
 /// Makes the directory if it is not there, and returns it as the disk spells it. Refuses one
 /// that another user may enter.
-fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
+pub(crate) fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
     let problem = |error: io::Error| directory_problem(path, error);
     DirBuilder::new()
         .recursive(true)
@@ -515,6 +559,56 @@ fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
         ));
     }
     Ok(resolved)
+}
+
+/// Refuses when code inside could reach one of these directories: one of the roots that the
+/// sandbox opens holds it, or lies in it. `piecrust_sandbox::check` does the same for the
+/// directories that it knows.
+fn keep_apart(own: &[PathBuf], reached: &[&PathBuf], policy: &Policy) -> Result<(), Refusal> {
+    let listed = policy.read_paths().iter().chain(policy.write_paths());
+    let listed: Vec<PathBuf> = listed.map(|path| path.to_string().into()).collect();
+    let roots: Vec<&PathBuf> = reached.iter().copied().chain(&listed).collect();
+    for own in own {
+        for root in &roots {
+            // A repository that is not made yet. Its parent is judged too.
+            if !root.exists() {
+                continue;
+            }
+            let apart = holds(own, root).and_then(|holds_root| Ok(holds_root || holds(root, own)?));
+            if apart.map_err(|error| directory_problem(root, error))? {
+                return Err(Refusal::Private {
+                    own: own.clone(),
+                    reached: root.to_path_buf(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `below` is `above` or lies under it. The files are compared and not the names, which
+/// a disk can spell in several ways.
+fn holds(above: &Path, below: &Path) -> io::Result<bool> {
+    let identity = |path: &Path| fs::metadata(path).map(|found| (found.dev(), found.ino()));
+    let above = identity(above)?;
+    for ancestor in fs::canonicalize(below)?.ancestors() {
+        if identity(ancestor)? == above {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Puts a file of PieCrust's own in place at once: whoever reads it finds the old content or the
+/// new. Only one may do so at a time: the holder of the lock that guards the file.
+pub(crate) fn replace(path: &Path, content: &mut impl Read) -> io::Result<()> {
+    let new = path.with_extension("new");
+    match fs::remove_file(&new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    io::copy(content, &mut private_file(&new)?)?;
+    fs::rename(new, path)
 }
 
 /// Fills the directory of a new session with what the sandbox expects in it.
@@ -540,19 +634,20 @@ fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusa
     Ok(())
 }
 
-/// Writes a file that only this user can read. Fails if the name is taken.
-pub(crate) fn private_file(path: &Path, content: &str) -> io::Result<()> {
+/// Makes a file that only this user can read. Fails if the name is taken.
+pub(crate) fn private_file(path: &Path) -> io::Result<fs::File> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)?
-        .write_all(content.as_bytes())
+        .open(path)
 }
 
 /// From `<sys/fcntl.h>`. std has no names for them, and only the sandbox crate has `libc`.
-const O_NONBLOCK: i32 = 0x4;
+pub(crate) const O_NONBLOCK: i32 = 0x4;
 pub(crate) const O_NOFOLLOW: i32 = 0x100;
+/// Fails on a link anywhere in the path, not only at its end.
+pub(crate) const O_NOFOLLOW_ANY: i32 = 0x2000_0000;
 pub(crate) const O_DIRECTORY: i32 = 0x10_0000;
 
 /// The text of a regular file of at most `limit` bytes. Some of these files lie where code in a

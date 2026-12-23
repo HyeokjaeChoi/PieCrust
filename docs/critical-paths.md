@@ -38,6 +38,8 @@ M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
 M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi가 실제 Seatbelt 샌드박스 안에서 돌고, 바깥은 가짜 TLS 모델 서버다. 두 세션이 서로의 proxy, 파일, 프로세스를 쓰는지(CP-04), 위조한 `.git`이 다른 저장소를 여는지와 거부된 시작이 무엇을 남기는지(CP-05), 표식 키가 안쪽에서 보이는지(CP-06), 알아듣지 못한 정책 파일로 시작하는지(CP-07), 중단을 듣지 않는 pi와 떨어져 나간 자손(CP-08), 읽지 않거나 사라진 pi(CP-09)를 본다. 샌드박스를 띄울 수 없을 때의 규칙은 `sandbox`와 같다.
 
+M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금이 필수다. `protocol`은 순수 crate라 모든 OS에서 돌린다. 메시지의 모양이 커밋된 예제와 다르거나, 임의의 시점에 붙은 UI의 상태가 처음부터 붙어 있던 UI와 다르면 실패한다. 나머지는 조립한 전체의 시험이다. 시험용 client는 제품의 `piecrust-client`이고, 시험 바이너리 자신이 `piecrust-session`으로 뜬다. 그래서 세션 프로세스, 잠금, socket, token, 샌드박스, pi가 모두 진짜다. 샌드박스의 규칙과 token은 하나씩 따로 시험한다(CP-04). 안쪽의 명령은 token을 몰라도 알아도 socket에 붙지 못하고, socket 규칙이 없는 샌드박스에서는 붙지만 token이 없어 대답을 듣지 못한다. Linux와 Windows의 연결은 M4에 더한다.
+
 보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`, ref, object는 세션마다 git 디렉터리를 따로 주어 닫았다([ADR 0009](adr/0009-sandbox-per-os.md)). commit을 꺼내는 단계는 조립한 세션으로 시험한다. 꾸민 저장소, 도중에 바뀐 저장소, 사용자가 옮긴 branch, 죽은 세션 프로세스를 본다.
 
 호스트의 git에 대한 약속에는 아직 예외가 있다. 하위 폴더나 `write_paths`에 심은 bare 저장소는 사용자가 **그 폴더에서** git을 부르면 명령을 돌린다. 워크스페이스를 가리키는 사용자의 설정(`core.hooksPath=.husky`)과 평범한 파일의 내용은 보지 않는다. Linux는 세션이 남긴 저장소를 끝난 뒤에 무력화하므로 세션이 도는 동안에는 열려 있다. 그 단계를 부르는 일과 commit 꺼내기의 Linux 시험은 M4에 더한다.
@@ -148,6 +150,9 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` | macos |
 | CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
+| CP-04 | `cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them` | macos |
+| CP-04 | `cp04_killed_session_process_takes_the_commits_or_the_record_along` | macos |
+| CP-04 | `cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back` | macos |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | macos |
 | CP-04 | `cp04_folder_that_cannot_be_searched_for_repositories_is_not_told` | macos |
 | CP-04 | `cp04_folder_that_cannot_be_searched_for_repositories_is_not_told` | linux |
@@ -343,6 +348,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-06 | `cp06_session_runs_on_without_its_way_out` | macos |
 | CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
 | CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
+| CP-08 | `cp08_abort_is_lost_when_the_ui_opens_another_session` | macos |
 | CP-08 | `cp08_abort_leaves_the_command_running` | macos |
 | CP-08 | `cp08_abort_does_nothing_while_pi_claims_to_rest` | macos |
 | CP-08 | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` | macos |
@@ -360,3 +366,36 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-09 | `cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory` | macos |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |
+| CP-04 | `cp04_command_reaches_the_ui_socket_or_its_token` | macos |
+| CP-04 | `cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home` | macos |
+| CP-04 | `cp04_sandbox_without_the_socket_rule_gets_in_without_the_token` | macos |
+| CP-04 | `cp04_workspace_or_policy_opens_the_directories_of_piecrust` | macos |
+| CP-07 | `cp07_policy_of_one_workspace_lies_where_another_looks` | all |
+| CP-07 | `cp07_refused_policy_file_does_not_say_what_to_correct` | all |
+| CP-08 | `cp08_killed_ui_takes_its_turn_along` | macos |
+| CP-08 | `cp08_session_outlives_its_last_ui` | macos |
+| CP-08 | `cp08_turn_without_any_ui_never_ends` | macos |
+| CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
+| CP-11 | `cp11_forged_bytes_stop_the_reader` | all |
+| CP-11 | `cp11_hello_or_end_changes_with_the_version` | all |
+| CP-11 | `cp11_message_beyond_its_limit_is_kept_in_memory` | all |
+| CP-11 | `cp11_message_changes_without_a_new_version` | all |
+| CP-11 | `cp11_message_that_is_not_understood_is_guessed_at` | all |
+| CP-11 | `cp11_session_id_or_token_names_something_else` | all |
+| CP-11 | `cp11_ui_that_attaches_late_holds_another_state` | all |
+| CP-11 | `cp11_connection_without_the_token_is_answered` | macos |
+| CP-11 | `cp11_continued_session_has_forgotten_the_conversation` | macos |
+| CP-11 | `cp11_files_of_a_killed_process_block_the_next_one` | macos |
+| CP-11 | `cp11_flood_from_pi_keeps_a_ui_out` | macos |
+| CP-11 | `cp11_list_shows_another_session_than_there_is` | macos |
+| CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
+| CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |
+| CP-11 | `cp11_prompts_without_end_stop_the_session` | macos |
+| CP-11 | `cp11_start_of_another_session_loses_the_record_of_a_killed_one` | macos |
+| CP-11 | `cp11_start_that_fails_gives_no_reason` | macos |
+| CP-11 | `cp11_two_uis_start_two_processes_for_one_session` | macos |
+| CP-11 | `cp11_ui_goes_on_after_a_gap_in_the_events` | macos |
+| CP-11 | `cp11_ui_that_attaches_during_a_turn_shows_another_state` | macos |
+| CP-11 | `cp11_ui_that_comes_while_the_session_ends_finds_none` | macos |
+| CP-11 | `cp11_ui_that_does_not_read_holds_the_session` | macos |
+| CP-11 | `cp11_ui_that_was_cut_goes_on_with_an_old_state` | macos |

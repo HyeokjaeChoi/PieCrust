@@ -149,6 +149,8 @@ pub struct NotRemoved {
 pub enum Stays {
     /// It holds commits that are nowhere else.
     Commits(NotBrought),
+    /// It holds the end of the conversation, which could not be saved.
+    Record(String),
     /// Removing it did not work.
     Files(String),
 }
@@ -161,6 +163,11 @@ impl fmt::Display for NotRemoved {
                 f,
                 "New commits of a session that is over are not in your repository: {why}. They \
                  stay in {directory}, and PieCrust tries again when the next session starts."
+            ),
+            Stays::Record(why) => write!(
+                f,
+                "The end of the conversation of a session that is over could not be saved: {why}. \
+                 It stays in {directory}, and PieCrust tries again when the next session starts."
             ),
             Stays::Files(why) => write!(
                 f,

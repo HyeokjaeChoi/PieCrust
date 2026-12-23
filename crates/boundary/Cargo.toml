@@ -15,6 +15,11 @@ piecrust-sandbox = { version = "0.0.0", path = "../sandbox" }
 secrecy = "0.10.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The list of sessions is made of the protocol's entries, and lies where the UI looks for it.
+piecrust-core = { version = "0.0.0", path = "../core" }
+piecrust-protocol = { version = "0.0.0", path = "../protocol" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 # The probe and the start of pi block, so they run beside the runtime that the proxy lives on.
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "time"] }
 # std cannot read the Keychain, where ADR 0007 keeps the LLM key. This is the safe wrapper

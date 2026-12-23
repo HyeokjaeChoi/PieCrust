@@ -59,6 +59,26 @@ pub enum PathError {
     ShortName,
 }
 
+impl fmt::Display for PathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLong => "4096바이트보다 깁니다",
+            Self::ControlCharacter => "제어 문자가 들어 있습니다",
+            Self::NotAbsolute => "절대 경로로 적으세요",
+            Self::EmptyComponent => "'/'가 겹치거나 끝에 남아 있습니다",
+            Self::DotComponent => "'.'이나 '..' 없이 적으세요",
+            Self::Alias => "다른 이름으로 가는 경로입니다. 실제 경로로 적으세요",
+            Self::NetworkOrDevice => "네트워크나 장치의 경로는 쓸 수 없습니다",
+            Self::ForbiddenCharacter(character) => {
+                return write!(f, "'{character}' 글자는 쓸 수 없습니다");
+            }
+            Self::TrailingDotOrSpace => "이름이 점이나 공백으로 끝납니다",
+            Self::ReservedName => "Windows가 장치에 쓰는 이름입니다",
+            Self::ShortName => "줄인 이름입니다. 원래 이름으로 적으세요",
+        })
+    }
+}
+
 /// Why a path is not allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathDenial {

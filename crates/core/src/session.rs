@@ -2,12 +2,16 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};
 
 /// Blocks or tool calls that may be open at once. More are left out.
 const MAX_OPEN: usize = 1024;
+/// Bytes of a name that a tool call may have. It is kept while the call is open.
+const MAX_CALL: usize = 1 << 10;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     // From a person.
     /// Send a prompt. During a run it waits for the end of that run. While the session is
@@ -78,7 +82,7 @@ pub enum Event {
     Problem(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Block {
     Answer(String),
     Thinking(String),
@@ -89,7 +93,7 @@ pub enum Block {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PromptAnswer {
     Started,
     /// It waits for the current run.
@@ -99,7 +103,7 @@ pub enum PromptAnswer {
     Refused(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MessageEnd {
     Complete,
     /// Aborted, or the length limit.
@@ -118,7 +122,7 @@ pub enum Effect {
     },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Turn {
     #[default]
     Idle,
@@ -132,7 +136,7 @@ pub enum Turn {
     Ended,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     turn: Turn,
     /// Prompts sent and not answered. One of them can still start a run after an abort.
@@ -153,6 +157,16 @@ impl Session {
 
     pub fn transcript(&self) -> &Transcript {
         &self.transcript
+    }
+
+    /// The same conversation for a harness that has just started. Nothing is open any more.
+    #[must_use]
+    pub fn resumed(mut self) -> Self {
+        self.cut_open_items();
+        Self {
+            transcript: self.transcript,
+            ..Self::default()
+        }
     }
 }
 
@@ -322,7 +336,8 @@ impl Session {
             output: Text::default(),
             state,
         }));
-        if self.tools.len() < MAX_OPEN || self.tools.contains_key(&call) {
+        let room = self.tools.len() < MAX_OPEN || self.tools.contains_key(&call);
+        if room && call.len() <= MAX_CALL {
             if let Some(replaced) = self.tools.insert(call, id) {
                 self.transcript.edit(replaced, Item::cut);
             }

@@ -1,0 +1,34 @@
+//! No session is served where there is no sandbox yet.
+
+use piecrust_core::{Event, Session, Turn};
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+/// Never made on this system.
+pub(crate) enum Served {}
+
+impl Served {
+    pub(crate) async fn change(&mut self, _session: &watch::Sender<Session>) {
+        match *self {}
+    }
+
+    pub(crate) fn alone_until(&self, _turn: Turn) -> Option<Instant> {
+        match *self {}
+    }
+
+    pub(crate) fn send(&mut self, _events: Vec<Event>) -> Vec<Event> {
+        match *self {}
+    }
+
+    pub(crate) fn keep(&mut self, _session: &Session) {
+        match *self {}
+    }
+
+    pub(crate) fn close(&mut self) {
+        match *self {}
+    }
+
+    pub(crate) async fn finish(self, _session: Session) {
+        match self {}
+    }
+}

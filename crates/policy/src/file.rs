@@ -88,6 +88,44 @@ pub enum PolicyError {
     },
 }
 
+/// One short sentence for the user, about the entry as it stands in the file.
+impl fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax(problem) => write!(f, "TOML 문법에 맞지 않습니다: {}", problem.trim_end()),
+            Self::UnknownKey(key) => write!(f, "'{key}'라는 설정은 없습니다"),
+            Self::WrongType(key) => {
+                write!(f, "'{key}'에는 목록이 와야 합니다. 예: {key} = [...]")
+            }
+            Self::Escape(entry) => write!(
+                f,
+                "{entry}: 큰따옴표 안의 역슬래시는 다른 글자로 바뀝니다. 작은따옴표를 쓰세요"
+            ),
+            Self::Path { entry, error } => write!(f, "경로 '{entry}': {error}"),
+            Self::Domain { entry, error } => write!(f, "도메인 '{entry}': {error}"),
+            Self::Repository(entry) => {
+                write!(f, "저장소 '{entry}': github.com/소유자/이름으로 적으세요")
+            }
+            Self::Port(entry) => write!(f, "포트 {entry}: 1부터 65535까지의 숫자여야 합니다"),
+            Self::Conflict { allowed, denied } => write!(
+                f,
+                "'{allowed}'와 '{denied}'가 부딪칩니다. 둘 가운데 하나를 지우세요"
+            ),
+            Self::Unresolved {
+                entry,
+                on_disk: Some(on_disk),
+            } => write!(
+                f,
+                "경로 '{entry}': 디스크에는 '{on_disk}'입니다. 그대로 적으세요"
+            ),
+            Self::Unresolved {
+                entry,
+                on_disk: None,
+            } => write!(f, "경로 '{entry}': 디스크에서 찾아갈 수 없습니다"),
+        }
+    }
+}
+
 /// A git repository the session may fetch from and push to. Shown as
 /// `github.com/owner/name` in lower case, which is how GitHub compares them.
 ///

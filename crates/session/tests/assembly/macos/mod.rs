@@ -5,8 +5,11 @@ mod cp06;
 mod cp07;
 mod cp08;
 mod cp09;
+mod cp11;
 mod fixture;
 mod git;
+mod served;
+mod ui;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -42,6 +45,10 @@ tests! {
         cp04_session_whose_files_go_late_is_taken_for_one_with_commits
         cp04_commit_that_the_user_threw_away_comes_back_after_a_crash;
     cp04:
+        cp04_command_reaches_the_ui_socket_or_its_token
+        cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
+        cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
+        cp04_workspace_or_policy_opens_the_directories_of_piecrust
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
     cp05:
@@ -58,6 +65,10 @@ tests! {
         cp07_policy_file_that_is_not_understood_starts_a_session
         cp07_host_outside_the_policy_file_is_reached_from_a_session;
     cp08:
+        cp08_killed_ui_takes_its_turn_along
+        cp08_session_outlives_its_last_ui
+        cp08_turn_without_any_ui_never_ends
+        cp08_abort_is_lost_when_the_ui_opens_another_session
         cp08_descendant_outlives_a_killed_turn
         cp08_files_of_a_killed_session_stay
         cp08_stopped_session_process_leaves_something_behind
@@ -88,21 +99,45 @@ tests! {
         cp04_repository_of_another_kind_loses_its_history_inside
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
+    served:
+        cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them
+        cp04_killed_session_process_takes_the_commits_or_the_record_along
+        cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back;
+    cp11:
+        cp11_ui_that_attaches_during_a_turn_shows_another_state
+        cp11_two_uis_start_two_processes_for_one_session
+        cp11_ui_that_comes_while_the_session_ends_finds_none
+        cp11_files_of_a_killed_process_block_the_next_one
+        cp11_start_of_another_session_loses_the_record_of_a_killed_one
+        cp11_continued_session_has_forgotten_the_conversation
+        cp11_process_of_another_build_is_not_noticed
+        cp11_ui_that_does_not_read_holds_the_session
+        cp11_ui_that_was_cut_goes_on_with_an_old_state
+        cp11_ui_goes_on_after_a_gap_in_the_events
+        cp11_flood_from_pi_keeps_a_ui_out
+        cp11_connection_without_the_token_is_answered
+        cp11_prompts_without_end_stop_the_session
+        cp11_prompts_that_come_back_hold_the_link
+        cp11_start_that_fails_gives_no_reason
+        cp11_list_shows_another_session_than_there_is;
 }
 
 pub(crate) fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if let ["try" | "watch", ..] = *arguments {
-        return piecrust_sandbox::inside();
-    }
-    match run(&arguments) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            drop(writeln!(io::stderr(), "{error}"));
-            ExitCode::FAILURE
+    let own: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
+    let done = match *arguments {
+        ["try" | "watch", ..] => return piecrust_sandbox::inside(),
+        // As a UI starts it. nextest asks for the tests with more than this one argument.
+        ["serve", ..] | ["--list"] => ui::be_the_program(&own),
+        [ui::UI_PROCESS, home, workspace] => {
+            ui::be_a_ui(home, workspace).map(|()| ExitCode::SUCCESS)
         }
-    }
+        _ => run(&arguments).map(|()| ExitCode::SUCCESS),
+    };
+    done.unwrap_or_else(|error| {
+        drop(writeln!(io::stderr(), "{error}"));
+        ExitCode::FAILURE
+    })
 }
 
 fn run(arguments: &[&str]) -> Tried {

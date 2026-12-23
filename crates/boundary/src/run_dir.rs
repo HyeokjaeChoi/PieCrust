@@ -5,21 +5,39 @@
 //! system lets go of it however that process dies. So a directory whose lock is free was left
 //! behind, and the next start takes it away. The run directory itself is locked while directories
 //! are looked for and made, and while the list of ports changes.
+//!
+//! Code inside can read its session directory, and so take that lock once its session process is
+//! dead. What does so has killed its watcher before, and keeps its directory for as long as it
+//! lives.
 
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::bring_out::{self, Commits};
 use crate::commits::{Left, NotBrought, NotRemoved, Stays};
-use crate::macos::{O_DIRECTORY, O_NOFOLLOW, private_file, small_text};
+use crate::macos::{
+    O_DIRECTORY, O_NOFOLLOW, O_NOFOLLOW_ANY, O_NONBLOCK, private_file, replace, small_text,
+};
 use crate::repositories;
 
+/// Where pi writes its record of the conversation, in the session directory.
+pub(crate) const RECORD: &str = "sessions/record.jsonl";
+/// Holds the path of the file that gets this record. In `ro`, where code inside cannot write.
+const RECORD_GOES_TO: &str = "ro/record-goes-to";
+/// The longest path the system takes has 1024 bytes.
+const MAX_PATH: u64 = 1024;
+/// A long conversation with large tool results takes some tens of MiB.
+const MAX_RECORD: u64 = 256 << 20;
+/// How long the next process of a session waits for another start that removes what the last one
+/// left. Longer than a start does so.
+const LOCK_PATIENCE: Duration = Duration::from_secs(30);
 /// Directories that one start takes away at most. Each needs a descriptor meanwhile.
 const MOST_LEFT: usize = 64;
 /// The ports that may not be given again, one in each line. Written before pi starts, so that a
@@ -47,6 +65,28 @@ impl Drop for Directory {
 }
 
 impl Directory {
+    /// The one that a killed process of a session left. The caller holds the lock of that session.
+    ///
+    /// Another start may be at it and bring out the record, so this waits. It does not wait for
+    /// ever: something inside that has outlived its session can take the lock as well.
+    pub(crate) fn left(path: PathBuf) -> io::Result<Self> {
+        let lock = open_directory(&path)?;
+        let same_lock = lock.try_clone()?;
+        let (locked, waiting) = mpsc::sync_channel(1);
+        thread::spawn(move || drop(locked.send(same_lock.lock())));
+        drop(waiting.recv_timeout(LOCK_PATIENCE));
+        Ok(Self {
+            path,
+            used: true,
+            _lock: lock,
+        })
+    }
+
+    /// Notes that pi's record goes to this file when the directory goes, whoever removes it.
+    pub(crate) fn bring_record_to(&self, file: &str) -> io::Result<()> {
+        private_file(&self.path.join(RECORD_GOES_TO))?.write_all(file.as_bytes())
+    }
+
     /// The one way in which the directory of a session goes once its pi has run, at the end of the
     /// session or at a later start.
     ///
@@ -63,6 +103,7 @@ impl Directory {
         until: Instant,
     ) -> Left {
         let patience = || until.saturating_duration_since(Instant::now());
+        let recorded = keep_record(&self.path);
         // Both can take long, and the user waits.
         let (brought, disarmed) = thread::scope(|scope| {
             let disarming = scope.spawn(|| repositories::disarm(&self.path, until));
@@ -91,6 +132,10 @@ impl Directory {
             Ok(brought) => left.brought = brought,
             Err(why) => stays = Some(Stays::Commits(why)),
         }
+        // Last, because the session itself must not go on before this one is dealt with.
+        if let Err(error) = recorded {
+            stays = Some(Stays::Record(error.to_string()));
+        }
         if stays.is_none() {
             let removed = piecrust_sandbox::remove(&self.path, patience());
             stays = removed.err().map(|error| Stays::Files(error.to_string()));
@@ -101,6 +146,51 @@ impl Directory {
         });
         left
     }
+}
+
+/// Keeps pi's record where the note says. What was kept before stays if there is no new one, or
+/// none that can be kept. An error means that this one is nowhere else yet.
+fn keep_record(session_dir: &Path) -> io::Result<()> {
+    let note = session_dir.join(RECORD_GOES_TO);
+    let to = match small_text(&note, MAX_PATH) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        to => PathBuf::from(to?),
+    };
+    // The directory may have stayed after an earlier attempt, and the session has gone on since.
+    // Nothing inside can change the time of either.
+    let made = |path: &Path| fs::metadata(path)?.modified();
+    let noted = made(&note)?;
+    if made(&to).is_ok_and(|kept| kept > noted) || !to.parent().is_some_and(Path::is_dir) {
+        return Ok(());
+    }
+    match open_record(&session_dir.join(RECORD))? {
+        Some(record) => replace(&to, &mut record.take(MAX_RECORD)),
+        None => Ok(()),
+    }
+}
+
+/// pi's record in a session directory, where hostile code may have put anything in its place: a
+/// link to a file of the user, a pipe, a file without end. `None` if it is not one to keep.
+fn open_record(from: &Path) -> io::Result<Option<File>> {
+    /// Too many files are open, or the disk is broken. No code inside can bring that about.
+    const NOT_ITS_FAULT: [i32; 3] = [5, 23, 24];
+    let mut options = OpenOptions::new();
+    options.read(true).custom_flags(O_NONBLOCK | O_NOFOLLOW_ANY);
+    let record = match options.open(from) {
+        Err(error)
+            if error
+                .raw_os_error()
+                .is_some_and(|code| NOT_ITS_FAULT.contains(&code)) =>
+        {
+            return Err(error);
+        }
+        Err(_) => return Ok(None),
+        Ok(record) => record,
+    };
+    let found = record.metadata()?;
+    // A second name would be the name of a file that is not pi's.
+    let whole = found.is_file() && found.nlink() == 1 && found.len() <= MAX_RECORD;
+    Ok(whole.then_some(record))
 }
 
 /// Makes the directory of a new session, and finds those that dead sessions have left. Its name is
@@ -169,7 +259,8 @@ pub(crate) fn ports(run_dir: &Path) -> io::Result<BTreeSet<u16>> {
     }
 }
 
-/// Changes the list of ports. Whoever reads it finds the old one or the new.
+/// Changes the list of ports. Whoever reads it finds the old one or the new. An empty one is no
+/// file.
 pub(crate) fn change_ports(
     run_dir: &Path,
     change: impl FnOnce(&mut BTreeSet<u16>),
@@ -178,13 +269,14 @@ pub(crate) fn change_ports(
     let mut listed = ports(run_dir)?;
     change(&mut listed);
     let text: String = listed.iter().map(|port| format!("{port}\n")).collect();
-    let new = run_dir.join("ports.new");
-    match fs::remove_file(&new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+    let file = run_dir.join(PORTS);
+    if text.is_empty() {
+        return match fs::remove_file(&file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
     }
-    private_file(&new, &text)?;
-    fs::rename(new, run_dir.join(PORTS))
+    replace(&file, &mut text.as_bytes())
 }
 
 #[cfg(test)]
