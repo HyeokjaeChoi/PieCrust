@@ -6,6 +6,7 @@ const CRATES = {
   'piecrust-core': { deps: ['piecrust-policy', 'serde'], dev: ['proptest'] },
   'piecrust-pi': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
   'piecrust-protocol': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
+  'piecrust-client': { deps: ['piecrust-core', 'piecrust-protocol', 'serde_json', 'tokio'], dev: [] },
   'piecrust-testkit': { deps: ['serde_json', 'rustls', 'rcgen'], dev: ['piecrust-core', 'piecrust-pi'] },
   'piecrust-policy': { deps: ['toml', 'unicode-normalization'], dev: ['proptest', 'serde_json'] },
   'piecrust-proxy': {
@@ -14,12 +15,23 @@ const CRATES = {
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
   'piecrust-boundary': {
-    deps: ['piecrust-policy', 'piecrust-proxy', 'piecrust-sandbox', 'secrecy', 'tokio', 'security-framework'],
+    deps: [
+      'piecrust-policy',
+      'piecrust-proxy',
+      'piecrust-sandbox',
+      'piecrust-core',
+      'piecrust-protocol',
+      'secrecy',
+      'serde',
+      'serde_json',
+      'tokio',
+      'security-framework',
+    ],
     dev: [],
   },
   'piecrust-session': {
-    deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'tokio'],
-    dev: ['piecrust-proxy', 'piecrust-sandbox', 'piecrust-testkit'],
+    deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'secrecy', 'serde_json', 'tokio'],
+    dev: ['piecrust-client', 'piecrust-proxy', 'piecrust-sandbox', 'piecrust-testkit'],
   },
 };
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';

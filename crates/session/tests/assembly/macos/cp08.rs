@@ -4,16 +4,21 @@
 //! read from outside ends when the last of them is gone.
 
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use piecrust_boundary::Ended;
+use piecrust_client::Open;
 use piecrust_core::{Item, Session, Turn};
+use piecrust_protocol::SessionId;
 
 use super::fixture::{
     Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, named_pipe,
-    on_runtime, said, same,
+    on_runtime, output, outside, said, same,
 };
+use super::ui::{Home, UI_PROCESS, words};
 
 /// The first argument of the process that plays the session process below.
 pub(crate) const SESSION_PROCESS: &str = "be-the-session-process";
@@ -248,4 +253,131 @@ pub(crate) fn cp08_flood_from_the_harness_holds_off_the_deadline() -> Tried {
         open.over().await?;
         same("alive", &*hear(alive).await?, "")
     })
+}
+
+/// Lets the command inside go on, which waits for a word on the named pipe `go`.
+fn go(home: &Home) -> Tried {
+    fs::write(home.place.path("ws/go"), "go\n").map_err(said)
+}
+
+#[expect(clippy::disallowed_methods, reason = "starts and kills a real UI")]
+pub(crate) fn cp08_killed_ui_takes_its_turn_along() -> Tried {
+    use std::os::unix::process::CommandExt;
+    let root = Root::new()?;
+    let script = "echo up > ready; read -r word < go; echo \"$word\"";
+    let home = Home::new(&root, [bash(script), done(), done()])?;
+    for name in ["ready", "go"] {
+        named_pipe(&home.place.path("ws").join(name))?;
+    }
+    // This UI starts the session process and the turn.
+    let mut killed = Command::new(&home.config.program)
+        .args([UI_PROCESS, &home.place.text(""), &home.place.text("ws")])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(said)?;
+    let mut id = String::new();
+    let stdout = killed.stdout.take().ok_or("no stdout")?;
+    BufReader::new(stdout).read_line(&mut id).map_err(said)?;
+    let id = || Open::Existing(id.trim().to_owned());
+    let mut stays = home.open(id())?;
+    on_runtime(async {
+        let ready = listen(home.place.path("ws/ready")).await?;
+        same("ready", &*hear(ready).await?, "up\n")
+    })?;
+    // The whole process group, as when a terminal is closed, and with no chance to say goodbye.
+    let group = format!("-{}", killed.id());
+    outside("/bin/kill", &["-KILL", "--", &group], &root.0)?;
+    killed.wait().map_err(said)?;
+
+    // One comes back before the turn is over, one after.
+    let mut back = home.open(id())?;
+    check(back.session.turn() != Turn::Idle, "the turn", &back.session)?;
+    go(&home)?;
+    stays.until_turn(Turn::Idle)?;
+    back.until_turn(Turn::Idle)?;
+    same("the command", &*output(&stays.session)?, "go")?;
+    same("back during the turn", &back.session, &stays.session)?;
+    let late = home.open(id())?;
+    same("back after the turn", &late.session, &stays.session)?;
+    stays.end()
+}
+
+pub(crate) fn cp08_session_outlives_its_last_ui() -> Tried {
+    let root = Root::new()?;
+    // What is started in the background holds the pipe for longer than the turn.
+    let background = "(exec 9<> alive; echo up > ready; exec sleep 1000) > /dev/null 2>&1 &";
+    let waits = "echo up > ready; read -r word < go; echo \"$word\"";
+    let home = Home::new(&root, [bash(background), done(), bash(waits), done()])?;
+    for name in ["alive", "ready", "go"] {
+        named_pipe(&home.place.path("ws").join(name))?;
+    }
+    let ready = || {
+        on_runtime(async {
+            let ready = listen(home.place.path("ws/ready")).await?;
+            same("ready", &*hear(ready).await?, "up\n")
+        })
+    };
+    let id = SessionId::new(8);
+    let nothing_is_left = |mut process: Child| {
+        let ended = process.wait().map_err(said)?;
+        check(ended.success(), "the session process", ended)?;
+        let left = entries(home.places.running())?;
+        same("directory, socket and token", left, vec![])
+    };
+
+    // It leaves an idle session.
+    let process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.submit("go on")?;
+    ready()?;
+    ui.until_turn(Turn::Idle)?;
+    let alive = on_runtime(listen(home.place.path("ws/alive")))?;
+    drop(ui);
+    nothing_is_left(process)?;
+    same("alive", &*on_runtime(hear(alive))?, "")?;
+
+    // It leaves in the middle of a turn, which goes on to its end.
+    let process = home.serve(&id, false)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.submit("and on")?;
+    ready()?;
+    drop(ui);
+    go(&home)?;
+    nothing_is_left(process)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let said = words(&ui.session);
+    same(
+        "the conversation",
+        said.iter().map(String::as_str).collect(),
+        vec!["> go on", "done", "> and on", "done"],
+    )?;
+    ui.end()
+}
+
+pub(crate) fn cp08_turn_without_any_ui_never_ends() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("exec 9<> alive; echo up > ready; sleep 1000")])?;
+    for name in ["alive", "ready"] {
+        named_pipe(&home.place.path("ws").join(name))?;
+    }
+    home.unattended(Duration::from_millis(50))?;
+    let id = SessionId::new(8);
+    let mut process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.submit("go on")?;
+    let alive = on_runtime(async {
+        let ready = listen(home.place.path("ws/ready")).await?;
+        same("ready", &*hear(ready).await?, "up\n")?;
+        listen(home.place.path("ws/alive")).await
+    })?;
+    drop(ui);
+    let ended = process.wait().map_err(said)?;
+    check(ended.success(), "the session process", ended)?;
+    same("alive", &*on_runtime(hear(alive))?, "")?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let told = words(&ui.session).join("\n");
+    check(told.contains("! 화면 없이"), "what the user is told", told)?;
+    ui.end()
 }

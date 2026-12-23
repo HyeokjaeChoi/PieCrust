@@ -17,10 +17,20 @@ harness = false
 piecrust-boundary = { version = "0.0.0", path = "../boundary" }
 piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-pi = { version = "0.0.0", path = "../pi" }
+# The type of the LLM key on its way to `boundary`.
+secrecy = "0.10.3"
 # Bounded channels, one loop over them, and the runtime that the proxy lives on.
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+piecrust-protocol = { version = "0.0.0", path = "../protocol" }
+# The list of sessions on stdout.
+serde_json = "1.0.157"
+# The socket for the UIs.
+tokio = { version = "1.54.2", default-features = false, features = ["net", "io-util"] }
+
 [dev-dependencies]
+piecrust-client = { version = "0.0.0", path = "../client" }
 piecrust-proxy = { version = "0.0.0", path = "../proxy", features = ["fake-outside"] }
 piecrust-sandbox = { version = "0.0.0", path = "../sandbox" }
 piecrust-testkit = { version = "0.0.0", path = "../testkit" }

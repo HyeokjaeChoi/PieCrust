@@ -22,6 +22,16 @@
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the session directory goes.
 //!
+//! # UIs in other processes
+//!
+//! [`run`] is the program `piecrust-session`: it holds the lock of the session, opens a socket
+//! and lets in who shows the token (`door`). `Served` is the loop's other half then. It numbers
+//! the events that the loop takes and sends them to every UI, which changes its copy of the state
+//! with the same `core::step`. A UI that does not read is cut and never waited for.
+//!
+//! Such a session ends when a UI says so, or when the last UI has left and the run that it left
+//! is over. After two hours without a UI the run is aborted.
+//!
 //! # What pi says is not authority
 //!
 //! Code inside the sandbox can forge everything pi says. So the state decides what to draw and
@@ -29,23 +39,34 @@
 //! process are sure to stop what runs inside.
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "macos")]
+mod door;
 mod programs;
+#[cfg(target_os = "macos")]
+mod serve;
 mod turn;
+#[cfg_attr(not(target_os = "macos"), path = "no_uis.rs")]
+mod uis;
 
+use std::future::pending;
 use std::io::{self, Read, Write};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
-use piecrust_boundary::{Ended, Started};
+use piecrust_boundary::{Ended, Outside, Programs, Started};
 use piecrust_core::{Event, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
+use secrecy::SecretString;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
 
 pub use programs::programs;
+#[cfg(target_os = "macos")]
+pub use serve::run;
 pub use turn::one_turn;
+use uis::Served;
 
 /// One read of a pipe.
 const READ: usize = 64 << 10;
@@ -62,6 +83,25 @@ const LOGGED: usize = 64;
 
 /// Records as one read of pi's stdout gave them.
 type Records = Vec<Result<Event, Rejected>>;
+
+/// What a session needs of the machine it runs on. The tests bring a model and a clock of their
+/// own.
+#[derive(Debug)]
+pub struct World {
+    pub programs: Programs,
+    pub llm_key: SecretString,
+    pub outside: Outside,
+    /// How long a run goes on without any UI. [`UNATTENDED`].
+    pub unattended: Duration,
+}
+
+/// How long a run goes on without any UI, and is aborted then.
+///
+/// The longest thing that must survive is a turn of about an hour with one approval that waits
+/// for the 30 minutes that S4 measured a request can be held. Twice an hour leaves room for that.
+/// Without a limit, a model that goes round in circles would spend the user's money all night.
+/// The clock stands still while the computer sleeps.
+pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
 
 enum Command {
     /// Hands the text back when the session cannot take it.
@@ -126,6 +166,8 @@ enum Reason {
 }
 
 struct Loop {
+    /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
+    served: Option<Served>,
     session: watch::Sender<Session>,
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
@@ -135,11 +177,20 @@ struct Loop {
 
 /// Runs the session on a task of its own. The task returns when nothing of the session is left;
 /// [`Turn::Ended`] shows from then on. Call it inside the runtime that the proxy lives on.
-pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
+pub fn open(started: Started) -> (Handle, JoinHandle<Ended>) {
+    begin(started, Session::default(), |_| None)
+}
+
+/// The same for a conversation that goes on, and for UIs in other processes.
+fn begin(
+    mut started: Started,
+    session: Session,
+    served: impl FnOnce(Handle) -> Option<Served>,
+) -> (Handle, JoinHandle<Ended>) {
     let (commands_in, commands) = mpsc::channel(8);
     let (records_in, records) = mpsc::channel(WAITING_READS);
     let (to_harness, writes) = mpsc::channel(WAITING_WRITES);
-    let (session, seen) = watch::channel(Session::default());
+    let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
         thread::spawn(move || read_records(stdout, &records_in));
@@ -151,16 +202,17 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         // Nobody waits for it when the session was ended from outside.
         thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
     }
+    let handle = Handle {
+        commands: commands_in,
+        session: seen,
+    };
     let running = Loop {
+        served: served(handle.clone()),
         session,
         commands,
         records,
         to_harness,
         logged: 0,
-    };
-    let handle = Handle {
-        commands: commands_in,
-        session: seen,
     };
     (handle, tokio::spawn(running.run(started, said)))
 }
@@ -173,6 +225,9 @@ impl Loop {
             reason = self.until_over() => reason,
         };
 
+        if let Some(served) = &mut self.served {
+            served.close();
+        }
         // The one end of a session. It blocks for as long as the killing takes.
         self.records.close();
         let ending = spawn_blocking(move || started.end());
@@ -215,6 +270,10 @@ impl Loop {
                 drop(answer.send(Err(text)));
             }
         }
+        if let Some(served) = self.served.take() {
+            let session = self.session.borrow().clone();
+            served.finish(session).await;
+        }
         ended
     }
 
@@ -225,38 +284,67 @@ impl Loop {
 
     async fn until_over(&mut self) -> Reason {
         // Set when the session begins to stop, and never moved while it does.
-        let mut deadline = None;
+        let mut stopping = None;
         loop {
-            deadline = match self.session.borrow().turn() {
-                Turn::Stopping => deadline.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
+            let turn = self.session.borrow().turn();
+            stopping = match turn {
+                Turn::Stopping => stopping.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
                 Turn::Idle | Turn::Waiting | Turn::Running | Turn::Ended => None,
             };
+            let alone = || self.served.as_ref()?.alone_until(turn);
+            let deadline = stopping.or_else(alone);
             // `timeout_at` looks at the clock only now and then while pi keeps the queue full.
             if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
-                return Reason::IgnoredAbort;
+                match turn {
+                    Turn::Stopping => return Reason::IgnoredAbort,
+                    Turn::Idle | Turn::Ended => return Reason::Asked,
+                    Turn::Waiting | Turn::Running => {
+                        self.explain("화면 없이 너무 오래 돌아 작업을 멈췄습니다.".to_owned());
+                        let told = self.step(Event::Abort);
+                        if self.to_harness.try_send(told).is_err() {
+                            return Reason::DoesNotRead;
+                        }
+                        continue;
+                    }
+                }
             }
+            let Self {
+                served,
+                session,
+                commands,
+                records,
+                ..
+            } = self;
             let next = async {
+                // No order: neither a flood from inside nor one from a UI may hold up the other.
                 tokio::select! {
-                    // People first, so that no flood from inside delays them.
-                    biased;
-                    command = self.commands.recv() => Ok(command),
-                    records = self.records.recv() => Err(records),
+                    command = commands.recv() => Some(Ok(command)),
+                    records = records.recv() => Some(Err(records)),
+                    () = async {
+                        match served {
+                            Some(served) => served.change(session).await,
+                            None => pending().await,
+                        }
+                    } => None,
                 }
             };
             let next = match deadline {
-                Some(deadline) => match timeout_at(deadline, next).await {
-                    Ok(next) => next,
-                    Err(_) => return Reason::IgnoredAbort,
-                },
+                Some(deadline) => timeout_at(deadline, next).await.ok().flatten(),
                 None => next.await,
+            };
+            // A UI came or left, or it is time: both are looked at above.
+            let Some(next) = next else {
+                continue;
             };
             let told = match next {
                 Ok(None | Some(Command::End)) => return Reason::Asked,
                 Err(None) => return Reason::HarnessGone,
                 Ok(Some(Command::Abort)) => self.step(Event::Abort),
                 Ok(Some(Command::Submit(text, answer))) => {
-                    let takes =
-                        !matches!(self.session.borrow().turn(), Turn::Stopping | Turn::Ended);
+                    // A UI that sends without end must not fill the queue: pi would look as if
+                    // it did not read.
+                    let room = self.to_harness.capacity() > WAITING_WRITES / 2;
+                    let takes = room && !matches!(turn, Turn::Stopping | Turn::Ended);
                     let (told, answered) = if takes {
                         (self.step(Event::Submit(text)), Ok(()))
                     } else {
@@ -281,19 +369,24 @@ impl Loop {
     /// The one place where the state changes.
     fn take(&mut self, records: Records) -> Vec<u8> {
         let mut told = Vec::new();
-        let logged = &mut self.logged;
+        let understood = |record: Result<Event, Rejected>| {
+            let logged = &mut self.logged;
+            record.map_err(|rejected| log(logged, &rejected)).ok()
+        };
+        let mut events: Vec<Event> = records.into_iter().filter_map(understood).collect();
+        if let Some(served) = &mut self.served {
+            events = served.send(events);
+        }
         self.session.send_modify(|session| {
-            for record in records {
-                match record {
-                    Ok(event) => {
-                        for effect in step(session, event) {
-                            told.extend(encode(&effect));
-                        }
-                    }
-                    Err(rejected) => log(logged, &rejected),
+            for event in events {
+                for effect in step(session, event) {
+                    told.extend(encode(&effect));
                 }
             }
         });
+        if let Some(served) = &mut self.served {
+            served.keep(&self.session.borrow());
+        }
         told
     }
 }

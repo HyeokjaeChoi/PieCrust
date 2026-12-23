@@ -75,6 +75,8 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         workspace,
         state_dir: root.join("state"),
         run_dir: root.join("run"),
+        private: Vec::new(),
+        record: None,
         programs: piecrust_session::programs(env::current_exe()?, Vec::new())?,
         llm_key: KEY.to_owned().into(),
         outside: fake.into(),

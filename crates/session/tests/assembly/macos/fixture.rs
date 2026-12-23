@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -21,7 +21,7 @@ use tokio::time::timeout;
 pub(crate) type Tried<T = ()> = Result<T, String>;
 
 /// Longer than anything here takes. Only a broken test waits this long.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 const LLM_ADDRESS: [u8; 4] = [160, 79, 104, 10];
 
 pub(crate) fn said(error: impl std::fmt::Debug) -> String {
@@ -97,7 +97,7 @@ pub(crate) fn can_sandbox() -> Tried<bool> {
 }
 
 /// Runs a test on a runtime like the product's.
-pub(crate) fn on_runtime(test: impl Future<Output = Tried>) -> Tried {
+pub(crate) fn on_runtime<T>(test: impl Future<Output = Tried<T>>) -> Tried<T> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -115,7 +115,7 @@ impl Root {
     /// Its path is short, because a socket below it may have 104 bytes at most.
     pub(crate) fn new() -> Tried<Self> {
         let root = fs::canonicalize(std::env::temp_dir()).map_err(said)?;
-        let root = root.join(format!("pc-{}", random()));
+        let root = root.join(format!("pc{}", random().split_at(8).0));
         fs::create_dir(&root).map_err(said)?;
         Ok(Self(root))
     }
@@ -175,12 +175,7 @@ impl Place {
 
     /// The outside world of this session: the model, and the hosts of a test.
     pub(crate) fn world(&self) -> Fake {
-        Fake {
-            names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
-            routes: [((LLM_ADDRESS, 443).into(), self.model.address())].into(),
-            root: self.model.root().to_vec(),
-            ..Fake::default()
-        }
+        world(self.model.address(), self.model.root().to_vec())
     }
 
     pub(crate) fn inputs(&self) -> Tried<Start> {
@@ -189,6 +184,8 @@ impl Place {
             workspace: self.path("ws"),
             state_dir: self.path("s"),
             run_dir: self.path("r"),
+            private: Vec::new(),
+            record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
             llm_key: self.key.clone().into(),
             outside: self.world().into(),
@@ -235,6 +232,16 @@ impl Place {
             Ok(_) => Err("the session started".to_owned()),
             Err(refusal) => Ok(refusal),
         }
+    }
+}
+
+/// A world with nothing in it but the model at this address.
+pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
+    Fake {
+        names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
+        routes: [((LLM_ADDRESS, 443).into(), model)].into(),
+        root,
+        ..Fake::default()
     }
 }
 
