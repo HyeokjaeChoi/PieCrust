@@ -8,7 +8,7 @@ use std::net::{Shutdown, TcpListener};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use piecrust_policy::Policy;
@@ -21,6 +21,8 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
 /// inside forks without end.
 const ANSWER_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the probe gets. It takes some 100 ms, and asks services of the system that may hang.
+const PROBE_PATIENCE: Duration = Duration::from_secs(10);
 
 /// Proof that the sandbox for these inputs was whole a moment ago. Starts one program.
 #[derive(Debug)]
@@ -416,7 +418,7 @@ fn sandbox_exec(arguments: &[String], directory: &str) -> Command {
 }
 
 /// Runs the attempts inside a fresh sandbox and returns what the probe reported, cut off just
-/// beyond the length that `launch` reads.
+/// beyond the length that `launch` reads. A probe that hangs is killed.
 fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<Vec<u8>, Refusal> {
     let mut child = sandbox_exec(arguments, workspace)
         .arg("try")
@@ -426,22 +428,28 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
         .stderr(Stdio::piped())
         .spawn()
         .map_err(no_sandbox)?;
-    let mut report = Vec::new();
-    let mut said = Vec::new();
-    // The probe writes less than a pipe holds, so reading one after the other cannot block it.
-    if let Some(stdout) = child.stdout.take() {
-        stdout
-            .take(REPORT_LIMIT as u64 + 1)
-            .read_to_end(&mut report)
-            .map_err(no_sandbox)?;
-    }
-    if let Some(stderr) = child.stderr.take() {
-        stderr
-            .take(1024)
-            .read_to_end(&mut said)
-            .map_err(no_sandbox)?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (to_us, read) = mpsc::sync_channel(1);
+    // On a thread of its own, because a read of a pipe has no time limit.
+    std::thread::spawn(move || {
+        // The probe writes less than a pipe holds, so reading one after the other cannot block it.
+        let read = first_bytes(stdout, REPORT_LIMIT as u64 + 1)
+            .and_then(|report| Ok((report, first_bytes(stderr, 1024)?)));
+        // Nobody waits for it when it comes too late.
+        drop(to_us.send(read));
+    });
+    let read = read.recv_timeout(PROBE_PATIENCE);
+    if read.is_err() {
+        child.kill().map_err(no_sandbox)?;
     }
     let status = child.wait().map_err(no_sandbox)?;
+    let Ok(read) = read else {
+        let seconds = PROBE_PATIENCE.as_secs();
+        return Err(Refusal::NoSandbox(format!(
+            "it did not end within {seconds} seconds"
+        )));
+    };
+    let (report, said) = read.map_err(no_sandbox)?;
     if status.success() {
         Ok(report)
     } else {
@@ -453,6 +461,15 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
         };
         Err(Refusal::NoSandbox(ended))
     }
+}
+
+/// What comes out of a pipe, up to a limit.
+fn first_bytes(pipe: Option<impl Read>, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if let Some(pipe) = pipe {
+        pipe.take(limit).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
 }
 
 impl Cleared {

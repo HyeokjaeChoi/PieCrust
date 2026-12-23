@@ -97,14 +97,19 @@ fn serve(
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    runtime.block_on(async {
+    let done = runtime.block_on(async {
         // The door opens first, so that a UI knows that the session is on its way.
         let door = Door::open(places, id, hello, sockets.handle().clone())
             .map_err(|error| format!("{}: {error}", socket.display()))?;
         let (started, unattended) = start(places, &held, &about, world).await?;
         attend(started, unattended, id, about, held, door).await;
         Ok(ExitCode::SUCCESS)
-    })
+    });
+    if done.is_err() {
+        // A start that hung may still wait for the disk, and nobody waits for it.
+        runtime.shutdown_background();
+    }
+    done
 }
 
 fn too_long(socket: &Path) -> String {

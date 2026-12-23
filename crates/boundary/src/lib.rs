@@ -30,7 +30,10 @@
 //! 8. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
 //! 9. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
 //!
-//! A refusal at any step leaves no process, no listener and no session directory.
+//! A refusal at any step leaves no process, no listener and no session directory. A start that
+//! gets no answer is refused as well, after 10 seconds for the probe and 30 for everything else,
+//! and what it holds then goes as soon as the answer comes. Only the question for the key waits
+//! for as long as the user does.
 //!
 //! # What still gets through
 //!
@@ -143,6 +146,8 @@ pub enum Refusal {
     Sandbox(piecrust_sandbox::Refusal),
     /// The sandbox was whole and pi did not start in it.
     Harness(String),
+    /// The disk or the system did not answer in time.
+    TooSlow,
 }
 
 impl fmt::Display for Refusal {
@@ -188,6 +193,11 @@ impl fmt::Display for Refusal {
             Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
             Self::Harness(problem) => write!(f, "pi did not start: {problem}"),
+            Self::TooSlow => write!(
+                f,
+                "the session did not start in time. A disk that does not answer, such as a network \
+                 volume, can be the reason"
+            ),
         }
     }
 }

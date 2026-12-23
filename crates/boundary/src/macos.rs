@@ -8,14 +8,17 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
+use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
-use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Refusal, Start};
+use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Programs, Refusal, Start};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
@@ -25,6 +28,9 @@ const MAX_GIT_LINK: u64 = 4096;
 const RECORD: &str = "sessions/record.jsonl";
 /// A long conversation with large tool results takes some tens of MiB.
 const MAX_RECORD: u64 = 256 << 20;
+/// How long each part of a start may take. All of it takes some 200 ms. Longer than the probe gets,
+/// which says better what is wrong.
+const PATIENCE: Duration = Duration::from_secs(30);
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
@@ -74,7 +80,19 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
     Ok(key.into())
 }
 
-/// Starts one session. Call it inside the tokio runtime that the session lives on.
+/// Runs a part of the start that waits for the disk or for a process, off the runtime and not for
+/// ever. What a late part holds is let go when it is done.
+async fn part<T: Send + 'static>(
+    part: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+) -> Result<T, Refusal> {
+    match timeout(PATIENCE, spawn_blocking(part)).await {
+        Ok(done) => done.map_err(|error| Refusal::Harness(error.to_string()))?,
+        Err(_) => Err(Refusal::TooSlow),
+    }
+}
+
+/// Starts one session. Call it inside the tokio runtime that the session lives on, and shut that
+/// runtime down in the background after [`Refusal::TooSlow`]: something may still hang.
 pub async fn start(start: Start) -> Result<Started, Refusal> {
     let Start {
         workspace,
@@ -87,33 +105,18 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         outside,
     } = start;
 
-    let state_dir = own_directory(&state_dir)?;
-    let policy = read_policy(&state_dir)?;
-    let git_dir = git_dir(&workspace)?;
-    let run_dir = own_directory(&run_dir)?;
-    let reached = [&workspace, &git_dir, &programs.pi, &programs.node];
-    keep_apart(&private, &reached, &policy)?;
-    let (mut directory, name) = session_directory(&run_dir, &state_dir)?;
-    let session_dir = &directory.path;
+    let pi_cli = programs.pi_cli.clone();
     let node = programs.node.join("bin/node");
-    let mut inputs = Inputs {
-        workspace,
-        git_dir,
-        session_dir: session_dir.clone(),
-        state_dir,
-        pi: programs.pi,
-        node: programs.node,
-        developer_dir: programs.developer_dir,
-        helper: programs.helper,
-        executables: programs.executables,
-        socket: run_dir.join(format!("{name}.sock")),
-        run_dir,
-        // The proxy's, once it listens. `check` does not look at it.
-        proxy_port: NonZeroU16::MIN,
-    };
-    piecrust_sandbox::check(&inputs, &policy).map_err(Refusal::Sandbox)?;
+    let kept = record.clone();
+    let (policy, mut inputs, directory) = part(move || {
+        let private = &private;
+        prepare(workspace, &state_dir, &run_dir, private, kept, programs)
+    })
+    .await?;
+    let session_dir = &inputs.session_dir;
 
-    let llm_key = tokio::task::spawn_blocking(llm_key)
+    // Without a limit: a person may have to answer.
+    let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;
     let policy = Arc::new(Mutex::new(policy));
@@ -142,24 +145,13 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
     settings_file("agent/settings.json", "{}").map_err(settings)?;
-    if let Some(record) = &record {
-        match fs::File::open(record) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            opened => {
-                let kept = opened.and_then(|mut kept| {
-                    io::copy(&mut kept, &mut private_file(&session_dir.join(RECORD))?)
-                });
-                kept.map_err(|error| directory_problem(record, error))?;
-            }
-        }
-    }
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
         path.to_str().map(str::to_owned).ok_or_else(not_text)
     };
     let arguments = [
-        text(programs.pi_cli)?,
+        text(pi_cli)?,
         "--mode".to_owned(),
         "rpc".to_owned(),
         "--offline".to_owned(),
@@ -180,7 +172,7 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
-    let starting = tokio::task::spawn_blocking(move || {
+    let (mut running, mut directory) = part(move || {
         let cleared = {
             let policy = policy
                 .lock()
@@ -199,13 +191,12 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_ATTR_NOSYSTEM", "1"),
         ];
-        cleared
+        let running = cleared
             .spawn(&node, &arguments, &environment)
-            .map_err(|error| Refusal::Harness(error.to_string()))
-    });
-    let mut running = starting
-        .await
-        .map_err(|error| Refusal::Harness(error.to_string()))??;
+            .map_err(|error| Refusal::Harness(error.to_string()))?;
+        Ok((running, directory))
+    })
+    .await?;
 
     // Only now: a start that was refused must not replace what was kept.
     directory.record = record;
@@ -217,6 +208,52 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         running,
         directory,
     })
+}
+
+/// Everything that a start needs before it takes the key.
+fn prepare(
+    workspace: PathBuf,
+    state_dir: &Path,
+    run_dir: &Path,
+    private: &[PathBuf],
+    record: Option<PathBuf>,
+    programs: Programs,
+) -> Result<(Policy, Inputs, Directory), Refusal> {
+    let state_dir = own_directory(state_dir)?;
+    let policy = read_policy(&state_dir)?;
+    let git_dir = git_dir(&workspace)?;
+    let run_dir = own_directory(run_dir)?;
+    let reached = [&workspace, &git_dir, &programs.pi, &programs.node];
+    keep_apart(private, &reached, &policy)?;
+    let (directory, name) = session_directory(&run_dir, &state_dir)?;
+    let inputs = Inputs {
+        workspace,
+        git_dir,
+        session_dir: directory.path.clone(),
+        state_dir,
+        pi: programs.pi,
+        node: programs.node,
+        developer_dir: programs.developer_dir,
+        helper: programs.helper,
+        executables: programs.executables,
+        socket: run_dir.join(format!("{name}.sock")),
+        run_dir,
+        // The proxy's, once it listens. `check` does not look at it.
+        proxy_port: NonZeroU16::MIN,
+    };
+    piecrust_sandbox::check(&inputs, &policy).map_err(Refusal::Sandbox)?;
+    if let Some(record) = &record {
+        match fs::File::open(record) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            opened => {
+                let kept = opened.and_then(|mut kept| {
+                    io::copy(&mut kept, &mut private_file(&directory.path.join(RECORD))?)
+                });
+                kept.map_err(|error| directory_problem(record, error))?;
+            }
+        }
+    }
+    Ok((policy, inputs, directory))
 }
 
 impl Started {
@@ -237,7 +274,7 @@ impl Started {
     ///
     /// Fails when what watches the sandbox does not answer in time. End the session then.
     pub async fn settle(&self, ends: Settle) -> io::Result<()> {
-        tokio::task::spawn_blocking(self.running.settle(ends)).await?
+        spawn_blocking(self.running.settle(ends)).await?
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every

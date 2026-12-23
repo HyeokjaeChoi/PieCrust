@@ -114,6 +114,9 @@ fn run(arguments: &[&str]) -> Tried {
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
     }
+    if *arguments == [cp09::FEW_DESCRIPTORS] {
+        return cp09::be_without_descriptors();
+    }
     if !fixture::can_sandbox()? {
         return Ok(());
     }

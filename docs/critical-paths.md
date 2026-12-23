@@ -151,6 +151,7 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 | CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | macos |
 | CP-05 | `cp05_probe_leaves_something_in_the_workspace` | macos |
 | CP-05 | `cp05_probe_that_is_killed_refuses_without_a_reason` | macos |
+| CP-05 | `cp05_probe_that_hangs_holds_the_start` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | macos |
 | CP-05 | `cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session` | macos |
