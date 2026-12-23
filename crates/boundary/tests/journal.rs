@@ -298,6 +298,25 @@ fn cp03_killed_process_loses_a_record_it_reported_or_reuses_an_id() {
     assert_eq!(starts(&journal), 7 + 1);
 }
 
+/// This binary, unable to make a file longer than this. The end is in the middle of the write.
+#[cfg(unix)]
+fn with_file_limit(bytes: u64) -> Command {
+    // The signal would kill the child. Ignored, it leaves the error. One unit of the limit is
+    // 512 or 1024 bytes, depending on the shell.
+    let script = format!(
+        "trap '' XFSZ; unit=1024
+        (ulimit -f 1; head -c 1024 /dev/zero > \"${CHILD}/unit\") 2> /dev/null || unit=512
+        ulimit -f $(({bytes} / unit)); exec \"$0\" \"$@\""
+    );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only a shell sets the limit without unsafe"
+    )]
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", &script]).arg(this_binary().get_program());
+    shell
+}
+
 // ------------------------------------------------------------------ writes that fail
 
 /// The limit on the size of a file makes the system take half of a write and refuse the rest,
@@ -310,15 +329,7 @@ fn cp02_failed_write_is_reported_as_written_or_ruins_the_journal() {
     }
     let test = "cp02_failed_write_is_reported_as_written_or_ruins_the_journal";
     let dir = empty("limit");
-    // The signal would kill the child. Ignored, it leaves the error.
-    let script = "trap '' XFSZ; ulimit -f 2; exec \"$0\" \"$@\"";
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "only a shell sets the limit without unsafe"
-    )]
-    let mut shell = Command::new("/bin/sh");
-    shell.args(["-c", script]).arg(this_binary().get_program());
-    let mut child = Started::new(shell, test, &dir);
+    let mut child = Started::new(with_file_limit(1024), test, &dir);
     let appended = child.next().expect("the child failed");
     assert!(child.child.wait().unwrap().success());
 
@@ -389,7 +400,11 @@ fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
     let length = || fs::metadata(&path).unwrap().len();
     let (mut journal, _) = open(&dir);
     let max = usize::try_from(MAX_LEN).unwrap();
-    assert!(!takes(&mut journal, &command(1, "x".repeat(max))));
+    // To the last byte, and with less left than a result takes.
+    let whole = max - START[0].len() - command(1, String::new()).to_text().len();
+    for length in [whole, whole - 40] {
+        assert!(!takes(&mut journal, &command(1, "x".repeat(length))));
+    }
     assert_eq!(length(), START[0].len() as u64, "it wrote what cannot fit");
     // Nothing was written, so nothing is broken.
     assert!(takes(&mut journal, &intent(1, 1, "main")));
@@ -397,21 +412,27 @@ fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
 
     // The largest request, all of it in characters that take two bytes in the journal.
     let largest = command(3, "\t".repeat(SIZE_LIMIT - 50));
-    let left = largest.to_text().len() + 4096;
+    let done: Vec<Record> = (4..=43)
+        .flat_map(|number| [intent(1, number, "main"), result(1, number)])
+        .collect();
+    let needed: usize = done.iter().map(|record| record.to_text().len()).sum();
+    let left = largest.to_text().len() + needed + 4096;
     let filler = "x".repeat(max - left - usize::try_from(length()).unwrap() - 100);
     assert!(takes(&mut journal, &command(2, filler)));
+    // Those that have their result keep no room any more.
+    assert!(done.iter().all(|record| takes(&mut journal, record)));
     journal.repair(1).unwrap();
     assert!(takes(&mut journal, &largest));
-    let mut last = 3;
+    let mut last = 43;
     while takes(&mut journal, &intent(1, last + 1, "main")) {
         last += 1;
     }
-    assert!(last > 10, "only {last} fit in");
+    assert!(last > 50, "only {last} fit in");
     let reason = journal.repair(2).unwrap_err().to_string();
     assert_eq!(reason, "the approval journal is full");
 
     // Every one gets its result, but for two that nobody can tell.
-    for number in 4..=last {
+    for number in 44..=last {
         assert!(takes(&mut journal, &result(1, number)), "{number}");
     }
     assert!(length() <= MAX_LEN);
@@ -423,6 +444,36 @@ fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
     let numbers: Vec<u64> = unknown.keys().map(|id| id.number).collect();
     assert_eq!(numbers, [2, 3]);
     assert!(fs::read(&path).unwrap() == before, "it was changed");
+}
+
+/// The disk fails while the journal is nearly full. What was approved before that can still be
+/// said to be done.
+#[cfg(unix)]
+#[test]
+fn cp03_full_journal_takes_no_result_after_a_failed_write() {
+    let test = "cp03_full_journal_takes_no_result_after_a_failed_write";
+    if let Some(dir) = child_dir() {
+        let (mut journal, _) = open(&dir);
+        let used = START[0].len() + command(1, String::new()).to_text().len();
+        let filler = usize::try_from(MAX_LEN).unwrap() - used - (100 << 10);
+        assert!(takes(&mut journal, &command(1, "x".repeat(filler))));
+        // There is room for this one, but the disk ends in the middle of it.
+        assert!(!takes(&mut journal, &command(2, "x".repeat(70 << 10))));
+        assert!(!takes(&mut journal, &result(1, 1)));
+        let reason = journal.repair(1).unwrap_err().to_string();
+        assert_eq!(reason, "the approval journal is full");
+        assert!(takes(&mut journal, &result(1, 1)));
+        return say("done");
+    }
+    let dir = empty("full-and-failed");
+    let limit = MAX_LEN - (64 << 10);
+    let mut child = Started::new(with_file_limit(limit), test, &dir);
+    assert_eq!(child.next().as_deref(), Some("done"));
+    assert!(child.child.wait().unwrap().success());
+    let Err(OpenError::Full { unknown }) = try_open(&dir.join("journal")) else {
+        panic!("it opened, or said something else");
+    };
+    assert_eq!(unknown.len(), 0, "{:?}", unknown.keys());
 }
 
 #[test]
