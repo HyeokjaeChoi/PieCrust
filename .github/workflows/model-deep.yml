@@ -1,0 +1,97 @@
+name: Model (deep)
+
+# What takes too long for every pull request: the large model of the approval protocol, runs that
+# nobody has replayed before, and proof that these checks still catch bugs.
+on:
+  schedule:
+    - cron: "43 3 * * 2"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - specs/**
+      - scripts/spec-*
+      - .github/workflows/model-deep.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-deep-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  spec:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: large model
+            run: scripts/spec-check.sh approval_large
+          - name: inserted bugs
+            run: node scripts/spec-bugs.mjs
+          # Run IDs grow, so no seed comes twice. Each round takes the next 1000.
+          - name: new runs
+            run: |
+              for i in 0 1 2 3 4 5 6 7 8 9; do
+                seed=$((GITHUB_RUN_ID * 100000 + GITHUB_RUN_ATTEMPT * 10000 + i * 1000))
+                echo "seed $seed"
+                rm -rf "$RUNNER_TEMP/traces"
+                node scripts/spec-traces.mjs "$RUNNER_TEMP/traces" "$seed" 1000
+                TRACE_DIR=$RUNNER_TEMP/traces cargo nextest run -p piecrust-policy --locked recorded_run
+              done
+              PROPTEST_CASES=20000 PROPTEST_RNG_SEED=$GITHUB_RUN_ID cargo nextest run -p piecrust-policy --locked approval::
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+      - name: Install Quint and its tools
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --filter @piecrust/specs
+          echo "QUINT_HOME=$(scripts/spec-setup.sh)" >>"$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >>"$GITHUB_ENV"
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-nextest@0.9.154
+          fallback: none
+      - run: ${{ matrix.run }}
+
+  report:
+    needs: spec
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "주간 명세 검사 실패"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          issue=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$RUN"
+          else
+            gh issue create --title "$TITLE" --body "$RUN"
+          fi

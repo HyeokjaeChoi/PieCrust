@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-// SPECS is for spec-bugs.mjs, which breaks a copy.
+// SPECS is for spec-bugs.mjs, which breaks a copy. Random runs check the invariants too, with more
+// requests than the model checker, but a broken copy has to give its traces all the same.
 const specs = resolve(process.env.SPECS ?? join(root, 'specs'));
 const replay = join(specs, 'approval_replay.qnt');
 
@@ -36,7 +37,7 @@ function random(dir, seed, count) {
   const raw = mkdtempSync(join(tmpdir(), 'traces-'));
   quint('run', replay, '--main', 'approval_replay', '--step', 'traceStep', '--seed', seed, '--n-threads', '1',
     '--max-samples', count, '--n-traces', count, '--max-steps', '40', '--out-itf', join(raw, '{seq}.itf.json'),
-    '--verbosity', '0');
+    '--verbosity', '0', ...(process.env.SPECS ? ['--no-invariant'] : []));
   const files = readdirSync(raw);
   if (files.length !== Number(count)) throw new Error(`asked for ${count} traces, got ${files.length}`);
   for (const file of files) write(join(dir, `random_${file.split('.')[0].padStart(4, '0')}.json`), read(join(raw, file)));

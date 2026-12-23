@@ -448,7 +448,9 @@ module approval {
     val down = takenDown(d.effects)
     val stored = watch.stored + d.manager.next - manager.next
     all {
-      stored <= REQUESTS,
+      // With a full queue nothing may be stored. Do not forbid it here, or `queueIsBounded`
+      // cannot fail.
+      stored <= REQUESTS or pending(manager).size() >= QUEUE_LIMIT,
       manager' = d.manager,
       input' = if (FOR_REPLAY) Deliver(event) else Boot,
       effects' = if (FOR_REPLAY) d.effects else Set(),

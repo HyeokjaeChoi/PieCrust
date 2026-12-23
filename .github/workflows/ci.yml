@@ -176,10 +176,62 @@ jobs:
           fallback: none
       - run: scripts/mutation-critical.sh HEAD^1
 
+  # The approval protocol: the small model in every order of events, and the real `step` against
+  # runs of the specification. model-deep.yml has the large model. When nothing here is affected,
+  # the steps are skipped and not the job.
+  spec:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: affected
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- specs 'scripts/spec-*' scripts/toolchain.sh crates/policy Cargo.toml \
+            Cargo.lock .cargo .config rust-toolchain.toml package.json pnpm-lock.yaml pnpm-workspace.yaml .github; then
+            echo "spec: unaffected, nothing checked"
+          else
+            echo "yes=1" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.affected.outputs.yes
+        with:
+          node-version: 24.22.1
+      - name: Install Quint and its tools
+        if: steps.affected.outputs.yes
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --filter @piecrust/specs
+          echo "QUINT_HOME=$(scripts/spec-setup.sh)" >>"$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >>"$GITHUB_ENV"
+      - name: Check the small model
+        if: steps.affected.outputs.yes
+        run: scripts/spec-check.sh approval_small
+      - name: The checked-in runs are those of the specification
+        if: steps.affected.outputs.yes
+        run: |
+          node scripts/spec-traces.mjs
+          test -z "$(git status --porcelain specs | tee /dev/stderr)"
+      - name: Install the Rust toolchain
+        if: steps.affected.outputs.yes
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        if: steps.affected.outputs.yes
+        with:
+          tool: cargo-nextest@0.9.154
+          fallback: none
+      - name: Replay 1000 random runs
+        if: steps.affected.outputs.yes
+        run: |
+          node scripts/spec-traces.mjs "$RUNNER_TEMP/traces" 1 1000
+          TRACE_DIR=$RUNNER_TEMP/traces cargo nextest run -p piecrust-policy --locked recorded_run
+
   # The only required check. It must need every other job; check-repo-rules.sh compares the lists.
   ci-required:
     if: always()
-    needs: [changes, repo-rules, rust, deps, harness, mutation-critical]
+    needs: [changes, repo-rules, rust, deps, harness, mutation-critical, spec]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
