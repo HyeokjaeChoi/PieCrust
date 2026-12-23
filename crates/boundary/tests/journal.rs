@@ -309,7 +309,7 @@ fn cp02_failed_write_is_reported_as_written_or_ruins_the_journal() {
 fn write_until_the_limit(dir: &Path) {
     let path = dir.join("journal");
     let text = || fs::read(&path).unwrap();
-    let (mut journal, _) = Journal::open(&path).unwrap();
+    let (mut journal, past) = Journal::open(&path).unwrap();
     journal.append(&intent(1, 1, "main")).unwrap();
     let good = text();
 
@@ -326,6 +326,7 @@ fn write_until_the_limit(dir: &Path) {
     assert_eq!(text(), torn);
 
     journal.repair().unwrap();
+    assert_eq!(text(), [good, past.start().into_bytes()].concat());
     let mut appended = 1;
     while journal.append(&intent(1, appended + 1, "main")).is_ok() {
         appended += 1;
@@ -392,7 +393,8 @@ fn cp03_torn_record_stays_in_front_of_new_ones() {
     journal.append(&intent(1, 1, "main")).unwrap();
     drop(journal);
     let whole = fs::read_to_string(&path).unwrap();
-    let torn = result(1, 1).to_text();
+    // Longer than what comes in its place.
+    let torn = intent(1, 2, &"x".repeat(500)).to_text();
     fs::write(&path, whole.clone() + torn.get(..torn.len() - 1).unwrap()).unwrap();
 
     let (mut journal, second) = Journal::open(&path).unwrap();
