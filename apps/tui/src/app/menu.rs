@@ -1,0 +1,42 @@
+//! Every slash command, with its key. The help is written from it.
+
+use crossterm::event::KeyEvent;
+
+use crate::app::help;
+use crate::pages::diff;
+use crate::shared::menu::{Does, Entry};
+use crate::shared::{Place, keys};
+
+/// In the order in which the help shows them. An overlay is one line here and a module in
+/// `pages`.
+pub(crate) const MENU: &[Entry] = &[
+    diff::ENTRY,
+    Entry {
+        names: ["세션", "sessions"],
+        key: Some(keys::SESSIONS),
+        about: "다른 세션 고르기",
+        does: Does::Go(Place::Sessions),
+    },
+    Entry {
+        names: ["새로", "new"],
+        key: None,
+        about: "이 폴더에서 새 세션",
+        does: Does::Go(Place::New),
+    },
+    Entry {
+        names: ["종료", "end"],
+        key: None,
+        about: "세션 끝내기",
+        does: Does::Go(Place::End),
+    },
+    help::ENTRY,
+];
+
+pub(super) fn by_key(key: &KeyEvent) -> Option<&'static Entry> {
+    let is = |entry: &&Entry| entry.key.as_ref().is_some_and(|own| own.is(key));
+    MENU.iter().find(is)
+}
+
+pub(super) fn by_name(name: &str) -> Option<&'static Entry> {
+    MENU.iter().find(|entry| entry.names.contains(&name))
+}

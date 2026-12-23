@@ -21,7 +21,7 @@
 //!         }
 //!         Update::Approval(other) => { /* see `piecrust_client::approval` */ }
 //!         Update::Returned(prompt) => { /* back into the input box */ }
-//!         Update::Changes(changes) => { /* draw the diff */ }
+//!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
 //!         Update::Problem(sentence) => eprintln!("{}", sentence.as_str()),
@@ -61,8 +61,9 @@ pub use asked::{Asked, asked, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use layout::LayoutFile;
+use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
-pub use piecrust_protocol::{Changes, SessionEntry, approval};
+pub use piecrust_protocol::{Ask, Changes, Found, SessionEntry, approval};
 use tokio::sync::mpsc;
 
 /// Updates and commands that wait for the other side. A UI that does not take its updates is cut
@@ -144,9 +145,8 @@ pub enum Update {
     /// each event, and [`Asking`] does most of it. Forget all of it with every [`Attached`](Self::Attached): what still holds comes
     /// again.
     Approval(approval::Event),
-    /// The answer to [`Command::Changes`], also why there is none. Forget it with every
-    /// [`Attached`](Self::Attached).
-    Changes(Result<Changes, Text>),
+    /// The answer to [`Command::Ask`]. Forget it with every [`Attached`](Self::Attached).
+    Found(Ask, Found),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
@@ -174,10 +174,12 @@ pub enum Command {
         unknown: usize,
         answer: approval::Answer,
     },
-    /// Asks how the files of the workspace differ from the commit at which the session was opened.
-    /// [`Update::Changes`] answers. An answer may be older than what was asked last; the last one
-    /// is not.
-    Changes,
+    /// To the harness: another model, another effort, a compaction. If [`Session::takes`] it, it
+    /// comes back as an event. Otherwise nothing happens, so offer only what it takes.
+    Order(Order),
+    /// [`Update::Found`] answers, also after the session is lost. An answer may be older than what
+    /// was asked last; the last one is not.
+    Ask(Ask),
     /// Ends the session, whatever runs. `Turn::Ended` follows, and the link stays: another
     /// session can be opened.
     End,

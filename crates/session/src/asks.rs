@@ -1,0 +1,35 @@
+//! What a UI asks for beside the conversation, each with where its answer comes from. The loop
+//! knows nothing of it and goes on meanwhile.
+
+use std::time::Duration;
+
+use piecrust_core::Text;
+use piecrust_protocol::{Ask, Found};
+use tokio::task::spawn_blocking;
+
+use crate::Handle;
+
+/// How long the user waits for the diff of a workspace, before it is cut. Bringing out commits
+/// waits for it too.
+const CHANGES_TIME: Duration = Duration::from_secs(10);
+
+impl Handle {
+    /// One arm for each question.
+    pub async fn find(&self, ask: &Ask) -> Found {
+        match ask {
+            Ask::Changes => {
+                let commits = self.commits.clone();
+                Found::Changes(beside(move || commits?.changes(CHANGES_TIME)).await)
+            }
+        }
+    }
+}
+
+/// Work that reads files or waits for a program. Whoever does it sets a limit to its time.
+async fn beside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, Text> {
+    let done = spawn_blocking(work).await;
+    let done = done.unwrap_or_else(|error| Err(error.to_string()));
+    done.map_err(|why| Text::new(&why))
+}

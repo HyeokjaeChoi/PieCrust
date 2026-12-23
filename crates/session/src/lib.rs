@@ -51,6 +51,7 @@
 //! ([`Item::Announcement`](piecrust_core::Item::Announcement)), which pi cannot make.
 #![forbid(unsafe_code)]
 
+mod asks;
 #[cfg(target_os = "macos")]
 mod door;
 mod news;
@@ -73,9 +74,9 @@ use piecrust_boundary::{
     Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
     UserEnvironment, WithoutGit,
 };
-use piecrust_core::{Event, Item, Session, Text, Turn, step};
+use piecrust_core::status::{Order, Question};
+use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
-use piecrust_protocol::Changes;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -103,9 +104,6 @@ const WAITING_READS: usize = 1;
 const WAITING_WRITES: usize = 64;
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
-/// How long the user waits for the diff of a workspace, before it is cut. Bringing out commits
-/// waits for it too.
-const CHANGES_TIME: Duration = Duration::from_secs(10);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
 const SHOWN_STDERR: usize = 4 << 10;
 /// Records of pi's that are logged as not understood. Hostile code can write any number.
@@ -152,6 +150,7 @@ enum Command {
     Submit(String, oneshot::Sender<Result<(), String>>),
     /// Names the run that it means.
     Abort(u64),
+    Order(Order),
     End,
 }
 
@@ -190,15 +189,9 @@ impl Handle {
         &self.approvals
     }
 
-    /// How the workspace differs from the commit at which the session was opened. `Err` is a
-    /// sentence for the user.
-    pub async fn changes(&self) -> Result<Changes, Text> {
-        let commits = self.commits.clone();
-        let changes = spawn_blocking(move || commits?.changes(CHANGES_TIME));
-        let changes = changes
-            .await
-            .map_err(|error| Text::new(&error.to_string()))?;
-        changes.map_err(|why| Text::new(&why))
+    /// Tells the harness something else than a prompt, if [`Session::takes`] it.
+    pub async fn order(&self, order: Order) {
+        drop(self.commands.send(Command::Order(order)).await);
     }
 
     /// Stops the run, everything queued and what waits for an approval. While the session is idle it stops what earlier runs
@@ -316,6 +309,10 @@ fn begin(
     let none = started
         .without_git()
         .map_or_else(String::new, WithoutGit::to_string);
+    // The queue is empty, so there is room.
+    let questions = [Question::Models, Question::Uses, Question::Usage];
+    let questions = questions.map(|question| encode(&Effect::Ask(question)));
+    drop(to_harness.try_send(questions.concat()));
     let handle = Handle {
         approvals: started.approvals.clone(),
         commits: started.commits().ok_or(none),
@@ -551,10 +548,15 @@ impl Loop {
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
-                    let now = self.session.borrow().run();
+                    let (now, compacts) = {
+                        let session = self.session.borrow();
+                        (session.run(), session.status().compacting.is_some())
+                    };
                     match turn {
                         // The run that it was for has ended by itself.
                         Turn::Idle if run != now => continue,
+                        // The user means that and not what an earlier run left.
+                        Turn::Idle if compacts => self.aborted = Settle::New,
                         Turn::Idle => self.aborted = Settle::All,
                         Turn::Waiting | Turn::Running => self.aborted = Settle::New,
                         Turn::Stopping | Turn::Ended => {}
@@ -562,10 +564,7 @@ impl Loop {
                     self.abort().await
                 }
                 Next::Command(Some(Command::Submit(text, answer))) => {
-                    // A UI that sends without end must not fill the queue: pi would look as if
-                    // it did not read.
-                    let room = self.to_harness.capacity() > WAITING_WRITES / 2;
-                    let takes = room && !matches!(turn, Turn::Stopping | Turn::Ended);
+                    let takes = self.has_room() && self.session.borrow().takes_prompts();
                     let (told, answered) = if takes {
                         (self.step(Event::Submit(text)), Ok(()))
                     } else {
@@ -573,6 +572,12 @@ impl Loop {
                     };
                     drop(answer.send(answered));
                     told
+                }
+                Next::Command(Some(Command::Order(order))) => {
+                    if !self.has_room() || !self.session.borrow().takes(&order) {
+                        continue;
+                    }
+                    self.step(Event::Ordered(order))
                 }
                 Next::Records(Some(records)) => self.take(records),
             };
@@ -592,6 +597,11 @@ impl Loop {
                 }
             }
         }
+    }
+
+    /// A UI that sends without end must not fill the queue: pi would look as if it did not read.
+    fn has_room(&self) -> bool {
+        self.to_harness.capacity() > WAITING_WRITES / 2
     }
 
     /// Stops the run. Before the screen says so, nothing that waits for an approval can start.

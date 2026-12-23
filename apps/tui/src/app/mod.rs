@@ -3,23 +3,23 @@
 mod approval;
 mod ask;
 mod help;
+pub(crate) mod menu;
 mod terminal;
 
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
-use piecrust_client::{Changes, Command, Desk, Open, SessionEntry, State, Update};
-use piecrust_core::{Event, Session, Text, Turn, step};
+use piecrust_client::{Command, Desk, Found, Open, SessionEntry, State, Update};
+use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
-use crate::app::help::Help;
 use crate::pages::chat::{About, Chat};
-use crate::pages::diff::Diff;
 use crate::pages::sessions::Sessions;
+use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::text::{
     indent, paint, paint_clipped, paint_hints, paint_path, row, width, wrap,
 };
@@ -33,8 +33,8 @@ pub(crate) use terminal::{Message, drive};
 enum Page {
     Chat,
     Sessions,
-    Diff,
-    Help,
+    /// The overlay that was opened last.
+    Over,
     Ask,
 }
 
@@ -49,8 +49,8 @@ pub(crate) struct App {
     page: Page,
     chat: Chat,
     sessions: Sessions,
-    diff: Diff,
-    help: Help,
+    /// With its key, which closes it.
+    over: Option<(&'static Entry, Box<dyn Overlay>)>,
     ask: Ask,
     /// Over the page, whichever it is.
     approval: Approval,
@@ -85,8 +85,7 @@ impl App {
             page: Page::Chat,
             chat: Chat::default(),
             sessions: Sessions::default(),
-            diff: Diff::default(),
-            help: Help::default(),
+            over: None,
             ask: Ask::new(Question::End),
             approval: Approval::new(Instant::now()),
             workspace: Text::default(),
@@ -105,7 +104,7 @@ impl App {
             done: false,
         };
         if app.link() == State::Choosing {
-            app.open(Place::Sessions);
+            app.go(Place::Sessions);
         }
         app
     }
@@ -128,15 +127,29 @@ impl App {
         }
     }
 
-    fn read_changes(&mut self) {
-        if let Err(why) = self.desk.send(Command::Changes) {
-            self.changes_arrived(Err(Text::new(why)));
+    /// The overlay on the screen.
+    fn over(&mut self) -> Option<&mut dyn Overlay> {
+        match &mut self.over {
+            Some((_, over)) if self.page == Page::Over => Some(over.as_mut()),
+            _ => None,
         }
     }
 
-    pub(crate) fn changes_arrived(&mut self, found: Result<Changes, Text>) {
-        self.diff.arrived(found);
-        self.changed |= self.page == Page::Diff;
+    /// Asks for what the overlay shows, or tells it why nobody can be asked.
+    fn look(&mut self) {
+        let Some(ask) = self.over().and_then(|over| over.ask()) else {
+            return;
+        };
+        if let Err(why) = self.desk.send(Command::Ask(ask.clone())) {
+            self.found(Found::failed(&ask, Text::new(why)));
+        }
+    }
+
+    pub(crate) fn found(&mut self, found: Found) {
+        if let Some(over) = self.over() {
+            over.arrived(found);
+            self.changed = true;
+        }
     }
 
     pub(crate) fn needs_frame(&self) -> bool {
@@ -227,12 +240,13 @@ impl App {
                     self.looks_around = true;
                 }
             }
-            Update::Changes(found) => self.changes_arrived(found),
+            Update::Found(_, found) => self.found(found),
             Update::Event(event) => {
                 // The run may have changed what is on the page.
-                if event == Event::RunSettled && self.page == Page::Diff {
-                    self.read_changes();
+                if event == Event::RunSettled {
+                    self.look();
                 }
+                let reported = matches!(event, Event::Reported(_));
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 // Only the session process carries out effects.
@@ -248,7 +262,7 @@ impl App {
                 if self.page == Page::Ask && self.has_ended() {
                     self.page = Page::Chat;
                 }
-                self.changed |= self.page == Page::Chat;
+                self.changed |= self.page == Page::Chat || reported && self.page == Page::Over;
             }
             Update::Returned(prompt) => {
                 self.chat.returned(&prompt);
@@ -290,6 +304,7 @@ impl App {
         if matches!(self.page, Page::Sessions | Page::Ask) {
             self.page = Page::Chat;
         }
+        self.look();
         self.changed = true;
     }
 
@@ -399,20 +414,36 @@ impl App {
                 }
             }
         }
+        // A key that types something is a command only where nothing is being written.
+        let writes = self.chat.has_draft() && keys::typed(key).is_some();
+        if self.page == Page::Chat
+            && !writes
+            && let Some(entry) = menu::by_key(key)
+        {
+            return self.run(entry);
+        }
         let reply = match self.page {
-            Page::Chat if keys::SESSIONS.is(key) => Reply::Open(Place::Sessions),
-            Page::Chat if keys::DIFF.is(key) => Reply::Open(Place::Diff),
             Page::Chat if keys::SHOW_APPROVAL.is(key) && self.approval.waits() => {
                 self.approval.show();
                 Reply::Redraw
             }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
-            Page::Diff => self.diff.key(key),
-            Page::Help => self.help.key(key),
+            Page::Over => self.over_key(key),
             Page::Ask => return self.answer(key),
         };
         self.obey(reply);
+    }
+
+    fn over_key(&mut self, key: &KeyEvent) -> Reply {
+        let Some((entry, over)) = &mut self.over else {
+            return Reply::Leave;
+        };
+        let closes = keys::ESCAPE.is(key) || entry.key.as_ref().is_some_and(|own| own.is(key));
+        match over.key(key) {
+            Reply::Nothing if closes => Reply::Leave,
+            reply => reply,
+        }
     }
 
     /// A key on the page of an approval. Returns whether it is for the page below.
@@ -459,7 +490,7 @@ impl App {
             (Answer::No, Question::End) => self.page = Page::Chat,
             (Answer::No, Question::Restart) => {
                 self.page = Page::Chat;
-                self.open(Place::Sessions);
+                self.go(Place::Sessions);
             }
             (Answer::Yes, question) => {
                 self.page = Page::Chat;
@@ -491,7 +522,19 @@ impl App {
         self.sent(sent)
     }
 
-    fn open(&mut self, place: Place) {
+    fn run(&mut self, entry: &'static Entry) {
+        match entry.does {
+            Does::Go(place) => self.go(place),
+            Does::Open(overlay) => {
+                self.over = Some((entry, overlay()));
+                self.page = Page::Over;
+                self.look();
+                self.changed = true;
+            }
+        }
+    }
+
+    fn go(&mut self, place: Place) {
         self.page = match place {
             Place::Sessions => {
                 self.sessions.closed();
@@ -499,15 +542,6 @@ impl App {
                     self.sessions.failed();
                 }
                 Page::Sessions
-            }
-            Place::Diff => {
-                self.diff.opened();
-                self.read_changes();
-                Page::Diff
-            }
-            Place::Help => {
-                self.help = Help::default();
-                Page::Help
             }
             Place::New => {
                 let sent = self.desk.open_new();
@@ -544,7 +578,14 @@ impl App {
                     self.changed = true;
                 }
             }
-            Reply::Open(place) => self.open(place),
+            Reply::Go(place) => self.go(place),
+            Reply::Run(name) => match menu::by_name(&name) {
+                Some(entry) => {
+                    self.chat.clear_draft();
+                    self.run(entry);
+                }
+                None => self.say("없는 명령이라 보내지 않았습니다. /도움말에 목록이 있습니다"),
+            },
             Reply::Copy(text) => {
                 self.copied = Some(text);
                 // The terminal does not answer, so this cannot promise more.
@@ -637,8 +678,11 @@ impl App {
                 let folder = folder.as_ref().map(Text::as_str);
                 self.sessions.draw(frame, body, folder, self.desk.id());
             }
-            Page::Diff => self.diff.draw(frame, body),
-            Page::Help => self.help.draw(frame, body),
+            Page::Over => {
+                if let Some((_, over)) = &mut self.over {
+                    over.draw(frame, body, &self.session);
+                }
+            }
             Page::Ask => self.ask.draw(frame, body),
         }
         let buffer = frame.buffer_mut();
@@ -726,17 +770,13 @@ impl App {
                 ("PieCrust", workspace.to_owned(), side.to_owned())
             }
             Page::Sessions => ("세션 고르기", String::new(), self.sessions.position()),
-            // What the agent wrote is nothing to base an approval on.
-            Page::Diff => {
-                let about = self.diff.about();
-                let from = if about.is_empty() {
-                    ""
-                } else {
-                    "샌드박스 안에서 온 내용"
-                };
-                ("바뀐 내용", about, from.to_owned())
-            }
-            Page::Help => ("도움말", String::new(), String::new()),
+            Page::Over => self
+                .over
+                .as_ref()
+                .map_or_else(Default::default, |(_, over)| {
+                    let source = over.source().map_or("", Source::label);
+                    (over.title(), over.about(), source.to_owned())
+                }),
             Page::Ask => ("PieCrust가 묻습니다", String::new(), String::new()),
         };
         let (side, style) = match self.link() {
@@ -781,8 +821,12 @@ impl App {
                 hints
             }
             Page::Sessions => self.sessions.hints(),
-            Page::Diff => self.diff.hints(),
-            Page::Help => self.help.hints(),
+            Page::Over => {
+                let over = self.over.as_ref();
+                let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
+                hints.push(keys::ESCAPE.to("돌아가기"));
+                hints
+            }
             Page::Ask => Ask::hints(),
         };
         paint_hints(buffer, area, &hints);

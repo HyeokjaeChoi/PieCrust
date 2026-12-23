@@ -566,12 +566,24 @@ pub(crate) fn cp08_harness_that_ignores_an_abort_runs_on() -> Tried {
     })
 }
 
+/// The session asks pi for its status, which no test here waits for: `read` passes over that.
+const READ: &str = r#"read() {
+    while command read -r line; do
+        case $line in *'"type":"get_'*) ;; *) for name; do :; done; eval "$name=\$line"; return ;; esac
+    done
+    return 1
+}"#;
+
 /// A harness of the test's own in place of node, as hostile as the test needs.
 pub(crate) fn harness(root: &Root, script: &str) -> Tried<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let node = root.0.join("node");
     fs::create_dir_all(node.join("bin")).map_err(said)?;
-    fs::write(node.join("bin/node"), format!("#!/bin/sh\n{script}\n")).map_err(said)?;
+    fs::write(
+        node.join("bin/node"),
+        format!("#!/bin/sh\n{READ}\n{script}\n"),
+    )
+    .map_err(said)?;
     let executable = fs::Permissions::from_mode(0o755);
     fs::set_permissions(node.join("bin/node"), executable).map_err(said)?;
     Ok(node)
@@ -648,7 +660,7 @@ pub(crate) fn cp08_killed_ui_takes_its_turn_along() -> Tried {
     same("the command", &*output(&stays.session)?, "go")?;
     same("back during the turn", &back.session, &stays.session)?;
     let late = home.open(id())?;
-    same("back after the turn", &late.session, &stays.session)?;
+    stays.until_like(&late)?;
     stays.end()
 }
 

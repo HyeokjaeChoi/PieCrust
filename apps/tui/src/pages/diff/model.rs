@@ -38,7 +38,7 @@ pub(super) struct Line {
 }
 
 #[derive(Default)]
-pub(crate) struct Diff {
+pub(super) struct Diff {
     /// Nothing until it arrives. Then the diff, or why there is none.
     pub(super) found: Option<Result<Changes, Text>>,
     pub(super) lines: Vec<Line>,
@@ -56,13 +56,8 @@ pub(crate) struct Diff {
 }
 
 impl Diff {
-    /// The page is opened. The old text is out of date.
-    pub(crate) fn opened(&mut self) {
-        *self = Self::default();
-    }
-
     /// Keeps the place if the page is already read.
-    pub(crate) fn arrived(&mut self, found: Result<Changes, Text>) {
+    pub(super) fn show(&mut self, found: Result<Changes, Text>) {
         let (top, left) = (self.top, self.left);
         let diff = found.as_ref().map_or("", |changes| changes.diff.as_str());
         self.lines = lines(diff);
@@ -115,7 +110,7 @@ impl Diff {
         self.lines.len().saturating_sub(self.height.max(1))
     }
 
-    pub(crate) fn key(&mut self, key: &KeyEvent) -> Reply {
+    pub(super) fn press(&mut self, key: &KeyEvent) -> Reply {
         let page = self.height.saturating_sub(1).max(1);
         let (mut top, mut left) = (self.top, self.left);
         if keys::UP.is(key) {
@@ -146,8 +141,6 @@ impl Diff {
             left = left.saturating_sub(STEP);
         } else if keys::RIGHT.is(key) {
             left = (left + STEP).min(self.hidden().max(left));
-        } else if keys::ESCAPE.is(key) || keys::DIFF.is(key) {
-            return Reply::Leave;
         } else {
             return Reply::Nothing;
         }

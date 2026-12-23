@@ -1,11 +1,14 @@
 //! Typing, sending and stopping.
 
+use std::collections::HashSet;
+
 use crossterm::event::{KeyCode, KeyModifiers};
-use piecrust_client::Command;
+use piecrust_client::{Ask, Command};
 use piecrust_core::Event;
 use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
+use crate::app::menu::MENU;
 
 fn submitted(text: &str) -> Vec<Command> {
     vec![Command::Submit(text.into())]
@@ -126,7 +129,7 @@ fn cp08_stop_key_does_not_reach_the_session() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
     ui.ctrl('t');
     ui.ctrl('c');
-    assert_eq!(ui.sent(), [Command::Changes, Command::Abort(0)]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(0)]);
 }
 
 #[test]
@@ -164,7 +167,7 @@ fn cp12_one_key_press_closes_the_app_and_loses_the_input() {
 fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
     let mut ui = Ui::new(80, 24);
     for (command, sent) in [
-        ("/변경", vec![Command::Changes]),
+        ("/변경", vec![Command::Ask(Ask::Changes)]),
         ("/sessions ", vec![Command::ListSessions]),
         ("/도움말", vec![]),
     ] {
@@ -245,10 +248,40 @@ fn cp12_key_that_help_names_does_something_else() {
             "{key}:\n{help}"
         );
     }
-    assert!(help.contains("PgUp을 쓰세요"), "{help}");
+    // Every command, and the rest further down.
+    for entry in MENU {
+        assert!(help.contains(&format!("/{}  ", entry.names[0])), "{help}");
+    }
+    for _ in 0..20 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    assert!(ui.screen().contains("PgUp을 쓰세요"), "{}", ui.screen());
     ui.write("?");
+    assert!(ui.screen().contains("새 대화입니다"));
     // Behind other text it is a character like any other.
     ui.write("왜?");
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), submitted("왜?"));
+}
+
+#[test]
+fn cp13_key_of_an_overlay_answers_an_approval_or_types_something() {
+    // What the conversation, an approval, a terminal or tmux makes of Ctrl and a letter.
+    let taken = "abcdehijklmnopquvwxyz";
+    let mut seen = HashSet::new();
+    for entry in MENU {
+        for name in entry.names {
+            assert!(seen.insert(name.to_owned()), "{name}");
+        }
+        for (code, modifiers) in entry.key.iter().flat_map(|key| key.codes) {
+            let free = match code {
+                // The same key with a Korean input source.
+                KeyCode::Char('?') => true,
+                KeyCode::Char(c) => *modifiers == KeyModifiers::CONTROL && !taken.contains(*c),
+                _ => false,
+            };
+            assert!(free, "{}: {code:?}", entry.names[0]);
+            assert!(seen.insert(format!("{code:?} {modifiers:?}")), "{code:?}");
+        }
+    }
 }

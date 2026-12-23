@@ -16,7 +16,7 @@ const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
 pub(crate) struct Key {
     pub(crate) label: &'static str,
     pub(crate) meaning: &'static str,
-    codes: &'static [(KeyCode, KeyModifiers)],
+    pub(crate) codes: &'static [(KeyCode, KeyModifiers)],
 }
 
 impl Key {

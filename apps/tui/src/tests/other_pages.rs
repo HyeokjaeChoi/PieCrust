@@ -1,7 +1,7 @@
 //! The list of sessions and the diff.
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use piecrust_client::{Changes, Command, Open, Update};
+use piecrust_client::{Ask, Changes, Command, Found, Open, Update};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::{attached, entry, id};
@@ -10,7 +10,7 @@ use super::{CTRL, NONE, Ui};
 
 fn changes(diff: &str, cut: Option<&str>) -> Update {
     let (diff, cut) = (Text::new(diff), cut.map(Text::new));
-    Update::Changes(Ok(Changes { diff, cut }))
+    Update::Found(Ask::Changes, Found::Changes(Ok(Changes { diff, cut })))
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn cp12_diff_shows_other_lines_than_git() {
                 \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     assert!(ui.screen().contains("바뀐 내용을 읽는 중입니다"));
     ui.update(changes(diff, None));
     let rows = ui.rows();
@@ -108,7 +108,7 @@ fn cp12_diff_shows_other_lines_than_git() {
     ui.update(Update::Event(Event::RunStarted));
     assert_eq!(ui.sent(), []);
     ui.update(Update::Event(Event::RunSettled));
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     ui.update(changes("", None));
     assert!(ui.screen().contains("바뀐 것이 없습니다"));
     ui.key(KeyCode::Esc, NONE);
@@ -187,7 +187,10 @@ fn cp12_diff_hides_that_something_is_missing() {
     }
     assert!(ui.screen().contains("+ 긴 줄 긴 줄"), "{}", ui.screen());
     // There is none, and that does not look like a workspace without a change.
-    ui.update(Update::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))));
+    ui.update(Update::Found(
+        Ask::Changes,
+        Found::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))),
+    ));
     assert!(ui.screen().contains("git이␛[2J 없습니다"));
     assert!(!ui.screen().contains("바뀐 것이 없습니다"));
     // Nobody can be asked.

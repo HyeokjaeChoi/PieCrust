@@ -135,7 +135,7 @@ impl Desk {
             | Update::Event(_)
             | Update::Returned(_)
             | Update::Approval(_)
-            | Update::Changes(_)
+            | Update::Found(..)
             | Update::Sessions(_) => {}
         }
     }
@@ -185,7 +185,7 @@ impl Desk {
         Ok(())
     }
 
-    /// Stops the run. While the session is idle an abort would end what earlier runs left running,
+    /// Stops the run, or the compaction that the user ordered. While nothing goes on an abort would end what earlier runs left running,
     /// a server for example, so nothing is sent then.
     pub fn stop(&mut self, session: &Session) -> Sent {
         let run = session.run();
@@ -194,6 +194,9 @@ impl Desk {
                 self.send(Command::Abort(run))
             }
             Turn::Waiting | Turn::Running | Turn::Stopping => Err("멈추는 중입니다"),
+            Turn::Idle if session.status().compacting.is_some() && self.stopping != Some(run) => {
+                self.send(Command::Abort(run))
+            }
             Turn::Idle => Err("멈출 작업이 없습니다"),
             Turn::Ended => Err("끝난 세션입니다"),
         }

@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use piecrust_boundary::Started;
-use piecrust_client::{Changes, Command, Open, Update};
+use piecrust_client::{Ask, Changes, Command, Found, Open, Update};
 use piecrust_core::Turn;
 
 use super::fixture::{PATIENCE, Root, Tried, check, done, same};
@@ -221,7 +221,7 @@ pub(crate) fn cp09_diff_without_an_end_holds_up_the_session() -> Tried {
 /// The next answer about the changes.
 fn answered(ui: &mut Ui) -> Tried<Result<Changes, String>> {
     loop {
-        if let Update::Changes(found) = ui.next()? {
+        if let Update::Found(_, Found::Changes(found)) = ui.next()? {
             return Ok(found.map_err(|why| why.as_str().to_owned()));
         }
     }
@@ -233,22 +233,22 @@ pub(crate) fn cp12_diff_goes_to_another_ui_or_never_comes() -> Tried {
     let mut ui = home.open(home.new_session())?;
     let mut other = home.open(Open::Existing(ui.id.clone()))?;
     home.write("ws/new", "one\n")?;
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     let changes = answered(&mut ui)??;
     check(changes.diff.as_str().ends_with("\n+one\n"), "one", &changes)?;
     // Any number of them, and the last answer has what was there when the last was asked for.
     for _ in 0..50 {
-        ui.send(Command::Changes)?;
+        ui.send(Command::Ask(Ask::Changes))?;
     }
     home.write("ws/new", "two\n")?;
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     while !answered(&mut ui)??.diff.as_str().contains("\n+two\n") {}
     // The other one hears of the run and of no diff.
     ui.turn()?;
     while other.session.run() == 0 {
         let update = other.next()?;
         check(
-            !matches!(update, Update::Changes(_)),
+            !matches!(update, Update::Found(..)),
             "the other UI",
             &update,
         )?;
@@ -256,7 +256,7 @@ pub(crate) fn cp12_diff_goes_to_another_ui_or_never_comes() -> Tried {
     ui.end()?;
     other.until_turn(Turn::Ended)?;
     // The process is gone, and the page must not wait for ever.
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     check(answered(&mut ui)?.is_err(), "after the end", "a diff")
 }
 
@@ -264,7 +264,7 @@ pub(crate) fn cp12_session_without_git_does_not_say_why_there_is_no_diff() -> Tr
     let root = Root::new()?;
     let home = Home::new(&root, [done()])?;
     let mut ui = home.open(home.new_session())?;
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     let why = answered(&mut ui)?.err().unwrap_or_default();
     check(why.contains("git init"), "why", &why)?;
     ui.end()

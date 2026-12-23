@@ -6,7 +6,7 @@ use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 
 use super::draft::Draft;
 use super::layout::{Row, Shelf, can_unfold};
-use crate::shared::{Place as Page, Reply, keys, theme};
+use crate::shared::{Reply, keys, theme};
 
 /// A row of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,9 +127,6 @@ impl Chat {
         if keys::ENTER.is(key) {
             return self.submit(session);
         }
-        if keys::HELP.is(key) && !self.has_draft() {
-            return Reply::Open(Page::Help);
-        }
         if keys::OLDER.is(key) || keys::NEWER.is(key) {
             return Reply::redraw_if(self.recall(session, keys::OLDER.is(key)));
         }
@@ -182,24 +179,10 @@ impl Chat {
     /// What a `/` at the start asks for. pi would look for a command of an extension in it, and
     /// send the model what is none, so nothing that looks like a command gets there. A path is
     /// not one: it has a second `/`.
-    fn command(&mut self) -> Option<Reply> {
-        let text = self.draft.text().trim_end();
-        let name = text.strip_prefix('/')?;
-        let page = match name {
-            "변경" | "diff" => Page::Diff,
-            "세션" | "sessions" => Page::Sessions,
-            "도움말" | "help" => Page::Help,
-            "새로" | "new" => Page::New,
-            "종료" | "end" => Page::End,
-            _ if name.split(char::is_whitespace).next()?.contains('/') => return None,
-            _ => {
-                return Some(Reply::Say(
-                    "없는 명령이라 보내지 않았습니다. /세션 /새로 /종료 /변경 /도움말이 있습니다",
-                ));
-            }
-        };
-        self.clear_draft();
-        Some(Reply::Open(page))
+    fn command(&self) -> Option<Reply> {
+        let name = self.draft.text().trim_end().strip_prefix('/')?;
+        let path = name.split(char::is_whitespace).next()?.contains('/');
+        (!path).then(|| Reply::Run(name.to_owned()))
     }
 
     fn submit(&mut self, session: &Session) -> Reply {

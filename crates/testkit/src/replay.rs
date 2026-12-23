@@ -10,7 +10,8 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
-use piecrust_client::{Changes, Command, Desk, Link, Open, SessionEntry, Update};
+use piecrust_client::{Ask, Changes, Command, Desk, Found, Link, Open, SessionEntry, Update};
+use piecrust_core::status::{Compacted, Effort, Order, Report};
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Text, step};
 
 use crate::fixtures;
@@ -221,7 +222,7 @@ impl Process {
 
     fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
         let mut session = Session::default();
-        for event in events {
+        for event in events.into_iter().chain(fixtures::status()) {
             step(&mut session, event);
         }
         self.session = session.clone();
@@ -266,10 +267,11 @@ impl Process {
                     self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
                     self.ask(next)?;
                 }
-                Ok(Command::Changes) => self.tell(Update::Changes(Ok(Changes {
-                    diff: Text::new(&fixtures::large_diff(2, 3)),
-                    cut: None,
-                })))?,
+                Ok(Command::Order(order)) => self.order(order)?,
+                Ok(Command::Ask(ask)) => {
+                    let found = found(&ask);
+                    self.tell(Update::Found(ask, found))?;
+                }
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;
@@ -366,6 +368,30 @@ impl Process {
         Ok(())
     }
 
+    /// As the harness would do it, and at once.
+    fn order(&mut self, order: Order) -> Sent {
+        for effect in self.event(Event::Ordered(order))? {
+            let status = self.session.status();
+            let report = match effect {
+                Effect::Order(Order::Model(id)) => {
+                    let mut models = status.models.iter();
+                    Report::Uses {
+                        model: models.find(|model| model.id.as_str() == id).cloned(),
+                        effort: status.effort.unwrap_or(Effort::Medium),
+                    }
+                }
+                Effect::Order(Order::Effort(effort)) => Report::Effort(effort),
+                Effect::Order(Order::Compact) => Report::Compacted(Compacted::Done {
+                    before: 48_200,
+                    after: Some(6_100),
+                }),
+                _ => continue,
+            };
+            self.event(Event::Reported(report))?;
+        }
+        Ok(())
+    }
+
     fn ask(&self, at: usize) -> Sent {
         match fixtures::questions().into_iter().nth(at) {
             Some((question, _)) => self.tell(Update::Approval(approval::Event::Asked(question))),
@@ -381,6 +407,16 @@ impl Process {
         self.event(Event::AbortConfirmed)?;
         self.event(Event::RunSettled)?;
         Ok(())
+    }
+}
+
+/// An answer to each question that a UI can ask.
+fn found(ask: &Ask) -> Found {
+    match ask {
+        Ask::Changes => Found::Changes(Ok(Changes {
+            diff: Text::new(&fixtures::large_diff(2, 3)),
+            cut: None,
+        })),
     }
 }
 

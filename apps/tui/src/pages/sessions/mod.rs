@@ -113,7 +113,7 @@ impl Sessions {
                     let id = entry.id.as_str().to_owned();
                     Reply::Send(Command::Open(Open::Existing(id)))
                 }
-                None => Reply::Open(Place::New),
+                None => Reply::Go(Place::New),
             };
         } else if keys::ESCAPE.is(key) || keys::SESSIONS.is(key) {
             return Reply::Leave;

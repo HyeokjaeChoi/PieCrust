@@ -27,11 +27,6 @@ struct Changed {
 }
 
 impl Diff {
-    /// What was here belongs to another session.
-    pub(crate) fn forget(&mut self) {
-        *self = Self::default();
-    }
-
     pub(crate) fn asked(&mut self) {
         self.reading = true;
     }

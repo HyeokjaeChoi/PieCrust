@@ -53,7 +53,7 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
             if during % 2 == 0 {
                 ui.until_turn(Turn::Idle)?;
                 let after = home.open(id.clone())?;
-                same("a UI that stayed", &ui.session, &after.session)?;
+                ui.until_like(&after)?;
                 return Ok(during);
             }
         }
@@ -70,7 +70,7 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
     check(during > 0, "UIs that attached during the turn", during)?;
 
     let mut last = home.open(id)?;
-    same("the last UI", &last.session, &first.session)?;
+    first.until_like(&last)?;
     // Both may speak, and each sees what the other said.
     last.submit("from the other")?;
     first.until(|session| words(session).contains(&"> from the other".to_owned()))?;
@@ -492,7 +492,7 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
     }
     sleeps.until(|session| notices(session).last() == Some(&"the end"))?;
     let late = home.open(Open::Existing(id))?;
-    same("the two", &sleeps.session, &late.session)?;
+    sleeps.until_like(&late)?;
     sleeps.end()
 }
 
@@ -526,7 +526,11 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     same("half of the session", deaf.receive()?, None)?;
     // It answered, or it would have come back since.
     lives.send(Command::Submit("again".to_owned()))?;
-    let next = lives.next()?;
+    let mut next = lives.next()?;
+    // What the turn has cost may have come only now.
+    while matches!(next, Update::Event(Event::Reported(_))) {
+        next = lives.next()?;
+    }
     let submitted = Event::Submit("again".to_owned());
     check(next == Update::Event(submitted), "the UI that lives", next)?;
     home.open(Open::Existing(id.to_string()))?;

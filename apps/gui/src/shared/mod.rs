@@ -1,6 +1,7 @@
 //! What every page may use.
 
 pub(crate) mod kit;
+pub(crate) mod panel;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;

@@ -24,6 +24,8 @@
 | CP-12 | 한 사이클이 UI마다 끝까지 돈다 | 제품을 쓸 수 없다 | 실제 바이너리와 pi, 가짜 모델 서버와 git 서버 e2e | 예약된 실제 모델 시험 | M2b 대화, M3 TUI 승인, M5 GUI |
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. 뿌리에서 호스트의 git을 부르는 `gh` 같은 이름은 거부한다. 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
+| CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
+| CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도가 쓰이고 세션을 다시 열어도 남는다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -51,6 +53,7 @@ M3의 `policy::git`과 `policy::push`가 더한 것은 git의 요청과 GitHub�
 M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `boundary::journal`이 정하는 부분이다. 저장된 `Action`과 수행하라고 내보낸 `Action`이 같은지(CP-01), 승인과 디스크의 의도 기록 없이 수행하라고 하지 않는지(CP-02), 죽은 뒤 다시 하지 않는지(CP-03), 중단과 승인의 경합(CP-08), 두 UI의 답과 재시작 전의 답(CP-11), 질문이 바뀌었을 때 화면에 적을 것과 승인을 받지 않는 시간의 값(CP-13)이다. 세션 프로세스를 실제로 죽이는 줄은 `cp03_action_runs_again_`과 `cp03_killed_process_`이고, 수행은 파일에 한 줄을 적는 가짜다. 실제 push와 호스트 명령, 화면에 그린 필드, 만료 시계, UI 연결, 그 시간 동안 누른 키를 버리는 일(CP-13)은 그것을 만드는 PR이 더한다. 기록 쓰기가 도중에 실패하는 줄은 파일 크기 제한을 쓰므로 Windows에는 없다.
 M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분이다. `proxy`의 테스트는 요청 하나하나를 본다. 기다리는 push가 LLM 요청을 막지 않는지, 저장한 pack의 상한과 수명, 침묵하거나 끝없이 말하는 상대, 물어보기 전에 열리는 host다. `boundary::approvals`의 테스트는 순서를 본다. 진짜 git client와 `git http-backend` 사이에 실제 proxy, 실제 승인 기록, 실제 상태기계를 두고, TLS와 host 이름만 가짜다. 의도 기록, 전송, 결과 기록, 알림의 순서(CP-02), 다섯 시점에서 죽인 세션 프로세스와 그다음 프로세스(CP-03), 승인 앞뒤에 떠난 client와 중단(CP-02, CP-03), 꽉 찬 디스크(CP-02), 표식 token(CP-06), host 질문(CP-07), 늦거나 읽지 않는 UI(CP-11)를 본다. git과 프로세스 그룹을 쓰므로 Windows는 M4에 더한다.
 M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS에만 있고 Linux와 Windows는 M4에 더한다.
+M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -906,3 +909,13 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-08 | `cp08_command_outlives_an_abort_or_whoever_asked_for_it` | macos |
 | CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | macos |
 | CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | macos |
+| CP-09 | `cp09_status_of_the_harness_is_misread` | all |
+| CP-09 | `cp09_status_from_inside_grows_without_end` | all |
+| CP-13 | `cp13_key_of_an_overlay_answers_an_approval_or_types_something` | all |
+| CP-16 | `cp16_order_reaches_the_harness_that_it_does_not_offer` | all |
+| CP-16 | `cp16_order_or_question_is_said_to_pi_in_other_words` | all |
+| CP-16 | `cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped` | all |
+| CP-16 | `cp16_status_stays_after_what_it_tells_of` | all |
+| CP-16 | `cp16_number_of_tokens_or_price_is_misread` | all |
+| CP-10 | `cp10_what_comes_from_inside_looks_checked` | all |
+| CP-16 | `cp16_two_efforts_have_the_same_name` | all |

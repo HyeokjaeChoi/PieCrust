@@ -1,0 +1,7 @@
+{"Submit":"가\n\"\u001b"}
+{"Abort":2}
+{"Order":{"Model":"m"}}
+{"Ask":"Changes"}
+{"Answer":{"id":{"session":"0123456789abcdef","process":18446744073709551615,"number":2},"unknown":1,"answer":"Approve"}}
+{"Answer":{"id":{"session":"0123456789abcdef","process":18446744073709551615,"number":2},"unknown":0,"answer":"Deny"}}
+"Pong"

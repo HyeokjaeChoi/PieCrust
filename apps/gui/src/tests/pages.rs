@@ -58,7 +58,7 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
 fn cp12_gui_diff_shows_other_lines_than_git() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     assert!(ui.shows("바뀐 내용을 읽는 중입니다"));
     ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
@@ -86,13 +86,19 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
 fn cp12_gui_diff_hides_that_something_is_missing() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");
-    ui.update(Update::Changes(Ok(Changes {
-        diff: Text::new(&fixtures::large_diff(1, 3)),
-        cut: Some(Text::new("너무 깁니다. 여기까지만")),
-    })));
+    ui.update(Update::Found(
+        Ask::Changes,
+        Found::Changes(Ok(Changes {
+            diff: Text::new(&fixtures::large_diff(1, 3)),
+            cut: Some(Text::new("너무 깁니다. 여기까지만")),
+        })),
+    ));
     assert!(ui.shows("너무 깁니다. 여기까지만") && ui.shows(Changes::LEFT_OUT));
     // There is none, and that does not look like a workspace without a change.
-    ui.update(Update::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))));
+    ui.update(Update::Found(
+        Ask::Changes,
+        Found::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))),
+    ));
     assert!(ui.shows("git이␛[2J 없습니다"));
     assert!(!ui.shows("바뀐 것이 없습니다") && !ui.shows("너무 깁니다. 여기까지만"));
     // Nobody can be asked.
@@ -187,7 +193,7 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     // The run may have changed the files again.
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     assert!(ui.shows("src/file0.rs") && ui.shows("다시 읽는 중"));
     ui.changes(&fixtures::large_diff(1, 3));
     assert!(!ui.shows("다시 읽는 중") && !ui.shows("src/file1.rs"));
@@ -197,7 +203,7 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     ui.events(fixtures::prompt("더 고쳐 줘"));
     drop(ui.sent());
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     ui.changes(&fixtures::large_diff(12, 3));
     assert!(ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");

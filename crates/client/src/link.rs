@@ -6,7 +6,9 @@ use std::{io::Read, thread};
 
 use piecrust_core::{Event, Text};
 use piecrust_protocol::approval::{self, RequestId};
-use piecrust_protocol::{Attached, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi};
+use piecrust_protocol::{
+    Ask, Attached, Found, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi,
+};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
@@ -69,8 +71,8 @@ struct Seat {
     asked: Option<ToSession>,
     /// The question that came over this connection and waits.
     question: Option<RequestId>,
-    /// They were asked for and have not come.
-    wants_changes: bool,
+    /// What was asked for and has not come.
+    asks: Vec<Ask>,
     /// The end of the session was shown.
     over: bool,
 }
@@ -161,12 +163,20 @@ impl Link {
                 self.ask(ToSession::Abort(run));
                 Ok(())
             }
-            Command::Changes => {
+            Command::Order(order) => {
+                if let Some(seat) = &mut self.seat {
+                    seat.connection.send(&ToSession::Order(order));
+                }
+                Ok(())
+            }
+            Command::Ask(ask) => {
                 let Some(seat) = &mut self.seat else {
-                    return self.no_changes();
+                    return self.not_found(vec![ask]);
                 };
-                seat.connection.send(&ToSession::Changes);
-                seat.wants_changes = true;
+                seat.connection.send(&ToSession::Ask(ask.clone()));
+                if !seat.asks.contains(&ask) {
+                    seat.asks.push(ask);
+                }
                 Ok(())
             }
             Command::Answer {
@@ -300,9 +310,9 @@ impl Link {
                 self.tell(Update::Approval(event))?;
                 Ok(true)
             }
-            ToUi::Changes(changes) => {
-                seat.wants_changes = false;
-                self.tell(Update::Changes(changes))?;
+            ToUi::Found { ask, found } => {
+                seat.asks.retain(|other| *other != ask);
+                self.tell(Update::Found(ask, found))?;
                 Ok(true)
             }
             // Without the UI: whether its user does anything makes no difference.
@@ -320,9 +330,7 @@ impl Link {
             return Ok(true);
         };
         self.give_back(seat.sent)?;
-        if seat.wants_changes {
-            self.no_changes()?;
-        }
+        self.not_found(seat.asks)?;
         if seat.over {
             return Ok(true);
         }
@@ -360,9 +368,14 @@ impl Link {
         Ok(false)
     }
 
-    fn no_changes(&self) -> Result<(), Gone> {
-        let why = "세션이 끝나서 바뀐 내용을 읽을 수 없습니다. 세션을 다시 열면 볼 수 있습니다";
-        self.tell(Update::Changes(Err(Text::new(why))))
+    /// So that nothing on the screen waits for ever.
+    fn not_found(&self, asks: Vec<Ask>) -> Result<(), Gone> {
+        for ask in asks {
+            let why = "세션이 끝나서 읽을 수 없습니다. 세션을 다시 열면 볼 수 있습니다";
+            let found = Found::failed(&ask, Text::new(why));
+            self.tell(Update::Found(ask, found))?;
+        }
+        Ok(())
     }
 
     /// Nobody can tell whether the session process has read these. The user can, on the screen.
@@ -382,7 +395,7 @@ impl Seat {
             sent: Vec::new(),
             asked: None,
             question: None,
-            wants_changes: false,
+            asks: Vec::new(),
             over: false,
         }
     }

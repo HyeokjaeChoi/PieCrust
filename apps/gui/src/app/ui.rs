@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::panels::{Panel, Place, Side};
 use super::{App, Dialog, Question};
 use crate::features::approval;
-use crate::pages::{chat, diff, sessions};
+use crate::pages::{chat, sessions};
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
@@ -186,7 +186,7 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
 fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
-    let sign = (shown.sign)(app);
+    let sign = shown.sign.and_then(|sign| sign(app));
     let name = match &sign {
         Some(sign) => format!("{}, {}", shown.name, sign.words),
         None => shown.name.to_owned(),
@@ -325,12 +325,6 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         );
     }
     menu.build(k, layers)
-}
-
-pub(super) fn changes(app: &App, k: &Rc<Kit>, place: Place) -> El {
-    let covers = place.covers.then_some(place.inset);
-    let page = diff::view(app, k, App::diff_port(), place.width, covers);
-    col().key("changes").min_h(0.0).w(place.width).child(page)
 }
 
 fn close(app: &mut App, tx: &mut Tx) {

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::status::{Compacted, Compacting, Order, Question, Report, Status, tokens};
 use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};
 
 /// Blocks or tool calls that may be open at once. More are left out.
@@ -14,12 +15,14 @@ const MAX_CALL: usize = 1 << 10;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     // From a person.
-    /// Send a prompt. During a run it waits for the end of that run. While the session is
-    /// [`Turn::Stopping`] or [`Turn::Ended`] it does nothing, so check first and keep the input.
+    /// Send a prompt. During a run it waits for the end of that run. It does nothing unless
+    /// [`Session::takes_prompts`], so check first and keep the input.
     Submit(String),
     /// Stop the run and everything queued. It counts while the session is [`Turn::Idle`] too: that
     /// the harness rests is only what the harness says.
     Abort,
+    /// Tell the harness something else. It does nothing unless [`Session::takes`].
+    Ordered(Order),
 
     // From the process that runs the harness.
     HarnessExited,
@@ -80,6 +83,8 @@ pub enum Event {
     },
     Notice(String),
     Problem(String),
+    /// Something about the harness or an extension that stays true until the next report.
+    Reported(Report),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +125,8 @@ pub enum Effect {
     DismissDialog {
         id: String,
     },
+    Order(Order),
+    Ask(Question),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +158,8 @@ pub struct Session {
     blocks: BTreeMap<u32, ItemId>,
     /// Tool calls without a result.
     tools: BTreeMap<String, ItemId>,
+    #[serde(default)]
+    status: Status,
 }
 
 impl Session {
@@ -168,6 +177,25 @@ impl Session {
         &self.transcript
     }
 
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    /// Whether [`Event::Submit`] does anything now.
+    pub fn takes_prompts(&self) -> bool {
+        let compacts = self.status.compacting == Some(Compacting::Ordered);
+        !compacts && !matches!(self.turn, Turn::Stopping | Turn::Ended)
+    }
+
+    /// Whether [`Event::Ordered`] does anything now with this order. A compaction would end a run.
+    pub fn takes(&self, order: &Order) -> bool {
+        let fits = match order {
+            Order::Compact => self.turn == Turn::Idle,
+            Order::Model(_) | Order::Effort(_) => self.turn != Turn::Ended,
+        };
+        fits && self.status.offers(order)
+    }
+
     /// The same conversation for a harness that has just started. Nothing is open any more.
     #[must_use]
     pub fn resumed(mut self) -> Self {
@@ -183,9 +211,11 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
     match event {
         Event::Submit(text) => return session.submit(text),
         Event::Abort => return session.abort(),
+        Event::Ordered(order) => return session.order(order),
         Event::HarnessExited => {
             session.turn = Turn::Ended;
             session.cut_open_items();
+            session.status.rest();
         }
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
@@ -204,6 +234,7 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
                 session.turn = Turn::Waiting;
             }
             session.come_to_rest();
+            return vec![Effect::Ask(Question::Usage)];
         }
         Event::UserMessage(text) => session.say(Item::User(Text::new(&text))),
         Event::MessageStarted => session.cut_blocks(),
@@ -221,7 +252,10 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::BlockFinished { block, content } => {
             session.edit_block(block, |item| fill(item, content, Progress::Streaming));
         }
-        Event::MessageFinished { blocks, end } => session.message_finished(blocks, end),
+        Event::MessageFinished { blocks, end } => {
+            session.message_finished(blocks, end);
+            return vec![Effect::Ask(Question::Usage)];
+        }
         Event::ToolStarted { call, name, input } => session.tool_started(call, &name, &input),
         Event::ToolOutput { call, output } => {
             session.edit_tool(&call, |tool| tool.output = Text::new(&output));
@@ -248,16 +282,18 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
         }
         Event::Notice(text) => session.say(Item::Notice(Text::new(&text))),
         Event::Problem(text) => session.say(Item::Problem(Text::new(&text))),
+        Event::Reported(report) => return session.reported(report),
     }
     Vec::new()
 }
 
 impl Session {
     fn submit(&mut self, text: String) -> Vec<Effect> {
-        match self.turn {
-            Turn::Stopping | Turn::Ended => return Vec::new(),
-            Turn::Idle => self.turn = Turn::Waiting,
-            Turn::Waiting | Turn::Running => {}
+        if !self.takes_prompts() {
+            return Vec::new();
+        }
+        if self.turn == Turn::Idle {
+            self.turn = Turn::Waiting;
         }
         self.prompts = self.prompts.saturating_add(1);
         vec![Effect::SendPrompt(text)]
@@ -271,6 +307,49 @@ impl Session {
                 self.send_abort()
             }
         }
+    }
+
+    fn order(&mut self, order: Order) -> Vec<Effect> {
+        if !self.takes(&order) {
+            return Vec::new();
+        }
+        if order == Order::Compact {
+            // Now, so that no prompt slips in before the harness says it.
+            self.status.compacting = Some(Compacting::Ordered);
+        }
+        vec![Effect::Order(order)]
+    }
+
+    fn reported(&mut self, report: Report) -> Vec<Effect> {
+        let mut follows = Vec::new();
+        match &report {
+            Report::Compacted(Compacted::Done { before, after }) => {
+                let after =
+                    after.map_or_else(String::new, |after| format!(", 지금 약 {}", tokens(after)));
+                let line = format!(
+                    "앞의 대화를 요약해 줄였습니다. 전 {} 토큰{after}",
+                    tokens(*before)
+                );
+                self.say(Item::Notice(Text::new(&line)));
+                follows.push(Effect::Ask(Question::Usage));
+            }
+            Report::Compacted(Compacted::Failed(why)) => self.say(Item::Problem(Text::new(why))),
+            Report::Switched => {
+                follows.extend([Effect::Ask(Question::Uses), Effect::Ask(Question::Usage)])
+            }
+            Report::Uses { .. }
+            | Report::Effort(_)
+            | Report::Models(_)
+            | Report::Efforts(_)
+            | Report::Usage(_)
+            | Report::Compacting(_)
+            | Report::Compacted(Compacted::Stopped)
+            | Report::Retrying(_)
+            | Report::Retried
+            | Report::Note { .. } => {}
+        }
+        self.status.take(report);
+        follows
     }
 
     fn send_abort(&mut self) -> Vec<Effect> {
@@ -308,6 +387,7 @@ impl Session {
         if rests {
             self.turn = Turn::Idle;
             self.run += 1;
+            self.status.rest();
         }
     }
 

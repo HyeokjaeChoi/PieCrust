@@ -1,21 +1,25 @@
 //! The panels at both sides of the conversation. Each one is an icon, a shortcut and a page.
 //!
-//! A new panel is a slice in `pages`, its state in [`App`] and one entry in [`PANELS`]. The icon,
-//! its tooltip, the shortcut, the help, the width and what is remembered follow from the entry.
+//! A new panel is a slice in `pages`, a module below this one with its [`Panel`], and one line
+//! each in [`PANELS`], in [`Beside`] and in [`Beside::arrived`]. The icon, its tooltip, the
+//! shortcut, the help, the width and what is remembered follow from the [`Panel`].
 //! An entry means that the panel works: there is no icon for one that is still to come.
 //! An approval is not a panel. It covers all of them.
+
+mod changes;
+mod sessions;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use piecrust_client::LayoutFile;
+use piecrust_client::{Found, LayoutFile};
 
-use super::{App, ui};
-use crate::pages::{diff, sessions};
+use super::App;
+use crate::pages::diff::Diff;
 use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
-use crate::shared::kit::{El, FILE_DIFF, Icon, Kit, SIDEBAR, Sign, Tx};
+use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
 
 /// Left says which conversation, right what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,9 +40,9 @@ pub(super) struct Panel {
     /// a panel on the right covers it.
     pub width: (f32, f32, f32),
     /// What the icon says while the panel is closed, too.
-    pub sign: fn(&App) -> Option<Sign>,
+    pub sign: Option<fn(&App) -> Option<Sign>>,
     /// Asks for what the panel shows. It runs when the panel opens. On the right it also
-    /// runs when a run has settled, open or not, for the sign.
+    /// runs when a run has settled, if the panel is open or has a sign.
     pub read: fn(&mut App),
     pub focus: fn(&mut Tx),
     pub view: fn(&App, &Rc<Kit>, Place) -> El,
@@ -54,48 +58,22 @@ pub(super) struct Place {
     pub covers: bool,
 }
 
-const SESSIONS: Panel = Panel {
-    id: "sessions",
-    side: Side::Left,
-    name: "세션 목록",
-    icon: &SIDEBAR,
-    key: ("B", false),
-    width: (208.0, 256.0, 400.0),
-    sign: |app| {
-        let waiting = app.sessions.waiting();
-        (waiting > 0).then(|| Sign {
-            count: Some(waiting),
-            urgent: true,
-            words: format!("승인 대기 {waiting}"),
-        })
-    },
-    read: App::list,
-    focus: sessions::focus,
-    view: ui::list,
-};
-
-const CHANGES: Panel = Panel {
-    id: "changes",
-    side: Side::Right,
-    name: "바뀐 내용",
-    icon: &FILE_DIFF,
-    key: ("D", true),
-    width: (440.0, 640.0, 1600.0),
-    sign: |app| {
-        let files = app.diff.files();
-        (files > 0).then(|| Sign {
-            count: Some(files),
-            urgent: false,
-            words: format!("파일 {files}개"),
-        })
-    },
-    read: App::read_changes,
-    focus: diff::focus,
-    view: ui::changes,
-};
-
 /// In the order of their icons.
-pub(super) static PANELS: [Panel; 2] = [SESSIONS, CHANGES];
+pub(super) static PANELS: &[Panel] = &[sessions::PANEL, changes::PANEL];
+
+/// What the panels on the right hold of the open session. With another session it begins anew.
+#[derive(Default)]
+pub(super) struct Beside {
+    changes: Diff,
+}
+
+impl Beside {
+    pub(super) fn arrived(&mut self, found: Found) {
+        match found {
+            Found::Changes(found) => self.changes.arrived(found),
+        }
+    }
+}
 
 /// The panel that a side shows, or showed last.
 struct Dock {
@@ -304,7 +282,7 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{CHANGES, El, Icon, Panel, SESSIONS, Side, Sign};
+    use super::{El, Icon, Panel, Side, Sign, changes, sessions};
     use crate::shared::kit::el;
     use crate::shared::kit::planned::{BOOK, BRANCH, FOLDERS, PLUG, TERMINAL};
 
@@ -321,7 +299,7 @@ pub(super) mod planned {
             icon,
             key: (key, true),
             width: (240.0, 320.0, 640.0),
-            sign: |_| None,
+            sign: None,
             read: |_| {},
             focus: |_| {},
             view: |_, _, _| -> El { el() },
@@ -329,26 +307,26 @@ pub(super) mod planned {
     }
 
     pub(crate) static PLANNED: [Panel; 7] = [
-        SESSIONS,
+        sessions::PANEL,
         panel("files", "파일", &FOLDERS, "E"),
         Panel {
-            sign: |_| Some(sign(Some(3), "바뀐 파일 3")),
-            ..CHANGES
+            sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
+            ..changes::PANEL
         },
         panel("environment", "실행 환경과 브랜치", &BRANCH, "G"),
         Panel {
-            sign: |_| Some(sign(Some(2), "실행 중 2")),
+            sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
             ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
         },
         panel("memory", "메모리와 지침", &BOOK, "M"),
         Panel {
-            sign: |_| {
+            sign: Some(|_| {
                 let lost = sign(None, "연결 끊김 1");
                 Some(Sign {
                     urgent: true,
                     ..lost
                 })
-            },
+            }),
             ..panel("mcp", "MCP 연결", &PLUG, "K")
         },
     ];
@@ -382,7 +360,7 @@ mod tests {
 
     #[test]
     fn cp12_gui_panels_leave_no_room_for_the_conversation() {
-        let mut layout = Layout::new(&PANELS, None);
+        let mut layout = Layout::new(PANELS, None);
         layout.show(&PANELS[1], true);
         for wish in [None, Some(0.0), Some(9999.0), Some(f32::NAN)] {
             layout.resize(&PANELS[0], wish);
@@ -402,7 +380,7 @@ mod tests {
     #[test]
     fn cp12_gui_next_window_forgets_the_panels() {
         let open = |text: &str| {
-            let mut layout = Layout::new(&PANELS, None);
+            let mut layout = Layout::new(PANELS, None);
             layout.remember(text);
             layout
         };

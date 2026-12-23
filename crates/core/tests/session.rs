@@ -1,8 +1,13 @@
 //! CP-08, CP-09 and CP-10 in the session state. Each name says what is broken when it fails.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use piecrust_core::{Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Turn, step};
+use piecrust_core::status::{
+    Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage, tokens,
+};
+use piecrust_core::{
+    Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Source, Text, Turn, step,
+};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::test_runner::Config;
@@ -437,6 +442,250 @@ fn cp10_raw_text_gets_into_the_session() {
     assert_eq!(all.matches('␛').count(), 11, "{all}");
 }
 
+fn report(session: &mut Session, report: Report) -> Vec<Effect> {
+    step(session, Event::Reported(report))
+}
+
+fn order(session: &mut Session, order: Order) -> Vec<Effect> {
+    step(session, Event::Ordered(order))
+}
+
+fn model(id: &str) -> Model {
+    Model {
+        id: Text::new(id),
+        name: Text::new("M"),
+    }
+}
+
+#[test]
+fn cp16_order_reaches_the_harness_that_it_does_not_offer() {
+    let mut session = Session::default();
+    let to = |id: &str| Order::Model(id.into());
+    let high = Order::Effort(Effort::High);
+    // Nothing is known yet.
+    assert_eq!(order(&mut session, to("a")), []);
+    assert_eq!(order(&mut session, high.clone()), []);
+    report(&mut session, Report::Models(vec![model("a"), model("b")]));
+    report(
+        &mut session,
+        Report::Efforts(vec![Effort::Off, Effort::High]),
+    );
+    assert_eq!(order(&mut session, to("c")), []);
+    assert_eq!(order(&mut session, Order::Effort(Effort::Max)), []);
+    assert_eq!(order(&mut session, to("b")), [Effect::Order(to("b"))]);
+    // It takes them during a run too, and from then on.
+    step(&mut session, Event::RunStarted);
+    assert_eq!(
+        order(&mut session, high.clone()),
+        [Effect::Order(high.clone())]
+    );
+    // The order itself changes nothing on the screen: the harness may refuse it.
+    assert_eq!(
+        (session.status().effort, &session.status().model),
+        (None, &None)
+    );
+    // Only then can it tell which efforts the new model has.
+    assert_eq!(
+        report(&mut session, Report::Switched),
+        [Effect::Ask(Question::Uses), Effect::Ask(Question::Usage)]
+    );
+    let uses = Report::Uses {
+        model: Some(model("b")),
+        effort: Effort::Low,
+    };
+    report(&mut session, uses);
+    report(&mut session, Report::Effort(Effort::High));
+    assert_eq!(session.status().model, Some(model("b")));
+    assert_eq!(session.status().effort, Some(Effort::High));
+    step(&mut session, Event::HarnessExited);
+    assert_eq!(order(&mut session, high), []);
+    // The next harness says all of it anew.
+    assert_eq!(session.resumed().status(), Session::default().status());
+}
+
+#[test]
+fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
+    let mut session = after(running());
+    // It would end the run.
+    assert_eq!(order(&mut session, Order::Compact), []);
+    step(&mut session, Event::RunSettled);
+    let compact = [Effect::Order(Order::Compact)];
+    assert_eq!(order(&mut session, Order::Compact), compact);
+    // Before the harness has said a word of it.
+    assert!(!session.takes_prompts());
+    assert_eq!(step(&mut session, Event::Submit("p".into())), []);
+    assert_eq!(order(&mut session, Order::Compact), []);
+    report(&mut session, Report::Compacting(Compacting::Ordered));
+    let done = Report::Compacted(Compacted::Done {
+        before: 48_200,
+        after: Some(6_100),
+    });
+    assert_eq!(
+        report(&mut session, done),
+        [Effect::Ask(Question::Usage)],
+        "the old use of the context stays on the screen"
+    );
+    assert_eq!(
+        lines(&session),
+        ["notice 앞의 대화를 요약해 줄였습니다. 전 48.2k 토큰, 지금 약 6.1k"]
+    );
+    assert!(session.takes_prompts());
+
+    let failed = Report::Compacted(Compacted::Failed("too small".into()));
+    order(&mut session, Order::Compact);
+    report(&mut session, failed);
+    // The answer to the command says it again.
+    report(&mut session, Report::Compacted(Compacted::Stopped));
+    assert_eq!(lines(&session)[1..], ["problem too small"]);
+    assert!(session.takes_prompts());
+
+    // The harness never says that it is over.
+    order(&mut session, Order::Compact);
+    assert_eq!(step(&mut session, Event::Abort), [Effect::SendAbort]);
+    step(&mut session, Event::AbortConfirmed);
+    assert_eq!(session.turn(), Turn::Idle);
+    assert!(session.takes_prompts());
+
+    // One that the harness begins by itself belongs to a run, and prompts wait for that.
+    step(&mut session, Event::RunStarted);
+    report(&mut session, Report::Compacting(Compacting::Full));
+    assert!(session.takes_prompts());
+    step(&mut session, Event::HarnessExited);
+    assert_eq!(session.status().compacting, None);
+}
+
+#[test]
+fn cp16_status_stays_after_what_it_tells_of() {
+    let mut session = after(running());
+    let retry = Retry {
+        attempt: 1,
+        most: 3,
+        reason: Text::new("529"),
+    };
+    for ends in [
+        Event::Reported(Report::Retried),
+        Event::RunSettled,
+        Event::HarnessExited,
+    ] {
+        report(&mut session, Report::Retrying(retry.clone()));
+        assert_eq!(session.status().retry, Some(retry.clone()));
+        step(&mut session, ends);
+        assert_eq!(session.status().retry, None);
+    }
+    // The harness counts for each message and again at the end, when nothing changes any more.
+    let mut session = after(running());
+    let message = Event::MessageFinished {
+        blocks: Vec::new(),
+        end: MessageEnd::Complete,
+    };
+    let usage = [Effect::Ask(Question::Usage)];
+    assert_eq!(step(&mut session, message), usage);
+    assert_eq!(step(&mut session, Event::RunSettled), usage);
+}
+
+#[test]
+fn cp16_number_of_tokens_or_price_is_misread() {
+    let words = [0, 999, 1_000, 12_345, 999_999, 1_250_000].map(tokens);
+    assert_eq!(words, ["0", "999", "1.0k", "12.3k", "999.9k", "1.2M"]);
+    let dollars = |cost| {
+        let usage = Usage {
+            cost,
+            ..Usage::default()
+        };
+        usage.dollars()
+    };
+    let costs = [0, 1_234, 9_999, 10_000, 1_234_567].map(dollars);
+    assert_eq!(costs, ["$0.0000", "$0.0012", "$0.0100", "$0.01", "$1.23"]);
+    let percent = |tokens, window| Context { tokens, window }.percent();
+    assert_eq!(percent(Some(50_100), 200_000), Some(25));
+    assert_eq!(percent(Some(1), 0), None);
+    assert_eq!(percent(None, 200_000), None);
+}
+
+#[test]
+fn cp10_what_comes_from_inside_looks_checked() {
+    let (outside, inside) = (Source::Outside, Source::Inside);
+    assert!(outside.label().contains("밖에서 확인한"));
+    assert!(outside.words().contains("밖에서 확인한"));
+    assert!(inside.label().contains("안에서 온"));
+    assert!(inside.words().contains("안에서 온") && inside.words().contains("승인의 근거가 아닙"));
+}
+
+#[test]
+fn cp16_two_efforts_have_the_same_name() {
+    let efforts = [
+        Effort::Off,
+        Effort::Minimal,
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::XHigh,
+        Effort::Max,
+    ];
+    let names = efforts.map(Effort::words);
+    assert_eq!(BTreeSet::from(names).len(), names.len());
+}
+
+#[test]
+fn cp09_status_from_inside_grows_without_end() {
+    let mut session = Session::default();
+    let note = |key: &str, text: Option<String>| Report::Note {
+        key: key.into(),
+        text,
+    };
+    for n in 0..100 {
+        report(
+            &mut session,
+            note(&n.to_string(), Some("가".repeat(1 << 20))),
+        );
+    }
+    let status = session.status();
+    assert_eq!(status.notes().count(), 16);
+    let long = |(_, text): (_, &Text)| text.as_str().len();
+    let longest = status.notes().map(long).max();
+    assert!(longest.is_some_and(|longest| (16_000..17_000).contains(&longest)));
+    // What is there can still change and go, and then there is room again.
+    report(&mut session, note("0", Some("\u{1b}[2J".into())));
+    report(&mut session, note("1", None));
+    report(&mut session, note("new", Some("n".into())));
+    report(&mut session, note("newer", Some("n".into())));
+    report(&mut session, note(&"k".repeat(65), None));
+    let status = session.status();
+    assert_eq!(status.note("0").map(Text::as_str), Some("␛[2J"));
+    assert_eq!(status.note("new").map(Text::as_str), Some("n"));
+    assert_eq!((status.note("1"), status.note("newer")), (None, None));
+    let mut other = Session::default();
+    report(&mut other, note(&"k".repeat(65), Some("n".into())));
+    assert_eq!(other.status().notes().count(), 0);
+    report(&mut other, note(&"k".repeat(64), Some("n".into())));
+    assert_eq!(other.status().notes().count(), 1);
+
+    let long = "m".repeat(201);
+    let models: Vec<Model> = (0..100).map(|n| model(&n.to_string())).collect();
+    report(
+        &mut session,
+        Report::Models([vec![model(&long), model("")], models].concat()),
+    );
+    assert_eq!(session.status().models.len(), 64);
+    assert_eq!(session.status().models[0], model("0"));
+    let uses = Report::Uses {
+        model: Some(model(&long)),
+        effort: Effort::Off,
+    };
+    report(&mut session, uses);
+    assert_eq!(session.status().model, None);
+    report(&mut session, Report::Efforts(vec![Effort::Max; 1000]));
+    assert_eq!(session.status().efforts.len(), 7);
+    let retry = Retry {
+        attempt: 1,
+        most: 1,
+        reason: Text::new(&"r".repeat(1 << 20)),
+    };
+    report(&mut session, Report::Retrying(retry));
+    let retry = session.status().retry.as_ref().unwrap();
+    assert!(retry.reason.as_str().len() < 17_000);
+}
+
 fn any_block() -> impl Strategy<Value = Block> {
     prop_oneof![
         "[a-c]{0,3}".prop_map(Block::Answer),
@@ -453,6 +702,9 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::Submit("p".into())),
         Just(Event::Abort),
         Just(Event::AbortConfirmed),
+        Just(Event::Ordered(Order::Compact)),
+        Just(Event::Reported(Report::Compacting(Compacting::Ordered))),
+        Just(Event::Reported(Report::Compacted(Compacted::Stopped))),
         Just(Event::RunStarted),
         Just(Event::RunSettled),
         Just(Event::MessageStarted),
@@ -517,10 +769,11 @@ proptest! {
     fn cp08_forged_events_bring_a_prompt_out_while_stopping(events in vec(any_event(), 0..60)) {
         let mut session = Session::default();
         for event in events {
-            let before = session.turn();
+            let before = (session.takes_prompts(), session.turn());
             let effects = step(&mut session, event.clone());
             let sent = effects.iter().any(|effect| matches!(effect, Effect::SendPrompt(_)));
-            prop_assert_eq!(sent, event == Event::Submit("p".into()) && before != Turn::Stopping);
+            prop_assert_eq!(sent, event == Event::Submit("p".into()) && before.0);
+            prop_assert!(!(sent && before.1 == Turn::Stopping));
         }
     }
 }

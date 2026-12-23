@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
-use piecrust_core::{Block, Event, MessageEnd, PromptAnswer};
+use piecrust_core::status::{Context, Effort, Model, Report, Usage};
+use piecrust_core::{Block, Event, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::SessionId;
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
@@ -241,6 +242,39 @@ pub fn large_diff(files: usize, lines: usize) -> String {
         diff += &format!("-짧은 끝 {file}\n+{}끝{file}\n", "긴 줄 ".repeat(2000));
     }
     diff
+}
+
+/// What the harness says about itself when it has started and a run is over.
+pub fn status() -> Vec<Event> {
+    let model = |id: &str, name: &str| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    };
+    let models = vec![
+        model("claude-haiku-4-5", "Claude Haiku 4.5"),
+        model("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        model("claude-opus-5-5", "Claude Opus 5.5"),
+    ];
+    let reports = [
+        Report::Uses {
+            model: models.get(1).cloned(),
+            effort: Effort::Medium,
+        },
+        Report::Models(models),
+        Report::Efforts(vec![Effort::Off, Effort::Low, Effort::Medium, Effort::High]),
+        Report::Usage(Usage {
+            input: 1_240,
+            output: 9_800,
+            cache_read: 312_000,
+            cache_write: 46_900,
+            cost: 412_300,
+            context: Some(Context {
+                tokens: Some(48_200),
+                window: 200_000,
+            }),
+        }),
+    ];
+    reports.map(Event::Reported).to_vec()
 }
 
 /// A run that has begun with this prompt.

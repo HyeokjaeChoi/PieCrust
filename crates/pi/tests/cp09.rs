@@ -4,7 +4,12 @@
 //! docs/evidence/m0-s3-pi-macos-sandbox.md. A test against the running pi is in crates/testkit.
 //! Each name says what is broken when it fails.
 
-use piecrust_core::{Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Turn, step};
+use piecrust_core::status::{
+    Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage,
+};
+use piecrust_core::{
+    Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
+};
 use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -294,10 +299,6 @@ fn cp09_each_kind_of_record_is_misread() {
             r#"{"type":"extension_error","extensionPath":"/e.ts","event":"input","error":"boom"}"#,
             Event::Problem("/e.ts: boom".into()),
         ),
-        (
-            r#"{"type":"compaction_end","reason":"overflow","aborted":false,"willRetry":false,"errorMessage":"too large"}"#,
-            Event::Problem("too large".into()),
-        ),
     ] {
         assert_eq!(one(record), Ok(event), "{record}");
     }
@@ -310,6 +311,179 @@ fn cp09_each_kind_of_record_is_misread() {
             title: "Sure?".into(),
         };
         assert_eq!(one(&record), Ok(dialog));
+    }
+}
+
+#[test]
+fn cp09_status_of_the_harness_is_misread() {
+    let sonnet = || Model {
+        id: Text::new("claude-sonnet-4-6"),
+        name: Text::new("Claude Sonnet 4.6"),
+    };
+    let models = r#"{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"claude-sonnet-4-6","name":"Claude Sonnet 4.6","provider":"anthropic","cost":{}},{"id":"gpt","name":"G","provider":"openai"}]}}"#;
+    let retry = || {
+        Report::Retrying(Retry {
+            attempt: 1,
+            most: 3,
+            reason: Text::new("529"),
+        })
+    };
+    for (record, report) in [
+        (
+            r#"{"type":"thinking_level_changed","level":"xhigh"}"#,
+            Report::Effort(Effort::XHigh),
+        ),
+        (
+            r#"{"type":"compaction_start","reason":"manual"}"#,
+            Report::Compacting(Compacting::Ordered),
+        ),
+        (
+            r#"{"type":"compaction_start","reason":"threshold"}"#,
+            Report::Compacting(Compacting::Full),
+        ),
+        (
+            r#"{"type":"compaction_end","reason":"overflow","aborted":false,"willRetry":false,"errorMessage":"too large"}"#,
+            Report::Compacted(Compacted::Failed("too large".into())),
+        ),
+        (
+            r#"{"type":"compaction_end","reason":"manual","result":{"summary":"s","tokensBefore":9,"estimatedTokensAfter":3},"aborted":false,"willRetry":false}"#,
+            Report::Compacted(Compacted::Done {
+                before: 9,
+                after: Some(3),
+            }),
+        ),
+        (
+            r#"{"type":"compaction_end","reason":"manual","aborted":true,"willRetry":false}"#,
+            Report::Compacted(Compacted::Stopped),
+        ),
+        (
+            // The record above has said why.
+            r#"{"type":"response","command":"compact","success":false,"error":"x"}"#,
+            Report::Compacted(Compacted::Stopped),
+        ),
+        (
+            r#"{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"529"}"#,
+            retry(),
+        ),
+        (
+            r#"{"type":"summarization_retry_scheduled","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"529"}"#,
+            retry(),
+        ),
+        (
+            r#"{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"529"}"#,
+            Report::Retried,
+        ),
+        (
+            r#"{"type":"summarization_retry_finished"}"#,
+            Report::Retried,
+        ),
+        // The other one has no way out of the sandbox.
+        (models, Report::Models(vec![sonnet()])),
+        (
+            r#"{"type":"response","command":"get_state","success":true,"data":{"model":{"id":"claude-sonnet-4-6","name":"Claude Sonnet 4.6","provider":"anthropic"},"thinkingLevel":"off","isStreaming":false}}"#,
+            Report::Uses {
+                model: Some(sonnet()),
+                effort: Effort::Off,
+            },
+        ),
+        (
+            r#"{"type":"response","command":"get_available_thinking_levels","success":true,"data":{"levels":["off","minimal","low","medium","high","xhigh","max"]}}"#,
+            Report::Efforts(vec![
+                Effort::Off,
+                Effort::Minimal,
+                Effort::Low,
+                Effort::Medium,
+                Effort::High,
+                Effort::XHigh,
+                Effort::Max,
+            ]),
+        ),
+        (
+            r#"{"type":"response","command":"set_model","success":true,"data":{"id":"m"}}"#,
+            Report::Switched,
+        ),
+        (
+            r#"{"type":"response","command":"get_session_stats","success":true,"data":{"userMessages":1,"tokens":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"total":10},"cost":0.0123456,"contextUsage":{"tokens":null,"contextWindow":200000,"percent":null}}}"#,
+            Report::Usage(Usage {
+                input: 1,
+                output: 2,
+                cache_read: 3,
+                cache_write: 4,
+                cost: 12_346,
+                context: Some(Context {
+                    tokens: None,
+                    window: 200_000,
+                }),
+            }),
+        ),
+        (
+            r#"{"type":"extension_ui_request","id":"1","method":"setStatus","statusKey":"todo","statusText":"1/3"}"#,
+            Report::Note {
+                key: "todo".into(),
+                text: Some("1/3".into()),
+            },
+        ),
+        (
+            r#"{"type":"extension_ui_request","id":"1","method":"setStatus","statusKey":"todo"}"#,
+            Report::Note {
+                key: "todo".into(),
+                text: None,
+            },
+        ),
+    ] {
+        assert_eq!(one(record), Ok(Event::Reported(report)), "{record}");
+    }
+    // No number of a hostile extension becomes another one.
+    let stats = |cost: &str, input: &str| {
+        one(&format!(
+            r#"{{"type":"response","command":"get_session_stats","success":true,"data":{{"tokens":{{"input":{input},"output":0,"cacheRead":0,"cacheWrite":0}},"cost":{cost}}}}}"#
+        ))
+    };
+    let cost = |cost: &str| match stats(cost, "0") {
+        Ok(Event::Reported(Report::Usage(usage))) => usage.cost,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((cost("-1"), cost("1e300")), (0, u64::MAX));
+    assert_eq!(stats("0", "-1"), Err(Rejected::Malformed("response")));
+    // Nobody asked for it, or it changes nothing.
+    assert_eq!(
+        decode("{\"type\":\"response\",\"command\":\"clear_queue\",\"success\":true}\n"),
+        []
+    );
+    let level = r#"{"type":"thinking_level_changed","level":"endless"}"#;
+    assert_eq!(
+        one(level),
+        Err(Rejected::Malformed("thinking_level_changed"))
+    );
+}
+
+#[test]
+fn cp16_order_or_question_is_said_to_pi_in_other_words() {
+    let sent = |effect| String::from_utf8(encode(&effect)).unwrap();
+    for (effect, line) in [
+        (
+            Effect::Order(Order::Model("a\"\n".into())),
+            r#"{"type":"set_model","provider":"anthropic","modelId":"a\"\n"}"#,
+        ),
+        (
+            Effect::Order(Order::Effort(Effort::XHigh)),
+            r#"{"type":"set_thinking_level","level":"xhigh"}"#,
+        ),
+        (Effect::Order(Order::Compact), r#"{"type":"compact"}"#),
+        (
+            Effect::Ask(Question::Models),
+            r#"{"type":"get_available_models"}"#,
+        ),
+        (
+            Effect::Ask(Question::Uses),
+            "{\"type\":\"get_state\"}\n{\"type\":\"get_available_thinking_levels\"}",
+        ),
+        (
+            Effect::Ask(Question::Usage),
+            r#"{"type":"get_session_stats"}"#,
+        ),
+    ] {
+        assert_eq!(sent(effect), format!("{line}\n"));
     }
 }
 

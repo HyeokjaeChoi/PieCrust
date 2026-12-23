@@ -1,0 +1,271 @@
+//! What the harness says about itself, and what the user orders it to do beside prompts.
+//!
+//! All of it comes from inside the sandbox. It arrives as [`Report`]s, which is the one way for a
+//! state of the harness or of an extension to reach a UI, and is kept in a [`Status`] of limited
+//! size.
+
+use serde::{Deserialize, Serialize};
+
+use crate::source::{Source, Sourced};
+use crate::transcript::Text;
+
+/// Models that can be offered, and bytes of the name or the id of one.
+const MAX_MODELS: usize = 64;
+const MAX_NAME: usize = 200;
+const MAX_EFFORTS: usize = 7;
+/// Notes that are kept at once, bytes of a key, and bytes of a note.
+const MAX_NOTES: usize = 16;
+const MAX_KEY: usize = 64;
+const MAX_NOTE: usize = 16 << 10;
+
+/// Nothing in it before the harness has said it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    pub model: Option<Model>,
+    pub effort: Option<Effort>,
+    /// What can be chosen. The proxy lets each of them through.
+    pub models: Vec<Model>,
+    /// What can be chosen with this model.
+    pub efforts: Vec<Effort>,
+    pub usage: Option<Usage>,
+    pub compacting: Option<Compacting>,
+    pub retry: Option<Retry>,
+    notes: Vec<(Text, Text)>,
+}
+
+impl Sourced for Status {
+    const SOURCE: Source = Source::Inside;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    pub id: Text,
+    pub name: Text,
+}
+
+/// How much the model thinks before it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Off,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    XHigh,
+    Max,
+}
+
+impl Effort {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Off => "끔",
+            Self::Minimal => "최소",
+            Self::Low => "낮음",
+            Self::Medium => "중간",
+            Self::High => "높음",
+            Self::XHigh => "매우 높음",
+            Self::Max => "최대",
+        }
+    }
+}
+
+/// Of the whole conversation, as the harness counts it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    /// In millionths of a US dollar.
+    pub cost: u64,
+    pub context: Option<Context>,
+}
+
+/// How full the memory of the model is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Context {
+    /// Unknown after a compaction, until the model has answered again.
+    pub tokens: Option<u64>,
+    pub window: u64,
+}
+
+impl Usage {
+    /// `$1.50`, and more digits for what is less than a cent.
+    pub fn dollars(&self) -> String {
+        let digits = if self.cost < 10_000 { 4 } else { 2 };
+        // Up to here all digits are exact, and beyond it nobody counts cents.
+        #[expect(clippy::cast_precision_loss, reason = "for the eye")]
+        let dollars = self.cost as f64 / 1e6;
+        format!("${dollars:.digits$}")
+    }
+}
+
+impl Context {
+    pub fn percent(&self) -> Option<u64> {
+        let percent = self.tokens?.saturating_mul(100).checked_div(self.window)?;
+        Some(percent)
+    }
+}
+
+/// `950`, `12.3k` or `1.2M`.
+pub fn tokens(count: u64) -> String {
+    let (unit, name) = match count {
+        ..1_000 => return count.to_string(),
+        1_000..1_000_000 => (1_000, "k"),
+        1_000_000.. => (1_000_000, "M"),
+    };
+    format!("{}.{}{name}", count / unit, count % unit * 10 / unit)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Compacting {
+    /// The user ordered it. The harness takes no prompt until it is done.
+    Ordered,
+    /// The memory of the model was nearly full. It belongs to a run.
+    Full,
+}
+
+/// The model did not answer, and the harness asks again after a while.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Retry {
+    pub attempt: u32,
+    pub most: u32,
+    pub reason: Text,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Report {
+    Uses {
+        model: Option<Model>,
+        effort: Effort,
+    },
+    Effort(Effort),
+    Models(Vec<Model>),
+    Efforts(Vec<Effort>),
+    /// The model is the one that was ordered.
+    Switched,
+    Usage(Usage),
+    Compacting(Compacting),
+    Compacted(Compacted),
+    Retrying(Retry),
+    /// It worked, or was given up.
+    Retried,
+    /// What an extension wants to be seen as its state, by the name that it gave it. `None` takes
+    /// it away. A line longer than 4,096 characters arrives broken, so an extension that writes
+    /// JSON puts it on many lines.
+    Note {
+        key: String,
+        text: Option<String>,
+    },
+}
+
+/// How a compaction went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Compacted {
+    /// Tokens before, and about how many after.
+    Done {
+        before: u64,
+        after: Option<u64>,
+    },
+    Stopped,
+    Failed(String),
+}
+
+/// From the user to the harness, beside prompts and aborts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Order {
+    /// Use the model with this id from now on.
+    Model(String),
+    Effort(Effort),
+    /// Replace the older part of what the model remembers by a summary.
+    Compact,
+}
+
+/// What the harness tells only when it is asked. The answer is a [`Report`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Question {
+    Models,
+    /// Which model and effort it uses, and what can be chosen with that model.
+    Uses,
+    Usage,
+}
+
+impl Status {
+    /// What the extension put there by this name.
+    pub fn note(&self, key: &str) -> Option<&Text> {
+        let found = self.notes().find(|(name, _)| name.as_str() == key);
+        found.map(|(_, text)| text)
+    }
+
+    pub fn notes(&self) -> impl Iterator<Item = (&Text, &Text)> {
+        self.notes.iter().map(|(key, text)| (key, text))
+    }
+
+    /// Whether the harness can be told this.
+    pub(crate) fn offers(&self, order: &Order) -> bool {
+        match order {
+            Order::Model(id) => self.models.iter().any(|model| model.id.as_str() == id),
+            Order::Effort(effort) => self.efforts.contains(effort),
+            Order::Compact => self.compacting.is_none(),
+        }
+    }
+
+    pub(crate) fn take(&mut self, report: Report) {
+        let fits = |model: &Model| {
+            let fits = |text: &Text| (1..=MAX_NAME).contains(&text.as_str().len());
+            fits(&model.id) && fits(&model.name)
+        };
+        match report {
+            Report::Uses { model, effort } => {
+                (self.model, self.effort) = (model.filter(fits), Some(effort));
+            }
+            Report::Effort(effort) => self.effort = Some(effort),
+            Report::Models(models) => {
+                self.models = models.into_iter().filter(fits).take(MAX_MODELS).collect();
+            }
+            Report::Efforts(efforts) => {
+                // There are not more, so this keeps all that are named once.
+                self.efforts = efforts.into_iter().take(MAX_EFFORTS).collect();
+            }
+            Report::Switched => {}
+            Report::Usage(usage) => self.usage = Some(usage),
+            Report::Compacting(why) => self.compacting = Some(why),
+            Report::Compacted(_) => self.compacting = None,
+            Report::Retrying(retry) => {
+                let reason = cut(retry.reason.as_str(), MAX_NOTE);
+                self.retry = Some(Retry { reason, ..retry });
+            }
+            Report::Retried => self.retry = None,
+            Report::Note { key, text } => self.put(&key, text.as_deref()),
+        }
+    }
+
+    fn put(&mut self, key: &str, text: Option<&str>) {
+        if key.len() > MAX_KEY {
+            return;
+        }
+        let key = Text::new(key);
+        let at = self.notes.iter().position(|(name, _)| *name == key);
+        match (text.map(|text| cut(text, MAX_NOTE)), at) {
+            (Some(text), Some(at)) => {
+                if let Some((_, shown)) = self.notes.get_mut(at) {
+                    *shown = text;
+                }
+            }
+            (Some(text), None) if self.notes.len() < MAX_NOTES => self.notes.push((key, text)),
+            (None, Some(at)) => drop(self.notes.remove(at)),
+            (Some(_) | None, None) => {}
+        }
+    }
+
+    /// Nothing goes on any more.
+    pub(crate) fn rest(&mut self) {
+        (self.compacting, self.retry) = (None, None);
+    }
+}
+
+fn cut(text: &str, most: usize) -> Text {
+    let kept = text.get(..text.floor_char_boundary(most));
+    Text::new(kept.unwrap_or_default())
+}

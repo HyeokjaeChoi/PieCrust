@@ -1,0 +1,56 @@
+//! What a UI asks the session process to find out or do outside the sandbox, beside the
+//! conversation.
+//!
+//! One more question is one more variant in [`Ask`] and [`Found`] with a type in a module of its
+//! own, one arm in [`Found::failed`], and one in `find` of the session process. The way there and
+//! back needs nothing else.
+
+use piecrust_core::{Source, Sourced, Text};
+use serde::{Deserialize, Serialize};
+
+/// The same one asked again while its answer is made is answered once more, of what is there then.
+/// So an answer never is older than the last time that it was asked for, and one that does
+/// something must bear being asked twice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Ask {
+    Changes,
+}
+
+/// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Found {
+    Changes(Result<Changes, Text>),
+}
+
+impl Found {
+    pub fn failed(ask: &Ask, why: Text) -> Self {
+        match ask {
+            Ask::Changes => Self::Changes(Err(why)),
+        }
+    }
+}
+
+/// How the files of the workspace differ from the commit at which the session was opened, whether
+/// they are committed or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    /// A unified diff as git writes it. Empty if nothing is different.
+    pub diff: Text,
+    /// Why the diff ends before its end, as a sentence for the user.
+    pub cut: Option<Text>,
+}
+
+/// Read outside, but the files are what the agent made of them.
+impl Sourced for Changes {
+    const SOURCE: Source = Source::Inside;
+}
+
+impl Changes {
+    /// What is never in a diff. Show it with every one: a file that is missing there may still be
+    /// changed.
+    pub const LEFT_OUT: &str =
+        "보이지 않는 것: .env, 정책이 닫은 파일, git이 무시하는 파일, submodule 안";
+}

@@ -49,7 +49,7 @@ const END_PATIENCE: Duration = Duration::from_mins(2);
 pub(crate) const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
 /// What PieCrust adds to pi, below [`EXTENSION`] in the session directory. It is a part of this
 /// program, so what runs is what was built, and nothing inside writes there.
-const EXTENSION_FILES: [(&str, &str); 2] = [
+const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "index.ts",
         include_str!("../../../packages/pi-extension/src/index.ts"),

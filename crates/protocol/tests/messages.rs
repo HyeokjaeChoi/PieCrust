@@ -4,11 +4,14 @@
 use std::path::Path;
 use std::time::Duration;
 
+use piecrust_core::status::{
+    Compacted, Compacting, Context, Effort, Model, Order, Report, Retry, Usage,
+};
 use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::{
-    Attached, Broken, Changes, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI, PROTOCOL,
-    Places, SessionId, ToSession, ToUi, Token, encode,
+    Ask, Attached, Broken, Changes, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI,
+    PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -49,7 +52,10 @@ fn events() -> Vec<Event> {
     let mut last = Event::Submit("go".into());
     loop {
         let next = match &last {
-            Event::Submit(_) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::Submit(_) => Event::Ordered(Order::Model("m".into())),
+            Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
+            Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
+            Event::Ordered(Order::Compact) => Event::PromptAnswered(PromptAnswer::Started),
             Event::PromptAnswered(PromptAnswer::Started) => {
                 Event::PromptAnswered(PromptAnswer::Queued)
             }
@@ -121,12 +127,73 @@ fn events() -> Vec<Event> {
             Event::RunSettled => Event::Abort,
             Event::Abort => Event::AbortConfirmed,
             Event::AbortConfirmed => Event::HarnessExited,
+            // They have a line each, below.
+            Event::Reported(_) => return events,
             Event::HarnessExited => {
                 events.push(last);
                 return events;
             }
         };
         events.push(std::mem::replace(&mut last, next));
+    }
+}
+
+/// One of every kind, in the same way, and in an order that leaves something in every field.
+fn reports() -> Vec<Report> {
+    let model = |id: &str| Model {
+        id: Text::new(id),
+        name: Text::new("M"),
+    };
+    let note = |text: Option<&str>| Report::Note {
+        key: "todo".into(),
+        text: text.map(str::to_owned),
+    };
+    let mut reports = Vec::new();
+    let mut last = Report::Models(vec![model("m"), model("n")]);
+    loop {
+        let next = match &last {
+            Report::Models(_) => Report::Efforts(vec![Effort::Off, Effort::XHigh]),
+            Report::Efforts(_) => Report::Uses {
+                model: Some(model("m")),
+                effort: Effort::Off,
+            },
+            Report::Uses { .. } => Report::Effort(Effort::XHigh),
+            Report::Effort(_) => Report::Switched,
+            Report::Switched => Report::Usage(Usage {
+                input: 1,
+                output: 2,
+                cache_read: 3,
+                cache_write: 4,
+                cost: 5,
+                context: Some(Context {
+                    tokens: None,
+                    window: 6,
+                }),
+            }),
+            Report::Usage(_) => Report::Compacted(Compacted::Stopped),
+            Report::Compacted(Compacted::Stopped) => {
+                Report::Compacted(Compacted::Failed("no".into()))
+            }
+            Report::Compacted(Compacted::Failed(_)) => Report::Compacted(Compacted::Done {
+                before: 7,
+                after: Some(8),
+            }),
+            Report::Compacted(Compacted::Done { .. }) => Report::Retried,
+            Report::Retried => note(None),
+            Report::Note { text: None, .. } => note(Some("1/3")),
+            Report::Note { text: Some(_), .. } => Report::Compacting(Compacting::Ordered),
+            Report::Compacting(Compacting::Ordered) => Report::Compacting(Compacting::Full),
+            Report::Compacting(Compacting::Full) => Report::Retrying(Retry {
+                attempt: 1,
+                most: 3,
+                reason: Text::new("529"),
+            }),
+            Report::Retrying(_) => {
+                reports.push(last);
+                return reports;
+            }
+        };
+        reports.push(std::mem::replace(&mut last, next));
     }
 }
 
@@ -226,7 +293,17 @@ fn session() -> Session {
             input: String::new(),
         },
     });
+    events.extend(reports().into_iter().map(Event::Reported));
     after(&events)
+}
+
+fn found(ask: Ask, found: Found) -> ToUi {
+    ToUi::Found { ask, found }
+}
+
+fn failed(ask: Ask) -> ToUi {
+    let why = Found::failed(&ask, Text::new("no git"));
+    found(ask, why)
 }
 
 fn hello() -> Hello {
@@ -250,9 +327,9 @@ fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
 }
 
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
-const VERSION: u32 = 4;
-const TO_SESSION: &str = include_str!("../messages/v4-to-session.jsonl");
-const TO_UI: &str = include_str!("../messages/v4-to-ui.jsonl");
+const VERSION: u32 = 5;
+const TO_SESSION: &str = include_str!("../messages/v5-to-session.jsonl");
+const TO_UI: &str = include_str!("../messages/v5-to-ui.jsonl");
 
 #[test]
 fn cp11_message_changes_without_a_new_version() {
@@ -264,14 +341,15 @@ fn cp11_message_changes_without_a_new_version() {
     let to_session = [
         ToSession::Submit("가\n\"\u{1b}".into()),
         ToSession::Abort(2),
-        ToSession::Changes,
+        ToSession::Order(Order::Model("m".into())),
+        ToSession::Ask(Ask::Changes),
         answer(1, Answer::Approve),
         answer(0, Answer::Deny),
         ToSession::Pong,
     ];
     let changes = |cut| {
         let diff = Text::new("+가\n");
-        ToUi::Changes(Ok(Changes { diff, cut }))
+        found(Ask::Changes, Found::Changes(Ok(Changes { diff, cut })))
     };
     let mut to_ui = vec![
         ToUi::Attached(Box::new(Attached {
@@ -287,8 +365,13 @@ fn cp11_message_changes_without_a_new_version() {
         ToUi::Returned("later".into()),
         changes(Some(Text::new("long"))),
         changes(None),
-        ToUi::Changes(Err(Text::new("no git"))),
+        failed(Ask::Changes),
     ];
+    let report = |report| ToUi::Events {
+        first: 3,
+        events: vec![Event::Reported(report)],
+    };
+    to_ui.extend(reports().into_iter().map(report));
     to_ui.extend(approvals().into_iter().map(ToUi::Approval));
     to_ui.push(ToUi::Refused(Text::new("no key")));
     to_ui.push(ToUi::Ping);
@@ -296,7 +379,8 @@ fn cp11_message_changes_without_a_new_version() {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
-            ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Changes => {}
+            ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
+            ToSession::Ask(Ask::Changes) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -304,12 +388,18 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
-            ToUi::Approval(_) | ToUi::Changes(_) | ToUi::Ping => {}
+            ToUi::Approval(_) | ToUi::Ping => {}
+            ToUi::Found { found, .. } => match found {
+                Found::Changes(_) => {}
+            },
         }
     }
     assert_eq!(PROTOCOL, VERSION, "commit the messages of the new version");
-    assert_eq!(lines(&to_session).unwrap(), TO_SESSION, "raise PROTOCOL");
-    assert_eq!(lines(&to_ui).unwrap(), TO_UI, "raise PROTOCOL");
+    // While nobody has the version yet, what is printed here goes into its files.
+    let now = lines(&to_session).unwrap();
+    assert!(now == TO_SESSION, "raise PROTOCOL\n{now}");
+    let now = lines(&to_ui).unwrap();
+    assert!(now == TO_UI, "raise PROTOCOL\n{now}");
     assert_eq!(read::<ToSession>(TO_SESSION).unwrap(), to_session);
     assert_eq!(read::<ToUi>(TO_UI).unwrap(), to_ui);
 
@@ -506,6 +596,18 @@ fn any_block() -> impl Strategy<Value = Block> {
     ]
 }
 
+fn any_report() -> impl Strategy<Value = Report> {
+    let text = || hostile_text().prop_map(|text| Text::new(&text));
+    let model = || (text(), text()).prop_map(|(id, name)| Model { id, name });
+    prop_oneof![
+        Just(Report::Compacting(Compacting::Full)),
+        Just(Report::Compacted(Compacted::Stopped)),
+        vec(model(), 0..3).prop_map(Report::Models),
+        ("[x-z]", proptest::option::of(hostile_text()))
+            .prop_map(|(key, text)| Report::Note { key, text }),
+    ]
+}
+
 /// Any event in any order, as code inside the sandbox can forge them.
 fn any_event() -> impl Strategy<Value = Event> {
     let call = || "[x-z]";
@@ -520,6 +622,8 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::PromptAnswered(PromptAnswer::Started)),
         Just(Event::PromptAnswered(PromptAnswer::Queued)),
         hostile_text().prop_map(Event::Notice),
+        Just(Event::Ordered(Order::Compact)),
+        any_report().prop_map(Event::Reported),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),
         (block.clone(), hostile_text()).prop_map(|(block, text)| Event::BlockGrew { block, text }),

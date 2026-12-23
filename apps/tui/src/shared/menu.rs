@@ -1,0 +1,57 @@
+//! What a slash command and a key open or do, and what an overlay is.
+
+use crossterm::event::KeyEvent;
+use piecrust_client::{Ask, Found};
+use piecrust_core::{Session, Source};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+
+use super::keys::Key;
+use super::{Place, Reply};
+
+/// One line of the only table of them, `MENU` of the app.
+pub(crate) struct Entry {
+    /// The slash command, in Korean and in English.
+    pub(crate) names: [&'static str; 2],
+    /// Does the same from the conversation, and closes the overlay again.
+    pub(crate) key: Option<Key>,
+    /// For the help.
+    pub(crate) about: &'static str,
+    pub(crate) does: Does,
+}
+
+pub(crate) enum Does {
+    Open(fn() -> Box<dyn Overlay>),
+    Go(Place),
+}
+
+/// A page over the conversation. It is made anew each time that it opens. The app draws its
+/// header and its hints, and Esc or its own key closes it unless it used that key itself. An
+/// approval covers it.
+pub(crate) trait Overlay {
+    fn title(&self) -> &'static str;
+
+    /// What it shows from beside the conversation. It is asked for when the overlay opens and
+    /// whenever a run is over.
+    fn ask(&self) -> Option<Ask> {
+        None
+    }
+
+    /// An answer to [`ask`](Self::ask), or to what it had sent after a key.
+    fn arrived(&mut self, _found: Found) {}
+
+    /// Where all of what is on the screen comes from. `None` while it shows nothing of the
+    /// session, and if its sections say it themselves.
+    fn source(&self) -> Option<Source>;
+
+    /// Beside the title.
+    fn about(&self) -> String {
+        String::new()
+    }
+
+    fn hints(&self) -> Vec<Key>;
+
+    fn key(&mut self, key: &KeyEvent) -> Reply;
+
+    fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session);
+}

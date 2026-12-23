@@ -8,14 +8,15 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
 pub(crate) use inbox::{Forward, Inbox};
-use panels::{Layout, PANELS, Panel, Side};
+use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::Answer;
-use piecrust_client::{Command, Desk, LayoutFile, Link, Open, SessionEntry, State, Update};
+use piecrust_client::{
+    Ask, Command, Desk, Found, LayoutFile, Link, Open, SessionEntry, State, Update,
+};
 use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
-use crate::pages::diff::Diff;
 use crate::pages::sessions::Sessions;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
@@ -31,7 +32,7 @@ const LAST_COMMANDS: Duration = Duration::from_secs(1);
 pub(crate) struct App {
     chat: Chat,
     sessions: Sessions,
-    diff: Diff,
+    beside: Beside,
     layout: Layout,
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
@@ -68,7 +69,7 @@ pub fn run(
     open: Option<Open>,
     layout: Option<LayoutFile>,
 ) {
-    show_window(connect, open, Layout::new(&PANELS, layout));
+    show_window(connect, open, Layout::new(PANELS, layout));
 }
 
 /// With an icon for every panel that is planned. They lead nowhere.
@@ -105,7 +106,7 @@ pub(crate) fn real_desk(
 /// The window as it is without a file of its layout.
 #[cfg(test)]
 pub(crate) fn test_window(inbox: Inbox, desk: Desk) -> Window<App> {
-    window(inbox, desk, Layout::new(&PANELS, None))
+    window(inbox, desk, Layout::new(PANELS, None))
 }
 
 fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
@@ -113,7 +114,7 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
     let mut app = App {
         chat: Chat::default(),
         sessions: Sessions::default(),
-        diff: Diff::default(),
+        beside: Beside::default(),
         layout,
         waited: false,
         dialog: None,
@@ -232,9 +233,10 @@ impl App {
                 }
                 // The run may have changed what is on the page.
                 if settled {
-                    // Closed ones too: their icons say what is behind them.
                     for panel in self.layout.on(Side::Right) {
-                        (panel.read)(self);
+                        if panel.sign.is_some() || self.layout.shows(panel) {
+                            (panel.read)(self);
+                        }
                     }
                 }
             }
@@ -244,7 +246,7 @@ impl App {
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
-            Update::Changes(found) => self.diff.arrived(found),
+            Update::Found(_, found) => self.beside.arrived(found),
             Update::Sessions(entries) => self.listed(entries),
             Update::Approval(event) => {
                 let was_open = self.approval.is_open();
@@ -275,7 +277,7 @@ impl App {
         self.chat.attach(workspace, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
-        self.diff.forget();
+        self.beside = Beside::default();
         if let Some(panel) = self.layout.right() {
             (panel.read)(self);
         }
@@ -409,12 +411,14 @@ impl App {
         chat::focus(tx);
     }
 
-    /// What is known stays on the page until the answer comes.
-    fn read_changes(&mut self) {
-        match self.desk.send(Command::Changes) {
-            Ok(()) => self.diff.asked(),
-            Err(why) => self.diff.arrived(Err(Text::new(why))),
+    /// Asks for what a panel shows, or tells the panel why nobody can be asked. Returns whether
+    /// an answer will come.
+    fn look(&mut self, ask: Ask) -> bool {
+        let sent = self.desk.send(Command::Ask(ask.clone()));
+        if let Err(why) = sent {
+            self.beside.arrived(Found::failed(&ask, Text::new(why)));
         }
+        sent.is_ok()
     }
 
     /// What the icon of a panel does, and its shortcut.
@@ -521,14 +525,6 @@ impl App {
         Port {
             get: |app| &app.sessions,
             get_mut: |app| &mut app.sessions,
-            ask: Self::ask,
-        }
-    }
-
-    fn diff_port() -> Port<Self, Diff> {
-        Port {
-            get: |app| &app.diff,
-            get_mut: |app| &mut app.diff,
             ask: Self::ask,
         }
     }
