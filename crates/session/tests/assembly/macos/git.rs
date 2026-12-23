@@ -5,15 +5,14 @@
 //! without the sandbox, on the user's own `.git`, where it has to work.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::mem::ManuallyDrop;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use piecrust_boundary::{
-    Brought, Commits, Ended, Kept, Landed, Left, Refusal, Started, WithoutGit,
-};
+use piecrust_boundary::{Brought, Ended, Kept, Landed, NotRemoved, Refusal, Started, WithoutGit};
 
 use super::cp08::harness;
 use super::fixture::{Place, Root, Tried, check, entries, said, same};
@@ -31,7 +30,7 @@ pub(crate) struct Machine {
     pub(crate) root: Root,
     pub(crate) place: Place,
     pub(crate) workspace: PathBuf,
-    runtime: tokio::runtime::Runtime,
+    pub(crate) runtime: tokio::runtime::Runtime,
 }
 
 /// What a session left when its script had ended.
@@ -39,14 +38,14 @@ pub(crate) struct Machine {
 pub(crate) struct Ran {
     pub(crate) stdout: String,
     pub(crate) ended: Ended,
-    pub(crate) brought: Result<Vec<Brought>, Left>,
+    pub(crate) brought: Result<Vec<Brought>, NotRemoved>,
 }
 
 impl Machine {
-    pub(crate) fn new() -> Tried<Self> {
-        let root = Root::new()?;
+    /// The machine whose files are here already.
+    fn at(root: Root) -> Tried<Self> {
         let place = Place::new(&root, "m", [])?;
-        let machine = Self {
+        Ok(Self {
             workspace: place.path("ws"),
             root,
             place,
@@ -54,7 +53,11 @@ impl Machine {
                 .enable_all()
                 .build()
                 .map_err(said)?,
-        };
+        })
+    }
+
+    pub(crate) fn new() -> Tried<Self> {
+        let machine = Self::at(Root::new()?)?;
         machine.host(&format!(
             "mkdir -p \"$HOME/.ssh\"; echo {SECRET} > \"$HOME/.ssh/key\"
              git init -q -b main .; echo 1 > plain; git add .; git commit -qm one
@@ -133,9 +136,11 @@ impl Machine {
         })
     }
 
-    pub(crate) fn end(&self, started: Started) -> (Ended, Result<Vec<Brought>, Left>) {
+    /// Ends the session. The second value is why its directory is still there, if it is.
+    pub(crate) fn end(&self, started: Started) -> (Ended, Result<Vec<Brought>, NotRemoved>) {
         let _inside = self.runtime.enter();
-        started.end()
+        let (ended, brought, not_removed) = started.end();
+        (ended, not_removed.map_or(Ok(brought), Err))
     }
 
     /// Runs a session to its end.
@@ -157,22 +162,91 @@ impl Machine {
         self.tell(started, "go")
     }
 
-    /// Does what the next start does with the directory.
-    pub(crate) fn recover(&self, session_dir: &Path) -> Tried<Vec<Brought>> {
-        // The directory goes only when nothing in it is missing outside.
-        let brought = left_in(session_dir)?.bring_all_out();
-        let brought = brought.map_err(|error| error.to_string())?;
-        fs::remove_dir_all(session_dir).map_err(said)?;
-        Ok(brought)
+    /// A session with this script in a process of its own, for the test to kill. Its script has
+    /// said `ready`.
+    #[expect(clippy::disallowed_methods, reason = "the test kills a real process")]
+    pub(crate) fn doomed(&self, script: &str) -> Tried<Doomed> {
+        let mut child = Command::new(std::env::current_exe().map_err(said)?)
+            .args([DOOMED.as_ref(), self.root.0.as_os_str(), script.as_ref()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(said)?;
+        let stdin = child.stdin.take().ok_or("no stdin")?;
+        let stdout = BufReader::new(child.stdout.take().ok_or("no stdout")?);
+        let mut doomed = Doomed {
+            child,
+            stdin,
+            stdout,
+        };
+        same("the session process", &*doomed.answer()?, "ready")?;
+        Ok(doomed)
     }
 }
 
-/// The commits in the directory of a session that is gone, as the next start finds them.
-pub(crate) fn left_in(session_dir: &Path) -> Tried<Commits> {
-    let programs = piecrust_session::programs(std::env::current_exe().map_err(said)?, vec![])?;
-    Commits::left_in(session_dir, &programs.developer_dir, &programs.helper)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "no commits".to_owned())
+/// The first argument of this program when it is a session process that a test kills.
+pub(crate) const DOOMED: &str = "be-doomed";
+
+/// A session process that a test kills.
+pub(crate) struct Doomed {
+    pub(crate) child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Doomed {
+    /// Has it do one thing that [`be_doomed`] knows.
+    pub(crate) fn tell(&mut self, word: &str) -> Tried {
+        writeln!(self.stdin, "{word}").map_err(said)
+    }
+
+    fn answer(&mut self) -> Tried<String> {
+        let line = self.stdout.by_ref().lines().next();
+        line.ok_or("the session process is gone")?.map_err(said)
+    }
+
+    pub(crate) fn ask(&mut self, word: &str) -> Tried<String> {
+        self.tell(word)?;
+        self.answer()
+    }
+
+    pub(crate) fn kill(mut self) -> Tried {
+        self.child.kill().map_err(said)?; // SIGKILL
+        self.child.wait().map(drop).map_err(said)
+    }
+}
+
+/// The other half of [`Machine::doomed`].
+pub(crate) fn be_doomed(root: &Path, script: &str) -> Tried {
+    // The test owns the directory.
+    let machine = ManuallyDrop::new(Machine::at(Root(root.to_owned()))?);
+    let mut started = machine.begin(&format!("{script}\necho ready; read line"))?;
+    ready(&mut started)?;
+    let answer = |word: &str| writeln!(std::io::stdout(), "{word}").map_err(said);
+    answer("ready")?;
+    for word in std::io::stdin().lines() {
+        match &*word.map_err(said)? {
+            "go" => {
+                machine.go(&mut started)?;
+                ready(&mut started)?;
+                answer("ready")?;
+            }
+            word @ ("bring" | "bring all") => {
+                let commits = started.commits().ok_or("no git")?;
+                let brought = match word {
+                    "bring" => commits.bring_out(),
+                    _ => commits.bring_all_out(),
+                };
+                answer(if brought.is_ok() { "out" } else { "failed" })?;
+            }
+            "end" => {
+                machine.end(started).1.map_err(|left| left.to_string())?;
+                return Ok(());
+            }
+            other => return Err(format!("what is {other}?")),
+        }
+    }
+    Ok(())
 }
 
 /// Reads until the script inside has said `ready`, and returns what it said before that.

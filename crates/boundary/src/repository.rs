@@ -49,7 +49,7 @@ pub struct Host {
     /// git itself, and not the program of that name that looks for it.
     program: PathBuf,
     /// The repository's own directory, or a linked worktree's.
-    git_dir: PathBuf,
+    pub(crate) git_dir: PathBuf,
     /// Where objects and refs are.
     common: PathBuf,
     /// Tells this directory from one that takes its place.

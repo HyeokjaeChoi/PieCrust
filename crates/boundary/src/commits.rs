@@ -56,22 +56,37 @@ pub enum NotBrought {
     Failed(String),
 }
 
-/// Commits that are only in the session directory. It stays until a later start brings them out.
+/// The directory of a session that is over, still there. The next start tries again.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Left {
+pub struct NotRemoved {
     pub directory: PathBuf,
-    pub because: NotBrought,
+    pub because: Stays,
 }
 
-impl fmt::Display for Left {
+/// Why a session directory stays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stays {
+    /// It holds commits that are nowhere else.
+    Commits(NotBrought),
+    /// Removing it did not work.
+    Files(String),
+}
+
+impl fmt::Display for NotRemoved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "New commits of the session are not in your repository: {}. They stay in {}, and \
-             PieCrust tries again at the next start.",
-            self.because,
-            self.directory.display()
-        )
+        let directory = self.directory.display();
+        match &self.because {
+            Stays::Commits(why) => write!(
+                f,
+                "New commits of a session that is over are not in your repository: {why}. They \
+                 stay in {directory}, and PieCrust tries again when the next session starts."
+            ),
+            Stays::Files(why) => write!(
+                f,
+                "The files of a session that is over could not be removed from {directory}: \
+                 {why}. PieCrust tries again when the next session starts."
+            ),
+        }
     }
 }
 

@@ -25,7 +25,7 @@
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. 뿌리에서 호스트의 git을 부르는 `gh` 같은 이름은 거부한다. 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 
-CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
+CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
 ## 필수 테스트
 
@@ -140,6 +140,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | macos |
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` | macos |
 | CP-04 | `cp04_commits_are_lost_when_the_session_process_dies` | macos |
+| CP-04 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` | macos |
 | CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | macos |
@@ -158,6 +159,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_repository_of_the_user_is_disarmed` | linux |
 | CP-04 | `cp04_repository_that_took_the_place_of_the_judged_one_starts_a_session` | macos |
 | CP-04 | `cp04_session_in_a_linked_worktree_moves_the_main_checkout` | macos |
+| CP-04 | `cp04_session_whose_files_go_late_is_taken_for_one_with_commits` | macos |
 | CP-04 | `cp04_session_without_git_shows_another_repository_or_is_not_explained` | macos |
 | CP-04 | `cp04_setting_of_the_users_repository_is_read` | macos |
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | macos |
@@ -340,8 +342,13 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-08 | `cp08_abort_does_nothing_while_pi_claims_to_rest` | macos |
 | CP-08 | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` | macos |
 | CP-08 | `cp08_descendant_outlives_a_killed_turn` | macos |
+| CP-08 | `cp08_dropped_session_leaves_its_files` | macos |
+| CP-08 | `cp08_files_of_a_killed_session_stay` | macos |
+| CP-08 | `cp08_files_of_a_session_outlive_it` | macos |
 | CP-08 | `cp08_flood_from_the_harness_holds_off_the_deadline` | macos |
 | CP-08 | `cp08_harness_that_ignores_an_abort_runs_on` | macos |
+| CP-08 | `cp08_session_gets_a_port_that_a_survivor_knows` | macos |
+| CP-08 | `cp08_stopped_session_process_leaves_something_behind` | macos |
 | CP-08 | `cp08_stopped_watcher_holds_an_abort` | macos |
 | CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
 | CP-09 | `cp09_code_inside_speaks_as_piecrust` | macos |

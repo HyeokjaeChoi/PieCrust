@@ -14,7 +14,7 @@
 //! // ... talk to pi over the three pipes. When a turn has ended, off the runtime:
 //! let brought = commits.map(|commits| commits.bring_out());
 //! // Blocks until nothing is left, and brings the last commits out: call it off the runtime.
-//! let (ended, brought) = started.end();
+//! let (ended, brought, not_removed) = started.end();
 //! # Ok(()) }
 //! ```
 //!
@@ -26,14 +26,18 @@
 //! 3. The git directory of the workspace is found and resolved, once. A linked worktree counts
 //!    only if the repository it names lists this very worktree. A workspace that is not the root
 //!    of its repository gets a session without git: [`Started::without_git`].
-//! 4. A new session directory is made in [`Start::run_dir`], for this user only.
+//! 4. A new session directory is made in [`Start::run_dir`], for this user only, and locked until
+//!    the session is over.
 //! 5. `piecrust_sandbox::check` judges where everything lies.
-//! 6. The session gets a git directory of its own ([`repository`]) and a `git` that uses it.
-//! 7. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
+//! 6. Directories in the same place that nobody holds were left by session processes that were
+//!    killed. Their commits are brought out, and then they are removed.
+//! 7. The session gets a git directory of its own ([`repository`]) and a `git` that uses it.
+//! 8. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
 //!    nothing that is known to be refused gets here.
-//! 8. The proxy listens, with a new port and a new token.
-//! 9. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
-//! 10. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
+//! 9. The proxy listens, with a new port and a new token. The port is none that something inside
+//!    an earlier sandbox may still know.
+//! 10. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
+//! 11. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
 //!
 //! A refusal at any step leaves no process, no listener and no session directory. A start that
 //! gets no answer is refused as well, after 10 seconds for the probe and 30 for everything else,
@@ -42,11 +46,9 @@
 //!
 //! # What still gets through
 //!
-//! - A session process that is killed leaves its session directory behind, readable by this
-//!   user only. It holds pi's own record of the conversation, a token that died with the proxy,
-//!   and maybe commits that are nowhere else. Nothing sweeps such directories yet. Whoever does
-//!   calls [`Commits::left_in`] and [`Commits::bring_all_out`] first and keeps what they fail
-//!   on.
+//! - A session process that is killed leaves its session directory behind until the next start,
+//!   readable by this user only. It holds pi's own record of the conversation, a token that died
+//!   with the proxy, and maybe commits that are nowhere else.
 //! - A commit that came out holds what the session put into it. Files that the user's own git
 //!   configuration runs, such as `.husky/`, `Makefile` or `.gitattributes`, are among them.
 //! - Everything `piecrust_sandbox` lists.
@@ -63,6 +65,8 @@ pub mod repositories;
 #[cfg(unix)]
 pub mod repository;
 #[cfg(target_os = "macos")]
+mod run_dir;
+#[cfg(target_os = "macos")]
 mod shim;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
@@ -72,7 +76,7 @@ use std::path::PathBuf;
 
 #[cfg(unix)]
 pub use bring_out::Commits;
-pub use commits::{Brought, Kept, Landed, Left, NotBrought, WithoutGit};
+pub use commits::{Brought, Kept, Landed, NotBrought, NotRemoved, Stays, WithoutGit};
 use piecrust_policy::PolicyError;
 pub use piecrust_proxy::Outside;
 pub use piecrust_sandbox::{Ended, Settle};

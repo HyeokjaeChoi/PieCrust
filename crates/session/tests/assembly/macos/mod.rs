@@ -36,6 +36,8 @@ tests! {
         cp04_garbage_collection_on_the_host_breaks_the_session
         cp04_commits_go_to_a_repository_that_took_the_place_of_the_users
         cp04_commits_are_lost_when_the_session_process_dies
+        cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told
+        cp04_session_whose_files_go_late_is_taken_for_one_with_commits
         cp04_commit_that_the_user_threw_away_comes_back_after_a_crash;
     cp04:
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
@@ -55,6 +57,11 @@ tests! {
         cp07_host_outside_the_policy_file_is_reached_from_a_session;
     cp08:
         cp08_descendant_outlives_a_killed_turn
+        cp08_files_of_a_killed_session_stay
+        cp08_stopped_session_process_leaves_something_behind
+        cp08_dropped_session_leaves_its_files
+        cp08_files_of_a_session_outlive_it
+        cp08_session_gets_a_port_that_a_survivor_knows
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
         cp08_command_that_outran_the_kill_lives_on_after_an_abort
@@ -112,8 +119,8 @@ fn run(arguments: &[&str]) -> Tried {
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
     }
-    if let [bring_out::BRINGING_PROCESS, session_dir] = *arguments {
-        return bring_out::be_the_bringing_process(session_dir.as_ref());
+    if let [git::DOOMED, root, script] = *arguments {
+        return git::be_doomed(root.as_ref(), script);
     }
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();

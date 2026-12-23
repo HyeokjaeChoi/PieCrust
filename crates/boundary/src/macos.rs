@@ -1,7 +1,6 @@
 //! The start and the end of a session on macOS.
 
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::num::NonZeroU16;
 use std::os::unix::ffi::OsStrExt;
@@ -9,7 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
@@ -20,10 +19,11 @@ use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use crate::bring_out::{Commits, PRIVATE};
+use crate::commits::NotRemoved;
 use crate::repository::{Host, Unusable};
+use crate::run_dir::{Directory, change_ports, make, ports};
 use crate::{
-    Brought, KEY_ACCOUNT, KEY_SERVICE, Left, POLICY_FILE, Programs, Refusal, Start, WithoutGit,
-    shim,
+    Brought, KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -33,36 +33,77 @@ const MAX_GIT_LINK: u64 = 4096;
 /// How long each part of a start may take. All of it takes some 200 ms. Longer than the probe gets,
 /// which says better what is wrong.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How long the removal of a session directory may take at its end. The next start goes on with it.
+const REMOVAL_PATIENCE: Duration = Duration::from_secs(30);
+/// How long a start brings out the commits that earlier sessions left. The user waits for it, and
+/// what such a session holds may have been made to take long.
+/// ponytail: about 1 GB at most, or else the directory stays and the user hears of it each time.
+const RECOVERY_PATIENCE: Duration = Duration::from_secs(20);
+/// How long a start removes what earlier sessions left. The user waits for it.
+const SWEEP_PATIENCE: Duration = Duration::from_secs(5);
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
-/// A running session. Dropping it ends the session like [`end`](Self::end), without waiting.
+/// A running session. Dropping it ends the session like [`end`](Self::end), without waiting, and
+/// nobody hears where the last commits are. If the process exits meanwhile, the session directory
+/// is left for the next start.
 #[derive(Debug)]
 pub struct Started {
     /// pi's three pipes. Read `stdout` and `stderr` all the time, or pi stops.
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    /// What sessions of killed processes had committed or put aside, and the git directory of the
+    /// user that it is in now. That may be the one of another workspace.
+    pub recovered: Vec<(PathBuf, Brought)>,
+    /// What those sessions left, as far as this start could not remove it.
+    pub not_removed: Vec<NotRemoved>,
     // In the order in which a drop lets them go: the way out first, the files last.
     proxy: Proxy,
+    inside: Ending,
+}
+
+/// pi, and what is left of it when it is gone.
+#[derive(Debug)]
+struct Inside {
     running: Running,
     directory: Directory,
+    port: NonZeroU16,
     commits: Result<Commits, WithoutGit>,
 }
 
-/// The session directory. Dropping it removes it with all that is in it.
+/// Ends what is inside when it is dropped, on a thread of its own.
 #[derive(Debug)]
-struct Directory {
-    path: PathBuf,
-    /// Set while it may hold commits that are nowhere else. Then it stays for the next start.
-    keep: bool,
+struct Ending(Option<Inside>);
+
+impl Inside {
+    /// The one order in which a session goes, once its proxy is closed.
+    fn end(self) -> (Ended, Vec<Brought>, Option<NotRemoved>) {
+        let ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        let run_dir = self.directory.path.parent().map(Path::to_owned);
+        let commits = self.commits.ok();
+        let (brought, problem) = match commits.map(|commits| commits.bring_all_out()) {
+            Some(Ok(brought)) => (brought, None),
+            Some(Err(why)) => (Vec::new(), Some(why)),
+            None => (Vec::new(), None),
+        };
+        let not_removed = self.directory.take_away(problem, REMOVAL_PATIENCE);
+        if let (Some(run_dir), true) = (run_dir, ended != Ended::SurvivorsPossible) {
+            // If this fails, the port is not given again. There are others.
+            drop(change_ports(&run_dir, |ports| {
+                ports.remove(&self.port.get());
+            }));
+        }
+        (ended, brought, not_removed)
+    }
 }
 
-impl Drop for Directory {
+impl Drop for Ending {
     fn drop(&mut self) {
-        if !self.keep {
-            // What is left at worst holds a token whose proxy is gone, for this user only.
-            drop(fs::remove_dir_all(&self.path));
+        if let Some(inside) = self.0.take() {
+            // Without a thread, pi ends all the same, and the next start removes the directory.
+            let end = std::thread::Builder::new().name("piecrust-end".to_owned());
+            drop(end.spawn(move || inside.end()));
         }
     }
 }
@@ -107,30 +148,56 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
 
     let pi_cli = programs.pi_cli.clone();
     let node = programs.node.join("bin/node");
+    let (prepared, left) =
+        part(move || prepare(&workspace, &state_dir, &run_dir, programs)).await?;
     let Prepared {
         policy,
         mut inputs,
-        directory,
-        commits,
-    } = part(move || prepare(&workspace, &state_dir, &run_dir, programs)).await?;
-    let session_dir = &inputs.session_dir;
+        own,
+        mut directory,
+    } = prepared;
+    // First, because the session's git directory begins where the user's branch is then.
+    let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
+    let swept = part(move || sweep(left, &developer_dir, &helper)).await?;
+    let (policy, mut inputs, commits) = part(move || {
+        let commits = match own {
+            None => Err(WithoutGit::NotTheRoot),
+            Some(own) => own_git(&own, &mut inputs, &policy)?,
+        };
+        Ok((policy, inputs, commits))
+    })
+    .await?;
 
     // Without a limit: a person may have to answer.
     let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;
     let policy = Arc::new(Mutex::new(policy));
-    let config = Config {
-        llm_key,
-        policy: Arc::clone(&policy),
-        outside,
+    // They keep their ports until there is a better one, so that it is not one of theirs.
+    let mut set_aside = Vec::new();
+    let proxy = loop {
+        let config = Config {
+            llm_key: llm_key.clone(),
+            policy: Arc::clone(&policy),
+            outside: outside.clone(),
+        };
+        let proxy = Proxy::start(config)
+            .await
+            .map_err(|error| Refusal::Proxy(error.to_string()))?;
+        // Read now: whoever had this port before has put it there before losing it.
+        let taken = ports(&inputs.run_dir);
+        let taken = taken.map_err(|error| directory_problem(&inputs.run_dir, error))?;
+        if !taken.contains(&proxy.port()) {
+            break proxy;
+        }
+        set_aside.push(proxy);
     };
-    let proxy = Proxy::start(config)
-        .await
-        .map_err(|error| Refusal::Proxy(error.to_string()))?;
-    inputs.proxy_port = NonZeroU16::new(proxy.port())
+    drop(set_aside);
+    let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("it listens on no port".to_owned()))?;
+    inputs.proxy_port = port;
 
+    let session_dir = &inputs.session_dir;
     // pi's key is the session token, and it comes in a file, not in the arguments that every
     // process of this user can list.
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
@@ -165,7 +232,7 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
-    let (mut running, mut directory) = part(move || {
+    let mut inside = part(move || {
         let cleared = {
             let policy = policy
                 .lock()
@@ -184,42 +251,53 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_ATTR_NOSYSTEM", "1"),
         ];
+        // Before pi can do anything. A process that is killed later leaves it there.
+        change_ports(&inputs.run_dir, |ports| {
+            ports.insert(port.get());
+        })
+        .map_err(|error| directory_problem(&inputs.run_dir, error))?;
         let running = cleared
             .spawn(&node, &arguments, &environment)
             .map_err(|error| Refusal::Harness(error.to_string()))?;
-        Ok((running, directory))
+        directory.used = true;
+        Ok(Ending(Some(Inside {
+            running,
+            directory,
+            port,
+            commits,
+        })))
     })
     .await?;
-    // From here on commits may be there and nowhere else.
-    directory.keep = commits.is_ok();
+    let mut pipes = inside.0.as_mut().map(|inside| &mut inside.running);
 
     Ok(Started {
-        stdin: running.stdin.take(),
-        stdout: running.stdout.take(),
-        stderr: running.stderr.take(),
+        stdin: pipes.as_mut().and_then(|pipes| pipes.stdin.take()),
+        stdout: pipes.as_mut().and_then(|pipes| pipes.stdout.take()),
+        stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         proxy,
-        running,
-        directory,
-        commits,
+        inside,
+        recovered: swept.recovered,
+        not_removed: swept.not_removed,
     })
 }
 
-/// What a start has before it takes the key.
+/// What a start has judged before it touches anything but its own directories.
 struct Prepared {
     policy: Policy,
     inputs: Inputs,
+    /// The git directory of the workspace itself, if it has one.
+    own: Option<PathBuf>,
     directory: Directory,
-    commits: Result<Commits, WithoutGit>,
 }
 
-/// Finds and judges everything that the user's machine brings, and makes what the session needs
-/// on disk.
+/// Finds and judges everything that the user's machine brings. The second value is what earlier
+/// sessions have left.
 fn prepare(
     workspace: &Path,
     state_dir: &Path,
     run_dir: &Path,
     programs: Programs,
-) -> Result<Prepared, Refusal> {
+) -> Result<(Prepared, Vec<Directory>), Refusal> {
     let state_dir = own_directory(state_dir)?;
     let policy = read_policy(&state_dir)?;
     // Resolved once: the rules, the objects that are read and the way out are all about the
@@ -229,12 +307,15 @@ fn prepare(
     let workspace = fs::canonicalize(workspace).map_err(unresolved)?;
     let found = git_dir(&workspace)?;
     let run_dir = own_directory(run_dir)?;
-    let (directory, name) = session_directory(&run_dir, &state_dir)?;
-    let mut inputs = Inputs {
-        git_dir: match &found {
-            Some((_, common)) => common.clone(),
-            None => workspace.join(".git"),
-        },
+    let made = make(&run_dir).map_err(|error| directory_problem(&run_dir, error))?;
+    let (directory, left) = made;
+    fill(&directory.path, &run_dir, &state_dir)?;
+    let (own, git_dir) = match found {
+        Some((own, common)) => (Some(own), common),
+        None => (None, workspace.join(".git")),
+    };
+    let inputs = Inputs {
+        git_dir,
         workspace,
         submodules: Vec::new(),
         session_dir: directory.path.clone(),
@@ -244,22 +325,61 @@ fn prepare(
         developer_dir: programs.developer_dir,
         helper: programs.helper,
         executables: programs.executables,
-        socket: run_dir.join(format!("{name}.sock")),
+        socket: directory.path.with_extension("sock"),
         run_dir,
         // The proxy's, once it listens. `check` does not look at it.
         proxy_port: NonZeroU16::MIN,
     };
     piecrust_sandbox::check(&inputs, &policy).map_err(Refusal::Sandbox)?;
-    let commits = match &found {
-        None => Err(WithoutGit::NotTheRoot),
-        Some((own, _)) => own_git(own, &mut inputs, &policy)?,
-    };
-    Ok(Prepared {
+    let prepared = Prepared {
         policy,
         inputs,
+        own,
         directory,
-        commits,
-    })
+    };
+    Ok((prepared, left))
+}
+
+/// What became of the directories that dead sessions have left.
+#[derive(Default)]
+struct Swept {
+    recovered: Vec<(PathBuf, Brought)>,
+    not_removed: Vec<NotRemoved>,
+}
+
+/// Brings the commits of dead sessions into the repositories that they belong to, and removes the
+/// directories of those sessions.
+fn sweep(left: Vec<Directory>, developer_dir: &Path, helper: &Path) -> Result<Swept, Refusal> {
+    let mut swept = Swept::default();
+    if left.is_empty() {
+        return Ok(swept);
+    }
+    let developer_dir =
+        fs::canonicalize(developer_dir).map_err(|error| directory_problem(developer_dir, error))?;
+    let before = |deadline: Instant| deadline.saturating_duration_since(Instant::now());
+
+    let deadline = Instant::now() + RECOVERY_PATIENCE;
+    let mut tried = Vec::new();
+    for old in left {
+        let brought = match Commits::left_in(&old.path, &developer_dir, helper) {
+            Ok(Some(commits)) => commits
+                .bring_all_out_within(before(deadline))
+                .map(|brought| {
+                    let repository = commits.repository();
+                    let owned = brought.iter().map(|one| (repository.clone(), one.clone()));
+                    swept.recovered.extend(owned);
+                }),
+            Ok(None) => Ok(()),
+            Err(why) => Err(why),
+        };
+        tried.push((old, brought));
+    }
+    let deadline = Instant::now() + SWEEP_PATIENCE;
+    for (old, brought) in tried {
+        let not_removed = old.take_away(brought.err(), before(deadline));
+        swept.not_removed.extend(not_removed);
+    }
+    Ok(swept)
 }
 
 /// Gives the session a git directory of its own and a `git` that uses it. `own` is the
@@ -329,50 +449,42 @@ impl Started {
     ///
     /// Fails when what watches the sandbox does not answer in time. End the session then.
     pub async fn settle(&self, ends: Settle) -> io::Result<()> {
-        spawn_blocking(self.running.settle(ends)).await?
+        let Some(inside) = &self.inside.0 else {
+            return Err(io::Error::other("the session is over"));
+        };
+        spawn_blocking(inside.running.settle(ends)).await?
     }
 
     /// Why the session has no git, if it has none. Tell the user when it starts.
     pub fn without_git(&self) -> Option<&WithoutGit> {
-        self.commits.as_ref().err()
+        self.inside.0.as_ref()?.commits.as_ref().err()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after
     /// [`Commits::bring_out`]: call it when a turn has ended, and before a push is shown.
     pub fn commits(&self) -> Option<Commits> {
-        self.commits.as_ref().ok().cloned()
+        self.inside.0.as_ref()?.commits.as_ref().ok().cloned()
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every
     /// process inside is killed, the last commits are brought out, and the session directory is
-    /// removed. If commits could not be brought out, the directory stays, and the second value
-    /// says so. It blocks for as long as that takes, so call it off the runtime.
+    /// removed. If one of the last two does not work, the third value says so, and the next start
+    /// tries again. It blocks for as long as all this takes, so call it off the runtime.
     ///
     /// After [`Ended::SurvivorsPossible`] something may live on inside the sandbox. It has no
-    /// proxy: that port and that token are never used again.
-    pub fn end(self) -> (Ended, Result<Vec<Brought>, Left>) {
+    /// proxy: no other session gets that port or that token.
+    pub fn end(self) -> (Ended, Vec<Brought>, Option<NotRemoved>) {
         let Self {
             stdin,
             proxy,
-            running,
-            mut directory,
-            commits,
+            mut inside,
             ..
         } = self;
         drop(stdin);
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
-        let ended = running.end().unwrap_or(Ended::SurvivorsPossible);
-        let brought = match commits {
-            Ok(commits) => commits.bring_all_out().map_err(|because| Left {
-                directory: directory.path.clone(),
-                because,
-            }),
-            Err(_) => Ok(Vec::new()),
-        };
-        directory.keep = brought.is_err();
-        drop(directory);
-        (ended, brought)
+        let inside = inside.0.take();
+        inside.map_or((Ended::SurvivorsPossible, Vec::new(), None), Inside::end)
     }
 }
 
@@ -403,38 +515,31 @@ fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
     Ok(resolved)
 }
 
-/// A new directory for one session, with what the sandbox expects in it. Its name is new, so
-/// nothing that an earlier session left can be waiting in it.
-fn session_directory(run_dir: &Path, state_dir: &Path) -> Result<(Directory, String), Refusal> {
-    let name = format!("{:016x}", RandomState::new().hash_one(0_u8));
-    let path = run_dir.join(&name);
-    let problem = |error: io::Error| directory_problem(&path, error);
-    let mut private = DirBuilder::new();
-    private.mode(0o700);
-    private.create(&path).map_err(problem)?;
-    let directory = Directory {
-        path: path.clone(),
-        keep: false,
-    };
+/// Fills the directory of a new session with what the sandbox expects in it.
+fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusal> {
+    let problem = |error: io::Error| directory_problem(directory, error);
     // `git init` and `git clone` fail inside, because no `.git` can be made. This is where a
     // volume of its own for `tmp` would go, a disk image mounted here, with an exception for it
     // in the profile's rule about that name: what is made there cannot be renamed or linked into
     // the workspace (`EXDEV`), and the user's git never comes upon it.
     for part in ["ro", "agent", "home", "tmp", "sessions"] {
-        private.create(path.join(part)).map_err(problem)?;
+        DirBuilder::new()
+            .mode(0o700)
+            .create(directory.join(part))
+            .map_err(problem)?;
     }
     // What this process makes is its user's. A directory of someone else's is not ours to use.
-    let owner = fs::metadata(&path).map_err(problem)?.uid();
+    let owner = fs::metadata(directory).map_err(problem)?.uid();
     for own in [run_dir, state_dir] {
         if fs::metadata(own).map_err(problem)?.uid() != owner {
             return Err(directory_problem(own, "it belongs to another user"));
         }
     }
-    Ok((directory, name))
+    Ok(())
 }
 
 /// Writes a file that only this user can read. Fails if the name is taken.
-fn private_file(path: &Path, content: &str) -> io::Result<()> {
+pub(crate) fn private_file(path: &Path, content: &str) -> io::Result<()> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -445,12 +550,13 @@ fn private_file(path: &Path, content: &str) -> io::Result<()> {
 
 /// From `<sys/fcntl.h>`. std has no names for them, and only the sandbox crate has `libc`.
 const O_NONBLOCK: i32 = 0x4;
-const O_NOFOLLOW: i32 = 0x100;
+pub(crate) const O_NOFOLLOW: i32 = 0x100;
+pub(crate) const O_DIRECTORY: i32 = 0x10_0000;
 
 /// The text of a regular file of at most `limit` bytes. Some of these files lie where code in a
 /// sandbox writes, so what is judged is the file that was opened: no link is followed, and a
 /// named pipe does not hold up the start.
-fn small_text(path: &Path, limit: u64) -> io::Result<String> {
+pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(O_NONBLOCK | O_NOFOLLOW)

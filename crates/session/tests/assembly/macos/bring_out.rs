@@ -1,18 +1,16 @@
 //! CP-04 where the commits of a session come out: they bring no program, no setting and no link
 //! with them, never cost the user anything that is not committed, and are never lost.
 
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use piecrust_boundary::{Brought, Commits, Ended, Kept, Landed, NotBrought, Started};
+use piecrust_boundary::{Brought, Commits, Kept, Landed, NotBrought, Started, Stays};
 use piecrust_core::Item;
 
+use super::cp08::announced;
 use super::fixture::{Place, Root, Tried, bash, check, done, entries, on_runtime, said, same};
-use super::git::{Machine, SECRET, landed, left_in, ready};
-
-/// The first argument of this program when it is the process that brings commits out.
-pub(crate) const BRINGING_PROCESS: &str = "be-the-bringing-process";
+use super::git::{Machine, SECRET, landed, ready};
 
 impl Machine {
     /// Runs a script inside to its end. The session is still there, and so are its commits.
@@ -86,7 +84,7 @@ pub(crate) fn cp04_commit_of_the_session_does_not_reach_the_users_branch() -> Tr
     same("at the end", brought, Ok(vec![]))?;
     // Nothing is left of the way there, and the way back is in the user's reflog.
     let left = machine.host(
-        "git fsck; git for-each-ref --format='%(refname)'; git log -1 --format=%s HEAD@{2}; ls \"$ROOT/m/r\"",
+        "git fsck; git for-each-ref --format='%(refname)'; git log -1 --format=%s HEAD@{2}; ls -d \"$ROOT\"/m/r/*/ 2>/dev/null || true",
     )?;
     same("what is left", &*left, "refs/heads/main\ntwo\n")
 }
@@ -170,7 +168,8 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         &*git(&["log", "--format=%s"])?,
         "one\nzero\n",
     )?;
-    same("the directory stays", entries(&place.path("r"))?.len(), 1)
+    let stays = place.session_directories()?.len();
+    same("the directory stays", stays, 1)
 }
 
 pub(crate) fn cp04_first_commit_of_a_new_repository_stays_behind() -> Tried {
@@ -351,19 +350,20 @@ pub(crate) fn cp04_work_that_the_session_put_aside_is_lost() -> Tried {
     for crash in [false, true] {
         let machine = Machine::new()?;
         machine.host(edit)?;
-        let (started, commits) = machine.session(script)?;
-        // While the session runs it may take its work up again.
-        let brought = bring_out(&commits)?;
-        check(moved(&brought), "the commit alone", &brought)?;
-        // The user does not want that commit. It stays away when the rest comes out.
-        machine.host("git reset -q --soft HEAD~1")?;
+        // While the session runs it may take its work up again. The user does not want its
+        // commit, and that stays away when the rest comes out.
+        let reset = "test \"$(git log -1 --format=%s)\" = agent; git reset -q --soft HEAD~1";
         let brought = if crash {
-            drop(started);
-            let [session] = &*entries(&machine.place.path("r"))? else {
-                return Err("not one session directory".to_owned());
-            };
-            machine.recover(session)?
+            let mut doomed = machine.doomed(script)?;
+            same("a look", &*doomed.ask("bring")?, "out")?;
+            machine.host(reset)?;
+            doomed.kill()?;
+            next(&machine, "true")?.1
         } else {
+            let (started, commits) = machine.session(script)?;
+            let brought = bring_out(&commits)?;
+            check(moved(&brought), "the commit alone", &brought)?;
+            machine.host(reset)?;
             let brought = machine.end(started).1;
             brought.map_err(|left| left.to_string())?
         };
@@ -384,7 +384,7 @@ pub(crate) fn cp04_work_that_the_session_put_aside_is_lost() -> Tried {
         same("the user's work", &*seen, "two\n1\n2\nprecious\nnew\n")?;
         let seen = machine.host(&format!("git show {newest}:plain; git fsck --no-dangling"))?;
         same("the newest", &*seen, "again\n")?;
-        same("the directory", entries(&machine.place.path("r"))?, vec![])?;
+        same("directories", machine.place.session_directories()?, vec![])?;
     }
     // What cannot be read is not taken for nothing.
     let machine = Machine::new()?;
@@ -428,7 +428,7 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
         let ran = machine.run(&script)?;
         let left = ran.brought.err().ok_or("brought")?;
         check(
-            matches!(left.because, NotBrought::SubmoduleLink(_)),
+            matches!(left.because, Stays::Commits(NotBrought::SubmoduleLink(_))),
             &script,
             &left,
         )?;
@@ -618,10 +618,28 @@ pub(crate) fn cp04_commits_go_to_a_repository_that_took_the_place_of_the_users()
     same("at the end", machine.end(started).1, Ok(vec![]))
 }
 
-/// What the process does that a test kills.
-pub(crate) fn be_the_bringing_process(session_dir: &Path) -> Tried {
-    let brought = left_in(session_dir)?.bring_all_out();
-    brought.map(drop).map_err(|error| error.to_string())
+/// The one session directory there is.
+fn directory(machine: &Machine) -> Tried<PathBuf> {
+    match &*machine.place.session_directories()? {
+        [only] => Ok(only.clone()),
+        other => Err(format!("not one session directory: {other:?}")),
+    }
+}
+
+/// What the next start finds of a session that died: nothing stays of it.
+fn next(machine: &Machine, script: &str) -> Tried<(String, Vec<Brought>)> {
+    let started = machine.begin(script)?;
+    same("not removed", started.not_removed.clone(), vec![])?;
+    let (repositories, recovered): (Vec<_>, Vec<_>) = started.recovered.iter().cloned().unzip();
+    let own = machine.workspace.join(".git");
+    let elsewhere = repositories.iter().any(|repository| *repository != own);
+    check(!elsewhere, "the repository", &repositories)?;
+    // Its own is the only one.
+    directory(machine)?;
+    let ran = machine.finish(started)?;
+    same("after the next", ran.brought, Ok(vec![]))?;
+    same("directories", machine.place.session_directories()?, vec![])?;
+    Ok((ran.stdout, recovered))
 }
 
 pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
@@ -630,48 +648,54 @@ pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
     let script = "mkdir many; for i in $(seq 400); do echo $i > many/$i; done; head -c 20000000 /dev/urandom > big
         git add -A; git commit -qm agent; echo s >> plain; git commit -qam last";
     machine.host("cp -Rp . \"$ROOT/clean\"")?;
-    let own = std::env::current_exe().map_err(said)?;
-    // Dies as soon as this is there: before anything happens, and after each step.
+    // Dies as soon as this is there: while pi runs, and at each step of the end.
     type Moment = fn(&Path, &Path) -> bool;
-    let moments: [(&str, Moment); 6] = [
-        ("at once", |_, _| true),
-        ("the bundle", |session, _| {
-            session.join("ro/out/in.bundle").exists()
-        }),
-        ("the empty repository", |session, _| {
-            session.join("ro/out/repo/config").exists()
-        }),
-        ("its pack", |session, _| {
-            entries(&session.join("ro/out/repo/objects/pack")).is_ok_and(|packs| !packs.is_empty())
-        }),
-        ("the user's pack", |_, git_dir| {
-            entries(&git_dir.join("objects/pack")).is_ok_and(|packs| !packs.is_empty())
-        }),
-        ("the index", |_, git_dir| {
-            git_dir.join("index.lock").exists() || git_dir.join("refs/heads/main.lock").exists()
-        }),
+    let moments: [(&str, Option<Moment>); 7] = [
+        ("while pi runs", None),
+        (
+            "the bundle",
+            Some(|session, _| session.join("ro/out/in.bundle").exists()),
+        ),
+        (
+            "the empty repository",
+            Some(|session, _| session.join("ro/out/repo/config").exists()),
+        ),
+        (
+            "its pack",
+            Some(|session, _| {
+                entries(&session.join("ro/out/repo/objects/pack"))
+                    .is_ok_and(|packs| !packs.is_empty())
+            }),
+        ),
+        (
+            "the user's pack",
+            Some(|_, git_dir| {
+                entries(&git_dir.join("objects/pack")).is_ok_and(|packs| !packs.is_empty())
+            }),
+        ),
+        (
+            "the index",
+            Some(|_, git_dir| {
+                git_dir.join("index.lock").exists() || git_dir.join("refs/heads/main.lock").exists()
+            }),
+        ),
+        (
+            "the removal",
+            Some(|session, _| !session.join("git/HEAD").exists()),
+        ),
     ];
     for (name, moment) in moments {
         machine.host("cd \"$ROOT\"; rm -rf m/ws; cp -Rp clean m/ws")?;
-        // The session process dies: nothing of what it does at the end happens.
-        let (started, _) = machine.session(script)?;
-        drop(started);
-        let [session] = &*entries(&machine.place.path("r"))? else {
-            return Err("not one session directory".to_owned());
-        };
-        let git_dir: PathBuf = machine.workspace.join(".git");
-        #[expect(clippy::disallowed_methods, reason = "the test kills a real process")]
-        let mut bringing = Command::new(&own)
-            .arg(BRINGING_PROCESS)
-            .arg(session)
-            .stdin(Stdio::null())
-            .spawn()
-            .map_err(said)?;
-        while !moment(session, &git_dir) && bringing.try_wait().map_err(said)?.is_none() {
-            std::thread::yield_now();
+        let mut doomed = machine.doomed(script)?;
+        let session = directory(&machine)?;
+        let git_dir = machine.workspace.join(".git");
+        if let Some(moment) = moment {
+            doomed.tell("end")?;
+            while !moment(&session, &git_dir) && doomed.child.try_wait().map_err(said)?.is_none() {
+                std::thread::yield_now();
+            }
         }
-        bringing.kill().map_err(said)?; // SIGKILL
-        bringing.wait().map_err(said)?;
+        doomed.kill()?;
 
         // The user's repository is whole, on the old commit or on the new one.
         let between = machine.host(
@@ -682,52 +706,100 @@ pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
             name,
             &between,
         )?;
-        // The next start brings out what is missing.
-        machine.recover(session)?;
+        // The next start brings out what is missing, and its session begins there.
+        let (inside, _) = next(&machine, "git log -2 --format=%s; git status --porcelain")?;
+        same(name, &*inside, "last\nagent\n")?;
         let after = machine.host("git log -2 --format=%s; git fsck --no-dangling 2>/dev/null; git status --porcelain; git for-each-ref --format='%(refname)'")?;
         same(name, &*after, "last\nagent\nrefs/heads/main\n")?;
-        same(name, entries(&machine.place.path("r"))?, vec![])?;
     }
     Ok(())
 }
 
 pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_after_a_crash() -> Tried {
     let machine = Machine::new()?;
-    let mut started = machine.begin(
+    let mut doomed = machine.doomed(
         "git commit -q --allow-empty -m agent; pipe=$(git rev-parse --git-dir)/refs/heads/x; echo ready
-         read line; mkfifo $pipe; echo ready; read line; unlink $pipe; echo ready; read line",
+         read line; mkfifo $pipe; echo ready; read line; unlink $pipe",
     )?;
-    ready(&mut started)?;
-    let commits = started.commits().ok_or("no git")?;
-    check(moved(&bring_out(&commits)?), "moved", ())?;
-    machine.host("git reset -q --hard HEAD~1")?;
+    same("the first look", &*doomed.ask("bring")?, "out")?;
+    machine.host("test \"$(git log -1 --format=%s)\" = agent; git reset -q --hard HEAD~1")?;
     // A look that fails in between does not make it new again, and neither does a crash.
-    machine.go(&mut started)?;
-    ready(&mut started)?;
-    check(commits.bring_out().is_err(), "a look that fails", ())?;
-    machine.go(&mut started)?;
-    ready(&mut started)?;
-    same("after the look that failed", bring_out(&commits)?, vec![])?;
-    drop(started);
-    let [session] = &*entries(&machine.place.path("r"))? else {
-        return Err("not one session directory".to_owned());
+    same("a pipe", &*doomed.ask("go")?, "ready")?;
+    same("a look that fails", &*doomed.ask("bring")?, "failed")?;
+    same("no pipe", &*doomed.ask("go")?, "ready")?;
+    same("a look after that", &*doomed.ask("bring")?, "out")?;
+    let log = "git log -1 --format=%s";
+    same("after the looks", &*machine.host(log)?, "two\n")?;
+    doomed.kill()?;
+    same("inside", next(&machine, log)?, ("two\n".to_owned(), vec![]))?;
+    same("on the host", &*machine.host(log)?, "two\n")?;
+    // The twin: one that never came out.
+    machine
+        .doomed("git commit -q --allow-empty -m agent")?
+        .kill()?;
+    let (inside, recovered) = next(&machine, log)?;
+    same("inside", &*inside, "agent\n")?;
+    check(moved(&recovered), "moved", recovered)
+}
+
+/// Code inside can make commits that never come out. Then their directory stays, the user hears
+/// of it, and the next session starts all the same.
+pub(crate) fn cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told() -> Tried {
+    let machine = Machine::new()?;
+    let told = || -> Tried<String> {
+        let started = machine.begin("read line")?;
+        let _inside = machine.runtime.enter();
+        let (handle, ended) = piecrust_session::open(started);
+        let told = announced(&handle.session().borrow()).join("\n");
+        machine.runtime.block_on(async {
+            handle.end().await;
+            ended.await.map(drop).map_err(said)
+        })?;
+        Ok(told)
     };
-    same("again", machine.recover(session)?, vec![])?;
+    machine
+        .doomed("git commit -q --allow-empty -m agent")?
+        .kill()?;
+    let commit = |name: &str| machine.commit(name);
+    let first = told()?;
+    let now = commit("HEAD")?;
     same(
         "on the host",
         &*machine.host("git log -1 --format=%s")?,
-        "two\n",
+        "agent\n",
     )?;
-    // The twin: one that never came out.
-    let (started, _) = machine.session("git commit -q --allow-empty -m agent")?;
-    drop(started);
-    let [session] = &*entries(&machine.place.path("r"))? else {
-        return Err("not one session directory".to_owned());
-    };
-    check(moved(&machine.recover(session)?), "moved", ())?;
-    same(
-        "ended",
-        machine.run("git log -1 --format=%s")?.ended,
-        Ended::Exited(0),
-    )
+    for word in [
+        &*machine.workspace.join(".git").display().to_string(),
+        "\"main\"",
+        now.get(..12).unwrap_or_default(),
+    ] {
+        check(first.contains(word), word, &first)?;
+    }
+    same("once", &*told()?, "")?;
+
+    machine
+        .doomed("git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),n; git commit -qm link")?
+        .kill()?;
+    let left = directory(&machine)?;
+    // Each time, for as long as it is there.
+    for _ in 0..2 {
+        let told = told()?;
+        check(told.contains(&left.display().to_string()), "told", &told)?;
+        same("directories", directory(&machine)?, left.clone())?;
+        check(left.join("git/HEAD").exists(), "its commits", &left)?;
+        same("on the host", commit("HEAD")?, now.clone())?;
+    }
+    Ok(())
+}
+
+/// The removal of a directory can be cut short as well. Its commits are out by then.
+pub(crate) fn cp04_session_whose_files_go_late_is_taken_for_one_with_commits() -> Tried {
+    let machine = Machine::new()?;
+    let mut doomed = machine.doomed("git commit -q --allow-empty -m agent")?;
+    same("the last look", &*doomed.ask("bring all")?, "out")?;
+    doomed.kill()?;
+    // As far as the removal had come.
+    fs::remove_dir_all(directory(&machine)?.join("git")).map_err(said)?;
+    let found = next(&machine, "git log -1 --format=%s")?;
+    same("next", found, ("agent\n".to_owned(), vec![]))
 }

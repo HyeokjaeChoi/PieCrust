@@ -21,7 +21,7 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use piecrust_sandbox::{Ended, Reading, read_repository};
@@ -241,26 +241,49 @@ impl Commits {
     /// Tags and the commits inside a submodule stay behind, and so does the stash: see
     /// [`bring_all_out`](Self::bring_all_out).
     pub fn bring_out(&self) -> Result<Vec<Brought>, NotBrought> {
-        self.bring(false)
+        self.bring(false, STEP_TIME)
     }
 
     /// The same, for the last time: after everything inside is dead, and for a session whose
     /// process is gone. It also brings what the session has put aside with `git stash`. Both
     /// work on the same files, so that may be the only copy of changes that the user made.
     pub fn bring_all_out(&self) -> Result<Vec<Brought>, NotBrought> {
-        self.bring(true)
+        self.bring(true, STEP_TIME)
     }
 
-    fn bring(&self, all: bool) -> Result<Vec<Brought>, NotBrought> {
+    /// The same, for a start that finds what a dead session has left and that the user waits for.
+    pub fn bring_all_out_within(
+        &self,
+        patience: Duration,
+    ) -> Result<Vec<Brought>, NotBrought> {
+        self.bring(true, patience)
+    }
+
+    /// The git directory of the user that the commits belong to.
+    pub fn repository(&self) -> PathBuf {
+        let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        session.host.git_dir.clone()
+    }
+
+    fn bring(&self, all: bool, patience: Duration) -> Result<Vec<Brought>, NotBrought> {
         let broken = |_| NotBrought::Failed("an earlier attempt broke off".to_owned());
         let mut session = self.0.lock().map_err(broken)?;
-        session.host.until = Instant::now() + STEP_TIME;
+        session.host.until = Instant::now() + patience;
         let brought = session.bring_out(all);
         if brought.is_err() {
             // The next look takes these again: what came in may be gone from the user's
             // repository by then. What is out stays out, also if the user did not want it.
             let Session { seen, waiting, .. } = &mut *session;
             seen.retain(|pair| !waiting.contains(pair));
+        } else if all {
+            // Nothing is nowhere else now. The removal of the directory may be cut short, and
+            // what is left of it then is no session with commits.
+            match fs::remove_file(session.session_dir.join(RECORD)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(error.to_string().into());
+                }
+                _ => {}
+            }
         }
         brought
     }

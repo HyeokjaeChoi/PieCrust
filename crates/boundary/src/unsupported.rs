@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::io;
+use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use piecrust_sandbox::{Ended, Settle};
@@ -9,7 +10,7 @@ use secrecy::SecretString;
 
 #[cfg(unix)]
 use crate::Commits;
-use crate::{Brought, Left, Refusal, Start, WithoutGit};
+use crate::{Brought, NotRemoved, Refusal, Start, WithoutGit};
 
 /// Never made on this system.
 #[cfg(not(unix))]
@@ -33,6 +34,8 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    pub recovered: Vec<(PathBuf, Brought)>,
+    pub not_removed: Vec<NotRemoved>,
     never: Infallible,
 }
 
@@ -72,7 +75,7 @@ impl Started {
         match self.never {}
     }
 
-    pub fn end(self) -> (Ended, Result<Vec<Brought>, Left>) {
+    pub fn end(self) -> (Ended, Vec<Brought>, Option<NotRemoved>) {
         match self.never {}
     }
 }
