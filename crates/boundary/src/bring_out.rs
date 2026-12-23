@@ -31,8 +31,9 @@ use crate::repository::{Answer, Host, make, problem, read_all, write_whole};
 
 /// The largest bundle that is taken, in bytes.
 const BUNDLE_LIMIT: u64 = 2 << 30;
-/// The whole step may take this long. A gigabyte takes a minute. The user waits for it when the
-/// session ends, and code inside can hold up a git that reads what it has written.
+/// The whole step may take this long. A gigabyte takes 17 seconds on an M2 Pro. The user waits
+/// for it when the session ends, and code inside can hold up a git that reads what it has
+/// written.
 const STEP_TIME: Duration = Duration::from_mins(2);
 /// Entries of the session's git directory. git packs them before there are ten thousand.
 const ENTRIES: usize = 1 << 20;
@@ -233,7 +234,7 @@ impl Commits {
     /// Brings every new commit into the user's repository and says where each branch went, if
     /// that is not what the last call said. Call it as often as you like, also while the
     /// session runs: at the end of a turn, before a push is shown to the user, and after
-    /// everything inside is dead. It blocks, for some 40 ms if nothing is new.
+    /// everything inside is dead. It blocks, for some 50 ms if nothing is new.
     ///
     /// Commits inside a submodule stay behind.
     pub fn bring_out(&self) -> Result<Vec<Brought>, NotBrought> {
