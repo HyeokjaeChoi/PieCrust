@@ -77,6 +77,11 @@ impl Chat {
         first?.lines().find(|line| !line.trim().is_empty())
     }
 
+    #[cfg(test)]
+    pub(crate) fn draft(&self) -> &str {
+        &self.draft.text
+    }
+
     pub(crate) fn is_busy(&self) -> bool {
         matches!(self.session.turn(), Turn::Waiting | Turn::Running)
     }

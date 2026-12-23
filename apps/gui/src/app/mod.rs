@@ -183,6 +183,11 @@ impl App {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn draft(&self) -> &str {
+        self.chat.draft()
+    }
+
     fn chat_port() -> Port<Self, Chat> {
         Port {
             get: |app| &app.chat,

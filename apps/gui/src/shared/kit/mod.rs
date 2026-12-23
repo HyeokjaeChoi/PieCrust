@@ -30,6 +30,4 @@ pub(crate) use rune_kit::{
 };
 
 #[cfg(test)]
-pub(crate) use rune::{Env, Ime, Mods, Runtime};
-#[cfg(test)]
-pub(crate) use rune_kit::KitEnv;
+pub(crate) use rune::{Env, Ime, Mods, Runtime, clipboard};

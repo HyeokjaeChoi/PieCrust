@@ -1,19 +1,29 @@
 //! The whole window without a display: updates go in, frames are drawn, and the accessibility tree
 //! says what is there. Names say what is broken when a test fails.
 
+mod budget;
 mod chat;
+mod pages;
+mod untrusted;
 
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::time::{Duration, SystemTime};
 
-use piecrust_core::{Event, Session, Text};
-use piecrust_testkit::CountingAllocator;
+use piecrust_core::{Block, Event, Session, Text};
+use piecrust_testkit::{CountingAllocator, fixtures};
 
 use crate::app::{App, Inbox, window};
-use crate::shared::kit::{Env, Ime, Key, KeyEvent, Mods, Runtime};
-use crate::shared::link::{Command, Update};
+use crate::shared::kit::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime, clipboard};
+use crate::shared::link::{Command, SessionEntry, Update};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+/// What a release of the primary key gives on every system.
+const COMMAND: Mods = Mods {
+    cmd: true,
+    ..Mods::NONE
+};
 
 /// The size at first, one with room for all three columns, and the smallest.
 const USUAL: (f32, f32) = (1120.0, 760.0);
@@ -30,14 +40,13 @@ struct Ui {
 impl Ui {
     /// Attached to a new session.
     fn new(size: (f32, f32)) -> Self {
-        Self::with(size, Session::default())
+        Self::with(size, false, Session::default())
     }
 
-    fn with(size: (f32, f32), session: Session) -> Self {
+    fn with(size: (f32, f32), dark: bool, session: Session) -> Self {
         let (updates, inbox) = sync_channel(100_000);
         let (sender, commands) = sync_channel(4);
-        let window =
-            window(Inbox::Open(inbox), sender).headless_runtime(size, Env::new(false, 1.0));
+        let window = window(Inbox::Open(inbox), sender).headless_runtime(size, Env::new(dark, 1.0));
         let mut ui = Self {
             window,
             updates,
@@ -55,6 +64,20 @@ impl Ui {
         let mut ui = Self::new(size);
         ui.events(events);
         ui
+    }
+
+    /// Every page over the same session, as an app would show them.
+    fn open_all(&mut self) {
+        self.update(Update::Sessions(sessions()));
+        self.chord(
+            Key::Command('d'),
+            Mods {
+                shift: true,
+                ..COMMAND
+            },
+        );
+        self.update(Update::Diff(Text::new(&fixtures::large_diff(3, 20))));
+        drop(self.sent());
     }
 
     fn update(&mut self, update: Update) {
@@ -102,12 +125,49 @@ impl Ui {
         self.commands.try_iter().collect()
     }
 
-    /// Everything that assistive technology can read, as JSON.
-    fn tree(&self) -> String {
-        self.window.accessibility_json().to_string()
+    /// Everything that is built, as assistive technology reads it: names and texts in the order of
+    /// the screen, one per line.
+    fn texts(&self) -> Vec<String> {
+        let elements = self.window.elements();
+        let shown = elements.iter().filter(|element| !element.exiting);
+        shown
+            .filter_map(|element| {
+                element
+                    .text
+                    .clone()
+                    .or_else(|| element.accessible_name.clone())
+            })
+            .collect()
     }
 
     fn shows(&self, text: &str) -> bool {
-        self.tree().contains(text)
+        self.texts().iter().any(|shown| shown.contains(text))
     }
+
+    /// The names of all elements with this role.
+    fn names(&self, role: &str) -> Vec<String> {
+        let elements = self.window.elements();
+        let with_role = elements
+            .into_iter()
+            .filter(|element| element.role == role && !element.exiting);
+        with_role
+            .map(|element| element.accessible_name.unwrap_or_default())
+            .collect()
+    }
+}
+
+/// Two workspaces, newest first, as the session index gives them.
+fn sessions() -> Vec<SessionEntry> {
+    let entry = |id: &str, workspace: &str, prompt: &str, minutes: u64, running| SessionEntry {
+        id: id.into(),
+        workspace: Text::new(workspace),
+        first_prompt: Text::new(prompt),
+        last_used: SystemTime::now() - Duration::from_secs(minutes * 60),
+        running,
+    };
+    vec![
+        entry("a", "~/work/parser", "파서를 고쳐 줘", 5, true),
+        entry("b", "~/work/site", "문구를 다듬어 줘", 180, false),
+        entry("c", "~/work/parser", "", 3000, false),
+    ]
 }
