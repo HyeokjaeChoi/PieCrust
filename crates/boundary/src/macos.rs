@@ -79,7 +79,28 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let git_dir = git_dir(&workspace)?;
     let run_dir = own_directory(&run_dir)?;
     let (directory, name) = session_directory(&run_dir, &state_dir)?;
+    let session_dir = &directory.0;
+    let node = programs.node.join("bin/node");
+    let mut inputs = Inputs {
+        workspace,
+        git_dir,
+        session_dir: session_dir.clone(),
+        state_dir,
+        pi: programs.pi,
+        node: programs.node,
+        developer_dir: programs.developer_dir,
+        helper: programs.helper,
+        executables: programs.executables,
+        socket: run_dir.join(format!("{name}.sock")),
+        run_dir,
+        // The proxy's, once it listens. `check` does not look at it.
+        proxy_port: NonZeroU16::MIN,
+    };
+    piecrust_sandbox::check(&inputs, &policy).map_err(Refusal::Sandbox)?;
 
+    let llm_key = tokio::task::spawn_blocking(llm_key)
+        .await
+        .map_err(|error| Refusal::Key(error.to_string()))??;
     let policy = Arc::new(Mutex::new(policy));
     let config = Config {
         llm_key,
@@ -89,12 +110,11 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let proxy = Proxy::start(config)
         .await
         .map_err(|error| Refusal::Proxy(error.to_string()))?;
-    let proxy_port = NonZeroU16::new(proxy.port())
+    inputs.proxy_port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("it listens on no port".to_owned()))?;
 
     // pi's key is the session token, and it comes in a file, not in the arguments that every
     // process of this user can list.
-    let session_dir = &directory.0;
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
     let models = format!(
         r#"{{"providers":{{"anthropic":{{"baseUrl":"{}","apiKey":"{}"}}}}}}"#,
@@ -108,9 +128,8 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
         path.to_str().map(str::to_owned).ok_or_else(not_text)
     };
-    let node = programs.node.join("bin/node");
     let arguments = [
-        text(programs.pi_cli.clone())?,
+        text(programs.pi_cli)?,
         "--mode".to_owned(),
         "rpc".to_owned(),
         "--offline".to_owned(),
@@ -126,20 +145,6 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         text(session_dir.join("sessions"))?,
     ];
     let https_proxy = proxy.https_proxy();
-    let inputs = Inputs {
-        workspace,
-        git_dir,
-        session_dir: session_dir.clone(),
-        state_dir,
-        pi: programs.pi,
-        node: programs.node,
-        developer_dir: programs.developer_dir,
-        helper: programs.helper,
-        executables: programs.executables,
-        socket: run_dir.join(format!("{name}.sock")),
-        run_dir,
-        proxy_port,
-    };
 
     // The probe and the start of pi block for as long as a process takes.
     let starting = tokio::task::spawn_blocking(move || {

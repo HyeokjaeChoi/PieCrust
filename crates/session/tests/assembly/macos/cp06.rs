@@ -1,10 +1,12 @@
 //! CP-06 for a whole session: where the user's key can be found, and what leaves with it.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use piecrust_boundary::Refusal;
+use piecrust_boundary::{Refusal, Start};
 
 use super::fixture::{
     PASSING, Place, Root, Tried, bash, check, done, entries, on_runtime, output, outside, said,
@@ -20,6 +22,54 @@ fn everything(path: &Path) -> Tried<Vec<PathBuf>> {
         }
     }
     Ok(found)
+}
+
+/// Every reading of the key may put a question of the system before the user.
+pub(crate) fn cp06_key_is_read_for_a_session_that_is_refused() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [])?;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let start = || -> Tried<Start> {
+        let (asked, key) = (Arc::clone(&asked), place.key.clone());
+        Ok(Start {
+            llm_key: Box::new(move || {
+                asked.fetch_add(1, Ordering::Relaxed);
+                Ok(key.into())
+            }),
+            ..place.inputs()?
+        })
+    };
+    on_runtime(async {
+        type Prepare<'a> = &'a dyn Fn(&mut Start) -> Tried;
+        let cases: [(&str, Prepare<'_>); 4] = [
+            ("a policy that is not understood", &|_| {
+                place.policy("no_such_entry = 1")
+            }),
+            ("a policy that opens PieCrust's own files", &|_| {
+                place.policy(&format!("read_paths = [{:?}]", place.text("s")))
+            }),
+            ("a workspace that is a link to a repository", &|_| {
+                place.policy("")?;
+                symlink(&root.0, place.path("ws/.git")).map_err(said)
+            }),
+            ("a program in the workspace", &|start| {
+                fs::remove_file(place.path("ws/.git")).map_err(said)?;
+                start.programs.pi = start.workspace.clone();
+                Ok(())
+            }),
+        ];
+        for (what, prepare) in cases {
+            let mut start = start()?;
+            prepare(&mut start)?;
+            let refusal = piecrust_boundary::start(start).await.err();
+            check(refusal.is_some(), what, &refusal)?;
+            same(what, asked.load(Ordering::Relaxed), 0)?;
+        }
+        // The twin.
+        let open = place.open_with(start()?).await?;
+        same("a session", asked.load(Ordering::Relaxed), 1)?;
+        open.end().await.map(drop)
+    })
 }
 
 pub(crate) fn cp06_llm_key_is_found_inside_the_sandbox() -> Tried {

@@ -294,6 +294,8 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-05 | `cp05_linked_worktree_starts_without_its_repository` | macos |
 | CP-05 | `cp05_directory_of_all_sessions_is_open_to_one_of_them` | macos |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
+| CP-06 | `cp06_advice_for_the_key_lets_every_program_read_it` | all |
+| CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | macos |
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
 | CP-06 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` | macos |
 | CP-06 | `cp06_session_files_are_open_to_other_users` | macos |

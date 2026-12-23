@@ -23,7 +23,8 @@
 //!
 //! [`clear`] resolves the paths on disk, runs a probe (`piecrust-inside try`) inside a fresh
 //! sandbox built from the same rules, and asks `policy::launch::decide`. Nothing else makes a
-//! [`Cleared`], and a `Cleared` starts one program.
+//! [`Cleared`], and a `Cleared` starts one program. [`check`] is the part of it that starts
+//! nothing, for a caller that wants to know before it goes on.
 //!
 //! The program runs under `piecrust-inside watch`, the first process in the sandbox. When the
 //! program exits, when [`Running::end`] is called or `Running` is dropped, and when the session
@@ -95,9 +96,9 @@ mod unsupported;
 #[cfg(target_os = "macos")]
 pub use inside::inside;
 #[cfg(target_os = "macos")]
-pub use start::{Cleared, Running, clear, harden_process, refusal_without};
+pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{Cleared, Running, clear, harden_process, inside, refusal_without};
+pub use unsupported::{Cleared, Running, check, clear, harden_process, inside, refusal_without};
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
 /// every name in the case and form it is stored in. Of a path that is not there, the part that

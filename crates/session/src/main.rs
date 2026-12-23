@@ -52,7 +52,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         state_dir,
         run_dir: home.join(".piecrust"),
         programs,
-        llm_key: piecrust_boundary::llm_key().map_err(|refusal| refusal.to_string())?,
+        llm_key: Box::new(piecrust_boundary::llm_key),
         outside: Outside::real(),
     };
 
