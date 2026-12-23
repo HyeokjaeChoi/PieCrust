@@ -127,6 +127,15 @@ pub(crate) fn limit_message_queues_of(command: &mut Command, bytes: libc::rlim_t
     unsafe { command.pre_exec(enter) };
 }
 
+/// Keeps what is open above stderr, from before this process even, from every program that it
+/// starts, whatever the number.
+pub(crate) fn keep_descriptors() -> io::Result<()> {
+    let mark = libc::CLOSE_RANGE_CLOEXEC;
+    // SAFETY: close_range takes three integers and touches no memory.
+    number(unsafe { libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, mark) })?;
+    Ok(())
+}
+
 /// Lets the program that `command` starts inherit these descriptors under their numbers. The
 /// caller keeps them open until it runs. The program leads a new session, so that keys typed in
 /// this process's terminal do not reach it, and gets the limit on open descriptors that this
@@ -140,11 +149,8 @@ pub(crate) fn hand_over(command: &mut Command, descriptors: Vec<RawFd>) {
             // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
             done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const earlier) })?;
         }
-        // Whatever else is open here without close-on-exec, from before this process even, stays
-        // out: 3 and up are marked, then those to hand over are unmarked.
-        let mark = libc::CLOSE_RANGE_CLOEXEC;
-        // SAFETY: close_range takes three integers and touches no memory.
-        number(unsafe { libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, mark) })?;
+        // A library may have opened one without a mark. Then those to hand over are unmarked.
+        keep_descriptors()?;
         for descriptor in &descriptors {
             // SAFETY: F_SETFD takes an integer and touches no memory.
             done(unsafe { libc::fcntl(*descriptor, libc::F_SETFD, 0) })?;

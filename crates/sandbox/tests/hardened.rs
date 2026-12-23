@@ -19,7 +19,8 @@ fn said(error: impl std::fmt::Debug) -> String {
 }
 
 /// Writes the limits on core dumps and on open descriptors as a program started from here gets
-/// them, soft then hard, and the loader variables of this process.
+/// them, soft then hard, whether it gets descriptor 9 too, and the loader variables of this
+/// process.
 #[expect(
     clippy::disallowed_methods,
     reason = "reads the environment that harden_process changed, and a child's limits"
@@ -32,7 +33,10 @@ fn tell(label: &str) -> Result<(), String> {
         "ulimit -Sc; ulimit -Hc"
     };
     let limits = Command::new("/bin/sh")
-        .args(["-c", &format!("{core}; ulimit -Sn; ulimit -Hn")])
+        .args([
+            "-c",
+            &format!("{core}; ulimit -Sn; ulimit -Hn; (: <&9) 2>/dev/null && echo 9 || echo none"),
+        ])
         .stdin(Stdio::null())
         .output()
         .map_err(said)?;
@@ -43,7 +47,7 @@ fn tell(label: &str) -> Result<(), String> {
         .collect();
     loader.sort();
     let limits: Vec<&str> = limits.lines().collect();
-    let (core, descriptors) = limits.split_at_checked(2).ok_or("four limits")?;
+    let (core, descriptors) = limits.split_at_checked(2).ok_or("two limits")?;
     writeln!(
         io::stdout(),
         "{label}: core {core:?}, descriptors {descriptors:?}, loader {loader:?}"
@@ -85,12 +89,14 @@ fn start_hardened() -> Result<(), String> {
     reason = "starts the process that starts the one that hardens itself"
 )]
 fn hardened(soft: u32, hard: u32) -> Result<String, String> {
-    // Only a shell can set the limits of the process that it becomes. The system takes the
+    // Only a shell can set the limits of the process that it becomes, and leave it a descriptor
+    // that has no mark. The system takes the
     // `DYLD_*` variables away from a shell, so the process after it adds them.
     let limited = Command::new("/bin/sh")
         .arg("-c")
         .arg(format!(
-            r#"ulimit -Sc 0 && ulimit -Sn {soft} && ulimit -Hn {hard} && exec "$0""#
+            r#"ulimit -Sc 0 && ulimit -Sn {soft} && ulimit -Hn {hard} &&
+                exec 9</dev/null "$0""#
         ))
         .arg(std::env::current_exe().map_err(said)?)
         .env_clear()
@@ -112,29 +118,29 @@ fn hardened(soft: u32, hard: u32) -> Result<String, String> {
 
 fn test() -> Result<(), String> {
     // The twin is the first line of each: a core dump was possible, the variables were there,
-    // and the limit on descriptors was the one a process starts with.
+    // the limit on descriptors was the one a process starts with, and 9 was handed on.
     // Linux hands a dump to a program unless the limit is 1, and the only other way out is a file.
     let none = if cfg!(target_os = "linux") { "1" } else { "0" };
     for (soft, hard, expected) in [
         (
             256,
             2048,
-            "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"2048\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"NONE\", \"NONE\"], descriptors [\"1024\", \"2048\"], loader []\n",
+            "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"2048\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
+             after: core [\"NONE\", \"NONE\"], descriptors [\"1024\", \"2048\", \"none\"], loader []\n",
         ),
         // No more than the hard limit allows.
         (
             256,
             512,
-            "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"512\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"NONE\", \"NONE\"], descriptors [\"512\", \"512\"], loader []\n",
+            "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"512\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
+             after: core [\"NONE\", \"NONE\"], descriptors [\"512\", \"512\", \"none\"], loader []\n",
         ),
         // A limit that is higher already stays.
         (
             2048,
             4096,
-            "before: core [\"0\", \"unlimited\"], descriptors [\"2048\", \"4096\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"NONE\", \"NONE\"], descriptors [\"2048\", \"4096\"], loader []\n",
+            "before: core [\"0\", \"unlimited\"], descriptors [\"2048\", \"4096\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
+             after: core [\"NONE\", \"NONE\"], descriptors [\"2048\", \"4096\", \"none\"], loader []\n",
         ),
     ] {
         let told = hardened(soft, hard)?;

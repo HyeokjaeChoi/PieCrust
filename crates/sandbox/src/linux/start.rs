@@ -88,14 +88,16 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
 const DESCRIPTORS: libc::rlim_t = 1024;
 
 /// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
-/// variable left for the programs it starts. Call it first in `main`: it refuses to change the
-/// environment once a second thread exists.
+/// variable left for the programs it starts, and none of the descriptors above stderr that it
+/// was started with. Call it first in `main`: it refuses to change the environment once a second
+/// thread exists.
 ///
 /// It also raises the soft limit on open descriptors to 1024 where the hard limit allows. The
 /// program that [`Cleared::spawn`] starts gets the earlier limit back.
 pub fn harden_process() -> io::Result<()> {
     os::no_core_dumps()?;
     os::close_to_others()?;
+    os::keep_descriptors()?;
     os::raise_descriptor_limit(DESCRIPTORS)?;
     #[expect(
         clippy::disallowed_methods,
