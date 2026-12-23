@@ -24,13 +24,16 @@ const OPEN: [&[&str]; 3] = [
     &["/bin/chmod", "-R", "u+rwx"],
 ];
 
+/// Nobody who does not mean harm nests what is locked deeper than this.
+const ROUNDS: usize = 50;
+
 /// Removes `directory`, which holds the files of a session that is over, with all that is in it.
 /// It must be spelled as the disk spells it. Code inside can lock and close what it makes and nest
 /// it deeper than this process could follow, so programs of the system do the work, in a sandbox
 /// that lets them write only there.
 ///
-/// Fails if something is still there after `patience`. What has gone by then is gone, so another
-/// call goes on from there.
+/// Fails if something is still there after `patience` or after many rounds. What has gone by then
+/// is gone, so another call goes on from there.
 pub fn remove(directory: &Path, patience: Duration) -> io::Result<()> {
     let name = directory
         .to_str()
@@ -54,20 +57,22 @@ pub fn remove(directory: &Path, patience: Duration) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         found => found.map(|_| false),
     };
-    loop {
-        if gone()? {
-            return Ok(());
-        }
-        run(REMOVE)?;
+    run(REMOVE)?;
+    for _ in 0..ROUNDS {
         if gone()? {
             return Ok(());
         }
         if deadline <= Instant::now() {
-            let problem = format!("it is still there after {} seconds", patience.as_secs());
-            return Err(io::Error::new(io::ErrorKind::TimedOut, problem));
+            break;
         }
         for step in OPEN {
             run(step)?;
         }
+        run(REMOVE)?;
+    }
+    if gone()? {
+        Ok(())
+    } else {
+        Err(io::Error::other("something in it is still there"))
     }
 }

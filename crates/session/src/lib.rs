@@ -168,7 +168,7 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         // Nobody waits for it when the session was ended from outside.
         thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
     }
-    let running = Loop {
+    let mut running = Loop {
         session,
         commands,
         records,
@@ -177,6 +177,9 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         rested: None,
         logged: 0,
     };
+    for not_removed in &started.not_removed {
+        running.explain(not_removed.to_string());
+    }
     let handle = Handle {
         commands: commands_in,
         session: seen,
@@ -195,7 +198,8 @@ impl Loop {
         // The one end of a session. It blocks for as long as the killing takes.
         self.records.close();
         let ending = spawn_blocking(move || started.end());
-        let ended = ending.await.unwrap_or(Ended::SurvivorsPossible);
+        let ended = ending.await;
+        let (ended, not_removed) = ended.unwrap_or((Ended::SurvivorsPossible, None));
         match reason {
             Reason::Asked => {}
             Reason::HarnessGone => {
@@ -233,6 +237,9 @@ impl Loop {
                  loopback ports of the policy, and has lost the way out."
                     .to_owned(),
             );
+        }
+        if let Some(not_removed) = not_removed {
+            self.explain(not_removed.to_string());
         }
         // Nobody is left to tell what follows from it.
         drop(self.step(Event::HarnessExited));

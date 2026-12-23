@@ -11,10 +11,10 @@ use tokio_rustls::rustls::RootCertStore;
 /// [`Fake`] with the feature `fake-outside`, from its dev-dependencies only.
 ///
 /// Neither kind can turn TLS off or name another LLM host.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Outside(Kind);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Kind {
     Real,
     #[cfg(any(test, feature = "fake-outside"))]
@@ -24,7 +24,7 @@ enum Kind {
 /// An outside that is all inside the test. A name or an address that is not listed fails,
 /// and nothing here reaches the network.
 #[cfg(any(test, feature = "fake-outside"))]
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Fake {
     /// Absolute names, as `example.com.`, and what they resolve to.
     pub names: std::collections::BTreeMap<String, Vec<IpAddr>>,
