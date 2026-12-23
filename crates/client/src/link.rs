@@ -222,14 +222,8 @@ impl Link {
             before.connection.flush().await;
             self.give_back(before.sent)?;
         }
-        self.seat = Some(Seat {
-            connection,
-            next: whole.as_ref().map(|whole| whole.next),
-            sent: Vec::new(),
-            asked: None,
-            question: None,
-            over: false,
-        });
+        let next = whole.as_ref().map(|whole| whole.next);
+        self.seat = Some(Seat::new(connection, next));
         self.tell(match whole {
             None => Update::OtherBuild,
             Some(Attached {
@@ -307,10 +301,25 @@ impl Link {
         if seat.over {
             return Ok(true);
         }
-        // The process lives if it has only cut this UI, which did not read for a while.
+        // The process lives if it has only cut this UI, which did not read or answer for a while.
         let id = seat.connection.id().clone();
         drop(seat.connection);
-        if let Some(reached) = self.reach.again(&id).await {
+        let mut reached = self.reach.again(&id).await;
+        let ends = seat.asked == Some(ToSession::End);
+        if reached.is_none() && !ends && self.reach.ended_in_order(&id) {
+            // This UI would have seen the end, so it was stopped or hung. The session was left
+            // alone then, and goes on now that this UI does.
+            match self.reach.open(Open::Existing(id.to_string())).await {
+                Ok(new) => reached = Some(new),
+                Err(problem) => self.problem(&problem)?,
+            }
+        }
+        if let Some(reached) = reached {
+            if seat.next.is_none() && reached.whole.is_none() {
+                // A process of another build closes what says nothing. The UI knows of it already.
+                self.seat = Some(Seat::new(reached.connection, None));
+                return Ok(true);
+            }
             self.sit(reached).await?;
             // An abort may act twice so. It must not be lost because the session looks idle now:
             // only pi says that it is.
@@ -319,7 +328,7 @@ impl Link {
             }
             return Ok(true);
         }
-        if seat.asked == Some(ToSession::End) {
+        if ends {
             self.tell(Update::Event(Event::HarnessExited))?;
             return Ok(true);
         }
@@ -337,6 +346,17 @@ impl Link {
 }
 
 impl Seat {
+    fn new(connection: Connection, next: Option<u64>) -> Self {
+        Self {
+            connection,
+            next,
+            sent: Vec::new(),
+            asked: None,
+            question: None,
+            over: false,
+        }
+    }
+
     /// Another UI may have sent the same text. Then one of the two is settled, whichever it is.
     fn answered(&mut self, text: &str) {
         if let Some(at) = self.sent.iter().position(|sent| sent == text) {

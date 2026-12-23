@@ -20,7 +20,7 @@ use piecrust_session::World;
 use piecrust_testkit::{FakeGitHub, Reply};
 use tokio::sync::mpsc::Sender;
 
-use super::fixture::{PATIENCE, Place, Root, Tried, said, same, with_github, world};
+use super::fixture::{PATIENCE, Place, Root, Tried, check, said, same, with_github, world};
 
 /// The first argument of a UI that a test kills.
 pub(crate) const UI_PROCESS: &str = "be-a-ui";
@@ -60,6 +60,11 @@ impl Home {
         self.write("world.unattended", &time.as_millis().to_string())
     }
 
+    /// And this long without an answer to a ping.
+    pub(crate) fn silence(&self, time: Duration) -> Tried {
+        self.write("world.silence", &time.as_millis().to_string())
+    }
+
     /// And this server is GitHub. The session processes have a token for it.
     pub(crate) fn github(&self, github: &FakeGitHub) -> Tried {
         self.write("world.github", &github.address().to_string())
@@ -95,6 +100,17 @@ impl Home {
         let lock = fs::File::open(lock).map_err(said)?;
         lock.lock_shared().map_err(said)
     }
+
+    /// Returns when another process runs the session, after one that ended in order.
+    pub(crate) fn wait_for_a_process(&self, id: &str) -> Tried {
+        let socket = self.places.socket(&id.parse().map_err(said)?);
+        let until = Instant::now() + PATIENCE;
+        while !socket.exists() {
+            check(Instant::now() < until, "nobody runs", id)?;
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
 }
 
 fn hex(byte: &u8) -> String {
@@ -107,7 +123,13 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
     let home = std::env::home_dir().ok_or("no home")?;
     let own = std::env::current_exe().map_err(said)?;
     let read = |name: &str| fs::read_to_string(home.join(name));
-    let (node, unattended) = (read("world.node"), read("world.unattended"));
+    let time = |name: &str, usual| match read(name) {
+        Ok(millis) => millis.parse().map(Duration::from_millis).map_err(said),
+        Err(_) => Ok(usual),
+    };
+    let node = read("world.node");
+    let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
+    let silence = time("world.silence", piecrust_session::SILENCE)?;
     let github = read("world.github").ok();
     let model = read("world").map_err(said)?;
     let world = move || {
@@ -130,10 +152,8 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
             llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
             outside: outside.into(),
-            unattended: match unattended {
-                Ok(millis) => Duration::from_millis(millis.parse().map_err(said)?),
-                Err(_) => piecrust_session::UNATTENDED,
-            },
+            unattended,
+            silence,
         })
     };
     piecrust_session::run(&Places::new(&home), arguments, world)

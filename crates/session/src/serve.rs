@@ -129,6 +129,7 @@ fn too_long(socket: &Path) -> String {
 struct Begun {
     started: Started,
     unattended: Duration,
+    silence: Duration,
     /// What became of the files of the last process of this session, if it was killed.
     earlier: Vec<String>,
 }
@@ -146,6 +147,7 @@ async fn start(
         git_token,
         outside,
         unattended,
+        silence,
     } = spawn_blocking(world)
         .await
         .map_err(|error| error.to_string())??;
@@ -184,6 +186,7 @@ async fn start(
     Ok(Begun {
         started,
         unattended,
+        silence,
         earlier,
     })
 }
@@ -200,6 +203,7 @@ async fn attend(
     let Begun {
         started,
         unattended,
+        silence,
         earlier,
     } = begun;
     let mut session = Session::default();
@@ -235,7 +239,9 @@ async fn attend(
     drop(held.write_about(&about));
     let id = id.clone();
     let (handle, mut ended) = begin(started, session, |handle| {
-        Some(Served::new(id, about, held, door, unattended, handle))
+        Some(Served::new(
+            id, about, held, door, unattended, silence, handle,
+        ))
     });
     // A task that broke has dropped everything it held, the lock last.
     tokio::select! {
