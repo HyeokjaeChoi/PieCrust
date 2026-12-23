@@ -1,44 +1,46 @@
-//! The message that is being written.
+//! A text that is being written: the message, or one line of anything else.
 
 use crossterm::event::KeyEvent;
 use piecrust_core::Text;
+use ratatui::Frame;
+use ratatui::layout::{Position, Rect};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::shared::{keys, text};
+use super::{keys, text, theme};
 
 /// Added by the conversion before a mark that has no letter.
 const CIRCLE: char = '◌';
 
 /// The cursor is a byte position between two characters as a person sees them.
 #[derive(Default)]
-pub(super) struct Draft {
+pub(crate) struct Draft {
     text: String,
     cursor: usize,
 }
 
 /// The draft in rows of a width.
-pub(super) struct Shape {
-    pub(super) rows: Vec<(usize, usize)>,
-    pub(super) cursor_row: usize,
-    pub(super) cursor_column: usize,
+pub(crate) struct Shape {
+    pub(crate) rows: Vec<(usize, usize)>,
+    pub(crate) cursor_row: usize,
+    pub(crate) cursor_column: usize,
 }
 
 impl Draft {
-    pub(super) fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         &self.text
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
 
-    pub(super) fn replace(&mut self, text: &str) {
+    pub(crate) fn replace(&mut self, text: &str) {
         self.clear();
         self.insert(text);
     }
 
     /// Adds a text on lines of its own at the end.
-    pub(super) fn append(&mut self, text: &str) {
+    pub(crate) fn append(&mut self, text: &str) {
         self.cursor = self.text.len();
         if !self.text.is_empty() {
             self.insert("\n");
@@ -51,7 +53,7 @@ impl Draft {
     ///
     /// Each character is converted by itself. The conversion of a whole text also breaks lines
     /// at its length limit, which would change a long line that was pasted.
-    pub(super) fn insert(&mut self, typed: &str) {
+    pub(crate) fn insert(&mut self, typed: &str) {
         let typed = typed.replace("\r\n", "\n").replace('\r', "\n");
         let mut clean: String = typed
             .graphemes(true)
@@ -75,7 +77,7 @@ impl Draft {
     }
 
     /// Returns whether the key was for the draft.
-    pub(super) fn key(&mut self, key: &KeyEvent) -> bool {
+    pub(crate) fn key(&mut self, key: &KeyEvent) -> bool {
         let cursor = self.cursor;
         if keys::NEWLINE.is(key) {
             self.insert("\n");
@@ -110,7 +112,7 @@ impl Draft {
     }
 
     /// Moves the cursor by one row. Returns false at the first or last one.
-    pub(super) fn move_row(&mut self, up: bool, width: usize) -> bool {
+    pub(crate) fn move_row(&mut self, up: bool, width: usize) -> bool {
         let shape = self.shape(width);
         let target = if up {
             shape.cursor_row.checked_sub(1)
@@ -134,7 +136,7 @@ impl Draft {
 
     // ponytail: breaks the whole draft again for each key and frame. A pasted text of some
     // megabytes makes typing slow; keep the rows then, as the transcript does.
-    pub(super) fn shape(&self, width: usize) -> Shape {
+    pub(crate) fn shape(&self, width: usize) -> Shape {
         let mut rows = Vec::new();
         text::wrap(&self.text, 0, width, |start, end| rows.push((start, end)));
         let cursor_row = rows
@@ -149,6 +151,44 @@ impl Draft {
             cursor_row,
             rows,
         }
+    }
+
+    /// Like [`insert`](Self::insert), for a text of one line.
+    pub(crate) fn insert_line(&mut self, typed: &str) {
+        self.insert(&typed.replace(['\r', '\n'], " "));
+    }
+
+    /// Like [`key`](Self::key), for a text of one line.
+    pub(crate) fn line_key(&mut self, key: &KeyEvent) -> bool {
+        !keys::NEWLINE.is(key) && self.key(key)
+    }
+
+    /// The one line with the cursor in it, or `hint` while it is empty.
+    pub(crate) fn draw_line(&self, frame: &mut Frame, area: Rect, hint: &str) {
+        if area.is_empty() {
+            return;
+        }
+        // The last column is for the cursor.
+        let shape = self.shape(usize::from(area.width).saturating_sub(1).max(1));
+        let (start, end) = shape
+            .rows
+            .get(shape.cursor_row)
+            .copied()
+            .unwrap_or_default();
+        let shown = self.text.get(start..end).unwrap_or_default();
+        if self.text.is_empty() {
+            text::paint_clipped(frame.buffer_mut(), area, hint, theme::QUIET);
+        } else {
+            text::paint(frame.buffer_mut(), area, shown, theme::PLAIN);
+        }
+        let column = u16::try_from(shape.cursor_column).unwrap_or(u16::MAX);
+        frame.set_cursor_position(Position {
+            x: area
+                .x
+                .saturating_add(column)
+                .min(area.right().saturating_sub(1)),
+            y: area.y,
+        });
     }
 
     fn before(&self) -> &str {

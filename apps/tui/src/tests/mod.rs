@@ -8,6 +8,7 @@ mod connection;
 mod input;
 mod other_pages;
 mod redraw;
+mod sessions;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::{Command, Open, Update};

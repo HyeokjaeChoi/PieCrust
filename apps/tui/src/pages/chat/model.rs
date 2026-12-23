@@ -4,15 +4,16 @@ use crossterm::event::KeyEvent;
 use piecrust_client::Command;
 use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 
-use super::draft::Draft;
+use super::find::Find;
 use super::layout::{Row, Shelf, can_unfold};
+use crate::shared::draft::Draft;
 use crate::shared::{Reply, keys, theme};
 
 /// A row of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Place {
-    item: ItemId,
-    row: usize,
+pub(super) struct Place {
+    pub(super) item: ItemId,
+    pub(super) row: usize,
 }
 
 /// Some rows of one item that are on the screen.
@@ -31,6 +32,8 @@ pub(crate) struct Chat {
     anchor: Option<Place>,
     /// The picked item, while the keys go to the transcript and not to the input.
     pub(super) picked: Option<ItemId>,
+    /// The keys go to the words to look for.
+    pub(super) find: Option<Find>,
     pub(super) shown: Vec<Shown>,
     /// An earlier prompt is in the input, and this was there before.
     recalled: Option<(ItemId, String)>,
@@ -67,8 +70,14 @@ impl Chat {
         self.anchor.is_none()
     }
 
+    /// Whether the keys go to the transcript and not to the input.
     pub(crate) fn is_picking(&self) -> bool {
-        self.picked.is_some()
+        self.picked.is_some() || self.find.is_some()
+    }
+
+    /// Whether a character that is typed goes into a text.
+    pub(crate) fn is_writing(&self) -> bool {
+        self.find.is_some() || self.picked.is_none() && self.has_draft()
     }
 
     /// The first rows of the transcript are on the screen.
@@ -81,6 +90,10 @@ impl Chat {
     }
 
     pub(crate) fn paste(&mut self, pasted: &str) -> Reply {
+        if let Some(find) = &mut self.find {
+            find.paste(pasted);
+            return Reply::Redraw;
+        }
         self.picked = None;
         self.draft.insert(pasted);
         Reply::Redraw
@@ -110,6 +123,9 @@ impl Chat {
     pub(crate) fn key(&mut self, key: &KeyEvent, session: &Session) -> Reply {
         if let Some(reply) = self.scroll_key(key, session) {
             return reply;
+        }
+        if self.find.is_some() {
+            return self.find_key(key, session);
         }
         if let Some(picked) = self.picked {
             return self.picking_key(key, session, picked);
@@ -227,6 +243,9 @@ impl Chat {
         } else if keys::ESCAPE.is(key) || keys::PICK.is(key) {
             self.picked = None;
             return Reply::Redraw;
+        } else if keys::FIND.is(key) {
+            self.find("");
+            return Reply::Redraw;
         } else if keys::TOGGLE.is(key) {
             if !transcript.get(picked).is_some_and(can_unfold) {
                 return Reply::Say("이 항목은 접힌 부분이 없습니다");
@@ -254,6 +273,17 @@ impl Chat {
         self.settle(session);
         if !self.shown.iter().any(visible) {
             self.go_to(session, Some(Place { item: id, row: 0 }));
+        }
+    }
+
+    /// Scrolls to the row unless it is on the screen. Some rows above it are shown too.
+    pub(super) fn show_row(&mut self, session: &Session, place: Place) {
+        self.settle(session);
+        let visible =
+            |shown: &Shown| shown.item == place.item && (shown.from..shown.to).contains(&place.row);
+        if !self.shown.iter().any(visible) {
+            self.go_to(session, Some(place));
+            self.scroll(session, true, self.height / 3);
         }
     }
 
@@ -328,6 +358,7 @@ impl Chat {
             }
         }
         self.height = height;
+        self.begin_find(session);
         self.settle(session);
     }
 

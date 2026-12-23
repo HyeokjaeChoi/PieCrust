@@ -23,6 +23,7 @@
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
+//!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
 //!         Update::Problem(sentence) => eprintln!("{}", sentence.as_str()),
 //!     }
@@ -48,6 +49,7 @@
 mod asked;
 mod asking;
 mod desk;
+mod kept;
 mod layout;
 #[cfg(target_os = "macos")]
 mod link;
@@ -60,6 +62,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
+pub use kept::what_goes;
 pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};

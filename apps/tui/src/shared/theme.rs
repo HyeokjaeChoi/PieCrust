@@ -13,6 +13,10 @@ pub(crate) const STRONG: Style = Style::new().add_modifier(Modifier::BOLD);
 /// A key in a hint, and what is picked.
 pub(crate) const ACCENT: Style = Style::new().fg(Color::Cyan);
 pub(crate) const USER: Style = STRONG;
+/// Words that were looked for.
+pub(crate) const FOUND: Style = Style::new()
+    .add_modifier(Modifier::BOLD)
+    .add_modifier(Modifier::UNDERLINED);
 /// Not yellow: that is hard to read on the white of many light themes.
 pub(crate) const BUSY: Style = STRONG;
 pub(crate) const GOOD: Style = Style::new().fg(Color::Green);
