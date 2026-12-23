@@ -16,16 +16,16 @@ use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
 use piecrust_protocol::Changes;
+use piecrust_sandbox::{Ended, Running, Work};
 
 use super::{Commits, RECORD, Session, Staging, problem};
-use crate::repository::write;
+use crate::files::NAMES_LIMIT;
+use crate::repository::{read_all, write};
 
 /// The git directory of one look.
 const LOOK: &str = "ro/look";
 /// Bytes of a diff. A [`Text`] holds as many.
 const DIFF_LIMIT: u64 = 1 << 20;
-/// Bytes of the names of new files. Long before that, the diff is full.
-const NAMES_LIMIT: u64 = 16 << 20;
 /// The commit to compare with where there is none: the tree without a file, by its content.
 const NO_FILES: [(&str, &str); 2] = [
     ("sha1", "4b825dc642cb6eb9a060e54bf8d69288fbee4904"),
@@ -48,7 +48,7 @@ const EXAMPLES: [&str; 3] = [
 
 /// Holds what git has written also when it is stopped.
 #[derive(Clone, Default)]
-struct Kept(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Kept(Arc<Mutex<Vec<u8>>>);
 
 impl io::Write for Kept {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -63,7 +63,15 @@ impl io::Write for Kept {
 }
 
 /// The beginning of an answer, and why it is not all.
-type Part = (Vec<u8>, Option<String>);
+pub(crate) type Part = (Vec<u8>, Option<String>);
+
+/// What git says of the files of a workspace, for [`Files`](crate::Files).
+pub(crate) struct Names {
+    /// Those of the commit and the new ones, as `ls-files -t -s -z` writes them.
+    pub(crate) all: Part,
+    pub(crate) modified: Part,
+    pub(crate) ignored: Part,
+}
 
 impl Commits {
     /// The difference between the workspace and the commit that this session was opened at. `Err`
@@ -73,6 +81,20 @@ impl Commits {
     /// What the sandbox closes is left out, and so are the files of submodules:
     /// [`Changes::LEFT_OUT`] says so.
     pub fn changes(&self, patience: Duration) -> Result<Changes, String> {
+        self.look(patience, Session::changes)
+    }
+
+    /// Every file of the workspace, for [`Files`](crate::Files). It blocks like
+    /// [`changes`](Self::changes).
+    pub(crate) fn names(&self, patience: Duration) -> Result<Names, String> {
+        self.look(patience, Session::names)
+    }
+
+    fn look<T>(
+        &self,
+        patience: Duration,
+        look: impl FnOnce(&Session) -> Result<T, String>,
+    ) -> Result<T, String> {
         let broken = |_| "앞선 시도가 도중에 끊겼습니다".to_owned();
         let mut session = self.0.lock().map_err(broken)?;
         // It goes when everything is out, and the session directory goes next.
@@ -80,26 +102,77 @@ impl Commits {
             return Err("세션이 끝났습니다".to_owned());
         }
         session.host.until = Instant::now() + patience;
-        session.changes()
+        look(&session)
     }
 }
 
 impl Session {
-    fn changes(&self) -> Result<Changes, String> {
+    /// Makes the git directory of a look, for as long as it takes.
+    fn begin_look(&self) -> Result<Staging, String> {
         let look = Staging(self.session_dir.join(LOOK));
         DirBuilder::new()
             .mode(0o700)
             .create(&look.0)
             .map_err(problem)?;
         self.host.for_a_look(&look.0)?;
+        Ok(look)
+    }
 
+    /// The commit to compare with.
+    fn since(&self) -> &str {
+        let none = NO_FILES.iter().find(|(kind, _)| *kind == self.host.format);
+        let start = self.host.start.as_deref();
+        start.or(none.map(|(_, tree)| *tree)).unwrap_or_default()
+    }
+
+    fn names(&self) -> Result<Names, String> {
+        let look = self.begin_look()?;
+        let all = [
+            "ls-files",
+            "-t",
+            "-s",
+            "-z",
+            "--cached",
+            "--others",
+            "--deleted",
+        ];
+        let all = [&all[..], &["--exclude-standard", "--"]].concat();
+        let ignored = [
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+        ];
+        let ignored = [&ignored[..], &["--directory"]].concat();
+        let modified = [
+            "-c",
+            "core.bigFileThreshold=16m",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=MT",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=all",
+            self.since(),
+            "--",
+        ];
+        Ok(Names {
+            all: self.look_at_open(&look, true, &all, NAMES_LIMIT)?,
+            modified: self.look_at_open(&look, false, &modified, NAMES_LIMIT)?,
+            ignored: self.look(&look, true, &ignored, NAMES_LIMIT)?,
+        })
+    }
+
+    fn changes(&self) -> Result<Changes, String> {
+        let look = self.begin_look()?;
         let list = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
-        let (names, names_cut) = self.look_at_open(&look, &list, NAMES_LIMIT)?;
+        let (names, names_cut) = self.look_at_open(&look, true, &list, NAMES_LIMIT)?;
         self.add(&look, &names)?;
 
-        let start = self.host.start.as_deref();
-        let none = NO_FILES.iter().find(|(kind, _)| *kind == self.host.format);
-        let start = start.or(none.map(|(_, tree)| *tree)).unwrap_or_default();
+        let start = self.since();
         let diff = [
             "--attr-source",
             start,
@@ -116,7 +189,7 @@ impl Session {
             start,
             "--",
         ];
-        let (diff, cut) = self.look_at_open(&look, &diff, DIFF_LIMIT)?;
+        let (diff, cut) = self.look_at_open(&look, false, &diff, DIFF_LIMIT)?;
         let cut = cut.or(names_cut);
         let diff = Text::new(&String::from_utf8_lossy(&diff));
         if let (Some(why), "") = (&cut, diff.as_str()) {
@@ -132,62 +205,50 @@ impl Session {
 
     /// Runs git on all that the sandbox leaves open: first without any `.env` file, then on the
     /// examples of one, since nothing brings back what a pathspec has excluded.
-    fn look_at_open(&self, look: &Staging, arguments: &[&str], limit: u64) -> Result<Part, String> {
-        let closed = self.closed();
+    fn look_at_open(
+        &self,
+        look: &Staging,
+        repositories: bool,
+        arguments: &[&str],
+        limit: u64,
+    ) -> Result<Part, String> {
+        let closed = closed(&self.denied);
         let mut paths: Vec<&str> = closed.iter().map(String::as_str).collect();
-        let (mut found, mut cut) = self.look(look, &[arguments, &paths].concat(), limit)?;
+        let (mut found, mut cut) =
+            self.look(look, repositories, &[arguments, &paths].concat(), limit)?;
         if cut.is_none() {
             paths.retain(|path| *path != ENV_FILES);
             paths.extend(EXAMPLES);
             let left = limit.saturating_sub(found.len() as u64);
-            let (examples, why) = self.look(look, &[arguments, &paths].concat(), left)?;
+            let (examples, why) =
+                self.look(look, repositories, &[arguments, &paths].concat(), left)?;
             found.extend(examples);
             cut = why;
         }
         Ok((found, cut))
     }
 
-    /// Pathspecs for all but what the sandbox closes. What it closes cannot be read, but the
-    /// commit at the start may hold an older version.
-    ///
-    /// ponytail: git tells a denied name in another normalization apart. Then the old version
-    /// shows, which code inside can read in the user's objects all the same.
-    fn closed(&self) -> Vec<String> {
-        let mut closed: Vec<String> = [
-            ENV_FILES,
-            ":(top,exclude,icase,glob)**/.env",
-            ":(top,exclude,icase,glob)**/.env/**",
-            ":(top,exclude,icase,glob)**/.env.*/**",
-        ]
-        .map(str::to_owned)
-        .into();
-        for path in &self.denied {
-            closed.push(format!(":(top,exclude,icase,literal){path}"));
-        }
-        closed
-    }
-
     /// Runs git on the workspace. An answer that is too long or takes too long ends early.
-    fn look(&self, look: &Staging, arguments: &[&str], limit: u64) -> Result<Part, String> {
-        let kept = Kept::default();
-        let answer = self.confined(&look.0, true, arguments, kept.clone(), limit);
-        let mut kept = std::mem::take(&mut *kept.0.lock().unwrap_or_else(PoisonError::into_inner));
-        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        let why = if kept.len() > limit {
-            too_long()
-        } else if Instant::now() >= self.host.until {
-            "바뀐 내용을 제때 다 읽지 못했습니다".to_owned()
-        } else {
-            match answer? {
-                (0, _) => return Ok((kept, None)),
-                // It does not know an option.
-                (129, _) => "이 git으로는 볼 수 없습니다. git 2.41 이상이 필요합니다".to_owned(),
-                // What it says about it may hold words from inside.
-                _ => "git이 바뀐 파일을 다 읽지 못했습니다".to_owned(),
-            }
+    ///
+    /// Only a git that looks for new files needs to see the `repositories` below, to leave them
+    /// alone. One that compares gives up when it cannot read the settings of a submodule, and one
+    /// that it does not see is not checked out.
+    fn look(
+        &self,
+        look: &Staging,
+        repositories: bool,
+        arguments: &[&str],
+        limit: u64,
+    ) -> Result<Part, String> {
+        let run = |kept| {
+            let work = Work {
+                root: &self.workspace,
+                denied: &self.denied,
+                repositories,
+            };
+            self.confined(&look.0, Some(work), arguments, kept, limit)
         };
-        kept.truncate(limit);
-        Ok((kept, Some(why)))
+        partly(run, limit, self.host.until)
     }
 
     /// Puts new files into the index as empty ones, so that git compares them too.
@@ -220,6 +281,76 @@ impl Session {
             .host
             .run_elsewhere(&look.0, &look.0, &arguments, Stdio::from(listed))?;
         answer.line().map(drop).map_err(problem)
+    }
+}
+
+/// Pathspecs for all but what the sandbox closes. What it closes cannot be read, but the commit at
+/// the start may hold an older version.
+///
+/// ponytail: git tells a denied name in another normalization apart. Then the old version shows,
+/// which code inside can read in the user's objects all the same.
+pub(crate) fn closed(denied: &[String]) -> Vec<String> {
+    let mut closed: Vec<String> = [
+        ENV_FILES,
+        ":(top,exclude,icase,glob)**/.env",
+        ":(top,exclude,icase,glob)**/.env/**",
+        ":(top,exclude,icase,glob)**/.env.*/**",
+    ]
+    .map(str::to_owned)
+    .into();
+    for path in denied {
+        closed.push(format!(":(top,exclude,icase,literal){path}"));
+    }
+    closed
+}
+
+/// Runs a git that may be stopped, and keeps what it has written until then.
+pub(crate) fn partly(
+    run: impl FnOnce(Kept) -> Result<(i32, Kept), String>,
+    limit: u64,
+    until: Instant,
+) -> Result<Part, String> {
+    let kept = Kept::default();
+    let answer = run(kept.clone());
+    let mut kept = std::mem::take(&mut *kept.0.lock().unwrap_or_else(PoisonError::into_inner));
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let why = if kept.len() > limit {
+        too_long()
+    } else if Instant::now() >= until {
+        "바뀐 내용을 제때 다 읽지 못했습니다".to_owned()
+    } else {
+        match answer? {
+            (0, _) => return Ok((kept, None)),
+            // It does not know an option.
+            (129, _) => "이 git으로는 볼 수 없습니다. git 2.41 이상이 필요합니다".to_owned(),
+            // What it says about it may hold words from inside.
+            _ => "git이 바뀐 파일을 다 읽지 못했습니다".to_owned(),
+        }
+    };
+    kept.truncate(limit);
+    Ok((kept, Some(why)))
+}
+
+/// Collects the answer of a program that only reads, and its exit code. It is stopped if it writes
+/// too much or takes too long.
+pub(crate) fn collect<S: io::Write + Send + 'static>(
+    mut running: Running,
+    sink: S,
+    limit: u64,
+    until: Instant,
+) -> io::Result<(i32, S)> {
+    drop(running.stdin.take());
+    let (stdout, stderr) = (running.stdout.take(), running.stderr.take());
+    let read = read_all(stdout, stderr, sink, limit, until);
+    // Both pipes are at their ends once the sandbox is empty.
+    let ended = match &read {
+        Ok(_) => running.wait(),
+        Err(_) => running.end(),
+    };
+    let (sink, _) = read?;
+    match ended? {
+        Ended::Exited(code) => Ok((code, sink)),
+        Ended::SurvivorsPossible => Err(io::Error::other("끝나지 않았습니다")),
     }
 }
 

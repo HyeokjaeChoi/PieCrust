@@ -68,6 +68,9 @@ pub mod approvals;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+mod environment;
+#[cfg(unix)]
+mod files;
 pub mod host_command;
 #[cfg(target_os = "macos")]
 pub mod index;
@@ -84,6 +87,8 @@ mod run_dir;
 mod shim;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
+#[cfg(target_os = "macos")]
+mod versions;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -94,6 +99,9 @@ pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+pub use environment::Surroundings;
+#[cfg(unix)]
+pub use files::Files;
 pub use host_command::UserEnvironment;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
@@ -104,7 +112,7 @@ use secrecy::SecretString;
 #[cfg(target_os = "macos")]
 pub use macos::{Started, git_token, harden, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::Commits;
+pub use unsupported::{Commits, Files};
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{Started, git_token, harden, llm_key, start};
 
@@ -159,7 +167,8 @@ pub struct Programs {
     pub node: PathBuf,
     /// Xcode's developer directory or the command line tools.
     pub developer_dir: PathBuf,
-    /// The executable that is `piecrust-inside` when its first argument is `try` or `watch`.
+    /// The executable that is `piecrust-inside` when its first argument is `try`, `watch` or
+    /// `read`.
     pub helper: PathBuf,
     /// Every other PieCrust executable that takes part.
     pub executables: Vec<PathBuf>,

@@ -71,8 +71,8 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
-    Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
-    UserEnvironment, WithoutGit,
+    Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
+    Surroundings, UserEnvironment, WithoutGit,
 };
 use piecrust_core::status::{Order, Question};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
@@ -160,6 +160,8 @@ pub struct Handle {
     approvals: Approvals,
     /// Or why the session has none.
     commits: Result<piecrust_boundary::Commits, String>,
+    surroundings: Surroundings,
+    files: Files,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -316,6 +318,8 @@ fn begin(
     let handle = Handle {
         approvals: started.approvals.clone(),
         commits: started.commits().ok_or(none),
+        surroundings: started.surroundings(),
+        files: started.files(),
         commands: commands_in,
         session: seen,
     };

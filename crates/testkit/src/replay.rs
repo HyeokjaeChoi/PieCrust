@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::{Ask, Changes, Command, Desk, Found, Link, Open, SessionEntry, Update};
 use piecrust_core::status::{Compacted, Effort, Order, Report};
-use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Text, step};
+use piecrust_core::{
+    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
+};
 
 use crate::fixtures;
 
@@ -417,6 +419,13 @@ fn found(ask: &Ask) -> Found {
             diff: Text::new(&fixtures::large_diff(2, 3)),
             cut: None,
         })),
+        Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
+        Ask::Files => Found::Files(Ok(fixtures::files())),
+        Ask::Folders(paths) => {
+            let each = |path: &FilePath| (path.clone(), Ok(fixtures::folder(path)));
+            Found::Folders(paths.iter().map(each).collect())
+        }
+        Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
     }
 }
 

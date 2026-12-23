@@ -1,5 +1,5 @@
-//! `piecrust-inside folders <path>...` and `piecrust-inside file <path>`: what the user looks at in
-//! the workspace, which is the working directory. It runs in the sandbox of
+//! `piecrust-inside read folders <path>...` and `piecrust-inside read file <path>`: what the user
+//! looks at in the workspace, which is the working directory. It runs in the sandbox of
 //! [`read_files`](crate::read_files), so it cannot open what the session may not read either.
 //!
 //! That sandbox lets it read some files of the system, and the agent makes links while this runs.
@@ -20,6 +20,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path};
+use std::process::ExitCode;
 
 use piecrust_policy::display::composed;
 
@@ -32,7 +33,17 @@ fn closed(error: io::Error) -> Closed {
     Some(error.raw_os_error().unwrap_or(libc::EIO))
 }
 
-pub(crate) fn folders(paths: &[OsString]) -> io::Result<()> {
+/// `None` if it does not understand what to read.
+pub(crate) fn read(what: &OsStr, paths: &[OsString]) -> Option<io::Result<ExitCode>> {
+    let read = match (what.to_str()?, paths) {
+        ("folders", _) => folders(paths),
+        ("file", [path]) => file(path),
+        _ => return None,
+    };
+    Some(read.map(|()| ExitCode::SUCCESS))
+}
+
+fn folders(paths: &[OsString]) -> io::Result<()> {
     let root = std::env::current_dir()?;
     let mut to = io::stdout().lock();
     for path in paths {
@@ -50,7 +61,7 @@ pub(crate) fn folders(paths: &[OsString]) -> io::Result<()> {
     to.flush()
 }
 
-pub(crate) fn file(path: &OsStr) -> io::Result<()> {
+fn file(path: &OsStr) -> io::Result<()> {
     let root = std::env::current_dir()?;
     let mut to = io::stdout().lock();
     match content(&root, path.as_ref()) {

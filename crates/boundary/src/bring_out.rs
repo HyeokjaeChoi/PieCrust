@@ -28,13 +28,14 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+pub(crate) use changes::{Names, Part, closed, collect, partly};
 use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
 use piecrust_policy::path::commit_touches_closed;
-use piecrust_sandbox::{Ended, Reading, Work, read_repository};
+use piecrust_sandbox::{Reading, Work, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
-use crate::repository::{Answer, Host, make, problem, read_all, write_whole};
+use crate::repository::{Answer, Host, make, problem, write_whole};
 
 /// The largest bundle that is taken, in bytes.
 const BUNDLE_LIMIT: u64 = 2 << 30;
@@ -198,6 +199,16 @@ impl Found {
     }
 }
 
+/// What the policy denies in the workspace, relative to it.
+pub(crate) fn denied_in(workspace: &Path, policy: &Policy) -> Vec<String> {
+    let paths = policy.denied_paths().iter().map(ToString::to_string);
+    let below = |path: String| {
+        let below = Path::new(&path).strip_prefix(workspace).ok()?;
+        Some(below.to_str()?.to_owned())
+    };
+    paths.filter_map(below).collect()
+}
+
 impl Commits {
     /// For a session that is about to start. `session_dir` is resolved and holds the git
     /// directory [`PRIVATE`] that `host` made, and `ro`. The record that a later start needs if
@@ -223,13 +234,9 @@ impl Commits {
         for store in &stores {
             add("store", store.as_os_str().as_bytes());
         }
-        let mut denied = Vec::new();
-        for path in policy.denied_paths() {
-            let path = path.to_string();
-            if let Ok(below) = Path::new(&path).strip_prefix(workspace) {
-                add(DENIED, below.as_os_str().as_bytes());
-                denied.push(below.display().to_string());
-            }
+        let denied = denied_in(workspace, policy);
+        for path in &denied {
+            add(DENIED, path.as_bytes());
         }
         write_whole(&session_dir.join(RECORD), &record)?;
         Ok(Self::with(
@@ -373,6 +380,12 @@ impl Commits {
         self.0.lock().is_ok_and(|session| session.host.uses_lfs())
     }
 
+    /// Of the git that reads the session's repository.
+    pub fn git_version(&self) -> String {
+        let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        session.host.version.clone()
+    }
+
     /// The git directory of the user that the commits belong to.
     pub fn repository(&self) -> PathBuf {
         let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -454,7 +467,7 @@ impl Session {
         // Since 2.46 it is also called `--branches`.
         let asked = ["show-ref", "--head", "--heads"];
         let git_dir = self.session_dir.join(PRIVATE);
-        let (code, listed) = self.confined(&git_dir, false, &asked, Vec::new(), LISTING_LIMIT)?;
+        let (code, listed) = self.confined(&git_dir, None, &asked, Vec::new(), LISTING_LIMIT)?;
         // 1: there is no commit yet.
         if code > 1 {
             return Err(problem("세션의 ref를 읽을 수 없습니다").into());
@@ -468,7 +481,7 @@ impl Session {
         let entries = ["rev-list", "--walk-reflogs", STASH, "--"];
         let (found, newest) = self.confined(
             &self.session_dir.join(PRIVATE),
-            false,
+            None,
             &there,
             Vec::new(),
             LISTING_LIMIT,
@@ -478,7 +491,7 @@ impl Session {
         }
         let (read, listed) = self.confined(
             &self.session_dir.join(PRIVATE),
-            false,
+            None,
             &entries,
             Vec::new(),
             LISTING_LIMIT,
@@ -552,7 +565,7 @@ impl Session {
         first.extend(&which);
         let (code, first) = self.confined(
             &self.session_dir.join(PRIVATE),
-            false,
+            None,
             &first,
             Vec::new(),
             LISTING_LIMIT,
@@ -568,7 +581,7 @@ impl Session {
         let sink = File::create_new(file).map_err(|error| error.to_string())?;
         match self.confined(
             &self.session_dir.join(PRIVATE),
-            false,
+            None,
             &all,
             sink,
             BUNDLE_LIMIT,
@@ -584,36 +597,20 @@ impl Session {
     fn confined<S: io::Write + Send + 'static>(
         &self,
         git_dir: &Path,
-        with_workspace: bool,
+        work: Option<Work<'_>>,
         arguments: &[&str],
         sink: S,
         limit: u64,
     ) -> Result<(i32, S), String> {
-        let work = with_workspace.then_some(&*self.workspace);
         let reading = Reading {
             git_dir,
-            work: work.map(|root| Work {
-                root,
-                denied: &self.denied,
-            }),
+            work,
             stores: &self.stores,
             developer_dir: &self.developer_dir,
             helper: &self.helper,
         };
-        let mut running = read_repository(&reading, arguments).map_err(problem)?;
-        drop(running.stdin.take());
-        let (stdout, stderr) = (running.stdout.take(), running.stderr.take());
-        let read = read_all(stdout, stderr, sink, limit, self.host.until);
-        // Both pipes are at their ends once the sandbox is empty.
-        let ended = match &read {
-            Ok(_) => running.wait(),
-            Err(_) => running.end(),
-        };
-        let (sink, _) = read.map_err(problem)?;
-        match ended.map_err(problem)? {
-            Ended::Exited(code) => Ok((code, sink)),
-            Ended::SurvivorsPossible => Err(problem("끝나지 않았습니다")),
-        }
+        let running = read_repository(&reading, arguments).map_err(problem)?;
+        collect(running, sink, limit, self.host.until).map_err(problem)
     }
 
     /// Unpacks the bundle in an empty repository and judges what is in it. Returns each branch

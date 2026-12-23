@@ -7,11 +7,14 @@ use std::time::Duration;
 use piecrust_core::status::{
     Compacted, Compacting, Context, Effort, Model, Order, Report, Retry, Usage,
 };
-use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
+use piecrust_core::{
+    Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
+};
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::{
-    Ask, Attached, Broken, Changes, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI,
-    PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
+    Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
+    MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -297,6 +300,108 @@ fn session() -> Session {
     after(&events)
 }
 
+fn environment() -> Environment {
+    let one = |text| vec![Text::new(text)];
+    Environment {
+        sandbox: Text::new("box"),
+        workspace: Text::new("/w"),
+        write: one("/write"),
+        read: one("/read"),
+        domains: one("*.listed.example"),
+        approved: one("approved.example"),
+        repositories: one("github.com/a/b"),
+        ports: vec![5432],
+        programs: vec![(Text::new("node"), Text::new("24.0.0"))],
+    }
+}
+
+#[test]
+fn cp15_ui_hides_something_that_is_open() {
+    let sections = environment().sections();
+    let lines: Vec<&str> = sections
+        .iter()
+        .flat_map(|part| &part.lines)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "box",
+            "/w",
+            "/write",
+            "/read",
+            "*.listed.example",
+            "approved.example",
+            "github.com/a/b",
+            "localhost:5432",
+            "node 24.0.0",
+        ]
+    );
+}
+
+fn path(path: &str) -> FilePath {
+    FilePath::new(path).unwrap()
+}
+
+#[test]
+fn cp04_message_asks_for_a_file_outside_the_workspace() {
+    for path in ["/etc/passwd", "../x", "a/../../x"] {
+        let asks = format!(
+            "{{\"Ask\":{{\"File\":\"{path}\"}}}}\n{{\"Ask\":{{\"Folders\":[\"{path}\"]}}}}"
+        );
+        for ask in asks.lines() {
+            assert!(read::<ToSession>(ask).is_err(), "{ask}");
+            assert!(read::<ToSession>(&ask.replace(path, "x")).is_ok());
+        }
+    }
+}
+
+fn folders() -> Ask {
+    Ask::Folders(vec![path(""), path("d")])
+}
+
+/// Every answer about files.
+fn files() -> Vec<ToUi> {
+    let changes = [Change::Added, Change::Modified, Change::Deleted];
+    let listed = Files {
+        names: vec![path("a")],
+        changed: changes.map(|change| (path("a"), change)).into(),
+        ignored: vec![path("b")],
+        note: Some(Text::new("note")),
+    };
+    let entry = |kind| Entry {
+        path: path("a"),
+        kind,
+    };
+    let kinds = [Kind::Folder, Kind::File, Kind::Link, Kind::Other];
+    let folder = Folder {
+        entries: kinds.map(entry).into(),
+        left_out: 3,
+    };
+    let read = [
+        File::Text {
+            text: Text::new("1\n"),
+            cut: Some(Text::new("long")),
+        },
+        File::Binary(7),
+        File::Link(Text::new("/x")),
+        File::Other,
+    ];
+    let gone = Err(Text::new("gone"));
+    let answer = Found::Folders(vec![(path(""), Ok(folder)), (path("d"), gone)]);
+    let one = Ask::File(path("a"));
+    let read = read.map(|file| found(one.clone(), Found::File(path("a"), Ok(file))));
+    let mut answers = vec![
+        found(Ask::Files, Found::Files(Ok(listed))),
+        failed(Ask::Files),
+        found(folders(), answer),
+        failed(folders()),
+        failed(one),
+    ];
+    answers.extend(read);
+    answers
+}
+
 fn found(ask: Ask, found: Found) -> ToUi {
     ToUi::Found { ask, found }
 }
@@ -343,6 +448,10 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Abort(2),
         ToSession::Order(Order::Model("m".into())),
         ToSession::Ask(Ask::Changes),
+        ToSession::Ask(Ask::Environment),
+        ToSession::Ask(Ask::Files),
+        ToSession::Ask(folders()),
+        ToSession::Ask(Ask::File(path("d/가"))),
         answer(1, Answer::Approve),
         answer(0, Answer::Deny),
         ToSession::Pong,
@@ -366,7 +475,13 @@ fn cp11_message_changes_without_a_new_version() {
         changes(Some(Text::new("long"))),
         changes(None),
         failed(Ask::Changes),
+        found(
+            Ask::Environment,
+            Found::Environment(Ok(Box::new(environment()))),
+        ),
+        failed(Ask::Environment),
     ];
+    to_ui.extend(files());
     let report = |report| ToUi::Events {
         first: 3,
         events: vec![Event::Reported(report)],
@@ -380,7 +495,8 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
-            ToSession::Ask(Ask::Changes) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment) => {}
+            ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -390,7 +506,8 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
-                Found::Changes(_) => {}
+                Found::Changes(_) | Found::Environment(_) => {}
+                Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
             },
         }
     }

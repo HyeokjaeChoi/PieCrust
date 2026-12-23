@@ -4,6 +4,17 @@
 {"Found":{"ask":"Changes","found":{"Changes":{"Ok":{"diff":{"shown":"+가\n","dropped":0},"cut":{"shown":"long","dropped":0}}}}}}
 {"Found":{"ask":"Changes","found":{"Changes":{"Ok":{"diff":{"shown":"+가\n","dropped":0},"cut":null}}}}}
 {"Found":{"ask":"Changes","found":{"Changes":{"Err":{"shown":"no git","dropped":0}}}}}
+{"Found":{"ask":"Environment","found":{"Environment":{"Ok":{"sandbox":{"shown":"box","dropped":0},"workspace":{"shown":"/w","dropped":0},"write":[{"shown":"/write","dropped":0}],"read":[{"shown":"/read","dropped":0}],"domains":[{"shown":"*.listed.example","dropped":0}],"approved":[{"shown":"approved.example","dropped":0}],"repositories":[{"shown":"github.com/a/b","dropped":0}],"ports":[5432],"programs":[[{"shown":"node","dropped":0},{"shown":"24.0.0","dropped":0}]]}}}}}
+{"Found":{"ask":"Environment","found":{"Environment":{"Err":{"shown":"no git","dropped":0}}}}}
+{"Found":{"ask":"Files","found":{"Files":{"Ok":{"names":["a"],"changed":[["a","Added"],["a","Modified"],["a","Deleted"]],"ignored":["b"],"note":{"shown":"note","dropped":0}}}}}}
+{"Found":{"ask":"Files","found":{"Files":{"Err":{"shown":"no git","dropped":0}}}}}
+{"Found":{"ask":{"Folders":["","d"]},"found":{"Folders":[["",{"Ok":{"entries":[{"path":"a","kind":"Folder"},{"path":"a","kind":"File"},{"path":"a","kind":"Link"},{"path":"a","kind":"Other"}],"left_out":3}}],["d",{"Err":{"shown":"gone","dropped":0}}]]}}}
+{"Found":{"ask":{"Folders":["","d"]},"found":{"Folders":[["",{"Err":{"shown":"no git","dropped":0}}],["d",{"Err":{"shown":"no git","dropped":0}}]]}}}
+{"Found":{"ask":{"File":"a"},"found":{"File":["a",{"Err":{"shown":"no git","dropped":0}}]}}}
+{"Found":{"ask":{"File":"a"},"found":{"File":["a",{"Ok":{"Text":{"text":{"shown":"1\n","dropped":0},"cut":{"shown":"long","dropped":0}}}}]}}}
+{"Found":{"ask":{"File":"a"},"found":{"File":["a",{"Ok":{"Binary":7}}]}}}
+{"Found":{"ask":{"File":"a"},"found":{"File":["a",{"Ok":{"Link":{"shown":"/x","dropped":0}}}]}}}
+{"Found":{"ask":{"File":"a"},"found":{"File":["a",{"Ok":"Other"}]}}}
 {"Events":{"first":3,"events":[{"Reported":{"Models":[{"id":{"shown":"m","dropped":0},"name":{"shown":"M","dropped":0}},{"id":{"shown":"n","dropped":0},"name":{"shown":"M","dropped":0}}]}}]}}
 {"Events":{"first":3,"events":[{"Reported":{"Efforts":["off","xhigh"]}}]}}
 {"Events":{"first":3,"events":[{"Reported":{"Uses":{"model":{"id":{"shown":"m","dropped":0},"name":{"shown":"M","dropped":0}},"effort":"off"}}}]}}

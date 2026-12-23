@@ -193,6 +193,8 @@ pub struct Work<'a> {
     pub root: &'a Path,
     /// What the policy denies in it, relative to it.
     pub denied: &'a [String],
+    /// Whether git sees the repositories in it. If not, nothing in a `.git` can be read.
+    pub repositories: bool,
 }
 
 /// How much of a file [`read_files`] hands out, in bytes.

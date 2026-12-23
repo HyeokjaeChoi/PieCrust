@@ -39,6 +39,8 @@ pub(crate) fn cp12_change_of_the_workspace_is_missing_in_the_diff() -> Tried {
     // A submodule, a repository that is none, a file that git ignores, and what the user was at.
     machine.host(
         "echo '*.log' > .gitignore; mkdir d; echo inside > d/in; echo gone > gone; echo r1 > old
+         git init -q \"$ROOT/s\"; git -C \"$ROOT/s\" commit -q --allow-empty -m s
+         git -c protocol.file.allow=always submodule --quiet add \"$ROOT/s\" mod
          git add .; git commit -qm three; echo mine >> d/in
          git init -q other; echo o > other/o",
     )?;

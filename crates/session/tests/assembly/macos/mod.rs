@@ -8,6 +8,8 @@ mod cp07;
 mod cp08;
 mod cp09;
 mod cp11;
+mod cp15;
+mod files;
 mod fixture;
 mod git;
 mod host_command;
@@ -70,6 +72,13 @@ tests! {
         cp12_diff_goes_to_another_ui_or_never_comes
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
+    cp15:
+        cp15_environment_differs_from_the_session_or_names_a_secret;
+    files:
+        cp04_files_of_the_user_are_shown_through_a_link_of_the_agent
+        cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
+        cp12_workspace_without_git_has_no_files_to_find
+        cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
@@ -171,7 +180,7 @@ pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
-        ["try" | "watch" | "host", ..] => return piecrust_sandbox::inside(),
+        ["try" | "watch" | "host" | "read", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
         ["serve", ..] | ["--list"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {

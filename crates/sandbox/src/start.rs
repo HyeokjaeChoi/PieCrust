@@ -595,18 +595,18 @@ fn only_reading(
     if let Some(work) = work {
         let root = on_disk(work.root)?;
         denied.extend(work.denied.iter().map(|path| format!("{root}/{path}")));
-        workspace = Some(root);
+        workspace = Some((root, work.repositories));
     }
-    let workspace = workspace.as_deref();
+    let workspace = workspace.as_ref().map(|(root, seen)| (&**root, *seen));
     let mut command = sandbox_exec(
         &profile::for_reading(
             git_dir,
-            workspace.map(|root| (root, &*denied)),
+            workspace.map(|(root, repositories)| (root, &*denied, repositories)),
             &resolved,
             &developer_dir,
             &helper,
         ),
-        workspace.unwrap_or("/"),
+        workspace.map_or("/", |(root, _)| root),
     );
     command.args([&*helper, "watch"]);
     Ok((command, developer_dir, helper))
@@ -647,8 +647,7 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
     watched(command)
 }
 
-/// Reads folders or one file of a workspace, in a sandbox that holds the workspace without its
-/// repositories and nothing else. `arguments` and what it writes are described in `reader.rs`.
+/// Reads folders or one file of a workspace, in a sandbox that holds [`Work`] and nothing else. `arguments` and what it writes are described in `reader.rs`.
 /// Handle it as [`read_repository`].
 pub fn read_files(
     work: &Work<'_>,
@@ -657,7 +656,7 @@ pub fn read_files(
     arguments: &[&str],
 ) -> io::Result<Running> {
     let (mut command, _, helper) = only_reading(None, Some(work), &[], developer_dir, helper)?;
-    command.arg(helper).args(arguments);
+    command.arg(helper).arg("read").args(arguments);
     watched(command)
 }
 

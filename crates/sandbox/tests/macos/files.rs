@@ -13,6 +13,7 @@ fn read(machine: &Machine, arguments: &[&str]) -> Tried<String> {
     let work = Work {
         root: &machine.inputs.workspace,
         denied: &["keys".to_owned()],
+        repositories: false,
     };
     let mut running = read_files(
         &work,
@@ -52,7 +53,9 @@ fn cp04_link_of_the_agent_shows_a_file_from_outside() -> Tried {
             assert_eq!(read(&machine, &["file", path])?, "!|", "{path}");
         }
     }
-    assert!(read(&machine, &["file", "folder/key"])?.starts_with('!'));
+    let refused = read(&machine, &["file", "folder/key"])?;
+    assert!(refused.starts_with('!') && !refused.contains(SECRET));
+    assert!(machine.outside("cat folder/key")?.contains(SECRET));
     let folders = [
         "folders",
         "folder",

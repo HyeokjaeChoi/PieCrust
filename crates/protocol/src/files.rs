@@ -60,6 +60,9 @@ pub struct Folder {
     pub left_out: u64,
 }
 
+/// The folders that were asked for, each with what is in it.
+pub type Folders = Vec<(FilePath, Result<Folder, Text>)>;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
@@ -151,5 +154,75 @@ impl Files {
         found.sort_unstable();
         found.truncate(most);
         found.into_iter().map(|(_, path)| path).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(paths: &[&str]) -> Vec<FilePath> {
+        let path = |path: &&str| FilePath::new(path).unwrap();
+        paths.iter().map(path).collect()
+    }
+
+    #[test]
+    fn cp12_mark_of_another_file_is_shown() {
+        let changes = [Change::Modified, Change::Added, Change::Deleted];
+        let files = Files {
+            changed: paths(&["a-b", "a/x/new", "gone"])
+                .into_iter()
+                .zip(changes)
+                .collect(),
+            ignored: paths(&["a/build", "log"]),
+            ..Files::default()
+        };
+        for (path, mark) in [
+            ("a", Some(Mark::Within)),
+            ("a-b", Some(Mark::Modified)),
+            ("a/x", Some(Mark::Within)),
+            ("a/x/new", Some(Mark::Added)),
+            ("a/x/ne", None),
+            ("a/build", Some(Mark::Ignored)),
+            ("a/build/deep/one", Some(Mark::Ignored)),
+            ("a/buildx", None),
+            ("log", Some(Mark::Ignored)),
+            ("gone", None),
+            ("zz", None),
+        ] {
+            assert_eq!(files.mark(&paths(&[path])[0]), mark, "{path}");
+        }
+    }
+
+    #[test]
+    fn cp12_search_misses_a_file_or_puts_it_last() {
+        let files = Files {
+            names: paths(&[
+                "Main.rs",
+                "deep/er/main.c",
+                "domain/x",
+                "src/domain.rs",
+                "src/main.rs",
+                "문서",
+            ]),
+            ..Files::default()
+        };
+        let found = |typed: &str, most| -> Vec<&str> {
+            let found = files.matching(typed, most).into_iter();
+            found.map(FilePath::as_str).collect()
+        };
+        let all = [
+            "Main.rs",
+            "src/main.rs",
+            "deep/er/main.c",
+            "src/domain.rs",
+            "domain/x",
+        ];
+        assert_eq!(found(" MAIN ", 9), all);
+        assert_eq!(found("main", 2), all[..2]);
+        assert_eq!(found("src/ma", 9), ["src/main.rs"]);
+        assert_eq!(found("\u{1106}\u{116e}\u{11ab}", 9), ["문서"]);
+        assert_eq!(found(" ", 9), [""; 0]);
+        assert_eq!(found("nothing", 9), [""; 0]);
     }
 }

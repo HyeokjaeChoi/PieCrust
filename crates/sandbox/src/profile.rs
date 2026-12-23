@@ -107,18 +107,17 @@ pub(crate) fn arguments(
 }
 
 /// The same for a program that only reads: git with one git directory and, if it is to compare
-/// files, the workspace without these paths; or without a git directory the workspace alone, and
-/// then no repository in it either. Nothing else of the session is there, nothing can be written
+/// files, the workspace without what is closed in it. Nothing else of the session is there, nothing can be written
 /// and nothing can be reached.
 pub(crate) fn for_reading(
     git_dir: Option<&str>,
-    work: Option<(&str, &[String])>,
+    work: Option<(&str, &[String], bool)>,
     stores: &[String],
     developer_dir: &str,
     helper: &str,
 ) -> Vec<String> {
     let mut text = [HEAD, PROCESS, PROCESS_ARGUMENTS, SYSTEM].concat();
-    let root = work.map(|(root, _)| root).or(git_dir).unwrap_or("/");
+    let root = work.map(|(root, ..)| root).or(git_dir).unwrap_or("/");
     // Of these, `SYSTEM` shows the way to the first two and the content of the others.
     let mut parameters = vec![
         format!("-DWS={root}"),
@@ -134,13 +133,16 @@ pub(crate) fn for_reading(
             text.push_str(&rules.replace('@', &format!("{key}_{index}")));
         }
     };
-    let stores = stores.iter().map(String::as_str);
-    each("SHOWN", &mut git_dir.into_iter().chain(stores), SHOWN);
-    if let Some((root, denied)) = work {
+    each("GITDIR", &mut git_dir.into_iter(), SHOWN);
+    if let Some((root, _, repositories)) = work {
         each("WORK", &mut std::iter::once(root), WORK);
-        if git_dir.is_none() {
+        if !repositories {
             each("BARE", &mut std::iter::once(root), NO_GIT);
         }
+    }
+    // One of them can lie in the `.git` of the workspace.
+    each("STORE", &mut stores.iter().map(String::as_str), SHOWN);
+    if let Some((_, denied, _)) = work {
         each(
             "DENY",
             &mut denied.iter().map(String::as_str),
@@ -162,7 +164,7 @@ const WORK: &str = r###"(allow file-read* file-test-existence (subpath (param "@
   (regex #"/\.[eE][nN][vV](\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
 "###;
 
-/// The same for what is shown to the user: no `.git` of any repository in it, as in [`GIT`].
+/// The same without any `.git`, as in [`GIT`].
 const NO_GIT: &str = r###"(deny file-read* (require-all (subpath (param "@")) (regex #"/\.[gG][iI][tT](/|$)")))
 "###;
 
