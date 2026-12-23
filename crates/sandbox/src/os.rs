@@ -32,6 +32,13 @@ pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
     done(unsafe { libc::kill(pid, signal) })
 }
 
+/// Whether a process still runs. `signal` succeeds for one that is dead and not reaped by its
+/// parent, whoever's it is: the sandbox does not protect the dead.
+pub(crate) fn alive(pid: i32) -> bool {
+    // SAFETY: getpgid takes one integer and touches no memory.
+    unsafe { libc::getpgid(pid) != -1 }
+}
+
 /// What became of a child of this process.
 pub(crate) enum Waited {
     Exited(i32),

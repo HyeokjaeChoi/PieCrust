@@ -27,7 +27,7 @@ pub struct Cleared {
 }
 
 /// The program inside the sandbox. Dropping it ends the session like [`Running::end`], without
-/// waiting.
+/// waiting: a thread of its own does that.
 #[derive(Debug)]
 pub struct Running {
     pub stdin: Option<ChildStdin>,
@@ -430,6 +430,19 @@ impl Cleared {
     }
 }
 
+/// Waits until the watcher is gone, and reaps it.
+fn wait_for(watcher: i32) -> io::Result<Ended> {
+    loop {
+        match os::wait(watcher)? {
+            os::Waited::Exited(code) => return Ok(Ended::Exited(code)),
+            os::Waited::Killed => return Ok(Ended::SurvivorsPossible),
+            // Code inside stopped the watcher, and a stopped watcher ends nothing. It
+            // counts as killed, and nothing waits for whoever stopped it to let it go on.
+            os::Waited::Stopped => os::signal(watcher, libc::SIGKILL)?,
+        }
+    }
+}
+
 impl Running {
     /// Waits until the watcher has ended the session: the program exited and nothing is left
     /// inside. Read stdout and stderr meanwhile, or a program that writes much never exits.
@@ -437,15 +450,7 @@ impl Running {
         if let Some(ended) = self.ended {
             return Ok(ended);
         }
-        let ended = loop {
-            match os::wait(self.watcher)? {
-                os::Waited::Exited(code) => break Ended::Exited(code),
-                os::Waited::Killed => break Ended::SurvivorsPossible,
-                // Code inside stopped the watcher, and a stopped watcher ends nothing. It
-                // counts as killed, and nothing waits for whoever stopped it to let it go on.
-                os::Waited::Stopped => os::signal(self.watcher, libc::SIGKILL)?,
-            }
-        };
+        let ended = wait_for(self.watcher)?;
         self.ended = Some(ended);
         Ok(ended)
     }
@@ -455,5 +460,18 @@ impl Running {
         self.lifeline = None;
         self.stdin = None;
         self.wait()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.lifeline = None;
+        if self.ended.is_none() {
+            // Somebody has to reap the watcher, and to kill it if code inside has stopped it. If
+            // no thread can be had, it stays until this process exits.
+            let watcher = self.watcher;
+            let reaper = std::thread::Builder::new().name("piecrust-reaper".to_owned());
+            drop(reaper.spawn(move || wait_for(watcher)));
+        }
     }
 }

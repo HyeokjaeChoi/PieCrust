@@ -61,8 +61,10 @@
 //!   session's own.
 //! - A bare repository in a folder below the workspace or in a write path: it runs code when the
 //!   user calls git in that folder.
-//! - Code that kills or stops the watcher lives on, confined: it keeps the workspace and the
-//!   policy's `loopback_ports`.
+//! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
+//!   `loopback_ports`. So does code that stops the watcher: the session process then kills the
+//!   watcher, and if that process is dead too, the watcher stays stopped. macOS has no public
+//!   call that finds the processes of a sandbox from outside.
 //!
 //! # What does not work inside
 //!

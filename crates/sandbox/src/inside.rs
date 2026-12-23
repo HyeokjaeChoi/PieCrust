@@ -237,7 +237,7 @@ fn end_all() -> bool {
     let own = std::process::id().cast_signed();
     let signalled = |signal| {
         (2..PIDS)
-            .filter(|&pid| pid != own && os::signal(pid, signal).is_ok())
+            .filter(|&pid| pid != own && os::signal(pid, signal).is_ok() && os::alive(pid))
             .count()
     };
     (0..ROUNDS).any(|_| {

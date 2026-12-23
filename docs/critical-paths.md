@@ -169,6 +169,8 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-08 | `cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy` | macos |
 | CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | macos |
 | CP-08 | `cp08_stopped_watcher_holds_the_session_process` | macos |
+| CP-08 | `cp08_dropped_session_leaves_a_stopped_watcher` | macos |
+| CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
 | CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |

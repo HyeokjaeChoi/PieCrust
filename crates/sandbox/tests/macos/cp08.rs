@@ -230,6 +230,55 @@ fn cp08_stopped_watcher_holds_the_session_process() -> Tried {
 }
 
 #[test]
+fn cp08_dropped_session_leaves_a_stopped_watcher() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    // Goes on for as long as the watcher is there: running, stopped, or dead and not reaped.
+    let script = r#"
+        exec 9<> alive
+        kill -STOP $PPID
+        echo ready
+        while kill -0 $PPID; do sleep 0.01; done 2>/dev/null
+        echo gone > gone
+    "#;
+    let mut running = machine.start(&machine.policy("")?, script)?;
+    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    let alive = File::open(alive).map_err(said)?;
+
+    drop(running);
+    assert_eq!(read_to_end(alive)?, "");
+    assert_eq!(machine.read("ws/gone")?, "gone\n");
+    Ok(())
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "leaves a dead child unreaped")]
+fn cp08_dead_process_of_the_host_counts_as_a_survivor() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // Dead once its stdout has closed and `clear` has run after that, and reaped only below.
+    let mut dead = Command::new("/bin/sh")
+        .args(["-c", "exit 3"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(said)?;
+    let mut wrote = String::new();
+    let stdout = dead.stdout.as_mut().ok_or("no stdout")?;
+    stdout.read_to_string(&mut wrote).map_err(said)?;
+
+    let ran = machine.run(&machine.policy("")?, "echo fine")?;
+    assert_eq!(
+        (ran.stdout.as_str(), ran.ended),
+        ("fine\n", Ended::Exited(0))
+    );
+    assert_eq!(dead.wait().map_err(said)?.code(), Some(3));
+    Ok(())
+}
+
+#[test]
 fn cp08_watcher_starts_without_proof_that_it_is_confined() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
