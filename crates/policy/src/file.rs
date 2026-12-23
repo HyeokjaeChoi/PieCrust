@@ -242,6 +242,11 @@ impl Policy {
         self.hosts.refuse(host);
     }
 
+    /// The approval state machine decides about hosts on a copy of its own.
+    pub(crate) fn host_rules(&self) -> HostRules {
+        self.hosts.clone()
+    }
+
     pub(crate) fn flavor(&self) -> PathFlavor {
         self.paths.flavor
     }

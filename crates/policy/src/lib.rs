@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
 
+pub mod approval;
 pub mod display;
 pub mod domain;
 mod file;
@@ -10,6 +11,7 @@ pub mod launch;
 pub mod llm;
 pub mod path;
 pub mod push;
+pub mod recovery;
 pub mod tls;
 pub mod tunnel;
 

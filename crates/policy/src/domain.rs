@@ -169,7 +169,7 @@ impl fmt::Display for HostPattern {
 }
 
 /// The host lists of one policy, and what the user decided during this session.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct HostRules {
     allowed: BTreeSet<HostPattern>,
     denied: BTreeSet<HostPattern>,
