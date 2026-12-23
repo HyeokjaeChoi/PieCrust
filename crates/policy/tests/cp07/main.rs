@@ -5,9 +5,11 @@
 
 mod collisions;
 mod file;
+mod hello;
 mod host;
 mod path;
 mod properties;
+mod tunnel;
 
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::{Policy, PolicyError};

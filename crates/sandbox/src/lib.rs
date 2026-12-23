@@ -29,14 +29,17 @@
 //! program exits, when [`Running::end`] is called or `Running` is dropped, and when the session
 //! process dies (even by SIGKILL), the watcher kills every process it may signal. Seatbelt lets
 //! it signal exactly the processes of its own sandbox, so descendants that left the process
-//! group or session die too. Code that kills the watcher first survives: [`Ended::SurvivorsPossible`].
+//! group or session die too. Code that kills or stops the watcher first survives:
+//! [`Ended::SurvivorsPossible`].
 //!
 //! # What the caller must provide
 //!
 //! - `session_dir` holds `ro/` (injected settings, read-only inside), `agent/`, `home/` (`HOME`)
 //!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`.
-//! - `state_dir` (policy file, approvals, locks, token) and every PieCrust executable lie
-//!   outside the workspace, the session directory, the git directory and the policy's paths.
+//! - `state_dir` (policy file, approvals, locks, token) lies outside the workspace, the session
+//!   directory, the git directory and the policy's paths.
+//! - No program (PieCrust's own, `pi`, `node`, `developer_dir`) lies in a place that the
+//!   sandbox writes, or around one.
 //! - The policy was read with [`on_disk`] as its resolver, so that every path in it is spelled
 //!   as the disk spells it, with no symlink in it. [`clear`] does not compare them again.
 //! - Every `read_paths` and `write_paths` entry is on disk; [`clear`] refuses and names the one
@@ -51,10 +54,25 @@
 //!
 //! - A hard link to a denied file that was made before the session, under a name the sandbox
 //!   may read: the rules know paths, not files.
-//! - A git repository under a policy write path: only the workspace and `git_dir` have the
-//!   rules that keep `.git` from running code on the host.
+//! - git on the host trusts what is in `.git`, and the sandbox must write some of it. `index`
+//!   can name a path with `..` or `.git/config`, and then `git checkout .` or `git restore .`
+//!   writes a file of the attacker's there. A ref can name a file elsewhere, and a commit makes
+//!   that file, with an object name in it. No path rule closes this, only a `.git` of the
+//!   session's own.
+//! - A bare repository in a folder below the workspace or in a write path: it runs code when the
+//!   user calls git in that folder.
 //! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
-//!   `loopback_ports`.
+//!   `loopback_ports`. So does code that stops the watcher: the session process then kills the
+//!   watcher, and if that process is dead too, the watcher stays stopped. macOS has no public
+//!   call that finds the processes of a sandbox from outside.
+//!
+//! # What does not work inside
+//!
+//! No `.git` can be made in any place that the sandbox writes: `git init`, `git clone`, git
+//! dependencies of package managers and tests that make repositories fail, `TMPDIR` included.
+//! `git cherry-pick` and `git revert` take one commit at a time. A branch made inside has no
+//! reflog. `git stash` needs `.git/logs/refs`, which the first commit makes: a session process
+//! that makes the repository makes that directory too.
 
 use std::fmt;
 use std::io;
@@ -134,8 +152,12 @@ pub enum Refusal {
     Unsupported,
     /// A path of [`Inputs`] is not on disk or is not UTF-8.
     Unresolved(PathBuf),
-    /// The probe did not run to its end inside a sandbox. Holds what it wrote to stderr.
+    /// The probe did not run to its end inside a sandbox. Holds how it ended and what it wrote
+    /// to stderr.
     NoSandbox(String),
+    /// The workspace holds a file `HEAD`. If code inside then broke `.git`, git on the host
+    /// could take the workspace itself for a repository, and run what its `config` says.
+    RepositoryInWorkspace(PathBuf),
     Launch(piecrust_policy::launch::Refusal),
 }
 
@@ -149,6 +171,11 @@ impl fmt::Display for Refusal {
                 write!(f, "{} is not on disk or is not UTF-8", path.display())
             }
             Self::NoSandbox(said) => write!(f, "the sandbox probe did not run: {said}"),
+            Self::RepositoryInWorkspace(head) => write!(
+                f,
+                "{} could make git take the workspace itself for a repository: rename it",
+                head.display()
+            ),
             Self::Launch(refusal) => write!(f, "the session may not start: {refusal:?}"),
         }
     }
@@ -158,9 +185,10 @@ impl fmt::Display for Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
     /// Nothing is left inside. Holds the program's exit code, or 128 plus the signal that
-    /// ended it.
+    /// ended it. A program that never started ends like this too, and stderr says why: 127 if
+    /// it could not be started, 78 if the watcher refused, 65 or 71 if `sandbox-exec` did.
     Exited(i32),
-    /// The watcher was killed, so processes may be left. They stay confined.
+    /// The watcher was killed or stopped, so processes may be left. They stay confined.
     SurvivorsPossible,
 }
 

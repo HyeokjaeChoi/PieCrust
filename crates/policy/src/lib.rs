@@ -9,5 +9,7 @@ pub mod launch;
 pub mod llm;
 pub mod path;
 pub mod push;
+pub mod tls;
+pub mod tunnel;
 
 pub use file::{Policy, PolicyError, Repository};

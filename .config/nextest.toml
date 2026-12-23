@@ -8,5 +8,5 @@ flaky-result = "fail"
 # The escape suite cannot run where the caller is itself sandboxed. Outside CI it then passes
 # and says so; this shows that message.
 [[profile.default.overrides]]
-filter = 'package(piecrust-sandbox)'
+filter = 'package(piecrust-sandbox) | package(piecrust-session)'
 success-output = "immediate"

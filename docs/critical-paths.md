@@ -34,8 +34,11 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
-M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
+M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다. tunnel의 첫 TLS 메시지가 확인한 host를 부르는지는 `policy::tls`의 순수 함수가 정하고, 실제 도구가 보낸 hello로도 시험한다. 파일 descriptor가 떨어진 listener의 테스트는 자기를 낮은 한도로 다시 띄우므로 macOS와 Linux에만 있다.
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
+M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi가 실제 Seatbelt 샌드박스 안에서 돌고, 바깥은 가짜 TLS 모델 서버다. 두 세션이 서로의 proxy, 파일, 프로세스를 쓰는지(CP-04), 위조한 `.git`이 다른 저장소를 여는지와 거부된 시작이 무엇을 남기는지(CP-05), 표식 키가 안쪽에서 보이는지(CP-06), 알아듣지 못한 정책 파일로 시작하는지(CP-07), 중단을 듣지 않는 pi와 떨어져 나간 자손(CP-08), 읽지 않거나 사라진 pi(CP-09)를 본다. 샌드박스를 띄울 수 없을 때의 규칙은 `sandbox`와 같다.
+
+보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`와 ref는 막지 못하므로 테스트가 없고, 남은 위험으로 [기록](evidence/m0-s3-pi-macos-sandbox.md)에 적었다.
 
 M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부분이다. 화면의 값과 새로 쓴 요청의 일치(CP-01), 묻지 않고 거부하는 push(CP-02), 같은 push를 두 번 보냈을 때(CP-03), 자격 증명을 쓸 수 있는 저장소와 경로(CP-06)를 본다. `crates/policy/tests/push`는 순수 함수라 모든 OS에서 돌고, git 2.54.0의 client가 보낸 요청을 기록해 둔 것과 비교한다. `crates/testkit/tests/real_git`은 설치된 git의 client와 `git http-backend`를 같은 판정에 물려 본다. GitHub에는 접속하지 않고, Windows는 M4에 더한다. 승인 상태기계와 proxy를 거친 전달은 여기 없다. 그 줄은 각각을 만드는 PR이 더한다.
 
@@ -110,6 +113,8 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-05 | `cp05_absent_denied_path_stops_a_session` | all |
 | CP-05 | `cp05_probe_and_decision_name_a_check_differently` | all |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session` | all |
+| CP-05 | `cp05_program_around_a_place_the_sandbox_writes_starts_a_session` | all |
+| CP-05 | `cp05_places_are_judged_only_with_a_probe_report` | all |
 | CP-05 | `cp05_repeated_answer_is_accepted` | all |
 | CP-05 | `cp05_report_beyond_the_limit_is_read` | all |
 | CP-05 | `cp05_report_that_is_not_understood_starts_a_session` | all |
@@ -126,6 +131,15 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-04 | `cp04_environment_of_the_session_process_is_inherited` | macos |
 | CP-04 | `cp04_file_outside_the_workspace_is_written` | macos |
 | CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | macos |
+| CP-04 | `cp04_broken_git_directory_makes_the_workspace_a_repository_of_its_own` | macos |
+| CP-04 | `cp04_workspace_that_holds_a_repository_beside_its_git_directory_starts_a_session` | macos |
+| CP-04 | `cp04_repository_made_outside_the_workspace_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_host_git_writes_through_a_link_in_the_git_directory` | macos |
+| CP-04 | `cp04_objects_of_another_repository_are_named_in_the_git_directory` | macos |
+| CP-04 | `cp04_directory_above_the_workspace_is_moved` | macos |
+| CP-04 | `cp04_system_v_object_outlives_the_session` | macos |
+| CP-04 | `cp04_ordinary_git_work_inside_is_refused` | macos |
+| CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | macos |
 | CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | macos |
 | CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | macos |
 | CP-04 | `cp04_process_outside_is_signalled_or_read` | macos |
@@ -134,6 +148,10 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | macos |
 | CP-05 | `cp05_probe_leaves_something_in_the_workspace` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
+| CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | macos |
+| CP-05 | `cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session` | macos |
+| CP-05 | `cp05_earlier_session_keeps_the_next_one_from_starting` | macos |
+| CP-05 | `cp05_named_pipe_in_the_policy_holds_up_the_start` | macos |
 | CP-05 | `cp05_sandbox_without_dotenv_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_file_event_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_git_rules_starts_a_session` | macos |
@@ -158,11 +176,16 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-08 | `cp08_program_that_exits_leaves_descendants` | macos |
 | CP-08 | `cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy` | macos |
 | CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | macos |
+| CP-08 | `cp08_stopped_watcher_holds_the_session_process` | macos |
+| CP-08 | `cp08_dropped_session_leaves_a_stopped_watcher` | macos |
+| CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
+| CP-08 | `cp08_watcher_starts_with_a_lifeline_that_never_closes` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
 | CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |
 | CP-07 | `cp07_denied_path_that_appears_later_is_read` | macos |
 | CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | macos |
+| CP-04 | `cp04_program_inside_gets_the_raised_descriptor_limit` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |
@@ -189,6 +212,30 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-07 | `cp07_ipv6_form_of_an_ipv4_address_is_called_public` | all |
 | CP-07 | `cp07_tunnel_target_is_decided_differently_than_its_rule_says` | all |
 | CP-07 | `cp07_tunnel_opens_to_a_target_outside_its_rule` | all |
+| CP-07 | `cp07_hello_that_names_another_host_passes` | all |
+| CP-07 | `cp07_hello_without_a_server_name_passes` | all |
+| CP-07 | `cp07_hello_with_a_repeated_server_name_passes` | all |
+| CP-07 | `cp07_hello_with_an_encrypted_hello_passes` | all |
+| CP-07 | `cp07_first_message_that_is_not_a_client_hello_passes` | all |
+| CP-07 | `cp07_hello_that_cannot_be_parsed_passes` | all |
+| CP-07 | `cp07_hello_larger_than_the_limit_is_waited_for` | all |
+| CP-07 | `cp07_hello_split_into_records_is_read_differently` | all |
+| CP-07 | `cp07_unfinished_hello_passes` | all |
+| CP-07 | `cp07_refused_hello_passes_once_more_bytes_arrive` | all |
+| CP-07 | `cp07_hello_that_a_real_tool_sends_is_refused` | all |
+| CP-07 | `cp07_second_hello_after_a_retry_names_another_host` | all |
+| CP-07 | `cp07_server_that_asks_for_a_second_hello_is_not_noticed` | all |
+| CP-07 | `cp07_client_is_not_told_why_its_hello_was_refused` | all |
+| CP-07 | `cp07_tunnel_carries_a_hello_for_another_host_than_the_one_checked` | all |
+| CP-07 | `cp07_tunnel_carries_bytes_before_its_hello_is_read` | all |
+| CP-07 | `cp07_second_hello_in_a_tunnel_names_another_host` | all |
+| CP-07 | `cp07_tunnel_waits_for_a_hello_without_limit` | all |
+| CP-07 | `cp07_tunnel_of_a_real_tls_client_is_refused` | all |
+| CP-07 | `cp07_host_refused_during_the_session_keeps_its_open_tunnel` | all |
+| CP-07 | `cp07_tunnel_lives_on_after_its_client_has_left` | all |
+| CP-07 | `cp07_quiet_tunnel_is_kept_for_ever` | all |
+| CP-07 | `cp07_tunnel_that_flows_one_way_is_cut_as_quiet` | all |
+| CP-07 | `cp07_answer_to_a_client_that_has_finished_sending_is_lost` | all |
 | CP-06 | `cp06_field_that_pi_sends_is_refused` | all |
 | CP-06 | `cp06_header_set_that_pi_sends_is_refused` | all |
 | CP-06 | `cp06_field_that_pi_never_sent_is_forwarded` | all |
@@ -225,9 +272,36 @@ M3의 `policy::push`가 더한 것은 `git push` 요청에서 정해지는 부�
 | CP-06 | `cp06_oversized_head_or_body_is_held_in_memory` | all |
 | CP-06 | `cp06_slow_client_keeps_its_connection` | all |
 | CP-06 | `cp06_connections_beyond_the_limit_are_served` | all |
+| CP-06 | `cp06_client_without_the_token_keeps_a_place_after_its_answer` | all |
+| CP-06 | `cp06_clients_with_the_token_take_the_places_for_asking` | all |
+| CP-06 | `cp06_open_tunnels_shut_the_way_to_the_llm` | all |
+| CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | macos |
+| CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | linux |
+| CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | macos |
+| CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | linux |
 | CP-06 | `cp06_second_request_on_a_connection_is_served` | all |
 | CP-06 | `cp06_answer_is_held_back_until_upstream_has_finished` | all |
 | CP-06 | `cp06_upstream_stays_open_after_the_client_has_left_a_stream` | all |
+| CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
+| CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | macos |
+| CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | linux |
+| CP-04 | `cp04_session_uses_the_proxy_files_or_processes_of_another` | macos |
+| CP-05 | `cp05_forged_git_link_opens_another_repository` | macos |
+| CP-05 | `cp05_linked_worktree_starts_without_its_repository` | macos |
+| CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
+| CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
+| CP-06 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` | macos |
+| CP-06 | `cp06_session_files_are_open_to_other_users` | macos |
+| CP-06 | `cp06_session_runs_on_without_its_way_out` | macos |
+| CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
+| CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
+| CP-08 | `cp08_abort_leaves_the_command_running` | macos |
+| CP-08 | `cp08_descendant_outlives_a_killed_turn` | macos |
+| CP-08 | `cp08_flood_from_the_harness_holds_off_the_deadline` | macos |
+| CP-08 | `cp08_harness_that_ignores_an_abort_runs_on` | macos |
+| CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
+| CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
+| CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |
 | CP-01 | `cp01_answer_depends_on_how_the_body_was_cut` | all |
 | CP-01 | `cp01_any_bytes_stop_the_reader` | all |
 | CP-01 | `cp01_branch_is_shown_that_looks_like_another` | all |

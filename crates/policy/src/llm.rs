@@ -31,8 +31,9 @@ const MAX_DEPTH: usize = 128;
 /// Every value costs memory beyond its bytes, so their number is bounded too.
 const MAX_VALUES: usize = 1 << 20;
 
-/// None of these makes the API reach another host. `server-side-fallback` lets another
-/// model answer.
+/// `inline-tools` lets a message define a tool, a server tool included, and a server tool
+/// reaches other hosts. What stops that is [`ADDED_TOOL`], which has no `type`. None of the
+/// others makes the API reach another host. `server-side-fallback` lets another model answer.
 const BETAS: [&str; 5] = [
     "inline-tools-2026-09-15",
     "interleaved-thinking-2025-05-14",
@@ -225,7 +226,8 @@ const TOOL: Shape = Record(&[
     CACHE_CONTROL,
 ]);
 
-/// The same, as pi sends it inside a message when the tool list changes.
+/// The same, as pi sends it inside a message when the tool list changes. Without `type` a
+/// message cannot define a server tool, which the beta `inline-tools` would let it do.
 const ADDED_TOOL: Shape = Record(&[
     ("name", Text),
     ("description", Text),
