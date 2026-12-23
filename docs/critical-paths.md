@@ -502,7 +502,8 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_answer_is_for_another_question_or_goes_twice` | all |
 | CP-11 | `cp11_unknown_results_are_not_told_or_shout_for_ever` | all |
 | CP-11 | `cp11_two_commands_look_the_same` | all |
-| CP-13 | `cp13_question_expires_at_another_time_of_day` | all |
+| CP-13 | `cp13_question_expires_at_another_time_of_day` | macos |
+| CP-13 | `cp13_question_expires_at_another_time_of_day` | linux |
 | CP-11 | `cp11_key_for_the_session_that_is_left_answers_its_question` | all |
 | CP-11 | `cp11_gui_press_for_the_session_that_is_left_answers_its_question` | macos |
 | CP-11 | `cp11_gui_press_for_the_session_that_is_left_answers_its_question` | linux |
@@ -540,6 +541,9 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-12 | `cp12_diff_goes_to_another_ui_or_never_comes` | macos |
 | CP-12 | `cp12_session_without_git_does_not_say_why_there_is_no_diff` | macos |
 | CP-12 | `cp12_diff_hides_that_something_is_missing` | all |
+| CP-12 | `cp12_list_of_changed_files_names_another_file` | all |
+| CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | macos |
+| CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | linux |
 | CP-12 | `cp12_gui_diff_hides_that_something_is_missing` | all |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
 | CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | macos |
