@@ -55,6 +55,8 @@ mod layout;
 mod link;
 #[cfg(target_os = "macos")]
 mod reach;
+#[cfg(target_os = "macos")]
+mod shell;
 pub mod slash;
 mod tree;
 
