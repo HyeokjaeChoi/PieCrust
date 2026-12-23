@@ -155,6 +155,10 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
             ("HTTPS_PROXY", https_proxy.expose_secret()),
             ("https_proxy", https_proxy.expose_secret()),
             ("NODE_USE_ENV_PROXY", "1"),
+            // The files of the whole machine are closed inside, and git gives up on "not
+            // permitted" where it expects "not found".
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_ATTR_NOSYSTEM", "1"),
         ];
         cleared
             .spawn(&node, &arguments, &environment)
