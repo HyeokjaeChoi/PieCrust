@@ -252,10 +252,7 @@ impl Commits {
     }
 
     /// The same, for a start that finds what a dead session has left and that the user waits for.
-    pub fn bring_all_out_within(
-        &self,
-        patience: Duration,
-    ) -> Result<Vec<Brought>, NotBrought> {
+    pub fn bring_all_out_within(&self, patience: Duration) -> Result<Vec<Brought>, NotBrought> {
         self.bring(true, patience)
     }
 

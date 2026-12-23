@@ -28,7 +28,7 @@ scripts/gate.sh full
 
 에이전트는 세션마다 따로 만든 git 디렉터리에서 일한다. 사용자의 `.git`은 고치지 못한다.
 
-- **commit은 turn이 끝날 때 나타난다.** 사용자의 branch가 그 commit의 조상이면 앞으로 옮긴다. 작업 파일과 stage한 것은 건드리지 않는다.
+- **commit은 turn이 끝날 때 나타난다.** 사용자의 branch가 그 commit의 조상이면 앞으로 옮긴다. 작업 파일과 stage한 것은 건드리지 않는다. PieCrust가 강제로 끝났으면 다음 세션을 시작할 때 나온다.
 - **옮길 수 없으면 보관하고 알린다.** 사용자가 그사이 commit했거나, 다른 branch로 갔거나, stage한 것이 부딪칠 때다. `git log refs/piecrust/<세션>/…`으로 보고 직접 합친다. 에이전트가 `git stash`한 것도 세션이 끝나면 여기에 있다. 이 ref는 `git log --all`에 보이고 `git push --mirror`에 딸려 나간다. 필요 없으면 `git update-ref -d <ref>`로 지운다.
 - **사용자의 hook, 서명, 이름과 메일은 에이전트의 commit에 쓰이지 않는다.** 필요하면 push 전에 직접 돌리거나 서명한다.
 - **commit의 내용은 확인하지 않는다.** `Makefile`, 편집기 작업, `core.hooksPath=.husky`처럼 워크스페이스를 가리키는 설정은 에이전트가 고친 파일을 사용자 권한으로 돌린다. 돌리기 전에 `git diff`를 본다.
