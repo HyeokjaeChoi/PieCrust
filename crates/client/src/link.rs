@@ -6,7 +6,7 @@ use std::{io::Read, thread};
 
 use piecrust_core::{Event, Text};
 use piecrust_protocol::approval::{self, RequestId};
-use piecrust_protocol::{Attached, MAX_PROMPT, SessionEntry, ToSession, ToUi};
+use piecrust_protocol::{Attached, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
@@ -33,6 +33,7 @@ pub(crate) fn start(
             updates,
             reach: Reach::new(config),
             seat: None,
+            last: None,
             stale: 0,
         };
         match runtime {
@@ -76,6 +77,8 @@ struct Link {
     updates: SyncSender<Update>,
     reach: Reach,
     seat: Option<Seat>,
+    /// The session of the last seat, which may have ended.
+    last: Option<SessionId>,
     /// The commands that are next to come and were sent before the link was made anew, or while it
     /// was. The UI had not seen any question of the new connection then.
     stale: usize,
@@ -184,13 +187,14 @@ impl Link {
             }
             Command::Restart => {
                 self.ask(ToSession::End);
-                let Some(mut seat) = self.seat.take() else {
-                    return Ok(());
-                };
-                seat.connection.closed().await;
-                self.give_back(seat.sent)?;
-                let id = seat.connection.id().to_string();
-                self.open(Open::Existing(id)).await
+                if let Some(mut seat) = self.seat.take() {
+                    seat.connection.closed().await;
+                    self.give_back(seat.sent)?;
+                }
+                match &self.last {
+                    Some(id) => self.open(Open::Existing(id.to_string())).await,
+                    None => Ok(()),
+                }
             }
             Command::ListSessions => match list(self.reach.config()).await {
                 Ok(entries) => self.tell(Update::Sessions(entries)),
@@ -222,6 +226,7 @@ impl Link {
             before.connection.flush().await;
             self.give_back(before.sent)?;
         }
+        self.last = Some(connection.id().clone());
         let next = whole.as_ref().map(|whole| whole.next);
         self.seat = Some(Seat::new(connection, next));
         self.tell(match whole {
@@ -304,17 +309,7 @@ impl Link {
         // The process lives if it has only cut this UI, which did not read or answer for a while.
         let id = seat.connection.id().clone();
         drop(seat.connection);
-        let mut reached = self.reach.again(&id).await;
-        let ends = seat.asked == Some(ToSession::End);
-        if reached.is_none() && !ends && self.reach.ended_in_order(&id) {
-            // This UI would have seen the end, so it was stopped or hung. The session was left
-            // alone then, and goes on now that this UI does.
-            match self.reach.open(Open::Existing(id.to_string())).await {
-                Ok(new) => reached = Some(new),
-                Err(problem) => self.problem(&problem)?,
-            }
-        }
-        if let Some(reached) = reached {
+        if let Some(reached) = self.reach.again(&id).await {
             if seat.next.is_none() && reached.whole.is_none() {
                 // A process of another build closes what says nothing. The UI knows of it already.
                 self.seat = Some(Seat::new(reached.connection, None));
@@ -328,7 +323,12 @@ impl Link {
             }
             return Ok(true);
         }
-        if ends {
+        // It may have ended while this UI was cut, by itself or by the word of another UI. Only the
+        // user starts it again: that may ask for the key. A process of another build has shown
+        // nothing that could end on the screen.
+        let ended = seat.next.is_some() && self.reach.ended_in_order(&id);
+        if ended || seat.asked == Some(ToSession::End) {
+            self.tell(Update::Approval(approval::Event::Over))?;
             self.tell(Update::Event(Event::HarnessExited))?;
             return Ok(true);
         }

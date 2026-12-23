@@ -20,7 +20,7 @@ use piecrust_session::World;
 use piecrust_testkit::{FakeGitHub, Reply};
 use tokio::sync::mpsc::Sender;
 
-use super::fixture::{PATIENCE, Place, Root, Tried, check, said, same, with_github, world};
+use super::fixture::{PATIENCE, Place, Root, Tried, said, same, with_github, world};
 
 /// The first argument of a UI that a test kills.
 pub(crate) const UI_PROCESS: &str = "be-a-ui";
@@ -100,17 +100,6 @@ impl Home {
         let lock = fs::File::open(lock).map_err(said)?;
         lock.lock_shared().map_err(said)
     }
-
-    /// Returns when another process runs the session, after one that ended in order.
-    pub(crate) fn wait_for_a_process(&self, id: &str) -> Tried {
-        let socket = self.places.socket(&id.parse().map_err(said)?);
-        let until = Instant::now() + PATIENCE;
-        while !socket.exists() {
-            check(Instant::now() < until, "nobody runs", id)?;
-            std::thread::yield_now();
-        }
-        Ok(())
-    }
 }
 
 fn hex(byte: &u8) -> String {
@@ -160,7 +149,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
 }
 
 /// A UI that opens a new session, writes the id to stdout, sends a prompt and reads until it is
-/// killed.
+/// killed, or until it can say that the session has ended.
 pub(crate) fn be_a_ui(home: &str, workspace: &str) -> Tried {
     let config = Config {
         program: std::env::current_exe().map_err(said)?,
@@ -169,9 +158,8 @@ pub(crate) fn be_a_ui(home: &str, workspace: &str) -> Tried {
     let mut ui = Ui::attached(connect(config, Some(Open::New(workspace.into()))))?;
     writeln!(std::io::stdout(), "{}", ui.id).map_err(said)?;
     ui.submit("go on")?;
-    loop {
-        ui.next()?;
-    }
+    ui.until_turn(Turn::Ended)?;
+    writeln!(std::io::stdout(), "ended").map_err(said)
 }
 
 /// What a real UI holds: the link, and its own copy of the session.
@@ -402,6 +390,11 @@ impl Played {
 
     /// The next connection of a UI, which has shown the token and waits.
     pub(crate) fn accept(&self) -> Tried<Client> {
+        self.accept_as(self.hello.clone())
+    }
+
+    /// The same, for a process that says this of itself.
+    pub(crate) fn accept_as(&self, own: Hello) -> Tried<Client> {
         let (stream, _) = self.listener.accept().map_err(said)?;
         stream.set_read_timeout(Some(PATIENCE)).map_err(said)?;
         let mut client = Client(stream);
@@ -409,8 +402,14 @@ impl Played {
             hello: self.hello.clone(),
             token: self.token.clone(),
         })?;
-        client.send(&ToUi::Hello(self.hello.clone()))?;
+        client.send(&ToUi::Hello(own))?;
         Ok(client)
+    }
+
+    /// Ends in order. One that is only dropped was killed.
+    pub(crate) fn end(self, home: &Home) -> Tried {
+        fs::remove_file(home.places.socket(&self.id)).map_err(said)?;
+        fs::remove_file(home.places.token(&self.id)).map_err(said)
     }
 
     pub(crate) fn whole(&self, next: u64, session: Session) -> ToUi {
