@@ -1,0 +1,250 @@
+//! The terminal itself: its state, the threads around it, and the loop.
+//!
+//! One thread reads keys, one reads updates, one writes to the terminal. They meet in one
+//! bounded channel, and the loop never waits for anything but that channel. So a terminal that
+//! does not take output holds up frames and nothing else: a key still reaches the session.
+
+use std::cell::RefCell;
+use std::io::{self, Write};
+use std::panic;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crossterm::clipboard::CopyToClipboard;
+use crossterm::cursor::Show;
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event as Input};
+use crossterm::style::ResetColor;
+use crossterm::terminal::{
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode,
+};
+use crossterm::{execute, queue};
+use ratatui::backend::CrosstermBackend;
+use ratatui::{Terminal, TerminalOptions, Viewport};
+
+use crate::app::App;
+use crate::shared::link::{Link, Update};
+
+/// Messages that wait for the loop. It handles all of them before it draws once.
+const WAITING: usize = 256;
+/// How long leaving waits for the last frame to be written.
+const LAST_FRAME: Duration = Duration::from_secs(1);
+
+pub(crate) enum Message {
+    Input(Input),
+    Update(Update),
+    /// The session process is gone.
+    Lost,
+    /// The frame is written.
+    Written,
+    /// Leave with this exit status: a signal, a panic, or a terminal that is gone.
+    Stop(u8),
+}
+
+/// Whether the terminal is ours to write to, and to restore.
+static ENTERED: AtomicBool = AtomicBool::new(false);
+
+/// Shows the UI until the user leaves, and returns the exit status for the process.
+///
+/// The terminal is as it was when this returns, also after an error, a panic in any thread, or
+/// SIGTERM, SIGINT, SIGHUP and SIGQUIT.
+pub fn run(link: Link) -> io::Result<u8> {
+    let (sender, messages) = sync_channel(WAITING);
+    #[cfg(unix)]
+    stop_on_signals(sender.clone())?;
+    restore_on_panic(sender.clone());
+    let restore = Restore;
+    enter()?;
+
+    let to_loop = sender.clone();
+    thread::spawn(move || {
+        while let Ok(input) = crossterm::event::read() {
+            if to_loop.send(Message::Input(input)).is_err() {
+                return;
+            }
+        }
+        // The terminal is gone. If the loop is too, nobody is left to tell.
+        drop(to_loop.send(Message::Stop(1)));
+    });
+    let to_loop = sender.clone();
+    let updates = link.updates;
+    thread::spawn(move || {
+        for update in updates {
+            if to_loop.send(Message::Update(update)).is_err() {
+                return;
+            }
+        }
+        drop(to_loop.send(Message::Lost));
+    });
+
+    let app = App::new(link.commands);
+    let status = drive(app, &messages, sender, Viewport::Fullscreen, Screen);
+    drop(restore);
+    status
+}
+
+/// The loop. Returns when the app is done or a message says so.
+pub(crate) fn drive(
+    mut app: App,
+    messages: &Receiver<Message>,
+    sender: SyncSender<Message>,
+    viewport: Viewport,
+    mut output: impl Write + Send + 'static,
+) -> io::Result<u8> {
+    let (to_writer, frames) = sync_channel::<Vec<u8>>(1);
+    thread::spawn(move || {
+        for frame in frames {
+            // A terminal that is gone also ends the thread that reads it.
+            drop(output.write_all(&frame).and_then(|()| output.flush()));
+            if sender.send(Message::Written).is_err() {
+                return;
+            }
+        }
+    });
+    let bytes = Bytes::default();
+    let backend = CrosstermBackend::new(bytes.clone());
+    let mut terminal = Terminal::with_options(backend, TerminalOptions { viewport })?;
+    let mut writing = false;
+    let mut status = None;
+    while status.is_none() && !app.is_done() {
+        let Ok(first) = messages.recv() else { break };
+        for message in std::iter::once(first).chain(messages.try_iter().take(WAITING)) {
+            match message {
+                Message::Input(input) => app.input(input),
+                Message::Update(update) => app.update(update),
+                Message::Lost => app.connection_lost(),
+                Message::Written => writing = false,
+                Message::Stop(code) => status = Some(code),
+            }
+        }
+        if writing || !app.needs_frame() || status.is_some() || app.is_done() {
+            continue;
+        }
+        queue!(bytes.clone(), BeginSynchronizedUpdate)?;
+        terminal.draw(|frame| app.draw(frame))?;
+        if let Some(text) = app.take_copied() {
+            queue!(bytes.clone(), CopyToClipboard::to_clipboard_from(text))?;
+        }
+        queue!(bytes.clone(), EndSynchronizedUpdate)?;
+        // There is room: the last frame is written.
+        writing = to_writer.try_send(bytes.take()).is_ok();
+    }
+    let deadline = Instant::now() + LAST_FRAME;
+    while writing {
+        match messages.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Message::Written) => writing = false,
+            Ok(_) => {}
+            Err(_) => {
+                // The terminal takes no output. Writing to it to restore the screen would hang.
+                if ENTERED.swap(false, Ordering::SeqCst) {
+                    disable_raw_mode()?;
+                }
+                break;
+            }
+        }
+    }
+    Ok(status.unwrap_or(0))
+}
+
+/// Collects one frame. ratatui flushes several times in each, so a flush says nothing.
+#[derive(Clone, Default)]
+struct Bytes(Rc<RefCell<Vec<u8>>>);
+
+impl Bytes {
+    fn take(&self) -> Vec<u8> {
+        self.0.take()
+    }
+}
+
+impl Write for Bytes {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn enter() -> io::Result<()> {
+    enable_raw_mode()?;
+    ENTERED.store(true, Ordering::SeqCst);
+    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)
+}
+
+/// Writes to the terminal while it is ours. After that, a frame that was on its way is lost.
+struct Screen;
+
+impl Write for Screen {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut output = io::stdout().lock();
+        if ENTERED.load(Ordering::SeqCst) {
+            output.write_all(bytes)?;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::stdout().flush()
+    }
+}
+
+/// Gives the terminal back, once.
+struct Restore;
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        restore();
+    }
+}
+
+fn restore() {
+    let mut output = io::stdout().lock();
+    if !ENTERED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    // Nothing can be done about an error, and the second step is worth a try after the first.
+    drop(execute!(
+        output,
+        EndSynchronizedUpdate,
+        ResetColor,
+        DisableBracketedPaste,
+        Show,
+        LeaveAlternateScreen
+    ));
+    drop(disable_raw_mode());
+}
+
+/// Restores before the message is printed, so that it lands on the normal screen, and ends the
+/// loop when the panic was in another thread.
+fn restore_on_panic(sender: SyncSender<Message>) {
+    let print = panic::take_hook();
+    let the_loop = thread::current().id();
+    panic::set_hook(Box::new(move |info| {
+        restore();
+        print(info);
+        // The loop still empties the channel, unless it is what panicked.
+        if thread::current().id() != the_loop {
+            drop(sender.send(Message::Stop(101)));
+        }
+    }));
+}
+
+#[cfg(unix)]
+fn stop_on_signals(sender: SyncSender<Message>) -> io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP, SIGQUIT])?;
+    thread::spawn(move || {
+        for signal in signals.forever() {
+            // As a shell reports a process that a signal ended.
+            let status = u8::try_from(128 + signal).unwrap_or(1);
+            if sender.send(Message::Stop(status)).is_err() {
+                return;
+            }
+        }
+    });
+    Ok(())
+}

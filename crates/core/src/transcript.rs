@@ -19,7 +19,8 @@ pub struct Text {
 }
 
 impl Text {
-    pub(crate) fn new(untrusted: &str) -> Self {
+    /// For what reaches a UI beside the transcript, such as a diff. The limit holds there too.
+    pub fn new(untrusted: &str) -> Self {
         let mut text = Self::default();
         text.push(untrusted);
         text

@@ -1,0 +1,338 @@
+//! Where the reader is in the conversation, and what the keys do.
+
+use crossterm::event::KeyEvent;
+use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
+
+use super::draft::Draft;
+use super::layout::{Row, Shelf, can_unfold};
+use crate::shared::link::Command;
+use crate::shared::{Reply, keys, theme};
+
+/// A row of an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    item: ItemId,
+    row: usize,
+}
+
+/// Some rows of one item that are on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shown {
+    pub(super) item: ItemId,
+    pub(super) from: usize,
+    pub(super) to: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct Chat {
+    pub(super) draft: Draft,
+    pub(super) shelf: Shelf,
+    /// The first row on the screen. Without one the screen follows the end.
+    anchor: Option<Place>,
+    /// The picked item, while the keys go to the transcript and not to the input.
+    pub(super) picked: Option<ItemId>,
+    pub(super) shown: Vec<Shown>,
+    height: usize,
+}
+
+impl Chat {
+    /// Another session is shown. The input stays.
+    pub(crate) fn attached(&mut self) {
+        *self = Self {
+            draft: std::mem::take(&mut self.draft),
+            height: self.height,
+            ..Self::default()
+        };
+    }
+
+    /// Call it after each event of the session.
+    pub(crate) fn session_changed(&mut self, event_grew_text: bool) {
+        self.shelf.session_changed(event_grew_text);
+    }
+
+    pub(crate) fn grows_text(event: &Event) -> bool {
+        matches!(event, Event::BlockGrew { .. })
+    }
+
+    pub(crate) fn follows_end(&self) -> bool {
+        self.anchor.is_none()
+    }
+
+    pub(crate) fn is_picking(&self) -> bool {
+        self.picked.is_some()
+    }
+
+    /// The first rows of the transcript are on the screen.
+    pub(super) fn shows_start(&self, session: &Session) -> bool {
+        let first = session.transcript().iter().next();
+        match (self.shown.first(), first) {
+            (Some(shown), Some((id, _))) => shown.item == id && shown.from == 0,
+            _ => true,
+        }
+    }
+
+    pub(crate) fn paste(&mut self, pasted: &str) -> Reply {
+        self.picked = None;
+        self.draft.insert(pasted);
+        Reply::Redraw
+    }
+
+    /// The submitted prompt is on its way.
+    pub(crate) fn sent(&mut self) {
+        self.draft.clear();
+        self.anchor = None;
+    }
+
+    pub(crate) fn has_draft(&self) -> bool {
+        !self.draft.text().is_empty()
+    }
+
+    pub(crate) fn clear_draft(&mut self) {
+        self.draft.clear();
+    }
+
+    pub(crate) fn key(&mut self, key: &KeyEvent, session: &Session) -> Reply {
+        if let Some(reply) = self.scroll_key(key, session) {
+            return reply;
+        }
+        if let Some(picked) = self.picked {
+            return self.picking_key(key, session, picked);
+        }
+        if keys::PICK.is(key) {
+            self.picked = session.transcript().iter().next_back().map(|(id, _)| id);
+            return match self.picked {
+                Some(id) => {
+                    self.reveal(session, id);
+                    Reply::Redraw
+                }
+                None => Reply::Say("아직 기록이 없습니다"),
+            };
+        }
+        if keys::ENTER.is(key) {
+            return self.submit(session);
+        }
+        // An arrow that has nowhere to go in the input scrolls. Terminals also send arrows for
+        // the wheel on the alternate screen, so the wheel works without taking the mouse, and
+        // the terminal's own selection still does.
+        for (binding, up) in [(keys::UP, true), (keys::DOWN, false)] {
+            if binding.is(key) {
+                let moved = self.draft.move_row(up, self.draft_width());
+                return Reply::redraw_if(moved || self.scroll(session, up, 1));
+            }
+        }
+        Reply::redraw_if(self.draft.key(key))
+    }
+
+    fn submit(&self, session: &Session) -> Reply {
+        if self.draft.text().trim().is_empty() {
+            return Reply::Nothing;
+        }
+        match session.turn() {
+            Turn::Idle | Turn::Waiting | Turn::Running => {
+                Reply::Send(Command::Submit(self.draft.text().to_owned()))
+            }
+            Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
+            Turn::Ended => Reply::Say("끝난 세션에는 보낼 수 없습니다"),
+        }
+    }
+
+    fn scroll_key(&mut self, key: &KeyEvent, session: &Session) -> Option<Reply> {
+        let page = self.height.saturating_sub(2).max(1);
+        let moved = if keys::PAGE_UP.is(key) {
+            self.scroll(session, true, page)
+        } else if keys::PAGE_DOWN.is(key) {
+            self.scroll(session, false, page)
+        } else if keys::TOP.is(key) {
+            let first = session.transcript().iter().next();
+            self.go_to(session, first.map(|(item, _)| Place { item, row: 0 }))
+        } else if keys::BOTTOM.is(key) {
+            self.go_to(session, None)
+        } else {
+            return None;
+        };
+        Some(Reply::redraw_if(moved))
+    }
+
+    fn picking_key(&mut self, key: &KeyEvent, session: &Session, picked: ItemId) -> Reply {
+        let transcript = session.transcript();
+        let next = if keys::UP.is(key) {
+            transcript.iter().rev().find(|(id, _)| *id < picked)
+        } else if keys::DOWN.is(key) {
+            transcript.iter().find(|(id, _)| *id > picked)
+        } else if keys::ESCAPE.is(key) || keys::PICK.is(key) {
+            self.picked = None;
+            return Reply::Redraw;
+        } else if keys::TOGGLE.is(key) {
+            if !transcript.get(picked).is_some_and(can_unfold) {
+                return Reply::Say("이 항목은 접힌 부분이 없습니다");
+            }
+            self.shelf.toggle(picked);
+            self.reveal(session, picked);
+            return Reply::Redraw;
+        } else if keys::ENTER.is(key) {
+            let text = transcript.get(picked).map(text_of);
+            return text.map_or(Reply::Nothing, Reply::Copy);
+        } else {
+            return Reply::Nothing;
+        };
+        let Some((id, _)) = next else {
+            return Reply::Nothing;
+        };
+        self.picked = Some(id);
+        self.reveal(session, id);
+        Reply::Redraw
+    }
+
+    /// Scrolls to the item unless its first row is on the screen.
+    fn reveal(&mut self, session: &Session, id: ItemId) {
+        let visible = |shown: &Shown| shown.item == id && shown.from == 0;
+        self.settle(session);
+        if !self.shown.iter().any(visible) {
+            self.go_to(session, Some(Place { item: id, row: 0 }));
+        }
+    }
+
+    /// Returns whether the screen shows something else now.
+    fn go_to(&mut self, session: &Session, anchor: Option<Place>) -> bool {
+        let before = (self.anchor.is_none(), self.shown.first().copied());
+        self.anchor = anchor;
+        self.settle(session);
+        before != (self.anchor.is_none(), self.shown.first().copied())
+    }
+
+    fn scroll(&mut self, session: &Session, up: bool, rows: usize) -> bool {
+        self.settle(session);
+        let Some(top) = self.shown.first().copied() else {
+            return false;
+        };
+        let transcript = session.transcript();
+        let mut left = rows;
+        let mut place = Place {
+            item: top.item,
+            row: top.from,
+        };
+        while up && left > 0 {
+            if place.row >= left {
+                place.row -= left;
+                break;
+            }
+            left -= place.row;
+            place.row = 0;
+            let Some((id, item)) = transcript.iter().rev().find(|(id, _)| *id < place.item) else {
+                break;
+            };
+            place = Place {
+                item: id,
+                row: self.shelf.rows(id, item).len(),
+            };
+        }
+        if !up {
+            for (id, item) in transcript.iter().skip_while(|(id, _)| *id < top.item) {
+                let row = if id == place.item { place.row } else { 0 };
+                let rows = self.shelf.rows(id, item).len();
+                place = Place {
+                    item: id,
+                    row: row + left,
+                };
+                if row + left < rows {
+                    break;
+                }
+                left -= rows - row;
+            }
+        }
+        self.go_to(session, Some(place))
+    }
+
+    /// Call it before painting, and never paint with another size.
+    pub(super) fn resize(&mut self, session: &Session, width: usize, height: usize) {
+        if width != self.shelf.width() {
+            // Find the text that was at the top again.
+            let top = self.anchor.and_then(|place| {
+                let item = session.transcript().get(place.item)?;
+                let row = *self.shelf.rows(place.item, item).get(place.row)?;
+                Some((place.item, item, row))
+            });
+            self.shelf.set_width(width);
+            if let Some((id, item, old)) = top {
+                let same = |row: &Row| row.part == old.part && row.start <= old.start;
+                let row = self.shelf.rows(id, item).iter().rposition(same);
+                self.anchor = Some(Place {
+                    item: id,
+                    row: row.unwrap_or_default(),
+                });
+            }
+        }
+        self.height = height;
+        self.settle(session);
+    }
+
+    /// Works out what is on the screen. Looks only at the items there.
+    // ponytail: away from the end it first walks past the items before or behind, some ten
+    // nanoseconds each. Give core's transcript a lookup by id if 65,000 items turn out slow.
+    fn settle(&mut self, session: &Session) {
+        let transcript = session.transcript();
+        self.shown.clear();
+        let mut left = self.height;
+        let mut at_end = true;
+        if let Some(anchor) = self.anchor {
+            let last = transcript.iter().next_back().map(|(id, _)| id);
+            for (id, item) in transcript.iter().skip_while(|(id, _)| *id < anchor.item) {
+                if left == 0 {
+                    break;
+                }
+                let rows = self.shelf.rows(id, item).len();
+                let from = if id == anchor.item { anchor.row } else { 0 };
+                // The row may be gone since the item was folded or cut short.
+                let from = from.min(rows - 1);
+                let to = rows.min(from + left);
+                left -= to - from;
+                self.shown.push(Shown { item: id, from, to });
+                at_end = to == rows && Some(id) == last;
+            }
+        }
+        // Nothing is left below: show a full screen up to the end, and follow it from now on.
+        if at_end {
+            self.anchor = None;
+            self.shown.clear();
+            left = self.height;
+            for (id, item) in transcript.iter().rev() {
+                if left == 0 {
+                    break;
+                }
+                let to = self.shelf.rows(id, item).len();
+                let from = to.saturating_sub(left);
+                left -= to - from;
+                self.shown.push(Shown { item: id, from, to });
+            }
+            self.shown.reverse();
+        }
+        if let (Some(first), Some(last)) = (self.shown.first(), self.shown.last()) {
+            self.shelf.keep(first.item, last.item);
+        }
+    }
+
+    fn draft_width(&self) -> usize {
+        draft_width(self.shelf.width())
+    }
+}
+
+/// The text of an item as it was, without the breaks and signs of the screen.
+fn text_of(item: &Item) -> String {
+    match item {
+        Item::User(text)
+        | Item::Answer(text, _)
+        | Item::Thinking(text, _)
+        | Item::Dismissed(text)
+        | Item::Notice(text)
+        | Item::Problem(text) => text.as_str().to_owned(),
+        Item::Tool(tool) => [&tool.name, &tool.input, &tool.output]
+            .map(Text::as_str)
+            .join("\n"),
+    }
+}
+
+/// The width that the input has for text on a screen of a width. The last column is for the
+/// cursor.
+pub(super) fn draft_width(screen: usize) -> usize {
+    screen.saturating_sub(usize::from(theme::INDENT) + 1).max(1)
+}
