@@ -33,11 +33,15 @@ scripts/gate.sh full
 - **commit은 turn이 끝날 때 나타난다.** 사용자의 branch가 그 commit의 조상이면 앞으로 옮긴다. 작업 파일과 stage한 것은 건드리지 않는다. PieCrust가 강제로 끝났으면 다음 세션을 시작할 때 나오고, 그 화면이 알린다.
 - **옮길 수 없으면 보관하고 알린다.** 사용자가 그사이 commit했거나, 다른 branch로 갔거나, stage한 것이 부딪칠 때다. `git log refs/piecrust/<세션>/…`으로 보고 직접 합친다. 세션이 도는 동안 합치면 PieCrust가 그 ref를 지운다. 에이전트가 `git stash`한 것도 세션이 끝나면 여기에 있다. 이 ref는 `git log --all`에 보이고 `git push --mirror`에 딸려 나간다. 끝난 세션의 것은 `git update-ref -d <ref>`로 지운다.
 - **`git reset`으로 버린 commit은 돌아오지 않는다.** 에이전트의 commit을 branch에서 떼어 내면, 그 뒤의 commit은 branch를 옮기지 않고 보관한다. 버린 것 위에 쌓여 있어서 함께 딸려 오기 때문이다. 그 ref를 fast-forward로 합치거나 원래 자리로 돌아가면 다시 옮긴다.
+- **세션에 닫힌 파일을 건드린 commit도 보관만 한다.** `.env`와 `.env.*`(`.example`, `.sample`, `.template`은 제외), 정책의 `denied_paths`가 그렇다. branch에 오르면 다음 `git commit -a`가 그 파일의 내용을 세션에 내주거나 `git checkout .`이 덮어쓰기 때문이다. 밖에서 받은 merge가 그런 파일을 바꿔도 같다. 알림이 파일 이름을 댄다. **합치거나 `git stash apply`를 하면 그 파일이 에이전트의 것으로 바뀌므로 먼저 내용을 본다.**
+- **git에 들어간 적이 있는 내용은 에이전트가 읽는다.** commit한 `.env`, stage하거나 stash한 것, 다른 branch의 파일이 모두 그렇다. 안의 git이 사용자의 object를 읽어야 하기 때문이다. 그런 비밀은 이미 샌 것으로 보고 바꾼다.
 - **사용자의 hook, 서명, 이름과 메일은 에이전트의 commit에 쓰이지 않는다.** 필요하면 push 전에 직접 돌리거나 서명한다.
 - **commit의 내용은 확인하지 않는다.** `Makefile`, 편집기 작업, `core.hooksPath=.husky`처럼 워크스페이스를 가리키는 설정은 에이전트가 고친 파일을 사용자 권한으로 돌린다. 돌리기 전에 `git diff`를 본다.
 - **세션이 도는 동안에는 에이전트가 만든 폴더 안에서 git을 부르지 않는다.** 저장소처럼 꾸민 폴더는 그 안의 `git status`만으로 명령을 돌린다. 세션이 끝나면 PieCrust가 워크스페이스에 새로 생긴 그런 폴더를 찾아 `HEAD`의 이름을 바꾸고 알린다. 그사이 사용자가 만든 bare 저장소도 바뀌므로 필요하면 이름을 되돌린다. `write_paths`와 commit 안에 든 것은 찾지 않는다. `git config --global safe.bareRepository explicit`이 모두 막아 준다.
-- **안에서 안 되는 것**: `git init`, `git clone`, `git worktree add`, submodule 안의 git. submodule이 가리키는 commit을 바꾼 commit은 나오지 않는다. macOS에서 `git` 명령을 거치지 않고 `.git`을 직접 읽는 도구는 저장소를 찾지 못한다.
-- **git 없이 시작하는 때**: 저장소의 뿌리가 아닌 폴더, sparse checkout, 다른 저장소에서 object를 빌리는 저장소. 시작할 때 까닭을 알린다.
+- **안에서 안 되는 것**: `git init`, `git clone`, `git worktree add`, 그리고 submodule과 워크스페이스 안의 다른 저장소에서 부르는 git. 그 저장소의 설정에 token이 있을 수 있어서 닫는다. 그런 저장소가 `.gitignore`에 없으면 안에서 `git add .`도 실패한다. submodule이 가리키는 commit을 바꾼 commit은 나오지 않는다. macOS에서 `git` 명령을 거치지 않고 `.git`을 직접 읽는 도구는 저장소를 찾지 못한다.
+- **git 없이 시작하는 때**: 저장소의 뿌리가 아닌 폴더, sparse checkout, 다른 저장소에서 object를 빌리는 저장소, 2.46보다 오래된 git. 시작할 때 까닭을 알린다.
+- **macOS에서는 워크스페이스와 `write_paths`가 APFS 디스크에 있어야 시작한다.** 다른 디스크에서는 `.git`의 다른 철자를 막지 못한다. 워크스페이스 안에 따로 mount한 디스크는 보지 않는다.
+- **`read_paths`와 `write_paths`에 적은 곳은 그대로 열린다.** 거기 있는 `.env`와 저장소 설정도 에이전트가 읽는다.
 - **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 거기서는 새 `.git`도 이름을 바꾸고 알린다. (Linux 지원은 M4에 온다.)
 
 ## 저장소 설정 (소유자)

@@ -3,8 +3,10 @@
 //!
 //! The session's git directory borrows the host's objects and starts at the host's HEAD. It
 //! holds none of the host's settings but how files lie on this disk, none of its hooks, staged
-//! changes or other refs. The program inside may do with it what it likes, so git runs on it
-//! outside a sandbox only here, before that program starts.
+//! changes or other refs. That hides nothing: whatever is in the host's objects can be read
+//! inside, so also what was staged or stashed, and other branches. The program inside may do with
+//! the directory what it likes, so git runs on it outside a sandbox only here, before that program
+//! starts.
 //!
 //! Both systems use this. What differs is the path under which the host's objects are seen
 //! inside, so that comes from the caller.

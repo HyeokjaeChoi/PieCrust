@@ -4,12 +4,12 @@
 //! too. So the git that reads it runs in a sandbox of its own, and only a bundle leaves that.
 //! The host's git takes the bundle apart in an empty repository, with none of its settings from
 //! anywhere that a sandbox writes, and with `fetch.fsckObjects`. What passes goes into the
-//! user's repository as one pack. Then the user's branch moves, if that takes nothing away. The
-//! files of the workspace are never written: the session worked in them already, and what the
-//! user has there stays.
+//! user's repository as one pack. Then the user's branch moves, if that takes nothing away and
+//! if no commit names a file that the sandbox closes. The files of the workspace are never
+//! written: the session worked in them already, and what the user has there stays.
 //!
 //! Every step can be cut short. Before the branch moves, only the user's index leads to the new
-//! objects, as staged changes, and until everything is out the session directory stays: what is needed
+//! objects, as staged changes. Until everything is out the session directory stays: what is needed
 //! to go on lies in it, in `ro/`, which nothing inside can write. See [`Commits::left_in`].
 //!
 //! Both systems use this. They differ only in the sandbox around
@@ -210,8 +210,14 @@ impl Commits {
             }
         }
         write_whole(&session_dir.join(RECORD), &record)?;
-        let commits = Self::with(host, session_dir, stores, denied, developer_dir, helper);
-        Ok(commits)
+        Ok(Self::with(
+            host,
+            session_dir,
+            stores,
+            denied,
+            developer_dir,
+            helper,
+        ))
     }
 
     fn with(
