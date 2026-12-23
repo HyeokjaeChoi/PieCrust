@@ -53,6 +53,7 @@ mod layout;
 mod link;
 #[cfg(target_os = "macos")]
 mod reach;
+mod tree;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
@@ -67,6 +68,7 @@ pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files,
 };
 use tokio::sync::mpsc;
+pub use tree::{Opened, Row, RowEntry, Tree};
 
 /// Updates and commands that wait for the other side. A UI that does not take its updates is cut
 /// by the session process at some point, attaches again and gets the whole session.

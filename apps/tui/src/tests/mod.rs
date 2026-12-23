@@ -5,6 +5,7 @@ mod approval;
 mod budget;
 mod chat;
 mod connection;
+mod files;
 mod input;
 mod other_pages;
 mod redraw;

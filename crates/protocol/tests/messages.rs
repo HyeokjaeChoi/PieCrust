@@ -340,7 +340,7 @@ fn cp15_ui_hides_something_that_is_open() {
 }
 
 fn path(path: &str) -> FilePath {
-    FilePath::new(path).unwrap()
+    FilePath::new(path).expect("a path in the workspace")
 }
 
 #[test]

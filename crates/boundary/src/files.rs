@@ -348,6 +348,7 @@ fn shown(bytes: &[u8], size: u64) -> File {
 }
 
 #[cfg(test)]
+#[expect(clippy::indexing_slicing, reason = "a test may panic")]
 mod tests {
     use super::*;
 
@@ -390,9 +391,9 @@ mod tests {
     /// A UI cuts the link at a message that is too long, and would ask for it again and again.
     #[test]
     fn cp09_names_from_inside_make_an_answer_that_no_ui_takes() {
-        let name = "\u{1}".repeat(FilePath::MAX);
+        let name = "\u{1}".repeat(1000);
         let all: String = (0..NAMES_LIMIT as usize / 1100)
-            .map(|n| format!("? {n}{}|", &name[..1000]))
+            .map(|n| format!("? {n}{name}|"))
             .collect();
         let found = listed(&names(&all, "", ""), true);
         assert!(found.note.is_some() && found.names.len() > 1000);

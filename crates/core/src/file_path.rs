@@ -96,7 +96,8 @@ mod tests {
 
     #[test]
     fn cp04_path_of_a_ui_leads_out_of_the_workspace() {
-        let long = "a".repeat(FilePath::MAX + 1);
+        let longest = "a".repeat(FilePath::MAX);
+        let long = format!("{longest}a");
         for out in [
             "/etc/passwd",
             "..",
@@ -109,7 +110,7 @@ mod tests {
         ] {
             assert_eq!(FilePath::new(out), None, "{out}");
         }
-        for inside in ["", "a", "..a/.b/c..", &long[1..]] {
+        for inside in ["", "a", "..a/.b/c..", &longest] {
             assert_eq!(path(inside).as_str(), inside);
         }
         // macOS hands out the parts of a Hangul letter, and git the letter.

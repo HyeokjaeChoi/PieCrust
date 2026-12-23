@@ -413,7 +413,7 @@ impl Process {
 }
 
 /// An answer to each question that a UI can ask.
-fn found(ask: &Ask) -> Found {
+pub fn found(ask: &Ask) -> Found {
     match ask {
         Ask::Changes => Found::Changes(Ok(Changes {
             diff: Text::new(&fixtures::large_diff(2, 3)),
