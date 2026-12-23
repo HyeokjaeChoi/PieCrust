@@ -15,7 +15,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
 use crate::profile::{self, Places};
-use crate::{Ended, Inputs, Refusal, RuleGroup, os};
+use crate::{Ended, Inputs, Refusal, RuleGroup, Settle, os};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
@@ -463,16 +463,16 @@ impl Running {
     }
 
     /// Call it whenever the program has come to rest, and run what it returns off the runtime
-    /// before the program gets anything new to do. What is inside then counts as left there on
-    /// purpose. If the user `stopped` the program, everything first dies that was not there the
-    /// last time: macOS lets a child live on that is being forked while the program kills its
-    /// process group. Processes that never left the program's own session are the program's.
+    /// before the program gets anything new to do. First everything dies that `ends` names. What
+    /// is inside after that counts as left there on purpose. A program that stops a run does not
+    /// see to that itself: macOS lets a child live on that is being forked while the program kills
+    /// its process group. Processes that never left the program's own session are the program's.
     ///
     /// Fails when the watcher does not answer in time. End the session then.
-    pub fn settle(&self, stopped: bool) -> impl FnOnce() -> io::Result<()> + Send + use<> {
+    pub fn settle(&self, ends: Settle) -> impl FnOnce() -> io::Result<()> + Send + use<> {
         let lifeline = Arc::clone(&self.lifeline);
         move || {
-            (&*lifeline).write_all(&[u8::from(stopped)])?;
+            (&*lifeline).write_all(&[ends as u8])?;
             (&*lifeline).read_exact(&mut [0])
         }
     }

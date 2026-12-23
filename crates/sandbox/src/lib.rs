@@ -181,6 +181,18 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// What dies inside when the program has come to rest: see [`Running::settle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Settle {
+    /// Nothing. The program came to rest by itself.
+    Nothing,
+    /// What was not there the last time that it came to rest. The user stopped a run.
+    New,
+    /// Everything that is not in the program's own session. The user stopped the program while it
+    /// said that it rests.
+    All,
+}
+
 /// How a session ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {

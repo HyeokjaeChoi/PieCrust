@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
-use piecrust_sandbox::{Ended, Inputs, Running};
+use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Refusal, Start};
@@ -185,13 +185,12 @@ impl Started {
         self.proxy.stalled().await;
     }
 
-    /// Call it whenever pi has come to rest, before pi gets anything new to do. If the user
-    /// `stopped` pi, nothing is left inside after this but pi and what was there when it came to
-    /// rest the last time. pi alone does not see to that on macOS.
+    /// Call it whenever pi has come to rest, before pi gets anything new to do. `ends` says what
+    /// must be gone then. pi alone does not see to that on macOS when the user stops it.
     ///
     /// Fails when what watches the sandbox does not answer in time. End the session then.
-    pub async fn settle(&self, stopped: bool) -> io::Result<()> {
-        tokio::task::spawn_blocking(self.running.settle(stopped)).await?
+    pub async fn settle(&self, ends: Settle) -> io::Result<()> {
+        tokio::task::spawn_blocking(self.running.settle(ends)).await?
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every

@@ -21,7 +21,8 @@
 //!
 //! When pi comes to rest, the loop waits until the sandbox has settled: after an abort nothing
 //! that the stopped run started is left inside. What an earlier run left there on purpose, a
-//! server for example, stays.
+//! server for example, stays. An abort while pi says that it rests ends those too: they are all
+//! that it can mean then.
 //!
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the session directory goes.
@@ -41,7 +42,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
-use piecrust_boundary::{Ended, Started};
+use piecrust_boundary::{Ended, Settle, Started};
 use piecrust_core::{Event, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -100,7 +101,9 @@ impl Handle {
         }
     }
 
-    /// Stops the run and everything queued. pi that does not confirm it in time is ended.
+    /// Stops the run and everything queued. While the session is idle it stops what earlier runs
+    /// left running, a server for example, so a UI should not send it by accident then. pi that
+    /// does not confirm it in time is ended.
     pub async fn abort(&self) {
         // Over already is as good as aborted.
         drop(self.commands.send(Command::Abort).await);
@@ -137,8 +140,10 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
-    /// Set when pi has come to rest, until the sandbox has settled. True if an abort did it.
-    rested: Option<bool>,
+    /// What the last abort ends.
+    aborted: Settle,
+    /// Set when pi has come to rest, until the sandbox has settled.
+    rested: Option<Settle>,
     logged: usize,
 }
 
@@ -165,6 +170,7 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         commands,
         records,
         to_harness,
+        aborted: Settle::New,
         rested: None,
         logged: 0,
     };
@@ -269,7 +275,14 @@ impl Loop {
             let told = match next {
                 Ok(None | Some(Command::End)) => return Reason::Asked,
                 Err(None) => return Reason::HarnessGone,
-                Ok(Some(Command::Abort)) => self.step(Event::Abort),
+                Ok(Some(Command::Abort)) => {
+                    match self.session.borrow().turn() {
+                        Turn::Idle => self.aborted = Settle::All,
+                        Turn::Waiting | Turn::Running => self.aborted = Settle::New,
+                        Turn::Stopping | Turn::Ended => {}
+                    }
+                    self.step(Event::Abort)
+                }
                 Ok(Some(Command::Submit(text, answer))) => {
                     let takes =
                         !matches!(self.session.borrow().turn(), Turn::Stopping | Turn::Ended);
@@ -287,8 +300,8 @@ impl Loop {
                 return Reason::DoesNotRead;
             }
             // Before the next command is taken, so that nothing of a run that was asked for is hit.
-            if let Some(stopped) = self.rested.take()
-                && started.settle(stopped).await.is_err()
+            if let Some(ends) = self.rested.take()
+                && started.settle(ends).await.is_err()
             {
                 return Reason::Unwatched;
             }
@@ -303,7 +316,7 @@ impl Loop {
     /// The one place where the state changes.
     fn take(&mut self, records: Records) -> Vec<u8> {
         let mut told = Vec::new();
-        let (logged, rested) = (&mut self.logged, &mut self.rested);
+        let (logged, aborted, rested) = (&mut self.logged, self.aborted, &mut self.rested);
         self.session.send_modify(|session| {
             for record in records {
                 match record {
@@ -314,7 +327,12 @@ impl Loop {
                         }
                         // Here, because the next record may say that pi runs again.
                         if before != Turn::Idle && session.turn() == Turn::Idle {
-                            *rested = Some(before == Turn::Stopping || *rested == Some(true));
+                            let ends = if before == Turn::Stopping {
+                                aborted
+                            } else {
+                                Settle::Nothing
+                            };
+                            *rested = (*rested).max(Some(ends));
                         }
                     }
                     Err(rejected) => log(logged, &rejected),
