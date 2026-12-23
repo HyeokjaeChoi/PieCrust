@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use piecrust_boundary::{Ended, Refusal, Start, UserEnvironment};
+use piecrust_boundary::{Ended, Refusal, SessionId, Start, UserEnvironment};
 use piecrust_core::{Item, Session, Turn};
 use piecrust_proxy::Fake;
 use piecrust_session::Handle;
@@ -189,6 +189,7 @@ impl Place {
         let own = std::env::current_exe().map_err(said)?;
         let (key, git_token) = (self.key.clone(), self.git_token.clone());
         Ok(Start {
+            session: SessionId::new(1),
             workspace: self.path("ws"),
             state_dir: self.path("s"),
             // One for each session, like the product.

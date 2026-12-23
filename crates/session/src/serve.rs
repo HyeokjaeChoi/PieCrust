@@ -104,7 +104,7 @@ fn serve(
             .map_err(|error| format!("{}: {error}", socket.display()))?;
         let held = Arc::new(held);
         let begun = tokio::select! {
-            started = start(places, &held, &about, world) => started?,
+            started = start(places, id, &held, &about, world) => started?,
             // What the start holds goes with it. The next one removes what this process cannot.
             () = &mut stop => return Err("세션이 시작되기 전에 멈췄습니다".to_owned()),
         };
@@ -129,12 +129,14 @@ fn too_long(socket: &Path) -> String {
 struct Begun {
     started: Started,
     unattended: Duration,
+    silence: Duration,
     /// What became of the files of the last process of this session, if it was killed.
     earlier: Vec<String>,
 }
 
 async fn start(
     places: &Places,
+    id: &SessionId,
     held: &Arc<Held>,
     about: &About,
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
@@ -146,6 +148,7 @@ async fn start(
         git_token,
         outside,
         unattended,
+        silence,
     } = spawn_blocking(world)
         .await
         .map_err(|error| error.to_string())??;
@@ -162,6 +165,7 @@ async fn start(
         }
     }
     let start = Start {
+        session: id.clone(),
         workspace: about.workspace.clone(),
         state_dir: places.policy(&about.workspace),
         journal: held.approvals(),
@@ -184,6 +188,7 @@ async fn start(
     Ok(Begun {
         started,
         unattended,
+        silence,
         earlier,
     })
 }
@@ -200,6 +205,7 @@ async fn attend(
     let Begun {
         started,
         unattended,
+        silence,
         earlier,
     } = begun;
     let mut session = Session::default();
@@ -235,7 +241,9 @@ async fn attend(
     drop(held.write_about(&about));
     let id = id.clone();
     let (handle, mut ended) = begin(started, session, |handle| {
-        Some(Served::new(id, about, held, door, unattended, handle))
+        Some(Served::new(
+            id, about, held, door, unattended, silence, handle,
+        ))
     });
     // A task that broke has dropped everything it held, the lock last.
     tokio::select! {

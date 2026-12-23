@@ -696,6 +696,52 @@ pub(crate) fn cp04_session_without_git_shows_another_repository_or_is_not_explai
     Ok(())
 }
 
+/// The user is told of all this when the session starts.
+pub(crate) fn cp04_large_files_change_in_a_way_that_the_user_is_not_told_of() -> Tried {
+    let machine = Machine::new()?;
+    let uses_lfs = |attributes: &str| -> Tried<bool> {
+        machine.host(&format!(
+            "mkdir -p sub; printf '{attributes}' > sub/.gitattributes; git add sub/.gitattributes"
+        ))?;
+        let started = machine.begin("echo")?;
+        let uses_lfs = started.uses_lfs;
+        machine.finish(started).map(|_| uses_lfs)
+    };
+    for (attributes, expected) in [
+        ("*.bin -text\\n", false),
+        ("# *.bin filter=lfs\\n", false),
+        ("*.bin filter=lfsx\\n", false),
+        ("*.bin -text\\n*.bin filter=lfs -text\\n", true),
+        ("*.bin -text filter=lfs", true),
+    ] {
+        same(attributes, uses_lfs(attributes)?, expected)?;
+    }
+    machine.host("git rm -qf sub/.gitattributes")?;
+
+    // git LFS as git sees it: two programs that turn a file into a pointer and back. The files are
+    // old, or git would look at what is in them and not at their dates.
+    machine.host(
+        "for turn in 'clean pointer' 'smudge large'; do set -- $turn
+           git config filter.lfs.$1 \"cat > /dev/null; printf $2\"; done
+         echo '*.bin filter=lfs' > .gitattributes; printf large > a.bin; printf large > b.bin
+         touch -t 202001010000 *.bin; git add .; git commit -qm lfs; test \"$(git show HEAD:a.bin)\" = pointer",
+    )?;
+    let started = machine.begin(
+        "echo \"$(cat a.bin) $(git show HEAD:a.bin)\"
+         printf changed > a.bin; printf new > c.bin; git add .; git commit -qm all
+         git show HEAD:a.bin; echo; git show HEAD:c.bin; echo
+         rm b.bin; git checkout -q b.bin; cat b.bin",
+    )?;
+    check(started.uses_lfs, "the repository", "nothing is said")?;
+    let ran = machine.finish(started)?;
+    same(
+        "inside",
+        &*ran.stdout,
+        "large pointer\nchanged\nnew\npointer",
+    )?;
+    same("the folder", &*machine.host("cat b.bin")?, "pointer")
+}
+
 pub(crate) fn cp04_repository_of_another_kind_loses_its_history_inside() -> Tried {
     let mut machine = Machine::new()?;
     // Long names, a cut-off history, a detached HEAD, and no commit yet.

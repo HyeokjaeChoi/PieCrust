@@ -174,7 +174,8 @@ pub(crate) fn readable(
 }
 
 /// Makes the child lead a new session, without a controlling terminal, and hands it its end of
-/// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
+/// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs. No other
+/// descriptor above it reaches the program: std marks its own, but a library may not.
 /// The child gets the limit on open descriptors that this process started with.
 pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
     let source = lifeline.as_raw_fd();
@@ -184,6 +185,15 @@ pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
         if unsafe { libc::setsid() } == -1 {
             return Err(io::Error::last_os_error());
         }
+        // Before the limit sinks: a descriptor may lie above the new one. With no limit at all this
+        // is what the system lets one process have, some ten or hundred thousand quick calls.
+        // SAFETY: getdtablesize takes no argument and touches no memory.
+        let limit = unsafe { libc::getdtablesize() };
+        for descriptor in LIFELINE + 1..limit {
+            // SAFETY: F_SETFD takes an integer and touches no memory. Of a number that is not open
+            // it changes nothing.
+            unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
         if let Some(earlier) = earlier {
             // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
             done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const earlier) })?;
@@ -191,9 +201,9 @@ pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
         // SAFETY: dup2 takes two integers and touches no memory.
         done(unsafe { libc::dup2(source, LIFELINE) })
     };
-    // SAFETY: the closure runs in the forked child before exec. It calls only setsid, setrlimit
-    // and dup2, which are system calls that take no lock, and `last_os_error` reads errno
-    // without allocating.
+    // SAFETY: the closure runs in the forked child before exec. It calls only setsid,
+    // getdtablesize, fcntl, setrlimit and dup2, which are system calls that take no lock, and
+    // `last_os_error` reads errno without allocating.
     unsafe { command.pre_exec(enter) };
 }
 
@@ -222,7 +232,7 @@ pub(crate) fn lifeline() -> io::Result<File> {
 
 /// The same for a watcher that also answers. It closes every other descriptor above stderr: one
 /// that slipped into this process could be the end of somebody else's lifeline, or a file that
-/// no program outside the sandbox was meant to get.
+/// no program outside the sandbox was meant to get. `detach` marks those below the limit alone.
 pub(crate) fn lifeline_with_answer() -> io::Result<UnixStream> {
     // The list holds the descriptor that reads it, which is closed when this ends.
     let open: Vec<c_int> = std::fs::read_dir("/dev/fd")?

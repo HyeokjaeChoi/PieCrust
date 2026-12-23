@@ -39,6 +39,7 @@ scripts/gate.sh full
 - **commit의 내용은 확인하지 않는다.** `Makefile`, 편집기 작업, `core.hooksPath=.husky`처럼 워크스페이스를 가리키는 설정은 에이전트가 고친 파일을 사용자 권한으로 돌린다. 돌리기 전에 `git diff`를 본다.
 - **세션이 도는 동안에는 에이전트가 만든 폴더 안에서 git을 부르지 않는다.** 저장소처럼 꾸민 폴더는 그 안의 `git status`만으로 명령을 돌린다. 세션이 끝나면 PieCrust가 워크스페이스에 새로 생긴 그런 폴더를 찾아 `HEAD`의 이름을 바꾸고 알린다. 그사이 사용자가 만든 bare 저장소도 바뀌므로 필요하면 이름을 되돌린다. `write_paths`와 commit 안에 든 것은 찾지 않는다. `git config --global safe.bareRepository explicit`이 모두 막아 준다.
 - **안에서 안 되는 것**: `git init`, `git clone`, `git worktree add`, 그리고 submodule과 워크스페이스 안의 다른 저장소에서 부르는 git. 그 저장소의 설정에 token이 있을 수 있어서 닫는다. 그런 저장소가 `.gitignore`에 없으면 안에서 `git add .`도 실패한다. submodule이 가리키는 commit을 바꾼 commit은 나오지 않는다. macOS에서 `git` 명령을 거치지 않고 `.git`을 직접 읽는 도구는 저장소를 찾지 못한다.
+- **git LFS는 안에서 돌지 않는다.** LFS는 git이 돌리는 프로그램이라서 뺐다. 이미 받은 큰 파일은 그대로 보인다. 하지만 에이전트가 고치거나 더한 큰 파일은 보통 파일로 commit되고, 안에서 `git switch`나 `git stash`로 꺼낸 큰 파일은 워크스페이스에서 짧은 포인터 글로 바뀐다. 세션 밖에서 `git lfs pull`을 돌리면 돌아온다. LFS로 올리는 요청은 거부한다. 그런 저장소면 세션을 시작할 때 알린다.
 - **git 없이 시작하는 때**: 저장소의 뿌리가 아닌 폴더, sparse checkout, 다른 저장소에서 object를 빌리는 저장소, 2.34보다 오래된 git. 시작할 때 까닭을 알린다.
 - **macOS에서는 워크스페이스와 `write_paths`가 APFS 디스크에 있어야 시작한다.** 다른 디스크에서는 `.git`의 다른 철자를 막지 못한다. 워크스페이스 안에 따로 mount한 디스크는 보지 않는다.
 - **`read_paths`와 `write_paths`에 적은 곳은 그대로 열린다.** 거기 있는 `.env`와 저장소 설정도 에이전트가 읽는다.

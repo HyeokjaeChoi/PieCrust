@@ -309,6 +309,12 @@ async fn cp03_push_with_a_lost_answer_is_sent_again_or_called_done() {
             unknown,
         ),
         (
+            "a timeout",
+            b"HTTP/1.1 408 Request Timeout\r\ncontent-length: 0\r\n\r\n".to_vec(),
+            Outcome::Unknown,
+            unknown,
+        ),
+        (
             "a redirect",
             b"HTTP/1.1 307 Moved\r\nlocation: https://github.com/a/b\r\ncontent-length: 0\r\n\r\n"
                 .to_vec(),

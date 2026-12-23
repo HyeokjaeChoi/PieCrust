@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 use std::{env, fs, process};
 
-use piecrust_boundary::Start;
+use piecrust_boundary::{SessionId, Start};
 use piecrust_core::Turn;
 use piecrust_proxy::Fake;
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
@@ -72,6 +72,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
     let workspace = root.join("ws");
     fs::create_dir_all(&workspace)?;
     let start = Start {
+        session: SessionId::new(1),
         workspace,
         state_dir: root.join("state"),
         journal: root.join("state/approvals"),

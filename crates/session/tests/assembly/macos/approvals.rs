@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use piecrust_client::approval::{Answer, Ending, Event, Question, RequestId, What};
 use piecrust_client::{Command, Open, Update, connect};
-use piecrust_core::{Session, Turn};
+use piecrust_core::{Event as CoreEvent, Session, Turn};
 use piecrust_protocol::{SessionId, ToSession, ToUi};
 use piecrust_testkit::{FakeGitHub, Fate, GitRequest, Place, Reply, SERVER};
 
 use super::cp08::announced;
 use super::fixture::{PATIENCE, Root, Tried, bash, check, done, output, outside, said, same};
 use super::served::{COMMIT, signal};
-use super::ui::{Home, Played, Ui};
+use super::ui::{Home, Played, Raw, Ui};
 
 /// The user may have been looking at a screen that was not true any more.
 pub(crate) fn cp11_answer_goes_over_a_link_that_did_not_bring_the_question() -> Tried {
@@ -23,7 +23,11 @@ pub(crate) fn cp11_answer_goes_over_a_link_that_did_not_bring_the_question() -> 
     let id = SessionId::new(11);
     let played = Played::new(&home, id.clone())?;
     let question = |number| Question {
-        id: RequestId { process: 1, number },
+        id: RequestId {
+            session: id.clone(),
+            process: 1,
+            number,
+        },
         what: What::Host("new.example".to_owned()),
         warnings: Vec::new(),
         unknown: 0,
@@ -76,8 +80,37 @@ pub(crate) fn cp11_answer_goes_over_a_link_that_did_not_bring_the_question() -> 
         }
     }
     same("the question again", ui.asked()?, question(2))?;
+
+    // The user opens a session, the same one even, and what is on the screen still counts for
+    // nothing.
+    ui.send(Command::Open(Open::Existing(id.to_string())))?;
     ui.answer(&question(2), Answer::Approve)?;
-    second.expect(&approves(2))
+    let mut third = played.accept()?;
+    third.send(&played.whole(0, Session::default()))?;
+    third.send(&asks(2))?;
+    ui.asked()?;
+    third.expect(&next_is(&mut ui, "four")?)?;
+    ui.answer(&question(2), Answer::Approve)?;
+    third.expect(&approves(2))?;
+
+    // In another session a question with the same numbers waits.
+    let elsewhere = SessionId::new(12);
+    let other = Played::new(&home, elsewhere.clone())?;
+    ui.send(Command::Open(Open::Existing(elsewhere.to_string())))?;
+    let mut fourth = other.accept()?;
+    fourth.send(&other.whole(0, Session::default()))?;
+    let mut there = question(2);
+    there.id.session = elsewhere;
+    fourth.send(&ToUi::Approval(Event::Asked(there.clone())))?;
+    same("the other question", ui.asked()?, there.clone())?;
+    ui.answer(&question(2), Answer::Approve)?;
+    fourth.expect(&next_is(&mut ui, "five")?)?;
+    ui.answer(&there, Answer::Deny)?;
+    fourth.expect(&ToSession::Answer {
+        id: there.id,
+        unknown: 0,
+        answer: Answer::Deny,
+    })
 }
 
 pub(crate) fn cp11_question_or_its_answer_reaches_only_some_uis() -> Tried {
@@ -208,7 +241,11 @@ pub(crate) fn cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice(
     let mut second = cloned.home.open(Open::Existing(id))?;
     same("the next UI", second.asked()?, question.clone())?;
     second.answer(&question, Answer::Approve)?;
-    same("the yes", second.approval()?, Event::Approved(question.id))?;
+    same(
+        "the yes",
+        second.approval()?,
+        Event::Approved(question.id.clone()),
+    )?;
     let (id, ending) = (question.id, Ending::Done);
     same("the end", second.approval()?, Event::Ended { id, ending })?;
     same(
@@ -226,6 +263,67 @@ pub(crate) fn cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice(
     let told = told.iter().filter(|line| line.contains(commit)).count();
     same("lines about the commit", told, 1)?;
     same("pushes", cloned.pushes(), 1)
+}
+
+/// The first questions of two sessions have the same numbers. The user says yes to the one of A,
+/// a host, just when they open B, whose question is a push that no screen of theirs has shown.
+pub(crate) fn cp01_yes_to_one_session_sends_the_push_of_another() -> Tried {
+    let root = Root::new()?;
+    let script = [
+        bash("curl -s https://one.example; echo $?"),
+        pushes("three"),
+        done(),
+        done(),
+    ];
+    let cloned = Cloned::new(&root, script, |_| Fate::Answered)?;
+    let before = (cloned.on_github(), 0);
+    let home = &cloned.home;
+    let mut ui = home.open(home.new_session())?;
+    let a = ui.id.clone();
+    ui.submit("go on")?;
+    let on_screen = ui.asked()?;
+    let host = What::Host("one.example".to_owned());
+    same("the question of A", &on_screen.what, &host)?;
+    let mut second = home.open(home.new_session())?;
+    let b = second.id.clone();
+    second.submit("go on")?;
+    let push = second.asked()?;
+    check(
+        matches!(push.what, What::Push { .. }),
+        "the question of B",
+        &push,
+    )?;
+    let numbers = |question: &Question| (question.id.process, question.id.number);
+    same("the numbers", numbers(&on_screen), numbers(&push))?;
+    drop(second);
+
+    // Before the UI has heard of B, and after it has.
+    ui.send(Command::Open(Open::Existing(b.clone())))?;
+    ui.answer(&on_screen, Answer::Approve)?;
+    same("the question in B", ui.asked()?, push.clone())?;
+    ui.answer(&on_screen, Answer::Approve)?;
+    // A UI that does not look what it sends where.
+    let mut careless = Raw::attach(home, &b)?;
+    careless.send(&ToSession::Answer {
+        id: on_screen.id,
+        unknown: on_screen.unknown,
+        answer: Answer::Approve,
+    })?;
+    careless.send(&ToSession::Submit("later".to_owned()))?;
+    // It has read the answer when it has taken the prompt.
+    let taken = |message: &ToUi| match message {
+        ToUi::Events { events, .. } => events.contains(&CoreEvent::Submit("later".to_owned())),
+        _ => false,
+    };
+    while !taken(&careless.receive()?.ok_or("the careless UI was cut")?) {}
+    // The first answer that counts is the one to this question.
+    ui.answer(&push, Answer::Deny)?;
+    let (id, ending) = (push.id, Ending::Refused);
+    same("the end", ui.approval()?, Event::Ended { id, ending })?;
+    ui.until_turn(Turn::Idle)?;
+    same("GitHub", (cloned.on_github(), cloned.pushes()), before)?;
+    ui.end()?;
+    home.open(Open::Existing(a))?.end()
 }
 
 /// The process dies between the intent and the answer of GitHub. Nobody can know what became of
@@ -261,15 +359,19 @@ pub(crate) fn cp03_killed_session_process_hides_a_push_or_repeats_it() -> Tried 
     drop(ui);
 
     let mut ui = cloned.home.open(existing())?;
-    let unknown = Event::Unknown(vec![(first.id, first.what.clone())]);
+    let unknown = Event::Unknown(vec![(first.id.clone(), first.what.clone())]);
     same("the next process", ui.approval()?, unknown)?;
     same("pushes", cloned.pushes(), 1)?;
     ui.submit("go on")?;
     let second = ui.asked()?;
-    check(second.id != first.id, "the ID", second.id)?;
+    check(second.id != first.id, "the ID", &second.id)?;
     same("unknown results", second.unknown, 1)?;
     ui.answer(&second, Answer::Approve)?;
-    same("the yes", ui.approval()?, Event::Approved(second.id))?;
+    same(
+        "the yes",
+        ui.approval()?,
+        Event::Approved(second.id.clone()),
+    )?;
     let (id_, ending) = (second.id, Ending::Done);
     same("the end", ui.approval()?, Event::Ended { id: id_, ending })?;
     same("after it", cloned.on_github(), cloned.at_the_user()?)?;

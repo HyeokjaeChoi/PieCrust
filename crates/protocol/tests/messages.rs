@@ -132,6 +132,7 @@ fn events() -> Vec<Event> {
 
 fn request() -> RequestId {
     RequestId {
+        session: id(),
         process: u64::MAX,
         number: 2,
     }
@@ -140,8 +141,10 @@ fn request() -> RequestId {
 /// One of every kind, in the same way.
 fn approvals() -> Vec<approval::Event> {
     use approval::Event;
-    let id = request();
-    let ended = |ending| Event::Ended { id, ending };
+    let ended = |ending| Event::Ended {
+        id: request(),
+        ending,
+    };
     let push = |old: Option<&str>| What::Push {
         repository: "github.com/owner/name".into(),
         branch: "main".into(),
@@ -159,10 +162,10 @@ fn approvals() -> Vec<approval::Event> {
         command(None, Directory::Workspace),
         command(Some("/opt/echo"), Directory::Empty),
     ];
-    let [here, there] = command.map(|command| (id, command));
-    let mut events = vec![Event::Unknown(vec![here, there, (id, push(None))])];
+    let [here, there] = command.map(|command| (request(), command));
+    let mut events = vec![Event::Unknown(vec![here, there, (request(), push(None))])];
     let mut last = Event::Asked(Question {
-        id,
+        id: request(),
         what: push(Some("9e80398ee0a2b268e1a5d309ad0063926cf797d1")),
         warnings: vec!["가.".into()],
         unknown: 1,
@@ -173,14 +176,14 @@ fn approvals() -> Vec<approval::Event> {
         let next = match &last {
             Event::Asked(Question { what, .. }) => match what {
                 What::Push { .. } => Event::Asked(Question {
-                    id,
+                    id: request(),
                     what: What::Host("example.com".into()),
                     warnings: Vec::new(),
                     unknown: 0,
                     unanswered: None,
                     hold: Duration::from_millis(500),
                 }),
-                What::Host(_) | What::Command { .. } => Event::Approved(id),
+                What::Host(_) | What::Command { .. } => Event::Approved(request()),
             },
             Event::Approved(_) => ended(Ending::Refused),
             Event::Ended { ending, .. } => match ending {
@@ -193,10 +196,10 @@ fn approvals() -> Vec<approval::Event> {
                 Ending::Failed(_) => ended(Ending::AbortedRunning),
                 Ending::AbortedRunning => ended(Ending::LeftRunning),
                 Ending::LeftRunning => ended(Ending::Unknown),
-                Ending::Unknown => Event::TooLate(id),
+                Ending::Unknown => Event::TooLate(request()),
             },
-            Event::TooLate(_) => Event::Stopping(id),
-            Event::Stopping(_) => Event::NotCounted(id),
+            Event::TooLate(_) => Event::Stopping(request()),
+            Event::Stopping(_) => Event::NotCounted(request()),
             Event::NotCounted(_) => Event::CannotRecord("disk full".into()),
             Event::CannotRecord(_) => Event::Records,
             Event::Records => Event::Over,
@@ -245,9 +248,9 @@ fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
 }
 
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
-const VERSION: u32 = 3;
-const TO_SESSION: &str = include_str!("../messages/v3-to-session.jsonl");
-const TO_UI: &str = include_str!("../messages/v3-to-ui.jsonl");
+const VERSION: u32 = 4;
+const TO_SESSION: &str = include_str!("../messages/v4-to-session.jsonl");
+const TO_UI: &str = include_str!("../messages/v4-to-ui.jsonl");
 
 #[test]
 fn cp11_message_changes_without_a_new_version() {
@@ -261,6 +264,7 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Abort,
         answer(1, Answer::Approve),
         answer(0, Answer::Deny),
+        ToSession::Pong,
     ];
     let mut to_ui = vec![
         ToUi::Attached(Box::new(Attached {
@@ -277,19 +281,20 @@ fn cp11_message_changes_without_a_new_version() {
     ];
     to_ui.extend(approvals().into_iter().map(ToUi::Approval));
     to_ui.push(ToUi::Refused(Text::new("no key")));
+    to_ui.push(ToUi::Ping);
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort => {}
-            ToSession::Answer { .. } => {}
+            ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
     for kind in &to_ui {
         match kind {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
-            ToUi::Approval(_) => {}
+            ToUi::Approval(_) | ToUi::Ping => {}
         }
     }
     assert_eq!(PROTOCOL, VERSION, "commit the messages of the new version");
