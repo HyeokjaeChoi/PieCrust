@@ -23,7 +23,7 @@ pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
     Align, Anim, App as Window, AppSpec, Color, Cx, El, GrowthSpec, Icon, Key, KeyEvent,
-    LiveRegion, ScrollSpec, TextEdit, Tx, Waker, col, el, row,
+    LiveRegion, PresentedOutcome, ScrollSpec, TextEdit, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
     DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff, FileStatus,

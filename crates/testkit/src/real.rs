@@ -134,6 +134,11 @@ impl RealHome {
         Ok(copy)
     }
 
+    /// Waits for a file that a program outside makes in the home.
+    pub fn until_there(&self, file: &str) -> io::Result<()> {
+        until(|| Ok(self.home.join(file).exists()))
+    }
+
     /// Every session process of this home is gone at once, as after a crash, but not before it has
     /// written down a conversation with this text. That comes a little after a UI shows it.
     pub fn kill_sessions(&self, kept: &str) -> io::Result<()> {
@@ -147,17 +152,7 @@ impl RealHome {
                 .filter_map(|view| fs::read_to_string(view).ok())
                 .any(|view| view.contains(kept)))
         };
-        let until = Instant::now() + PATIENCE;
-        while !written()? {
-            if Instant::now() > until {
-                return Err(io::Error::other("the conversation is not kept"));
-            }
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a file does not say when it changes"
-            )]
-            thread::sleep(Duration::from_millis(20));
-        }
+        until(written)?;
         #[expect(clippy::disallowed_methods, reason = "a test kills what it started")]
         let killed = Command::new("/usr/bin/pkill")
             // The name of the home is in no other command line.
@@ -191,6 +186,21 @@ impl Drop for RealHome {
     fn drop(&mut self) {
         drop(fs::remove_dir_all(&self.home));
     }
+}
+
+fn until(holds: impl Fn() -> io::Result<bool>) -> io::Result<()> {
+    let until = Instant::now() + PATIENCE;
+    while !holds()? {
+        if Instant::now() > until {
+            return Err(io::Error::other("a file never came"));
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a file does not say when it changes"
+        )]
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
 }
 
 /// Something that cargo has built for this profile.

@@ -1,6 +1,7 @@
 //! The whole window without a display: updates go in, frames are drawn, and the accessibility tree
 //! says what is there. Names say what is broken when a test fails.
 
+mod approval;
 mod budget;
 mod chat;
 mod connection;
@@ -18,7 +19,9 @@ use piecrust_testkit::replay::{Links, attached, desk, entry, id};
 use piecrust_testkit::{CountingAllocator, fixtures};
 
 use crate::app::{App, Inbox, window};
-use crate::shared::kit::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime, clipboard, over};
+use crate::shared::kit::{
+    Color, Env, Ime, Key, KeyEvent, Mods, PresentedOutcome, Runtime, clipboard, over,
+};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -120,7 +123,16 @@ impl Ui {
     /// Long enough for every motion to end.
     fn settle(&mut self) {
         for _ in 0..60 {
-            self.window.frame(FRAME);
+            self.frame(PresentedOutcome::Presented(None));
+        }
+    }
+
+    /// Plays the display too, which says what became of a frame.
+    fn frame(&mut self, outcome: PresentedOutcome) {
+        self.window.frame(FRAME);
+        let core = self.window.core_mut();
+        for waiting in core.take_after_presented() {
+            core.answer_after_presented(waiting, outcome);
         }
     }
 

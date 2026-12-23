@@ -195,6 +195,69 @@ fn cp12_gui_closed_window_takes_the_run_with_it() -> Tried {
 }
 
 #[test]
+fn cp13_gui_push_or_host_command_does_not_wait_for_the_answer() -> Tried {
+    let host = |program, arguments| {
+        let input = format!(
+            r#"{{"program":"{program}","arguments":[{arguments}],"directory":"workspace"}}"#
+        );
+        Reply::Message(vec![piecrust_testkit::Block::tool("host_command", input)])
+    };
+    let home = RealHome::new([
+        bash("git commit -q --allow-empty -m next && git push origin main 2>&1"),
+        host("touch", r#""../ran","a b""#),
+        host("touch", r#""../refused""#),
+        host("sh", r#""-c","echo > ../running; sleep 600""#),
+        says("다음 일을 합니다"),
+    ])?;
+    let Some(home) = home else { return Ok(()) };
+    let _github = home.on_github()?;
+    let [old, _] = home.main()?;
+    let mut ui = Real::new(&home);
+    ui.say("push하고 나서 밖에서도 해 줘");
+    ui.until_shows("이 branch를 새 commit으로 옮길까요?");
+    let [server, new] = home.main()?;
+    assert_eq!(server, old, "before the yes");
+    assert!(ui.shows(old.trim()) && ui.shows(new.trim()));
+    let answer = |ui: &mut Real, name: &str| {
+        ui.seconds(3);
+        ui.click("button", name);
+    };
+    answer(&mut ui, "push 보내기");
+
+    ui.until("the next question", |ui| {
+        ui.is_asking() && ui.shows("인수 2/2")
+    });
+    assert_eq!(home.main()?, [new.clone(), new]);
+    assert!(!home.path().join("ran").exists(), "before the yes");
+    answer(&mut ui, "밖에서 한 번 실행");
+    ui.until("the next question", |ui| {
+        ui.is_asking() && ui.shows("../refused")
+    });
+    assert!(home.path().join("ran").exists());
+    assert!(home.workspace().join("a b").exists());
+    answer(&mut ui, "거부");
+    ui.until("the last question", |ui| {
+        ui.is_asking() && ui.shows("sleep 600")
+    });
+    answer(&mut ui, "밖에서 한 번 실행");
+    ui.until_shows("시간 제한이 없으니");
+    home.until_there("running")?;
+    ui.press(Key::Escape);
+    ui.until_shows("끝내는 중 · 호스트 명령");
+    ui.until("the run stopped", |ui| {
+        !ui.shows("작업 중") && !ui.shows("멈추는 중")
+    });
+    assert!(!home.path().join("refused").exists());
+    for text in ["승인함 · git push · main", "거부함 · 호스트 명령"] {
+        assert!(ui.shows(text), "{:#?}", ui.texts());
+    }
+    ui.say("계속");
+    ui.until_shows("다음 일을 합니다");
+    ui.end();
+    Ok(())
+}
+
+#[test]
 fn cp12_gui_crash_of_the_session_process_loses_the_conversation() -> Tried {
     let home = RealHome::new([says("첫 답입니다"), says("둘째 답입니다")])?;
     let Some(home) = home else { return Ok(()) };

@@ -115,6 +115,11 @@ impl Chat {
         &self.draft.text
     }
 
+    /// A syllable that is still being composed counts too.
+    pub(crate) fn has_draft(&self) -> bool {
+        !self.draft.text.is_empty() || self.draft.is_composing()
+    }
+
     /// Whether there is work that can be stopped.
     pub(crate) fn is_busy(&self) -> bool {
         self.seat.state == State::Attached

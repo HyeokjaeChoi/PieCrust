@@ -8,9 +8,11 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
 pub(crate) use inbox::{Forward, Inbox};
-use piecrust_client::{Command, Desk, Link, Open, SessionEntry, State, Update, approval};
+use piecrust_client::approval::Answer;
+use piecrust_client::{Command, Desk, Link, Open, SessionEntry, State, Update};
 use piecrust_core::{Event, Session, Text, Turn};
 
+use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
 use crate::pages::diff::{self, Diff};
 use crate::pages::sessions::{self, Sessions};
@@ -33,6 +35,8 @@ pub(crate) struct App {
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
     dialog: Option<Dialog>,
+    /// Over everything else.
+    approval: Approval,
     inbox: Inbox,
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
@@ -95,6 +99,7 @@ pub(crate) fn window(inbox: Inbox, desk: Desk) -> Window<App> {
         width: Cell::new(WINDOW.0),
         waited: false,
         dialog: None,
+        approval: Approval::default(),
         inbox,
         desk,
         looks_around: false,
@@ -137,6 +142,15 @@ impl App {
             changed |= self.waited;
             tx.wake_at(patience);
         }
+        changed |= self.approval.tick(now, Self::approval_port(), tx);
+        if let Some(waits) = self.approval.take_news() {
+            // No word of the request: the system may show the title anywhere.
+            tx.set_title(if waits {
+                "(승인 1) PieCrust"
+            } else {
+                "PieCrust"
+            });
+        }
         self.chat.tick(now, tx) || changed
     }
 
@@ -156,6 +170,11 @@ impl App {
         // There was no session yet that would have given it the keyboard, and Enter tries again.
         if self.desk.id().is_none() {
             chat::focus(tx);
+        }
+        if self.approval.forget() {
+            self.chat.tell(Text::new(
+                "연결이 끊겨 승인에 답할 수 없습니다. 아직 기다리면 다시 연결했을 때 다시 묻습니다.",
+            ));
         }
         self.sessions.failed();
         self.looks_around = false;
@@ -200,10 +219,18 @@ impl App {
             }
             Update::Changes(found) => self.diff.arrived(found),
             Update::Sessions(entries) => self.listed(entries),
-            Update::Approval(approval::Event::Asked(_)) => self.chat.tell(Text::new(
-                "승인을 기다리는 요청이 있습니다. 아직 이 창에서 답할 수 없으니 작업을 중단하세요.",
-            )),
-            Update::Approval(_) => {}
+            Update::Approval(event) => {
+                let was_open = self.approval.is_open();
+                // Whoever writes goes on writing, and opens it from the row below.
+                if self.approval.take(event) && !self.chat.has_draft() {
+                    self.approval.show();
+                }
+                if self.approval.is_open() {
+                    self.dialog = None;
+                } else if was_open {
+                    chat::focus(tx);
+                }
+            }
             Update::OtherBuild => {
                 self.show(Text::default(), Session::default(), tx);
                 self.dialog = Some(Dialog::Ask(Question::Restart));
@@ -216,6 +243,7 @@ impl App {
     }
 
     fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
+        self.approval.forget();
         self.chat.attach(workspace, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
@@ -252,8 +280,30 @@ impl App {
             Request::List => self.list(),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Leave => self.show_diff(false, tx),
+            Request::Answer(answer) => {
+                self.decide(answer);
+            }
+            Request::RefuseAndStop => {
+                if self.decide(Answer::Deny) && self.chat.is_busy() {
+                    self.stop();
+                }
+            }
+            Request::PutDown => {
+                self.approval.put_down();
+                chat::focus(tx);
+            }
         }
         self.follow_desk();
+    }
+
+    /// Returns whether the answer is on its way.
+    fn decide(&mut self, answer: Answer) -> bool {
+        let Some(command) = self.approval.answer(answer) else {
+            return false;
+        };
+        let sent = self.desk.send(command);
+        self.approval.sent(sent);
+        sent.is_ok()
     }
 
     fn send(&mut self, command: Command, tx: &mut Tx) {
@@ -284,6 +334,10 @@ impl App {
         match sent {
             Ok(()) => self.chat.go_on(),
             Err(why) => self.chat.say(why),
+        }
+        // An answer to the session that is left would go nowhere. It asks again when it is back.
+        if self.desk.is_opening() {
+            self.approval.forget();
         }
         sent.is_ok()
     }
@@ -381,7 +435,15 @@ impl App {
 
     /// Keys that the focused control does not take.
     fn key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
-        // M3: while an approval is open it takes every key before anything else does.
+        // No key of the pages means anything here. The card itself takes Tab, Enter and Esc.
+        if self.approval.is_open() {
+            match &key.key {
+                Key::PageUp => approval::scroll(&self.approval, -1, tx),
+                Key::PageDown => approval::scroll(&self.approval, 1, tx),
+                _ => return false,
+            }
+            return true;
+        }
         if self.dialog.is_some() {
             return false;
         }
@@ -398,6 +460,14 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    fn approval_port() -> Port<Self, Approval> {
+        Port {
+            get: |app| &app.approval,
+            get_mut: |app| &mut app.approval,
+            ask: Self::ask,
+        }
     }
 
     #[cfg(test)]

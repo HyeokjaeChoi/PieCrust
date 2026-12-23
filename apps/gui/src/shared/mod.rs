@@ -3,6 +3,7 @@
 pub(crate) mod kit;
 
 use kit::Tx;
+use piecrust_client::approval::Answer;
 use piecrust_client::{Command, State};
 
 /// What a page needs to know of the link to the session.
@@ -58,4 +59,9 @@ pub(crate) enum Request {
     OpenLink(String),
     /// Back to the conversation.
     Leave,
+    /// Answer the question on the screen.
+    Answer(Answer),
+    RefuseAndStop,
+    /// Leave the question unanswered for now.
+    PutDown,
 }

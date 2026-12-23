@@ -4,6 +4,7 @@ use piecrust_client::State;
 use piecrust_core::Turn;
 
 use super::{App, Dialog, Question};
+use crate::features::approval;
 use crate::pages::{chat, diff, sessions};
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
@@ -75,11 +76,25 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Ask(question)) => ask(*question, k, &mut layers),
         None => {}
     }
-    // M3: `features::approval` goes on top of all of this.
+    approval::view(
+        &app.approval,
+        app.chat.workspace(),
+        k,
+        App::approval_port(),
+        &mut layers,
+    );
+    let band = approval::band(&app.approval, k, App::approval_port());
     el().w_full()
         .h_full()
         .fill(k.c.bg_deep)
-        .child(row().w_full().h_full().children(columns))
+        .on_window_focus(|app: &mut App, active, _: &mut Tx| app.approval.window_is_active(active))
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .child(row().w_full().grow(1.0).min_h(0.0).children(columns))
+                .children(band),
+        )
         .children(layers)
 }
 
@@ -266,7 +281,7 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
 }
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter
-/// agrees to nothing. The approvals of M3 are not asked here.
+/// agrees to nothing. The approvals of the agent are not asked here.
 fn ask(question: Question, k: &Kit, layers: &mut Vec<El>) {
     let (title, about, no, yes) = match question {
         Question::End => (

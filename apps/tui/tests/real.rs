@@ -177,9 +177,7 @@ fn cp13_push_or_host_command_does_not_wait_for_the_answer_in_the_terminal() -> T
     shell.write(PAGE_DOWN);
     answer(&mut shell, CTRL_Y);
     shell.until_shows("시간 제한이 없으니");
-    // The second that it works goes on, so there is always another frame.
-    let running = home.path().join("running");
-    shell.until("the command runs", |_| running.exists());
+    home.until_there("running")?;
     shell.write(ESC);
     shell.until_shows("끝내는 중 · 호스트 명령");
     shell.until("the run stopped", |screen| {

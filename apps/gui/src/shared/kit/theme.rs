@@ -22,6 +22,7 @@ pub(crate) const MEASURE: f32 = 720.0;
 /// Room for two columns of code.
 pub(crate) const SPLIT_DIFF: f32 = 880.0;
 pub(crate) const DIALOG: f32 = 440.0;
+pub(crate) const APPROVAL: f32 = 600.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 120.0;
 /// The widest a message of the user gets. The empty side says whose it is.
