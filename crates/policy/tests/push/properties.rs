@@ -4,6 +4,7 @@
 
 use std::fmt::Debug;
 
+use piecrust_policy::display::DisplayText;
 use piecrust_policy::push::{OfferReader, Progress, Refusal};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -142,6 +143,8 @@ fn cp01_something_is_asked_that_the_bytes_do_not_say() -> Fixture {
         };
         let (repository, branch, old, new) = shown(&push);
         prop_assert_eq!(repository, "github.com/owner/name");
+        // The approval screen refuses a field that it would have to change.
+        prop_assert!(DisplayText::verbatim(&branch).is_some());
         let old = old.unwrap_or(ZERO.to_owned());
         let start = format!("{old} {new} refs/heads/{branch}\0");
         let (section, _) = bytes.split_at(pack);
