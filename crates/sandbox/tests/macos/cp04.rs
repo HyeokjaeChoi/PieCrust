@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::net::{TcpListener, UdpSocket};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -306,19 +307,28 @@ fn cp04_descriptor_of_the_session_process_is_inherited() -> Tried {
 
 /// Set for the process that plays the session process in the two tests below.
 const HARDENED_SESSION: &str = "PIECRUST_TEST_HARDENED_SESSION";
-/// The limits on descriptors, and what can be read from two that nobody handed over.
-const DESCRIPTORS: &str =
-    "echo \"$(ulimit -Sn) of $(ulimit -Hn) $(cat <&9)$(cat <&900)\" 2>/dev/null";
+/// The limits on descriptors, and what can be read from those that nobody handed over: three that
+/// the session process inherited, and 800, which it opened.
+const DESCRIPTORS: &str = "echo \"$(ulimit -Sn) of $(ulimit -Hn) \
+     [$(cat <&9)] [$(cat <&900)] [$(cat <&2000)] [$(cat <&800)]\" 2>/dev/null";
 
 /// The other half of `hardened_session`: this process hardens itself and tells what a program
-/// inside and one beside it see.
+/// inside and one beside it see, and what it has itself.
 #[expect(
     clippy::disallowed_methods,
     reason = "the twin is a real process outside the sandbox"
 )]
+#[expect(
+    unsafe_code,
+    reason = "std marks every descriptor, and this one stands for that of a library"
+)]
 fn be_the_hardened_session_process(machine: &str) -> Tried {
     let (root, proxy_port) = machine.split_once('\n').ok_or("no port")?;
     piecrust_sandbox::harden_process().map_err(said)?;
+    let key = File::open(Path::new(root).join("home/.ssh/key")).map_err(said)?;
+    // SAFETY: F_DUPFD takes an integer and touches no memory.
+    let unmarked = unsafe { libc::fcntl(key.as_raw_fd(), libc::F_DUPFD, 800) };
+    assert_eq!(unmarked, 800);
     let inputs = inputs(Path::new(root), proxy_port.parse().map_err(said)?);
     let policy = Policy::parse("", PathFlavor::MacOs, piecrust_sandbox::on_disk).map_err(said)?;
     let cleared = clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
@@ -332,17 +342,25 @@ fn be_the_hardened_session_process(machine: &str) -> Tried {
         .output()
         .map_err(said)?;
     let beside = String::from_utf8(beside.stdout).map_err(said)?;
-    write!(io::stdout(), "inside: {inside}beside: {beside}").map_err(said)
+    let mut own = String::new();
+    for inherited in ["9", "900", "2000"] {
+        own += &fs::read_to_string(Path::new("/dev/fd").join(inherited)).map_err(said)?;
+    }
+    write!(
+        io::stdout(),
+        "inside: {inside}beside: {beside}itself: {own}\n"
+    )
+    .map_err(said)
 }
 
-/// What the program inside and the one beside it tell. This test starts itself a second time: only
+/// What the program inside, the one beside it and the session process tell. This test starts itself a second time: only
 /// a process that hardened itself has raised its limit, and only a shell can give that process the
 /// limit of a fresh one, and descriptors that are not marked as its own.
 #[expect(
     clippy::disallowed_methods,
     reason = "starts a real session process and tells it its part"
 )]
-fn hardened_session(test: &str) -> Tried<Option<[String; 2]>> {
+fn hardened_session(test: &str) -> Tried<Option<[String; 3]>> {
     if let Some(machine) = std::env::var_os(HARDENED_SESSION) {
         be_the_hardened_session_process(machine.to_str().ok_or("not UTF-8")?)?;
         return Ok(None);
@@ -352,11 +370,13 @@ fn hardened_session(test: &str) -> Tried<Option<[String; 2]>> {
     };
     // The process that the shell becomes has the harness's threads, so it can harden itself only
     // if no loader variable is left to remove. It gets no variable of the runner's at all.
-    // Descriptor 900 is above the limit that the program inside gets.
+    // Descriptor 900 is above the limit that the program inside gets, and 2000 above the one that
+    // the session process gives itself.
     let session = Command::new("/bin/sh")
         .args([
             "-c",
-            r#"ulimit -Sn 1024 && ulimit -Hn 2048 && exec 9<"$0" 900<"$0" && ulimit -Sn 256 && exec "$@""#,
+            r#"ulimit -Sn 4096 && ulimit -Hn 4096 && exec 9<"$0" 900<"$0" 2000<"$0" &&
+                ulimit -Sn 256 && exec "$@""#,
         ])
         .arg(machine.root.join("home/.ssh/key"))
         .arg(std::env::current_exe().map_err(said)?)
@@ -376,31 +396,38 @@ fn hardened_session(test: &str) -> Tried<Option<[String; 2]>> {
         line.map(|line| line.trim_end().to_owned())
             .ok_or_else(|| format!("no {start}{told}{problem}"))
     };
-    Ok(Some([line("inside: ")?, line("beside: ")?]))
+    Ok(Some([
+        line("inside: ")?,
+        line("beside: ")?,
+        line("itself: ")?,
+    ]))
 }
 
 #[test]
 fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
     let test = "cp04::cp04_program_inside_gets_the_raised_descriptor_limit";
-    let Some([inside, beside]) = hardened_session(test)? else {
+    let Some([inside, beside, _]) = hardened_session(test)? else {
         return Ok(());
     };
-    assert!(inside.starts_with("256 of 2048"), "{inside}");
+    assert!(inside.starts_with("256 of 4096"), "{inside}");
     // The twin beside it: the session process did raise its own limit.
-    assert!(beside.starts_with("1024 of 2048"), "{beside}");
+    assert!(beside.starts_with("1024 of 4096"), "{beside}");
     Ok(())
 }
 
-/// A library may open one without the mark that std sets on every descriptor.
+/// Whoever started the session process may have left some open, whatever their number, and a
+/// library may open one without the mark that std sets on every descriptor.
 #[test]
 fn cp04_descriptor_without_a_mark_is_inherited() -> Tried {
     let test = "cp04::cp04_descriptor_without_a_mark_is_inherited";
-    let Some([inside, beside]) = hardened_session(test)? else {
+    let Some([inside, beside, itself]) = hardened_session(test)? else {
         return Ok(());
     };
-    assert_eq!(inside, "256 of 2048");
-    // The twin beside it: the session process has both.
-    assert_eq!(beside, format!("1024 of 2048 {SECRET}{SECRET}"));
+    assert_eq!(inside, "256 of 4096 [] [] [] []");
+    // No program gets what the session process inherited. Only the sandbox keeps the other one out.
+    assert_eq!(beside, format!("1024 of 4096 [] [] [] [{SECRET}]"));
+    // The twin: the session process has them.
+    assert_eq!(itself, format!("{SECRET}{SECRET}{SECRET}"));
     Ok(())
 }
 

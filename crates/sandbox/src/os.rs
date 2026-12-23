@@ -173,9 +173,34 @@ pub(crate) fn readable(
     Ok(asked.map(|one| one.revents != 0))
 }
 
+/// Keeps what this process inherited above stderr from every program that it starts, whatever
+/// its number. Called before the process opens anything: [`detach`] marks what a library opens
+/// later, and that lies below the limit.
+pub(crate) fn keep_descriptors() -> io::Result<()> {
+    for descriptor in open_descriptors()? {
+        if descriptor > libc::STDERR_FILENO {
+            // SAFETY: F_SETFD takes an integer and touches no memory. The one that read the list
+            // is closed by now, and gives an error.
+            unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+    }
+    Ok(())
+}
+
+/// The list holds the descriptor that reads it too. The sandbox does not let anyone read it.
+fn open_descriptors() -> io::Result<Vec<c_int>> {
+    let number = |entry: io::Result<std::fs::DirEntry>| {
+        let name = entry?.file_name();
+        let number = name.to_str().and_then(|name| name.parse().ok());
+        number.ok_or_else(|| io::Error::other("/dev/fd lists something else than numbers"))
+    };
+    std::fs::read_dir("/dev/fd")?.map(number).collect()
+}
+
 /// Makes the child lead a new session, without a controlling terminal, and hands it its end of
 /// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs. No other
-/// descriptor above it reaches the program: std marks its own, but a library may not.
+/// descriptor above it that this process opened reaches the program: std marks its own, but a
+/// library may not. [`keep_descriptors`] has marked those that it inherited.
 /// The child gets the limit on open descriptors that this process started with.
 pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
     let source = lifeline.as_raw_fd();
@@ -232,13 +257,9 @@ pub(crate) fn lifeline() -> io::Result<File> {
 
 /// The same for a watcher that also answers. It closes every other descriptor above stderr: one
 /// that slipped into this process could be the end of somebody else's lifeline, or a file that
-/// no program outside the sandbox was meant to get. `detach` marks those below the limit alone.
+/// no program outside the sandbox was meant to get.
 pub(crate) fn lifeline_with_answer() -> io::Result<UnixStream> {
-    // The list holds the descriptor that reads it, which is closed when this ends.
-    let open: Vec<c_int> = std::fs::read_dir("/dev/fd")?
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .collect();
-    for descriptor in open {
+    for descriptor in open_descriptors()? {
         if descriptor > LIFELINE {
             // SAFETY: this is the first thing the watcher does, so nothing in the process owns
             // a descriptor above 3. One that is closed already gives an error.
