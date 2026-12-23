@@ -4,14 +4,17 @@
 //! macOS only so far. Linux and Windows compile and refuse, like `piecrust-sandbox`.
 //!
 //! ```no_run
-//! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::Refusal> {
+//! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::NotStarted> {
 //! // In `main`, before the runtime and every other thread:
 //! piecrust_boundary::harden()?;
 //! // Inside the tokio runtime that the session lives on:
 //! let mut started = piecrust_boundary::start(start).await?;
 //! let (stdin, stdout, stderr) = (started.stdin.take(), started.stdout.take(), started.stderr.take());
-//! // ... talk to pi over the three pipes ...
-//! let (ended, not_removed) = started.end(); // blocks until nothing is left: call it off the runtime
+//! let commits = started.commits();
+//! // ... talk to pi over the three pipes. When a turn has ended, off the runtime:
+//! let brought = commits.map(|commits| commits.bring_out());
+//! // Blocks until nothing is left, and brings the last commits out: call it off the runtime.
+//! let (ended, left) = started.end();
 //! # Ok(()) }
 //! ```
 //!
@@ -20,18 +23,24 @@
 //! 1. [`harden`], by the caller, first in `main`.
 //! 2. The policy file `policy.toml` in [`Start::state_dir`] is read once and compared with the
 //!    disk. No file is the empty policy of ADR 0006. A file that is not understood refuses.
-//! 3. The common git directory of the workspace is found. A linked worktree counts only if the
-//!    repository it names lists this very worktree.
+//! 3. The git directory of the workspace is found and resolved, once. A linked worktree counts
+//!    only if the repository it names lists this very worktree. A workspace that is not the root
+//!    of its repository gets a session without git: [`Started::without_git`].
 //! 4. A new session directory is made in [`Start::run_dir`], for this user only, and locked until
-//!    the session is over. Directories there that nobody holds were left by session processes that
-//!    were killed. They are removed.
+//!    the session is over.
 //! 5. `piecrust_sandbox::check` judges where everything lies.
-//! 6. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
+//! 6. Directories in the same place that nobody holds were left by session processes that were
+//!    killed. Their commits are brought out, repositories that they have left in a workspace are
+//!    disarmed ([`repositories`]), and then they are removed. What there is to say about that is in
+//!    [`Started::earlier`], or in [`NotStarted`] if one of the next steps refuses.
+//! 7. The session gets a git directory of its own ([`repository`]) and a `git` that uses it.
+//! 8. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
 //!    nothing that is known to be refused gets here.
-//! 7. The proxy listens, with a new port and a new token. The port is none that something inside
+//! 9. The proxy listens, with a new port and a new token. The port is none that something inside
 //!    an earlier sandbox may still know.
-//! 8. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
-//! 9. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
+//! 10. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs. Meanwhile the
+//!     workspace is searched for repositories, so that the end of the session can tell new ones.
+//! 11. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
 //!
 //! A refusal at any step leaves no process, no listener and no session directory. A start that
 //! gets no answer is refused as well, after 10 seconds for the probe and 30 for everything else,
@@ -41,24 +50,44 @@
 //! # What still gets through
 //!
 //! - A session process that is killed leaves its session directory behind until the next start of
-//!   any session, readable by this user only. It holds a token that died with the proxy, and pi's
-//!   own record of the conversation, which is kept before the directory goes.
+//!   any session, readable by this user only. It holds a token that died with the proxy, pi's own
+//!   record of the conversation, which is kept before the directory goes, and maybe commits that
+//!   are nowhere else and are brought out before it goes.
+//! - A commit that came out holds what the session put into it. Files that the user's own git
+//!   configuration runs, such as `.husky/`, `Makefile` or `.gitattributes`, are among them, and
+//!   so is a folder that is laid out like a bare repository.
+//! - Such a folder works from when the session makes it until the session ends, and for good where
+//!   only a policy write path leads to it: nobody looks there.
 //! - Everything `piecrust_sandbox` lists.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+#[cfg(unix)]
+pub mod bring_out;
+mod commits;
 #[cfg(target_os = "macos")]
 pub mod index;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(unix)]
+pub mod repositories;
+#[cfg(unix)]
+pub mod repository;
 #[cfg(target_os = "macos")]
 mod run_dir;
+#[cfg(target_os = "macos")]
+mod shim;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
 
 use std::fmt;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+pub use bring_out::Commits;
+pub use commits::{
+    Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
+};
 use piecrust_policy::PolicyError;
 pub use piecrust_proxy::Outside;
 pub use piecrust_sandbox::{Ended, Settle};
@@ -66,10 +95,10 @@ use secrecy::SecretString;
 
 #[cfg(target_os = "macos")]
 pub use macos::{Started, harden, llm_key, start};
-#[cfg(target_os = "macos")]
-pub use run_dir::NotRemoved;
+#[cfg(not(unix))]
+pub use unsupported::Commits;
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{NotRemoved, Started, harden, llm_key, start};
+pub use unsupported::{Started, harden, llm_key, start};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";
@@ -148,6 +177,11 @@ pub enum Refusal {
     /// `.git` in the workspace is neither a git directory nor the file of a worktree that the
     /// repository it names knows about.
     Git(PathBuf),
+    /// The repository of the workspace is there, and git cannot use it.
+    Repository {
+        git_dir: PathBuf,
+        problem: String,
+    },
     Proxy(String),
     Sandbox(piecrust_sandbox::Refusal),
     /// The sandbox was whole and pi did not start in it.
@@ -196,6 +230,11 @@ impl fmt::Display for Refusal {
                  worktree. Start the session in the main checkout, or make the worktree with git",
                 link.display()
             ),
+            Self::Repository { git_dir, problem } => write!(
+                f,
+                "the repository {} cannot be used: {problem}",
+                git_dir.display()
+            ),
             Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
             Self::Harness(problem) => write!(f, "pi did not start: {problem}"),
@@ -204,6 +243,33 @@ impl fmt::Display for Refusal {
                 "the session did not start in time. A disk that does not answer, such as a network \
                  volume, can be the reason"
             ),
+        }
+    }
+}
+
+/// A start that was refused, and what it had done for sessions that are over by then. The second
+/// is as true as if the session had started, so tell the user both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    pub earlier: Vec<Left>,
+    pub refusal: Refusal,
+}
+
+impl fmt::Display for NotStarted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.refusal, f)?;
+        for line in self.earlier.iter().flat_map(Left::lines) {
+            write!(f, "\n{line}")?;
+        }
+        Ok(())
+    }
+}
+
+impl From<Refusal> for NotStarted {
+    fn from(refusal: Refusal) -> Self {
+        Self {
+            earlier: Vec::new(),
+            refusal,
         }
     }
 }

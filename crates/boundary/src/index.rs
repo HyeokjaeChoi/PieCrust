@@ -21,9 +21,9 @@ use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::Refusal;
-use crate::macos::{REMOVAL_PATIENCE, directory_problem, own_directory, replace, small_text};
+use crate::macos::{directory_problem, own_directory, replace, small_text, sweep};
 use crate::run_dir::Directory;
+use crate::{Left, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
@@ -144,13 +144,32 @@ impl Held {
     }
 
     /// Takes away the session directory that a killed process left in `run_dir`, and keeps pi's
-    /// record from it. The watcher in the sandbox has ended what ran there.
+    /// record and the commits from it. The watcher in the sandbox has ended what ran there. Tell
+    /// the user what became of it. It can take a while.
     ///
     /// Any start does the same with what it finds. Here it is certain that it has been done before
-    /// this session goes on. A directory that cannot be removed is told of by the start.
-    pub fn recover(&self, run_dir: &Path, left: &SessionId) {
-        if let Ok(directory) = Directory::left(run_dir.join(left.as_str())) {
-            drop(directory.take_away(REMOVAL_PATIENCE));
+    /// this session goes on. A directory that has to stay is told of by the start, except where
+    /// [`Stays::Record`] is why: the session would go on without the end of its conversation, and
+    /// then there would be two. Do not start it.
+    pub fn recover(
+        &self,
+        run_dir: &Path,
+        left: &SessionId,
+        programs: &Programs,
+    ) -> Result<Vec<Left>, Refusal> {
+        match Directory::left(run_dir.join(left.as_str())) {
+            Ok(directory) => {
+                let directory = vec![directory];
+                let mut swept = sweep(directory, &programs.developer_dir, &programs.helper)?;
+                for left in &mut swept {
+                    let removed = left.not_removed.take();
+                    left.not_removed =
+                        removed.filter(|why| matches!(why.because, Stays::Record(_)));
+                }
+                Ok(swept)
+            }
+            // Another start has done it.
+            Err(_) => Ok(Vec::new()),
         }
     }
 

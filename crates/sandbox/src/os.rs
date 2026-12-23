@@ -3,6 +3,7 @@
 use std::ffi::{CStr, OsString, c_char, c_int};
 use std::fs::File;
 use std::io;
+use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
@@ -74,6 +75,18 @@ pub(crate) fn wait(pid: i32) -> io::Result<Waited> {
     } else {
         Waited::Killed
     })
+}
+
+/// The kind of the file system that a path is on, such as `apfs`.
+pub(crate) fn file_system(path: &CStr) -> io::Result<String> {
+    let mut found = MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: `path` ends in NUL and `found` is writable for the one structure that is stored.
+    done(unsafe { libc::statfs(path.as_ptr(), found.as_mut_ptr()) })?;
+    // SAFETY: it holds integers and arrays of them, for which zeros are valid too.
+    let name = unsafe { found.assume_init() }.f_fstypename;
+    let bytes = name.iter().take_while(|byte| **byte != 0);
+    let bytes: Vec<u8> = bytes.map(|byte| byte.to_ne_bytes()[0]).collect();
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Reads the arguments and environment of a process, and throws them away.

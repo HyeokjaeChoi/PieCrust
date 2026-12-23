@@ -15,7 +15,7 @@ use piecrust_testkit::{Block, Reply};
 
 use super::cp08::harness;
 use super::fixture::{
-    PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
+    NO_GIT, PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
 };
 use super::ui::{Home, Raw, Ui, hello, list, told, words};
 
@@ -183,7 +183,11 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
         Ok(entries)
     };
     let left = but_ports()?;
-    same("the socket, the token and the directory", left.len(), 3)?;
+    same(
+        "the socket, the token, the directory and its lock",
+        left.len(),
+        4,
+    )?;
 
     let mut ui = home.open(Open::Existing(id.to_string()))?;
     let mut shown = words(&ui.session);
@@ -197,7 +201,7 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
         explained,
     )?;
     let now = but_ports()?;
-    same("the files of one process", now.len(), 3)?;
+    same("the files of one process", now.len(), 4)?;
     let directory = |entries: &[PathBuf]| {
         let found = entries.iter().find(|entry| entry.is_dir());
         found.cloned()
@@ -277,6 +281,7 @@ pub(crate) fn cp11_continued_session_has_forgotten_the_conversation() -> Tried {
         "both turns",
         said_now.iter().map(String::as_str).collect(),
         vec![
+            &*format!("PieCrust: {NO_GIT}"),
             "> go on",
             "the first answer",
             "> go on",
@@ -629,7 +634,11 @@ pub(crate) fn cp11_connection_without_the_token_is_answered() -> Tried {
     same(
         "the session",
         words(&late.session),
-        vec!["> go on".to_owned(), "done".to_owned()],
+        vec![
+            format!("PieCrust: {NO_GIT}"),
+            "> go on".to_owned(),
+            "done".to_owned(),
+        ],
     )?;
     ui.end()
 }

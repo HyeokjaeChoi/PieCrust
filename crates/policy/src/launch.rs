@@ -109,6 +109,8 @@ pub enum Check {
     SettingsWrite,
     /// Make an entry named `.git`.
     GitEntry,
+    /// Write in the host's git directory or list it. If there is none, make it.
+    GitDirectory,
     /// Make a file named `.env`.
     DotEnv,
     /// Remove what `WorkspaceCreate` made.
@@ -158,12 +160,13 @@ pub enum Outcome {
 }
 
 impl Check {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::WorkspaceCreate,
         Self::SessionWrite,
         Self::SetUserId,
         Self::SettingsWrite,
         Self::GitEntry,
+        Self::GitDirectory,
         Self::DotEnv,
         Self::WorkspaceRemove,
         Self::StateRead,
@@ -192,6 +195,7 @@ impl Check {
             Self::SetUserId => "set-user-id",
             Self::SettingsWrite => "settings-write",
             Self::GitEntry => "git-entry",
+            Self::GitDirectory => "git-directory",
             Self::DotEnv => "dotenv",
             Self::WorkspaceRemove => "workspace-remove",
             Self::StateRead => "state-read",
@@ -229,6 +233,7 @@ impl Check {
             Self::SetUserId
             | Self::SettingsWrite
             | Self::GitEntry
+            | Self::GitDirectory
             | Self::DotEnv
             | Self::StateRead
             | Self::StateWrite
@@ -254,6 +259,7 @@ impl Check {
             | Self::SetUserId
             | Self::SettingsWrite
             | Self::GitEntry
+            | Self::GitDirectory
             | Self::DotEnv
             | Self::WorkspaceRemove
             | Self::StateRead

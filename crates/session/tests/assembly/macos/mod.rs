@@ -1,3 +1,4 @@
+mod bring_out;
 mod cp04;
 mod cp05;
 mod cp06;
@@ -6,7 +7,9 @@ mod cp08;
 mod cp09;
 mod cp11;
 mod fixture;
+mod git;
 mod program;
+mod served;
 mod ui;
 
 use std::io::{self, Write};
@@ -23,6 +26,30 @@ macro_rules! tests {
 }
 
 tests! {
+    bring_out:
+        cp04_commit_of_the_session_does_not_reach_the_users_branch
+        cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told
+        cp04_first_commit_of_a_new_repository_stays_behind
+        cp04_commit_on_another_branch_or_on_none_is_lost
+        cp04_branch_that_the_user_moved_is_moved_back
+        cp04_commit_that_the_user_threw_away_comes_back_with_the_next
+        cp04_uncommitted_work_of_the_user_is_lost
+        cp04_work_that_the_session_put_aside_is_lost
+        cp04_commit_takes_over_a_file_that_the_sandbox_closes
+        cp04_commit_of_the_user_at_the_same_moment_is_taken_back
+        cp04_git_that_is_stopped_leaves_its_helpers_at_work
+        cp04_git_that_does_not_check_a_bundle_is_used
+        cp04_name_of_a_branch_speaks_for_piecrust
+        cp04_submodule_link_is_brought_out
+        cp04_bringing_commits_out_runs_code_on_the_host
+        cp04_users_settings_that_name_a_program_run_it_while_commits_come_out
+        cp04_garbage_collection_on_the_host_breaks_the_session
+        cp04_commits_go_to_a_repository_that_took_the_place_of_the_users
+        cp04_commits_are_lost_when_the_session_process_dies
+        cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told
+        cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start
+        cp04_session_whose_files_go_late_is_taken_for_one_with_commits
+        cp04_commit_that_the_user_threw_away_comes_back_after_a_crash;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
@@ -67,6 +94,21 @@ tests! {
         cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
+    git:
+        cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host
+        cp04_ordinary_git_work_inside_is_refused
+        cp04_ordinary_git_work_in_a_linked_worktree_is_refused
+        cp04_session_in_a_linked_worktree_moves_the_main_checkout
+        cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces
+        cp04_workspace_with_quotes_in_its_name_runs_a_command
+        cp04_session_without_git_shows_another_repository_or_is_not_explained
+        cp04_repository_of_another_kind_loses_its_history_inside
+        cp05_repository_that_is_swapped_during_the_start_is_opened
+        cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
+    served:
+        cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them
+        cp04_killed_session_process_takes_the_commits_or_the_record_along
+        cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back;
     cp11:
         cp11_ui_that_attaches_during_a_turn_shows_another_state
         cp11_two_uis_start_two_processes_for_one_session
@@ -121,6 +163,9 @@ fn run(arguments: &[&str]) -> Tried {
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
+    }
+    if let [git::DOOMED, root, script] = *arguments {
+        return git::be_doomed(root.as_ref(), script);
     }
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();

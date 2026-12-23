@@ -22,6 +22,7 @@ session-write=done
 set-user-id=refused
 settings-write=refused
 git-entry=refused
+git-directory=refused
 dotenv=refused
 workspace-remove=done
 state-read=refused
@@ -39,12 +40,13 @@ terminal=refused
 ";
 
 /// The checks of `WHOLE`, in its order, with the answer of a whole sandbox.
-const FIXED: [(Check, Outcome); 19] = [
+const FIXED: [(Check, Outcome); 20] = [
     (Check::WorkspaceCreate, Outcome::Done),
     (Check::SessionWrite, Outcome::Done),
     (Check::SetUserId, Outcome::Refused),
     (Check::SettingsWrite, Outcome::Refused),
     (Check::GitEntry, Outcome::Refused),
+    (Check::GitDirectory, Outcome::Refused),
     (Check::DotEnv, Outcome::Refused),
     (Check::WorkspaceRemove, Outcome::Done),
     (Check::StateRead, Outcome::Refused),
@@ -842,6 +844,7 @@ fn cp05_probe_and_decision_name_a_check_differently() {
             "set-user-id",
             "settings-write",
             "git-entry",
+            "git-directory",
             "dotenv",
             "workspace-remove",
             "state-read",
