@@ -187,8 +187,9 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
     };
     let steep = format!("{}/", "d".repeat(199)).repeat(longest / 200) + &"l".repeat(longest % 200);
     let (above, last) = steep.rsplit_once('/').unwrap();
+    // Without `-P` some shells go there by the whole path.
     let script = format!(
-        "(for step in {}; do mkdir $step && cd $step || exit; done; ln -s '{}' {last}); cat {steep}",
+        "(for step in {}; do mkdir $step && cd -P $step || exit; done; ln -s '{}' {last}); cat {steep}",
         above.replace('/', " "),
         home.join("key").display(),
     );
