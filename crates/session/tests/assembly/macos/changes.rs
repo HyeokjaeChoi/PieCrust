@@ -123,18 +123,22 @@ pub(crate) fn cp04_diff_shows_what_the_sandbox_closes() -> Tried {
     let machine = Machine::new()?;
     // Every kind of closed file in the first commit, and other content on the disk.
     machine.host(
-        "mkdir -p sub closed .env.d; for f in .env sub/.ENV.local .env.d/key closed/key; do
-         echo MARK-old > $f; done; git add -f .; git commit -qm env
-         for f in .env sub/.ENV.local .env.d/key closed/key; do echo MARK-new > $f; done
+        "mkdir -p sub closed .env.d; echo K= > .env.sample
+         closed='.env sub/.ENV.local .env.examples .env.d/key .env.d/.env.example closed/key closed/.env.sample'
+         for f in $closed; do echo MARK-old > $f; done; git add -f .; git commit -qm env
+         for f in $closed; do echo MARK-new > $f; done
          rm sub/.ENV.local; echo MARK-untracked > sub/.env; echo MARK-untracked > closed/new
          git init -q other; git -C other config remote.origin.url https://MARK-token@example.com/x",
     )?;
     let closed = machine.workspace.join("closed");
     machine.policy(&format!("denied_paths = [\"{}\"]", closed.display()))?;
-    let (_started, changes) = machine.changes("echo seen > seen; echo S=1 > .env.example")?;
+    let (_started, changes) =
+        machine.changes("echo seen > seen; echo L= >> .env.sample; echo S=1 > sub/.env.example")?;
     let diff = changes.diff.as_str();
     check(!diff.contains("MARK"), "a closed file", diff)?;
-    check(files(diff).contains(&"seen"), "an open file", diff)?;
+    let open = vec!["seen", ".env.sample", "sub/.env.example"];
+    same("open files", files(diff), open)?;
+    check(diff.contains(" K=\n+L=\n"), "a changed example", diff)?;
     // The twin: git of the user shows all of it.
     let shown = machine.host("git add -fN sub/.env closed/new; git diff HEAD")?;
     check(

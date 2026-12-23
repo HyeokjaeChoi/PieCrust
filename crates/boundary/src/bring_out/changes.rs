@@ -35,6 +35,17 @@ const NO_FILES: [(&str, &str); 2] = [
     ),
 ];
 
+/// Leaves out every file whose name begins like this, the examples too.
+const ENV_FILES: &str = ":(top,exclude,icase,glob)**/.env.*";
+/// The three that the sandbox leaves open, in the only spelling that it does so for.
+///
+/// ponytail: a folder of such a name is open too, but the files in it do not show.
+const EXAMPLES: [&str; 3] = [
+    ":(top,glob)**/.env.example",
+    ":(top,glob)**/.env.sample",
+    ":(top,glob)**/.env.template",
+];
+
 /// Holds what git has written also when it is stopped.
 #[derive(Clone, Default)]
 struct Kept(Arc<Mutex<Vec<u8>>>);
@@ -82,10 +93,8 @@ impl Session {
             .map_err(problem)?;
         self.host.for_a_look(&look.0)?;
 
-        let closed = self.closed();
-        let closed: Vec<&str> = closed.iter().map(String::as_str).collect();
         let list = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
-        let (names, names_cut) = self.look(&look, &[&list[..], &closed].concat(), NAMES_LIMIT)?;
+        let (names, names_cut) = self.look_at_open(&look, &list, NAMES_LIMIT)?;
         self.add(&look, &names)?;
 
         let start = self.host.start.as_deref();
@@ -107,7 +116,7 @@ impl Session {
             start,
             "--",
         ];
-        let (diff, cut) = self.look(&look, &[&diff[..], &closed].concat(), DIFF_LIMIT)?;
+        let (diff, cut) = self.look_at_open(&look, &diff, DIFF_LIMIT)?;
         let cut = cut.or(names_cut);
         let diff = Text::new(&String::from_utf8_lossy(&diff));
         if let (Some(why), "") = (&cut, diff.as_str()) {
@@ -121,16 +130,37 @@ impl Session {
         })
     }
 
+    /// Runs git on all that the sandbox leaves open: first without any `.env` file, then on the
+    /// examples of one, since nothing brings back what a pathspec has excluded.
+    fn look_at_open(&self, look: &Staging, arguments: &[&str], limit: u64) -> Result<Part, String> {
+        let closed = self.closed();
+        let mut paths: Vec<&str> = closed.iter().map(String::as_str).collect();
+        let (mut found, mut cut) = self.look(look, &[arguments, &paths].concat(), limit)?;
+        if cut.is_none() {
+            paths.retain(|path| *path != ENV_FILES);
+            paths.extend(EXAMPLES);
+            let left = limit.saturating_sub(found.len() as u64);
+            let (examples, why) = self.look(look, &[arguments, &paths].concat(), left)?;
+            found.extend(examples);
+            cut = why;
+        }
+        Ok((found, cut))
+    }
+
     /// Pathspecs for all but what the sandbox closes. What it closes cannot be read, but the
     /// commit at the start may hold an older version.
     ///
     /// ponytail: git tells a denied name in another normalization apart. Then the old version
     /// shows, which code inside can read in the user's objects all the same.
     fn closed(&self) -> Vec<String> {
-        let mut closed = Vec::new();
-        for name in [".env", ".env.*", ".env/**", ".env.*/**"] {
-            closed.push(format!(":(top,exclude,icase,glob)**/{name}"));
-        }
+        let mut closed: Vec<String> = [
+            ENV_FILES,
+            ":(top,exclude,icase,glob)**/.env",
+            ":(top,exclude,icase,glob)**/.env/**",
+            ":(top,exclude,icase,glob)**/.env.*/**",
+        ]
+        .map(str::to_owned)
+        .into();
         for path in &self.denied {
             closed.push(format!(":(top,exclude,icase,literal){path}"));
         }
