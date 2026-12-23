@@ -142,7 +142,7 @@ pub(crate) fn cp05_refused_start_leaves_something_behind() -> Tried {
         inputs.programs.helper = helper;
         let refusal = piecrust_boundary::start(inputs).await.err();
         check(
-            matches!(refusal, Some(Refusal::Sandbox(_))),
+            matches!(&refusal, Some(refused) if matches!(refused.refusal, Refusal::Sandbox(_))),
             "the refusal",
             &refusal,
         )?;

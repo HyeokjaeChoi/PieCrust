@@ -17,8 +17,8 @@ use piecrust_core::{Item, Session, Turn};
 use piecrust_protocol::SessionId;
 
 use super::fixture::{
-    Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, listener, named_pipe,
-    on_runtime, output, outside, patiently, said, same,
+    NO_GIT, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, listener,
+    named_pipe, on_runtime, output, outside, patiently, said, same,
 };
 use super::ui::{Home, UI_PROCESS, words};
 
@@ -55,7 +55,7 @@ async fn up(root: &Root) -> Tried<File> {
 }
 
 /// What PieCrust itself tells the user.
-fn announced(session: &Session) -> Vec<&str> {
+pub(crate) fn announced(session: &Session) -> Vec<&str> {
     let items = session.transcript().iter();
     items
         .filter_map(|(_, item)| match item {
@@ -125,7 +125,18 @@ pub(crate) fn cp08_files_of_a_killed_session_stay() -> Tried {
         session.kill().map_err(said)?; // SIGKILL
         session.wait().map_err(said)?;
         same("alive", &*hear(alive).await?, "")?;
+        // Something that has outlived it locks what it can open from inside.
+        let taken = File::open(killed.first().ok_or("no directory")?).map_err(said)?;
+        taken.lock().map_err(said)?;
+        // And a start was cut short between the directory and its lock.
+        let stale = place.path("r").join("0123456789abcdef.lock");
+        fs::write(&stale, "").map_err(said)?;
         let next = place.open().await?;
+        check(
+            !stale.exists(),
+            "a lock without a directory",
+            "is still there",
+        )?;
         let mut both = vec![living.directory.clone(), next.directory.clone()];
         both.sort();
         same(
@@ -136,7 +147,12 @@ pub(crate) fn cp08_files_of_a_killed_session_stay() -> Tried {
         living.end().await?;
         next.end().await?;
         // Something of the killed one could still know its port.
-        same("ports", place.ports()?.lines().count(), 1)
+        same("ports", place.ports()?.lines().count(), 1)?;
+        same(
+            "what is left",
+            entries(&place.path("r"))?,
+            vec![place.path("r/ports")],
+        )
     })
 }
 
@@ -192,7 +208,7 @@ pub(crate) fn cp08_dropped_session_leaves_its_files() -> Tried {
         let [directory] = &*directories else {
             return Err(format!("not one session directory: {directories:?}"));
         };
-        let lock = File::open(directory).map_err(said)?;
+        let lock = File::open(directory.with_extension("lock")).map_err(said)?;
         drop(started);
         // Whoever ends the session lets go of the lock when all is done.
         patiently("nobody ends the session", move || lock.lock()).await?;
@@ -236,7 +252,7 @@ pub(crate) fn cp08_files_of_a_session_outlive_it() -> Tried {
         let now = vec![open.directory.clone()];
         same("after the next start", place.session_directories()?, now)?;
         let told = announced(&open.handle.session().borrow()).join("\n");
-        same("what the user is told then", &*told, "")?;
+        same("what the user is told then", &*told, NO_GIT)?;
         open.end().await.map(drop)
     })
 }
@@ -500,7 +516,10 @@ pub(crate) fn cp08_harness_that_ignores_an_abort_runs_on() -> Tried {
         same(
             "what the user is told",
             announced(&session),
-            vec!["pi did not stop in time, so PieCrust ended the session."],
+            vec![
+                NO_GIT,
+                "pi did not stop in time, so PieCrust ended the session.",
+            ],
         )?;
         same("alive", &*hear(alive).await?, "")?;
         same(
@@ -645,7 +664,13 @@ pub(crate) fn cp08_session_outlives_its_last_ui() -> Tried {
     same(
         "the conversation",
         said.iter().map(String::as_str).collect(),
-        vec!["> go on", "done", "> and on", "done"],
+        vec![
+            &*format!("PieCrust: {NO_GIT}"),
+            "> go on",
+            "done",
+            "> and on",
+            "done",
+        ],
     )?;
     ui.end()
 }

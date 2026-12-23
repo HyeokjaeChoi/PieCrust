@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use piecrust_policy::Policy;
 
-use crate::{Ended, Inputs, Refusal, RuleGroup, Settle};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle};
 
 const REASON: &str = "PieCrust has no sandbox for this operating system yet, so no session starts";
 
@@ -43,6 +43,11 @@ pub fn remove(_directory: &Path, _patience: Duration) -> io::Result<()> {
 #[doc(hidden)]
 pub fn refusal_without(_inputs: &Inputs, _policy: &Policy, _group: RuleGroup) -> Option<Refusal> {
     Some(Refusal::Unsupported)
+}
+
+/// Refuses: this system has no sandbox yet.
+pub fn read_repository(_reading: &Reading<'_>, _arguments: &[&str]) -> io::Result<Running> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, REASON))
 }
 
 /// Refuses: this system has no sandbox yet.
