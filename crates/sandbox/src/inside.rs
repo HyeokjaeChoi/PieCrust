@@ -2,6 +2,8 @@
 //!
 //! `try <attempt>...` is the probe: it tries each thing and writes one line `name=outcome` for
 //! `launch` to judge. `watch <program> <argument>...` runs the program and ends the session.
+//!
+//! `host` is the one mode for outside, see [`process_tree`](crate::process_tree).
 
 use std::ffi::{CString, OsString};
 use std::fs::{self, OpenOptions};
@@ -16,6 +18,7 @@ use std::time::Duration;
 use piecrust_policy::launch::Outcome;
 
 use crate::os;
+use crate::process_tree::system::host;
 use crate::start::unguessable;
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
@@ -23,11 +26,11 @@ const MISUSED: u8 = 78;
 /// What a shell reports for a program that could not be started.
 const NOT_STARTED: u8 = 127;
 /// Rounds of stop-and-kill before the watcher gives up. One round takes some 30 ms.
-const ROUNDS: usize = 500;
+pub(crate) const ROUNDS: usize = 500;
 /// `BOOTSTRAP_NOT_PRIVILEGED`: how launchd answers a lookup that the sandbox refuses.
 const NOT_PRIVILEGED: i32 = 1100;
 /// macOS gives no pid at or above this.
-const PIDS: i32 = 100_000;
+pub(crate) const PIDS: i32 = 100_000;
 
 #[doc(hidden)]
 pub fn inside() -> ExitCode {
@@ -40,9 +43,16 @@ pub fn inside() -> ExitCode {
     ) {
         (Some("try"), _) => attempts(&rest),
         (Some("watch"), Some((program, arguments))) => watch(program, arguments),
-        _ => complain("usage: piecrust-inside try <attempt>... | watch <program> <argument>..."),
+        (Some("host"), Some((program, rest))) => match rest.split_first() {
+            Some((name, arguments)) => host(program, name, arguments),
+            None => complain(USAGE),
+        },
+        _ => complain(USAGE),
     }
 }
+
+const USAGE: &str = "usage: piecrust-inside try <attempt>... | watch <program> <argument>... | \
+                     host <program> <name> <argument>...";
 
 fn complain(message: &str) -> ExitCode {
     // Nothing more can be done if stderr is gone too.
