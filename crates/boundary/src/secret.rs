@@ -47,27 +47,38 @@ fn lookup(
     user: u32,
     account: &str,
 ) -> Result<SecretString, NoSecret> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "libsecret's own program, instead of a client for D-Bus in this process"
-    )]
-    let mut command = Command::new(program);
-    command
-        .args(["lookup", "service", KEY_SERVICE, "account", account])
-        // So that all of it ends when the time is up.
-        .process_group(0)
-        .stdout(Stdio::piped());
+    let until = Instant::now() + patience;
+    let ask = |what: &str| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "libsecret's own program, instead of a client for D-Bus in this process"
+        )]
+        let mut command = Command::new(program);
+        command
+            .args([what, "service", KEY_SERVICE, "account", account])
+            // So that all of it ends when the time is up.
+            .process_group(0)
+            .stdout(Stdio::piped());
+        answer(command, Stdio::null(), until)
+    };
     let mut late = false;
-    let silence = match answer(command, Stdio::null(), Instant::now() + patience) {
+    let silence = match ask("lookup") {
         Ok(answer) if answer.code == Some(0) && !answer.stdout.is_empty() => {
             let secret = String::from_utf8(answer.stdout);
             return secret.map(Into::into).map_err(|_| {
                 NoSecret::Unread("what the Secret Service has is not text".to_owned())
             });
         }
-        // This is how it says that there is none. It has words for everything else.
+        // This is how it says that there is none, and also that the user did not unlock it. It has
+        // words for everything else. The search unlocks nothing, and writes only what it finds.
         Ok(answer) if answer.code.is_some() && answer.said == quoted("") => {
-            return Err(NoSecret::NotThere("the Secret Service has none".to_owned()));
+            let found = ask("search");
+            let none = found.is_ok_and(|found| found.code == Some(0) && found.stdout.is_empty());
+            return Err(if none {
+                NoSecret::NotThere("the Secret Service has none".to_owned())
+            } else {
+                NoSecret::Unread("the Secret Service is locked and does not give it".to_owned())
+            });
         }
         Ok(answer) => answer.said,
         Err(error) => {
@@ -168,11 +179,16 @@ mod tests {
             Ok(path)
         }
 
-        /// A `secret-tool` that does this when it is asked for the key.
+        /// A `secret-tool` that does this when it is asked for the key, and has none.
         fn tool(&self, does: &str) -> Tried<PathBuf> {
-            let question = "lookup service PieCrust account anthropic-api-key";
+            self.tool_that_finds(does, "exit 0")
+        }
+
+        fn tool_that_finds(&self, does: &str, finds: &str) -> Tried<PathBuf> {
+            let entry = "service PieCrust account anthropic-api-key";
             let text = format!(
-                "#!/bin/sh\n[ \"$*\" = '{question}' ] || {{ echo \"$*\" >&2; exit 9; }}\n{does}\n"
+                "#!/bin/sh\ncase \"$*\" in\n'lookup {entry}') {does} ;;\n'search {entry}') {finds} ;;\n\
+                 *) echo \"$*\" >&2; exit 9 ;;\nesac\n"
             );
             self.file("secret-tool", &text, 0o700)
         }
@@ -302,6 +318,15 @@ mod tests {
         let asks = home.tool("exec sleep 600")?;
         refused(ask(&asks, &home.0))?;
         refused(ask(&asks, &nowhere))?;
+        // The user closed the window that asked for it.
+        for finds in [
+            "echo '[/org/freedesktop/secrets/collection/login/1]'",
+            "exit 1",
+        ] {
+            let locked = home.tool_that_finds("exit 1", finds)?;
+            let problem = refused(asked(&locked, Duration::from_mins(1), &home.0))?;
+            assert!(problem.contains("locked"), "{problem}");
+        }
         Ok(())
     }
 

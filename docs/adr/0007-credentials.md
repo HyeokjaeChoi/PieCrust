@@ -14,4 +14,4 @@ LLM 키와 git token을 macOS Keychain, Windows Credential Manager, Linux Secret
 - Linux에서는 `secret-tool`에 먼저 묻고 30초까지 기다린다. "없다"도 답이다. `secret-tool`이 없거나, 오류를 내거나, 시간 안에 끝나지 않을 때만 파일을 읽는다. 지운 키가 옛 파일에서 되살아나지 않게 하려는 것이다.
 - 그 파일은 `~/.local/share/piecrust/`에 자격 증명의 이름으로 있다. LLM 키는 `anthropic-api-key`, git token은 `github-token`이다. 정책 파일과 같은 PieCrust의 디렉터리라서 샌드박스에 열리지 않고, 워크스페이스나 정책이 그곳을 열면 시작을 거부한다. PieCrust는 이 파일을 만들지 않는다. 사용자가 만들고, 안내문이 키가 평문으로 남는다고 알린다.
 - 파일은 사용자의 것이고 mode가 0600이어야 하며, 디렉터리도 사용자의 것이고 0700이어야 한다. 둘 중 하나라도 symlink이거나 조건에 맞지 않으면 시작을 거부한다. 연 파일로 판단하므로 확인한 뒤에 바뀌지 않는다.
-- git token도 Linux에서는 같은 함수로 같은 순서를 따른다. 없으면 그렇다고 답하고 세션은 계속된다. 있는데 쓸 수 없거나 `secret-tool`이 시간 안에 끝나지 않으면 첫 fetch나 push가 그 까닭을 대며 실패한다. 잠긴 저장소와 빈 저장소를 같은 것으로 보면 사용자가 고칠 것을 알 수 없다.
+- git token도 Linux에서는 같은 함수로 같은 순서를 따른다. 없으면 그렇다고 답하고 세션은 계속된다. 있는데 쓸 수 없거나 `secret-tool`이 시간 안에 끝나지 않으면 첫 fetch나 push가 그 까닭을 대며 실패한다. 잠긴 저장소와 빈 저장소를 같은 것으로 보면 사용자가 고칠 것을 알 수 없다. `secret-tool lookup`은 항목이 없을 때도, 사용자가 잠금을 풀지 않았을 때도 말없이 끝난다. 그래서 잠금을 풀지 않는 `secret-tool search`로 한 번 더 묻는다. libsecret의 소스에서 확인했고, 실제 Secret Service로는 보지 않았다.
