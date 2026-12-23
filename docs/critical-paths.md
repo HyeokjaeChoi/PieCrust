@@ -258,6 +258,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | macos |
 | CP-04 | `cp04_program_inside_gets_the_raised_descriptor_limit` | macos |
 | CP-04 | `cp04_descriptor_without_a_mark_is_inherited` | macos |
+| CP-04 | `cp04_descriptor_that_a_library_opened_is_inherited` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |

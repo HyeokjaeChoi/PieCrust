@@ -323,3 +323,35 @@ pub(crate) fn remove_variables(names: &[OsString]) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// std marks every descriptor that it opens, and a library may not.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a harmless program stands for the one inside"
+    )]
+    fn cp04_descriptor_that_a_library_opened_is_inherited() {
+        raise_descriptor_limit(1024).unwrap();
+        let zeros = File::open("/dev/zero").unwrap();
+        // Above the limit that the program gets, if this process had to raise its own.
+        // SAFETY: F_DUPFD takes an integer and touches no memory.
+        let unmarked = unsafe { libc::fcntl(zeros.as_raw_fd(), libc::F_DUPFD, 800) };
+        assert_eq!(unmarked, 800);
+        let (_ours, theirs) = UnixStream::pair().unwrap();
+        let read = |detached: bool| {
+            let mut head = Command::new("/bin/sh");
+            head.args(["-c", "head -c 3 <&800"]);
+            if detached {
+                detach(&mut head, &theirs);
+            }
+            head.output().unwrap().stdout
+        };
+        assert_eq!(read(true), b"");
+        // The twin.
+        assert_eq!(read(false), b"\0\0\0");
+    }
+}
