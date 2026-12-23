@@ -927,6 +927,12 @@ fn cp12_git_panel_tells_another_time_or_place_than_there_is() {
     assert!(git.rest().is_some_and(|rest| rest.starts_with("1개 더")));
     git.more_kept = 0;
     assert_eq!(git.rest(), None);
+    let push = git.pushes[1].to_string();
+    assert_eq!(push, "완료 · 0b · github.com/owner/name · main");
+    let mut kept = git.kept.remove(0);
+    assert_eq!(kept.to_string(), "0c · 이전 세션 · stash");
+    (kept.ours, kept.stash) = (true, false);
+    assert_eq!(kept.to_string(), "0c · 이 세션");
     // No two of them read alike.
     let mut words: Vec<String> = Vec::new();
     let git = self::git();
