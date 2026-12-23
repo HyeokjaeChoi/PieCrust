@@ -55,7 +55,12 @@ fn watch(lifeline: &OsStr, ports: &OsStr, program: &OsStr, arguments: &[&OsStr])
     // call it, and no signal from inside reaches that one. Once it is closed to others nothing
     // inside can take it over either.
     let first = std::process::id() == 1 && os::has_own_session();
-    if !first || os::close_to_others().is_err() || os::die_with_parent().is_err() {
+    let ready = || {
+        os::block_signals()?;
+        os::close_to_others()?;
+        os::die_with_parent()
+    };
+    if !first || ready().is_err() {
         return complain("watch runs only as the first process of a sandbox");
     }
     let lifeline = lifeline.to_str().and_then(|number| number.parse().ok());
@@ -76,7 +81,9 @@ fn watch(lifeline: &OsStr, ports: &OsStr, program: &OsStr, arguments: &[&OsStr])
         clippy::disallowed_methods,
         reason = "the watcher starts the program it watches"
     )]
-    let program = match Command::new(program).args(arguments).spawn() {
+    let mut command = Command::new(program);
+    os::unblock_signals_in(command.args(arguments));
+    let program = match command.spawn() {
         Ok(child) => child.id().cast_signed(),
         Err(error) => {
             drop(writeln!(

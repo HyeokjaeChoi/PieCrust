@@ -3,12 +3,14 @@
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Seek, Write};
+use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::ptr;
 use std::sync::OnceLock;
 
 use libc::{c_int, c_long};
@@ -165,6 +167,30 @@ pub(crate) fn may_write(path: &OsStr) -> io::Result<()> {
 pub(crate) fn die_with_parent() -> io::Result<()> {
     // SAFETY: PR_SET_PDEATHSIG takes an integer and touches no memory.
     done(unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) })
+}
+
+fn signal_mask(fill: unsafe extern "C" fn(*mut libc::sigset_t) -> c_int) -> io::Result<()> {
+    let mut signals = MaybeUninit::uninit();
+    // SAFETY: `fill` is `sigfillset` or `sigemptyset`, and each writes a whole set.
+    done(unsafe { fill(signals.as_mut_ptr()) })?;
+    // SAFETY: the set is written above, and nobody asks for the earlier one.
+    done(unsafe { libc::sigprocmask(libc::SIG_SETMASK, signals.as_ptr(), ptr::null_mut()) })
+}
+
+/// Blocks every signal for this thread and all that it starts from now on.
+///
+/// The kernel drops what code inside sends to the first process, but not while the main thread
+/// has the signal blocked and another thread has not. libc blocks all for a moment whenever it
+/// starts a thread or a program, and a signal in that moment ends the process.
+pub(crate) fn block_signals() -> io::Result<()> {
+    signal_mask(libc::sigfillset)
+}
+
+/// Lets the program that `command` starts get signals as usual.
+pub(crate) fn unblock_signals_in(command: &mut Command) {
+    // SAFETY: the closure runs in the forked child before exec, and makes two calls that take
+    // no lock and allocate nothing.
+    unsafe { command.pre_exec(|| signal_mask(libc::sigemptyset)) };
 }
 
 /// Whether the leader of this process's session is in this PID namespace.

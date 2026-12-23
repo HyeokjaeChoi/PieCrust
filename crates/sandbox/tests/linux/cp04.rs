@@ -610,9 +610,10 @@ l = ctypes.CDLL(None); p = os.fork()
 if p == 0: l.ptrace(0, 0, 0, 0); os.kill(os.getpid(), signal.SIGSTOP); os._exit(0)
 assert os.WIFSTOPPED(os.waitpid(p, 0)[1]) and l.ptrace(7, p, 0, 0) == 0'
         works rename mv plain plain2
+        works signals grep -q '^SigBlk:[[:space:]]*0*$' /proc/self/status
         works certificates test -r /etc/ssl/certs"#;
     let ran = machine.run(&machine.policy("")?, script)?;
-    assert_eq!(ran.stdout.matches(" works\n").count(), 9, "{ran:?}");
+    assert_eq!(ran.stdout.matches(" works\n").count(), 10, "{ran:?}");
     assert_eq!(ran.ended, Ended::Exited(0));
     Ok(())
 }

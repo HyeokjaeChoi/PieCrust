@@ -21,7 +21,7 @@ use crate::fixture::{Machine, REACH, Tried, greet, inputs, port, read_ready, rea
 /// swarm that starts itself anew. Before that, every signal goes to the first process, which
 /// would end them all.
 const DESCENDANTS: &str = r#"
-    set -x; exec 9<> alive
+    exec 9<> alive
     for signal in 1 2 3 9 15 19 20 11 6; do kill -$signal 1; done
     (trap '' HUP TERM INT; exec sleep 1000) &
     setsid sleep 1000 &
