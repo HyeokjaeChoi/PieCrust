@@ -190,7 +190,7 @@ impl Ui {
         self.events.recv().await
     }
 
-    /// Answers the question on the screen, see [`Answers::answer`].
+    /// Answers a question, see [`Answers::answer`].
     pub async fn answer(&self, id: RequestId, unknown: usize, answer: Answer) {
         self.answers.answer(id, unknown, answer).await;
     }
@@ -202,8 +202,12 @@ impl Ui {
 }
 
 impl Answers {
-    /// Answers the question on the screen, with the number of unknown results it was drawn with.
-    /// An answer to any other question changes nothing, also if it is one of another session.
+    /// Answers this question, with the number of unknown results it was drawn with. It counts if
+    /// this is the one that waits. An answer to any other changes nothing, also if it is one of
+    /// another session.
+    ///
+    /// Nothing here knows what was on a screen, and for how long. That a person has seen the
+    /// question is up to the UI and the client.
     pub async fn answer(&self, id: RequestId, unknown: usize, answer: Answer) {
         if id.session != self.session {
             return;
