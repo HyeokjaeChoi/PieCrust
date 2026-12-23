@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails if a mutant of the policy lines changed since <base> survives.
-# Usage: mutation-critical.sh <base> <part, such as 0/6>
+# Usage: mutation-critical.sh <base> <part, such as 0/10>
 # For CI. Mutants run changed code, so do not run it on your own machine once policy guards real files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
