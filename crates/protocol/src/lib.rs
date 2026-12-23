@@ -15,8 +15,8 @@
 //!
 //! # A connection
 //!
-//! 1. The UI sends [`ToSession::Hello`] with the token from the file beside the socket. A wrong
-//!    one ends the connection without a word.
+//! 1. The UI sends [`ToSession::Hello`] with the token from the file beside the socket, and waits.
+//!    A wrong token, or more than this one message, ends the connection without a word.
 //! 2. The session process sends [`ToUi::Hello`]. If the two differ, only [`ToSession::End`] is
 //!    understood from here on.
 //! 3. [`ToUi::Attached`] brings the whole session and the number of the next event, or
@@ -66,6 +66,10 @@ pub const MAX_TO_SESSION: usize = 6 * MAX_PROMPT + 64;
 /// Bytes of a message to a UI: a full transcript of 16 MiB, in which JSON doubles every quote, or
 /// the events of the longest record that pi may write.
 pub const MAX_TO_UI: usize = 64 << 20;
+
+/// The exit code of a session process that found the session's lock taken. Another process runs
+/// the session, or somebody asked at that moment whether one does.
+pub const TAKEN: u8 = 75;
 
 /// Who speaks. It never changes, so that two versions can still tell each other apart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -33,11 +33,14 @@
 //!
 //! - A session process that is killed leaves its session directory behind, readable by this
 //!   user only. It holds pi's own record of the conversation and a token that died with the
-//!   proxy. Nothing sweeps such directories yet.
+//!   proxy. [`index::Held::recover`] takes it away when the session continues, and nothing does
+//!   if it never continues.
 //! - Everything `piecrust_sandbox` lists.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+#[cfg(target_os = "macos")]
+pub mod index;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(not(target_os = "macos"))]
@@ -69,6 +72,13 @@ pub struct Start {
     /// A short directory of this user alone. Session directories are made in it, and the
     /// sockets of the UI will lie beside them. Made if it is not there.
     pub run_dir: PathBuf,
+    /// More directories that nothing inside may reach. The session does not start if the
+    /// workspace or the policy opens one of them, `state_dir` or `run_dir`, or a part of one.
+    pub private: Vec<PathBuf>,
+    /// Where pi's record of the conversation is kept while no process runs the session. If the
+    /// file is there, pi continues it. Code inside the sandbox writes the record, so nothing
+    /// outside may read more into it than bytes. `None` keeps nothing.
+    pub record: Option<PathBuf>,
     pub programs: Programs,
     /// The user's key for the LLM API, from [`llm_key`]. Only the proxy gets it.
     pub llm_key: SecretString,
@@ -114,6 +124,12 @@ pub enum Refusal {
         path: PathBuf,
         problem: String,
     },
+    /// `reached` is the workspace, a program or an entry of the policy, and `own` is PieCrust's.
+    /// One of them holds the other.
+    Private {
+        own: PathBuf,
+        reached: PathBuf,
+    },
     /// `.git` in the workspace is neither a git directory nor the file of a worktree that the
     /// repository it names knows about.
     Git(PathBuf),
@@ -147,6 +163,13 @@ impl fmt::Display for Refusal {
                 )
             }
             Self::Directory { path, problem } => write!(f, "{}: {problem}", path.display()),
+            Self::Private { own, reached } => write!(
+                f,
+                "{}를 샌드박스에 열면 PieCrust가 쓰는 {}까지 열립니다. 다른 폴더를 고르거나 정책 \
+                 파일에서 빼세요",
+                reached.display(),
+                own.display()
+            ),
             Self::Git(link) => write!(
                 f,
                 "{} is a link, or the repository it names does not list this folder as its \

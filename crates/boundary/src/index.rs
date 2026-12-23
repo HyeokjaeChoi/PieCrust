@@ -1,0 +1,162 @@
+//! The list of sessions, and what is kept of each one between two processes that run it.
+//!
+//! All of it lies in `sessions/<id>/` below [`Places::kept`], where no sandbox reaches:
+//!
+//! - `lock`: held by the session process for as long as it lives. The system lets go of it when
+//!   the process dies, however it dies. The file is never removed, so everyone who asks for the
+//!   lock asks for the same one.
+//! - `about.json`: what the list shows, and where the session directory is.
+//! - `view.json`: the session as the UI last showed it.
+//! - `record.jsonl`: pi's own record, which code in the sandbox writes. Nothing here reads it.
+//!
+//! The list is made from `about.json` alone, never from what a sandbox wrote.
+
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use piecrust_core::Text;
+use piecrust_protocol::{Places, SessionEntry, SessionId};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::Refusal;
+use crate::macos::{Directory, directory_problem, own_directory, replace, small_text};
+
+/// A path and the beginning of a prompt.
+const MAX_ABOUT: u64 = 64 << 10;
+/// A transcript is 16 MiB at most, and JSON at most doubles that.
+const MAX_VIEW: u64 = 64 << 20;
+
+/// What the list shows of a session, and where its files are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct About {
+    pub workspace: PathBuf,
+    /// The beginning of it. Empty before the first prompt.
+    pub first_prompt: String,
+    /// Seconds since 1970.
+    pub last_used: u64,
+    /// The name of the session directory while a process runs the session. It is still there after
+    /// a process that was killed.
+    pub directory: Option<SessionId>,
+}
+
+/// A session that this process has to itself until it drops this.
+#[derive(Debug)]
+pub struct Held {
+    directory: PathBuf,
+    /// Closing it gives the lock back.
+    _lock: File,
+}
+
+/// Every session that was given a prompt or still runs, the last used first.
+pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
+    let sessions = places.sessions();
+    let found = match fs::read_dir(&sessions) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        found => found.map_err(|error| directory_problem(&sessions, error))?,
+    };
+    // A session that cannot be read is left out. It must not hide the others.
+    let entry = |id: SessionId| {
+        let About {
+            workspace,
+            first_prompt,
+            last_used,
+            ..
+        } = read(&sessions.join(id.as_str()).join("about.json"), MAX_ABOUT)?;
+        let running = is_running(places, &id);
+        // ponytail: what a session without a prompt leaves is hidden and stays on the disk, some
+        // hundred bytes each. Remove it here, under its lock, if that ever adds up.
+        (running || !first_prompt.is_empty()).then(|| SessionEntry {
+            id,
+            workspace: Text::new(&workspace.to_string_lossy()),
+            first_prompt: Text::new(&first_prompt),
+            last_used,
+            running,
+            approvals: 0,
+        })
+    };
+    let mut entries: Vec<SessionEntry> = found
+        .filter_map(|found| found.ok()?.file_name().to_str()?.parse().ok())
+        .filter_map(entry)
+        .collect();
+    entries.sort_by(|a, b| b.last_used.cmp(&a.last_used).then(a.id.cmp(&b.id)));
+    Ok(entries)
+}
+
+/// Whether a session process holds the lock right now. Asking takes the lock for a moment, so a
+/// process that starts in that moment finds it taken and has to be started again.
+fn is_running(places: &Places, id: &SessionId) -> bool {
+    let lock = File::open(places.lock(id));
+    lock.is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+/// Takes the session for this process, and makes the directories that are not there, with
+/// [`Places::running`]. `None` if another process has the session.
+pub fn hold(places: &Places, id: &SessionId) -> Result<Option<Held>, Refusal> {
+    own_directory(places.running())?;
+    // Checked first, because the directories below it are made with it.
+    own_directory(places.kept())?;
+    let lock = places.lock(id);
+    let directory = own_directory(lock.parent().unwrap_or(places.kept()))?;
+    let problem = |error: io::Error| directory_problem(&lock, error);
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&lock)
+        .map_err(problem)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Held {
+            directory,
+            _lock: file,
+        })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(problem(error)),
+    }
+}
+
+impl Held {
+    /// Nothing if the session is new.
+    pub fn about(&self) -> Option<About> {
+        read(&self.directory.join("about.json"), MAX_ABOUT)
+    }
+
+    pub fn write_about(&self, about: &About) -> io::Result<()> {
+        self.write("about.json", about)
+    }
+
+    /// The session as it was last kept, if this build still understands it.
+    pub fn view<T: DeserializeOwned>(&self) -> Option<T> {
+        read(&self.directory.join("view.json"), MAX_VIEW)
+    }
+
+    pub fn write_view(&self, view: &impl Serialize) -> io::Result<()> {
+        self.write("view.json", view)
+    }
+
+    /// For [`Start::record`](crate::Start::record).
+    pub fn record(&self) -> PathBuf {
+        self.directory.join("record.jsonl")
+    }
+
+    /// Takes away the session directory that a killed process left in `run_dir`, and keeps pi's
+    /// record from it. The watcher in the sandbox has ended what ran there.
+    pub fn recover(&self, run_dir: &Path, left: &SessionId) {
+        drop(Directory {
+            path: run_dir.join(left.as_str()),
+            record: Some(self.record()),
+        });
+    }
+
+    fn write(&self, name: &str, content: &impl Serialize) -> io::Result<()> {
+        let json = serde_json::to_vec(content)?;
+        replace(&self.directory.join(name), &mut &*json)
+    }
+}
+
+fn read<T: DeserializeOwned>(file: &Path, limit: u64) -> Option<T> {
+    serde_json::from_str(&small_text(file, limit).ok()?).ok()
+}
