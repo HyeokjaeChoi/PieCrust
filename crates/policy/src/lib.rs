@@ -8,5 +8,6 @@ mod file;
 pub mod launch;
 pub mod llm;
 pub mod path;
+pub mod push;
 
 pub use file::{Policy, PolicyError, Repository};

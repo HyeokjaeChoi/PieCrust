@@ -1,0 +1,705 @@
+{
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "pushes": {
+    "create_hangul": {
+      "command": "git push origin main:\uae30\ub2a5/\uacb0\uc81c",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "0037\u0001000eunpack ok\n0020ok refs/heads/\u00ea\u00b8\u00b0\u00eb\u008a\u00a5/\u00ea\u00b2\u00b0\u00ec\u00a0\u009c\n00000000",
+          "body": "00bf0000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/\u00ea\u00b8\u00b0\u00eb\u008a\u00a5/\u00ea\u00b2\u00b0\u00ec\u00a0\u009c\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 371,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old",
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/\uae30\ub2a5/\uacb0\uc81c"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "create_protocol_0": {
+      "command": "git -c protocol.version=0 push origin main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "0031\u0001000eunpack ok\n001aok refs/heads/feature\n00000000",
+          "body": "00b90000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 365,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature",
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "create_protocol_1": {
+      "command": "git -c protocol.version=1 push origin main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n0000000eversion 1\n00c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*",
+            "git-protocol": "version=1"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "0031\u0001000eunpack ok\n001aok refs/heads/feature\n00000000",
+          "body": "00b90000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 365,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request",
+            "git-protocol": "version=1"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature",
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "create_protocol_2": {
+      "command": "git -c protocol.version=2 push origin main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "0031\u0001000eunpack ok\n001aok refs/heads/feature\n00000000",
+          "body": "00b90000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 365,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature",
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "declined_v1_band": {
+      "command": "git push origin main main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status xxxxxxxxxxxxxxxx delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "007c\u0001000eunpack ok\n0031ng refs/heads/main pre-receive hook declined\n0034ng refs/heads/feature pre-receive hook declined\n00000000",
+          "body": "00b39e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin00680000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 463,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "declined_v1_plain": {
+      "command": "git push origin main main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status xxxxxxxxxxxxxxxx delete-refs xxxxxxxxxxxxx quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "000eunpack ok\n0031ng refs/heads/main pre-receive hook declined\n0034ng refs/heads/feature pre-receive hook declined\n0000",
+          "body": "00a59e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status quiet object-format=sha1 agent=git/2.54.0-Darwin00680000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 449,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "declined_v2_band": {
+      "command": "git push origin main main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "007c\u0001000eunpack ok\n0031ng refs/heads/main pre-receive hook declined\n0034ng refs/heads/feature pre-receive hook declined\n00000000",
+          "body": "00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin00680000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 466,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "declined_v2_plain": {
+      "command": "git push origin main main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs xxxxxxxxxxxxx quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "000eunpack ok\n0031ng refs/heads/main pre-receive hook declined\n0034ng refs/heads/feature pre-receive hook declined\n0000",
+          "body": "00a89e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status-v2 quiet object-format=sha1 agent=git/2.54.0-Darwin00680000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 452,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "refused_deletion": {
+      "command": "git push origin --delete old",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002d\u0001000eunpack ok\n0016ok refs/heads/old\n00000000",
+          "body": "00b582dee4b3a01d682d57518b4c36aaab26bcff4482 0000000000000000000000000000000000000000 refs/heads/old\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000",
+          "body_length": 185,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "refused_note": {
+      "command": "git push origin main:refs/notes/x",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002b\u0001000eunpack ok\n0014ok refs/notes/x\n00000000",
+          "body": "00b30000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/notes/x\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 359,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old",
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/notes/x"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "refused_option": {
+      "command": "git push -o ci.skip origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "00c39e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status-v2 side-band-64k quiet push-options object-format=sha1 agent=git/2.54.0-Darwin0000000bci.skip0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 390,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "refused_sha256": {
+      "command": "git push origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000df96618c1d968cea5c7023261b687daaac44717b2ea525ca2e479928f2bf16099d refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha256 agent=git/2.54.0-Darwin\n0054a13b05d96eb40c25a65e27f8c9e34ab66733d2dfb76970434607e5de8062b351 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "00e896618c1d968cea5c7023261b687daaac44717b2ea525ca2e479928f2bf16099d 24f752df917f3076b7e62e801b732eb421b6d22c346c8a9366a3afc99d84eabd refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha256 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\u000fx\u009c\u0095OAJE1\f\u00dc\u00f7\u0014\u00dd\u000b\u00d2\u00e4\u00a5I\u0003\"\u001e\u00c2\u000b4M\u00ca\u0017|\u00fe\u00cf\u00b3\u0082\u00c7\u00b7Wp\u0016\u00b3\u0098\u0099\u0090\u0099uEd\u008e\tj\u0004\u0088u\u00d4\u0083u\u00c2\u0080BN\u00d5\u009b\u00b7\u001a\u00b3\u00ab\u0095*V\u000f\u0003225=\u00d4]\u00c8c\u00ec<Bz\u00f4+\u00beVVfh\u0003\\\u00b9\u008d\u00e8uH\u00c1\u0003\u0019\u008c\u009bx\u00ef}\u0010\t\u0088\u00e1\u00b6\u00f6\u00a3\u008eA\u00a2\u008am\u00a2M\u00e0\u00a2\u00ea\u00a9\u00ff\u00ac\u00db\u00fd\u00ca\u00ef\u00f1\u00bd\u00f2\u00cb\u00da\u00fc\u0016\u00bf\u00fd||\u00c6\u00f3\u00b8\u009f\u00af\u0019\u0084ew\u00e4R\u00f2S\u00d9H[=?\u00d6\u008a\u007f\u009c\u00a4u\u00db\u0093\u00d3\u001f\u00a1\u001bG\u00b1\u00dd\u00ec\u0084g%6Fy\u0011\u00c3\u008dm\u0012\f\u00a6\u001f:x\u009ep\u000e\u0007d\u00ddn\u00e7\u008c\u0014\t\"\u00cf\u00ff",
+          "body_length": 452,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "24f752df917f3076b7e62e801b732eb421b6d22c346c8a9366a3afc99d84eabd refs/heads/main",
+        "a13b05d96eb40c25a65e27f8c9e34ab66733d2dfb76970434607e5de8062b351 refs/heads/old"
+      ],
+      "server_before": [
+        "96618c1d968cea5c7023261b687daaac44717b2ea525ca2e479928f2bf16099d refs/heads/main",
+        "a13b05d96eb40c25a65e27f8c9e34ab66733d2dfb76970434607e5de8062b351 refs/heads/old"
+      ]
+    },
+    "refused_shallow": {
+      "command": "git push origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "0035shallow 9e80398ee0a2b268e1a5d309ad0063926cf797d1\n00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 415,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "refused_signed": {
+      "command": "git push --signed origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000001039e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-cert=1797987049-9258ffa41410d5fa7a76c0f090ed5c3eebec2cb7 push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "005epush-cert\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin001ccertificate version 0.1\n0034pusher Test <test@example.com> 1797987049 +0000\n0036pushee http://127.0.0.1:50425/git/Owner/Name.git/\n003enonce 1797987049-9258ffa41410d5fa7a76c0f090ed5c3eebec2cb7\n0005\n00669e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\n0022-----BEGIN PGP SIGNATURE-----\n0005\n0009none\n0020-----END PGP SIGNATURE-----\n0012push-cert-end\n0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098",
+          "body_length": 675,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "refused_tag": {
+      "command": "git push origin main:refs/tags/v1",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002b\u0001000eunpack ok\n0014ok refs/tags/v1\n00000000",
+          "body": "00b30000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/tags/v1\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 359,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old",
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/tags/v1"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "refused_two": {
+      "command": "git push origin main main:feature",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "0048\u0001000eunpack ok\n0017ok refs/heads/main\n001aok refs/heads/feature\n00000000",
+          "body": "00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin00680000000000000000000000000000000000000000 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 466,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/feature",
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "update": {
+      "command": "git push origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 362,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "update_atomic_with_progress": {
+      "command": "git push --atomic --progress origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "00b79e80398ee0a2b268e1a5d309ad0063926cf797d1 17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main\u0000 report-status-v2 side-band-64k atomic object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00d1\u00b6\u00fcA\u00ad\u0003h-\u0019&~\u0003\u00f9\u0082\u001b<\u00f6\u00f9\u0006\u00ef",
+          "body_length": 363,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "update_forced": {
+      "command": "git push --force origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 d04eebffe5a189a5a0994326b7c52a7710ab5add refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001\u009c\fx\u009c\u0095\u008b[\n\u00021\fE\u00ff\u00bb\u008a\u00fe\u000b\u00d2\u00c9\u00a4\u0099\u000e\u0088\u00b8\b7\u0090\u00b4)\n\u00ce\u0083\u001a\u00d1\u00e5[\u0097\u00e0\u00fd8p\u000f\u001ck\u00aa\u001e%A,\u0099\u0010\u00b2\u0090\u00ca\u00cc\u0081\u0082F\u0094\u009a\n\u00cd\u0090R\u0015U\u009c\u0003\u00ba\u009d\u009b\u00ae\u00e6\u0013\u0094.d\u00e40\u0014\u00ea'NqH\u0082y$f\u0016 \u00c9\u00b5\"&p\u00fc\u00b2\u00db\u00d6\u00fcU\u009f\u00e6O\u00d6y\u00d1\u000f/\u00fbC\u008fy[\u00ce~\u0098h\u0002\u0088\u0014\u0082?\u0084>\u00d7\u00edr7\u00d3?\u0012\u00d7\u00f4\u00dd~\u00cd\u00ea\u00bez\u0004==\u009d\u001b=\u00cb\u00f8$\u00bc\u00ad\u00118\u001f'\u00bcr\u00e9j\u00d1\u0014#\u00ee",
+          "body_length": 362,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "d04eebffe5a189a5a0994326b7c52a7710ab5add refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    },
+    "update_large": {
+      "command": "git -c http.postBuffer=65536 push origin main",
+      "exchanges": [
+        {
+          "answer": "001f# service=git-receive-pack\n000000c59e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main\u0000report-status report-status-v2 delete-refs side-band-64k quiet atomic ofs-delta push-options object-format=sha1 agent=git/2.54.0-Darwin\n003c82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old\n0000",
+          "body": "",
+          "body_length": 0,
+          "headers": {
+            "accept": "*/*"
+          },
+          "method": "GET",
+          "target": "/git/Owner/Name.git/info/refs?service=git-receive-pack"
+        },
+        {
+          "answer": "",
+          "body": "0000",
+          "body_length": 4,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        },
+        {
+          "answer": "002e\u0001000eunpack ok\n0017ok refs/heads/main\n00000000",
+          "body": "00b69e80398ee0a2b268e1a5d309ad0063926cf797d1 14ccd2b4749e02d5e07ad02d61ce9b108428d1f9 refs/heads/main\u0000 report-status-v2 side-band-64k quiet object-format=sha1 agent=git/2.54.0-Darwin0000PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0004\u0098\fx\u009c\u0095\u008cK\n\u00c20\u0014E\u00e7YE\u00e6\u0082\u00e4\u00db4 \u00c5E\u00b8\u0081\u0097\u00e4>\u0015Z[\u00e2\u0013\\\u00be\u00d9\u0082wp\u0006\u0007\u00ce\u0095\u000e\u00e8\u0099\u00c9U\u00ef\u001ag;\u00e7hs\u0002\u0093\u00b75\u0084\u0096\u0002\"[K\u00a5\u0095\u0090\u00a0\u000e\u00eax\u0089\u00b6\u0089\u000b3\u00db\u00c2.\u0011\u00b7\u0010\u0090\u00c9\u0013\u0002*\u00fbB%V.\u0098M\u00ca\u008a>\u00f2\u00d8\u00bb\u00be\u00e1-\u00fa\"\u0083W|i;V\u009c\u00eb\u00be-\u00e3gJ\u00ce\u00c5\u00c9\u0018}2cj\u00d8\u00ed)\u0082?\u0012\u00b5R\u00bfC\u00fd\u0000OS<\u00ec\u0098\fx\u009c\u0095\u008fK\n\u00c2@\u0010\u0005\u00f7s\u008a\u00d9\u000b\u00d2\u00e9\u00cct\u00a6A\u00c4Cx\u0081\u00f9\u00bc\u0010\u00c1\u0098\u0010[\u00f0\u00f8\u00ce\u0015|\u008bZ\u0014\u00d4\u00e2\u00d9\u0001\u00f8P\u0012\u00c7V%p-\u0082\u00a2\u0099\u0084\u0010C\u0099S\u0013\u00e5\u0094\u00e6\u0002\u0004\u00a5\u00e0\u00f6|\u00e0e^\u0091h\u00d4\u0004P\u00e6\u00c2\u00920\u00e4\u00d8F\u00d2\u00dc\u0088dT\u0096:O:\u00b5\u00c1\u00e5\u008f-\u00db\u00e1\u00efx\u009b\u00bfX\u00e7\r\u00df\u00bc\u00eeO\u009c\u00eb\u00b6^\u00fd0\u00c9\u00c4\u001c\u0085\u00c8\u009f\u00a8\u00cfu\u00bb>\u00cc\u00f0G\u00e2l\u00e9\u0017\u00dc\u000f1\u00b1:\u00c3\u00a1\u0002x\u009c340031Q\u00c8I,JOe\u0010\u00dfxF\u007f\u00a5\u00d8w\u00d7\u0082",
+          "body_length": 72574,
+          "headers": {
+            "accept": "application/x-git-receive-pack-result",
+            "content-type": "application/x-git-receive-pack-request",
+            "transfer-encoding": "chunked"
+          },
+          "method": "POST",
+          "target": "/git/Owner/Name.git/git-receive-pack"
+        }
+      ],
+      "server_after": [
+        "14ccd2b4749e02d5e07ad02d61ce9b108428d1f9 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ],
+      "server_before": [
+        "9e80398ee0a2b268e1a5d309ad0063926cf797d1 refs/heads/main",
+        "82dee4b3a01d682d57518b4c36aaab26bcff4482 refs/heads/old"
+      ]
+    }
+  }
+}

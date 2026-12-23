@@ -170,7 +170,7 @@ fn betas(request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
 }
 
 /// A name from the request in a form that is safe to repeat in a message.
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
     name.chars()
         .take(40)

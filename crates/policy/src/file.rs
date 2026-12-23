@@ -91,10 +91,11 @@ pub enum PolicyError {
 /// A git repository the session may fetch from and push to. Shown as
 /// `github.com/owner/name` in lower case, which is how GitHub compares them.
 ///
-/// Nothing here decides yet whether a remote URL names one of these. That comes with
-/// the git proxy in M3. Until then do not compare a URL with the text shown here:
-/// `https://github.com/Owner/Name.git` and `git@github.com:owner/name` are the same
-/// repository and neither is that text.
+/// Outside this crate every value stands for a listed repository: [`Policy::parse`] and
+/// [`push::Request::read`](crate::push::Request::read) are where they come from. The latter
+/// is also what decides whether a request names one. Do not compare a URL with the text
+/// shown here: `https://github.com/Owner/Name.git` is the same repository and is not that
+/// text.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Repository {
     owner: String,
@@ -109,6 +110,15 @@ impl Repository {
         else {
             return None;
         };
+        let repository = Self::new(owner, name)?;
+        host.eq_ignore_ascii_case("github.com")
+            .then_some(repository)
+    }
+
+    /// `name` comes without the `.git` that a URL may add. GitHub compares owner and name
+    /// without case, takes `.git` off once and only in lower case (measured 2026-12-23 with
+    /// `git/git`). What still ends in it here, in any case, names nothing.
+    pub(crate) fn new(owner: &str, name: &str) -> Option<Self> {
         let is_name = |part: &str, longest: usize| {
             !matches!(part, "" | "." | "..")
                 && part.len() <= longest
@@ -118,11 +128,13 @@ impl Repository {
         };
         let (owner, name) = (owner.to_ascii_lowercase(), name.to_ascii_lowercase());
         // The lengths are GitHub's own limits.
-        let accepted = host.eq_ignore_ascii_case("github.com")
-            && is_name(&owner, 39)
-            && is_name(&name, 100)
-            && !name.ends_with(".git");
+        let accepted = is_name(&owner, 39) && is_name(&name, 100) && !name.ends_with(".git");
         accepted.then_some(Self { owner, name })
+    }
+
+    /// The path on github.com of something below this repository.
+    pub(crate) fn path(&self, below: &str) -> String {
+        format!("/{}/{}.git/{below}", self.owner, self.name)
     }
 }
 
@@ -245,7 +257,8 @@ impl Policy {
         &self.paths.denied
     }
 
-    /// See [`Repository`]: there is no matcher for these before M3.
+    /// Whether a request is for one of these is decided by
+    /// [`push::Request::read`](crate::push::Request::read).
     pub fn repositories(&self) -> &BTreeSet<Repository> {
         &self.repositories
     }
