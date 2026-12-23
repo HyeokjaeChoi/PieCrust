@@ -31,7 +31,8 @@
 //!
 //! Code inside the sandbox can forge everything pi says. So the state decides what to draw and
 //! when to give up on an abort, and nothing else. Only [`Handle::end`] and the end of this
-//! process are sure to stop what runs inside.
+//! process are sure to stop what runs inside. PieCrust's own words are an item of their own
+//! ([`Item::Announcement`](piecrust_core::Item::Announcement)), which pi cannot make.
 #![forbid(unsafe_code)]
 
 mod programs;
@@ -199,7 +200,10 @@ impl Loop {
                 // Whoever wrote to it is dead. A survivor could hold it open for ever.
                 let said = timeout(Duration::from_secs(1), said).await;
                 let said = said.ok().and_then(Result::ok).unwrap_or_default();
-                self.explain(format!("pi ended by itself. {said}"));
+                self.explain("pi ended by itself.".to_owned());
+                if !said.is_empty() {
+                    drop(self.step(Event::HarnessStderr(said)));
+                }
             }
             Reason::IgnoredAbort => {
                 self.explain("pi did not stop in time, so PieCrust ended the session.".to_owned());
@@ -240,9 +244,9 @@ impl Loop {
         ended
     }
 
-    /// Leaves a line in the transcript for the user.
+    /// Leaves a line of PieCrust's own in the transcript.
     fn explain(&mut self, text: String) {
-        drop(self.step(Event::Problem(text)));
+        drop(self.step(Event::Announced(text)));
     }
 
     async fn until_over(&mut self, started: &Started) -> Reason {

@@ -308,5 +308,6 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-08 | `cp08_harness_that_ignores_an_abort_runs_on` | macos |
 | CP-08 | `cp08_stopped_watcher_holds_an_abort` | macos |
 | CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
+| CP-09 | `cp09_code_inside_speaks_as_piecrust` | macos |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |

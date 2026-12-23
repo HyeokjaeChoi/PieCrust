@@ -49,11 +49,12 @@ async fn up(root: &Root) -> Tried<File> {
     listen(root.0.join("a/ws/alive")).await
 }
 
-fn problems(session: &Session) -> Vec<&str> {
+/// What PieCrust itself tells the user.
+fn announced(session: &Session) -> Vec<&str> {
     let items = session.transcript().iter();
     items
         .filter_map(|(_, item)| match item {
-            Item::Problem(text) => Some(text.as_str()),
+            Item::Announcement(text) => Some(text.as_str()),
             _ => None,
         })
         .collect()
@@ -125,7 +126,7 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         open.submit("go on").await?;
         // Nobody asked for the end: the session noticed it.
         same("ended", open.over().await?, Ended::SurvivorsPossible)?;
-        let told = problems(&session.borrow()).join("\n");
+        let told = announced(&session.borrow()).join("\n");
         check(
             told.contains("Something may still run"),
             "what the user is told",
@@ -299,7 +300,7 @@ pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
         open.until(Turn::Running).await?;
         open.handle.abort().await;
         let session = open.until(Turn::Ended).await?;
-        let told = problems(&session).join("\n");
+        let told = announced(&session).join("\n");
         check(
             told.contains("watches the sandbox"),
             "what the user is told",
@@ -330,7 +331,7 @@ pub(crate) fn cp08_harness_that_ignores_an_abort_runs_on() -> Tried {
         let session = open.until(Turn::Ended).await?;
         same(
             "what the user is told",
-            problems(&session),
+            announced(&session),
             vec!["pi did not stop in time, so PieCrust ended the session."],
         )?;
         same("alive", &*hear(alive).await?, "")?;

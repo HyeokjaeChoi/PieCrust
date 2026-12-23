@@ -52,6 +52,8 @@ fn lines(session: &Session) -> Vec<String> {
         Item::Dismissed(text) => format!("dismissed {}", text.as_str()),
         Item::Notice(text) => format!("notice {}", text.as_str()),
         Item::Problem(text) => format!("problem {}", text.as_str()),
+        Item::HarnessStderr(text) => format!("stderr {}", text.as_str()),
+        Item::Announcement(text) => format!("announcement {}", text.as_str()),
     };
     session
         .transcript()

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use piecrust_boundary::{Outside, Start};
+use piecrust_core::Item;
 
 fn main() -> ExitCode {
     match run() {
@@ -65,6 +66,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         let written = piecrust_session::one_turn(&handle, prompt, &mut io::stdout()).await;
         handle.end().await;
         ended.await?;
+        // On stderr and last, when nothing from inside can follow.
+        for (_, item) in handle.session().borrow().transcript().iter() {
+            if let Item::Announcement(text) = item {
+                writeln!(io::stderr(), "piecrust-session: {}", text.as_str())?;
+            }
+        }
         Ok(written?)
     })
 }
