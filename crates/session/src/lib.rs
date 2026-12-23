@@ -36,6 +36,7 @@
 #![forbid(unsafe_code)]
 
 mod programs;
+mod stop;
 mod turn;
 
 use std::io::{self, Read, Write};
@@ -51,7 +52,8 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
 
 pub use programs::programs;
-pub use turn::one_turn;
+pub use stop::told_to_stop;
+pub use turn::{one_session, one_turn};
 
 /// One read of a pipe.
 const READ: usize = 64 << 10;

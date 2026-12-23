@@ -15,7 +15,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use piecrust_boundary::{Outside, Start};
-use piecrust_core::Item;
 
 fn main() -> ExitCode {
     match run() {
@@ -59,22 +58,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let done = runtime.block_on(async {
-        let started = piecrust_boundary::start(start).await;
-        let (handle, ended) =
-            piecrust_session::open(started.map_err(|refusal| refusal.to_string())?);
-        let written = piecrust_session::one_turn(&handle, prompt, &mut io::stdout()).await;
-        handle.end().await;
-        ended.await?;
-        // On stderr and last, when nothing from inside can follow.
-        for (_, item) in handle.session().borrow().transcript().iter() {
-            if let Item::Announcement(text) = item {
-                writeln!(io::stderr(), "piecrust-session: {}", text.as_str())?;
-            }
-        }
-        Ok(written?)
-    });
-    // A start that hung may still wait for the disk, and nobody waits for it.
+    let done = runtime.block_on(piecrust_session::one_session(start, prompt, io::stdout()));
+    // A start that hung may still wait for the disk, or the output for its reader. Nobody waits
+    // for them.
     runtime.shutdown_background();
-    done
+    let (own_words, written) = done?;
+    for own in own_words {
+        writeln!(io::stderr(), "piecrust-session: {own}")?;
+    }
+    Ok(written?)
 }
