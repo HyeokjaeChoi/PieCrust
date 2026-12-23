@@ -13,8 +13,10 @@ use piecrust_core::{Event, Item, Session, Text, Turn, step};
 use piecrust_protocol::{Attached, MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
 use piecrust_testkit::{Block, Reply};
 
-use super::cp08::harness;
-use super::fixture::{PATIENCE, Root, Tried, bash, check, done, entries, outside, said, same};
+use super::cp08::{go, harness};
+use super::fixture::{
+    PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
+};
 use super::ui::{Home, Raw, Ui, hello, list, told, words};
 
 pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried {
@@ -390,44 +392,60 @@ pub(crate) fn cp11_process_of_another_build_is_not_noticed() -> Tried {
     link.commands.try_send(Command::End).map_err(said)
 }
 
-/// A harness that counts aloud, each number in a write of its own, until it gets a prompt. Then
-/// it says one last thing and rests.
-fn counting(root: &Root) -> Tried<PathBuf> {
-    harness(
-        root,
-        r#"say() { echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"'"$1"'"}'; }
-        i=0; while :; do i=$((i + 1)); say $i; done &
+/// How far the harness below counts at a time. No UI that reads is cut for being this far behind,
+/// however slow the machine is.
+const BURST: usize = 500;
+
+/// Gives the home a harness that counts aloud, each number in a write of its own, and waits for
+/// [`go`] before each burst. After `quiet` it takes a prompt, says one last thing and rests.
+fn counting(home: &Home, root: &Root) -> Tried {
+    named_pipe(&home.place.path("ws/go"))?;
+    let script = r#"say() { echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"'"$1"'"}'; }
+        i=0; while read -r word < go && [ "$word" != quiet ]; do
+            for _ in $(seq BURST); do i=$((i + 1)); say $i; done
+        done
         read -r prompt
-        kill $!; wait
         say 'the end'
         echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
         echo '{"type":"agent_start"}'
         echo '{"type":"agent_settled","aborted":false}'
-        exec sleep 1000"#,
-    )
+        exec sleep 1000"#;
+    home.node(&harness(
+        root,
+        &script.replace("BURST", &BURST.to_string()),
+    )?)
 }
 
-/// Reads as many messages as no UI may be behind, with what the system keeps of a connection.
-fn read_past_the_limit(raw: &mut Raw) -> Tried {
-    for _ in 0..3000 {
-        check(
-            matches!(raw.receive()?, Some(ToUi::Events { .. })),
-            "events",
-            &raw.stream,
-        )?;
+/// Reads more messages than any UI may be behind, with all that the system and the client keep of
+/// a connection. Then the counting is over.
+fn read_past_the_limit(home: &Home, raw: &mut Raw) -> Tried {
+    let (mut messages, mut number) = (0, 0);
+    while messages < 6000 {
+        go(home)?;
+        number += BURST;
+        let last = Event::Notice(number.to_string());
+        loop {
+            let Some(ToUi::Events { events, .. }) = raw.receive()? else {
+                return Err(format!("no events after {messages} messages"));
+            };
+            messages += 1;
+            if events.contains(&last) {
+                break;
+            }
+        }
     }
-    Ok(())
+    fs::write(home.place.path("ws/go"), "quiet\n").map_err(said)
 }
 
 pub(crate) fn cp11_ui_that_does_not_read_holds_the_session() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
-    home.node(&counting(&root)?)?;
+    counting(&home, &root)?;
     let ui = home.open(home.new_session())?;
     let mut deaf = Raw::attach(&home, &ui.id)?;
     let mut reads = Raw::attach(&home, &ui.id)?;
     // This one does not notice.
-    read_past_the_limit(&mut reads)?;
+    read_past_the_limit(&home, &mut reads)?;
     // Only some of it was kept for the one that did not read, and then it was cut.
     let mut kept = 0;
     while let Some(message) = deaf.receive()? {
@@ -442,10 +460,12 @@ pub(crate) fn cp11_ui_that_does_not_read_holds_the_session() -> Tried {
 pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
-    home.node(&counting(&root)?)?;
+    counting(&home, &root)?;
     let mut sleeps = home.open(home.new_session())?;
     let mut reads = Raw::attach(&home, &sleeps.id)?;
-    read_past_the_limit(&mut reads)?;
+    read_past_the_limit(&home, &mut reads)?;
+    // One that comes and leaves now is not the one that was cut.
+    drop(Raw::attach(&home, &sleeps.id)?);
     reads.send(&ToSession::Submit("stop".to_owned()))?;
     // Now the only UI is one that was cut and has not come back, and the session rests. It has
     // to wait.

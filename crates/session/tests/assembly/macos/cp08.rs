@@ -550,7 +550,7 @@ pub(crate) fn cp08_flood_from_the_harness_holds_off_the_deadline() -> Tried {
 }
 
 /// Lets the command inside go on, which waits for a word on the named pipe `go`.
-fn go(home: &Home) -> Tried {
+pub(crate) fn go(home: &Home) -> Tried {
     fs::write(home.place.path("ws/go"), "go\n").map_err(said)
 }
 
