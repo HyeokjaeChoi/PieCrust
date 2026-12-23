@@ -17,7 +17,8 @@
 //! One loop owns the [`Session`] and is the only code that changes it, with `core::step`. It
 //! takes what pi wrote and what people ask for from two bounded queues, and gives what pi must
 //! be told to a third. A thread per pipe does the blocking reading and writing, so pi can never
-//! hold up the loop, and a pi that is not read never stops for longer than the loop takes.
+//! hold up the loop, and a pi that is not read never stops for longer than the loop takes. The
+//! loop has a thread too, so a flood of large records holds up nothing else on the runtime.
 //!
 //! When pi comes to rest, the loop waits until the sandbox has settled: after an abort nothing
 //! that the stopped run started is left inside. What an earlier run left there on purpose, a
@@ -61,8 +62,9 @@ pub use turn::{one_session, one_turn};
 
 /// One read of a pipe.
 const READ: usize = 64 << 10;
-/// Reads that wait for the loop. A read is at most [`READ`] bytes, so this bounds what is held.
-const WAITING_READS: usize = 16;
+/// Reads that wait for the loop, decoded. One can end a record of
+/// [`MAX_LINE`](piecrust_pi::MAX_LINE) bytes, so this bounds the bytes that wait as well.
+const WAITING_READS: usize = 1;
 /// Writes that wait for pi. All that follows from one read is one write.
 const WAITING_WRITES: usize = 64;
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
@@ -73,7 +75,11 @@ const SHOWN_STDERR: usize = 4 << 10;
 const LOGGED: usize = 64;
 
 /// Records as one read of pi's stdout gave them.
-type Records = Vec<Result<Event, Rejected>>;
+struct Records {
+    decoded: Vec<Result<Event, Rejected>>,
+    /// They took more than one read. Working through them can take long.
+    large: bool,
+}
 
 enum Command {
     /// Hands the text back when the session cannot take it.
@@ -168,8 +174,10 @@ struct Loop {
     logged: usize,
 }
 
-/// Runs the session on a task of its own. The task returns when nothing of the session is left;
-/// [`Turn::Ended`] shows from then on. Call it inside the runtime that the proxy lives on.
+/// Runs the session on a thread of its own, so that a flood from inside holds up nothing else. The
+/// task returns when nothing of the session is left; [`Turn::Ended`] shows from then on. Call it
+/// inside the runtime that the proxy lives on, and end the session before that runtime goes: a
+/// runtime that is dropped waits for the end.
 pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
     let (commands_in, commands) = mpsc::channel(8);
     let (records_in, records) = mpsc::channel(WAITING_READS);
@@ -213,7 +221,9 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         commands: commands_in,
         session: seen,
     };
-    (handle, tokio::spawn(running.run(started, said)))
+    let runtime = tokio::runtime::Handle::current();
+    let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
+    (handle, ended)
 }
 
 impl Loop {
@@ -389,15 +399,18 @@ impl Loop {
 
     /// Changes the state by one event. Returns the bytes that pi must be told.
     fn step(&mut self, event: Event) -> Vec<u8> {
-        self.take(vec![Ok(event)])
+        self.take(Records {
+            decoded: vec![Ok(event)],
+            large: false,
+        })
     }
 
     /// The one place where the state changes.
     fn take(&mut self, records: Records) -> Vec<u8> {
         let mut told = Vec::new();
         let (logged, aborted, rested) = (&mut self.logged, self.aborted, &mut self.rested);
-        self.session.send_modify(|session| {
-            for record in records {
+        let change = |session: &mut Session| {
+            for record in records.decoded {
                 match record {
                     Ok(event) => {
                         let before = session.turn();
@@ -417,7 +430,15 @@ impl Loop {
                     Err(rejected) => log(logged, &rejected),
                 }
             }
-        });
+        };
+        if records.large {
+            // Aside, because whoever looks at the session waits while it is changed in place.
+            let mut session = self.session.borrow().clone();
+            change(&mut session);
+            drop(self.session.send_replace(session));
+        } else {
+            self.session.send_modify(change);
+        }
         told
     }
 }
@@ -449,9 +470,15 @@ fn log(logged: &mut usize, rejected: &Rejected) {
 fn read_records(mut stdout: ChildStdout, records: &mpsc::Sender<Records>) {
     let mut decoder = Decoder::default();
     let mut buffer = vec![0; READ];
+    let mut taken = 0_usize;
     while let Some(read) = read_some(&mut stdout, &mut buffer) {
+        taken = taken.saturating_add(read.len());
         let decoded = decoder.feed(read);
-        if !decoded.is_empty() && records.blocking_send(decoded).is_err() {
+        if decoded.is_empty() {
+            continue;
+        }
+        let large = std::mem::take(&mut taken) > READ;
+        if records.blocking_send(Records { decoded, large }).is_err() {
             return;
         }
     }

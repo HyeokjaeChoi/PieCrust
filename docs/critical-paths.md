@@ -86,6 +86,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-09 | `cp09_each_kind_of_record_is_misread` | all |
 | CP-09 | `cp09_half_a_surrogate_pair_loses_the_message` | all |
 | CP-09 | `cp09_endless_line_fills_memory_or_hides_the_next_record` | all |
+| CP-09 | `cp09_message_of_countless_parts_is_taken_apart` | all |
 | CP-09 | `cp09_text_breaks_out_of_the_command_sent_to_pi` | all |
 | CP-09 | `cp09_result_depends_on_how_the_bytes_were_cut` | all |
 | CP-09 | `cp09_real_pi_says_something_we_do_not_understand` | macos |
@@ -352,5 +353,6 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-08 | `cp08_stopped_watcher_holds_an_abort` | macos |
 | CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
 | CP-09 | `cp09_code_inside_speaks_as_piecrust` | macos |
+| CP-09 | `cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory` | macos |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |

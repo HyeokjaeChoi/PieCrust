@@ -4,8 +4,10 @@
 //! repeated one.
 
 use std::borrow::Cow;
+use std::fmt;
 
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer};
+use serde::de::{Deserializer, Error, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -13,6 +15,9 @@ use crate::Rejected;
 
 /// Ids are kept or sent back, so they must be short.
 const MAX_ID: usize = 1024;
+/// Parts of one message. pi's have some tens at most, and an empty one takes many times the bytes
+/// of its JSON.
+const MAX_PARTS: usize = 4096;
 /// How much of an unknown name is reported.
 const MAX_NAME: usize = 64;
 
@@ -122,7 +127,7 @@ fn message_end(line: &str) -> Result<Option<Event>, Rejected> {
             };
             let blocks = message
                 .content
-                .map(|content| parse::<Vec<Part<'_>>>(content.get(), KIND))
+                .map(|content| parts(content.get(), KIND))
                 .transpose()?
                 .unwrap_or_default()
                 .into_iter()
@@ -224,6 +229,34 @@ fn parse<'a, T: Deserialize<'a>>(json: &'a str, kind: &'static str) -> Result<T,
     serde_json::from_str(json).map_err(|_| Rejected::Malformed(kind))
 }
 
+/// The parts of a message, or nothing if there are more than [`MAX_PARTS`].
+fn parts<'a>(json: &'a str, kind: &'static str) -> Result<Vec<Part<'a>>, Rejected> {
+    struct Few;
+
+    impl<'de> Visitor<'de> for Few {
+        type Value = Vec<Part<'de>>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "a list of at most {MAX_PARTS} parts")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Self::Value, A::Error> {
+            let mut parts = Vec::new();
+            while let Some(part) = list.next_element()? {
+                if parts.len() == MAX_PARTS {
+                    return Err(A::Error::invalid_length(MAX_PARTS + 1, &self));
+                }
+                parts.push(part);
+            }
+            Ok(parts)
+        }
+    }
+
+    let mut json = serde_json::Deserializer::from_str(json);
+    json.deserialize_seq(Few)
+        .map_err(|_| Rejected::Malformed(kind))
+}
+
 fn id(id: String, kind: &'static str) -> Result<String, Rejected> {
     if id.len() <= MAX_ID {
         Ok(id)
@@ -264,7 +297,7 @@ fn content_text(content: Option<&RawValue>, kind: &'static str) -> Result<String
         return parse(content, kind);
     }
     let mut text = String::new();
-    for part in parse::<Vec<Part<'_>>>(content, kind)? {
+    for part in parts(content, kind)? {
         if !text.is_empty() {
             text.push('\n');
         }

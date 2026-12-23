@@ -72,6 +72,7 @@ tests! {
     cp09:
         cp06_session_runs_on_without_its_way_out
         cp09_code_inside_speaks_as_piecrust
+        cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
     git:
