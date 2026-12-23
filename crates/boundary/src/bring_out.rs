@@ -377,6 +377,12 @@ impl Commits {
         self.0.lock().is_ok_and(|session| session.host.uses_lfs())
     }
 
+    /// Of the git that reads the session's repository.
+    pub fn git_version(&self) -> String {
+        let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        session.host.version.clone()
+    }
+
     /// The git directory of the user that the commits belong to.
     pub fn repository(&self) -> PathBuf {
         let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);

@@ -27,7 +27,7 @@ const COMMITS: usize = 100;
 const KEPT: usize = 50;
 const PUSHES: usize = 20;
 /// Files of one commit.
-const FILES: usize = 50;
+const FILES: usize = 5;
 /// Letters of one line. A subject and the name of a file have no limit in git.
 const LINE: usize = 300;
 const LOG_LIMIT: u64 = 8 << 20;

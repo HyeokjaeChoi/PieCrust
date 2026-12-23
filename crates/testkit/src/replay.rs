@@ -417,7 +417,8 @@ fn found(ask: &Ask) -> Found {
             diff: Text::new(&fixtures::large_diff(2, 3)),
             cut: None,
         })),
-        Ask::Git => Found::Git(Ok(fixtures::git())),
+        Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
+        Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
     }
 }
 

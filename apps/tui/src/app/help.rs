@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 use crate::app::menu::MENU;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
+use crate::shared::scroll::Scroll;
 use crate::shared::text::{indent, paint, paint_clipped, row};
 use crate::shared::{Reply, keys, theme};
 
@@ -90,10 +91,7 @@ fn rows() -> Vec<(Vec<&'static str>, String)> {
 }
 
 #[derive(Default)]
-struct Help {
-    top: usize,
-    height: usize,
-}
+struct Help(Scroll);
 
 impl Overlay for Help {
     fn title(&self) -> &'static str {
@@ -105,39 +103,30 @@ impl Overlay for Help {
     }
 
     fn hints(&self) -> Vec<Key> {
-        let more = self.top + self.height < rows().len();
-        more.then(|| keys::DOWN.to("아래로")).into_iter().collect()
+        self.0.hint().into_iter().collect()
     }
 
     fn key(&mut self, key: &KeyEvent) -> Reply {
-        let top = if keys::UP.is(key) || keys::PAGE_UP.is(key) {
-            self.top.saturating_sub(1)
-        } else if keys::DOWN.is(key) || keys::PAGE_DOWN.is(key) {
-            (self.top + 1).min(rows().len().saturating_sub(self.height))
-        } else {
-            return Reply::Nothing;
-        };
-        let moved = top != self.top;
-        self.top = top;
-        Reply::redraw_if(moved)
+        self.0.key(key)
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
         let buffer = frame.buffer_mut();
         let area = indent(area, theme::INDENT);
         // The first row stays empty, as in the list of sessions.
-        self.height = usize::from(area.height).saturating_sub(1);
-        let shown = rows().into_iter().enumerate().skip(self.top);
-        for (at, (labels, words)) in shown.take(self.height) {
-            let place = row(area, at - self.top + 1);
+        let rows = rows();
+        self.0
+            .fit(rows.len(), usize::from(area.height).saturating_sub(1));
+        for (at, (labels, words)) in self.0.shown(&rows) {
+            let place = row(area, at + 1);
             let mut x = place.x;
-            for label in &labels {
+            for label in labels {
                 let rest = indent(place, x - place.x);
                 x = paint(buffer, rest, label, theme::ACCENT) + 1;
             }
             let free = labels.is_empty() && !words.starts_with('/');
             let words_from = if free { 0 } else { LABELS };
-            paint_clipped(buffer, indent(place, words_from), &words, theme::PLAIN);
+            paint_clipped(buffer, indent(place, words_from), words, theme::PLAIN);
         }
     }
 }

@@ -68,6 +68,7 @@ pub mod approvals;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+mod environment;
 pub mod host_command;
 #[cfg(target_os = "macos")]
 pub mod index;
@@ -84,6 +85,8 @@ mod run_dir;
 mod shim;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
+#[cfg(target_os = "macos")]
+mod versions;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -94,6 +97,7 @@ pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+pub use environment::Surroundings;
 pub use host_command::UserEnvironment;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;

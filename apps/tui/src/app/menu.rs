@@ -3,7 +3,7 @@
 use crossterm::event::KeyEvent;
 
 use crate::app::help;
-use crate::pages::diff;
+use crate::pages::{diff, environment};
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
 
@@ -11,6 +11,7 @@ use crate::shared::{Place, keys};
 /// `pages`.
 pub(crate) const MENU: &[Entry] = &[
     diff::ENTRY,
+    environment::ENTRY,
     Entry {
         names: ["세션", "sessions"],
         key: Some(keys::SESSIONS),

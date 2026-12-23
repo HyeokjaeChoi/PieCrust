@@ -25,7 +25,11 @@ impl Handle {
                 let commits = self.commits.clone();
                 // Not from inside: only the journal says what was pushed.
                 let pushes = self.approvals.pushes().await;
-                Found::Git(beside(move || commits?.git(pushes?, LOOK_TIME)).await)
+                Found::Git(beside(move || commits?.git(pushes?, LOOK_TIME).map(Box::new)).await)
+            }
+            Ask::Environment => {
+                let surroundings = self.surroundings.clone();
+                Found::Environment(beside(move || surroundings.environment().map(Box::new)).await)
             }
         }
     }

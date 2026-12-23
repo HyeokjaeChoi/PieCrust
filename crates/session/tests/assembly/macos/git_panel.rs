@@ -395,7 +395,7 @@ pub(crate) fn cp09_commit_without_an_end_holds_up_the_git_panel() -> Tried {
     let (_started, commits) = machine.session(wide)?;
     let git = look(&commits)?;
     let wide = git.commits.first().ok_or("no commit")?;
-    same("files", wide.wrote.files.len(), 50)?;
+    same("files", wide.wrote.files.len(), 5)?;
     check(
         git.cut.is_some() && wide.wrote.more_files > 1000,
         "cut",
@@ -412,7 +412,7 @@ pub(crate) fn answered(ui: &mut Ui) -> Tried<Git> {
     ui.send(Command::Ask(Ask::Git))?;
     loop {
         if let Update::Found(_, Found::Git(found)) = ui.next()? {
-            return found.map_err(|why| why.as_str().to_owned());
+            return found.map(|git| *git).map_err(|why| why.as_str().to_owned());
         }
     }
 }

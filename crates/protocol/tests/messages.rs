@@ -11,8 +11,8 @@ use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text,
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::{
-    Ask, Attached, Broken, Changes, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI,
-    PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
+    Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
+    MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -298,6 +298,45 @@ fn session() -> Session {
     after(&events)
 }
 
+fn environment() -> Environment {
+    let one = |text| vec![Text::new(text)];
+    Environment {
+        sandbox: Text::new("box"),
+        workspace: Text::new("/w"),
+        write: one("/write"),
+        read: one("/read"),
+        domains: one("*.listed.example"),
+        approved: one("approved.example"),
+        repositories: one("github.com/a/b"),
+        ports: vec![5432],
+        programs: vec![(Text::new("node"), Text::new("24.0.0"))],
+    }
+}
+
+#[test]
+fn cp15_ui_hides_something_that_is_open() {
+    let sections = environment().sections();
+    let lines: Vec<&str> = sections
+        .iter()
+        .flat_map(|part| &part.lines)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "box",
+            "/w",
+            "/write",
+            "/read",
+            "*.listed.example",
+            "approved.example",
+            "github.com/a/b",
+            "localhost:5432",
+            "node 24.0.0",
+        ]
+    );
+}
+
 fn found(ask: Ask, found: Found) -> ToUi {
     ToUi::Found { ask, found }
 }
@@ -407,6 +446,7 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Abort(2),
         ToSession::Order(Order::Model("m".into())),
         ToSession::Ask(Ask::Changes),
+        ToSession::Ask(Ask::Environment),
         answer(1, Answer::Approve),
         answer(0, Answer::Deny),
         ToSession::Pong,
@@ -431,6 +471,11 @@ fn cp11_message_changes_without_a_new_version() {
         changes(Some(Text::new("long"))),
         changes(None),
         failed(Ask::Changes),
+        found(
+            Ask::Environment,
+            Found::Environment(Ok(Box::new(environment()))),
+        ),
+        failed(Ask::Environment),
     ];
     let report = |report| ToUi::Events {
         first: 3,
@@ -440,16 +485,15 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.extend(approvals().into_iter().map(ToUi::Approval));
     to_ui.push(ToUi::Refused(Text::new("no key")));
     to_ui.push(ToUi::Ping);
-    to_ui.push(found(Ask::Git, Found::Git(Ok(git()))));
-    to_ui.push(found(Ask::Git, Found::Git(Ok(Git::default()))));
+    to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
+    to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
     to_ui.push(failed(Ask::Git));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
-            ToSession::Ask(Ask::Changes) => {}
-            ToSession::Ask(Ask::Git) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -459,8 +503,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
-                Found::Changes(_) => {}
-                Found::Git(_) => {}
+                Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
             },
         }
     }

@@ -7,6 +7,7 @@
 //! An approval is not a panel. It covers all of them.
 
 mod changes;
+mod environment;
 mod sessions;
 
 use std::cell::Cell;
@@ -59,18 +60,20 @@ pub(super) struct Place {
 }
 
 /// In the order of their icons.
-pub(super) static PANELS: &[Panel] = &[sessions::PANEL, changes::PANEL];
+pub(super) static PANELS: &[Panel] = &[sessions::PANEL, changes::PANEL, environment::PANEL];
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
     changes: Diff,
+    environment: environment::Page,
 }
 
 impl Beside {
     pub(super) fn arrived(&mut self, found: Found) {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
+            Found::Environment(found) => self.environment.0 = Some(found),
         }
     }
 }
@@ -282,7 +285,7 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, sessions};
+    use super::{El, Icon, Panel, Side, Sign, changes, environment, sessions};
     use crate::shared::kit::el;
     use crate::shared::kit::planned::{BOOK, BRANCH, FOLDERS, PLUG, TERMINAL};
 
@@ -306,14 +309,15 @@ pub(super) mod planned {
         }
     }
 
-    pub(crate) static PLANNED: [Panel; 7] = [
+    pub(crate) static PLANNED: [Panel; 8] = [
         sessions::PANEL,
         panel("files", "파일", &FOLDERS, "E"),
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
             ..changes::PANEL
         },
-        panel("environment", "실행 환경과 브랜치", &BRANCH, "G"),
+        environment::PANEL,
+        panel("git", "브랜치", &BRANCH, "B"),
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
             ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")

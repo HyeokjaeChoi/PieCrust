@@ -58,6 +58,8 @@ pub struct Host {
     common: PathBuf,
     /// Tells this directory from one that takes its place.
     inode: u64,
+    /// Of git, without the words before it.
+    pub(crate) version: String,
     /// `sha1` or `sha256`.
     pub(crate) format: String,
     /// The full name of the checked-out branch.
@@ -324,6 +326,7 @@ impl Host {
             git_dir: git_dir.to_owned(),
             common: common.to_owned(),
             inode: fs::metadata(git_dir).map_err(at(git_dir))?.ino(),
+            version: String::new(),
             format: String::new(),
             branch: None,
             start: None,
@@ -333,6 +336,7 @@ impl Host {
         if !new_enough(&version) {
             return Err(Unusable::Without(WithoutGit::OldGit(version)));
         }
+        host.version = version.trim_start_matches("git version ").to_owned();
         host.format = host
             .run(&["rev-parse", "--show-object-format"])?
             .line()
@@ -704,6 +708,7 @@ impl Host {
             git_dir: path("git-dir")?,
             common: path("common")?,
             inode: text("inode")?.parse().ok()?,
+            version: String::new(),
             // It goes into the settings of the empty repository.
             format: text("format").filter(|format| ["sha1", "sha256"].contains(&&**format))?,
             branch: text("branch"),

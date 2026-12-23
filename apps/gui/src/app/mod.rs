@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
-use piecrust_client::approval::Answer;
+use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::{
     Ask, Command, Desk, Found, LayoutFile, Link, Open, SessionEntry, State, Update,
 };
@@ -233,11 +233,7 @@ impl App {
                 }
                 // The run may have changed what is on the page.
                 if settled {
-                    for panel in self.layout.on(Side::Right) {
-                        if panel.sign.is_some() || self.layout.shows(panel) {
-                            (panel.read)(self);
-                        }
-                    }
+                    self.read_again();
                 }
             }
             Update::Returned(prompt) => {
@@ -249,6 +245,10 @@ impl App {
             Update::Found(_, found) => self.beside.arrived(found),
             Update::Sessions(entries) => self.listed(entries),
             Update::Approval(event) => {
+                // What was approved may have changed it, too.
+                if matches!(event, Decision::Ended { .. }) {
+                    self.read_again();
+                }
                 let was_open = self.approval.is_open();
                 // Whoever writes goes on writing, and opens it from the row below.
                 if self.approval.take(event) && !self.chat.has_draft() {
@@ -419,6 +419,15 @@ impl App {
             self.beside.arrived(Found::failed(&ask, Text::new(why)));
         }
         sent.is_ok()
+    }
+
+    /// What the open panel on the right shows, and what the icons there say.
+    fn read_again(&mut self) {
+        for panel in self.layout.on(Side::Right) {
+            if panel.sign.is_some() || self.layout.shows(panel) {
+                (panel.read)(self);
+            }
+        }
     }
 
     /// What the icon of a panel does, and its shortcut.

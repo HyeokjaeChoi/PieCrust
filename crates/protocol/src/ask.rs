@@ -8,6 +8,7 @@
 use piecrust_core::{Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
+use crate::Environment;
 use crate::git::Git;
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
@@ -17,6 +18,7 @@ use crate::git::Git;
 #[serde(deny_unknown_fields)]
 pub enum Ask {
     Changes,
+    Environment,
     Git,
 }
 
@@ -25,13 +27,15 @@ pub enum Ask {
 #[serde(deny_unknown_fields)]
 pub enum Found {
     Changes(Result<Changes, Text>),
-    Git(Result<Git, Text>),
+    Environment(Result<Box<Environment>, Text>),
+    Git(Result<Box<Git>, Text>),
 }
 
 impl Found {
     pub fn failed(ask: &Ask, why: Text) -> Self {
         match ask {
             Ask::Changes => Self::Changes(Err(why)),
+            Ask::Environment => Self::Environment(Err(why)),
             Ask::Git => Self::Git(Err(why)),
         }
     }
