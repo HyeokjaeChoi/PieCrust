@@ -34,6 +34,8 @@ pub(crate) enum Reply {
     Say(&'static str),
     /// Puts the words for a file into the message that is being written, and goes there.
     Mention(String),
+    /// Back to the chat, with this in the input behind what is there. The user sends it or not.
+    Write(&'static str),
     /// Back to the chat.
     Leave,
 }

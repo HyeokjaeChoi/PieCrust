@@ -66,6 +66,7 @@ pub(crate) const DIFF: Key = key("Ctrl+T", "변경", &[(KeyCode::Char('t'), CTRL
 pub(crate) const ENVIRONMENT: Key = key("Ctrl+G", "환경", &[(KeyCode::Char('g'), CTRL)]);
 pub(crate) const FILES: Key = key("Ctrl+F", "파일", &[(KeyCode::Char('f'), CTRL)]);
 pub(crate) const MENTION: Key = key("Tab", "대화에 넣기", &[(KeyCode::Tab, NONE)]);
+pub(crate) const GIT: Key = key("Ctrl+R", "브랜치", &[(KeyCode::Char('r'), CTRL)]);
 pub(crate) const HELP: Key = key(
     "?",
     "도움말",

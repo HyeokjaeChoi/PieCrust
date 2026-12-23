@@ -1,8 +1,9 @@
 //! Conversations and diffs that both UIs replay, so that their tests can expect the same.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
+use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_core::status::{Command, Context, Effort, Model, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
@@ -253,6 +254,110 @@ pub fn large_diff(files: usize, lines: usize) -> String {
         diff += &format!("-짧은 끝 {file}\n+{}끝{file}\n", "긴 줄 ".repeat(2000));
     }
     diff
+}
+
+/// A commit in every place, pushes with every result, and commits that an earlier session kept.
+pub fn git() -> Git {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let id = |number: u8| Text::new(&format!("{number:02x}").repeat(20));
+    let wrote = |subject: &str, minutes: u64, files: &[&str]| Wrote {
+        subject: Text::new(subject),
+        time: now.saturating_sub(minutes * 60),
+        files: files.iter().map(|file| Text::new(file)).collect(),
+        more_files: 0,
+    };
+    let commit = |number, place, pushed, wrote| Commit {
+        id: id(number),
+        place,
+        pushed,
+        wrote,
+    };
+    let kept = |number, ours, stash, wrote| Kept {
+        id: id(number),
+        ours,
+        stash,
+        wrote,
+    };
+    let push = |number, branch: &str, ended| Push {
+        repository: Text::new("github.com/owner/parser"),
+        branch: Text::new(branch),
+        id: id(number),
+        ended,
+    };
+    let because = "세션이 시작한 branch가 아닙니다";
+    Git {
+        branch: Some(Text::new("main")),
+        head: Some(id(0xb3)),
+        upstream: Some(Upstream {
+            name: Text::new("origin/main"),
+            apart: Some((2, 1)),
+        }),
+        commits: vec![
+            commit(
+                0xe6,
+                Place::Session,
+                false,
+                wrote("큰 파일을 읽는 시간을 잰다", 0, &["benches/read.rs"]),
+            ),
+            commit(
+                0xd5,
+                Place::Kept(Some(Text::new(because))),
+                false,
+                wrote("다른 방법을 시험한다", 4, &["src/lexer.rs"]),
+            ),
+            commit(
+                0xc4,
+                Place::Loose,
+                false,
+                wrote("줄 번호를 고쳐 본다", 9, &["src/parser.rs"]),
+            ),
+            commit(
+                0xb3,
+                Place::Branch,
+                false,
+                wrote(
+                    "파서가 Windows 줄바꿈을 남기지 않게 한다",
+                    12,
+                    &["src/parser.rs", "src/parser/lines.rs", "tests/lines.rs"],
+                ),
+            ),
+            commit(
+                0xa2,
+                Place::Branch,
+                true,
+                wrote("줄 나누기 테스트를 더한다", 65, &["tests/lines.rs"]),
+            ),
+        ],
+        cut: None,
+        stuck: None,
+        kept: vec![
+            kept(
+                0xd5,
+                true,
+                false,
+                wrote("다른 방법을 시험한다", 4, &["src/lexer.rs"]),
+            ),
+            kept(
+                0x91,
+                false,
+                false,
+                wrote("설정을 두 파일로 나눈다", 3 * 1440, &["src/config.rs"]),
+            ),
+            kept(
+                0x80,
+                false,
+                true,
+                wrote("WIP on main: 빈 줄을 센다", 3 * 1440, &["src/parser.rs"]),
+            ),
+        ],
+        more_kept: 0,
+        pushes: vec![
+            push(0xb3, "main", Pushed::Unknown),
+            push(0xb3, "main", Pushed::Refused),
+            push(0xa2, "main", Pushed::Done),
+        ],
+    }
 }
 
 /// What the harness says about itself when it has started and a run is over.

@@ -16,7 +16,7 @@ use super::git::{IDENTITY, Machine, SECRET, landed, ready};
 
 impl Machine {
     /// Runs a script inside to its end. The session is still there, and so are its commits.
-    fn session(&self, script: &str) -> Tried<(Started, Commits)> {
+    pub(crate) fn session(&self, script: &str) -> Tried<(Started, Commits)> {
         let mut started = self.begin(&format!("{script}\necho ready"))?;
         ready(&mut started)?;
         let commits = started.commits().ok_or("no git")?;

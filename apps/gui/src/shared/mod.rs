@@ -78,6 +78,8 @@ pub(crate) enum Request {
     Look(Ask),
     /// Puts the words for a file into the message that is being written, and goes there.
     Mention(String),
+    /// This into the input, behind what is there. The user sends it or not.
+    Write(&'static str),
     /// Back to the conversation.
     Leave,
     /// Answer the question on the screen.

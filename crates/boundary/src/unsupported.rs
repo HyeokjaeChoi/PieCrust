@@ -34,6 +34,14 @@ impl Commits {
         match self.0 {}
     }
 
+    pub fn git(
+        &self,
+        _pushes: Vec<piecrust_protocol::git::Push>,
+        _patience: Duration,
+    ) -> Result<piecrust_protocol::git::Git, String> {
+        match self.0 {}
+    }
+
     pub fn bring_all_out(&self) -> Result<Vec<Brought>, NotBrought> {
         match self.0 {}
     }

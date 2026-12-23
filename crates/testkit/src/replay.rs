@@ -426,6 +426,7 @@ pub fn found(ask: &Ask) -> Found {
             Found::Folders(paths.iter().map(each).collect())
         }
         Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
+        Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
     }
 }
 

@@ -9,9 +9,9 @@ use tokio::task::spawn_blocking;
 
 use crate::Handle;
 
-/// How long the user waits for the diff of a workspace, before it is cut. Bringing out commits
-/// waits for it too.
-const CHANGES_TIME: Duration = Duration::from_secs(10);
+/// How long the user waits for a look at the workspace or the repository, before it is cut.
+/// Bringing out commits waits for it too.
+const LOOK_TIME: Duration = Duration::from_secs(10);
 
 /// The same for some folders or one file. A disk that takes longer does not answer.
 const READ_TIME: Duration = Duration::from_secs(5);
@@ -22,7 +22,13 @@ impl Handle {
         match ask {
             Ask::Changes => {
                 let commits = self.commits.clone();
-                Found::Changes(beside(move || commits?.changes(CHANGES_TIME)).await)
+                Found::Changes(beside(move || commits?.changes(LOOK_TIME)).await)
+            }
+            Ask::Git => {
+                let commits = self.commits.clone();
+                // Not from inside: only the journal says what was pushed.
+                let pushes = self.approvals.pushes().await;
+                Found::Git(beside(move || commits?.git(pushes?, LOOK_TIME).map(Box::new)).await)
             }
             Ask::Environment => {
                 let surroundings = self.surroundings.clone();
@@ -30,7 +36,7 @@ impl Handle {
             }
             Ask::Files => {
                 let files = self.files.clone();
-                Found::Files(beside(move || files.names(CHANGES_TIME)).await)
+                Found::Files(beside(move || files.names(LOOK_TIME)).await)
             }
             Ask::Folders(paths) => {
                 let (files, paths) = (self.files.clone(), paths.clone());

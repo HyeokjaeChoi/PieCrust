@@ -108,6 +108,37 @@ fn cp03_intent_without_a_result_is_carried_out_again_after_a_restart() {
 }
 
 #[test]
+fn cp03_push_is_listed_with_another_result_than_it_had() {
+    let ran = Conclusion::Ran;
+    let mut journal = first_start();
+    let conclusions = [
+        None,
+        Some(ran(Outcome::Succeeded)),
+        Some(ran(Outcome::Failed)),
+        Some(Conclusion::DidNotRun(Stop::Abandoned)),
+    ];
+    let id = |number| RequestId { process: 1, number };
+    for (number, conclusion) in (1..).zip(conclusions) {
+        journal += &intent(id(number), push("main"));
+        journal += &conclusion.map_or_else(String::new, |known| result(id(number), known));
+    }
+    // What is no push is not in the list, and neither is a line that was cut short.
+    journal += &intent(id(9), command("test"));
+    journal += &intent(id(10), host("new.example"));
+    let torn = intent(id(11), push("main"));
+    journal += torn.get(..torn.len() - 2).unwrap();
+    let found = recovery::pushes(journal.as_bytes()).unwrap();
+    let listed: Vec<_> = found.iter().map(|one| (one.id, one.conclusion)).collect();
+    let expected: Vec<_> = (1..).map(id).zip(conclusions).collect();
+    assert_eq!(listed, expected);
+    let Action::Push(expected) = push("main") else {
+        panic!("no push");
+    };
+    assert!(found.iter().all(|one| one.push == expected));
+    assert!(recovery::pushes(b"not a journal\nat all\n").is_err());
+}
+
+#[test]
 fn cp07_approved_host_stays_open_after_a_restart() {
     let mut state = start(&(first_start() + &intent(FIRST, host("new.example"))));
     assert!(state.unknown().is_empty());

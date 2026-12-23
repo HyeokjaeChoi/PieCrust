@@ -54,6 +54,7 @@ mod ask;
 mod environment;
 pub mod files;
 mod frame;
+pub mod git;
 mod places;
 
 use std::fmt;

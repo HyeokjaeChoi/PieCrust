@@ -9,6 +9,7 @@
 mod changes;
 mod environment;
 mod files;
+mod git;
 mod sessions;
 
 use std::cell::Cell;
@@ -66,6 +67,7 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     environment::PANEL,
     files::PANEL,
+    git::PANEL,
 ];
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
@@ -74,6 +76,7 @@ pub(super) struct Beside {
     changes: Diff,
     environment: environment::Page,
     files: files::Page,
+    git: git::Page,
 }
 
 impl Beside {
@@ -89,6 +92,7 @@ impl Beside {
             found @ (Found::Files(_) | Found::Folders(_) | Found::File(..)) => {
                 self.files.arrived(found);
             }
+            Found::Git(found) => self.git.arrived(found),
         }
     }
 }
@@ -301,9 +305,9 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, sessions};
+    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, sessions};
     use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, BRANCH, PLUG, TERMINAL};
+    use crate::shared::kit::planned::{BOOK, PLUG, TERMINAL};
 
     const fn panel(
         id: &'static str,
@@ -333,7 +337,7 @@ pub(super) mod planned {
             ..changes::PANEL
         },
         environment::PANEL,
-        panel("git", "브랜치", &BRANCH, "B"),
+        git::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
             ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")

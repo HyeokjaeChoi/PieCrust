@@ -129,6 +129,60 @@ fn this_program() -> Program {
     Program::new(std::env::current_exe().unwrap())
 }
 
+/// What the panel for git gets to hear about the pushes.
+async fn pushes(session: &Session) -> Vec<Pushed> {
+    let pushes = session.approvals.pushes().await.unwrap();
+    pushes.into_iter().map(|push| push.ended).collect()
+}
+
+/// Each word is one that a user acts on.
+#[test]
+fn cp03_result_of_a_push_is_called_something_else() {
+    let outer = Outer::new("results", at_once);
+    let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
+    let (mut journal, _) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
+    let ran = Conclusion::Ran;
+    let id = |number| rules::RequestId { process: 1, number };
+    let mut expected = Vec::new();
+    for (number, conclusion, shown) in [
+        (1, Some(ran(rules::Outcome::Succeeded)), Pushed::Done),
+        (2, Some(ran(rules::Outcome::Failed)), Pushed::Refused),
+        (
+            3,
+            Some(Conclusion::DidNotRun(Stop::Aborted)),
+            Pushed::NotSent,
+        ),
+        (
+            4,
+            Some(ran(rules::Outcome::Cut(Stop::Aborted))),
+            Pushed::Unknown,
+        ),
+        (5, None, Pushed::Unknown),
+        (6, None, Pushed::Running),
+    ] {
+        let to = format!("{number}a").repeat(20);
+        let fields = ["github.com/owner/name", "main", &"0a".repeat(20), &to, "32"];
+        let action = Action::Push(Push::from_fields(fields).unwrap());
+        let id = id(number);
+        journal.record(&Record::Intent { id, action });
+        if let Some(conclusion) = conclusion {
+            journal.record(&Record::Result { id, conclusion });
+        }
+        expected.insert(0, (to, shown));
+    }
+    let journal = Mutex::new(journal);
+    let shown = crate::approvals::pushes(&journal, &BTreeSet::from([id(5)])).unwrap();
+    let shown = shown.into_iter();
+    let shown: Vec<_> = shown
+        .map(|one| (one.id.as_str().to_owned(), one.ended))
+        .collect();
+    assert_eq!(shown, expected);
+    // It still takes records after somebody has read it.
+    let action = Action::OpenHost(Host::parse("a.example").unwrap());
+    let written = lock(&journal).record(&Record::Intent { id: id(7), action });
+    assert!(matches!(written, rules::Event::IntentRecorded(told) if told == id(7)));
+}
+
 /// Where the session process is killed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Point {
@@ -209,14 +263,23 @@ async fn cp03_killed_session_process_pushes_twice_or_forgets_what_it_did() {
             };
             assert!(matches!(&actions[..], [(_, What::Push { new: to, .. })] if *to == new));
         }
+        // Nobody who looks later hears that it is done, or that it is still on its way.
+        let shown = match point {
+            Point::Asked | Point::Approved => vec![],
+            Point::Sent | Point::Reported => vec![Pushed::Unknown],
+            Point::Ended => vec![Pushed::Done],
+        };
+        assert_eq!(pushes(&again).await, shown, "{point:?}");
         if !sent {
             let git = outer.git(&PUSH);
             let question = asked(&mut ui).await;
             assert_eq!(question.unknown, 0, "{point:?}");
             ui.answer(question.id, 0, Answer::Approve).await;
             gate.arrived().await;
+            assert_eq!(pushes(&again).await, [Pushed::Running]);
             gate.go.send(Fate::Answered).unwrap();
             assert_eq!(ended(&mut ui).await, Ending::Done);
+            assert_eq!(pushes(&again).await, [Pushed::Done]);
             assert!(git.end().await.0);
         }
         assert_eq!((outer.sent(), outer.main()), (1, new), "{point:?}");
