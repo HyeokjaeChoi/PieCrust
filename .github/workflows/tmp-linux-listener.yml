@@ -1,74 +1,61 @@
-# Temporary: removed again in the next commit. Linux is not at hand on the machine that wrote the fix.
-name: tmp-linux-listener
+# Temporary: removed again in the next commit. Neither system is at hand on the machine that wrote the fix.
+name: tmp-listener
 on:
   push:
     branches: [m1b/proxy]
 permissions:
   contents: read
 jobs:
-  linux:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
     env:
       CARGO_TARGET_DIR: target/gate
-      SHIPPED: eca824127200c3e4d1e2d25d4631cbb10cb2d415
       FILE: crates/proxy/src/lib.rs
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - run: rustup toolchain install
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-nextest@0.9.154
           fallback: none
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24.22.1
-      - name: What the kernel does with a connection it has no descriptor for
+      - name: Does a copied listener keep the non-blocking mode
         run: |
-          python3 - <<'PY'
-          import errno, os, resource, select, socket, sys
-          resource.setrlimit(resource.RLIMIT_NOFILE, (64, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
-          l = socket.socket(); l.bind(("127.0.0.1", 0)); l.listen(8); l.setblocking(False)
-          c = socket.socket(); held = []
-          def fill():
-              try:
-                  while True: held.append(os.open("/dev/null", os.O_RDONLY))
-              except OSError: pass
-          def accept():
-              try: s, _ = l.accept(); s.close(); return "accepted"
-              except OSError as e: return errno.errorcode[e.errno]
-          fill(); print(sys.platform, "no descriptor, nobody waits:", accept())
-          c.connect(l.getsockname()); select.select([l], [], [], 5); print("no descriptor, one waits:   ", accept())
-          r, _, _ = select.select([c], [], [], 1)
-          print("the client after that:      ", "closed by the kernel" if r else "still waiting")
-          os.close(held.pop()); print("one descriptor is back:     ", accept())
-          PY
-      - name: The shipped code, with a line that says whether the spare is there
+          mkdir -p "$RUNNER_TEMP/probe"
+          cat >"$RUNNER_TEMP/probe/p.rs" <<'RS'
+          use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
+          fn accept(name: &str, listener: TcpListener) {
+              let (tell, told) = mpsc::channel();
+              thread::spawn(move || tell.send(listener.accept().map(|_| ()).map_err(|e| e.kind())));
+              match told.recv_timeout(Duration::from_secs(3)) {
+                  Ok(answer) => println!("{name}: {answer:?}"),
+                  Err(_) => println!("{name}: BLOCKS"),
+              }
+          }
+          fn main() {
+              let original = TcpListener::bind("127.0.0.1:0").unwrap();
+              original.set_nonblocking(true).unwrap();
+              let copy = original.try_clone().unwrap();
+              let copy_set = original.try_clone().unwrap();
+              copy_set.set_nonblocking(true).unwrap();
+              accept("the original, set          ", original);
+              accept("a copy made after that     ", copy);
+              accept("a copy that is set as well ", copy_set);
+          }
+          RS
+          rustc -o "$RUNNER_TEMP/probe/p.exe" "$RUNNER_TEMP/probe/p.rs"
+          "$RUNNER_TEMP/probe/p.exe"
+      - name: The proxy as it is
         run: |
-          cp "$FILE" "$RUNNER_TEMP/fixed.rs"
-          git show "$SHIPPED:$FILE" >"$FILE"
-          sed -i 's/^    let mut spare = listener.try_clone().ok();$/&\n    eprintln!("PROBE first run of the accept task: spare={}", spare.is_some());/' "$FILE"
-          cargo nextest run -p piecrust-proxy --locked --no-fail-fast -E 'test(listener::)' 2>&1 | grep -E 'PASS|FAIL|PROBE|hangs|Summary' | tee "$RUNNER_TEMP/shipped"
-          grep -q 'FAIL.*cp06_listener_gives_up_its_port' "$RUNNER_TEMP/shipped"
-      - name: Only the spare from the start, not taken back at once
+          timeout 100 cargo nextest run -p piecrust-proxy --locked -E 'test(cp06_second_request_on_a_connection_is_served)' 2>&1 | grep -E 'PASS|FAIL|SLOW|Summary|error' || true
+      - name: The proxy with the copy set as well
         run: |
-          grep -v '^        \*spare = spare.take().or_else(|| listener.try_clone().ok());$' "$RUNNER_TEMP/fixed.rs" >"$FILE"
-          # The first of the two such lines is the shipped one.
-          sed -i 's/^        let room = spare.is_some()/        *spare = spare.take().or_else(|| listener.try_clone().ok());\n&/' "$FILE"
-          diff "$RUNNER_TEMP/fixed.rs" "$FILE" || true
-          cargo nextest run -p piecrust-proxy --locked --no-fail-fast -E 'test(listener::)' 2>&1 | grep -E 'PASS|FAIL|hangs|Summary' | tee "$RUNNER_TEMP/half"
-          grep -q 'FAIL.*cp06_new_connection_hangs' "$RUNNER_TEMP/half"
-      - name: The fix, fifty times
-        run: |
-          cp "$RUNNER_TEMP/fixed.rs" "$FILE"
-          git diff --exit-code
-          set -o pipefail
-          for _ in $(seq 50); do cargo nextest run -p piecrust-proxy --locked -E 'test(listener::)' >"$RUNNER_TEMP/once" 2>&1 || { cat "$RUNNER_TEMP/once" >&2; exit 1; }; grep Summary "$RUNNER_TEMP/once"; done | sed 's/\[.*\]//' | sort | uniq -c
-      - name: The whole gate
-        run: |
-          corepack enable
-          pnpm install --frozen-lockfile --prod
-          scripts/gate.sh full
+          sed -i 's/^        let incoming = TcpListener::from_std(listener.try_clone()?)?;$/        let incoming = listener.try_clone()?;\n        incoming.set_nonblocking(true)?;\n        let incoming = TcpListener::from_std(incoming)?;/' "$FILE"
+          git diff
+          git diff --quiet && exit 1
+          cargo nextest run -p piecrust-proxy --locked 2>&1 | grep -E 'FAIL|TIMEOUT|SLOW|Summary|error'
