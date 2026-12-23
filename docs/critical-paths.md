@@ -36,6 +36,7 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
 M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
+M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi가 실제 Seatbelt 샌드박스 안에서 돌고, 바깥은 가짜 TLS 모델 서버다. 두 세션이 서로의 proxy, 파일, 프로세스를 쓰는지(CP-04), 위조한 `.git`이 다른 저장소를 여는지와 거부된 시작이 무엇을 남기는지(CP-05), 표식 키가 안쪽에서 보이는지(CP-06), 알아듣지 못한 정책 파일로 시작하는지(CP-07), 중단을 듣지 않는 pi와 떨어져 나간 자손(CP-08), 읽지 않거나 사라진 pi(CP-09)를 본다. 샌드박스를 띄울 수 없을 때의 규칙은 `sandbox`와 같다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -228,3 +229,22 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-06 | `cp06_second_request_on_a_connection_is_served` | all |
 | CP-06 | `cp06_answer_is_held_back_until_upstream_has_finished` | all |
 | CP-06 | `cp06_upstream_stays_open_after_the_client_has_left_a_stream` | all |
+| CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
+| CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | macos |
+| CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | linux |
+| CP-04 | `cp04_session_uses_the_proxy_files_or_processes_of_another` | macos |
+| CP-05 | `cp05_forged_git_link_opens_another_repository` | macos |
+| CP-05 | `cp05_linked_worktree_starts_without_its_repository` | macos |
+| CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
+| CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
+| CP-06 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` | macos |
+| CP-06 | `cp06_session_files_are_open_to_other_users` | macos |
+| CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
+| CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
+| CP-08 | `cp08_abort_leaves_the_command_running` | macos |
+| CP-08 | `cp08_descendant_outlives_a_killed_turn` | macos |
+| CP-08 | `cp08_flood_from_the_harness_holds_off_the_deadline` | macos |
+| CP-08 | `cp08_harness_that_ignores_an_abort_runs_on` | macos |
+| CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
+| CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
+| CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |
