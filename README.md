@@ -24,6 +24,19 @@ scripts/gate.sh full
 | `scripts/gate.sh check` | 코드가 바뀌었으면 lint와 순수 crate의 테스트까지. 에이전트가 멈출 때 돈다 |
 | `scripts/gate.sh full` | 전부. push 전과 CI에서 돈다 |
 
+## 세션과 git
+
+에이전트는 세션마다 따로 만든 git 디렉터리에서 일한다. 사용자의 `.git`은 고치지 못한다.
+
+- **commit은 turn이 끝날 때 나타난다.** 사용자의 branch가 그 commit의 조상이면 앞으로 옮긴다. 작업 파일과 stage한 것은 건드리지 않는다.
+- **옮길 수 없으면 보관하고 알린다.** 사용자가 그사이 commit했거나, 다른 branch로 갔거나, stage한 것이 부딪칠 때다. `git log refs/piecrust/<세션>/…`으로 보고 직접 합친다. 에이전트가 `git stash`한 것도 세션이 끝나면 여기에 있다. 이 ref는 `git log --all`에 보이고 `git push --mirror`에 딸려 나간다. 필요 없으면 `git update-ref -d <ref>`로 지운다.
+- **사용자의 hook, 서명, 이름과 메일은 에이전트의 commit에 쓰이지 않는다.** 필요하면 push 전에 직접 돌리거나 서명한다.
+- **commit의 내용은 확인하지 않는다.** `Makefile`, 편집기 작업, `core.hooksPath=.husky`처럼 워크스페이스를 가리키는 설정은 에이전트가 고친 파일을 사용자 권한으로 돌린다. 돌리기 전에 `git diff`를 본다.
+- **에이전트가 만든 폴더 안에서 git을 부르지 않는다.** 저장소처럼 꾸민 폴더는 그 안의 `git status`만으로 명령을 돌린다. `git config --global safe.bareRepository explicit`이 막아 준다.
+- **안에서 안 되는 것**: `git init`, `git clone`, `git worktree add`, submodule 안의 git. submodule이 가리키는 commit을 바꾼 commit은 나오지 않는다. macOS에서 `git` 명령을 거치지 않고 `.git`을 직접 읽는 도구는 저장소를 찾지 못한다.
+- **git 없이 시작하는 때**: 저장소의 뿌리가 아닌 폴더, sparse checkout, 다른 저장소에서 object를 빌리는 저장소. 시작할 때 까닭을 알린다.
+- **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 에이전트가 남긴 저장소를 찾아 이름을 바꾸고 알린다. (Linux 지원은 M4에 온다.)
+
 ## 저장소 설정 (소유자)
 
 `main`의 규칙은 [`.github/ruleset-main.json`](.github/ruleset-main.json)에 있다. `ci-required`가 PR에서 한 번 성공한 뒤에 적용한다.
