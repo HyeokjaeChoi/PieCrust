@@ -40,6 +40,9 @@ pub enum Kept {
     OtherWorktree,
     /// The branch has commits that the session does not have.
     MovedMeanwhile,
+    /// The user has taken commits off the branch, or the branch away, and what the session made
+    /// after them could bring them back.
+    MovedBack,
     /// The session rewrote commits that the user has.
     NotAhead,
     /// Changes that the user has staged are in the way.
@@ -132,6 +135,10 @@ impl fmt::Display for Kept {
             Self::MovedMeanwhile => {
                 f.write_str("the branch has commits that the session does not have")
             }
+            Self::MovedBack => f.write_str(
+                "you have moved the branch back since, and these could bring back what you took \
+                 off. Merge that name if you want them",
+            ),
             Self::NotAhead => f.write_str("the session rewrote commits that the branch has"),
             Self::Staged => f.write_str("changes that you have staged are in the way"),
             Self::IndexLocked => f.write_str(

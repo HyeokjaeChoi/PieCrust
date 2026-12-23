@@ -28,6 +28,7 @@ tests! {
         cp04_first_commit_of_a_new_repository_stays_behind
         cp04_commit_on_another_branch_or_on_none_is_lost
         cp04_branch_that_the_user_moved_is_moved_back
+        cp04_commit_that_the_user_threw_away_comes_back_with_the_next
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
         cp04_submodule_link_is_brought_out

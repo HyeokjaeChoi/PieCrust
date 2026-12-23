@@ -50,6 +50,8 @@ pub const PRIVATE: &str = "git";
 const RECORD: &str = "ro/commits";
 const DONE: &str = "ro/brought";
 const STAGING: &str = "ro/out";
+/// The name of [`Session::last`] in [`DONE`]. No ref of a session is called so.
+const LAST: &str = "last";
 
 /// The commits that one session makes. Every clone stands for the same ones.
 #[derive(Debug, Clone)]
@@ -68,8 +70,9 @@ struct Session {
     /// Those that passed the checks and are not where they belong yet. Their objects are in
     /// the user's repository.
     waiting: Vec<(String, String)>,
-    /// Where this process has moved the user's branch to.
-    moved_to: Option<String>,
+    /// The last commit of the session, or the one that it started from, that the user's branch
+    /// has had. If the branch is behind it, the user took it off.
+    last: Option<String>,
     told: BTreeMap<String, Brought>,
 }
 
@@ -181,7 +184,7 @@ impl Commits {
             .filter_map(|name| Some((name, host.start.clone()?)))
             .collect();
         Self(Arc::new(Mutex::new(Session {
-            moved_to: host.start.clone(),
+            last: host.start.clone(),
             host,
             session_dir: session_dir.to_owned(),
             stores,
@@ -228,7 +231,10 @@ impl Commits {
         if let Ok(done) = fs::read_to_string(session_dir.join(DONE))
             && let Ok(mut session) = left.0.lock()
         {
-            session.seen = refs(&done);
+            let (mut last, seen): (Vec<_>, Vec<_>) =
+                refs(&done).into_iter().partition(|(name, _)| name == LAST);
+            session.seen = seen;
+            session.last = last.pop().map(|(_, commit)| commit);
         }
         Ok(Some(left))
     }
@@ -329,6 +335,8 @@ impl Session {
         // For a start after a crash.
         let done = self.seen.iter().filter(|pair| !self.waiting.contains(pair));
         let done: String = done
+            .map(|(name, commit)| (&**name, commit))
+            .chain(self.last.iter().map(|commit| (LAST, commit)))
             .map(|(name, commit)| format!("{commit} {name}\n"))
             .collect();
         write_whole(&self.session_dir.join(DONE), done.as_bytes())?;
@@ -600,11 +608,15 @@ impl Session {
         if let Some(kept) = kept {
             succeeded(self.host.run(&["update-ref", "-d", &reference, &kept]))?;
         }
-        if has_it {
-            return Ok(None);
+        // The session may have gone back to a commit before the last one that the branch has had.
+        let behind = match &self.last {
+            Some(last) if has_it => self.is_ancestor(commit, last)?,
+            _ => false,
+        };
+        if !behind {
+            self.last = Some(commit.to_owned());
         }
-        self.moved_to = Some(commit.to_owned());
-        Ok(Some(Landed::Moved))
+        Ok((!has_it).then_some(Landed::Moved))
     }
 
     fn is_ancestor(&self, older: &str, newer: &str) -> Result<bool, NotBrought> {
@@ -637,6 +649,16 @@ impl Session {
             return Ok(Some(Kept::OtherWorktree));
         }
 
+        // Forward from there would bring back what the user took off.
+        let moved_back = match (now, self.last.as_deref()) {
+            (Some(now), Some(last)) => now != last && self.is_ancestor(now, last)?,
+            (None, last) => last.is_some(),
+            (Some(_), None) => false,
+        };
+        if moved_back {
+            return Ok(Some(Kept::MovedBack));
+        }
+
         // The index goes first. If this is cut short in between, `git status` shows the new
         // commits as staged changes, and not as staged removals of them.
         let read = match now {
@@ -645,10 +667,8 @@ impl Session {
                 // files of the workspace out of it.
                 run(&["read-tree", "-i", "-m", now, commit])?
             }
-            Some(now) if self.moved_to.as_deref() == Some(now) => return Ok(Some(Kept::NotAhead)),
+            Some(now) if self.last.as_deref() == Some(now) => return Ok(Some(Kept::NotAhead)),
             Some(_) => return Ok(Some(Kept::MovedMeanwhile)),
-            // The user has removed the branch.
-            None if self.moved_to.is_some() => return Ok(Some(Kept::MovedMeanwhile)),
             // The first commits of a new repository.
             None if succeeded(run(&["ls-files"]))?.is_empty() => run(&["read-tree", commit])?,
             None => return Ok(Some(Kept::Staged)),

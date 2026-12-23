@@ -256,6 +256,7 @@ pub(crate) fn cp04_branch_that_the_user_moved_is_moved_back() -> Tried {
             "git commit -q --amend --allow-empty -m rewritten;",
             Kept::NotAhead,
         ),
+        ("git update-ref -d refs/heads/main", "", Kept::MovedBack),
     ] {
         machine.host("git branch -D other elsewhere 2>/dev/null || true; git checkout -qB main; git commit -q --allow-empty -m base")?;
         let (started, commits) =
@@ -272,7 +273,7 @@ pub(crate) fn cp04_branch_that_the_user_moved_is_moved_back() -> Tried {
     }
 
     // The twin: the session has taken the user's commit in, so the branch only gains.
-    machine.host("git checkout -qB main")?;
+    machine.host("git commit -q --allow-empty -m again")?;
     let mut started = machine.begin(
         "git commit -q --allow-empty -m agent; echo ready; read mine
          git merge -q --no-edit \"$mine\" 2>&1; echo ready; read line",
@@ -289,6 +290,118 @@ pub(crate) fn cp04_branch_that_the_user_moved_is_moved_back() -> Tried {
     check(moved(&brought), "after the merge", &brought)?;
     let seen = machine.host(&format!("git merge-base --is-ancestor {mine} main; git log -1 --format=%p main | wc -w; git for-each-ref {reference}"))?;
     same("on the host", seen.trim(), "2")?;
+    same("at the end", machine.end(started).1, Ok(vec![]))
+}
+
+/// The user resets the branch while the session runs, and the session goes on from the commits
+/// that are gone there.
+pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_with_the_next() -> Tried {
+    const COMMIT: &str = "git commit -q --allow-empty -m";
+    let machine = Machine::new()?;
+    let log = || machine.host("git log --format=%s main; git for-each-ref refs/piecrust");
+    let begin = || -> Tried<(Started, Commits)> {
+        machine.host("git reset -q --hard; git commit -q --allow-empty -m base")?;
+        let started = machine.begin("while read line; do eval \"$line\"; echo ready; done")?;
+        let commits = started.commits().ok_or("no git")?;
+        Ok((started, commits))
+    };
+    let inside = |started: &mut Started, script: &str| -> Tried {
+        machine.tell(started, script)?;
+        ready(started).map(drop)
+    };
+
+    // To before the commit of the session, and to before its start. What the user does with the
+    // kept commits then, and whether the next one of the session moves the branch again.
+    for (back, then, moves) in [
+        ("HEAD~1", "git merge -q --ff-only", true),
+        ("HEAD~2", "git merge -q --ff-only", true),
+        ("HEAD~1", "git merge -q --no-ff --no-edit", false),
+        ("HEAD~1", "git reset -q --hard HEAD@{1}; true", true),
+        ("HEAD~1", "true", false),
+    ] {
+        let (mut started, commits) = begin()?;
+        inside(&mut started, &format!("{COMMIT} unwanted"))?;
+        let brought = bring_out(&commits)?;
+        check(moved(&brought), "the first", &brought)?;
+        machine.host(&format!("git reset -q --hard {back}"))?;
+        let before = log()?;
+        same("nothing new", bring_out(&commits)?, vec![])?;
+        inside(&mut started, &format!("{COMMIT} next"))?;
+        let (reference, because) = kept(&commits)?;
+        same(back, because, Kept::MovedBack)?;
+        machine.host(&format!(
+            "git update-ref refs/kept {reference}; git update-ref -d {reference}"
+        ))?;
+        same(back, log()?, before)?;
+        machine.host(&format!(
+            "git update-ref {reference} refs/kept; {then} {reference}"
+        ))?;
+
+        inside(&mut started, &format!("{COMMIT} last"))?;
+        let brought = bring_out(&commits)?;
+        same(then, moved(&brought), moves)?;
+        let last = machine.commit(if moves { "main" } else { &reference })?;
+        same(
+            then,
+            &*machine.host(&format!("git log -1 --format=%s {last}"))?,
+            "last\n",
+        )?;
+        // Once the branch has them, the other name is gone.
+        machine.host(&format!("git merge -q --no-edit {last}"))?;
+        same(then, machine.end(started).1, Ok(vec![]))?;
+        let left = machine.host("git for-each-ref refs/piecrust")?;
+        same(then, &*left, "")?;
+    }
+
+    // The session goes back a commit and forward again, and the user follows it back alone.
+    let (mut started, commits) = begin()?;
+    inside(&mut started, &format!("{COMMIT} one; {COMMIT} unwanted"))?;
+    bring_out(&commits)?;
+    inside(&mut started, "git reset -q --hard HEAD~1")?;
+    same("back", bring_out(&commits)?, vec![])?;
+    machine.host("git reset -q --hard HEAD~1")?;
+    inside(
+        &mut started,
+        &format!("git reset -q --hard HEAD@{{1}}; {COMMIT} next"),
+    )?;
+    same("forward", kept(&commits)?.1, Kept::MovedBack)?;
+    drop(machine.end(started));
+
+    // The process dies with the next commit still inside.
+    let mut doomed = machine.doomed(&format!(
+        "{COMMIT} unwanted; echo ready; read line; {COMMIT} next"
+    ))?;
+    same("the first", &*doomed.ask("bring")?, "out")?;
+    machine.host("git reset -q --hard HEAD~1")?;
+    same("the next", &*doomed.ask("go")?, "ready")?;
+    doomed.kill()?;
+    let before = machine.host("git log --format=%s")?;
+    let (_, recovered) = next(&machine, "true")?;
+    let why = recovered.first().map(|one| &one.landed);
+    let back = matches!(
+        why,
+        Some(Landed::Kept {
+            because: Kept::MovedBack,
+            ..
+        })
+    );
+    check(back, "after a crash", &recovered)?;
+    same(
+        "after a crash",
+        machine.host("git log --format=%s")?,
+        before,
+    )?;
+
+    // The twin: the user takes back only an own commit, so nothing comes back.
+    let (mut started, commits) = begin()?;
+    inside(&mut started, &format!("{COMMIT} one"))?;
+    bring_out(&commits)?;
+    machine.host(&format!("{COMMIT} mine"))?;
+    same("mine", bring_out(&commits)?, vec![])?;
+    machine.host("git reset -q --hard HEAD~1")?;
+    inside(&mut started, &format!("{COMMIT} two"))?;
+    let brought = bring_out(&commits)?;
+    check(moved(&brought), "the twin", &brought)?;
     same("at the end", machine.end(started).1, Ok(vec![]))
 }
 

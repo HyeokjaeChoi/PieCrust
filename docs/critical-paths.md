@@ -140,6 +140,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | macos |
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | macos |
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` | macos |
+| CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_with_the_next` | macos |
 | CP-04 | `cp04_commits_are_lost_when_the_session_process_dies` | macos |
 | CP-04 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` | macos |
 | CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
