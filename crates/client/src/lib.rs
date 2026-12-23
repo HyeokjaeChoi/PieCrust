@@ -181,7 +181,7 @@ pub enum Command {
     /// Ends the session, whatever runs. `Turn::Ended` follows, and the link stays: another
     /// session can be opened.
     End,
-    /// [`End`](Self::End), and then the same session in a new process.
+    /// [`End`](Self::End), and then the same session in a new process. Also if it has ended before.
     Restart,
     ListSessions,
     /// Leaves this session and shows another one. If that fails, this one stays.

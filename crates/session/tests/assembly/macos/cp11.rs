@@ -7,9 +7,10 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use piecrust_client::{Command, Config, Open, Update, connect};
-use piecrust_core::{Event, Item, Session, Turn, step};
-use piecrust_protocol::{MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
+use piecrust_client::approval::Event as Asked;
+use piecrust_client::{Command, Config, Link, Open, Update, connect};
+use piecrust_core::{Event, Item, Session, Text, Turn, step};
+use piecrust_protocol::{Hello, MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
 use piecrust_testkit::{Block, Reply};
 
 use super::cp08::harness;
@@ -548,36 +549,84 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     check(ended.success(), "the session process", ended)
 }
 
-/// Only a session that nobody watched any more goes on by itself.
-pub(crate) fn cp11_killed_session_is_started_again_unasked() -> Tried {
+/// A session starts only when the user says so: not when its process was killed, and not when it
+/// ended while this UI was cut.
+pub(crate) fn cp11_session_is_started_again_unasked() -> Tried {
     let root = Root::new()?;
-    let home = Home::new(&root, [])?;
-    let id = SessionId::new(11);
+    let home = Home::new(&root, [done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    let before = words(&ui.session);
+    ui.end()?;
+    let text = ui.id.clone();
+    home.wait_for_the_end(&text)?;
+    let id: SessionId = text.parse().map_err(said)?;
+    let open = || connect(home.config.clone(), Some(Open::Existing(text.clone())));
+    let running = |ui: &mut Ui| -> Tried<Vec<bool>> {
+        let entries = list(ui)?;
+        Ok(entries.iter().map(|entry| entry.running).collect())
+    };
+
     let played = Played::new(&home, id.clone())?;
-    let link = connect(home.config.clone(), Some(Open::Existing(id.to_string())));
+    let link = open();
     let mut client = played.accept()?;
     client.send(&played.whole(0, Session::default()))?;
     for _ in 0..2 {
         client.send(&ToUi::Ping)?;
         client.expect(&ToSession::Pong)?;
     }
-    drop((client, played));
-    let mut seen = Vec::new();
-    loop {
-        match link.updates.recv_timeout(PATIENCE) {
-            Ok(Update::Attached { .. }) if seen.is_empty() => seen.push("attached".to_owned()),
-            Ok(Update::Problem(sentence)) => seen.push(sentence.as_str().to_owned()),
-            Ok(other) => return Err(format!("{other:?} after {seen:?}")),
-            Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => return Err(format!("no end after {seen:?}")),
+    let mut ui = Ui::attached(link)?;
+    played.end(&home)?;
+    drop(client);
+    // As for a UI that was there.
+    same("the approvals", ui.approval()?, Asked::Over)?;
+    ui.until_turn(Turn::Ended)?;
+    same("nobody runs it", running(&mut ui)?, vec![false])?;
+    ui.send(Command::Restart)?;
+    ui.until_turn(Turn::Idle)?;
+    same("the conversation", words(&ui.session), before)?;
+    ui.end()?;
+    home.wait_for_the_end(&text)?;
+
+    // What a UI hears until its link ends, after the first update.
+    let rest = |link: Link| -> Tried<Vec<Update>> {
+        let mut rest = Vec::new();
+        loop {
+            match link.updates.recv_timeout(PATIENCE) {
+                Ok(update) => rest.push(update),
+                Err(RecvTimeoutError::Disconnected) => return Ok(rest),
+                Err(RecvTimeoutError::Timeout) => return Err(format!("no end: {rest:?}")),
+            }
         }
-    }
+    };
     let lost = "세션 프로세스가 끝났습니다. 세션을 다시 열면 이어집니다";
-    same(
-        "the updates",
-        &*seen,
-        &["attached".to_owned(), lost.to_owned()],
-    )
+    let lost = || vec![Update::Problem(Text::new(lost))];
+    // A process of another build closes a UI that says nothing. The UI hears of it only once.
+    let played = Played::new(&home, id.clone())?;
+    let link = open();
+    let other = || {
+        played.accept_as(Hello {
+            protocol: 1,
+            build: "other".to_owned(),
+        })
+    };
+    drop(other()?);
+    let again = other()?;
+    let first = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    same("the first update", first, Update::OtherBuild)?;
+    played.end(&home)?;
+    drop(again);
+    same("another build", rest(link)?, lost())?;
+
+    // Killed.
+    let played = Played::new(&home, id)?;
+    let link = open();
+    let mut client = played.accept()?;
+    client.send(&played.whole(0, Session::default()))?;
+    let first = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    check(matches!(first, Update::Attached { .. }), "at first", &first)?;
+    drop((client, played));
+    same("killed", rest(link)?, lost())
 }
 
 pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
