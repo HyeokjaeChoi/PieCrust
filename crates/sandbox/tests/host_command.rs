@@ -360,8 +360,10 @@ fn cp08_detached_process_holds_up_the_report() -> Tried {
                   exec \"sleep\", \"1000\" } close(W); <R>; exit 0";
     let said = finished(&place.0, "/usr/bin/perl", &["-e", script])?;
     assert_eq!(said.end, End::Exited(0));
-    let left = signal("KILL", text(&said).trim())?;
-    assert_eq!(left, cfg!(target_os = "macos"), "{said:?}");
+    // Perl complains first where the system does not have the language.
+    let told = text(&said);
+    let left = signal("KILL", told.lines().last().ok_or("no pid")?)?;
+    assert_eq!(left, cfg!(target_os = "macos"), "{told}");
     Ok(())
 }
 
