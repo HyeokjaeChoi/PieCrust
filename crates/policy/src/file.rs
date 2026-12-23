@@ -31,6 +31,7 @@ use std::num::NonZeroU16;
 
 use toml::de::{DeTable, DeValue};
 
+use crate::approval::Approved;
 use crate::domain::{Host, HostDenial, HostError, HostPattern, HostRules};
 use crate::path::{Access, PathDenial, PathError, PathFlavor, PathRules, ResolvedPath};
 
@@ -219,7 +220,8 @@ impl Policy {
 
     /// Opens this one host for the rest of the session. A host that the policy denies
     /// or that was refused in this session stays closed.
-    pub fn approve_host(&mut self, host: Host) {
+    pub fn approve_host(&mut self, host: Approved<Host>) {
+        let (_, host) = host.into_parts();
         self.hosts.approve(host);
     }
 

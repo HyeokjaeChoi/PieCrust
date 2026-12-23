@@ -5,25 +5,38 @@
 /// 샌드박스 안의 요청이 밖에서 수행되기까지의 규칙이다. 요청은 셋이다: push, 호스트 명령, 도메인.
 ///
 /// 1. 요청은 새 ID를 받고 줄을 선다. ID에 저장된 내용은 바뀌지 않는다. 화면에는 가장 오래된
-///    하나만 뜨고, 붙어 있는 UI는 모두 같은 것을 본다. 줄이 차면 저장하지 않고 거부한다.
-/// 2. 답은 붙어 있는 UI가 **지금 화면에 있는 그 ID**에 보낸 것만 효력이 있다. 먼저 온 답이 이긴다.
-///    늦은 답, 다른 ID의 답, 재시작 전의 답은 아무 일도 하지 않는다.
+///    하나만 뜨고, 붙어 있는 UI는 모두 같은 것을 본다. 줄이 차거나 요청 하나가 64 KiB를 넘으면
+///    저장하지 않고 거부한다. 그런 요청은 질문으로 뜨지 않는다. 요청한 쪽이 까닭을 답으로 받고,
+///    사용자는 에이전트의 출력에서 그것을 본다.
+/// 2. 답은 붙어 있는 UI가 **지금 화면에 있는 그 ID**에 보낸 것만 효력이 있다. 승인은 화면에 그린
+///    건수(9번)까지 맞아야 한다. 먼저 온 답이 이긴다. 늦은 답, 다른 ID의 답, 재시작 전의 답은
+///    아무 일도 하지 않는다.
+///    **방금 뜬 질문은 어느 UI에서든 1초 동안, 호스트 명령이면 2초 동안 승인을 받지 않는다.**
+///    건수가 바뀌어 다시 그린 질문도 방금 뜬 것이다. 그동안 누른 키는 모아 두지 않고 버린다.
+///    거부는 바로 듣는다. 앞 질문이 답 없이 끝났으면 UI가 다음 질문에 그 사실을 적는다. 요청하는
+///    쪽이 질문을 바꿔치기해도, 읽던 질문에 누른 키가 다른 질문을 승인하지 않게 하려는 것이다.
 /// 3. 만료 시간은 요청이 왔을 때부터 센다. 화면에 뜨기 전에 만료될 수도 있다. 만료는 거부다.
 ///    답할 UI가 없으면 만료까지 기다린다. 승인된 뒤에는 만료되지 않는다.
 /// 4. 승인되면 먼저 의도를 디스크에 기록하고, 기록이 끝난 뒤에 한 번 수행한다.
 /// 5. 시작 전에 중단하거나, push와 호스트 명령에서 요청한 쪽이 떠나면 수행하지 않는다.
-///    시작한 뒤의 중단에는 "이미 시작했다"고 답한다. 끝난 요청의 중단에는 답하지 않는다.
+///    시작한 뒤의 중단에는 "이미 시작했다"고 답하고, 그 답을 들은 쪽이 돌고 있는 명령을 끝낸다.
+///    끝난 요청의 중단에는 답하지 않는다.
 /// 6. 도메인 질문은 연결이 아니라 host에 묶인다. 같은 host를 기다리는 연결은 질문 하나를 함께
 ///    쓰고, 연결이 끊겨도 질문은 남는다. 승인과 거부는 이 세션 프로세스가 끝날 때까지다.
 ///    만료되거나 중단된 host는 다시 물을 수 있다. 정책이 정한 host는 묻지 않는다.
-/// 7. 의도를 기록하지 못하면 수행하지 않는다. 결과를 기록하지 못하면 "결과 알 수 없음"이다.
-///    둘 다 다시 하지 않는다. 그 뒤로는 기록이 다시 될 때까지 승인을 받지 않는다. 질문은 남고,
-///    거부와 만료는 된다.
+/// 7. 의도를 기록하지 못하면 수행하지 않는다. 결과를 기록하지 못하거나 수행한 쪽도 결과를 모르면
+///    "결과 알 수 없음"이다. 어느 것도 다시 하지 않는다. 기록이 실패한 뒤로는 다시 될 때까지
+///    승인을 받지 않는다. 질문은 남고, 승인하려는 사람에게는 지금은 안 된다고 답한다. 거부와
+///    만료는 된다. 마지막 실패보다 먼저 시킨 복구가 됐다는 보고는 세지 않는다.
 /// 8. 세션 프로세스가 죽으면 기다리던 요청은 사라진다. 의도만 있고 결과가 없는 push와 호스트
-///    명령은 "결과 알 수 없음"이고 저절로 다시 수행되지 않는다. 도메인은 닫힌다.
-/// 9. 결과를 모르는 것과 같은 push나 호스트 명령을 다시 요청하면 질문에 그 사실을 적는다.
+///    명령은 "결과 알 수 없음"이고 저절로 다시 수행되지 않는다. 도메인은 닫힌다. 의도를 기록하는
+///    사이에 중단된 것은 "하지 않음"까지 기록해야 여기서 빠진다. 그 기록이 실패하면 하지 않은
+///    것도 다음 프로세스는 "알 수 없음"이라고 한다.
+/// 9. 결과를 모르는 push나 호스트 명령이 하나라도 있으면, push와 호스트 명령의 질문마다 그 건수를
+///    적는다. 같은 것끼리만 적지 않는 까닭은 요청하는 쪽이 철자를 바꾸면 그만이기 때문이다.
 ///
-/// 여기 없는 것: 시간의 길이, 돌고 있는 명령을 끝내는 일, 화면의 모양, 요청 내용의 해석.
+/// 여기 없는 것: 만료 시간의 길이, 돌고 있는 명령을 끝내는 방법, 화면의 모양, 요청 내용의 해석.
+/// 2번의 1초와 2초, 키를 버리는 일은 UI가 지킨다. 아래 모델에는 시계가 없다.
 ///
 /// # How to read the rest
 ///
@@ -49,12 +62,15 @@ module approval {
   type Host = str
   /// `process` is a fresh value for every start of the session process.
   type Id = { process: int, n: int }
-  type Action = Push | HostCommand | OpenHost(Host)
+  /// `Oversized` is a push or a host command above the size limit.
+  type Action = Push | HostCommand | OpenHost(Host) | Oversized
   type Verdict = Allowed | Denied
   type Policy = Host -> Verdict
 
   type Answer = Approve | Deny
   type Outcome = Succeeded | Failed
+  /// What the executor says. A push whose connection broke off may have gone either way.
+  type Report = Known(Outcome) | NotKnown
   type Stop =
     | Aborted
     | Abandoned             // the requester is gone
@@ -82,8 +98,12 @@ module approval {
     uis: Set[Ui],
     hosts: Host -> Verdict, // the policy file, then the answers of this process run
     recording: Recording,
+    failures: int,          // failed writes, and with that the number of the last repair
     requests: Id -> Request,
     unknown: Id -> Action,  // ended as `Unknown`, here or before a crash
+    // How the question before this one ended, if nobody answered it: `Expired` or `Stopped`.
+    // The empty set is `None` in Rust.
+    unanswered: Set[Settlement],
   }
 
   /// What a result on disk can say.
@@ -96,22 +116,21 @@ module approval {
     | RequesterGone(Id)
     | UiAttached(Ui)
     | UiDetached(Ui)
-    | Answered({ ui: Ui, id: Id, answer: Answer })
+    | Answered({ ui: Ui, id: Id, unknown: int, answer: Answer }) // `unknown` as on the screen
     | TimerFired(Id)
     | AbortRequested(Id)
     | IntentRecorded(Id)
     | IntentFailed(Id)
-    | ActionFinished({ id: Id, outcome: Outcome })
+    | ActionFinished({ id: Id, outcome: Report })
     | ResultRecorded(Id)
     | ResultFailed(Id)
-    | RecordingRepaired
+    | RecordingRepaired(int)
 
   /// The reply to a submission.
-  type Reply = Waiting(Id) | QueueFull | HostAllowed | HostDenied
+  type Reply = Waiting(Id) | QueueFull | TooLarge | HostAllowed | HostDenied
 
-  /// Whether the same action has run before with a result that nobody knows.
-  type Earlier = NothingUnknown | ResultUnknown
-  type Question = { id: Id, act: Action, earlier: Earlier }
+  /// `unknown` is how many results nobody knows. For a host it is always 0.
+  type Question = { id: Id, act: Action, unknown: int, unanswered: Set[Settlement] }
 
   type Effect =
     | Respond(Reply)
@@ -123,8 +142,9 @@ module approval {
     | AllowHost({ id: Id, host: Host })
     | RecordResult({ id: Id, conclusion: Conclusion })
     | Announce({ id: Id, settlement: Settlement })
-    | AbortTooLate(Id)
-    | RepairRecording   // find out when the disk can be written again
+    | CannotApprove({ ui: Ui, id: Id })  // the answer to an approval while writes fail
+    | AbortTooLate(Id)      // it has started. Whoever hears this ends a running command
+    | RepairRecording(int)  // find out when the disk can be written again
 
   // ---------------------------------------------------------- state machine
 
@@ -159,10 +179,16 @@ module approval {
     else if (m.isIn(id, RecordingIntent)) m.move(id, Closing(why)).announce(id, Stopped(why))
     else ignore(m)
 
-  /// Any write failed. Until the disk takes writes again, nothing more is approved.
-  pure def breakRecording(d: Decision): Decision =
-    if (d.manager.recording == Broken) d
-    else { ...d, manager: { ...d.manager, recording: Broken } }.also(RepairRecording)
+  /// It ran or may have run, and nobody will know how it went.
+  pure def loseResult(m: Manager, id: Id): Decision =
+    { ...m, unknown: m.unknown.put(id, m.requests.get(id).act) }.settle(id, Unknown)
+
+  /// Any write failed. Until the disk takes writes again, nothing more is approved. Every
+  /// failure asks for a repair of its own: one that is under way may have been done before it.
+  pure def breakRecording(d: Decision): Decision = {
+    val number = d.manager.failures + 1
+    { ...d, manager: { ...d.manager, recording: Broken, failures: number } }.also(RepairRecording(number))
+  }
 
   pure def pending(m: Manager): Set[Id] = m.requests.keys().filter(id => m.isIn(id, Pending))
 
@@ -172,8 +198,7 @@ module approval {
 
   pure def question(m: Manager): Set[Question] = front(m).map(id => {
     val act = m.requests.get(id).act
-    val repeats = m.unknown.keys().exists(old => m.unknown.get(old) == act)
-    { id: id, act: act, earlier: if (repeats) ResultUnknown else NothingUnknown }
+    { id: id, act: act, unknown: if (isHost(act)) 0 else m.unknown.keys().size(), unanswered: m.unanswered }
   })
 
   pure def enqueue(m: Manager, act: Action): Decision =
@@ -199,6 +224,7 @@ module approval {
                 m.reply(if (m.hosts.get(host) == Allowed) HostAllowed else HostDenied)
               else if (m.askedAbout(act) == Set()) m.enqueue(act)
               else { manager: m, effects: m.askedAbout(act).map(id => Respond(Waiting(id))) }
+          | Oversized => m.reply(TooLarge)
           | _ => m.enqueue(act)
         }
       | RequesterGone(id) =>
@@ -213,7 +239,9 @@ module approval {
             val act = m.requests.get(a.id).act
             match a.answer {
               | Approve =>
-                  if (m.recording == Broken) ignore(m)
+                  // Drawn before another result became unknown.
+                  if (question(m).exists(q => q.unknown != a.unknown)) ignore(m)
+                  else if (m.recording == Broken) ignore(m).also(CannotApprove({ ui: a.ui, id: a.id }))
                   else {
                     manager: m.move(a.id, RecordingIntent),
                     effects: Set(Withdraw(a.id), RecordIntent({ id: a.id, act: act })),
@@ -255,10 +283,13 @@ module approval {
           else if (m.isIn(id, Closing(Aborted)) or m.isIn(id, Closing(Abandoned))) ignore(m.forget(id))
           else ignore(m))
       | ActionFinished(f) =>
-          if (m.isIn(f.id, Running))
-            ignore(m.move(f.id, RecordingResult(f.outcome)))
-              .also(RecordResult({ id: f.id, conclusion: Ran(f.outcome) }))
-          else ignore(m)
+          if (not(m.isIn(f.id, Running))) ignore(m)
+          else match f.outcome {
+            | Known(outcome) => ignore(m.move(f.id, RecordingResult(outcome)))
+                .also(RecordResult({ id: f.id, conclusion: Ran(outcome) }))
+            // There is nothing to record: the intent alone says the same after a restart.
+            | NotKnown => m.loseResult(f.id)
+          }
       | ResultRecorded(id) =>
           if (not(m.isOpen(id))) ignore(m)
           else match m.requests.get(id).phase {
@@ -267,17 +298,31 @@ module approval {
           }
       | ResultFailed(id) => breakRecording(
           if (m.isIn(id, RecordingResult(Succeeded)) or m.isIn(id, RecordingResult(Failed)))
-            { ...m, unknown: m.unknown.put(id, m.requests.get(id).act) }.settle(id, Unknown)
+            m.loseResult(id)
           else ignore(m))
-      | RecordingRepaired => ignore({ ...m, recording: Working })
+      | RecordingRepaired(number) =>
+          ignore(if (number == m.failures) { ...m, recording: Working } else m)
     }
+
+  /// How these questions ended, if nobody answered them. An approval announces nothing.
+  pure def endsWithoutAnswer(es: Set[Effect], ids: Set[Id]): Set[Settlement] =
+    es.fold(Set(), (acc, e) => match e {
+      | Announce(a) => if (ids.contains(a.id) and a.settlement != Refused) acc.union(Set(a.settlement)) else acc
+      | _ => acc
+    })
 
   /// Whatever changed, every attached UI shows the front of the queue.
   pure def onEvent(m: Manager, event: Event): Decision = {
     val d = decide(m, event)
-    val now = question(d.manager)
-    val uis = if (now == question(m)) d.manager.uis.exclude(m.uis) else d.manager.uis
-    { ...d, effects: d.effects.union(tuples(uis, now).map(((ui, q)) => Show({ ui: ui, question: q }))) }
+    val left = front(m).exclude(front(d.manager))
+    val after = if (left == Set()) d.manager
+      else { ...d.manager, unanswered: endsWithoutAnswer(d.effects, left) }
+    val now = question(after)
+    val uis = if (now == question(m)) after.uis.exclude(m.uis) else after.uis
+    {
+      manager: after,
+      effects: d.effects.union(tuples(uis, now).map(((ui, q)) => Show({ ui: ui, question: q }))),
+    }
   }
 
   /// The state of a new process, from the policy and the disk alone. `process`
@@ -288,8 +333,10 @@ module approval {
     uis: Set(),
     hosts: policy,
     recording: Working,
+    failures: 0,
     requests: Map(),
     unknown: mayHaveRun(j),
+    unanswered: Set(),
   }
   pure def mayHaveRun(j: Journal): Id -> Action =
     j.keys().filter(id => j.get(id).entry == IntentOnly and not(isHost(j.get(id).act)))
@@ -298,18 +345,21 @@ module approval {
   // ------------------------------------------------------------ environment
 
   pure val POLICY: Policy = Map("allowed.example" -> Allowed, "denied.example" -> Denied)
-  pure val ACTS: Set[Action] = Set(Push, HostCommand,
+  pure val ACTS: Set[Action] = Set(Push, HostCommand, Oversized,
     OpenHost("new.example"), OpenHost("allowed.example"), OpenHost("denied.example"))
+
+  pure val REPORTS: Set[Report] = Set(Known(Succeeded), Known(Failed), NotKnown)
 
   /// A question as a person saw it. `life` counts process starts.
   type Seen = { id: Id, act: Action, life: int }
-  type Screen = Nothing | Showing({ seen: Seen, earlier: Earlier })
+  type Screen = Nothing | Showing({ seen: Seen, unknown: int, unanswered: Set[Settlement] })
   type Why = Started | EndedEarlier | AbortConfirmed | IntentLost | BeforeRestart
   type Fault =
     | StartsClosed(Why)
     | NotWhatWasApproved
     | NoIntentOnDisk
     | ApprovedWhileWritesFail
+    | ApprovalVanished    // it neither counted nor was its UI told, or it was told for nothing
     | WaitsForAnother     // a submission was told to wait for a request that is not its own
     | EndsTwice
     | AbortUnanswered     // or told "too late" about a request that had not started
@@ -322,9 +372,12 @@ module approval {
     ended: Id -> Settlement,
     answers: Id -> { answer: Answer, seen: Seen },
     screens: Ui -> Screen,
+    unanswered: Set[Settlement],  // as in `Manager`, from what the UIs were told and answered
     writes: Recording,     // whether the last failed write has been followed by a repair
-    closed: Id -> Why,     // must not start any more
+    failures: int,         // failed writes of this process run
+    closed: Id -> Why,     // must not start any more, or did start
     lost: Id -> Action,    // may have run, and no record says how it went
+    unwritten: Set[Id],    // did not run, and the record of that failed
     stale: Set[Seen],      // on a screen when the process died
     faults: Set[Fault],
   }
@@ -360,7 +413,7 @@ module approval {
   pure def reportsBack(e: Effect): bool = match e {
     | StartTimer(_) => true
     | Start(_) => true
-    | RepairRecording => true
+    | RepairRecording(_) => true
     | _ => isWrite(e)
   }
 
@@ -410,7 +463,8 @@ module approval {
           | _ => acc
         }
       | Show(s) => { ...acc, screens: acc.screens.set(s.ui, Showing({
-          seen: { id: s.question.id, act: s.question.act, life: acc.life }, earlier: s.question.earlier })) }
+          seen: { id: s.question.id, act: s.question.act, life: acc.life },
+          unknown: s.question.unknown, unanswered: s.question.unanswered })) }
       | RecordIntent(_) => acc.blame(acc.writes == Broken, ApprovedWhileWritesFail)
       | Start(s) => acc.noteStart(j, s.id, s.act)
       | AllowHost(a) => acc.noteStart(j, a.id, OpenHost(a.host))
@@ -435,6 +489,32 @@ module approval {
     | _ => w
   }
 
+  /// An approval of what is on this screen counts, or its UI is told that nothing can be
+  /// approved now.
+  pure def noteApproval(w: Watch, event: Event, es: Set[Effect]): Watch = match event {
+    | Answered(a) => {
+        val meant = a.answer == Approve and match w.screens.get(a.ui) {
+          | Showing(it) => it.seen.id == a.id and it.unknown == a.unknown
+          | Nothing => false
+        }
+        val told = es.contains(CannotApprove({ ui: a.ui, id: a.id }))
+        val counted = es.exists(e => match e { | RecordIntent(i) => i.id == a.id | _ => false })
+        w.blame(if (meant) told == counted else told, ApprovalVanished)
+      }
+    | _ => w
+  }
+
+  /// The question that has to be on screen, from what was asked, answered and announced.
+  pure def oldestOpen(w: Watch): Set[Id] = {
+    val open = w.asked.keys().filter(id =>
+      not(w.ended.keys().contains(id)) and not(w.answers.keys().contains(id)))
+    open.filter(id => open.forall(other => id.n <= other.n))
+  }
+  /// `before` is `oldestOpen` before the event.
+  pure def noteQuestion(w: Watch, before: Set[Id]): Watch =
+    if (before.subseteq(oldestOpen(w))) w
+    else { ...w, unanswered: before.exclude(w.answers.keys()).intersect(w.ended.keys()).map(id => w.ended.get(id)) }
+
   /// After `noteEffects`: whoever was told that a request ended may rely on it. A start in
   /// the same step came first, as it does for a host.
   pure def noteEnds(w: Watch, es: Set[Effect]): Watch = es.fold(w, (acc, e) => match e {
@@ -454,13 +534,16 @@ module approval {
       manager' = d.manager,
       input' = if (FOR_REPLAY) Deliver(event) else Boot,
       effects' = if (FOR_REPLAY) d.effects else Set(),
-      // A timer that no longer matters is not tracked. It may still fire.
-      outstanding' = outstanding.exclude(done).union(d.effects.filter(reportsBack))
-        .filter(e => match e { | StartTimer(id) => not(down.contains(id)) | _ => true }),
+      // A timer or repair that no longer matters is not tracked. It may still report.
+      outstanding' = outstanding.exclude(done).union(d.effects.filter(reportsBack)).filter(e => match e {
+        | StartTimer(id) => not(down.contains(id))
+        | RepairRecording(number) => number == w.failures
+        | _ => true
+      }),
       doubtful' = unsure,
       disk' = j,
-      watch' = { ...w, stored: stored }.noteAbort(event, d.effects)
-        .noteEffects(j, event, d.effects).noteEnds(d.effects),
+      watch' = { ...w, stored: stored }.noteAbort(event, d.effects).noteApproval(event, d.effects)
+        .noteEffects(j, event, d.effects).noteEnds(d.effects).noteQuestion(oldestOpen(watch)),
     }
   }
   /// An event that reports on nothing and leaves the disk alone.
@@ -480,9 +563,12 @@ module approval {
       ended: Map(),
       answers: Map(),
       screens: UIS.mapBy(_ => Nothing),
+      unanswered: Set(),
       writes: Working,
+      failures: 0,
       closed: Map(),
       lost: Map(),
+      unwritten: Set(),
       stale: Set(),
       faults: Set(),
     },
@@ -507,18 +593,22 @@ module approval {
     nondet ui = uis.oneOf()
     tell(UiDetached(ui), { ...watch, screens: watch.screens.set(ui, Nothing) })
   }
-  /// Early, late, repeated, from a detached UI, or from before a restart.
-  action answer(uis: Set[Ui], questions: Set[Seen], answers: Set[Answer]): bool = {
+  /// Early, late, repeated, from a detached UI, or from before a restart. `unknowns` are
+  /// the numbers of unknown results that its screen may have said.
+  action answer(uis: Set[Ui], questions: Set[Seen], unknowns: Set[int], answers: Set[Answer]): bool = {
     nondet ui = uis.oneOf()
     nondet seen = questions.oneOf()
+    nondet unknown = unknowns.oneOf()
     nondet ans = answers.oneOf()
     val counts = and {
       manager.uis.contains(ui),
-      shows(watch.screens.get(ui), seen.id),
       not(watch.answers.keys().contains(seen.id)),
-      ans == Deny or watch.writes == Working,
+      match watch.screens.get(ui) {
+        | Showing(it) => it.seen.id == seen.id and (ans == Deny or (it.unknown == unknown and watch.writes == Working))
+        | Nothing => false
+      },
     }
-    tell(Answered({ ui: ui, id: seen.id, answer: ans }),
+    tell(Answered({ ui: ui, id: seen.id, unknown: unknown, answer: ans }),
       if (counts) { ...watch, answers: watch.answers.put(seen.id, { answer: ans, seen: seen }) } else watch)
   }
   action requestAbort(ids: Set[Id]): bool = {
@@ -546,19 +636,24 @@ module approval {
     val done = intentOf(id)
     all { done != Set(), deliver(IntentRecorded(id), done, disk.written(done), doubtful, watch) }
   }
+  def writeFailed: Watch = { ...watch, writes: Broken, failures: watch.failures + 1 }
   action failIntent(ids: Set[Id]): bool = {
     nondet id = ids.oneOf()
     val done = intentOf(id)
     all {
       done != Set(),
-      deliver(IntentFailed(id), done, disk, doubtful.union(done), { ...watch, writes: Broken }.close(id, IntentLost)),
+      deliver(IntentFailed(id), done, disk, doubtful.union(done), writeFailed.close(id, IntentLost)),
     }
   }
-  action finishAction(ids: Set[Id], outcomes: Set[Outcome]): bool = {
+  action finishAction(ids: Set[Id], reports: Set[Report]): bool = {
     nondet id = ids.oneOf()
-    nondet outcome = outcomes.oneOf()
+    nondet report = reports.oneOf()
     val done = executionOf(id)
-    all { done != Set(), deliver(ActionFinished({ id: id, outcome: outcome }), done, disk, doubtful, watch) }
+    all {
+      done != Set(),
+      deliver(ActionFinished({ id: id, outcome: report }), done, disk, doubtful,
+        if (report == NotKnown) { ...watch, lost: watch.lost.put(id, watch.asked.get(id)) } else watch),
+    }
   }
   action recordResult(ids: Set[Id]): bool = {
     nondet id = ids.oneOf()
@@ -572,17 +667,24 @@ module approval {
       | RecordResult(r) => match r.conclusion { | Ran(_) => true | DidNotRun(_) => false }
       | _ => false
     })
-    val w = { ...watch, writes: Broken }
+    val w = writeFailed
     all {
       done != Set(),
       deliver(ResultFailed(id), done, disk, doubtful.union(done),
-        if (ran) { ...w, lost: w.lost.put(id, w.asked.get(id)) } else w),
+        if (ran) { ...w, lost: w.lost.put(id, w.asked.get(id)) }
+        else { ...w, unwritten: w.unwritten.union(Set(id)) }),
     }
   }
-  /// The disk takes writes again, and what failed before is cut off.
-  action repair = all {
-    outstanding.contains(RepairRecording),
-    deliver(RecordingRepaired, Set(RepairRecording), disk, Set(), { ...watch, writes: Working }),
+  /// A repair reports back. If it was asked for after the last failed write, the disk takes
+  /// writes again and what failed before is cut off. An older one may have been done before
+  /// that write, so its report says nothing.
+  action repair(numbers: Set[int]): bool = {
+    nondet number = numbers.oneOf()
+    if (number == watch.failures) all {
+      outstanding.contains(RepairRecording(number)),
+      deliver(RecordingRepaired(number), Set(RepairRecording(number)), disk, Set(), { ...watch, writes: Working }),
+    }
+    else tell(RecordingRepaired(number), watch)
   }
   /// Memory, connections and timers are gone. A write that was under way or had failed may
   /// or may not have reached the disk: `missing` are the ones that did not.
@@ -604,7 +706,9 @@ module approval {
         ended: Map(),
         answers: Map(),
         screens: UIS.mapBy(_ => Nothing),
+        unanswered: Set(),
         writes: Working,
+        failures: 0,
         closed: watch.asked.keys().union(watch.closed.keys()).mapBy(_ => BeforeRestart),
         // Written out again rather than taken from `recover`.
         lost: found.keys().filter(id =>
@@ -614,6 +718,7 @@ module approval {
           | Showing(it) => acc.union(Set(it.seen))
           | Nothing => acc
         }),
+        unwritten: Set(),
       },
     }
   }
@@ -623,21 +728,24 @@ module approval {
     ids.map(id => { id: id, act: watch.asked.get(id), life: watch.life }).union(watch.stale)
   def unsureWrites: Set[Effect] = outstanding.filter(isWrite).union(doubtful)
   def losses: Set[Set[Effect]] = unsureWrites.powerset()
+  /// Within a process run the number only grows.
+  def everOnScreen: Set[int] = 0.to(watch.lost.keys().size())
+  def repairs: Set[int] = 1.to(watch.failures)
 
   action step = any {
     submit(ACTS),
     loseRequester(ids),
     attachUi(UIS),
     detachUi(UIS),
-    answer(UIS, questions, Set(Approve, Deny)),
+    answer(UIS, questions, everOnScreen, Set(Approve, Deny)),
     requestAbort(questions.map(q => q.id)),
     fireTimer(ids),
     recordIntent(ids),
     failIntent(ids),
-    finishAction(ids, Set(Succeeded, Failed)),
+    finishAction(ids, REPORTS),
     recordResult(ids),
     failResult(ids),
-    repair,
+    repair(repairs),
     crashAndRestart(losses),
   }
 
@@ -658,7 +766,8 @@ module approval {
   invariant confirmedAbortNeverStarts = not(watch.faults.contains(StartsClosed(AbortConfirmed)))
   invariant abortIsAnswered = not(watch.faults.contains(AbortUnanswered))
   /// 6. One answer decides, all attached UIs show the same question, and they are told once
-  /// how a request ended. The question says so if the same action has an unknown result.
+  /// how a request ended. The question says how many results are unknown, and how the one
+  /// before it ended if nobody answered that.
   def answerIs(id: Id, a: Answer): bool =
     watch.answers.keys().contains(id) and watch.answers.get(id).answer == a
   invariant firstAnswerDecides = ids.forall(id =>
@@ -676,7 +785,8 @@ module approval {
       val act = watch.asked.get(id)
       watch.screens.get(ui) == Showing({
         seen: { id: id, act: act, life: watch.life },
-        earlier: if (watch.lost.keys().exists(old => watch.lost.get(old) == act)) ResultUnknown else NothingUnknown,
+        unknown: if (isHost(act)) 0 else watch.lost.keys().size(),
+        unanswered: watch.unanswered,
       })
     }))
   invariant endsAreAnnouncedOnce = not(watch.faults.contains(EndsTwice)) and ids.forall(id =>
@@ -691,24 +801,52 @@ module approval {
       (policySays(host, Allowed) or answeredHost(host, Approve)) and not(answeredHost(host, Deny))
     else policySays(host, Denied) or answeredHost(host, Deny))
   /// 8. The intent is on disk before the start. What may have run without a known result is
-  /// called unknown, and nothing else is.
+  /// called unknown. In a new process that is every intent without a result, so also a request
+  /// that was stopped and whose record of that did not reach the disk.
   invariant intentBeforeStart = not(watch.faults.contains(NoIntentOnDisk))
   invariant unknownIsWhatMayHaveRun = manager.unknown == watch.lost
+  /// What was told or written as not run did not run, before or after.
+  def started(id: Id): bool = watch.closed.keys().contains(id) and watch.closed.get(id) == Started
+  invariant notRunIsTrue = ids.forall(id =>
+    if (watch.ended.keys().contains(id)) match watch.ended.get(id) {
+      | Completed(_) => true
+      | Unknown => true
+      | _ => not(started(id))
+    } else true)
+  def ofThisRun: Set[Id] = disk.keys().filter(id => id.process == watch.life)
+  invariant recordsAreTrue = ofThisRun.forall(id => match disk.get(id).entry {
+    | IntentOnly => true
+    | Concluded(c) => match c {
+        | Ran(_) => started(id)
+        | DidNotRun(_) => not(started(id))
+      }
+  })
+  /// An intent that stays alone belongs to something that started, or its end is on the way to
+  /// the disk, or that write failed.
+  invariant stoppedIsRecorded = ofThisRun.forall(id => disk.get(id).entry == IntentOnly implies or {
+    started(id), resultOf(id) != Set(), watch.unwritten.contains(id),
+  })
   /// 9. Nothing outstanding means nothing is stuck. A disk that never works again is allowed.
-  invariant idleMeansEnded = outstanding.exclude(Set(RepairRecording)) == Set() implies manager.requests == Map()
+  invariant idleMeansEnded = outstanding.exclude(repairs.map(n => RepairRecording(n))) == Set()
+    implies manager.requests == Map()
   /// The same as progress: while timers, disk and executor keep reporting, no
   /// request stays open, whatever the harness and the UIs do.
   temporal everyRequestEnds = and {
     weakFair(fireTimer(ids), (manager, outstanding, doubtful, disk, watch)),
     weakFair(any { recordIntent(ids), failIntent(ids) }, (manager, outstanding, doubtful, disk, watch)),
-    weakFair(finishAction(ids, Set(Succeeded, Failed)), (manager, outstanding, doubtful, disk, watch)),
+    weakFair(finishAction(ids, REPORTS), (manager, outstanding, doubtful, disk, watch)),
     weakFair(any { recordResult(ids), failResult(ids) }, (manager, outstanding, doubtful, disk, watch)),
   } implies always(eventually(manager.requests == Map()))
-  invariant queueIsBounded = pending(manager).size() <= QUEUE_LIMIT
+  /// What the harness makes this process keep, in number and in size.
+  invariant queueIsBounded = pending(manager).size() <= QUEUE_LIMIT and
+    ids.forall(id => watch.asked.get(id) != Oversized)
   /// Failed writes. The plan asks for these below its nine.
   invariant failedIntentNeverStarts = not(watch.faults.contains(StartsClosed(IntentLost)))
   invariant noApprovalWhileWritesFail = not(watch.faults.contains(ApprovedWhileWritesFail)) and
     manager.recording == watch.writes
+  invariant brokenIsUnderRepair = watch.writes == Broken implies
+    outstanding.contains(RepairRecording(watch.failures))
+  invariant noApprovalVanishes = not(watch.faults.contains(ApprovalVanished))
 
   // Reachable states, so that an empty model fails. The named runs in approval_replay.qnt
   // are the readable form; these are what the model checker itself has to find.
@@ -727,9 +865,15 @@ module approval {
   observation oldQuestionMeetsNewOne = watch.stale != Set() and UIS.exists(ui => watch.screens.get(ui) != Nothing)
   observation intentCannotBeWritten = someEnded(NotRecorded)
   observation resultCannotBeWritten = someEnded(Unknown)
-  observation repeatedActionIsMarked = UIS.exists(ui => match watch.screens.get(ui) {
-    | Showing(it) => it.earlier == ResultUnknown
+  observation executorCannotTell = someEnded(Unknown) and watch.failures == 0
+  observation anotherActionIsMarked = UIS.exists(ui => match watch.screens.get(ui) {
+    | Showing(it) => it.unknown > 0 and watch.lost.keys().forall(old => watch.lost.get(old) != it.seen.act)
     | Nothing => false
   })
+  observation takesThePlaceOfAnUnanswered = UIS.exists(ui => match watch.screens.get(ui) {
+    | Showing(it) => it.unanswered != Set()
+    | Nothing => false
+  })
+  observation failsAgainBeforeARepair = watch.failures == 2 and manager.recording == Broken
   observation waitsForARepair = manager.recording == Broken and pending(manager) != Set()
 }

@@ -14,7 +14,7 @@ use proptest::sample::{Index, select};
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
-use crate::{Fixture, collisions, parse};
+use crate::{Fixture, approved, collisions, parse};
 
 fn forall<S: Strategy>(
     strategy: S,
@@ -402,7 +402,8 @@ fn cp07_host_decision_differs_from_the_stated_rule() -> Fixture {
             let mut policy = parsed(&text, PathFlavor::Linux)?;
             for (approve, labels) in &session {
                 if *approve {
-                    policy.approve_host(host(labels)?);
+                    let approved = approved(host(labels)?).map_err(TestCaseError::fail)?;
+                    policy.approve_host(approved);
                 } else {
                     policy.refuse_host(host(labels)?);
                 }

@@ -8,10 +8,10 @@ use super::*;
 type Row = (
     &'static str,
     &'static [fn(RequestId) -> Event],
-    [&'static str; 10],
+    [&'static str; 11],
 );
 
-const EVENTS: [fn(RequestId) -> Event; 10] = [
+const EVENTS: [fn(RequestId) -> Event; 11] = [
     Event::RequesterGone,
     |id| yes(TUI, id),
     |id| no(TUI, id),
@@ -22,6 +22,7 @@ const EVENTS: [fn(RequestId) -> Event; 10] = [
     |id| finished(id, Outcome::Succeeded),
     Event::ResultRecorded,
     Event::ResultFailed,
+    |id| finished(id, None),
 ];
 
 const APPROVE: fn(RequestId) -> Event = |id| yes(TUI, id);
@@ -32,33 +33,33 @@ const BROKEN: &str = "repair";
 #[rustfmt::skip]
 const RUN_ONCE: &[Row] = &[
     ("pending", &[],
-     ["abandoned", "approved", "refused", "expired", "aborted", "", BROKEN, "", "", BROKEN]),
+     ["abandoned", "approved", "refused", "expired", "aborted", "", BROKEN, "", "", BROKEN, ""]),
     ("recording the intent", &[APPROVE],
-     ["abandoned", "", "", "", "aborted", "START", "not recorded, repair", "", "", BROKEN]),
+     ["abandoned", "", "", "", "aborted", "START", "not recorded, repair", "", "", BROKEN, ""]),
     ("aborted while recording", &[APPROVE, Event::AbortRequested],
-     ["", "", "", "", "", "write DidNotRun(Aborted)", BROKEN, "", "", BROKEN]),
+     ["", "", "", "", "", "write DidNotRun(Aborted)", BROKEN, "", "", BROKEN, ""]),
     ("abandoned while recording", &[APPROVE, Event::RequesterGone],
-     ["", "", "", "", "", "write DidNotRun(Abandoned)", BROKEN, "", "", BROKEN]),
+     ["", "", "", "", "", "write DidNotRun(Abandoned)", BROKEN, "", "", BROKEN, ""]),
     ("running", &[APPROVE, Event::IntentRecorded],
-     ["", "", "", "", "too late", "", BROKEN, "write Ran(Succeeded)", "", BROKEN]),
+     ["", "", "", "", "too late", "", BROKEN, "write Ran(Succeeded)", "", BROKEN, "unknown"]),
     ("recording the result", &[APPROVE, Event::IntentRecorded, FAIL],
-     ["", "", "", "", "too late", "", BROKEN, "", "completed Failed", "unknown, repair"]),
+     ["", "", "", "", "too late", "", BROKEN, "", "completed Failed", "unknown, repair", ""]),
     ("completed", &[APPROVE, Event::IntentRecorded, FAIL, Event::ResultRecorded],
-     ["", "", "", "", "", "", BROKEN, "", "", BROKEN]),
+     ["", "", "", "", "", "", BROKEN, "", "", BROKEN, ""]),
     ("refused", &[|id| no(TUI, id)],
-     ["", "", "", "", "", "", BROKEN, "", "", BROKEN]),
+     ["", "", "", "", "", "", BROKEN, "", "", BROKEN, ""]),
 ];
 
 #[rustfmt::skip]
 const HOST: &[Row] = &[
     ("pending", &[],
-     ["", "approved", "refused", "expired", "aborted", "", BROKEN, "", "", BROKEN]),
+     ["", "approved", "refused", "expired", "aborted", "", BROKEN, "", "", BROKEN, ""]),
     ("recording the intent", &[APPROVE],
-     ["", "", "", "", "aborted", "START, completed Succeeded", "not recorded, repair", "", "", BROKEN]),
+     ["", "", "", "", "aborted", "START, completed Succeeded", "not recorded, repair", "", "", BROKEN, ""]),
     ("aborted while recording", &[APPROVE, Event::AbortRequested],
-     ["", "", "", "", "", "write DidNotRun(Aborted)", BROKEN, "", "", BROKEN]),
+     ["", "", "", "", "", "write DidNotRun(Aborted)", BROKEN, "", "", BROKEN, ""]),
     ("open", &[APPROVE, Event::IntentRecorded],
-     ["", "", "", "", "", "", BROKEN, "", "", BROKEN]),
+     ["", "", "", "", "", "", BROKEN, "", "", BROKEN, ""]),
 ];
 
 fn said(effects: &[Effect]) -> String {
@@ -66,10 +67,10 @@ fn said(effects: &[Effect]) -> String {
         Effect::StartPush(_) | Effect::StartHostCommand(_) | Effect::AllowHost(_) => "START".into(),
         Effect::Withdraw(_) => "approved".into(),
         // Always together with `Withdraw`.
-        Effect::RecordIntent { .. } => String::new(),
-        Effect::RecordResult { conclusion, .. } => format!("write {conclusion:?}"),
+        Effect::Record(Record::Intent { .. }) => String::new(),
+        Effect::Record(Record::Result { conclusion, .. }) => format!("write {conclusion:?}"),
         Effect::AbortTooLate(_) => "too late".into(),
-        Effect::RepairRecording => "repair".into(),
+        Effect::RepairRecording(1) => "repair".into(),
         Effect::Announce { settlement, .. } => match settlement {
             Settlement::Refused => "refused".into(),
             Settlement::Expired => "expired".into(),
@@ -79,9 +80,11 @@ fn said(effects: &[Effect]) -> String {
             Settlement::Completed(outcome) => format!("completed {outcome:?}"),
             Settlement::Unknown => "unknown".into(),
         },
-        Effect::Respond(_) | Effect::StartTimer(_) | Effect::Show { .. } => {
-            format!("unexpected {effect:?}")
-        }
+        Effect::Respond(_)
+        | Effect::StartTimer(_)
+        | Effect::Show { .. }
+        | Effect::CannotApprove { .. }
+        | Effect::RepairRecording(_) => format!("unexpected {effect:?}"),
     });
     let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
     words.join(", ")

@@ -12,7 +12,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use piecrust_policy::Policy;
+use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
+use piecrust_policy::domain::Host;
 use piecrust_policy::path::PathFlavor;
+use piecrust_policy::recovery::{read, recover};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -30,6 +33,32 @@ const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
 /// A public address. Nothing is sent to it: the fake outside routes it to the test.
 const LLM_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(160, 79, 104, 10));
 const TARGET: &str = "POST /v1/messages?beta=true";
+
+/// What a user's yes to this host gives. No other way leads to an `Approved`.
+fn approved(name: &str) -> Approved<Host> {
+    let policy = Policy::parse("", PathFlavor::Linux, |_| None).unwrap();
+    let mut approvals = recover(read(b"").unwrap(), &policy);
+    let ui = UiId(1);
+    step(&mut approvals, Event::UiAttached(ui)).for_each(drop);
+    let action = Action::OpenHost(Host::parse(name).unwrap());
+    let shown = step(&mut approvals, Event::Submitted(action)).last();
+    let Some(Effect::Show { id, unknown, .. }) = shown else {
+        panic!("no question: {shown:?}");
+    };
+    let answer = Answer::Approve;
+    let answered = Event::Answered {
+        ui,
+        id,
+        unknown,
+        answer,
+    };
+    step(&mut approvals, answered).for_each(drop);
+    let effect = step(&mut approvals, Event::IntentRecorded(id)).next();
+    let Some(Effect::AllowHost(approved)) = effect else {
+        panic!("not approved: {effect:?}");
+    };
+    approved
+}
 
 /// A certificate authority that lives for one test.
 struct Authority {

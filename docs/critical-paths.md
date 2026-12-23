@@ -36,7 +36,7 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
 M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
-M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `boundary::journal`이 정하는 부분이다. 저장된 `Action`과 수행하라고 내보낸 `Action`이 같은지(CP-01), 승인과 디스크의 의도 기록 없이 수행하라고 하지 않는지(CP-02), 죽은 뒤 다시 하지 않는지(CP-03), 중단과 승인의 경합(CP-08), 두 UI의 답과 재시작 전의 답(CP-11)이다. 세션 프로세스를 실제로 죽이는 줄은 `cp03_action_runs_again_`과 `cp03_killed_process_`이고, 수행은 파일에 한 줄을 적는 가짜다. 실제 push와 호스트 명령, 화면에 그린 필드, 만료 시계, UI 연결은 그것을 만드는 PR이 더한다. 기록 쓰기가 도중에 실패하는 줄은 파일 크기 제한을 쓰므로 Windows에는 없다.
+M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `boundary::journal`이 정하는 부분이다. 저장된 `Action`과 수행하라고 내보낸 `Action`이 같은지(CP-01), 승인과 디스크의 의도 기록 없이 수행하라고 하지 않는지(CP-02), 죽은 뒤 다시 하지 않는지(CP-03), 중단과 승인의 경합(CP-08), 두 UI의 답과 재시작 전의 답(CP-11), 질문이 바뀌었을 때 화면에 적을 것과 승인을 받지 않는 시간의 값(CP-13)이다. 세션 프로세스를 실제로 죽이는 줄은 `cp03_action_runs_again_`과 `cp03_killed_process_`이고, 수행은 파일에 한 줄을 적는 가짜다. 실제 push와 호스트 명령, 화면에 그린 필드, 만료 시계, UI 연결, 그 시간 동안 누른 키를 버리는 일(CP-13)은 그것을 만드는 PR이 더한다. 기록 쓰기가 도중에 실패하는 줄은 파일 크기 제한을 쓰므로 Windows에는 없다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -228,6 +228,7 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-06 | `cp06_answer_is_held_back_until_upstream_has_finished` | all |
 | CP-06 | `cp06_upstream_stays_open_after_the_client_has_left_a_stream` | all |
 | CP-01 | `cp01_answer_reaches_a_request_it_does_not_name` | all |
+| CP-01 | `cp01_approval_counts_for_more_than_its_screen_said` | all |
 | CP-01 | `cp01_approval_starts_another_action_than_the_one_stored` | all |
 | CP-01 | `cp01_question_shows_another_action_than_the_one_stored` | all |
 | CP-02 | `cp02_action_starts_without_an_approval` | all |
@@ -235,23 +236,29 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-02 | `cp02_approval_is_taken_while_the_journal_cannot_be_written` | all |
 | CP-02 | `cp02_expired_refused_or_abandoned_request_starts` | all |
 | CP-02 | `cp02_failed_journal_write_starts_an_action` | all |
+| CP-02 | `cp02_record_is_longer_than_the_room_that_is_kept_for_it` | all |
 | CP-02 | `cp02_report_nobody_asked_for_moves_a_request` | all |
+| CP-02 | `cp02_report_of_an_older_repair_lets_an_approval_through` | all |
 | CP-02 | `cp02_request_without_a_ui_is_approved_or_dropped_before_expiry` | all |
 | CP-02 | `cp02_requester_left_after_the_approval_and_the_action_starts` | all |
 | CP-02 | `cp02_submission_beyond_the_queue_limit_is_stored` | all |
+| CP-02 | `cp02_submission_beyond_the_size_limit_is_stored` | all |
 | CP-02 | `cp02_step_differs_from_the_specification_on_a_recorded_run` | all |
 | CP-03 | `cp03_action_runs_again_after_its_session_process_was_killed` | all |
 | CP-03 | `cp03_approval_starts_its_action_twice` | all |
 | CP-03 | `cp03_damaged_journal_is_read_as_something_else` | all |
+| CP-03 | `cp03_full_journal_loses_a_result_or_hides_what_is_unknown` | all |
 | CP-03 | `cp03_intent_without_a_result_is_carried_out_again_after_a_restart` | all |
 | CP-03 | `cp03_journal_cut_anywhere_starts_an_action_again` | all |
 | CP-03 | `cp03_killed_process_loses_a_record_it_reported_or_reuses_an_id` | all |
 | CP-03 | `cp03_request_id_repeats_after_a_restart` | all |
+| CP-03 | `cp03_result_the_executor_cannot_tell_is_forgotten` | all |
 | CP-03 | `cp03_some_order_of_events_starts_an_action_twice_or_unapproved` | all |
 | CP-03 | `cp03_torn_last_record_is_read_or_stops_the_journal` | all |
 | CP-03 | `cp03_unknown_result_is_not_shown_when_the_action_is_asked_again` | all |
 | CP-03 | `cp03_unreadable_journal_opens_a_session_or_is_changed` | all |
 | CP-03 | `cp03_unreadable_record_is_skipped` | all |
+| CP-03 | `cp03_whole_last_record_of_an_unknown_kind_is_dropped` | all |
 | CP-07 | `cp07_approved_host_stays_open_after_a_restart` | all |
 | CP-07 | `cp07_host_the_policy_or_the_user_decided_is_asked_about_again` | all |
 | CP-08 | `cp08_abort_of_a_running_action_is_confirmed` | all |
@@ -261,5 +268,11 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-11 | `cp11_detached_ui_answers` | all |
 | CP-11 | `cp11_second_answer_changes_the_outcome` | all |
 | CP-11 | `cp11_two_processes_have_the_journal_of_one_session_open` | all |
+| CP-13 | `cp13_question_does_not_say_that_nobody_answered_the_one_before` | all |
+| CP-13 | `cp13_question_takes_an_approval_too_early` | all |
 | CP-02 | `cp02_failed_write_is_reported_as_written_or_ruins_the_journal` | macos |
 | CP-02 | `cp02_failed_write_is_reported_as_written_or_ruins_the_journal` | linux |
+| CP-03 | `cp03_journal_is_opened_through_a_symlink` | macos |
+| CP-03 | `cp03_journal_is_opened_through_a_symlink` | linux |
+| CP-04 | `cp04_other_users_can_read_the_journal` | macos |
+| CP-04 | `cp04_other_users_can_read_the_journal` | linux |

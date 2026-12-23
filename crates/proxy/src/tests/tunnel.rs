@@ -8,7 +8,7 @@ use secrecy::ExposeSecret;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{Fake, Reply, World, find, parsed, render};
+use super::{Fake, Reply, World, approved, find, parsed, render};
 
 /// Public addresses. Nothing is sent to them: the fake outside routes them to the test.
 const A: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34));
@@ -338,7 +338,7 @@ async fn cp07_tunnel_to_a_host_that_the_policy_does_not_open_is_opened() {
 
     // The session's answers count from the moment they are given: this is where the
     // live question of M3 comes in, and the proxy does not need to change for it.
-    let unlisted = Host::parse("unlisted.example").unwrap();
+    let unlisted = approved("unlisted.example");
     world.policy.lock().unwrap().approve_host(unlisted);
     let (status, mut stream) = ask(&world, &connect(&world, "unlisted.example:443")).await;
     assert_eq!(status, 200);
@@ -430,7 +430,7 @@ async fn cp07_llm_host_is_tunnelled_when_the_policy_or_the_user_opens_it() {
         names(&[("api.anthropic.com.", &[A])], host("open ").await),
     )
     .await;
-    let llm = Host::parse("api.anthropic.com").unwrap();
+    let llm = approved("api.anthropic.com");
     world.policy.lock().unwrap().approve_host(llm);
 
     for authority in [

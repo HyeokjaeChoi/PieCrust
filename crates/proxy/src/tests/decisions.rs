@@ -13,7 +13,7 @@ use proptest::sample::select;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
-use super::parsed;
+use super::{approved, parsed};
 use crate::tunnel::{Denial, is_public, target};
 use crate::{base64, same};
 
@@ -351,8 +351,8 @@ fn policy() -> Policy {
         "domains = ['allowed.example', '*.wild.example']\ndenied_domains = ['denied.example']";
     let mut policy = parsed(text).unwrap();
     // The user said yes to the LLM host. It stays closed to tunnels.
-    policy.approve_host(Host::parse("api.anthropic.com").unwrap());
-    policy.approve_host(Host::parse("approved.example").unwrap());
+    policy.approve_host(approved("api.anthropic.com"));
+    policy.approve_host(approved("approved.example"));
     policy.refuse_host(Host::parse("refused.example").unwrap());
     policy
 }

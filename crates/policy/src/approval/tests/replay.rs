@@ -132,6 +132,7 @@ fn action(value: &Value) -> Action {
         "Push" => push("main"),
         "HostCommand" => command("test"),
         "OpenHost" => host(value["value"].as_str().unwrap()),
+        "Oversized" => push(&"x".repeat(SIZE_LIMIT)),
         other => panic!("unknown action {other}"),
     }
 }
@@ -141,6 +142,14 @@ fn outcome(value: &Value) -> Outcome {
         "Succeeded" => Outcome::Succeeded,
         "Failed" => Outcome::Failed,
         other => panic!("unknown outcome {other}"),
+    }
+}
+
+fn report(value: &Value) -> Option<Outcome> {
+    match tag(value) {
+        "Known" => Some(outcome(&value["value"])),
+        "NotKnown" => None,
+        other => panic!("unknown report {other}"),
     }
 }
 
@@ -160,19 +169,23 @@ fn event(event: &Value) -> Event {
         "RequesterGone" => Event::RequesterGone(id(value)),
         "UiAttached" => Event::UiAttached(ui(value)),
         "UiDetached" => Event::UiDetached(ui(value)),
-        "Answered" => match tag(&value["answer"]) {
-            "Approve" => yes(ui(&value["ui"]), id(&value["id"])),
-            "Deny" => no(ui(&value["ui"]), id(&value["id"])),
-            other => panic!("unknown answer {other}"),
-        },
+        "Answered" => {
+            let answer = match tag(&value["answer"]) {
+                "Approve" => Answer::Approve,
+                "Deny" => Answer::Deny,
+                other => panic!("unknown answer {other}"),
+            };
+            let unknown = usize::try_from(number(&value["unknown"])).unwrap();
+            answered(ui(&value["ui"]), id(&value["id"]), unknown, answer)
+        }
         "TimerFired" => Event::TimerFired(id(value)),
         "AbortRequested" => Event::AbortRequested(id(value)),
         "IntentRecorded" => Event::IntentRecorded(id(value)),
         "IntentFailed" => Event::IntentFailed(id(value)),
-        "ActionFinished" => finished(id(&value["id"]), outcome(&value["outcome"])),
+        "ActionFinished" => finished(id(&value["id"]), report(&value["outcome"])),
         "ResultRecorded" => Event::ResultRecorded(id(value)),
         "ResultFailed" => Event::ResultFailed(id(value)),
-        "RecordingRepaired" => Event::RecordingRepaired,
+        "RecordingRepaired" => Event::RecordingRepaired(number(value)),
         other => panic!("unknown event {other}"),
     }
 }
@@ -228,6 +241,11 @@ fn spec_settlement(settlement: Settlement) -> Value {
     }
 }
 
+/// The specification has a set of at most one.
+fn spec_unanswered(settlement: Option<Settlement>) -> Value {
+    json!({ "#set": settlement.into_iter().map(spec_settlement).collect::<Vec<_>>() })
+}
+
 fn spec_effect(effect: Effect) -> Value {
     let started = |id, action| {
         variant(
@@ -243,14 +261,19 @@ fn spec_effect(effect: Effect) -> Value {
             ui,
             id,
             action,
-            earlier,
+            unknown,
+            unanswered,
         } => {
-            let question =
-                json!({ "id": spec_id(id), "act": spec_action(&action), "earlier": unit(earlier) });
+            let question = json!({
+                "id": spec_id(id),
+                "act": spec_action(&action),
+                "unknown": unknown,
+                "unanswered": spec_unanswered(unanswered),
+            });
             variant("Show", json!({ "ui": spec_ui(ui), "question": question }))
         }
         Effect::Withdraw(id) => variant("Withdraw", spec_id(id)),
-        Effect::RecordIntent { id, action } => variant(
+        Effect::Record(Record::Intent { id, action }) => variant(
             "RecordIntent",
             json!({ "id": spec_id(id), "act": spec_action(&action) }),
         ),
@@ -269,7 +292,7 @@ fn spec_effect(effect: Effect) -> Value {
                 json!({ "id": spec_id(id), "host": host.to_string() }),
             )
         }
-        Effect::RecordResult { id, conclusion } => {
+        Effect::Record(Record::Result { id, conclusion }) => {
             let conclusion = spec_conclusion(conclusion);
             variant(
                 "RecordResult",
@@ -283,8 +306,12 @@ fn spec_effect(effect: Effect) -> Value {
                 json!({ "id": spec_id(id), "settlement": settlement }),
             )
         }
+        Effect::CannotApprove { ui, id } => variant(
+            "CannotApprove",
+            json!({ "ui": spec_ui(ui), "id": spec_id(id) }),
+        ),
         Effect::AbortTooLate(id) => variant("AbortTooLate", spec_id(id)),
-        Effect::RepairRecording => unit(effect),
+        Effect::RepairRecording(number) => variant("RepairRecording", json!(number)),
     }
 }
 
@@ -297,8 +324,10 @@ fn spec_state(state: &Approvals) -> Value {
         uis,
         hosts,
         recording,
+        failures,
         requests,
         unknown,
+        unanswered,
     } = state;
     assert_eq!(*queue_limit, SPEC_QUEUE_LIMIT);
     let verdict = |name: &&str| {
@@ -323,10 +352,12 @@ fn spec_state(state: &Approvals) -> Value {
         "uis": { "#set": uis.iter().map(|ui| spec_ui(*ui)).collect::<Vec<_>>() },
         "hosts": { "#map": names.iter().filter_map(verdict).collect::<Vec<_>>() },
         "recording": unit(recording),
+        "failures": failures,
         "requests": { "#map": requests.iter().map(request).collect::<Vec<_>>() },
         "unknown": {
             "#map": unknown.iter().map(|(id, a)| json!([spec_id(*id), spec_action(a)])).collect::<Vec<_>>()
         },
+        "unanswered": spec_unanswered(*unanswered),
     })
 }
 
