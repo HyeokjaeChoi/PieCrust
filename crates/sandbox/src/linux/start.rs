@@ -216,7 +216,7 @@ fn cleared(
         .collect();
 
     // Where everything lies is judged before the probe runs, because the probe is one of the
-    // programs that may lie wrong. Without a report the places are all there is to judge.
+    // programs that may lie wrong.
     let observed = Observed {
         workspace: &workspace,
         git_dir: &git_dir,
@@ -229,9 +229,11 @@ fn cleared(
         absent: &absent.iter().map(String::as_str).collect::<Vec<_>>(),
         probe_report: &[],
     };
-    match launch::decide(policy, &observed) {
-        Err(launch::Refusal::Probe(_)) | Ok(_) => {}
-        Err(misplaced) => return Err(Refusal::Launch(misplaced)),
+    launch::check_places(policy, &observed).map_err(Refusal::Launch)?;
+    // Nothing inside can break the host's `.git`. If the user does, this would take its place.
+    let head = Path::new(&workspace).join("HEAD");
+    if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+        return Err(Refusal::RepositoryInWorkspace(head));
     }
 
     let mut found = Found::default();

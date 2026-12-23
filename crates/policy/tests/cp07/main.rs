@@ -8,6 +8,7 @@ mod file;
 mod host;
 mod path;
 mod properties;
+mod tunnel;
 
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::{Policy, PolicyError};

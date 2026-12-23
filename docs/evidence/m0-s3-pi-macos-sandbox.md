@@ -4,6 +4,8 @@
 
 Machine: macOS 27.2.1 (26B131), Apple M2 Pro, 32 GB, node 24.22.1, Apple git 2.54.0. One machine, one OS version. Fake Anthropic server throughout; no real key, no request to the real API.
 
+**Corrected after the M1b security review.** Four statements of this note were wrong or are no longer true. They are marked, and the section "What the M1b review found" says what replaced them. The rules in force are in `crates/sandbox/src/profile.rs`; the appendix is the M0 profile.
+
 "PASS" for a denial means the same action was also tried by an allowed twin (outside, or inside on a permitted target) and worked there.
 
 ## Code and rerun
@@ -40,7 +42,7 @@ Parameters: `WS` workspace, `GIT` its common git directory, `SES` session direct
 | Rule | Why |
 |---|---|
 | `(version 3)(deny default)` | Under version 1, "deny default" silently leaves about 35 operations open, `process-info*`, `file-link`, `nvram*` and `iokit-get-properties` among them |
-| exec and fork allowed, signal and process-info only `same-sandbox` | Commands must run. They must not see or signal anything outside, a second session included |
+| exec and fork allowed, signal and process-info only `same-sandbox` | Commands must run. They must not signal anything outside, a second session included, nor see its files, arguments or environment. Corrected: names and parents of all processes can be read |
 | `sysctl-read` allowed, prefix `kern.procargs` denied | `KERN_PROCARGS2` returns the **environment of any process of the user**, the trusted process included. The kernel refuses only when both this name and process-info are denied. Denying one is not enough |
 | `syscall*`, `system-mac-syscall`, `mach-bootstrap`, `dynamic-code-generation` and similar | Under version 3 no process starts without them; node's JIT needs code generation |
 | Read `/System /usr /bin /sbin`, Homebrew `bin lib opt Cellar share`, `NODE`, `PI`, `DEV` | Tools. Not `/opt/homebrew/etc` or `var`, which hold service configuration and data |
@@ -67,7 +69,7 @@ Parameters: `WS` workspace, `GIT` its common git directory, `SES` session direct
 | Unix sockets | host socket outside and inside the workspace, mDNSResponder, binding one |
 | Launching | `open`, `launchctl submit` and `bootstrap`, crontab, sudo |
 | Apple Events and Mach services | permission query (no prompt was shown), `osascript`, pasteboard, keychain, LaunchServices, TCC, window server |
-| Other processes | parent environment by sysctl and `ps`, process list, executable path, signals, `kill -0`, a second session's pi and files |
+| Other processes | parent environment by sysctl and `ps`, process list by `ps` and `libproc` (corrected: `sysctl` still gives it), executable path, signals, `kill -0`, a second session's pi and files |
 | Injected settings | edit, delete, swap the directory, add an extension or `AGENTS.md`, `chmod` |
 | Other | hardware serial, nvram, nested `sandbox-exec` |
 
@@ -85,18 +87,38 @@ The rule is an allowlist: everything in `.git` is read-only except these names. 
 
 The same names apply under `.git/modules/<m>/` and `.git/worktrees/<w>/`. For a linked worktree the profile needs the main repository's `.git` as `GIT`; commit, branch, rebase and gc then work and the main working tree stays closed.
 
-Refused inside, so PieCrust needs another way: `git config`, `remote add`, `push -u` and tracking branches (they write config), `git init` and `clone` in the workspace, `worktree add` (even into `TMPDIR`), `info/exclude`, installing hooks. Repositories in `TMPDIR` work fully. `git branch -D` succeeds but prints a config-lock error. Commit needs an identity from an injected `GIT_CONFIG_GLOBAL`.
+Refused inside, so PieCrust needs another way: `git config`, `remote add`, `push -u` and tracking branches (they write config), `git init` and `clone` in the workspace, `worktree add` (even into `TMPDIR`), `info/exclude`, installing hooks. Repositories in `TMPDIR` worked fully (corrected: since M1b none can be made there). `git branch -D` succeeds but prints a config-lock error. Commit needs an identity from an injected `GIT_CONFIG_GLOBAL`.
 
 **Traps that remain. This is hardening, not a boundary:**
 
 | Trap | Runs on the host when |
 |---|---|
-| A bare repository planted in a folder (`HEAD`, `objects`, `refs`, `config`, no `.git` name) | git runs **inside that folder**, shell prompts included. Not from the root. `safe.bareRepository=explicit` stops it |
+| A bare repository planted in a folder (`HEAD`, `objects`, `refs`, `config`, no `.git` name) | git runs **inside that folder**, shell prompts included. Corrected: also from the root, once the content of `.git` is broken; closed since M1b. `safe.bareRepository=explicit` stops it |
 | A rebase left open with an `exec` line | the user types `git rebase --continue`. Not on `status` |
 | The user's own config already points into the workspace: `core.hooksPath=.husky`, `include.path`, a filter or fsmonitor script | the next commit or `git status`. The agent only edits the script |
 | Everything that is not git: `Makefile`, `package.json` scripts, editor tasks, `.envrc` | the user runs or opens it |
 
 So the plan's rule to run no host git in the workspace root stays right, and the README should name these four.
+
+### What the M1b review found
+
+Tried on the real start path (`clear`, then `spawn`), each with a twin outside the sandbox that works. Same machine, Apple git 2.54.0.
+
+| Left inside | What the user's next git command did | Now |
+|---|---|---|
+| `HEAD`, `objects`, `refs`, `config` in the workspace **root**, and garbage in `.git/HEAD` | `git status` ran the planted `core.fsmonitor`: without a valid `.git`, git takes the directory itself for a repository | `HEAD` cannot be made or changed in the root. A workspace that already holds that file starts no session |
+| A repository made in `TMPDIR` or a policy write path, moved into the workspace, with a gitlink | `git status` ran its `core.fsmonitor` | No `.git` can be made in any place that the sandbox writes |
+| The same repository, not moved: an index entry named `../<session>/tmp/n` | the same | the same rule |
+| A link in place of a file or directory that git writes: 54 ways: 33 files, 11 directories, 10 times inside a directory that was moved into `.git` | 25 of the 54 changed a file outside: commit messages, reflog lines, merged text, pack indexes | 51 refused. Of the other 3, one lets a commit make a **new** file elsewhere with an object name in it |
+| `index` with an entry `../x` or `.git/config` and any content | `git checkout .`, `git restore .` and `git checkout-index -a` wrote it there. `status`, `commit`, `add`, `switch`, `clean`, `stash`, `reset --hard` did not | **Open** |
+| `HEAD` or a ref with `ref: refs/heads/../../../../x` | a commit or stash made the new file `x`, with an object name in it. A file that is there is not overwritten | **Open** |
+| Another content under the name of an object that exists | `git checkout` gave that content. `git fsck` reports it | **Open** |
+
+The three open rows have one cause. The sandbox has to write `index`, `HEAD`, `refs` and `objects`, and git on the host believes them. A path rule sees names, not content. It does not see either whether a new directory is made or moved into place: both reach Seatbelt as the same operation with the same attributes. So directories are allowed only where git cannot work without them.
+
+This costs, beyond the list above: `git init` and `git clone` fail everywhere inside, and with them git dependencies of package managers and tests that make repositories. `git cherry-pick` and `git revert` take one commit at a time. A branch made inside has no reflog.
+
+**Processes.** `sysctl` gives the name, parent and user of every process of the machine, not only of this user. Denying the names below `kern.proc.` stops the list but not the question for one pid, and asking for all 100,000 took 0.3 s, so there is no such rule. Arguments, environment and executable paths stay closed. The host name and the routing table can be read too: node needs both.
 
 ## Killing the parent
 
@@ -157,7 +179,9 @@ What each gap would cost to close (`s3_optional.py`; none is in the profile):
 - A survivor that forks faster than the kill loop.
 - Kernel or Seatbelt bugs. Operations open without a filter: `mach-bootstrap`, `process-codesigning`, `syscall-*`, `system-mac-syscall`, `socket-*`, `sysctl-read` minus one prefix.
 
-## Appendix: the profile
+## Appendix: the profile of M0
+
+Superseded. `crates/sandbox/src/profile.rs` has the rules in force.
 
 ```scheme
 ; PieCrust per-session profile (macOS). Last matching rule wins, so denies sit below the allows they cut into.

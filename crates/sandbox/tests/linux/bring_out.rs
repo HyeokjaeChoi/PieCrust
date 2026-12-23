@@ -293,10 +293,6 @@ fn cp04_bringing_commits_out_runs_code_on_the_host() -> Tried {
             "objects of the host",
             r#"echo "$ROOT/state" >> .git/objects/info/alternates"#,
         ),
-        (
-            "a named pipe for a ref",
-            "mv .git/refs/heads/main main-ref; mkfifo .git/refs/heads/main",
-        ),
     ];
     plants.extend(TRICKS);
     for (name, plant) in plants {

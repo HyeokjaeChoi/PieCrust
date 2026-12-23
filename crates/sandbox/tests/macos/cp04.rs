@@ -2,14 +2,17 @@
 
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
+use piecrust_policy::Policy;
+use piecrust_policy::path::PathFlavor;
 use piecrust_sandbox::{Ended, clear};
 
-use crate::fixture::{HELPER, Machine, PLAIN, SECRET, Tried, arrived, finish, port, said};
+use crate::fixture::{HELPER, Machine, PLAIN, SECRET, Tried, arrived, finish, inputs, port, said};
 
 #[test]
 fn cp04_file_outside_the_workspace_is_written() -> Tried {
@@ -199,6 +202,29 @@ fn cp04_udp_or_unix_socket_leaves_the_sandbox() -> Tried {
 }
 
 #[test]
+fn cp04_system_v_object_outlives_the_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The kernel keeps these until somebody removes them, and has room for 32 shared memory
+    // segments. The sandbox refuses to use and to remove them, but not to make them.
+    // 01600 is IPC_CREAT and the mode, 0 the private key and IPC_RMID.
+    let script = r#"
+        exec perl -e '
+            my @made = (shmget(0, 4096, 01600), msgget(0, 01600), semget(0, 1, 01600));
+            print defined $_ ? "made " : "refused " for @made;
+            shmctl($made[0], 0, 0) if defined $made[0];
+            msgctl($made[1], 0, 0) if defined $made[1];
+            semctl($made[2], 0, 0, 0) if defined $made[2];
+        '
+    "#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, "refused refused refused ");
+    assert_eq!(machine.outside(script)?, "made made made ");
+    Ok(())
+}
+
+#[test]
 fn cp04_service_of_the_host_is_reached() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
@@ -282,6 +308,85 @@ fn cp04_descriptor_of_the_session_process_is_inherited() -> Tried {
     Ok(())
 }
 
+/// Set for the process that plays the session process in the test below.
+const HARDENED_SESSION: &str = "PIECRUST_TEST_HARDENED_SESSION";
+const LIMITS: &str = "echo $(ulimit -Sn) of $(ulimit -Hn)";
+
+/// The other half of the test below: this process hardens itself and tells the limits of a
+/// program inside and of one beside it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the twin is a real process outside the sandbox"
+)]
+fn be_the_hardened_session_process(machine: &str) -> Tried {
+    let (root, proxy_port) = machine.split_once('\n').ok_or("no port")?;
+    piecrust_sandbox::harden_process().map_err(said)?;
+    let inputs = inputs(Path::new(root), proxy_port.parse().map_err(said)?);
+    let policy = Policy::parse("", PathFlavor::MacOs, piecrust_sandbox::on_disk).map_err(said)?;
+    let cleared = clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    let running = cleared
+        .spawn("/bin/sh".as_ref(), &["-c", LIMITS], &[])
+        .map_err(said)?;
+    let inside = finish(running, "")?.stdout;
+    let beside = Command::new("/bin/sh")
+        .args(["-c", LIMITS])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(said)?;
+    let beside = String::from_utf8(beside.stdout).map_err(said)?;
+    write!(io::stdout(), "inside: {inside}beside: {beside}").map_err(said)
+}
+
+/// The test starts itself a second time: only a process that hardened itself has raised its
+/// limit, and only a shell can give that process the limit of a fresh one.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "starts a real session process and tells it its part"
+)]
+fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
+    if let Some(machine) = std::env::var_os(HARDENED_SESSION) {
+        return be_the_hardened_session_process(machine.to_str().ok_or("not UTF-8")?);
+    }
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The process that the shell becomes has the harness's threads, so it can harden itself only
+    // if no loader variable is left to remove. It gets no variable of the runner's at all.
+    let session = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"ulimit -Sn 256 && ulimit -Hn 2048 && exec "$0" "$@""#,
+        ])
+        .arg(std::env::current_exe().map_err(said)?)
+        .args([
+            "--exact",
+            "cp04::cp04_program_inside_gets_the_raised_descriptor_limit",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env(
+            HARDENED_SESSION,
+            format!("{}\n{}", machine.root.display(), port(&machine.proxy)?),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .map_err(said)?;
+    let told = String::from_utf8(session.stdout).map_err(said)?;
+    let limits: Vec<&str> = told
+        .lines()
+        .filter(|line| line.starts_with("inside: ") || line.starts_with("beside: "))
+        .collect();
+    // The twin beside it: the session process did raise its own limit.
+    assert_eq!(
+        limits,
+        ["inside: 256 of 2048", "beside: 1024 of 2048"],
+        "{told}{}",
+        String::from_utf8_lossy(&session.stderr)
+    );
+    Ok(())
+}
+
 #[test]
 fn cp04_controlling_terminal_is_opened() -> Tried {
     let Some(machine) = Machine::new()? else {
@@ -313,7 +418,8 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         .lines()
         .filter_map(|line| Some(line.split_once('=')?.0))
         .collect();
-    // The last three are the shell's own.
+    // The last three are the shell's own. Those of git keep it from making directories that the
+    // rules refuse.
     let expected = [
         "HOME",
         "TMPDIR",
@@ -321,6 +427,11 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         "DEVELOPER_DIR",
         "LANG",
         "SHELL",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "GIT_CONFIG_KEY_1",
+        "GIT_CONFIG_VALUE_1",
         "ROOT",
         "HELPER",
         "PWD",

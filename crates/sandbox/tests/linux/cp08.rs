@@ -104,20 +104,15 @@ fn cp08_descendant_outlives_a_killed_session_process() -> Tried {
         return Ok(());
     };
     let alive = named_pipe(&machine, "ws/alive")?;
-    let mut session = Command::new(std::env::current_exe().map_err(said)?);
     // The test runner sets an `LD_*` variable. The process below has the harness's threads,
     // and `harden_process` rightly refuses to change the environment of such a process.
-    for (name, _) in std::env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"LD_") {
-            session.env_remove(&name);
-        }
-    }
-    let mut session = session
+    let mut session = Command::new(std::env::current_exe().map_err(said)?)
         .args([
             "--exact",
             "cp08::cp08_descendant_outlives_a_killed_session_process",
             "--nocapture",
         ])
+        .env_clear()
         .env(
             SESSION_PROCESS,
             format!("{}\n{}", machine.root.display(), port(&machine.proxy)?),

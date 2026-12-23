@@ -315,19 +315,20 @@ const HAS_OPEN_FILE: &str = "PIECRUST_TEST_HAS_OPEN_FILE";
     reason = "starts a second session process and tells it its part"
 )]
 fn cp04_descriptor_of_the_session_process_is_inherited() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
     if std::env::var_os(HAS_OPEN_FILE).is_none() {
         let again = Command::new("/bin/sh")
             .args(["-c", r#"exec 7< /etc/passwd; exec "$0" --exact cp04::cp04_descriptor_of_the_session_process_is_inherited --nocapture"#])
             .arg(std::env::current_exe().map_err(said)?)
+            .env_clear()
             .env(HAS_OPEN_FILE, "1")
             .status()
             .map_err(said)?;
         assert!(again.success());
         return Ok(());
     }
-    let Some(machine) = Machine::new()? else {
-        return Ok(());
-    };
     // The twin outside: the file is open here, and a program started in the usual way has it.
     let inherited = machine.outside("readlink /proc/self/fd/7")?;
     assert_eq!(inherited, "/etc/passwd\n");

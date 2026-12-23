@@ -252,10 +252,16 @@ fn cp04_workspace_that_is_no_repository_of_its_own_starts_a_session() -> Tried {
     machine.run(&policy, &plant)?;
     machine.outside("git status")?;
     assert!(!machine.exists("ran"), "the host's .git was there");
+    let head = machine.root.join("ws/HEAD");
+    assert_eq!(
+        clear(&machine.inputs, &policy).err(),
+        Some(Refusal::RepositoryInWorkspace(head))
+    );
     // The twin: without a `.git`, git on the host does take them for a repository.
     machine.host("mv .git \"$ROOT/saved\"")?;
     machine.outside("git status")?;
     assert!(machine.exists("ran"));
+    machine.host("mv HEAD \"$ROOT/head\"")?;
     let why = refused(&machine.inputs)?;
     assert!(why.contains("git init"), "{why}");
 

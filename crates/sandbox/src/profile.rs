@@ -6,6 +6,7 @@
 
 use std::fmt::Display;
 use std::num::NonZeroU16;
+use std::path::Path;
 
 use piecrust_policy::Policy;
 
@@ -67,7 +68,16 @@ pub(crate) fn arguments(
                 POLICY_WRITE,
             ),
             RuleGroup::Injected => text.push_str(INJECTED),
-            RuleGroup::Git => text.push_str(GIT),
+            RuleGroup::Git => {
+                each(
+                    "HEAD",
+                    &mut Path::new(places.workspace)
+                        .ancestors()
+                        .map(|above| above.join("HEAD").display().to_string()),
+                    NO_BARE_REPOSITORY,
+                );
+                text.push_str(GIT);
+            }
             RuleGroup::DotEnv => text.push_str(DOT_ENV),
             RuleGroup::Proxy => text.push_str(PROXY),
             RuleGroup::LoopbackPorts => each(
@@ -110,6 +120,8 @@ const PROCESS: &str = r###"; --- processes: anything may run, only inside this s
 (allow sysctl-read)
 ; mechanics every process needs under version 3
 (allow syscall* system-fcntl system-mac-syscall socket-option* socket-ioctl mach-bootstrap dynamic-code-generation process-codesigning)
+; System V queues, semaphores and shared memory outlive the session. Without ipc-sysv* they cannot be used or removed, but still be made.
+(deny syscall-unix (syscall-number SYS_msgget SYS_semget SYS_shmget))
 "###;
 
 /// S3. Below `(allow sysctl-read)`.
@@ -125,6 +137,8 @@ const SYSTEM: &str = r###"; --- system reads: OS, shells, toolchains. No /Users,
   (subpath "/opt/homebrew/bin") (subpath "/opt/homebrew/lib") (subpath "/opt/homebrew/opt")
   (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/share")
   (subpath (param "DEV")) (subpath (param "NODE")) (subpath (param "PI")))
+; On Intel, Homebrew keeps the configuration and data of its services below /usr/local. Those of /opt/homebrew are not listed above.
+(deny file-read-data file-map-executable (subpath "/usr/local/etc") (subpath "/usr/local/var"))
 (allow file-read* file-test-existence
   (literal "/") (literal "/private/etc/passwd") (literal "/private/etc/hosts") (literal "/private/etc/services")
   (literal "/private/etc/protocols") (literal "/private/etc/shells") (literal "/private/etc/zshenv") (literal "/etc/localtime") (literal "/private/etc/localtime")
@@ -159,12 +173,17 @@ const WRITABLE: &str = r###"; --- writable: workspace, session state, session te
 "###;
 
 /// One `write_paths` entry; the read rules above cover it too. Set-user-ID bits stay refused:
-/// under version 3 `file-write*` does not hold `file-write-setugid`.
+/// under version 3 `file-write*` does not hold `file-write-setugid`. A listed directory stays
+/// where it is: without it, or with something else in its place, the next session cannot start.
 const POLICY_WRITE: &str = r###"(allow file-write* file-link file-clone (subpath (param "@")))
+(deny file-write-unlink (require-all (literal (param "@")) (vnode-type DIRECTORY)))
 "###;
 
-/// S3.
-const INJECTED: &str = r###"; --- injected by PieCrust: readable, never writable, never moved aside ---
+/// S3, and the way to the places that the rules name: a policy write path above the workspace
+/// would let code inside move that directory, and every rule would name a place that is gone.
+const INJECTED: &str = r###"(deny file-write-unlink file-write-create file-link file-clone
+  (path-ancestors (param "WS")) (path-ancestors (param "SES")) (path-ancestors (param "GIT")))
+; --- injected by PieCrust: readable, never writable, never moved aside ---
 ; pi must create lock directories beside settings.json and auth.json, so the agent dir is read-only except for those names.
 (deny file-write* (literal (param "SES")) (subpath (string-append (param "SES") "/ro"))
   (require-all (subpath (string-append (param "SES") "/agent")) (require-not (require-any
@@ -173,22 +192,45 @@ const INJECTED: &str = r###"; --- injected by PieCrust: readable, never writable
     (subpath (string-append (param "SES") "/agent/settings.json.lock"))))))
 "###;
 
-/// S3.
+/// S3, and what the review of M1b found: git on the host also follows links, moved directories,
+/// alternates and a second repository, wherever on the disk they lie. So the rules hold in every
+/// place that the sandbox writes, not only in the workspace.
+///
+/// They cannot tell a new directory from one that is moved into place with links in it. Where
+/// git has to make directories (`refs`, `objects/ab`, `rebase-merge`), that way stays open.
 const GIT: &str = r###"; --- git: config, hooks, commondir, gitfiles, worktree and submodule redirects all make the NEXT HOST git command, even
 ; "git status", run a program. So .git is read-only except for the names below. Names are exact: on a case-insensitive disk
 ; COMMONDIR would be read as commondir. GIT is the common git directory (WS/.git, or the main repository's for a linked worktree).
 (allow file-read* file-test-existence file-write* file-link file-clone (subpath (param "GIT")))
 (allow file-read-metadata file-test-existence (path-ancestors (param "GIT")))
-(define (in-repo rule) (require-all (require-any (subpath (param "WS")) (subpath (param "GIT"))) rule))
-(define gitdir-inside (in-repo (regex #"/\.[gG][iI][tT]/")))
-(define git-state (in-repo (require-any
-  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|refs|logs|rebase-merge|rebase-apply|sequencer|rr-cache)(/.*)?$")
+(define gitdir-inside (regex #"/\.[gG][iI][tT]/"))
+(define git-state (require-any
+  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|refs|logs|rebase-merge|rebase-apply)(/.*)?$")
   (regex #"/\.git/((modules|worktrees)/.+/)?(HEAD|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|MERGE_MODE|MERGE_MSG|MERGE_RR|MERGE_AUTOSTASH|SQUASH_MSG|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|AUTO_MERGE|COMMIT_EDITMSG|TAG_EDITMSG|packed-refs|index|shallow|rebased-patches|gc\.pid|gc\.log)(\.lock|\.new)?$")
-  (regex #"/\.git/((modules|worktrees)/.+/)?(next-index-[0-9]+(\.lock)?|index\.stash\.[0-9]+(\.lock)?|shallow_[A-Za-z0-9]+|info/refs(_[A-Za-z0-9]+)?(\.lock)?|BISECT_(START|HEAD|LOG|EXPECTED_REV|ANCESTORS_OK|NAMES|TERMS|FIRST_PARENT)(\.lock)?)$"))))
+  (regex #"/\.git/((modules|worktrees)/.+/)?(next-index-[0-9]+(\.lock)?|index\.stash\.[0-9]+(\.lock)?|shallow_[A-Za-z0-9]+|info/refs(_[A-Za-z0-9]+)?(\.lock)?|BISECT_(START|HEAD|LOG|EXPECTED_REV|ANCESTORS_OK|NAMES|TERMS|FIRST_PARENT)(\.lock)?)$")))
 (deny file-write* file-link file-clone (require-all gitdir-inside (require-not git-state)))
-; the .git entry itself: none may be created, replaced or removed, at any depth; a .git file is a redirect, so it is not writable
-(deny file-write-create file-write-unlink file-link file-clone (literal (param "WS")) (literal (param "GIT")) (in-repo (regex #"/\.[gG][iI][tT]$")))
-(deny file-write* (in-repo (require-all (regex #"/\.[gG][iI][tT]$") (vnode-type REGULAR-FILE))))
+; the .git entry itself: none may be created, replaced or removed, anywhere; a .git file is a redirect, so it is not writable
+(deny file-write-create file-write-unlink file-link file-clone (literal (param "WS")) (literal (param "GIT")) (regex #"/\.[gG][iI][tT]$"))
+(deny file-write* (require-all (regex #"/\.[gG][iI][tT]$") (vnode-type REGULAR-FILE)))
+; The host's git writes through a link that it finds in place of its own file: only files and directories are made here.
+(deny file-write-create (require-all gitdir-inside (require-not (vnode-type REGULAR-FILE DIRECTORY))))
+; A directory can be moved here with links in it, and no rule tells that from mkdir. So directories are made only where git
+; cannot work without. None in logs (git appends the text of a commit message there; start.rs turns new logs off), none
+; beside the packs, and never again the ones that every repository has.
+(deny file-write-create (require-all (vnode-type DIRECTORY) (require-any
+  (regex #"/\.git/((modules|worktrees)/.+/)?logs(/|$)")
+  (regex #"/\.git/((modules|worktrees)/.+/)?objects/(info|pack)(/|$)")
+  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|refs)$"))))
+(deny file-write-unlink (require-all (vnode-type DIRECTORY)
+  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|objects/info|objects/pack|refs|refs/heads|refs/remotes|refs/tags|logs|logs/refs|logs/refs/heads|logs/refs/remotes)$")))
+; The host's git runs a git command in the repository that is named here, with the config that it finds there.
+(deny file-write* file-link file-clone (regex #"/\.git/((modules|worktrees)/.+/)?objects/info/(http-)?alternates"))
+"###;
+
+/// One directory from the workspace up: `@` stands for its `HEAD`. Once the content of `.git` is
+/// broken, git takes the directory itself for a repository if it holds `HEAD`, `objects` and
+/// `refs`, and reads its `config`. Without `HEAD` there is none.
+const NO_BARE_REPOSITORY: &str = r###"(deny file-write* file-link file-clone (literal (param "@")))
 "###;
 
 /// S3.

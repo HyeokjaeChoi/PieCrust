@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -114,12 +115,16 @@ pub(crate) fn hand_over(command: &mut Command, descriptors: Vec<RawFd>) {
 }
 
 /// Takes the descriptor that `hand_over` left under this number, as a copy that no child
-/// inherits.
+/// inherits. Only a pipe tells when its other end is gone.
 pub(crate) fn inherited(descriptor: RawFd) -> io::Result<File> {
-    // SAFETY: the watcher does this first, once, with the number that its launcher left for it,
-    // so nothing else in the process owns the descriptor. If the number names nothing, the copy
-    // fails and nothing is read.
+    // SAFETY: F_GETFD takes no argument and touches no memory.
+    done(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
+    // SAFETY: the descriptor is open, and the watcher does this first, once, with the number
+    // that its launcher left for it, so nothing else in the process owns it.
     let inherited = unsafe { File::from_raw_fd(descriptor) };
+    if !inherited.metadata()?.file_type().is_fifo() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     inherited.try_clone()
 }
 
