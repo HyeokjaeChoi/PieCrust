@@ -29,8 +29,8 @@ use fixture::Tried;
 type Test = (&'static str, fn() -> Tried);
 
 macro_rules! tests {
-    ($($module:ident: $($name:ident)*;)*) => {
-        const TESTS: &[Test] = &[$($((stringify!($name), $module::$name),)*)*];
+    ($($module:ident: $($(#[$here:meta])? $name:ident)*;)*) => {
+        const TESTS: &[Test] = &[$($($(#[$here])? (stringify!($name), $module::$name),)*)*];
     };
 }
 
@@ -134,15 +134,22 @@ tests! {
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
     git:
+        cp04_commit_of_a_session_is_not_in_the_users_name
+        cp04_commit_names_the_account_or_the_machine
+        cp04_file_in_the_workspace_says_who_commits
+        cp04_users_git_settings_go_inside_with_the_name
         cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host
         cp04_ordinary_git_work_inside_is_refused
         cp04_ordinary_git_work_in_a_linked_worktree_is_refused
         cp04_session_in_a_linked_worktree_moves_the_main_checkout
+        cp04_files_of_a_linked_worktree_are_committed_as_the_workspaces
         cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces
         cp04_workspace_with_quotes_in_its_name_runs_a_command
         cp04_session_without_git_shows_another_repository_or_is_not_explained
         cp04_large_files_change_in_a_way_that_the_user_is_not_told_of
         cp04_repository_of_another_kind_loses_its_history_inside
+        #[cfg(target_os = "linux")] cp04_git_file_that_runs_code_on_the_host_is_written
+        cp05_broken_repository_starts_a_session
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
     git_panel:
@@ -155,6 +162,7 @@ tests! {
     host_command:
         cp03_command_of_a_killed_session_process_runs_on_or_runs_again
         cp04_command_runs_code_from_the_workspace_through_git
+        #[cfg(target_os = "linux")] cp08_command_without_its_watcher_outlives_the_next_start
         cp08_command_outlives_an_abort_or_whoever_asked_for_it
         cp08_silent_ui_ends_a_command_or_keeps_it_running
         cp14_command_runs_without_a_yes_or_with_more_than_was_shown
@@ -246,8 +254,14 @@ fn run(arguments: &[&str]) -> Tried {
         return Ok(());
     }
     let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
+    let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
-        test().map_err(|error| format!("{name} failed: {error}"))?;
+        failed.extend(
+            test()
+                .err()
+                .map(|error| format!("{name} failed: {error}\n")),
+        );
     }
-    Ok(())
+    let all = failed.concat();
+    if all.is_empty() { Ok(()) } else { Err(all) }
 }

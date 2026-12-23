@@ -21,10 +21,10 @@ use std::time::{Duration, Instant};
 
 use crate::bring_out::{self, Commits};
 use crate::commits::{Left, NotBrought, NotRemoved, Stays};
-use crate::macos::{
+use crate::repositories;
+use crate::start::{
     O_DIRECTORY, O_NOFOLLOW, O_NOFOLLOW_ANY, O_NONBLOCK, private_file, replace, small_text,
 };
-use crate::repositories;
 
 /// Where pi writes its record of the conversation, in the session directory.
 pub(crate) const RECORD: &str = "sessions/record.jsonl";

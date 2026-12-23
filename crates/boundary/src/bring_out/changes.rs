@@ -120,7 +120,7 @@ impl Session {
             .mode(0o700)
             .create(&look.0)
             .map_err(problem)?;
-        self.host.for_a_look(&look.0)?;
+        self.host.for_a_look(&look.0, &self.stores)?;
         Ok(look)
     }
 

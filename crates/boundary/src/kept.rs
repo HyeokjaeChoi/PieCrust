@@ -25,8 +25,8 @@ use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
 
 use crate::bring_out;
 use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
-use crate::macos::{O_NOFOLLOW, SWEEP_PATIENCE, replace};
 use crate::run_dir::{Directory, is_directory, left_by, locked};
+use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, replace};
 use crate::{Commits, Left, Programs};
 
 /// What a deleted session is called after its id until all of it is gone.

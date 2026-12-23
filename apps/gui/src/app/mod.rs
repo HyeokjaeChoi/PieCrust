@@ -649,7 +649,7 @@ impl App {
     }
 
     /// The id of the session, for the tests with a real one.
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(test, unix))]
     pub(crate) fn session(&self) -> Option<&str> {
         self.desk.id()
     }

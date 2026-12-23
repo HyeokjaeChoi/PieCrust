@@ -7,7 +7,7 @@ mod chat;
 mod connection;
 mod files;
 mod pages;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod real;
 mod sessions;
 mod untrusted;

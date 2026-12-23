@@ -223,6 +223,10 @@ fn cp13_gui_push_or_host_command_does_not_wait_for_the_answer() -> Tried {
     assert_eq!(server, old, "before the yes");
     assert!(ui.shows(old.trim()) && ui.shows(new.trim()));
     let answer = |ui: &mut Real, name: &str| {
+        // To the end: where `sh` is a link, a question has a line more than the window shows.
+        for _ in 0..4 {
+            ui.press(Key::PageDown);
+        }
         ui.seconds(3);
         ui.click("button", name);
     };

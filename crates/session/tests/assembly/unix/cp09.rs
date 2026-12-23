@@ -1,6 +1,6 @@
 //! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -18,6 +18,14 @@ fn last(session: &Session) -> String {
         Some(Item::Announcement(text)) => text.as_str().to_owned(),
         other => format!("{other:?}"),
     }
+}
+
+/// The number behind this name in what a system says about a process.
+fn number(text: &str, name: &str, unit: &str) -> Tried<u64> {
+    let mut lines = text.lines();
+    let number = lines.find_map(|line| line.trim().strip_prefix(name)?.trim().strip_suffix(unit));
+    let number = number.and_then(|number| number.parse().ok());
+    number.ok_or_else(|| format!("no {name} in {text}"))
 }
 
 fn flooded(session: &Session) -> bool {
@@ -50,9 +58,15 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
 
         let begin = Instant::now();
         let mut beat = tokio::time::interval(Duration::from_millis(5));
+        let mut most = 0;
         for _ in 0..ROUNDS {
             beat.tick().await;
             drop(open.handle.session().borrow().clone());
+            if cfg!(target_os = "linux") {
+                // The system's own peak would count the tests before this one as well.
+                let status = fs::read_to_string("/proc/self/status").map_err(said)?;
+                most = most.max(number(&status, "VmRSS:", " kB")? * 1024);
+            }
         }
         let round = begin.elapsed() / ROUNDS;
         check(
@@ -61,24 +75,16 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
             round,
         )?;
 
-        let id = std::process::id().to_string();
-        let memory = move || {
-            outside(
-                "/usr/bin/footprint",
-                &["-f", "bytes", "-p", &id],
-                Path::new("/"),
-            )
-        };
-        let memory = tokio::task::spawn_blocking(memory).await.map_err(said)??;
-        let peak = memory
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("phys_footprint_peak: "));
-        let peak = peak.and_then(|peak| peak.strip_suffix(" B")?.parse::<u64>().ok());
-        check(
-            peak.is_some_and(|peak| peak < 300_000_000),
-            "the most memory of this process",
-            memory,
-        )?;
+        if cfg!(target_os = "macos") {
+            let id = std::process::id().to_string();
+            let look = move || {
+                let arguments = ["-f", "bytes", "-p", &id];
+                outside("/usr/bin/footprint", &arguments, Path::new("/"))
+            };
+            let footprint = tokio::task::spawn_blocking(look).await.map_err(said)??;
+            most = number(&footprint, "phys_footprint_peak:", " B")?;
+        }
+        check(most < 300_000_000, "the most memory of this process", most)?;
         open.end().await.map(drop)
     })
 }
@@ -257,12 +263,22 @@ pub(crate) fn be_without_descriptors() -> Tried {
         let mut inputs = place.inputs()?;
         inputs.programs.node = node;
         let open = place.open_with(inputs).await?;
-        // This process has no descriptor left from here on, also while the session ends.
+        // This process has no descriptor left from here on, also while the session ends. What the
+        // start gives back later is taken too.
         let mut taken = Vec::new();
-        while let Ok(file) = File::open("/dev/null") {
-            taken.push(file);
-        }
-        let session = open.until(Turn::Ended).await?;
+        let take = async {
+            let mut beat = tokio::time::interval(Duration::from_millis(5));
+            loop {
+                beat.tick().await;
+                while let Ok(file) = File::open("/dev/null") {
+                    taken.push(file);
+                }
+            }
+        };
+        let session = tokio::select! {
+            session = open.until(Turn::Ended) => session?,
+            () = take => return Err("it took them all".to_owned()),
+        };
         same(
             "what the user is told",
             &*last(&session),

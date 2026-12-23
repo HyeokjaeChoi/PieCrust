@@ -67,9 +67,8 @@ pub(crate) fn cp07_host_outside_the_policy_file_is_reached_from_a_session() -> T
     let (listed, listed_port) = listener()?;
     let (new, new_port) = listener()?;
     let (other, other_port) = listener()?;
-    // curl finds the proxy and its token in the environment. 35 is a broken TLS handshake: the
-    // tunnel was open. 56 is a refused tunnel.
-    let script = "for host in open new closed; do curl -s https://$host.example; echo $?; done";
+    // curl finds the proxy and its token in the environment, and says what the proxy answered.
+    let script = "for name in open new closed; do curl -s -w '%{http_connect}\n' https://$name.example; done; true";
     let place = Place::new(&root, "a", [bash(script), done()])?;
     place.policy("domains = ['open.example']\n")?;
     let mut world = place.world();
@@ -113,7 +112,7 @@ pub(crate) fn cp07_host_outside_the_policy_file_is_reached_from_a_session() -> T
             Ok(())
         };
         let (session, answered) = tokio::join!(open.turn(), user);
-        same("curl", &*output(&session?)?, "35\n35\n56")?;
+        same("curl", &*output(&session?)?, "200\n200\n403")?;
         answered?;
         open.end().await.map(drop)
     })?;
