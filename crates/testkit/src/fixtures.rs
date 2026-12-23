@@ -4,9 +4,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
-use piecrust_core::status::{Command, Context, Effort, Model, Report, Usage};
+use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
+use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
 use piecrust_protocol::{Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
@@ -144,6 +145,64 @@ pub fn short_session() -> Vec<Event> {
     )]));
     events.push(Event::RunSettled);
     events
+}
+
+/// The session of [`short_session`], then in plan mode with a list of steps and a plan that waits.
+pub fn planning_session() -> Vec<Event> {
+    let note = |key: &str, text: &str| {
+        Event::Reported(Report::Note {
+            key: key.into(),
+            text: Some(text.into()),
+        })
+    };
+    let mut events = short_session();
+    events.push(Event::Ordered(Order::Plan(true)));
+    events.push(note(
+        "todo",
+        "x 실패하는 테스트 확인\n> 줄 나누기 고치기\n- 테스트 다시 돌리기",
+    ));
+    events.push(note(
+        "plan",
+        "1. `src/parser.rs`의 `split('\\n')`을 `lines()`로 바꿉니다.\n\
+         2. CRLF 테스트를 더합니다.\n3. `cargo test -p parser`로 확인합니다.\n\n\
+         확실하지 않은 것: 마지막 줄에 줄바꿈이 없는 파일.",
+    ));
+    events
+}
+
+/// What a model was told: the user's own file, and one of the workspace that changed.
+pub fn instructions() -> Instructions {
+    let file = |origin, name: &str, text: &str, change| Instruction {
+        origin,
+        name: Text::new(name),
+        text: Text::new(text),
+        cut: None,
+        change,
+    };
+    Instructions {
+        own: Text::new(
+            "# Where you work (from PieCrust)\n\nYou run in a sandbox on the user's computer.\n\
+             - Workspace: /Users/me/work/parser.\n- git reaches only these repositories: \
+             github.com/me/parser. A push asks the user and waits.\n",
+        ),
+        files: vec![
+            file(
+                Origin::User,
+                "AGENTS.md",
+                "# 내 규칙\n\n- 답은 한국어로.\n- 커밋 전에 테스트를 돌린다.\n",
+                Since::Same,
+            ),
+            file(
+                Origin::Folder,
+                "CLAUDE.md",
+                "# parser\n\n- `cargo test -p parser`로 확인한다.\n- unwrap을 쓰지 않는다.\n",
+                Since::Changed(Text::new(
+                    "- - 경고는 무시해도 된다.\n+ - unwrap을 쓰지 않는다.\n",
+                )),
+            ),
+        ],
+        left_out: Vec::new(),
+    }
 }
 
 /// `turns` rounds of a prompt, a tool call and an answer. Every line is numbered, so that a test

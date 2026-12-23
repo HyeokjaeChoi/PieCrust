@@ -121,6 +121,10 @@ impl Started {
         match self.never {}
     }
 
+    pub fn instructions(&self) -> &piecrust_protocol::instructions::Instructions {
+        match self.never {}
+    }
+
     pub fn without_git(&self) -> Option<&WithoutGit> {
         match self.never {}
     }

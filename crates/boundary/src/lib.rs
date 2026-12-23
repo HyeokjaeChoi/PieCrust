@@ -74,6 +74,8 @@ mod files;
 pub mod host_command;
 #[cfg(target_os = "macos")]
 pub mod index;
+#[cfg(target_os = "macos")]
+mod instructions;
 pub mod journal;
 #[cfg(target_os = "macos")]
 pub mod kept;
@@ -135,6 +137,9 @@ pub struct Start {
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file. A push that waits lies here too, in a file without a name.
     /// Made if it is not there.
     pub state_dir: PathBuf,
+    /// The instructions of the user for every session, a file outside every workspace. No file is
+    /// none.
+    pub instructions: PathBuf,
     /// The [`journal`] of this session's approvals, one file for each session. Made if it is not
     /// there. The session does not start if something inside could reach its directory.
     pub journal: PathBuf,

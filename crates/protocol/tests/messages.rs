@@ -13,6 +13,7 @@ use piecrust_core::{
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -500,6 +501,26 @@ fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
     lines.lines().map(serde_json::from_str).collect()
 }
 
+fn instructions() -> Instructions {
+    let file = |origin, change| Instruction {
+        origin,
+        name: Text::new("AGENTS.md"),
+        text: Text::new("가\n"),
+        cut: Some(Text::new("c")),
+        change,
+    };
+    Instructions {
+        own: Text::new("o"),
+        files: vec![
+            file(Origin::User, Since::Same),
+            file(Origin::User, Since::New),
+            file(Origin::Folder, Since::Changed(Text::new("+ 가\n"))),
+            file(Origin::Folder, Since::Gone),
+        ],
+        left_out: vec![Text::new("l")],
+    }
+}
+
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
 const VERSION: u32 = 5;
 const TO_SESSION: &str = include_str!("../messages/v5-to-session.jsonl");
@@ -525,6 +546,7 @@ fn cp11_message_changes_without_a_new_version() {
         answer(0, Answer::Deny),
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
+        ToSession::Ask(Ask::Instructions),
     ];
     let changes = |cut| {
         let diff = Text::new("+가\n");
@@ -563,13 +585,18 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
     to_ui.push(failed(Ask::Git));
+    to_ui.push(found(
+        Ask::Instructions,
+        Found::Instructions(Ok(Box::new(instructions()))),
+    ));
+    to_ui.push(failed(Ask::Instructions));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
-            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Instructions) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -581,6 +608,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Instructions(_) => {}
             },
         }
     }

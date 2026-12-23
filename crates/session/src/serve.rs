@@ -208,6 +208,7 @@ async fn start(
         session: id.clone(),
         workspace: about.workspace.clone(),
         state_dir: places.policy(&about.workspace),
+        instructions: places.kept().join("AGENTS.md"),
         journal: held.approvals(),
         run_dir: places.running().to_owned(),
         private: vec![places.kept().to_owned()],

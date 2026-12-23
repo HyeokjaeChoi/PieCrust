@@ -78,6 +78,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         session: SessionId::new(1),
         workspace,
         state_dir: root.join("state"),
+        instructions: root.join("state/AGENTS.md"),
         journal: root.join("state/approvals"),
         run_dir: root.join("run"),
         private: Vec::new(),
