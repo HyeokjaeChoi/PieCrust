@@ -149,7 +149,8 @@ jobs:
       - run: scripts/gate.sh full
       # Headless tests do not see a window that cannot open.
       - name: Open a real window once
-        if: runner.os != 'Windows'
+        # Also when a test failed: this tells something else.
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
         timeout-minutes: 10
         run: |
           cargo build --locked --target-dir target/gate -p piecrust-gui --example gui-replay
