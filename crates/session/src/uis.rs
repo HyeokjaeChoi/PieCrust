@@ -351,7 +351,7 @@ async fn only_end(mut stream: UnixStream, handle: Handle) {
 }
 
 /// Tells a UI why it gets no session.
-pub(crate) async fn refuse(mut stream: UnixStream, reason: &str) {
+async fn refuse(mut stream: UnixStream, reason: &str) {
     if let Ok(message) = encode(&ToUi::Refused(Text::new(reason))) {
         // It may be gone already.
         drop(timeout(LAST_WORDS, stream.write_all(&message)).await);

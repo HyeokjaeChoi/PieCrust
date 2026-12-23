@@ -250,7 +250,10 @@ pub(crate) struct Raw {
 impl Raw {
     pub(crate) fn connect(home: &Home, id: &str) -> Tried<Self> {
         let socket = home.places.socket(&id.parse().map_err(said)?);
-        let stream = UnixStream::connect(socket).map_err(said)?;
+        Self::new(UnixStream::connect(socket).map_err(said)?)
+    }
+
+    pub(crate) fn new(stream: UnixStream) -> Tried<Self> {
         stream.set_read_timeout(Some(PATIENCE)).map_err(said)?;
         Ok(Self {
             stream,

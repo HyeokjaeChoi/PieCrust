@@ -11,15 +11,10 @@ use piecrust_boundary::{Refusal, Start, Started};
 use piecrust_core::{Event, Session, step};
 use piecrust_protocol::{Hello, MAX_SOCKET_PATH, PROTOCOL, Places, SessionId, TAKEN, build};
 use tokio::task::spawn_blocking;
-use tokio::time::timeout;
 
 use crate::door::Door;
-use crate::uis::{Served, now, refuse};
+use crate::uis::{Served, now};
 use crate::{World, begin};
-
-/// How long a process that has no session waits for a UI to tell it so. The one that started it
-/// attaches within milliseconds.
-const REFUSAL_PATIENCE: Duration = Duration::from_secs(10);
 
 /// Runs `piecrust-session` with these arguments:
 ///
@@ -99,24 +94,11 @@ fn serve(
         .map_err(|error| error.to_string())?;
     runtime.block_on(async {
         // The door opens first, so that a UI knows that the session is on its way.
-        let mut door = Door::open(places, id, hello)
+        let door = Door::open(places, id, hello)
             .map_err(|error| format!("{}: {error}", socket.display()))?;
-        match start(places, &held, &about, world).await {
-            Ok((started, unattended)) => {
-                attend(started, unattended, id, about, held, door).await;
-                Ok(ExitCode::SUCCESS)
-            }
-            Err(reason) => {
-                if let Ok(Some(first)) = timeout(REFUSAL_PATIENCE, door.arrivals.recv()).await {
-                    refuse(first.stream, &reason).await;
-                }
-                door.close();
-                while let Ok(next) = door.arrivals.try_recv() {
-                    refuse(next.stream, &reason).await;
-                }
-                Err(reason)
-            }
-        }
+        let (started, unattended) = start(places, &held, &about, world).await?;
+        attend(started, unattended, id, about, held, door).await;
+        Ok(ExitCode::SUCCESS)
     })
 }
 
