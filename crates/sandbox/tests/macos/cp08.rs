@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
@@ -28,7 +29,7 @@ const DESCENDANTS: &str = r#"
 "#;
 
 #[expect(clippy::disallowed_methods, reason = "std cannot make a named pipe")]
-fn named_pipe(machine: &Machine, below: &str) -> Tried<PathBuf> {
+pub(crate) fn named_pipe(machine: &Machine, below: &str) -> Tried<PathBuf> {
     let path = machine.root.join(below);
     let made = Command::new("/usr/bin/mkfifo")
         .arg(&path)
@@ -46,6 +47,41 @@ fn read_to_end(mut alive: File) -> Tried<String> {
     let mut rest = String::new();
     alive.read_to_string(&mut rest).map_err(said)?;
     Ok(rest)
+}
+
+#[test]
+fn cp08_code_inside_keeps_its_directory_from_being_removed() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let script = r#"
+        cd "$ROOT/ses/home"
+        mkdir closed; echo x > closed/f; chmod 500 closed
+        echo x > locked; chflags uchg locked
+        mkdir listed; echo x > listed/f
+        chmod +a "everyone deny delete,delete_child" listed; chmod +a "everyone deny delete" listed/f
+        mkdir -p n/n/n; echo x > n/n/n/f
+        for d in n/n/n n/n n; do chmod 0 $d; chflags uchg $d; done
+        ln -s "$ROOT/app" link; ln -s "$ROOT/app/session" file
+        perl -e 'for (1 .. 300) { mkdir "deep" or die $!; chdir "deep" or die $! }'
+        ls -1; ls -ldO locked n | grep -c uchg
+    "#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(
+        ran.stdout,
+        "closed\ndeep\nfile\nlink\nlisted\nlocked\nn\n2\n"
+    );
+    let outside = machine.root.join("app/session");
+    let before = fs::metadata(&outside).map_err(said)?.permissions();
+
+    let directory = machine.root.join("ses");
+    piecrust_sandbox::remove(&directory, Duration::from_secs(60)).map_err(said)?;
+    assert!(!machine.exists("ses"));
+    // What the links lead to is as it was.
+    let after = fs::metadata(&outside).map_err(said)?.permissions();
+    assert_eq!(after, before);
+    // Nothing to remove is no failure.
+    piecrust_sandbox::remove(&directory, Duration::from_secs(60)).map_err(said)
 }
 
 /// Set for the process that plays the session process in the test below.
@@ -297,26 +333,30 @@ fn cp08_watcher_starts_with_a_lifeline_that_never_closes() -> Tried {
         return Ok(());
     };
     // A sandbox in which the watcher finds itself confined and may signal nothing at all.
-    // Descriptor 3 has to be a pipe: from anything else it would not learn that the session
-    // process has died.
-    let watch = |lifeline: &str, mark: &str| {
+    // Descriptor 3 has to be a socket: from anything else it would not learn that the session
+    // process has died, or could not answer it.
+    let watch = |holder: &str, lifeline: &str, mark: &str| {
         format!(
             r#"mkfifo pipe 2>/dev/null; exec 4<>pipe
-            /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny signal)(deny mach-lookup)' \
+            {holder} /usr/bin/sandbox-exec \
+                -p '(version 1)(allow default)(deny signal)(deny mach-lookup)' \
                 "$HELPER" watch /bin/sh -c 'echo started > {mark}' {lifeline}
             echo $?"#
         )
     };
-    for lifeline in ["3</dev/zero", "3<plain", "3<&-"] {
+    for lifeline in ["3</dev/zero", "3<plain", "3<&-", "3<&4"] {
         assert_eq!(
-            machine.outside(&watch(lifeline, "wrong"))?,
+            machine.outside(&watch("", lifeline, "wrong"))?,
             "78\n",
             "{lifeline}"
         );
         assert!(!machine.exists("ws/wrong"), "{lifeline}");
     }
-    // The twin: a pipe that somebody holds open.
-    assert_eq!(machine.outside(&watch("3<&4", "right"))?, "0\n");
+    // The twin: a socket whose other end somebody holds open.
+    let holder = r#"perl -MSocket -MPOSIX -e '$^F = 3;
+        socketpair(my $theirs, my $ours, AF_UNIX, SOCK_STREAM, 0) or die;
+        if (!fork) { dup2(fileno($theirs), 3); exec @ARGV } wait; exit $? >> 8'"#;
+    assert_eq!(machine.outside(&watch(holder, "", "right"))?, "0\n");
     assert_eq!(machine.read("ws/right")?, "started\n");
     Ok(())
 }

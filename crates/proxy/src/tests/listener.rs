@@ -1,6 +1,9 @@
 //! The listener when this process has no descriptor left. Each test starts itself again,
 //! alone in a process with a low limit: in this one it would starve its neighbours, and here
 //! the limit can be the whole system's.
+//!
+//! macOS closes a connection that it has no descriptor for. Linux leaves it in the queue,
+//! so only there do these tests show that the proxy closes it.
 
 use std::fs::File;
 use std::process::{Command, Stdio};
@@ -67,6 +70,7 @@ async fn cp06_listener_gives_up_its_port_while_the_proxy_lives() {
         return;
     }
     let (world, _requests) = world(Limits::PRODUCT).await;
+    // Right after the start, before the task that accepts has run for the first time.
     let mut taken = take_all();
     assert!(taken.len() > 20, "{}", taken.len());
     // One for the client. None is left to accept it, with no other connection open.
@@ -80,6 +84,25 @@ async fn cp06_listener_gives_up_its_port_while_the_proxy_lives() {
     assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
     // This was too short to end a session for.
     assert!(!told(&world).await);
+}
+
+#[tokio::test]
+async fn cp06_new_connection_hangs_when_others_want_the_last_descriptor() {
+    if !alone("tests::listener::cp06_new_connection_hangs_when_others_want_the_last_descriptor") {
+        return;
+    }
+    let (world, _requests) = world(Limits::PRODUCT).await;
+    let mut taken = take_all();
+    for _ in 0..3 {
+        drop(taken.pop());
+        let mut client = world.connect().await;
+        let answer = timeout(Duration::from_secs(20), Reply::read(&mut client)).await;
+        assert_eq!(answer.expect("a new connection hangs").status, 0);
+        // The rest of a process that is short of descriptors takes each one that it can get.
+        taken.extend(take_all());
+        drop(client);
+        taken.extend(take_all());
+    }
 }
 
 #[tokio::test]

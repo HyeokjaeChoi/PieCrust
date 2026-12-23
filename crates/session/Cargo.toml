@@ -17,10 +17,19 @@ harness = false
 piecrust-boundary = { version = "0.0.0", path = "../boundary" }
 piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-pi = { version = "0.0.0", path = "../pi" }
-# Bounded channels, one loop over them, and the runtime that the proxy lives on.
-tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros"] }
+# Bounded channels, one loop over them, and the runtime that the proxy lives on. `signal`, because
+# std cannot take a signal, and a session that is stopped by one has to end in order.
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros", "signal"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+piecrust-protocol = { version = "0.0.0", path = "../protocol" }
+# The list of sessions on stdout.
+serde_json = "1.0.157"
+# The socket for the UIs, with a thread of its own.
+tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "net", "io-util"] }
 
 [dev-dependencies]
+piecrust-client = { version = "0.0.0", path = "../client" }
 piecrust-proxy = { version = "0.0.0", path = "../proxy", features = ["fake-outside"] }
 piecrust-sandbox = { version = "0.0.0", path = "../sandbox" }
 piecrust-testkit = { version = "0.0.0", path = "../testkit" }

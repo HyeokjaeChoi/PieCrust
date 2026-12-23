@@ -256,6 +256,30 @@ fn cp07_unreadable_entry_is_skipped() {
     );
 }
 
+/// The user reads this in the window where the session should have started.
+#[test]
+fn cp07_refused_policy_file_does_not_say_what_to_correct() {
+    for (file, expected) in [
+        ("read_path = []", "'read_path'라는 설정은 없습니다"),
+        ("read_paths = ['a/b']", "경로 'a/b': 절대 경로로 적으세요"),
+        (
+            "domains = ['10.0.0.1']",
+            "도메인 '10.0.0.1': IP 주소는 쓸 수 없습니다",
+        ),
+        (
+            "domains = ['a_b.com']",
+            "도메인 'a_b.com': '_' 글자는 쓸 수 없습니다. 이름만 적고, 한글 도메인은 xn--로 적으세요",
+        ),
+        (
+            "loopback_ports = [0]",
+            "포트 0: 1부터 65535까지의 숫자여야 합니다",
+        ),
+    ] {
+        let told = error(file).map(|error| error.to_string());
+        assert_eq!(told.as_deref(), Some(expected), "{file}");
+    }
+}
+
 #[test]
 fn cp07_backslash_escape_in_a_windows_path_is_taken_for_the_path() {
     // In double quotes TOML reads a backslash as an escape: `\t` is a tab and `\x64` is

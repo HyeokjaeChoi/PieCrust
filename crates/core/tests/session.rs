@@ -52,6 +52,8 @@ fn lines(session: &Session) -> Vec<String> {
         Item::Dismissed(text) => format!("dismissed {}", text.as_str()),
         Item::Notice(text) => format!("notice {}", text.as_str()),
         Item::Problem(text) => format!("problem {}", text.as_str()),
+        Item::HarnessStderr(text) => format!("stderr {}", text.as_str()),
+        Item::Announcement(text) => format!("announcement {}", text.as_str()),
     };
     session
         .transcript()
@@ -85,6 +87,18 @@ fn cp08_queued_prompt_runs_after_an_abort() {
     assert_eq!(step(&mut session, late), [Effect::SendAbort]);
     step(&mut session, Event::RunSettled);
     step(&mut session, Event::AbortConfirmed);
+    assert_eq!(session.turn(), Turn::Stopping);
+    step(&mut session, Event::AbortConfirmed);
+    assert_eq!(session.turn(), Turn::Idle);
+}
+
+#[test]
+fn cp08_abort_is_dropped_while_the_harness_claims_to_rest() {
+    let mut session = after(running());
+    step(&mut session, Event::RunSettled);
+    assert_eq!(session.turn(), Turn::Idle);
+    assert_eq!(step(&mut session, Event::Abort), [Effect::SendAbort]);
+    // So the time limit of an abort counts here too.
     assert_eq!(session.turn(), Turn::Stopping);
     step(&mut session, Event::AbortConfirmed);
     assert_eq!(session.turn(), Turn::Idle);
@@ -259,6 +273,36 @@ fn cp09_interrupted_message_looks_complete_or_stays_open() {
 }
 
 #[test]
+fn cp09_session_that_continues_waits_for_the_harness_before_it() {
+    let mut session = after(running());
+    for event in [
+        Event::MessageStarted,
+        Event::BlockStarted {
+            block: 0,
+            content: answer("half"),
+        },
+        Event::BlockStarted {
+            block: 1,
+            content: call("c1", "{}"),
+        },
+        Event::Abort,
+    ] {
+        step(&mut session, event);
+    }
+    let mut session = session.resumed();
+    assert_eq!(session.turn(), Turn::Idle);
+    let before = ["answer Cut half", "tool Cut bash {} -> "];
+    assert_eq!(lines(&session), before);
+
+    // Neither the prompt nor the abort from before counts, and nothing reopens the items.
+    let prompt = Effect::SendPrompt("next".into());
+    assert_eq!(step(&mut session, Event::Submit("next".into())), [prompt]);
+    step(&mut session, Event::PromptAnswered(PromptAnswer::Handled));
+    assert_eq!(session.turn(), Turn::Idle);
+    assert_eq!(lines(&session), before);
+}
+
+#[test]
 fn cp09_unanswered_dialog_holds_the_harness() {
     let mut session = Session::default();
     let dialog = Event::DialogOpened {
@@ -339,6 +383,16 @@ fn cp09_endless_output_fills_memory() {
         step(&mut session, started);
     }
     assert!(session.transcript().iter().count() < 80_000);
+
+    // The name of a call is kept beside the transcript while the call is open.
+    let mut session = Session::default();
+    let started = Event::ToolStarted {
+        call: "x".repeat(MIB),
+        name: "bash".into(),
+        input: String::new(),
+    };
+    step(&mut session, started);
+    assert_eq!(lines(&session), ["tool Cut bash  -> "]);
 }
 
 #[test]

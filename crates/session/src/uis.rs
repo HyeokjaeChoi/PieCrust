@@ -1,0 +1,365 @@
+//! The UIs of a served session: who is attached, what each is sent, and how long the session goes
+//! on without any. It also keeps what the next process of the session needs.
+//!
+//! The loop in `lib.rs` is the only caller, and nothing here makes it wait. A UI has a task and a
+//! bounded queue of its own. When the queue is full the UI is cut, and may attach again.
+
+use std::future::pending;
+use std::io;
+use std::pin::pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use piecrust_boundary::index::{About, Held};
+use piecrust_core::{Event, Session, Text, Turn};
+use piecrust_protocol::{
+    Attached, Incoming, MAX_PROMPT, MAX_TO_SESSION, SessionId, ToSession, ToUi, encode,
+};
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
+use tokio::sync::{mpsc, watch};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet, spawn_blocking};
+use tokio::time::{Instant, timeout};
+
+use crate::Handle;
+use crate::door::{Arrival, Door, receive};
+
+/// How long an idle session waits for a UI that is about to come.
+const COMING_UI: Duration = Duration::from_secs(30);
+/// UIs at once, and as many of another build.
+const MAX_UIS: usize = 8;
+/// Messages and bytes that wait for a UI. One message always may, however long it is.
+const MAX_WAITING: usize = 1024;
+/// Of these, the last are for what the UIs are told while the session ends: that some of it may
+/// have survived, why it ended, and the end.
+const FOR_THE_END: usize = 8;
+const MAX_WAITING_BYTES: usize = 32 << 20;
+/// How long the UIs get to read the end of the session.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+/// Characters of the first prompt that the list of sessions shows.
+const SHOWN_PROMPT: usize = 200;
+
+/// One attached UI.
+struct Ui {
+    queue: mpsc::Sender<Arc<[u8]>>,
+    /// Bytes in `queue`.
+    waiting: Arc<AtomicUsize>,
+    task: AbortHandle,
+}
+
+pub(crate) struct Served {
+    /// Goes before `held`: only who holds the lock may take the token away.
+    door: Door,
+    id: SessionId,
+    about: About,
+    /// Something happened that the kept view does not have.
+    unsaved: bool,
+    /// Writes the view. There is one at a time.
+    saving: Option<JoinHandle<io::Result<()>>>,
+    /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
+    handle: Handle,
+    uis: Vec<Ui>,
+    /// The tasks of `uis`. A UI that has left is found here.
+    tasks: JoinSet<()>,
+    /// Other builds, which can only end the session.
+    others: JoinSet<()>,
+    /// The number of the next event.
+    next: u64,
+    /// When the last UI left, or when the session began.
+    alone_since: Instant,
+    /// A UI is about to come: the one that started this process, or one that was cut.
+    awaited: bool,
+    /// How long a run goes on without any UI.
+    unattended: Duration,
+    /// Nobody comes in any more, and the last events are on their way.
+    ending: bool,
+    held: Arc<Held>,
+}
+
+impl Served {
+    pub(crate) fn new(
+        id: SessionId,
+        about: About,
+        held: Arc<Held>,
+        door: Door,
+        unattended: Duration,
+        handle: Handle,
+    ) -> Self {
+        Self {
+            door,
+            id,
+            about,
+            unsaved: false,
+            saving: None,
+            handle,
+            uis: Vec::new(),
+            tasks: JoinSet::new(),
+            others: JoinSet::new(),
+            next: 0,
+            alone_since: Instant::now(),
+            awaited: true,
+            unattended,
+            ending: false,
+            held,
+        }
+    }
+
+    /// Waits until a UI came or left, and does what follows from it. It may be dropped anywhere.
+    pub(crate) async fn change(&mut self, session: &watch::Sender<Session>) {
+        tokio::select! {
+            Some(arrival) = self.door.arrivals.recv() => self.welcome(arrival, session),
+            Some(_) = self.tasks.join_next() => {
+                self.uis.retain(|ui| !ui.task.is_finished());
+                self.alone_since = Instant::now();
+            }
+            Some(_) = self.others.join_next() => {}
+            // The door is closed and nobody is left.
+            else => pending().await,
+        }
+    }
+
+    fn welcome(&mut self, arrival: Arrival, session: &watch::Sender<Session>) {
+        let Arrival { stream, same_build } = arrival;
+        if !same_build {
+            if self.others.len() < MAX_UIS {
+                let task = only_end(stream, self.handle.clone());
+                self.others.spawn_on(task, &self.door.sockets);
+            }
+            return;
+        }
+        if self.tasks.len() >= MAX_UIS {
+            let full = format!("이 세션에는 화면을 {MAX_UIS}개까지만 붙일 수 있습니다");
+            let task = async move { refuse(stream, &full).await };
+            self.others.spawn_on(task, &self.door.sockets);
+            return;
+        }
+        // The state and the number belong together: nothing happens between the two lines.
+        let whole = Attached {
+            id: self.id.clone(),
+            workspace: Text::new(&self.about.workspace.to_string_lossy()),
+            next: self.next,
+            session: session.borrow().clone(),
+        };
+        let (queue, queued) = mpsc::channel(MAX_WAITING);
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let task = converse(
+            stream,
+            self.handle.clone(),
+            whole,
+            queued,
+            Arc::clone(&waiting),
+        );
+        self.uis.push(Ui {
+            queue,
+            waiting,
+            task: self.tasks.spawn_on(task, &self.door.sockets),
+        });
+        self.awaited = false;
+    }
+
+    /// When a session in this state has gone on for long enough without any UI.
+    pub(crate) fn alone_until(&self, turn: Turn) -> Option<Instant> {
+        if !self.tasks.is_empty() || !self.door.arrivals.is_empty() {
+            return None;
+        }
+        let patience = match turn {
+            Turn::Waiting | Turn::Running | Turn::Stopping => self.unattended,
+            Turn::Idle | Turn::Ended if self.awaited => COMING_UI,
+            Turn::Idle | Turn::Ended => Duration::ZERO,
+        };
+        Some(self.alone_since + patience)
+    }
+
+    /// Sends the events to every UI and gives them back. A UI attached from now on finds them in
+    /// the state.
+    pub(crate) fn send(&mut self, events: Vec<Event>) -> Vec<Event> {
+        for event in &events {
+            match event {
+                Event::Submit(text) => {
+                    if self.about.first_prompt.is_empty() {
+                        self.about.first_prompt = text.chars().take(SHOWN_PROMPT).collect();
+                    }
+                    self.unsaved = true;
+                    self.write_about();
+                }
+                Event::RunStarted => self.unsaved = true,
+                _ => {}
+            }
+        }
+        let first = self.next;
+        self.next += events.len() as u64;
+        if self.uis.is_empty() || events.is_empty() {
+            return events;
+        }
+        let message = ToUi::Events { first, events };
+        let bytes: Option<Arc<[u8]>> = encode(&message).ok().map(Arc::from);
+        let reserved = if self.ending { 0 } else { FOR_THE_END };
+        self.uis.retain(|ui| {
+            let room = ui.queue.capacity() > reserved;
+            let takes = room && bytes.as_ref().is_some_and(|bytes| ui.takes(bytes));
+            if !takes {
+                ui.task.abort();
+                self.awaited = true;
+            }
+            takes
+        });
+        match message {
+            ToUi::Events { events, .. } => events,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Keeps the view whenever the session comes to rest, so that a killed process loses only
+    /// what the last run showed.
+    pub(crate) fn keep(&mut self, session: &Session) {
+        // One that is skipped here is made up for by the next one, or by the end.
+        let saving = self.saving.as_ref().is_some_and(|save| !save.is_finished());
+        if self.unsaved && session.turn() == Turn::Idle && !saving {
+            self.unsaved = false;
+            self.write_about();
+            self.saving = Some(self.save(session.clone()));
+        }
+    }
+
+    fn save(&self, session: Session) -> JoinHandle<io::Result<()>> {
+        let held = Arc::clone(&self.held);
+        spawn_blocking(move || held.write_view(&session))
+    }
+
+    /// The list is a convenience: a disk that is full must not end the session.
+    fn write_about(&mut self) {
+        self.about.last_used = now();
+        drop(self.held.write_about(&self.about));
+    }
+
+    /// From here on nobody new comes in. A UI that wants to waits for the lock.
+    pub(crate) fn close(&mut self) {
+        self.ending = true;
+        self.door.close();
+    }
+
+    /// Returns when the UIs have read the end or had their time for it, everything is kept, and
+    /// another process may run the session.
+    pub(crate) async fn finish(mut self, session: Session) {
+        // Each task writes what is left in its queue and closes the connection.
+        self.uis.clear();
+        if let Some(saving) = self.saving.take() {
+            drop(saving.await);
+        }
+        drop(self.save(session).await);
+        self.about.directory = None;
+        drop(self.held.write_about(&self.about));
+        let read = async { while self.tasks.join_next().await.is_some() {} };
+        drop(timeout(LAST_WORDS, read).await);
+    }
+}
+
+/// Seconds since 1970.
+pub(crate) fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
+}
+
+impl Ui {
+    /// False if the UI does not read what it is sent.
+    fn takes(&self, bytes: &Arc<[u8]>) -> bool {
+        let waiting = self.waiting.load(Ordering::Relaxed);
+        if waiting > 0 && waiting + bytes.len() > MAX_WAITING_BYTES {
+            return false;
+        }
+        self.waiting.fetch_add(bytes.len(), Ordering::Relaxed);
+        self.queue.try_send(Arc::clone(bytes)).is_ok()
+    }
+}
+
+/// Talks to one UI until either side has had enough.
+async fn converse(
+    stream: UnixStream,
+    handle: Handle,
+    whole: Attached,
+    mut queued: mpsc::Receiver<Arc<[u8]>>,
+    waiting: Arc<AtomicUsize>,
+) {
+    let (mut read, mut write) = stream.into_split();
+    let (back_in, mut back) = mpsc::channel(1);
+    let reading = async {
+        let mut incoming = Incoming::new(MAX_TO_SESSION);
+        let mut left = Vec::new();
+        while let Some(message) = receive(&mut read, &mut incoming, &mut left).await {
+            match message {
+                // Only the first message may be one.
+                ToSession::Hello { .. } => return,
+                ToSession::End => handle.end().await,
+                ToSession::Abort => handle.abort().await,
+                ToSession::Submit(text) => {
+                    let taken = if text.len() > MAX_PROMPT {
+                        Err(text)
+                    } else {
+                        handle.submit(text).await
+                    };
+                    if let Err(text) = taken
+                        && back_in.send(ToUi::Returned(text)).await.is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    };
+    let writing = async {
+        // A full transcript takes a while, and the loop must not wait for it.
+        let whole = spawn_blocking(move || encode(&ToUi::Attached(Box::new(whole))));
+        let whole = whole.await.map_err(io::Error::other)?;
+        write.write_all(&whole.map_err(io::Error::other)?).await?;
+        loop {
+            tokio::select! {
+                bytes = queued.recv() => match bytes {
+                    Some(bytes) => {
+                        write.write_all(&bytes).await?;
+                        waiting.fetch_sub(bytes.len(), Ordering::Relaxed);
+                    }
+                    // The session is over. The last prompt that it did not take goes back first.
+                    None => {
+                        if let Ok(message) = back.try_recv() {
+                            write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
+                        }
+                        return write.shutdown().await;
+                    }
+                },
+                Some(message) = back.recv() => {
+                    write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
+                }
+            }
+        }
+    };
+    let mut reading = pin!(reading);
+    let written = tokio::select! {
+        // Reading comes first, so that `back` has its message before the end is written.
+        biased;
+        () = &mut reading => return,
+        written = writing => written,
+    };
+    // The UI is gone. What it said last still counts: a prompt, or that the session shall end.
+    if written.is_err() {
+        reading.await;
+    }
+}
+
+/// Another build understands nothing but this. The connection closes when the session is over, so
+/// that the other side knows when it can start its own.
+async fn only_end(mut stream: UnixStream, handle: Handle) {
+    let mut incoming = Incoming::new(MAX_TO_SESSION);
+    if let Some(ToSession::End) = receive(&mut stream, &mut incoming, &mut Vec::new()).await {
+        handle.end().await;
+        pending().await
+    }
+}
+
+/// Tells a UI why it gets no session.
+async fn refuse(mut stream: UnixStream, reason: &str) {
+    if let Ok(message) = encode(&ToUi::Refused(Text::new(reason))) {
+        // It may be gone already.
+        drop(timeout(LAST_WORDS, stream.write_all(&message)).await);
+    }
+}

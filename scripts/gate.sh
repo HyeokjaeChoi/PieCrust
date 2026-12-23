@@ -46,7 +46,7 @@ case "${1:-}" in
     arch
     clippy
     test_names
-    cargo nextest run -p piecrust-policy -p piecrust-core -p piecrust-pi --locked
+    cargo nextest run -p piecrust-policy -p piecrust-core -p piecrust-pi -p piecrust-protocol --locked
     ;;
   full)
     rules

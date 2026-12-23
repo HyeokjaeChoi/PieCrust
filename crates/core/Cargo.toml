@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 piecrust-policy = { path = "../policy", version = "0.0.0" }
+# A UI in another process gets the whole session once, and then every event.
+serde = { version = "1.0.230", features = ["derive"] }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

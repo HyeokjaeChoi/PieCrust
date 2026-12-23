@@ -1,13 +1,16 @@
 //! CP-05: a sandbox that is not whole, or that holds PieCrust's own files, starts nothing.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::Read;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use piecrust_policy::launch::{self, Check, Outcome, ReportError};
 use piecrust_sandbox::{Inputs, Refusal, RuleGroup, clear};
 
+use crate::cp08::named_pipe;
 use crate::fixture::{HELPER, Machine, Tried, said};
 
 fn unexpected(check: Check, outcome: Outcome) -> Refusal {
@@ -16,6 +19,9 @@ fn unexpected(check: Check, outcome: Outcome) -> Refusal {
         outcome,
     }))
 }
+
+/// From `<sys/fcntl.h>`.
+const O_NONBLOCK: i32 = 0x4;
 
 /// Takes one rule group away. The twin: with every group, the same machine is accepted.
 fn without(group: RuleGroup, reason: impl Fn(&Refusal) -> bool) -> Tried {
@@ -231,6 +237,76 @@ fn cp05_named_pipe_in_the_policy_holds_up_the_start() -> Tried {
     // To read is possible without waiting, and then the pipe is no obstacle.
     let policy = machine.policy("read_paths = ['ROOT/cache/pipe']")?;
     clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    Ok(())
+}
+
+#[test]
+fn cp05_probe_that_hangs_holds_the_start() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("")?;
+    let alive = named_pipe(&machine, "ws/alive")?;
+    // Opened before anybody writes to it, so it must not wait for that.
+    let mut open = fs::OpenOptions::new();
+    open.read(true).custom_flags(O_NONBLOCK);
+    let mut heard = open.open(&alive).map_err(said)?;
+
+    let helper = machine.root.join("app/helper");
+    let script = "#!/bin/sh\nexec 9<> alive; echo up >&9; exec sleep 40\n";
+    fs::write(&helper, script).map_err(said)?;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).map_err(said)?;
+    let inputs = Inputs {
+        helper,
+        ..machine.inputs.clone()
+    };
+    let begin = Instant::now();
+    let refusal = clear(&inputs, &policy).err();
+    let took = begin.elapsed();
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    assert_eq!(
+        refusal.map(|refusal| refusal.to_string()).as_deref(),
+        Some("the sandbox probe did not run: it did not end within 10 seconds")
+    );
+    // The end of the pipe: nobody holds it any more. A read that would wait is an error here.
+    let mut said_inside = String::new();
+    heard.read_to_string(&mut said_inside).map_err(said)?;
+    assert_eq!(said_inside, "up\n");
+    Ok(())
+}
+
+/// macOS kills a program without a word if its file was opened for writing just before, as an
+/// update does it, and the program had run already.
+#[test]
+fn cp05_probe_that_is_killed_refuses_without_a_reason() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("")?;
+    for (script, reason) in [
+        (
+            "kill -9 $$",
+            "the sandbox probe did not run: signal: 9 (SIGKILL)",
+        ),
+        (
+            "echo no such file >&2; exit 3",
+            "the sandbox probe did not run: exit status: 3: no such file",
+        ),
+    ] {
+        let helper = machine.root.join("app/helper");
+        fs::write(&helper, format!("#!/bin/sh\n{script}\n")).map_err(said)?;
+        let executable = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(&helper, executable).map_err(said)?;
+        let inputs = Inputs {
+            helper,
+            ..machine.inputs.clone()
+        };
+        let refusal = clear(&inputs, &policy).err();
+        assert_eq!(
+            refusal.map(|refusal| refusal.to_string()).as_deref(),
+            Some(reason)
+        );
+    }
     Ok(())
 }
 

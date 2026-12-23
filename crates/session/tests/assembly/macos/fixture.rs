@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -21,7 +21,7 @@ use tokio::time::timeout;
 pub(crate) type Tried<T = ()> = Result<T, String>;
 
 /// Longer than anything here takes. Only a broken test waits this long.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 const LLM_ADDRESS: [u8; 4] = [160, 79, 104, 10];
 
 pub(crate) fn said(error: impl std::fmt::Debug) -> String {
@@ -97,7 +97,7 @@ pub(crate) fn can_sandbox() -> Tried<bool> {
 }
 
 /// Runs a test on a runtime like the product's.
-pub(crate) fn on_runtime(test: impl Future<Output = Tried>) -> Tried {
+pub(crate) fn on_runtime<T>(test: impl Future<Output = Tried<T>>) -> Tried<T> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -115,7 +115,7 @@ impl Root {
     /// Its path is short, because a socket below it may have 104 bytes at most.
     pub(crate) fn new() -> Tried<Self> {
         let root = fs::canonicalize(std::env::temp_dir()).map_err(said)?;
-        let root = root.join(format!("pc-{}", random()));
+        let root = root.join(format!("pc{}", random().split_at(8).0));
         fs::create_dir(&root).map_err(said)?;
         Ok(Self(root))
     }
@@ -134,6 +134,10 @@ pub(crate) struct Place {
     pub(crate) key: String,
     pub(crate) git_token: String,
 }
+
+/// What the user is told first in every session here, because no [`Place`] is a repository.
+pub(crate) const NO_GIT: &str = "This session has no git: the folder is not the root of a git \
+    repository. Start in the root, or run `git init` here first";
 
 impl Place {
     pub(crate) fn new(
@@ -177,24 +181,23 @@ impl Place {
 
     /// The outside world of this session: the model, and the hosts of a test.
     pub(crate) fn world(&self) -> Fake {
-        Fake {
-            names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
-            routes: [((LLM_ADDRESS, 443).into(), self.model.address())].into(),
-            root: self.model.root().to_vec(),
-            ..Fake::default()
-        }
+        world(self.model.address(), self.model.root().to_vec())
     }
 
     pub(crate) fn inputs(&self) -> Tried<Start> {
         let own = std::env::current_exe().map_err(said)?;
+        let (key, git_token) = (self.key.clone(), self.git_token.clone());
         Ok(Start {
             workspace: self.path("ws"),
             state_dir: self.path("s"),
-            journal: self.path("s/approvals"),
+            // One for each session, like the product.
+            journal: self.path(&format!("s/approvals-{}", random())),
             run_dir: self.path("r"),
+            private: Vec::new(),
+            record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
-            llm_key: self.key.clone().into(),
-            git_token: Some(self.git_token.clone().into()),
+            llm_key: Box::new(|| Ok(key.into())),
+            git_token: Box::new(|| Ok(Some(git_token.into()))),
             outside: self.world().into(),
         })
     }
@@ -204,11 +207,15 @@ impl Place {
     }
 
     pub(crate) async fn open_with(&self, start: Start) -> Tried<Open> {
+        let before = self.session_directories()?;
         let started = piecrust_boundary::start(start)
             .await
             .map_err(|refusal| refusal.to_string())?;
         let (handle, ended) = piecrust_session::open(started);
-        let directory = self.session_directory()?;
+        let mut new = self.session_directories()?;
+        new.retain(|directory| !before.contains(directory));
+        let [directory] = <[PathBuf; 1]>::try_from(new)
+            .map_err(|other| format!("not one new session directory: {other:?}"))?;
         let models = fs::read_to_string(directory.join("agent/models.json")).map_err(said)?;
         let after = |start: &str, end: char| {
             let rest = models.split_once(start).map(|(_, rest)| rest)?;
@@ -225,11 +232,23 @@ impl Place {
         })
     }
 
-    /// The one session directory there is.
-    fn session_directory(&self) -> Tried<PathBuf> {
-        match &*entries(&self.path("r"))? {
-            [one] => Ok(one.clone()),
-            other => Err(format!("not one session directory: {other:?}")),
+    /// The directories of all sessions, in order.
+    pub(crate) fn session_directories(&self) -> Tried<Vec<PathBuf>> {
+        let run_dir = self.path("r");
+        if !run_dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut found = entries(&run_dir)?;
+        found.retain(|path| path.is_dir());
+        found.sort();
+        Ok(found)
+    }
+
+    /// The ports that no session may get, as PieCrust has written them down.
+    pub(crate) fn ports(&self) -> Tried<String> {
+        match fs::read_to_string(self.path("r/ports")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+            text => text.map_err(said),
         }
     }
 
@@ -237,8 +256,18 @@ impl Place {
     pub(crate) async fn refusal(&self) -> Tried<Refusal> {
         match piecrust_boundary::start(self.inputs()?).await {
             Ok(_) => Err("the session started".to_owned()),
-            Err(refusal) => Ok(refusal),
+            Err(refused) => Ok(refused.refusal),
         }
+    }
+}
+
+/// A world with nothing in it but the model at this address.
+pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
+    Fake {
+        names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
+        routes: [((LLM_ADDRESS, 443).into(), model)].into(),
+        root,
+        ..Fake::default()
     }
 }
 
@@ -339,22 +368,26 @@ pub(crate) fn named_pipe(path: &Path) -> Tried {
 /// Opens a named pipe for reading, once somebody inside holds it for writing. Off the runtime,
 /// which the proxy and the session need meanwhile.
 pub(crate) async fn listen(pipe: PathBuf) -> Tried<File> {
-    patiently(move || File::open(pipe)).await
+    patiently("nobody inside holds the pipe", move || File::open(pipe)).await
 }
 
 /// What comes out of a named pipe until nobody holds it any more.
 pub(crate) async fn hear(mut pipe: File) -> Tried<String> {
     let mut heard = String::new();
-    patiently(move || pipe.read_to_string(&mut heard).map(|_| heard)).await
+    patiently("a process still holds the pipe", move || {
+        pipe.read_to_string(&mut heard).map(|_| heard)
+    })
+    .await
 }
 
 /// Runs what waits for another process on a thread of its own, and not for ever.
-async fn patiently<T: Send + 'static>(
+pub(crate) async fn patiently<T: Send + 'static>(
+    otherwise: &str,
     waits: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Tried<T> {
     match timeout(PATIENCE, tokio::task::spawn_blocking(waits)).await {
         Ok(done) => done.map_err(said)?.map_err(said),
-        Err(_) => Err("a process holds the pipe, or none ever did".to_owned()),
+        Err(_) => Err(otherwise.to_owned()),
     }
 }
 
@@ -367,7 +400,7 @@ pub(crate) async fn ask(port: u16, token: &str) -> Tried<String> {
          x-api-key: {token}\r\ncontent-length: {}\r\n\r\n{body}",
         body.len()
     );
-    let answer = patiently(move || {
+    let answer = patiently("the proxy does not answer", move || {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
         stream.write_all(request.as_bytes())?;
         let mut answer = String::new();

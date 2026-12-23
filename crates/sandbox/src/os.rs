@@ -3,6 +3,7 @@
 use std::ffi::{CStr, OsString, c_char, c_int};
 use std::fs::File;
 use std::io;
+use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
@@ -42,6 +43,14 @@ pub(crate) fn alive(pid: i32) -> bool {
     unsafe { libc::getpgid(pid) != -1 }
 }
 
+/// The session that a process belongs to, by the pid of the process that opened it. A pid is
+/// not given again while a session bears it.
+pub(crate) fn session_of(pid: i32) -> Option<i32> {
+    // SAFETY: getsid takes one integer and touches no memory.
+    let session = unsafe { libc::getsid(pid) };
+    (session != -1).then_some(session)
+}
+
 /// What became of a child of this process.
 pub(crate) enum Waited {
     Exited(i32),
@@ -67,6 +76,18 @@ pub(crate) fn wait(pid: i32) -> io::Result<Waited> {
     } else {
         Waited::Killed
     })
+}
+
+/// The kind of the file system that a path is on, such as `apfs`.
+pub(crate) fn file_system(path: &CStr) -> io::Result<String> {
+    let mut found = MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: `path` ends in NUL and `found` is writable for the one structure that is stored.
+    done(unsafe { libc::statfs(path.as_ptr(), found.as_mut_ptr()) })?;
+    // SAFETY: it holds integers and arrays of them, for which zeros are valid too.
+    let name = unsafe { found.assume_init() }.f_fstypename;
+    let bytes = name.iter().take_while(|byte| **byte != 0);
+    let bytes: Vec<u8> = bytes.map(|byte| byte.to_ne_bytes()[0]).collect();
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Reads the arguments and environment of a process, and throws them away.
@@ -107,13 +128,6 @@ pub(crate) fn semaphore(name: &CStr) -> io::Result<()> {
     }
     // SAFETY: `name` ends in NUL.
     done(unsafe { libc::sem_unlink(name.as_ptr()) })
-}
-
-/// The session of a process that runs. `None` for one that is dead, reaped or not.
-pub(crate) fn session_of(pid: i32) -> Option<i32> {
-    // SAFETY: getsid takes one integer and touches no memory.
-    let session = unsafe { libc::getsid(pid) };
-    (session != -1).then_some(session)
 }
 
 /// Waits until the child is dead, and does not reap it: its pid stays its own.
@@ -159,10 +173,10 @@ pub(crate) fn readable(
     Ok(asked.map(|one| one.revents != 0))
 }
 
-/// Makes the child lead a new session, without a controlling terminal, and hands it the
-/// lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
+/// Makes the child lead a new session, without a controlling terminal, and hands it its end of
+/// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
 /// The child gets the limit on open descriptors that this process started with.
-pub(crate) fn detach(command: &mut Command, lifeline: &impl AsRawFd) {
+pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
     let source = lifeline.as_raw_fd();
     let earlier = EARLIER_DESCRIPTORS.get().copied();
     let enter = move || {
@@ -195,16 +209,20 @@ pub(crate) fn lead_session(command: &mut Command) {
 /// Takes the lifeline that `detach` left as descriptor 3, as a copy that no child inherits.
 /// Only a pipe tells when its other end is gone.
 pub(crate) fn lifeline() -> io::Result<File> {
-    let inherited = File::from(third_descriptor()?);
-    if !inherited.metadata()?.file_type().is_fifo() {
+    // SAFETY: F_GETFD takes no argument and touches no memory.
+    done(unsafe { libc::fcntl(LIFELINE, libc::F_GETFD) })?;
+    // SAFETY: descriptor 3 is open, and this is the first thing the watcher does, so nothing
+    // else in the process owns it.
+    let inherited = unsafe { File::from_raw_fd(LIFELINE) };
+    if !inherited.metadata()?.file_type().is_socket() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     inherited.try_clone()
 }
 
-/// The same for a socket, on which the watcher answers too. It also closes every other
-/// descriptor above stderr: one that slipped into this process could be the end of somebody
-/// else's lifeline, or a file that no program outside the sandbox was meant to get.
+/// The same for a watcher that also answers. It closes every other descriptor above stderr: one
+/// that slipped into this process could be the end of somebody else's lifeline, or a file that
+/// no program outside the sandbox was meant to get.
 pub(crate) fn lifeline_with_answer() -> io::Result<UnixStream> {
     // The list holds the descriptor that reads it, which is closed when this ends.
     let open: Vec<c_int> = std::fs::read_dir("/dev/fd")?
@@ -217,19 +235,7 @@ pub(crate) fn lifeline_with_answer() -> io::Result<UnixStream> {
             unsafe { libc::close(descriptor) };
         }
     }
-    let inherited = File::from(third_descriptor()?);
-    if !inherited.metadata()?.file_type().is_socket() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    Ok(UnixStream::from(OwnedFd::from(inherited.try_clone()?)))
-}
-
-fn third_descriptor() -> io::Result<OwnedFd> {
-    // SAFETY: F_GETFD takes no argument and touches no memory.
-    done(unsafe { libc::fcntl(LIFELINE, libc::F_GETFD) })?;
-    // SAFETY: descriptor 3 is open, and this is the first thing the watcher does, so nothing
-    // else in the process owns it.
-    Ok(unsafe { OwnedFd::from_raw_fd(LIFELINE) })
+    Ok(UnixStream::from(OwnedFd::from(lifeline()?)))
 }
 
 pub(crate) fn no_core_dumps() -> io::Result<()> {

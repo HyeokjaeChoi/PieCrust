@@ -305,7 +305,9 @@ async fn cp06_older_protocol_version_gets_past_a_check() {
 #[tokio::test]
 async fn cp06_oversized_head_or_body_is_held_in_memory() {
     let (world, mut requests) = world_with_llm(OK).await;
-    // A head beyond 16 KiB, in one header, in many, and in the request line.
+    // A head that does not end within 16 KiB, in one header and in the request line, and one
+    // with too many headers. No more than the 16 KiB is sent: a client whose token was not
+    // read is not waited for, and closing on unread bytes can lose the answer.
     let long = "a".repeat(17 << 10);
     let cases = [
         render(
@@ -325,7 +327,8 @@ async fn cp06_oversized_head_or_body_is_held_in_memory() {
         ),
     ];
     for request in cases {
-        let reply = world.exchange(&request).await;
+        let read = &request[..request.len().min(16 << 10)];
+        let reply = world.exchange(read).await;
         assert_eq!(reply.status, 431, "{reply:?}");
     }
     // Sixty-four headers are read: pi's twelve and fifty-two more.

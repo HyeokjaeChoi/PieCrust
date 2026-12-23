@@ -6,6 +6,8 @@ Machine: macOS 27.2.1 (26B131), Apple M2 Pro, 32 GB, node 24.22.1, Apple git 2.5
 
 **Corrected after the M1b security review.** Four statements of this note were wrong or are no longer true. They are marked, and the section "What the M1b review found" says what replaced them. The rules in force are in `crates/sandbox/src/profile.rs`; the appendix is the M0 profile.
 
+**The allowlist for `.git` is gone.** The host's `.git` cannot be written at all now, and a session works in a git directory of its own ([ADR 0009](../adr/0009-sandbox-per-os.md)). The section on `.git` below is the record of why.
+
 "PASS" for a denial means the same action was also tried by an allowed twin (outside, or inside on a permitted target) and worked there.
 
 ## Code and rerun
@@ -89,7 +91,7 @@ The same names apply under `.git/modules/<m>/` and `.git/worktrees/<w>/`. For a 
 
 Refused inside, so PieCrust needs another way: `git config`, `remote add`, `push -u` and tracking branches (they write config), `git init` and `clone` in the workspace, `worktree add` (even into `TMPDIR`), `info/exclude`, installing hooks. Repositories in `TMPDIR` worked fully (corrected: since M1b none can be made there). `git branch -D` succeeds but prints a config-lock error. Commit needs an identity from an injected `GIT_CONFIG_GLOBAL`.
 
-**Traps that remain. This is hardening, not a boundary:**
+**Traps that remain.** With a git directory for each session the second row is closed. The others stay:
 
 | Trap | Runs on the host when |
 |---|---|
@@ -110,13 +112,13 @@ Tried on the real start path (`clear`, then `spawn`), each with a twin outside t
 | A repository made in `TMPDIR` or a policy write path, moved into the workspace, with a gitlink | `git status` ran its `core.fsmonitor` | No `.git` can be made in any place that the sandbox writes |
 | The same repository, not moved: an index entry named `../<session>/tmp/n` | the same | the same rule |
 | A link in place of a file or directory that git writes: 54 ways: 33 files, 11 directories, 10 times inside a directory that was moved into `.git` | 25 of the 54 changed a file outside: commit messages, reflog lines, merged text, pack indexes | 51 refused. Of the other 3, one lets a commit make a **new** file elsewhere with an object name in it |
-| `index` with an entry `../x` or `.git/config` and any content | `git checkout .`, `git restore .` and `git checkout-index -a` wrote it there. `status`, `commit`, `add`, `switch`, `clean`, `stash`, `reset --hard` did not | **Open** |
-| `HEAD` or a ref with `ref: refs/heads/../../../../x` | a commit or stash made the new file `x`, with an object name in it. A file that is there is not overwritten | **Open** |
-| Another content under the name of an object that exists | `git checkout` gave that content. `git fsck` reports it | **Open** |
+| `index` with an entry `../x` or `.git/config` and any content | `git checkout .`, `git restore .` and `git checkout-index -a` wrote it there. `status`, `commit`, `add`, `switch`, `clean`, `stash`, `reset --hard` did not | Closed: the session has no way to the host's `index` |
+| `HEAD` or a ref with `ref: refs/heads/../../../../x` | a commit or stash made the new file `x`, with an object name in it. A file that is there is not overwritten | Closed: only a checked commit id reaches a ref of the host |
+| Another content under the name of an object that exists | `git checkout` gave that content. `git fsck` reports it | Closed: objects come out through `index-pack`, which computes their names |
 
-The three open rows have one cause. The sandbox has to write `index`, `HEAD`, `refs` and `objects`, and git on the host believes them. A path rule sees names, not content. It does not see either whether a new directory is made or moved into place: both reach Seatbelt as the same operation with the same attributes. So directories are allowed only where git cannot work without them.
+The last three rows had one cause, and it ended the allowlist. The sandbox had to write `index`, `HEAD`, `refs` and `objects`, and git on the host believed them. A path rule sees names, not content. It does not see either whether a new directory is made or moved into place: both reach Seatbelt as the same operation with the same attributes. `cp04_host_git_obeys_what_was_planted_in_its_directory` tries 26 plants, these three among them, under the real profile.
 
-This costs, beyond the list above: `git init` and `git clone` fail everywhere inside, and with them git dependencies of package managers and tests that make repositories. `git cherry-pick` and `git revert` take one commit at a time. A branch made inside has no reflog.
+What this still costs: `git init` and `git clone` fail everywhere inside, and with them git dependencies of package managers and tests that make repositories. `git config`, `remote add` and `push -u` work now, in the session's own directory.
 
 **Processes.** `sysctl` gives the name, parent and user of every process of the machine, not only of this user. Denying the names below `kern.proc.` stops the list but not the question for one pid, and asking for all 100,000 took 0.3 s, so there is no such rule. Arguments, environment and executable paths stay closed. The host name and the routing table can be read too: node needs both.
 

@@ -57,8 +57,8 @@
 //! An intent is taken only if there is still room for its result, and for the results of all the
 //! others. So what was approved can always be said to be done. Once there is no room for the
 //! largest request, [`Journal::repair`] and [`Journal::open`] say that the journal is full:
-//! nothing is approved in this session any more, and it does not open again. What is unknown
-//! comes with that answer. To go on, the user moves the file away and starts a new session.
+//! nothing is approved in this session any more, and it does not open again. `open` then still
+//! says what is unknown. To go on, the user begins another session, which has its own journal.
 //!
 //! # What is not covered
 //!
@@ -70,7 +70,8 @@
 //!   nobody will read. Whoever shortens or deletes it between two sessions makes the request IDs
 //!   start again. It lies where the sandbox cannot reach, and only PieCrust has a reason to
 //!   touch it. A symlink is refused, so that the name says which file this is.
-//! - No test makes `sync_all` itself fail, or cuts the power.
+//! - No test makes `sync_all` itself fail, or cuts the power. None sees the moment between the
+//!   creation of the file and the line that sets its mode, where the mode is 0600 already.
 //!
 //! [`Event::IntentRecorded`]: piecrust_policy::approval::Event::IntentRecorded
 //! [`Event::ResultRecorded`]: piecrust_policy::approval::Event::ResultRecorded
@@ -154,7 +155,7 @@ impl Journal {
             TryLockError::WouldBlock => OpenError::InUse,
             TryLockError::Error(error) => OpenError::Io(error),
         })?;
-        // The mode above is for a new file only.
+        // The mode above is for a new file only, so that nobody opens it before this line.
         #[cfg(unix)]
         file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
 

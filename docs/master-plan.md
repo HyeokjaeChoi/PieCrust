@@ -225,7 +225,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 **git push**
 
-1. 에이전트가 안에서 평소처럼 push한다. 주입한 git 설정이 허용된 저장소의 주소를 loopback proxy로 바꾼다. 설정을 지워도 직접 나가는 길은 샌드박스가 막는다.
+1. 에이전트가 안에서 평소처럼 push한다. 주입한 git 설정이 허용된 저장소의 주소를 loopback proxy로 바꾼다. 설정을 지워도 직접 나가는 길은 샌드박스가 막는다. 안의 git은 세션 전용 디렉터리를 쓰고, `origin`과 upstream은 세션 프로세스가 정책의 저장소 목록에서 적는다. 호스트의 URL에는 token이 있을 수 있어서 옮기지 않는다. push를 화면에 보이기 전에 새 commit을 사용자의 저장소로 꺼낸다(2.7절 끝). 그래야 사용자가 승인 전에 `git log`와 `git diff`로 볼 수 있다.
 2. proxy는 **이 세션에 허용된 저장소**에만 자격 증명을 붙인다. fetch도 같다. 그러지 않으면 소유자의 다른 비공개 저장소를 읽을 수 있다. 서버가 fork끼리 object를 나눠 두면, git의 서버는 ID를 아는 요청에 이웃 저장소의 object도 내준다(로컬 확인). 그래서 원격의 답에서 이웃의 ID가 든 `.have` 줄을 빼고, fetch는 **이 세션에서 이 저장소가 알려 준 ID**만 요구할 수 있다. 저장소 목록은 정책 파일에 있고 세션 시작 때 읽으며, v1은 `github.com`만 받는다. 새 워크스페이스면 시작 화면이 묻는다. 워크스페이스의 git 설정은 비신뢰이므로 거기서 채우지 않는다.
 3. proxy는 경로 넷(`info/refs`의 두 service, `git-upload-pack`, `git-receive-pack`)만 받는다. push 요청의 앞부분에서 명령 목록만 상한 안에서 읽는다. branch 하나를 만들거나 옮기는 명령만 받고 삭제, tag, 명령 둘 이상, `push-options`와 `push-cert`, 목록에 없는 capability, 모르는 형식은 거부한다. 이름에 shell이 해석하는 글자가 든 branch도 거부한다. 큰 push 앞에 오는 빈 확인 요청 `0000`은 "명령 0개"로 따로 다룬다. pack은 받는 동안 머리글과 크기(2 GiB까지)를 보고, 끝의 checksum까지 맞아야 묻는다. 원격에는 아직 연결하지 않는다.
 4. 승인되면 원격으로 보낼 요청을 proxy가 새로 만든다. header는 고정 목록이고, 명령 목록은 **승인한 값으로 새로 쓰며**, 그 뒤에 크기를 센 바로 그 pack을 붙인다. 받은 그대로 넘기면 원격이 본문의 경계나 압축을 다르게 읽을 자리가 남는다. `Transfer-Encoding`은 `chunked` 하나만, gzip은 member 하나만 받는다. `chunked`와 함께 온 `Content-Length`는 HTTP 라이브러리가 먼저 버려서 거부할 수 없지만([기록](evidence/m3-push-proxy.md)), 본문은 한 번만 풀고 나가는 요청은 새로 만들므로 두 가지로 읽히지 않는다. 새 SHA의 object가 pack에 없으면 git의 서버는 이미 갖고 있을 때만 받는다. GitHub는 보지 않았다.
@@ -264,7 +264,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 **도메인.** 허용되지 않은 host로 가는 연결을 proxy가 붙잡고 묻는다. 승인하면 그 host의 443 port가 이 세션 동안 열린다. **요청은 연결이 아니라 host에 묶인다.** 같은 host를 기다리는 연결은 요청 하나로 합치고, 연결이 끊겨도 요청은 남는다. pip은 15초면 끊으므로(로컬 확인) 그러지 않으면 사람의 답과 살아 있는 연결이 만나지 못한다. 승인 뒤의 재시도가 지나간다. 정책 파일이 거부한 host와 이 세션에서 이미 거부한 host는 묻지 않고 막는다. LLM host도 묻지 않고 막는다. 공격자의 키로 직접 붙는 통로가 되기 때문이다. proxy가 이름을 풀고, 사설이나 loopback 주소면 거부하고, 확인한 그 주소로 접속한다. 허용한 host를 거쳐 다른 곳으로 가는 것은 막지 못한다.
 
-**워크스페이스에 남는 덫.** 사용자가 나중에 호스트에서 git이나 편집기를 쓰면 심어 둔 명령이 돌 수 있다. 지킬 것은 파일 이름이 아니라 **호스트의 git이 어느 설정과 hook을 읽는가**다. `.git/hooks`와 `.git/config`를 읽기 전용으로 두어도, `.git/commondir`을 쓰거나 `.git`을 통째로 바꾸면 호스트의 `git status`가 심은 명령을 실행했다(로컬 확인). 그래서 `.git`은 허용 목록으로만 쓰게 한다([ADR 0006](adr/0006-default-sandbox-policy.md)). 함정 20가지가 모두 막혔지만 남는 것이 넷 있어 경계가 아니라고 README에 적는다. 편집기 작업 파일의 덫도 README에 적는다.
+**워크스페이스에 남는 덫.** 사용자가 나중에 호스트에서 git이나 편집기를 쓰면 심어 둔 명령이 돌 수 있다. 지킬 것은 파일 이름이 아니라 **호스트의 git이 어느 설정과 hook을 읽는가**다. `.git/hooks`와 `.git/config`를 읽기 전용으로 두어도, `.git/commondir`을 쓰거나 `.git`을 통째로 바꾸면 호스트의 `git status`가 심은 명령을 실행했다(로컬 확인). 이름의 허용 목록으로도 모자랐다. 허용한 `index`의 내용만 꾸며도 사용자의 `git checkout .`이 워크스페이스 밖에 쓰고 심은 명령을 돌렸다. 그래서 **호스트의 `.git`은 세션이 전혀 쓰지 못하고**, 세션마다 전용 git 디렉터리를 준다([ADR 0009](adr/0009-sandbox-per-os.md)). commit은 세션 프로세스가 검사해서 꺼내고, 사용자의 branch는 앞으로만 옮긴다. 못 옮긴 것은 `refs/piecrust/<세션>/`에 보관하고 알린다. 사용자가 `git reset`으로 버린 commit은 되살리지 않고, 샌드박스가 닫은 파일의 이름을 단 commit은 옮기지 않고 보관한다. 하위 폴더에 심은 bare 저장소는 세션이 끝날 때 찾아 무력화한다. 남는 것은 그때까지의 bare 저장소와 `write_paths`에 심은 것, 워크스페이스를 가리키는 사용자의 git 설정, `Makefile`과 편집기 작업 같은 평범한 파일이다. README에 적는다.
 
 ### 2.8 열린 충돌과 처리
 
