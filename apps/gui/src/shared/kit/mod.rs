@@ -36,7 +36,7 @@ pub(crate) use rune_kit::diff::{
     LineKind, PreparedDiff, Side, parse,
 };
 pub(crate) use rune_kit::{
-    ButtonVariant, Dialog, Kit, Menu, MenuItem, MenuState, Placement, TextArea, glyphs,
+    ButtonVariant, Dialog, Kit, Menu, MenuItem, MenuState, Placement, StateColors, TextArea, glyphs,
 };
 
 #[cfg(test)]

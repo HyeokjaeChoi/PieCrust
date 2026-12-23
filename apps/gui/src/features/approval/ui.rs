@@ -4,8 +4,8 @@ use piecrust_client::{Field, Line, Part, Yes};
 use super::Approval;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, Tx, WARNING, answer, boxed, button, col, el,
-    mark, paragraph, row, tag,
+    Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, StateColors, Tx, WARNING, answer, boxed,
+    button, col, el, mark, paragraph, row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -27,6 +27,15 @@ impl Approval {
     }
 }
 
+/// How far an action reaches. The words say it too.
+fn colors<'k>(what: &What, k: &'k Kit) -> &'k StateColors {
+    match what {
+        What::Push { .. } => &k.c.warning,
+        What::Host { .. } => &k.c.info,
+        What::Command { .. } => &k.c.danger,
+    }
+}
+
 /// The row that stays while the card is put down.
 pub(crate) fn band<S: 'static>(
     approval: &Approval,
@@ -34,6 +43,7 @@ pub(crate) fn band<S: 'static>(
     port: Port<S, Approval>,
 ) -> Option<El> {
     let card = approval.asking.card("").filter(|_| !approval.open)?;
+    let state = colors(&approval.asking.question()?.what, k);
     let words = format!("PieCrust 승인 대기 · {} · {}", card.kind, card.until);
     Some(
         row()
@@ -43,7 +53,8 @@ pub(crate) fn band<S: 'static>(
             .py(S2)
             .gap(S3)
             .center_y()
-            .fill(k.c.pressed)
+            .fill(state.bg)
+            .child(mark(&SHIELD, state.fg))
             .child(
                 paragraph(words, theme::UI_STRONG, k.c.text_base)
                     .live_region(LiveRegion::Assertive)
@@ -73,11 +84,7 @@ pub(crate) fn view<S: 'static>(
     if !approval.open {
         return;
     }
-    let state = match asked.what {
-        What::Push { .. } => &k.c.warning,
-        What::Host { .. } => &k.c.info,
-        What::Command { .. } => &k.c.danger,
-    };
+    let state = colors(&asked.what, k);
     let title = format!("PieCrust 승인 · {}", card.kind);
     let ask = |request: fn() -> Request| {
         move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx)
@@ -186,11 +193,10 @@ pub(crate) fn view<S: 'static>(
         .child(
             row()
                 .w_full()
-                .gap(S2)
                 .child(stop.build(k))
                 .child(el().grow(1.0))
                 .child(refuse.build(k).min_w(theme::ANSWER).autofocus())
-                .child(approve.build(k).min_w(theme::ANSWER)),
+                .child(approve.build(k).min_w(theme::ANSWER).ml(S2)),
         );
     Dialog::alert("approval", title)
         .open(true)

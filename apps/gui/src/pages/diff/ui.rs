@@ -3,7 +3,7 @@ use std::rc::Rc;
 use piecrust_client::Changes;
 
 use super::model::Diff;
-use crate::shared::kit::theme::{self, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     ARROW_LEFT, COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, Kit,
     LineKind, Side, Tx, col, icon_button, label, paragraph, row, tag,
@@ -163,7 +163,9 @@ fn head<S: 'static>(
         .child(
             tag("바뀐 내용", theme::UI_STRONG, k.c.text_base)
                 .role("heading")
-                .level(1),
+                .level(1)
+                // Clear of the ring around the way back.
+                .pl(if covers.is_some() { S1 } else { 0.0 }),
         )
         .child(label(summary, theme::SMALL, k.c.text_muted).grow(1.0))
         .children(two.then(|| columns.build(k)))

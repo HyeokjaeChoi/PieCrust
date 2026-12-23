@@ -502,6 +502,9 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_unknown_results_are_not_told_or_shout_for_ever` | all |
 | CP-11 | `cp11_two_commands_look_the_same` | all |
 | CP-13 | `cp13_question_expires_at_another_time_of_day` | all |
+| CP-11 | `cp11_key_for_the_session_that_is_left_answers_its_question` | all |
+| CP-11 | `cp11_gui_press_for_the_session_that_is_left_answers_its_question` | macos |
+| CP-11 | `cp11_gui_press_for_the_session_that_is_left_answers_its_question` | linux |
 | CP-11 | `cp11_approval_leaves_out_something_that_was_asked_for` | all |
 | CP-10 | `cp10_command_draws_what_only_piecrust_may` | all |
 | CP-13 | `cp13_key_that_was_pressed_before_the_question_answers_it` | all |

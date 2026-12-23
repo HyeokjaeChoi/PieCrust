@@ -1,9 +1,10 @@
 //! CP-11 and CP-13 on the approval card.
 
-use piecrust_client::approval::{Answer, Ending, Event as Approval, Question, RequestId};
+use piecrust_client::approval::{Answer, Ending, Event as Approval, Question, RequestId, What};
 use piecrust_testkit::fixtures;
 
 use super::*;
+use crate::shared::kit::theme::S5;
 
 const REFUSE: &str = "거부";
 const WHOLE: &str = "내리기";
@@ -17,6 +18,14 @@ fn answer(question: &Question, answer: Answer) -> Command {
         id: question.id.clone(),
         unknown: question.unknown,
         answer,
+    }
+}
+
+fn question_yes(question: &Question) -> &'static str {
+    match question.what {
+        What::Push { .. } => "push 보내기",
+        What::Host { .. } => "이 세션 동안 허용",
+        What::Command { .. } => "밖에서 한 번 실행",
     }
 }
 
@@ -55,6 +64,12 @@ impl Ui {
         self.shortly();
     }
 
+    fn card(&self) -> [f32; 4] {
+        let mut elements = self.window.elements().into_iter();
+        let card = elements.find(|element| element.role == "alertdialog");
+        card.unwrap().rect
+    }
+
     fn rect(&self, button: &str) -> [f32; 4] {
         let mut elements = self.window.elements().into_iter();
         let found = elements.find(|element| {
@@ -87,6 +102,16 @@ fn cp11_gui_approval_leaves_out_something_that_was_asked_for() {
                 );
             }
             assert_eq!(ui.window.window_title(), Some("(승인 1) PieCrust"));
+            // All of it is on the card, and the card in the window.
+            let [left, top, width, height] = ui.card();
+            assert!(left >= 0.0 && top >= 0.0);
+            assert!(left + width <= size.0 && top + height <= size.1);
+            for name in ["거부하고 작업 중단", REFUSE, question_yes(&question)] {
+                let [x, y, w, h] = ui.rect(name);
+                let edge = left + width - S5 + 0.5;
+                assert!(x > left && x + w < edge, "{name} {size:?}");
+                assert!(y > top && y + h < top + height, "{name} {size:?}");
+            }
         }
     }
 }
