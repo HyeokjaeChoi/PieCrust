@@ -249,7 +249,13 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
     ] {
         assert_eq!(find(argument, "workspace"), Ok(vec![]), "{argument}");
     }
-    for argument in ["circle", &steep] {
+    let mut refused = vec!["circle", &steep];
+    if cfg!(target_os = "linux") {
+        // This process has another working directory than the command.
+        symlink("/proc/self/cwd/../home/key", ws.join("own")).unwrap();
+        refused.extend(["/proc/self/cwd/notes.txt", "own"]);
+    }
+    for argument in refused {
         let refused = Err(Refusal::WayOut(2));
         assert_eq!(find(argument, "workspace"), refused, "{argument}");
     }

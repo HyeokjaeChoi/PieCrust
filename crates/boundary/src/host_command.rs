@@ -359,7 +359,7 @@ struct Way {
 
 /// Follows a path from this directory, which has no symlink above it. What is not there cannot
 /// be a link, so the way goes on behind it as the path spells it. `None` if it has too many
-/// links, or if a link could lie where nobody can look.
+/// links, if a link could lie where nobody can look, or if one leads each process elsewhere.
 fn way(from: &Path, path: &str) -> Option<Way> {
     let path = Path::new(path);
     let mut rest: VecDeque<OsString> = names(path);
@@ -387,6 +387,10 @@ fn way(from: &Path, path: &str) -> Option<Way> {
         if !is_link {
             resolved = next;
             continue;
+        }
+        // On Linux: `/proc/self/cwd` is another directory for the command than for this process.
+        if next.starts_with("/proc") {
+            return None;
         }
         let target = fs::read_link(&next).ok()?;
         places.push(next.to_str()?.to_owned());
