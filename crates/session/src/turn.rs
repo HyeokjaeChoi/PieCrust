@@ -9,6 +9,8 @@ use piecrust_core::{Item, ItemId, Session, ToolState, Turn};
 use crate::Handle;
 
 /// Sends a prompt and writes the conversation as it grows, until the session rests or is over.
+/// PieCrust's own words are left out: on a plain stream pi could write the same. They stay in the
+/// session, for the caller to show elsewhere.
 pub async fn one_turn(handle: &Handle, prompt: String, out: &mut impl Write) -> io::Result<()> {
     let mut session = handle.session();
     let mut ui = handle.approvals().attach().await;
@@ -110,7 +112,8 @@ fn shown(item: &Item) -> String {
                 tool.output.as_str()
             )
         }
-        Item::Thinking(..) => String::new(),
+        Item::Thinking(..) | Item::Announcement(_) => String::new(),
+        Item::HarnessStderr(text) => format!("! stderr of pi: {}", text.as_str()),
         Item::Dismissed(text) | Item::Notice(text) | Item::Problem(text) => {
             format!("! {}", text.as_str())
         }

@@ -367,6 +367,21 @@ fn cp09_endless_line_fills_memory_or_hides_the_next_record() {
     assert_eq!(decode(&summary), [Ok(Event::RunStarted)]);
 }
 
+/// Parts take many times the memory of their JSON.
+#[test]
+fn cp09_message_of_countless_parts_is_taken_apart() {
+    let message = |parts: usize| {
+        let parts = vec![r#"{"type":"text","text":""}"#; parts].join(",");
+        one(&format!(
+            r#"{{"type":"message_end","message":{{"role":"assistant","stopReason":"stop","content":[{parts}]}}}}"#
+        ))
+    };
+    let blocks = vec![Block::Answer(String::new()); 4096];
+    let end = MessageEnd::Complete;
+    assert_eq!(message(4096), Ok(Event::MessageFinished { blocks, end }));
+    assert_eq!(message(4097), Err(Rejected::Malformed("message_end")));
+}
+
 #[test]
 fn cp09_text_breaks_out_of_the_command_sent_to_pi() {
     let sent = |effect| String::from_utf8(encode(&effect)).unwrap();

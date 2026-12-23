@@ -41,9 +41,10 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
 
 /// The installation that the first `node` in `path` belongs to: the directory above `bin/node`.
 ///
-/// The sandbox may read all of that directory. For `~/.local/bin/node` it would be `~/.local`
-/// and for `~/bin/node` the whole home, so an installation in the home must lie in a directory
-/// that is named after node, as every version manager has it.
+/// The sandbox may read `bin`, `lib`, `include` and `share` of that directory. For
+/// `~/.local/bin/node` they would be those of every program in `~/.local` and for `~/bin/node`
+/// those of the home, so an installation in the home must lie in a directory that is named after
+/// node, as every version manager has it.
 fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
     let found = std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
@@ -70,8 +71,8 @@ fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
     };
     if !of_its_own {
         return Err(format!(
-            "node is installed in {}, and the sandbox would read everything there. Put node in a \
-             directory of its own, as nvm, fnm or Homebrew do",
+            "node is installed in {}, and the sandbox would read the programs of others \
+             there. Put node in a directory of its own, as nvm, fnm or Homebrew do",
             installation.display()
         ));
     }
@@ -100,7 +101,7 @@ mod tests {
         // The name of the user does not count as a name for the directory.
         for shared in ["", ".local", "tools"] {
             let refused = install(shared).unwrap_err();
-            assert!(refused.contains("would read everything there"), "{refused}");
+            assert!(refused.contains("read the programs of others"), "{refused}");
         }
         for own in [".nvm/versions/node/v24.22.1", "node-v24.22.1-darwin-arm64"] {
             assert_eq!(install(own), Ok(home.join(own)));

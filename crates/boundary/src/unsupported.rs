@@ -1,13 +1,32 @@
 //! Linux and Windows until their sandboxes exist: the same names, and every start refuses.
 
 use std::convert::Infallible;
+use std::io;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 
-use piecrust_sandbox::Ended;
+use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 
+#[cfg(unix)]
+use crate::Commits;
 use crate::approvals::Approvals;
-use crate::{Refusal, Start};
+use crate::{Left, NotStarted, Refusal, Start, WithoutGit};
+
+/// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Commits(Infallible);
+
+#[cfg(not(unix))]
+impl Commits {
+    pub fn bring_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
+        match self.0 {}
+    }
+
+    pub fn bring_all_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
+        match self.0 {}
+    }
+}
 
 /// Never made on this system.
 #[derive(Debug)]
@@ -16,6 +35,7 @@ pub struct Started {
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
     pub approvals: Approvals,
+    pub earlier: Vec<Left>,
     never: Infallible,
 }
 
@@ -39,8 +59,8 @@ pub fn git_token() -> Result<Option<SecretString>, Refusal> {
 }
 
 /// Refuses: this system has no sandbox yet.
-pub async fn start(_start: Start) -> Result<Started, Refusal> {
-    Err(unsupported())
+pub async fn start(_start: Start) -> Result<Started, NotStarted> {
+    Err(unsupported().into())
 }
 
 impl Started {
@@ -48,7 +68,19 @@ impl Started {
         match self.never {}
     }
 
-    pub fn end(self) -> Ended {
+    pub async fn settle(&self, _ends: Settle) -> io::Result<()> {
+        match self.never {}
+    }
+
+    pub fn without_git(&self) -> Option<&WithoutGit> {
+        match self.never {}
+    }
+
+    pub fn commits(&self) -> Option<Commits> {
+        match self.never {}
+    }
+
+    pub fn end(self) -> (Ended, Left) {
         match self.never {}
     }
 }

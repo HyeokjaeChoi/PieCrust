@@ -36,6 +36,27 @@ pub enum HostError {
     SingleLabel,
 }
 
+impl fmt::Display for HostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "비어 있습니다",
+            Self::TooLong => "253자보다 깁니다",
+            Self::EmptyLabel => "점이 겹치거나 처음에 있습니다",
+            Self::LabelTooLong => "점 사이의 이름이 63자보다 깁니다",
+            Self::ForbiddenCharacter(character) => {
+                return write!(
+                    f,
+                    "'{character}' 글자는 쓸 수 없습니다. 이름만 적고, 한글 도메인은 xn--로 적으세요"
+                );
+            }
+            Self::HyphenAtLabelEdge => "점 사이의 이름이 '-'로 시작하거나 끝납니다",
+            Self::NumericLastLabel => "IP 주소는 쓸 수 없습니다",
+            Self::Localhost => "이 컴퓨터의 포트는 loopback_ports에 적으세요",
+            Self::SingleLabel => "점이 있는 전체 이름으로 적으세요",
+        })
+    }
+}
+
 /// Why a host is not open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostDenial {
