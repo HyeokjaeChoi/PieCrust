@@ -54,7 +54,8 @@ pub enum Kept {
     /// They add or change this file, which the sandbox closes: a `.env` file or one of the
     /// policy's `denied_paths`. The session cannot open it, so it has not simply edited it, and
     /// with the commit in place a `git commit -a` or `git checkout .` of the user would hand the
-    /// file to the session or replace it.
+    /// file to the session or replace it. Or they put a file where the workspace has a folder:
+    /// `git checkout .` would remove that with all that is in it, a closed file too.
     ClosedFile(String),
 }
 
@@ -242,8 +243,9 @@ impl fmt::Display for Kept {
             ),
             Self::ClosedFile(path) => write!(
                 f,
-                "they add or change {}, which is closed to the session. Look at that file in \
-                 them first: if you merge or apply them, git puts their version in place of yours",
+                "they add or change {}, which is closed to the session or a folder in your \
+                 workspace. Look at it in them first: if you merge or apply them, git puts their \
+                 version in place of yours, also of a folder with all that is in it",
                 quoted(path)
             ),
         }
@@ -278,7 +280,7 @@ pub enum WithoutGit {
     /// The repository borrows objects from this place, which the policy does not let the
     /// sandbox read. A repository that came from elsewhere may name any folder of the user.
     Borrows(PathBuf),
-    /// This version of the host's git does not look at the objects in a bundle.
+    /// This version of the host's git cannot do what bringing commits out needs.
     OldGit(String),
 }
 
@@ -293,8 +295,8 @@ impl fmt::Display for WithoutGit {
             Self::Sparse => f.write_str("the repository is a sparse checkout"),
             Self::OldGit(version) => write!(
                 f,
-                "this git says {}, and PieCrust needs git 2.46 or later to check what a session has \
-                 committed. Update git, on macOS the Command Line Tools",
+                "this git says {}, and PieCrust needs git 2.34 or later to bring out what a session \
+                 has committed. Update git, on macOS the Command Line Tools",
                 quoted(version)
             ),
             Self::Borrows(store) => write!(

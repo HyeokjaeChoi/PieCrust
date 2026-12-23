@@ -3,7 +3,7 @@
 //! Everything in the session's git directory was written by the program inside, its settings
 //! too. So the git that reads it runs in a sandbox of its own, and only a bundle leaves that.
 //! The host's git takes the bundle apart in an empty repository, with none of its settings from
-//! anywhere that a sandbox writes, and with `fetch.fsckObjects`. What passes goes into the
+//! anywhere that a sandbox writes, and looks at every object. What passes goes into the
 //! user's repository as one pack. Then the user's branch moves, if that takes nothing away and
 //! if no commit names a file that the sandbox closes. The files of the workspace are never
 //! written: the session worked in them already, and what the user has there stays.
@@ -16,11 +16,13 @@
 //! `piecrust_sandbox::read_repository`.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -55,6 +57,8 @@ const DONE: &str = "ro/brought";
 const STAGING: &str = "ro/out";
 /// The name of [`Session::last`] in [`DONE`]. No ref of a session is called so.
 const LAST: &str = "last";
+/// The name of [`Session::workspace`] in [`RECORD`].
+const WORKSPACE: &str = "workspace";
 /// The name of an entry of [`Session::denied`] in [`RECORD`].
 const DENIED: &str = "denied";
 
@@ -65,6 +69,7 @@ pub struct Commits(Arc<Mutex<Session>>);
 #[derive(Debug)]
 struct Session {
     host: Host,
+    workspace: PathBuf,
     session_dir: PathBuf,
     /// The object stores of the host that the session's git directory borrows from.
     stores: Vec<PathBuf>,
@@ -77,7 +82,8 @@ struct Session {
     /// Those that passed the checks and are not where they belong yet. Their objects are in
     /// the user's repository.
     waiting: Vec<(String, String)>,
-    /// Those of them, by their commit, that add or change a file that the sandbox closes.
+    /// Those of them, by their commit, that add or change a file that the sandbox closes or that
+    /// is a folder in the workspace.
     closed: BTreeMap<String, String>,
     /// The last commit of the session, or the one that it started from, that the user's branch
     /// has had. If the branch is behind it, the user took it off.
@@ -102,6 +108,16 @@ fn refs(listed: &str) -> Vec<(String, String)> {
         .filter_map(|line| line.split_once(' '))
         .map(|(commit, name)| (name.to_owned(), commit.to_owned()))
         .collect()
+}
+
+/// Opens a bundle at its pack. An empty line ends what comes before it.
+fn pack_in(bundle: &Path) -> io::Result<File> {
+    let mut bundle = BufReader::new(File::open(bundle)?);
+    while bundle.skip_until(b'\n')? > 1 {}
+    let pack = bundle.stream_position()?;
+    let mut bundle = bundle.into_inner();
+    bundle.seek(SeekFrom::Start(pack))?;
+    Ok(bundle)
 }
 
 /// Refuses a git directory with a named pipe in it. git would open that like a file and wait for
@@ -149,9 +165,11 @@ impl Found {
     /// Reads what `git log --raw -c -z --format=%H` writes: the commit, and then of every change a
     /// colon for each parent, the mode in each parent and the new mode, and after that the path.
     /// `git diff-tree --raw -z` writes the changes alone, and those are `commit`'s.
-    fn read<'a>(&mut self, raw: &'a str, mut commit: &'a str, denied: &[String]) {
-        let mut fields = raw.split('\0');
+    fn read<'a>(&mut self, raw: &'a [u8], mut commit: &'a str, closes: impl Fn(&Path) -> bool) {
+        let mut fields = raw.split(|byte| *byte == 0);
         while let Some(field) = fields.next() {
+            // Only a path may have any bytes.
+            let field = str::from_utf8(field).unwrap_or_default();
             let field = field.trim_start_matches('\n');
             let modes = field.trim_start_matches(':');
             let parents = field.len() - modes.len();
@@ -170,8 +188,9 @@ impl Found {
                 }
                 _ => {}
             }
-            if self.closed.is_none() && commit_touches_closed(path, denied) {
-                self.closed = Some(path.to_owned());
+            let path = Path::new(OsStr::from_bytes(path));
+            if self.closed.is_none() && closes(path) {
+                self.closed = Some(path.display().to_string());
             }
         }
     }
@@ -198,6 +217,7 @@ impl Commits {
         for (name, value) in host.fields() {
             add(name, &value);
         }
+        add(WORKSPACE, workspace.as_os_str().as_bytes());
         for store in &stores {
             add("store", store.as_os_str().as_bytes());
         }
@@ -212,6 +232,7 @@ impl Commits {
         write_whole(&session_dir.join(RECORD), &record)?;
         Ok(Self::with(
             host,
+            workspace,
             session_dir,
             stores,
             denied,
@@ -222,6 +243,7 @@ impl Commits {
 
     fn with(
         host: Host,
+        workspace: &Path,
         session_dir: &Path,
         stores: Vec<PathBuf>,
         denied: Vec<String>,
@@ -238,6 +260,7 @@ impl Commits {
         Self(Arc::new(Mutex::new(Session {
             last: host.start.clone(),
             host,
+            workspace: workspace.to_owned(),
             session_dir: session_dir.to_owned(),
             stores,
             developer_dir: developer_dir.to_owned(),
@@ -273,8 +296,11 @@ impl Commits {
             let named = fields.iter().filter(|(key, _)| *key == name.as_bytes());
             named.map(|(_, value)| value.to_vec()).collect::<Vec<_>>()
         };
-        let host = Host::from_fields(developer_dir, |name| all(name).pop())
-            .ok_or_else(|| "the record of the session is not understood".to_owned())?;
+        let not_understood = || "the record of the session is not understood".to_owned();
+        let host =
+            Host::from_fields(developer_dir, |name| all(name).pop()).ok_or_else(not_understood)?;
+        let workspace = all(WORKSPACE).pop().ok_or_else(not_understood)?;
+        let workspace = Path::new(OsStr::from_bytes(&workspace));
         let stores = all("store")
             .into_iter()
             .map(|store| PathBuf::from(std::ffi::OsString::from_vec(store)))
@@ -283,8 +309,16 @@ impl Commits {
         let denied = all(DENIED).into_iter().map(String::from_utf8);
         let denied = denied
             .collect::<Result<_, _>>()
-            .map_err(|_| "the record of the session is not understood".to_owned())?;
-        let left = Self::with(host, &session_dir, stores, denied, developer_dir, helper);
+            .map_err(|_| not_understood())?;
+        let left = Self::with(
+            host,
+            workspace,
+            &session_dir,
+            stores,
+            denied,
+            developer_dir,
+            helper,
+        );
         // Without it everything counts as new, also what the user has thrown away since.
         if let Ok(done) = fs::read_to_string(session_dir.join(DONE))
             && let Ok(mut session) = left.0.lock()
@@ -398,7 +432,8 @@ impl Session {
     /// Every branch of the session's git directory and its HEAD.
     fn list(&self) -> Result<Vec<(String, String)>, NotBrought> {
         no_pipe_in(&self.session_dir.join(PRIVATE))?;
-        let asked = ["show-ref", "--head", "--branches"];
+        // Since 2.46 it is also called `--branches`.
+        let asked = ["show-ref", "--head", "--heads"];
         let (code, listed) = self.confined(&asked, Vec::new(), LISTING_LIMIT)?;
         // 1: there is no commit yet.
         if code > 1 {
@@ -445,8 +480,6 @@ impl Session {
         }
         let (checked, closed) = self.check(&staging.0, stash)?;
         self.closed = closed;
-        // One pack, or none if the user has all objects already: a call was cut short, or the
-        // user has fetched the commits.
         let packs = staging.0.join("repo/objects/pack");
         for entry in fs::read_dir(packs).map_err(|error| error.to_string())? {
             let pack = entry.map_err(|error| error.to_string())?.path();
@@ -543,93 +576,78 @@ impl Session {
         let repo = staging.join("repo");
         self.host.empty(&repo)?;
         // What git says here may hold words that the program inside has chosen.
-        let run = |arguments: &[&str]| -> Result<String, NotBrought> {
-            let answer = self.host.run_elsewhere(staging, &repo, arguments)?;
+        let run = |arguments: &[&str], input: Stdio| -> Result<String, NotBrought> {
+            let answer = self.host.run_elsewhere(staging, &repo, arguments, input)?;
             let refused = "the commits do not pass its checks. `git fsck` inside may say why";
             Ok(answer.line().map_err(|_| problem(refused))?)
         };
 
-        let listed = run(&["bundle", "list-heads", "in.bundle"])?;
-        let mut branches: Vec<(&str, &str)> = Vec::new();
+        let listed = run(&["bundle", "list-heads", "in.bundle"], Stdio::null())?;
+        let mut checked: Vec<(String, String)> = Vec::new();
         let mut detached = None;
         for line in listed.lines() {
             match line.split_once(' ') {
                 Some((commit, "HEAD")) => detached = Some(commit),
-                Some((commit, name)) if name.starts_with("refs/heads/") || name == STASH => {
-                    branches.push((name, commit));
+                Some((commit, name)) if name.starts_with("refs/heads/") => {
+                    checked.push((name.to_owned(), commit.to_owned()));
                 }
                 // The other names that the filter lets through are of no use to the user.
                 _ => {}
             }
         }
         // The user's own first, so that no other can hold it up.
-        branches.sort_by_key(|(name, _)| self.host.branch.as_deref() != Some(name));
+        checked.sort_by_key(|(name, _)| self.host.branch.as_ref() != Some(name));
         if let Some(commit) = detached
-            && !branches.iter().any(|(_, of_branch)| *of_branch == commit)
+            && !checked.iter().any(|(_, of_branch)| of_branch == commit)
         {
-            branches.push(("HEAD", commit));
+            checked.push(("HEAD".to_owned(), commit.to_owned()));
         }
-        if branches.len() + stash.len() > BRANCHES {
+        checked.extend_from_slice(stash);
+        if checked.len() > BRANCHES {
             let problem = "the session made more branches and stash entries than";
             return Err(format!("{problem} {BRANCHES}").into());
         }
-        if branches.is_empty() {
-            // Without a name `fetch` would choose one itself.
+        if checked.is_empty() {
             return Ok((Vec::new(), BTreeMap::new()));
         }
-        let mut arguments = vec![
-            // Always one pack, also for a few objects.
-            "-c",
-            "fetch.unpackLimit=1",
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--no-recurse-submodules",
-            "in.bundle",
-        ];
-        // git refuses a name that is none.
-        let wanted: Vec<String> = branches
-            .iter()
-            .enumerate()
-            .map(|(index, (name, _))| format!("{name}:refs/in/{index}"))
-            .collect();
-        arguments.extend(wanted.iter().map(String::as_str));
-        run(&arguments)?;
-
-        let known = self.host.start.as_ref().map(|start| format!("^{start}"));
-        let mut checked = Vec::new();
-        for (index, (name, _)) in branches.iter().enumerate() {
-            let reference = format!("refs/in/{index}");
-            if run(&["cat-file", "-t", &reference])? != "commit" {
+        // What `git fetch` does with a bundle. But before 2.46 that forgets to look at every
+        // object, also if `fetch.fsckObjects` tells it to.
+        let pack = pack_in(&staging.join("in.bundle")).map_err(|error| error.to_string())?;
+        let unpack = ["index-pack", "--stdin", "--fix-thin", "--strict"];
+        run(&unpack, pack.into())?;
+        for (name, commit) in &checked {
+            let is_name = ["check-ref-format", "--allow-onelevel", name];
+            run(&is_name, Stdio::null())?;
+            if run(&["cat-file", "-t", commit], Stdio::null())? != "commit" {
                 return Err(format!("{} is no commit", quoted(name)).into());
             }
-            let commit = run(&["rev-parse", "--verify", &reference])?;
-            if *name != STASH {
-                checked.push(((*name).to_owned(), commit));
-            }
         }
-        for (index, (_, commit)) in stash.iter().enumerate() {
-            run(&["update-ref", &format!("refs/in/stash/{index}"), commit])?;
-        }
-        if !stash.is_empty() {
-            // `fetch` has looked only at what the names in the bundle lead to.
-            let mut whole = vec!["rev-list", "--objects", "--quiet", "--glob=refs/in/*"];
-            whole.extend(known.as_deref());
-            run(&whole)?;
-            checked.extend_from_slice(stash);
-        }
+        let known = self.host.start.as_ref().map(|start| format!("^{start}"));
+        // Nothing that they lead to may be missing.
+        let mut whole = vec!["rev-list", "--objects", "--quiet"];
+        whole.extend(checked.iter().map(|(_, commit)| &**commit));
+        whole.extend(known.as_deref());
+        whole.push("--");
+        run(&whole, Stdio::null())?;
         // What the user's branch has had is the user's, also if a closed file is in it.
         let base = match &self.last {
             Some(last) if self.host.commit(last)?.is_some() => Some(last),
             _ => self.host.start.as_ref(),
         };
         let base_known = base.map(|base| format!("^{base}"));
-        let read = |arguments: &[&str]| -> Result<String, NotBrought> {
-            let answer = self.host.run_elsewhere(staging, &repo, arguments)?;
+        let empty = ["hash-object", "-t", "tree", "--stdin"];
+        let base = base.map_or_else(|| run(&empty, Stdio::null()), |base| Ok(base.clone()))?;
+        let closes = |path: &Path| commit_touches_closed(&path.to_string_lossy(), &self.denied);
+        // git would put the file there, and take away what the folder has now.
+        let is_folder = |path: &Path| {
+            let there = self.workspace.join(path).symlink_metadata();
+            there.is_ok_and(|there| there.is_dir())
+        };
+        let read = |arguments: &[&str]| -> Result<Vec<u8>, NotBrought> {
+            let input = Stdio::null();
+            let answer = self.host.run_elsewhere(staging, &repo, arguments, input)?;
             match answer.code {
-                // A path may have any bytes.
-                Some(0) => Ok(String::from_utf8_lossy(&answer.stdout).into_owned()),
+                Some(0) => Ok(answer.stdout),
                 _ => Err(problem("the changes of the commits cannot be read").into()),
             }
         };
@@ -646,15 +664,14 @@ impl Session {
                     .map(|not| &**not),
             );
             log.push("--");
-            found.read(&read(&log)?, commit, &self.denied);
+            found.read(&read(&log)?, commit, closes);
             // Of a merge the log lists only what differs from every parent, so a merge can bring
             // an old state back without a word there.
-            if let Some(base) = base {
-                let mut whole = vec!["diff-tree", "-r"];
-                whole.extend(raw);
-                whole.extend([&**base, commit, "--"]);
-                found.read(&read(&whole)?, commit, &self.denied);
-            }
+            let mut whole = vec!["diff-tree", "-r"];
+            whole.extend(raw);
+            whole.extend([&*base, commit, "--"]);
+            let whole = read(&whole)?;
+            found.read(&whole, commit, |path| closes(path) || is_folder(path));
             if let Some(link) = found.link {
                 return Err(NotBrought::SubmoduleLink(link));
             }
@@ -790,11 +807,14 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::Found;
+    use super::{Found, commit_touches_closed};
 
     fn found(raw: &str) -> Found {
         let mut found = Found::default();
-        found.read(raw, "tip", &["keys".to_owned()]);
+        let denied = ["keys".to_owned()];
+        found.read(raw.as_bytes(), "tip", |path| {
+            commit_touches_closed(&path.to_string_lossy(), &denied)
+        });
         found
     }
 
