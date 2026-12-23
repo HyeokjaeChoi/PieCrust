@@ -65,7 +65,9 @@
 //!   another event in between. What the harness asks after that is a new question to the user.
 //! - A UI gets each question once, and once more whenever the number of unknown results on it
 //!   changes. Give every connection its own [`UiId`].
-//! - A push or host command whose requester is gone ends only if it has not started.
+//! - A push or host command whose requester is gone ends here only if it has not started. One
+//!   that runs is the caller's: a push cannot be taken back, a host command is
+//!   [ended](Outcome::Cut).
 //! - Limit how fast one session submits. A request that is submitted and left at once costs
 //!   every UI a [`Show`](Effect::Show) and an [`Announce`](Effect::Announce), as often as the
 //!   sandbox likes.
@@ -73,7 +75,8 @@
 //! # What this does not decide
 //!
 //! What a request means and whether it is well formed is decided before it is submitted, by the
-//! module that parses it. [`HostCommand`] is a placeholder for its type.
+//! module that parses it: [`push`](crate::push), [`host_command`](crate::host_command) and
+//! [`domain`](crate::domain).
 //! How long the expiry time is belongs to the caller, and so does every clock.
 //!
 //! What the sandbox alone can make this module keep is bounded: [`QUEUE_LIMIT`] requests of
@@ -90,10 +93,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use crate::domain::{Host, HostDenial, HostRules};
+use crate::host_command::HostCommand;
 use crate::push::Push;
 use crate::recovery::Record;
 
-pub use action::{Action, Directory, HostCommand};
+pub use action::Action;
 pub use approved::Approved;
 use approved::Grant;
 
@@ -131,6 +135,8 @@ pub enum Answer {
 pub enum Outcome {
     Succeeded,
     Failed,
+    /// A host command that was ended before it was done, and nothing of it is left.
+    Cut(Stop),
 }
 
 /// Why a request ended that nobody answered with no.

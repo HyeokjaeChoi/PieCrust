@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
-use piecrust_protocol::approval::{self, Answer, Ending, Question, RequestId, What};
+use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::{
     Attached, Broken, Changes, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI, PROTOCOL,
     Places, SessionId, ToSession, ToUi, Token, encode,
@@ -149,17 +149,25 @@ fn approvals() -> Vec<approval::Event> {
         new: "17fbfff1bf27afd44e9a3ae4ecf3bab5cfbe8079".into(),
         bytes: 32,
     };
-    let command = What::Command {
+    let command = |real: Option<&str>, directory| What::Command {
         program: "/bin/echo".into(),
+        real: real.map(str::to_owned),
         arguments: vec!["a b".into(), String::new()],
+        directory,
     };
-    let mut events = vec![Event::Unknown(vec![(id, command), (id, push(None))])];
+    let command = [
+        command(None, Directory::Workspace),
+        command(Some("/opt/echo"), Directory::Empty),
+    ];
+    let [here, there] = command.map(|command| (id, command));
+    let mut events = vec![Event::Unknown(vec![here, there, (id, push(None))])];
     let mut last = Event::Asked(Question {
         id,
         what: push(Some("9e80398ee0a2b268e1a5d309ad0063926cf797d1")),
         warnings: vec!["가.".into()],
         unknown: 1,
         unanswered: Some(Ending::Expired),
+        expires: 1_766_500_000,
         hold: Duration::from_secs(1),
     });
     loop {
@@ -171,6 +179,7 @@ fn approvals() -> Vec<approval::Event> {
                     warnings: Vec::new(),
                     unknown: 0,
                     unanswered: None,
+                    expires: 1_766_500_000,
                     hold: Duration::from_millis(500),
                 }),
                 What::Host(_) | What::Command { .. } => Event::Approved(id),
@@ -183,10 +192,13 @@ fn approvals() -> Vec<approval::Event> {
                 Ending::Left => ended(Ending::NotRecorded),
                 Ending::NotRecorded => ended(Ending::Done),
                 Ending::Done => ended(Ending::Failed("no".into())),
-                Ending::Failed(_) => ended(Ending::Unknown),
+                Ending::Failed(_) => ended(Ending::AbortedRunning),
+                Ending::AbortedRunning => ended(Ending::LeftRunning),
+                Ending::LeftRunning => ended(Ending::Unknown),
                 Ending::Unknown => Event::TooLate(id),
             },
-            Event::TooLate(_) => Event::NotCounted(id),
+            Event::TooLate(_) => Event::Stopping(id),
+            Event::Stopping(_) => Event::NotCounted(id),
             Event::NotCounted(_) => Event::CannotRecord("disk full".into()),
             Event::CannotRecord(_) => Event::Records,
             Event::Records => Event::Over,
@@ -235,9 +247,9 @@ fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
 }
 
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
-const VERSION: u32 = 2;
-const TO_SESSION: &str = include_str!("../messages/v2-to-session.jsonl");
-const TO_UI: &str = include_str!("../messages/v2-to-ui.jsonl");
+const VERSION: u32 = 3;
+const TO_SESSION: &str = include_str!("../messages/v3-to-session.jsonl");
+const TO_UI: &str = include_str!("../messages/v3-to-ui.jsonl");
 
 #[test]
 fn cp11_message_changes_without_a_new_version() {

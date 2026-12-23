@@ -1,13 +1,15 @@
 //! A real git client and git's own server, and between them the real proxy, the real journal and
 //! this driver. Only TLS and the names of the hosts are fakes.
 
+mod brought;
+mod commands;
 mod crash;
 mod hosts;
 mod uis;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Program, Output, Stdio};
@@ -22,6 +24,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::*;
+use crate::UserEnvironment;
 
 const TOKEN: &str = "github_pat_MARKER-OF-THE-GIT-TOKEN";
 const POLICY: &str = "git_repositories = ['github.com/owner/name']\ndomains = ['open.example']";
@@ -48,6 +51,11 @@ type Decide = Box<dyn Fn(&GitRequest) -> Fate + Send + Sync>;
 /// GitHub answers every push.
 fn at_once(_: &GitRequest) -> Fate {
     Fate::Answered
+}
+
+/// The user has every commit.
+fn there() -> BringOut {
+    Arc::new(|_| true)
 }
 
 impl Outer {
@@ -79,7 +87,14 @@ impl Outer {
     async fn expiring(&self, wait: Duration) -> Session {
         let (questions, asked) = mpsc::channel(4);
         let github = (self.github.address(), self.github.root());
-        start(&self.directory(), github, questions, asked, wait).await
+        start(&self.directory(), github, questions, asked, there(), wait).await
+    }
+
+    /// `bring_out` is asked before the user is.
+    async fn bringing(&self, bring_out: BringOut) -> Session {
+        let (questions, asked) = mpsc::channel(4);
+        let github = (self.github.address(), self.github.root());
+        start(&self.directory(), github, questions, asked, bring_out, WAIT).await
     }
 
     /// git as it runs in the sandbox, in a process group of its own.
@@ -128,7 +143,7 @@ impl Relay {
         let (questions, from) = mpsc::channel(4);
         let (to, asked) = mpsc::channel(1);
         let github = (outer.github.address(), outer.github.root());
-        let session = start(&outer.directory(), github, questions, asked, WAIT).await;
+        let session = start(&outer.directory(), github, questions, asked, there(), WAIT).await;
         (session, Self { from, to })
     }
 
@@ -156,6 +171,7 @@ async fn start(
     (github, root): (SocketAddr, &[u8]),
     questions: mpsc::Sender<Request>,
     asked: mpsc::Receiver<Request>,
+    bring_out: BringOut,
     wait: Duration,
 ) -> Session {
     let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
@@ -190,7 +206,8 @@ async fn start(
     let proxy = Proxy::start(config).await.unwrap();
     let git_config = proxy.git_config().expose_secret();
     fs::write(directory.join("gitconfig"), git_config).unwrap();
-    let hands = Hands::new(Arc::clone(&journal), policy, wait);
+    let commands = commands(directory);
+    let hands = Hands::new(Arc::clone(&journal), policy, bring_out, commands, wait);
     let (approvals, driver) = drive(state, hands, asked);
     Session {
         proxy,
@@ -198,6 +215,36 @@ async fn start(
         approvals,
         journal,
     }
+}
+
+/// The host of a session whose own directory this is. The workspace and the user's programs lie
+/// beside it, and whatever would run a command only leaves a mark.
+fn commands(directory: &Path) -> Commands {
+    let at = |name: &str| {
+        let path = directory.join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::canonicalize(path).unwrap()
+    };
+    let (state, workspace) = (at("state"), at("ws"));
+    let helper = state.join("helper");
+    program(
+        &helper,
+        &format!("echo \"$@\" >> '{}'", state.join("ran").display()),
+    );
+    let path = std::env::join_paths([at("ws/bin"), at("bin")]).unwrap();
+    let environment = UserEnvironment {
+        path,
+        home: at("home"),
+        language: None,
+    };
+    let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
+    Commands::new(&policy, environment, helper, workspace, &[], state).unwrap()
+}
+
+/// A shell script that can be executed.
+fn program(path: &Path, script: &str) {
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 struct Git {
@@ -387,6 +434,7 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
         warnings: [NOT_CHECKED, UNRELATED, MAY_DROP].map(str::to_owned).into(),
         unknown: 0,
         unanswered: None,
+        expires: question.expires,
         hold: Duration::from_secs(1),
     };
     assert_eq!(question, expected);

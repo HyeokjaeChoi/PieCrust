@@ -10,6 +10,7 @@ mod cp09;
 mod cp11;
 mod fixture;
 mod git;
+mod host_command;
 mod program;
 mod push;
 mod served;
@@ -30,6 +31,8 @@ macro_rules! tests {
 
 tests! {
     approvals:
+        cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
+        cp03_killed_session_process_hides_a_push_or_repeats_it
         cp11_answer_goes_over_a_link_that_did_not_bring_the_question
         cp11_question_or_its_answer_reaches_only_some_uis;
     bring_out:
@@ -42,9 +45,11 @@ tests! {
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
         cp04_commit_takes_over_a_file_that_the_sandbox_closes
+        cp04_file_in_place_of_a_folder_takes_a_closed_file_away
+        cp04_tree_with_a_name_that_git_refuses_is_brought_out
         cp04_commit_of_the_user_at_the_same_moment_is_taken_back
         cp04_git_that_is_stopped_leaves_its_helpers_at_work
-        cp04_git_that_does_not_check_a_bundle_is_used
+        cp04_git_too_old_for_bringing_commits_out_is_used
         cp04_name_of_a_branch_speaks_for_piecrust
         cp04_submodule_link_is_brought_out
         cp04_bringing_commits_out_runs_code_on_the_host
@@ -122,6 +127,11 @@ tests! {
         cp04_repository_of_another_kind_loses_its_history_inside
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
+    host_command:
+        cp03_command_of_a_killed_session_process_runs_on_or_runs_again
+        cp04_command_runs_code_from_the_workspace_through_git
+        cp08_command_outlives_an_abort_or_whoever_asked_for_it
+        cp14_command_runs_without_a_yes_or_with_more_than_was_shown;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done
@@ -154,7 +164,7 @@ pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
-        ["try" | "watch", ..] => return piecrust_sandbox::inside(),
+        ["try" | "watch" | "host", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
         ["serve", ..] | ["--list"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
@@ -183,6 +193,9 @@ fn run(arguments: &[&str]) -> Tried {
             .map_err(fixture::said);
     }
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
+    if let [host_command::SESSION_PROCESS, root] = *arguments {
+        return host_command::be_the_session_process(root.as_ref());
+    }
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
     }

@@ -2,6 +2,7 @@
 //!
 //! ```no_run
 //! use piecrust_client::{Command, Config, Link, Open, Update, connect};
+//! use piecrust_client::approval::{Answer, Event};
 //! use piecrust_core::{Session, step};
 //!
 //! let config = Config::beside_this_program()?;
@@ -10,10 +11,16 @@
 //! // A thread of the UI. `commands` may be used from any other.
 //! for update in updates {
 //!     match update {
+//!         // A question on the screen goes too. If it still waits, it comes again.
 //!         Update::Attached { session: whole, .. } => session = *whole,
 //!         Update::Event(event) => drop(step(&mut session, event)),
+//!         Update::Approval(Event::Asked(question)) => {
+//!             // Draw all of it, ask, then as follows. `Asking` knows when an answer counts.
+//!             let (id, unknown, answer) = (question.id, question.unknown, Answer::Deny);
+//!             commands.try_send(Command::Answer { id, unknown, answer }).ok();
+//!         }
+//!         Update::Approval(other) => { /* see `piecrust_client::approval` */ }
 //!         Update::Returned(prompt) => { /* back into the input box */ }
-//!         Update::Approval(event) => { /* see `approval` */ }
 //!         Update::Changes(changes) => { /* draw the diff */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
@@ -39,6 +46,7 @@
 #![deny(clippy::indexing_slicing)]
 
 mod asked;
+mod asking;
 mod desk;
 #[cfg(target_os = "macos")]
 mod link;
@@ -49,6 +57,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 pub use asked::{Asked, asked, usage};
+pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{Changes, SessionEntry, approval};
@@ -130,7 +139,7 @@ pub enum Update {
     /// prompt is too long.
     Returned(String),
     /// What waits for the user's approval and what became of it. [`approval`] says what to do with
-    /// each event. Forget all of it with every [`Attached`](Self::Attached): what still holds comes
+    /// each event, and [`Asking`] does most of it. Forget all of it with every [`Attached`](Self::Attached): what still holds comes
     /// again.
     Approval(approval::Event),
     /// The answer to [`Command::Changes`], also why there is none. Forget it with every

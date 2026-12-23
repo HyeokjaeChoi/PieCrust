@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::{Changes, Command, Desk, Link, Open, SessionEntry, Update};
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Text, step};
 
@@ -113,7 +114,8 @@ pub struct Replay {
 impl Replay {
     /// `short`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`, `empty`,
     /// `first` (no session was ever saved), `connecting` (none ever comes), `refused` (none starts)
-    /// or `build` (it runs in a process of another build).
+    /// `build` (it runs in a process of another build) or `approval` (it asks one question after
+    /// the other).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -142,6 +144,7 @@ impl Replay {
                 events.push(Event::RunSettled);
                 events
             }
+            "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "empty" | "first" | "connecting" | "refused" | "build" => Vec::new(),
             _ => return None,
         })
@@ -210,6 +213,9 @@ impl Process {
                 self.attach(1, "~/work/parser", events)?;
             }
         }
+        if replay.name == "approval" {
+            self.ask(0)?;
+        }
         self.serve(commands)
     }
 
@@ -250,7 +256,15 @@ impl Process {
                     _ => self.submit(text)?,
                 },
                 Ok(Command::Abort(_)) => self.abort()?,
-                Ok(Command::Answer { .. }) => {}
+                Ok(Command::Answer { id, answer, .. }) => {
+                    let ending = match answer {
+                        Answer::Approve => Ending::Done,
+                        Answer::Deny => Ending::Refused,
+                    };
+                    self.event(Event::Announced(format!("지어낸 결과: {ending:?}")))?;
+                    self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
+                    self.ask(usize::try_from(id.number).unwrap_or_default())?;
+                }
                 Ok(Command::Changes) => self.tell(Update::Changes(Ok(Changes {
                     diff: Text::new(&fixtures::large_diff(2, 3)),
                     cut: None,
@@ -349,6 +363,13 @@ impl Process {
             self.event(Event::RunSettled)?;
         }
         Ok(())
+    }
+
+    fn ask(&self, at: usize) -> Sent {
+        match fixtures::questions().into_iter().nth(at) {
+            Some((question, _)) => self.tell(Update::Approval(approval::Event::Asked(question))),
+            None => Ok(()),
+        }
     }
 
     fn abort(&mut self) -> Sent {

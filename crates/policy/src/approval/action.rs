@@ -1,14 +1,12 @@
 //! What can be asked for.
 //!
-//! [`HostCommand`] is a placeholder: the fields of section 2.5 of the master plan and no checks.
-//! The module that parses a host command replaces it with a type that only a successful parse
-//! makes, like [`Push`]. What the rest of this crate needs of such a type is `Clone`, `Eq`,
-//! `Debug`, and the two functions here that turn it into the fields of a journal record and
-//! back. The state machine never looks inside. It only adds up the size of the fields.
+//! The modules that parse a push and a host command make their types. The state machine never
+//! looks inside. It only adds up the size of the fields, and writes them to the journal.
 
 use std::time::Duration;
 
 use crate::domain::Host;
+use crate::host_command::HostCommand;
 use crate::push::Push;
 
 /// The three kinds of thing that leave the sandbox.
@@ -18,23 +16,6 @@ pub enum Action {
     HostCommand(HostCommand),
     /// Open this host for the rest of the session.
     OpenHost(Host),
-}
-
-/// Placeholder. One program, run once outside the sandbox.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostCommand {
-    /// The absolute path that was found, and that is run.
-    pub program: String,
-    pub arguments: Vec<String>,
-    pub directory: Directory,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Directory {
-    /// The root of the workspace.
-    Workspace,
-    /// An empty directory that the session process makes for this one run.
-    Empty,
 }
 
 impl Action {
@@ -63,12 +44,8 @@ impl Action {
                 fields
             }
             Self::HostCommand(command) => {
-                let directory = match command.directory {
-                    Directory::Workspace => "in-workspace",
-                    Directory::Empty => "in-empty",
-                };
-                let mut fields: Vec<String> = of(&["command", directory, &command.program]);
-                fields.extend(command.arguments.iter().cloned());
+                let mut fields: Vec<String> = of(&["command"]);
+                fields.extend(command.fields());
                 fields
             }
             Self::OpenHost(host) => of(&["host", &host.to_string()]),
@@ -82,15 +59,7 @@ impl Action {
                 let fields = [repository, branch, old, new, pack_bytes];
                 Self::Push(Push::from_fields(fields)?)
             }
-            ["command", directory, program, ref arguments @ ..] => Self::HostCommand(HostCommand {
-                program: program.to_owned(),
-                arguments: arguments.iter().map(|&a| a.to_owned()).collect(),
-                directory: match directory {
-                    "in-workspace" => Directory::Workspace,
-                    "in-empty" => Directory::Empty,
-                    _ => return None,
-                },
-            }),
+            ["command", ref fields @ ..] => Self::HostCommand(HostCommand::from_fields(fields)?),
             ["host", host] => Self::OpenHost(Host::parse(host).ok()?),
             _ => return None,
         })

@@ -20,9 +20,10 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-use crate::approvals::{self, Approvals, Driver};
+use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE};
-use crate::commits::Left;
+use crate::commits::{Brought, Left, NotBrought};
+use crate::host_command::Commands;
 use crate::repositories::{DotGit, remember};
 use crate::repository::{Host, Unusable};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
@@ -46,6 +47,22 @@ const END_PATIENCE: Duration = Duration::from_mins(2);
 /// ponytail: about 1 GB of commits at most, or else the directory stays and the user hears of it
 /// each time.
 pub(crate) const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
+/// What PieCrust adds to pi, below [`EXTENSION`] in the session directory. It is a part of this
+/// program, so what runs is what was built, and nothing inside writes there.
+const EXTENSION_FILES: [(&str, &str); 2] = [
+    (
+        "index.ts",
+        include_str!("../../../packages/pi-extension/src/index.ts"),
+    ),
+    (
+        "features/host-command/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
+    ),
+];
+const EXTENSION: &str = "ro/extension";
+/// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
+/// the other, and seldom.
+const WAITING_NEWS: usize = 16;
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
@@ -60,6 +77,9 @@ pub struct Started {
     pub stderr: Option<ChildStderr>,
     /// For the UIs, and for whoever stops the work.
     pub approvals: Approvals,
+    /// What came of [`Commits::bring_out`] before each push that the user is asked about. Tell the
+    /// user, like after a turn.
+    pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     // In the order in which a drop lets them go: the way out first, then what is on its way
@@ -178,6 +198,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         private,
         record,
         programs,
+        environment,
         llm_key,
         git_token,
         outside,
@@ -214,11 +235,32 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     })
     .await?;
 
+    let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
+    let commands = Commands::new(
+        &policy,
+        environment,
+        inputs.helper.clone(),
+        inputs.workspace.clone(),
+        &writes.map(|path| &**path),
+        inputs.state_dir.clone(),
+    )
+    .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
+    let (tell, brought) = mpsc::channel(WAITING_NEWS);
+    let own_commits = commits.as_ref().ok().cloned();
+    let bring_out: BringOut = Arc::new(move |commit| {
+        let Some(commits) = &own_commits else {
+            return false;
+        };
+        // If nobody listens, the user misses a line about commits that they can find.
+        drop(tell.try_send(commits.bring_out()));
+        commits.has(commit)
+    });
     let (approvals, driver) = part(move || {
-        let approving = Approvals::start(&journal, shared, asked, approvals::WAIT);
+        let wait = approvals::WAIT;
+        let approving = Approvals::start(&journal, shared, asked, bring_out, commands, wait);
         approving.map_err(|error| Refusal::Approvals {
             journal,
             problem: error.to_string(),
@@ -286,7 +328,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "rpc".to_owned(),
         "--offline".to_owned(),
         "--no-approve".to_owned(),
+        // Those that pi finds by itself. The next one is ours.
         "--no-extensions".to_owned(),
+        "--extension".to_owned(),
+        text(session_dir.join(EXTENSION).join("index.ts"))?,
         "--provider".to_owned(),
         "anthropic".to_owned(),
         "--model".to_owned(),
@@ -366,6 +411,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         stdout: pipes.as_mut().and_then(|pipes| pipes.stdout.take()),
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         approvals,
+        brought,
         proxy,
         driver,
         inside,
@@ -573,16 +619,18 @@ impl Started {
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after
-    /// [`Commits::bring_out`]: call it when a turn has ended, and before a push is shown.
+    /// [`Commits::bring_out`]: call it when a turn has ended. Before a push is shown it has been
+    /// called already, see [`brought`](Self::brought).
     pub fn commits(&self) -> Option<Commits> {
         self.inside.0.as_ref()?.commits.as_ref().ok().cloned()
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, what waits
-    /// for an approval or was approved is cut off, every process inside is killed, the last commits are brought out, repositories that the session
-    /// has left in the workspace are disarmed, and the session directory is removed. If something
-    /// of that does not work, the directory stays and the next start tries again: the second value
-    /// has it all. It blocks for as long as this takes, so call it off the runtime.
+    /// for an approval or was approved is cut off, every process inside is killed, the last commits
+    /// are brought out, repositories that the session has left in the workspace are disarmed, and
+    /// the session directory is removed. If something of that does not work, the directory stays
+    /// and the next start tries again: the second value has it all. It blocks for as long as this
+    /// takes, so call it off the runtime.
     ///
     /// After [`Ended::SurvivorsPossible`] something may live on inside the sandbox. It has no
     /// proxy: no other session gets that port or that token.
@@ -691,6 +739,14 @@ fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusa
         DirBuilder::new()
             .mode(0o700)
             .create(directory.join(part))
+            .map_err(problem)?;
+    }
+    for (name, content) in EXTENSION_FILES {
+        let path = directory.join(EXTENSION).join(name);
+        let above = path.parent().unwrap_or(directory);
+        let mut private = DirBuilder::new();
+        let made = private.recursive(true).mode(0o700).create(above);
+        made.and_then(|()| private_file(&path)?.write_all(content.as_bytes()))
             .map_err(problem)?;
     }
     // What this process makes is its user's. A directory of someone else's is not ours to use.

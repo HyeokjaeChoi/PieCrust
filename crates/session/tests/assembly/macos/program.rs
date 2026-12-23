@@ -11,19 +11,21 @@ use piecrust_proxy::Fake;
 use piecrust_session::World;
 
 const LLM_ADDRESS: [u8; 4] = [160, 79, 104, 10];
+const GITHUB_ADDRESS: [u8; 4] = [140, 82, 121, 3];
 
 fn said(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
 }
 
 /// Reads the world from the home: the file `world` has the address of the fake model and the
-/// certificate that it is signed with.
+/// certificate that it is signed with. `world.github` has the address of a fake GitHub.
 pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
     let home = std::env::home_dir().ok_or("no home")?;
     let own = std::env::current_exe().map_err(said)?;
     let read = |name: &str| fs::read_to_string(home.join(name));
     let (node, unattended) = (read("world.node"), read("world.unattended"));
+    let github = read("world.github").ok();
     let model = read("world").map_err(said)?;
     let world = move || {
         let (address, root) = model.split_once(' ').ok_or("no world")?;
@@ -32,15 +34,20 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         if let Ok(node) = node {
             programs.node = node.into();
         }
+        let mut outside = world(
+            address.parse().map_err(said)?,
+            (0..root.len()).step_by(2).filter_map(byte).collect(),
+        );
+        if let Some(github) = &github {
+            outside = with_github(outside, github.parse().map_err(said)?);
+        }
+        let token = github.map(|_| "github_pat_MARKER".to_owned());
         Ok(World {
             programs,
+            environment: piecrust_session::environment()?,
             llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
-            git_token: std::sync::Arc::new(|| Ok(None)),
-            outside: world(
-                address.parse().map_err(said)?,
-                (0..root.len()).step_by(2).filter_map(byte).collect(),
-            )
-            .into(),
+            git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
+            outside: outside.into(),
             unattended: match unattended {
                 Ok(millis) => Duration::from_millis(millis.parse().map_err(said)?),
                 Err(_) => piecrust_session::UNATTENDED,
@@ -58,4 +65,14 @@ pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
         root,
         ..Fake::default()
     }
+}
+
+/// The world has this GitHub in it.
+pub(crate) fn with_github(mut world: Fake, github: SocketAddr) -> Fake {
+    let address = GITHUB_ADDRESS;
+    world
+        .names
+        .insert("github.com.".to_owned(), vec![address.into()]);
+    world.routes.insert((address, 443).into(), github);
+    world
 }

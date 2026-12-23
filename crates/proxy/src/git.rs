@@ -10,7 +10,7 @@
 //! in git's own format.
 
 mod body;
-mod held;
+pub(crate) mod held;
 
 use std::io;
 use std::pin::Pin;
@@ -89,7 +89,7 @@ impl hyper::body::Body for Stream {
 
 type Writer = Sender<Bytes, io::Error>;
 
-fn stream<Work>(kind: &str, work: impl FnOnce(Writer) -> Work) -> Answer
+pub(crate) fn stream<Work>(kind: &str, work: impl FnOnce(Writer) -> Work) -> Answer
 where
     Work: Future<Output = ()> + Send + 'static,
 {
@@ -124,6 +124,14 @@ fn whole(content: impl Into<Bytes>) -> Either<Full<Bytes>, Either<crate::llm::Re
 pub(crate) fn text(status: StatusCode, reason: &str) -> Answer {
     let reason = format!("PieCrust: {reason}\n");
     answer(status, "text/plain; charset=utf-8", whole(reason))
+}
+
+/// The same for git LFS. Of another kind of answer it only says that access is denied.
+fn large_files(refusal: &Refusal) -> Answer {
+    // The policy's sentence has nothing in it that JSON would have to escape.
+    let content = format!(r#"{{"message":"PieCrust: {refusal}"}}"#);
+    let kind = "application/vnd.git-lfs+json";
+    answer(StatusCode::FORBIDDEN, kind, whole(content))
 }
 
 /// An answer to git's request number two, good or bad.
@@ -169,7 +177,10 @@ pub(crate) async fn forward(
     request: Request<Incoming>,
 ) -> Result<Answer, Answer> {
     let (head, body) = request.into_parts();
-    let unread = |refusal: Refusal| text(StatusCode::FORBIDDEN, &refusal.to_string());
+    let unread = |refusal: Refusal| match refusal {
+        Refusal::LargeFiles => large_files(&refusal),
+        _ => text(StatusCode::FORBIDDEN, &refusal.to_string()),
+    };
     let target = head.uri.path_and_query().map_or("", |to| to.as_str());
     let protocol = head.headers.contains_key("git-protocol");
     // One that is not one readable header says nothing, and the policy drops it.

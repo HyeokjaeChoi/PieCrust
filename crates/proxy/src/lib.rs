@@ -1,5 +1,5 @@
 //! The sandbox's only way out. One loopback listener per session, on a port the system
-//! picks, with three routes:
+//! picks, with four routes:
 //!
 //! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
 //!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
@@ -13,9 +13,12 @@
 //!   `piecrust_policy::{git, push}` decide. git is led here by [`Proxy::git_config`]. A push is
 //!   stored and is a [`Question`]. With the approval of that very push it is sent once, as a new
 //!   request with the user's token.
+//! - **Host commands**: `POST /host-command` with the session token as its API key. One that
+//!   `piecrust_policy::host_command` understands is a [`Question`]. Nothing runs here: the owner
+//!   finds the program, asks, runs it and tells the [`Requester`].
 //!
-//! Every request needs the session token and must be free of `Origin`. A request on the
-//! LLM route must name this listener in `Host`. Code in the sandbox knows the token; the
+//! Every request needs the session token and must be free of `Origin`. A request to
+//! any route but `CONNECT` must name this listener in `Host`. Code in the sandbox knows the token; the
 //! token keeps out everything else on this machine. The real key never leaves this
 //! process except inside TLS to the LLM API, and the git token except inside TLS to GitHub.
 //!
@@ -115,6 +118,7 @@
 compile_error!("the feature fake-outside is for tests, and this is a release build");
 
 mod git;
+mod host_command;
 mod llm;
 mod outside;
 #[cfg(test)]
@@ -153,6 +157,7 @@ use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
 pub use crate::git::{Client, HeldPush};
+pub use crate::host_command::{CommandQuestion, Requester};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
@@ -189,6 +194,7 @@ pub struct Config {
 #[must_use]
 pub enum Question {
     Push(Box<HeldPush>),
+    Command(CommandQuestion),
     Host(HostQuestion),
 }
 
@@ -229,9 +235,13 @@ struct Limits {
     body_time: Duration,
     /// The same for a push: git packs while it sends, and a pack can have 2 GiB.
     push_time: Duration,
-    /// From one question about a push to the next one, which waits for its turn. A push can be
-    /// taken back and sent again at any time, and each one shows in every UI.
-    push_pause: Duration,
+    /// From one question about a push or a host command to the next one, which waits for its
+    /// turn. Each can be taken back and sent again at any time, and shows in every UI.
+    question_pause: Duration,
+    /// Host commands at once, waiting and running.
+    commands: usize,
+    /// From one sign of life to the next while a host command waits or runs.
+    breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
     git_idle: Duration,
     /// Request bodies held at once, in KiB, read or about to be read.
@@ -251,7 +261,8 @@ struct Limits {
 impl Limits {
     /// A connection takes one descriptor, and one more to the outside once it has a place:
     /// 128 + 2 * (128 + 32 + 16) = 480. A push has its pack too, and its connection to GitHub
-    /// may outlive its client: 2 * 2 more. macOS gives a process 256 for everything, so its
+    /// may outlive its client: 2 * 2 more. A host command has its connection and three for the
+    /// program: 8 * 4 more. macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
     const PRODUCT: Self = Self {
@@ -265,7 +276,9 @@ impl Limits {
         head_time: Duration::from_secs(3),
         body_time: Duration::from_secs(60),
         push_time: Duration::from_secs(600),
-        push_pause: Duration::from_secs(5),
+        question_pause: Duration::from_secs(5),
+        commands: 8,
+        breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
@@ -293,8 +306,9 @@ struct Shared {
     bodies: Semaphore,
     git: Arc<Semaphore>,
     pushes: Arc<Semaphore>,
-    /// When the next push may be asked about.
-    next_push: Mutex<Instant>,
+    commands: Arc<Semaphore>,
+    /// When the next push or host command may be asked about.
+    next_question: Mutex<Instant>,
     /// What GitHub listed in this session.
     advertised: Mutex<Advertised>,
     packs: PathBuf,
@@ -369,7 +383,8 @@ impl Proxy {
             bodies: Semaphore::new(limits.bodies_kib),
             git: Arc::new(Semaphore::new(limits.git)),
             pushes: Arc::new(Semaphore::new(limits.pushes)),
-            next_push: Mutex::new(Instant::now()),
+            commands: Arc::new(Semaphore::new(limits.commands)),
+            next_question: Mutex::new(Instant::now()),
             advertised: Mutex::default(),
             packs: config.packs,
             questions: config.questions,
@@ -643,6 +658,10 @@ async fn route(
             StatusCode::UNAUTHORIZED,
             "PieCrust needs the session token as x-api-key",
         ));
+    }
+    if request.uri() == host_command::TARGET {
+        admit(shared, connection, &shared.commands).await?;
+        return host_command::ask(shared, request).await;
     }
     admit(shared, connection, &shared.requests).await?;
     llm::forward(shared, request).await

@@ -54,7 +54,8 @@ pub enum Kept {
     /// They add or change this file, which the sandbox closes: a `.env` file or one of the
     /// policy's `denied_paths`. The session cannot open it, so it has not simply edited it, and
     /// with the commit in place a `git commit -a` or `git checkout .` of the user would hand the
-    /// file to the session or replace it.
+    /// file to the session or replace it. Or they put a file where the workspace has a folder:
+    /// `git checkout .` would remove that with all that is in it, a closed file too.
     ClosedFile(String),
 }
 
@@ -242,8 +243,9 @@ impl fmt::Display for Kept {
             ),
             Self::ClosedFile(path) => write!(
                 f,
-                "세션에 닫힌 파일 {}을 더하거나 바꿉니다. 거기 든 그 파일을 먼저 살펴보세요. \
-                 merge하거나 apply하면 사용자의 파일이 그것으로 바뀝니다",
+                "세션에 닫힌 파일이나 워크스페이스의 폴더인 {}을 더하거나 바꿉니다. 거기 든 것을 먼저 \
+                 살펴보세요. merge하거나 apply하면 git이 사용자의 것을 그것으로 바꾸고, 폴더라면 안에 \
+                 든 것까지 모두 바꿉니다",
                 quoted(path)
             ),
         }
@@ -278,7 +280,7 @@ pub enum WithoutGit {
     /// The repository borrows objects from this place, which the policy does not let the
     /// sandbox read. A repository that came from elsewhere may name any folder of the user.
     Borrows(PathBuf),
-    /// This version of the host's git does not look at the objects in a bundle.
+    /// This version of the host's git cannot do what bringing commits out needs.
     OldGit(String),
 }
 
@@ -293,7 +295,7 @@ impl fmt::Display for WithoutGit {
             Self::Sparse => f.write_str("저장소가 sparse checkout입니다"),
             Self::OldGit(version) => write!(
                 f,
-                "이 git은 {}입니다. 세션의 commit을 확인하려면 git 2.46 이상이 필요합니다. git을, \
+                "이 git은 {}입니다. 세션의 commit을 꺼내려면 git 2.34 이상이 필요합니다. git을, \
                  macOS에서는 Command Line Tools를 업데이트하세요",
                 quoted(version)
             ),

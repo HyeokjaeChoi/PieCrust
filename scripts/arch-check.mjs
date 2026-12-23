@@ -8,11 +8,12 @@ const CRATES = {
   'piecrust-core': { deps: ['piecrust-policy', 'serde'], dev: ['proptest'] },
   'piecrust-pi': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
   'piecrust-protocol': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
-  'piecrust-client': { deps: ['piecrust-core', 'piecrust-protocol', 'serde_json', 'tokio'], dev: [] },
+  'piecrust-client': { deps: ['piecrust-core', 'piecrust-protocol', 'serde_json', 'time', 'tokio'], dev: [] },
   'piecrust-testkit': {
     deps: [
       'piecrust-client',
       'piecrust-core',
+      'piecrust-protocol',
       'serde_json',
       'rustls',
       'rcgen',

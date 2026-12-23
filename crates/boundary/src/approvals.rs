@@ -18,8 +18,12 @@
 //! # The end of a session
 //!
 //! [`Approvals::abort`] for "stop": when it returns, nothing that waited can start any more.
-//! Dropping the [`Driver`] ends everything at once, also a push that is on its way. That one is
-//! unknown to the next session process. So does a panic in the work for a request.
+//! Dropping the [`Driver`] ends everything at once, also a push that is on its way and a host
+//! command that runs. Those are unknown to the next session process. So does a panic in the work
+//! for a request.
+//!
+//! A host command that runs is ended with all its processes when the work is stopped, and when
+//! whoever asked for it is gone. Nothing else ends it: there is no time limit.
 //!
 //! # What still gets through
 //!
@@ -28,19 +32,21 @@
 //!   to begin at some moment.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Display;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement, Stop, UiId};
 use piecrust_policy::display::DisplayText;
 use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
+use piecrust_policy::host_command::{self, HostCommand, Refusal};
 use piecrust_policy::push::Outcome;
-use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request};
+use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request, Requester};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
@@ -49,9 +55,17 @@ use tokio::time::{Instant, sleep_until};
 #[cfg(unix)]
 mod tests;
 
+use crate::host_command::{Commands, Ended, UNKNOWN};
 use crate::journal::{Journal, OpenError};
 
-pub use piecrust_protocol::approval::{Answer, Ending, Event, Question, RequestId, What};
+pub use piecrust_protocol::approval::{
+    Answer, Directory, Ending, Event, Question, RequestId, What,
+};
+
+/// Brings the commits of the session into the user's repository, and says whether this one is there
+/// then. It is called before each push is asked about, on a thread of its own: the user can look
+/// at a commit with their own git before they approve it.
+pub type BringOut = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// How long a question waits for an answer. git waits as long, and connections to a host give
 /// up earlier, but the answer still serves the next one.
@@ -73,7 +87,13 @@ const NOT_CHECKED: &str = "PieCrust는 이 commit의 내용을 확인하지 않�
 const UNRELATED: &str =
     "이 commit과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다.";
 const MAY_DROP: &str = "기존 commit이 사라질 수 있습니다.";
+const NOT_BROUGHT: &str =
+    "이 commit은 사용자의 저장소에 없어서, 승인하기 전에 `git log`나 `git diff`로 볼 수 없습니다.";
 const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
+
+const OUTSIDE: &str = "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.";
+const ENDS_ALL: &str = "명령이 끝나면 그 명령이 백그라운드에 남긴 프로세스도 함께 끝납니다.";
+const NO_LIMIT: &str = "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.";
 
 /// The approvals of one session. Every clone may do the same.
 #[derive(Debug, Clone)]
@@ -124,13 +144,16 @@ impl Approvals {
         journal: &Path,
         policy: Arc<Mutex<Policy>>,
         questions: mpsc::Receiver<Request>,
+        bring_out: BringOut,
+        commands: Commands,
         wait: Duration,
     ) -> Result<(Self, Driver), OpenError> {
         let (journal, state) = match policy.lock() {
             Ok(policy) => Journal::open(journal, &policy)?,
             Err(_) => return Err(io::Error::other("the policy is lost").into()),
         };
-        let hands = Hands::new(Arc::new(Mutex::new(journal)), policy, wait);
+        let journal = Arc::new(Mutex::new(journal));
+        let hands = Hands::new(journal, policy, bring_out, commands, wait);
         Ok(drive(state, hands, questions))
     }
 
@@ -161,7 +184,7 @@ impl Approvals {
     }
 
     /// Ends every request that has not started. When this returns, none of them can start any
-    /// more, and those that run have had their [`Event::TooLate`].
+    /// more, and those that run have had their [`Event::TooLate`] or [`Event::Stopping`].
     pub async fn abort(&self) {
         let (done, is_done) = oneshot::channel();
         // Without a driver nothing starts either.
@@ -218,6 +241,20 @@ fn sent(id: rules::RequestId) -> RequestId {
 /// What a task reports when it is over.
 enum Report {
     Event(rules::Event),
+    /// The commits are out, and the user has the one of this push or not.
+    Brought {
+        number: u64,
+        has_it: bool,
+    },
+    /// The disk was asked about a command.
+    Looked {
+        number: u64,
+        found: Result<HostCommand, Refusal>,
+    },
+    Ran {
+        id: rules::RequestId,
+        ended: Ended,
+    },
     Sent {
         id: rules::RequestId,
         outcome: Outcome,
@@ -240,11 +277,24 @@ enum Waiting {
         result: Option<(Outcome, Vec<u8>)>,
     },
     Host(Host, Vec<HostQuestion>),
+    Command {
+        /// Until it starts.
+        request: Option<host_command::Request>,
+        requester: Requester,
+        /// While it runs. A word on it ends the command, and so does letting go of it.
+        running: Option<oneshot::Sender<Stop>>,
+        /// Once it has ended, and until that is on the disk.
+        result: Option<Ended>,
+    },
 }
 
 struct Open {
     waiting: Waiting,
+    /// The user can look at it. Always true for a host.
+    has_it: bool,
     approved: bool,
+    /// When the timer fires, in seconds since 1970.
+    expires: u64,
     /// The timer, and the wait for the client to leave.
     watches: Vec<AbortHandle>,
 }
@@ -253,9 +303,16 @@ struct Open {
 struct Hands {
     journal: Arc<Mutex<Journal>>,
     policy: Arc<Mutex<Policy>>,
+    bring_out: BringOut,
+    commands: Arc<Commands>,
     wait: Duration,
-    /// The request that is being submitted in this very step.
-    asking: Option<Request>,
+    /// Pushes and commands that nobody is asked about yet, because their commits are on the way
+    /// out or the program is being looked up. The proxy lets a few in at a time.
+    preparing: BTreeMap<u64, Request>,
+    /// The number of the last one.
+    prepared: u64,
+    /// The request that is being submitted in this very step, and whether the user can look at it.
+    asking: Option<(Request, bool)>,
     open: BTreeMap<rules::RequestId, Open>,
     /// With the wait for the UI to leave.
     uis: BTreeMap<UiId, (mpsc::Sender<Event>, AbortHandle)>,
@@ -301,6 +358,9 @@ async fn run(
                     while let Ok(question) = questions.try_recv() {
                         refuse(question, STOPPED);
                     }
+                    for (_, question) in std::mem::take(&mut hands.preparing) {
+                        refuse(question, STOPPED);
+                    }
                     let ids: Vec<rules::RequestId> = hands.open.keys().copied().collect();
                     for id in ids {
                         handle(&mut state, &mut hands, rules::Event::AbortRequested(id));
@@ -310,7 +370,10 @@ async fn run(
                     continue;
                 }
             },
-            Some(question) = questions.recv() => hands.submit(question),
+            Some(question) = questions.recv() => match hands.prepare(question) {
+                Some(event) => event,
+                None => continue,
+            },
             Some(report) = hands.tasks.join_next() => match report {
                 Ok(report) => match hands.take(report) {
                     Some(event) => event,
@@ -346,11 +409,21 @@ fn handle(state: &mut rules::Approvals, hands: &mut Hands, event: rules::Event) 
 }
 
 impl Hands {
-    fn new(journal: Arc<Mutex<Journal>>, policy: Arc<Mutex<Policy>>, wait: Duration) -> Self {
+    fn new(
+        journal: Arc<Mutex<Journal>>,
+        policy: Arc<Mutex<Policy>>,
+        bring_out: BringOut,
+        commands: Commands,
+        wait: Duration,
+    ) -> Self {
         Self {
             journal,
             policy,
+            bring_out,
+            commands: Arc::new(commands),
             wait,
+            preparing: BTreeMap::new(),
+            prepared: 0,
             asking: None,
             open: BTreeMap::new(),
             uis: BTreeMap::new(),
@@ -383,12 +456,41 @@ impl Hands {
         rules::Event::UiAttached(ui)
     }
 
-    fn submit(&mut self, question: Request) -> rules::Event {
-        let action = match &question {
-            Request::Push(held) => Action::Push(held.push().clone()),
-            Request::Host(question) => Action::OpenHost(question.host().clone()),
-        };
-        self.asking = Some(question);
+    /// Looks at what a question is about before anyone is asked. `None` if that takes a while: a
+    /// report of it comes later.
+    fn prepare(&mut self, question: Request) -> Option<rules::Event> {
+        self.prepared += 1;
+        let number = self.prepared;
+        match &question {
+            Request::Host(host) => {
+                let action = Action::OpenHost(host.host().clone());
+                return Some(self.submit(question, action, true));
+            }
+            Request::Push(held) => {
+                let commit = held.push().new_id().to_string();
+                let bring_out = Arc::clone(&self.bring_out);
+                self.tasks.spawn(async move {
+                    let has_it = spawn_blocking(move || bring_out(&commit)).await;
+                    Report::Brought {
+                        number,
+                        has_it: has_it.unwrap_or_default(),
+                    }
+                });
+            }
+            Request::Command(command) => {
+                let (commands, request) = (Arc::clone(&self.commands), command.request().clone());
+                self.tasks.spawn_blocking(move || Report::Looked {
+                    number,
+                    found: commands.find(&request),
+                });
+            }
+        }
+        self.preparing.insert(number, question);
+        None
+    }
+
+    fn submit(&mut self, question: Request, action: Action, has_it: bool) -> rules::Event {
+        self.asking = Some((question, has_it));
         rules::Event::Submitted(action)
     }
 
@@ -396,10 +498,47 @@ impl Hands {
     fn take(&mut self, report: Report) -> Option<rules::Event> {
         match report {
             Report::Event(event) => {
-                if let rules::Event::UiDetached(ui) = event {
-                    self.uis.remove(&ui);
+                match event {
+                    rules::Event::UiDetached(ui) => drop(self.uis.remove(&ui)),
+                    // The state machine only knows that it runs.
+                    rules::Event::RequesterGone(id) => self.end_command(id, Stop::Abandoned),
+                    _ => {}
                 }
                 Some(event)
+            }
+            // Nothing is there after an abort.
+            Report::Brought { number, has_it } => {
+                let Request::Push(held) = self.preparing.remove(&number)? else {
+                    return None;
+                };
+                let action = Action::Push(held.push().clone());
+                Some(self.submit(Request::Push(held), action, has_it))
+            }
+            Report::Looked { number, found } => {
+                let Request::Command(question) = self.preparing.remove(&number)? else {
+                    return None;
+                };
+                match found {
+                    Ok(command) => {
+                        let action = Action::HostCommand(command);
+                        Some(self.submit(Request::Command(question), action, true))
+                    }
+                    Err(refusal) => {
+                        not_run(&question.requester(), &refusal);
+                        None
+                    }
+                }
+            }
+            Report::Ran { id, ended } => {
+                let outcome = ended.outcome;
+                if let Some(Waiting::Command {
+                    running, result, ..
+                }) = self.waiting(id)
+                {
+                    *running = None;
+                    *result = Some(ended);
+                }
+                Some(rules::Event::ActionFinished { id, outcome })
             }
             Report::Sent {
                 id,
@@ -448,6 +587,10 @@ impl Hands {
             Effect::Respond(reply) => self.respond(reply),
             Effect::StartTimer(id) => {
                 let end = Instant::now() + self.wait;
+                if let Some(open) = self.open.get_mut(&id) {
+                    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+                    open.expires = since.map_or(0, |now| (now + self.wait).as_secs());
+                }
                 self.watch(id, async move {
                     sleep_until(end).await;
                     rules::Event::TimerFired(id)
@@ -460,12 +603,15 @@ impl Hands {
                 unknown,
                 unanswered,
             } => {
+                let has_it = self.open.get(&id).is_none_or(|open| open.has_it);
+                let unseen = (!has_it).then(|| NOT_BROUGHT.to_owned());
                 let question = Question {
                     id: sent(id),
                     what: what(&action),
-                    warnings: warnings(&action),
+                    warnings: unseen.into_iter().chain(warnings(&action)).collect(),
                     unknown,
                     unanswered: unanswered.map(|settlement| ending(settlement, String::new())),
+                    expires: self.open.get(&id).map_or(0, |open| open.expires),
                     hold: action.hold(),
                 };
                 self.tell(ui, Event::Asked(question));
@@ -485,7 +631,7 @@ impl Hands {
                 let id = approved.id();
                 let held = match self.waiting(id) {
                     Some(Waiting::Push { held, .. }) => held.take(),
-                    Some(Waiting::Host(..)) | None => None,
+                    Some(Waiting::Host(..) | Waiting::Command { .. }) | None => None,
                 };
                 let Some(held) = held else {
                     // Never the case. Nothing was sent.
@@ -502,10 +648,27 @@ impl Hands {
                 });
             }
             Effect::StartHostCommand(approved) => {
-                // Nobody can ask for one yet, and none runs.
-                let (id, _) = approved.into_parts();
-                let outcome = Some(rules::Outcome::Failed);
-                events.push_back(rules::Event::ActionFinished { id, outcome });
+                let id = approved.id();
+                let (stop, stopped) = oneshot::channel();
+                let request = match self.waiting(id) {
+                    Some(Waiting::Command {
+                        request, running, ..
+                    }) => {
+                        *running = Some(stop);
+                        request.take()
+                    }
+                    Some(Waiting::Host(..) | Waiting::Push { .. }) | None => None,
+                };
+                let Some(request) = request else {
+                    // Never the case. Nothing ran.
+                    let outcome = Some(rules::Outcome::Failed);
+                    return events.push_back(rules::Event::ActionFinished { id, outcome });
+                };
+                let commands = Arc::clone(&self.commands);
+                self.tasks.spawn(async move {
+                    let ended = commands.carry_out(approved, request, stopped).await;
+                    Report::Ran { id, ended }
+                });
             }
             Effect::AllowHost(approved) => {
                 // If the policy is lost, the proxy opens nothing any more.
@@ -515,7 +678,12 @@ impl Hands {
             }
             Effect::Announce { id, settlement } => self.settle(id, settlement),
             Effect::CannotApprove { ui, id } => self.tell(ui, Event::NotCounted(sent(id))),
-            Effect::AbortTooLate(id) => self.tell_all(&Event::TooLate(sent(id))),
+            Effect::AbortTooLate(id) => match self.waiting(id) {
+                Some(Waiting::Command { .. }) => self.end_command(id, Stop::Aborted),
+                Some(Waiting::Push { .. } | Waiting::Host(..)) | None => {
+                    self.tell_all(&Event::TooLate(sent(id)));
+                }
+            },
             Effect::RepairRecording(number) => self.repair(number, Duration::ZERO),
         }
         // A UI whose queue is full now has heard its last.
@@ -533,7 +701,7 @@ impl Hands {
     }
 
     fn respond(&mut self, reply: Reply) {
-        let Some(request) = self.asking.take() else {
+        let Some((request, has_it)) = self.asking.take() else {
             return;
         };
         match (reply, request) {
@@ -546,7 +714,9 @@ impl Hands {
                 };
                 let open = Open {
                     waiting,
+                    has_it,
                     approved: false,
+                    expires: 0,
                     watches: Vec::new(),
                 };
                 self.open.insert(id, open);
@@ -560,13 +730,36 @@ impl Hands {
                 let host = question.host().clone();
                 let open = self.open.entry(id).or_insert_with(|| Open {
                     waiting: Waiting::Host(host, Vec::new()),
+                    has_it,
                     approved: false,
+                    expires: 0,
                     watches: Vec::new(),
                 });
                 if let Waiting::Host(_, questions) = &mut open.waiting {
                     questions.retain(|question| !question.is_gone());
                     questions.push(question);
                 }
+            }
+            (Reply::Waiting(id), Request::Command(question)) => {
+                let requester = question.requester();
+                let waiting = Waiting::Command {
+                    request: Some(question.request().clone()),
+                    requester: requester.clone(),
+                    running: None,
+                    result: None,
+                };
+                let open = Open {
+                    waiting,
+                    has_it,
+                    approved: false,
+                    expires: 0,
+                    watches: Vec::new(),
+                };
+                self.open.insert(id, open);
+                self.watch(id, async move {
+                    requester.gone().await;
+                    rules::Event::RequesterGone(id)
+                });
             }
             (Reply::HostAllowed, Request::Host(question)) => question.answer(Ok(())),
             (Reply::HostAllowed | Reply::HostDenied, request) => refuse(request, REFUSED),
@@ -618,6 +811,17 @@ impl Hands {
                     question.answer(if ran { Ok(()) } else { Err(reason) });
                 }
             }
+            Some(Waiting::Command {
+                requester, result, ..
+            }) => match result {
+                Some(ended) => {
+                    let failed = settlement != Settlement::Completed(rules::Outcome::Succeeded);
+                    requester.tell(failed, &ended.report);
+                    failure = ended.failure;
+                }
+                None if ran => requester.tell(true, UNKNOWN),
+                None => not_run(&requester, &reason),
+            },
             None => {}
         }
         let ending = ending(settlement, failure);
@@ -625,6 +829,17 @@ impl Hands {
             id: sent(id),
             ending,
         });
+    }
+
+    /// Ends a host command if it runs, for this reason, and tells the UIs.
+    fn end_command(&mut self, id: rules::RequestId, why: Stop) {
+        if let Some(Waiting::Command { running, .. }) = self.waiting(id)
+            && let Some(running) = running.take()
+        {
+            // If nobody listens, it is over.
+            running.send(why).ok();
+            self.tell_all(&Event::Stopping(sent(id)));
+        }
     }
 
     /// Reports this event when it happens, as long as the request is open.
@@ -687,7 +902,13 @@ fn refuse(request: Request, reason: &'static str) {
             client.tell(Outcome::Refused(reason.to_owned()), Vec::new());
         }
         Request::Host(question) => question.answer(Err(reason)),
+        Request::Command(question) => not_run(&question.requester(), &reason),
     }
+}
+
+/// The tool that asked for a command hears why there was none.
+fn not_run(requester: &Requester, reason: &dyn Display) {
+    requester.tell(true, &format!("The command was not run: {reason}."));
 }
 
 /// What ran or may have run and nobody knows how it went, if the journal did not open and says
@@ -714,14 +935,15 @@ fn what(action: &Action) -> What {
             bytes: push.pack_bytes(),
         },
         Action::OpenHost(host) => What::Host(host.to_string()),
-        // It ran once and is not asked about, so it may look different where it would deceive.
-        Action::HostCommand(command) => {
-            let shown = |text: &String| DisplayText::new(text).as_str().to_owned();
-            What::Command {
-                program: shown(&command.program),
-                arguments: command.arguments.iter().map(shown).collect(),
-            }
-        }
+        Action::HostCommand(command) => What::Command {
+            program: command.program().to_owned(),
+            real: (command.real() != command.program()).then(|| command.real().to_owned()),
+            arguments: command.arguments().to_vec(),
+            directory: match command.directory() {
+                host_command::Directory::Workspace => Directory::Workspace,
+                host_command::Directory::Empty => Directory::Empty,
+            },
+        },
     }
 }
 
@@ -730,7 +952,8 @@ fn warnings(action: &Action) -> Vec<String> {
         Action::Push(push) if push.may_drop_commits() => &[NOT_CHECKED, UNRELATED, MAY_DROP],
         Action::Push(_) => &[NOT_CHECKED, UNRELATED],
         Action::OpenHost(host) if takes_pushes(host) => &[TAKES_PUSHES],
-        Action::OpenHost(_) | Action::HostCommand(_) => &[],
+        Action::OpenHost(_) => &[],
+        Action::HostCommand(_) => &[OUTSIDE, ENDS_ALL, NO_LIMIT],
     };
     warnings
         .iter()
@@ -747,6 +970,8 @@ fn ending(settlement: Settlement, failure: String) -> Ending {
         Settlement::NotRecorded => Ending::NotRecorded,
         Settlement::Completed(rules::Outcome::Succeeded) => Ending::Done,
         Settlement::Completed(rules::Outcome::Failed) => Ending::Failed(failure),
+        Settlement::Completed(rules::Outcome::Cut(Stop::Aborted)) => Ending::AbortedRunning,
+        Settlement::Completed(rules::Outcome::Cut(Stop::Abandoned)) => Ending::LeftRunning,
         Settlement::Unknown => Ending::Unknown,
     }
 }

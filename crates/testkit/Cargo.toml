@@ -10,6 +10,8 @@ publish.workspace = true
 # The link of a UI, to play the session process at its other end.
 piecrust-client = { path = "../client", version = "0.0.0" }
 piecrust-core = { path = "../core", version = "0.0.0" }
+# Where the policy of a workspace lies.
+piecrust-protocol = { path = "../protocol", version = "0.0.0" }
 serde_json = "1.0.157"
 # The proxy speaks TLS to the LLM host and to GitHub, so the fakes can be those hosts.
 # Blocking, like the rest of the server, and with ring like the proxy.

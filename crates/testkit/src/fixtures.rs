@@ -1,6 +1,103 @@
 //! Conversations and diffs that both UIs replay, so that their tests can expect the same.
 
+use std::time::Duration;
+
+use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_core::{Block, Event, MessageEnd, PromptAnswer};
+
+/// One of every kind, and everything that a UI has to show of it for a yes to count.
+pub fn questions() -> [(Question, &'static [&'static str]); 3] {
+    let question = |number, what, warnings: &[&str], hold| Question {
+        id: RequestId { process: 7, number },
+        what,
+        warnings: warnings.iter().map(|line| (*line).to_owned()).collect(),
+        unknown: 0,
+        unanswered: None,
+        expires: 1_766_500_000,
+        hold: Duration::from_secs(hold),
+    };
+    let push = What::Push {
+        repository: "github.com/example/shop-api".into(),
+        branch: "fix/login".into(),
+        old: Some("3f2c9d0b7a61e4588c1d90ab72e5f6034d1c8e97".into()),
+        new: "b81e47a2c95d30f6e7124b08d9a3c56f10e2747d".into(),
+        bytes: 48213,
+    };
+    let arguments = [
+        "compose",
+        "",
+        " --name=web",
+        "PieCrust 승인 · git push\n끝까지 보였습니다",
+        "a b",
+    ];
+    let command = What::Command {
+        program: "/usr/local/bin/docker".into(),
+        real: Some("/opt/example-docker/2.4.1/bin/docker".into()),
+        arguments: arguments.map(str::to_owned).into(),
+        directory: Directory::Workspace,
+    };
+    let host = What::Host("new.example.net".into());
+    let warnings = [
+        "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 \
+         워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.",
+        "명령이 끝나면 그 명령이 백그라운드에 남긴 프로세스도 함께 끝납니다.",
+        "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.",
+    ];
+    [
+        (
+            question(1, push, &["기존 commit이 사라질 수 있습니다."], 1),
+            &[
+                "git push",
+                "옮길까요?",
+                "github.com/example/shop-api",
+                "fix/login",
+                "3f2c9d0b7a61e4588c1d90ab72e5f6034d1c8e97",
+                "b81e47a2c95d30f6e7124b08d9a3c56f10e2747d",
+                "48213바이트",
+                "기존 commit이 사라질 수 있습니다.",
+                "다시 push하면 다시 묻습니다.",
+                "에 만료되어 거부됩니다",
+                "push 보내기",
+            ],
+        ),
+        (
+            question(2, host, &[], 1),
+            &[
+                "도메인",
+                "new.example.net",
+                "443",
+                "세션이 끝날 때까지 이 host는 다시 묻지 않습니다.",
+                "거부하면 이 세션에서는 다시 묻지 않고 막습니다.",
+                "이 세션 동안 허용",
+            ],
+        ),
+        (
+            question(3, command, &warnings, 2),
+            &[
+                "호스트 명령",
+                "샌드박스 밖에서 이 명령을 실행할까요?",
+                "/usr/local/bin/docker",
+                "/opt/example-docker/2.4.1/bin/docker",
+                "~/work",
+                "인수 1/5",
+                "인수 2/5",
+                "빈 문자열",
+                "인수 3/5",
+                "␣--name=web",
+                "앞에 공백 1개",
+                "인수 4/5",
+                "같은 인수의 다음 줄",
+                "인수 5/5",
+                "a b",
+                "당신 계정의 모든 권한으로 실행됩니다.",
+                "실행 중에도 바뀔 수 있습니다.",
+                "백그라운드에 남긴 프로세스도 함께 끝납니다.",
+                "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.",
+                "밖에서 한 번 실행",
+            ],
+        ),
+    ]
+}
 
 /// A prompt, a thought, a tool that fails, one that works, and an answer.
 pub fn short_session() -> Vec<Event> {

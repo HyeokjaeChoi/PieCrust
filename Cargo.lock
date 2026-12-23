@@ -861,6 +861,7 @@ dependencies = [
  "piecrust-core",
  "piecrust-protocol",
  "serde_json",
+ "time",
  "tokio",
 ]
 
@@ -964,6 +965,7 @@ dependencies = [
  "piecrust-core",
  "piecrust-pi",
  "piecrust-policy",
+ "piecrust-protocol",
  "pty-process",
  "rcgen",
  "rustix",

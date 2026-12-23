@@ -1,6 +1,6 @@
 # M3 push, fetch, 도메인 승인이 실제로 하는 것
 
-2026-12-23에 macOS(arm64) 한 대에서 돌렸다. git 2.54.0, pi 1.10.0. **샌드박스 안의 평범한 `git fetch`와 `git push`가 proxy를 지나고, push는 사람이 승인할 때까지 기다렸다가 한 번 나간다.** 안쪽에서는 token이 보이지 않는다.
+2026-12-23과 24일에 macOS(arm64) 한 대에서 돌렸다. git 2.54.0, pi 1.10.0. **샌드박스 안의 평범한 `git fetch`와 `git push`가 proxy를 지나고, push는 사람이 승인할 때까지 기다렸다가 한 번 나간다.** 안쪽에서는 token이 보이지 않는다.
 
 서버는 이 기계에서 도는 `git http-backend`이고 그 앞에 가짜 TLS가 있다. **실제 GitHub, 실제 token, 실제 Keychain은 쓰지 않았다.** GitHub가 붙잡아 둔 push를 받는다는 것은 [S4](m0-s4-approvals-push-llm.md)에서 보았다.
 
@@ -8,9 +8,11 @@
 
 ## 1. UI와 주고받는 것
 
-`boundary::approvals`의 타입이고 git이나 proxy의 타입은 하나도 없다. 글은 모두 그대로 그려도 된다. 각 사건에 UI가 할 일은 그 모듈의 머리에 한 번만 적었다.
+`protocol::approval`의 타입이고(protocol 2) git이나 proxy의 타입은 하나도 없다. 글은 모두 그대로 그려도 된다. 각 사건에 UI가 할 일은 그 모듈의 머리에 한 번만 적었다.
 
-`Handle::approvals().attach()`가 연결 하나를 뜻하는 `Ui`를 준다. `Ui::next()`로 사건을 읽고 `Ui::answer(id, unknown, 답)`으로 답한다. `Approvals::abort()`는 기다리는 모든 요청을 끝내고 돌아온다. `Handle::abort()`가 pi를 멈추기 전에 이것부터 부른다.
+UI는 `piecrust-client`의 `Update::Approval(사건)`으로 듣고 `Command::Answer { id, unknown, answer }`로 답한다. 연결마다 따로 붙으므로, 다시 붙은 UI는 세션 전체를 받은 바로 뒤에 "결과 알 수 없음"의 목록과 지금 질문을 새로 받는다. **client는 그 질문을 가져온 연결로만 답을 보낸다.** 연결이 끊기면 답을 다시 보내지 않고, 질문이 다시 오면 다시 답해야 한다. 세션 목록의 `SessionEntry.approvals`는 답을 기다리는 요청의 수다.
+
+세션 프로세스 안에서는 `Handle::approvals().attach()`가 연결 하나를 뜻하는 `Ui`를 준다. `Approvals::abort()`는 기다리는 모든 요청을 끝내고 돌아온다. `Handle::abort()`가 pi를 멈추기 전에 이것부터 부른다.
 
 | 사건 | 든 것 |
 |---|---|
@@ -20,6 +22,7 @@
 | `TooLate` | 중단했지만 이미 시작했다. `Ended`가 뒤에 온다 |
 | `NotCounted` | 승인이 효력이 없었다. 디스크에 적을 수 없기 때문이다 |
 | `CannotRecord`, `Records` | 디스크에 적을 수 없는 까닭, 다시 적을 수 있음 |
+| `Over` | 이 세션에서는 더 승인할 수 없다. 질문을 화면에서 지운다 |
 
 | 질문의 필드 | 뜻 |
 |---|---|
@@ -32,11 +35,15 @@
 
 끝난 까닭은 `Refused`, `Expired`, `Aborted`, `Left`(요청한 쪽이 떠남), `NotRecorded`, `Done`, `Failed(이유)`, `Unknown`이다.
 
-읽지 않는 UI는 사건 64개가 밀리면 끊는다. 다시 붙으면 지금 질문을 새로 받는다. 기다리는 요청의 수를 세션 목록에 보이려면(`SessionEntry.approvals`) 세는 길이 따로 있어야 한다. 아직 없다.
+읽지 않는 UI는 사건 64개가 밀리면 끊는다. 다시 붙으면 지금 질문을 새로 받는다. UI가 없는 동안 요청이 어떻게 끝났는지는 다시 알리지 않는다.
 
-`piecrust-session`은 UI가 붙을 때까지 모든 질문을 거부하고 무엇을 거부했는지 적는다.
+UI 없이 도는 `piecrust-session`의 한 차례(`one_turn`)는 UI가 붙을 때까지 모든 질문을 거부하고 무엇을 거부했는지 적는다.
 
 ## 2. 순서
+
+push를 묻기 전에 세션의 commit을 사용자의 저장소로 꺼낸다. 그래서 질문이 화면에 있을 때 `git show <새 SHA>`가 된다. 꺼낸 결과는 차례가 끝났을 때와 같은 알림으로 한 번 보인다. 꺼낸 뒤에도 그 commit이 사용자의 저장소에 없으면(꺼내기가 실패했거나, branch에 없는 commit을 push했거나) 묻기는 하되 그 사실을 `warnings`에 더한다. 그동안 도메인 질문은 기다리지 않고, 중단하면 묻지 않고 거부한다.
+
+승인 기록은 세션마다 하나다(`sessions/<ID>/approvals`). 같은 세션의 다음 프로세스만 읽으므로 "결과 알 수 없음"도 그 세션에서만 보인다. 샌드박스가 닿는 곳에 있는 기록이면 세션이 시작을 거부한다.
 
 의도가 디스크에 있기 전에는 push가 나가지 않고, 결과가 디스크에 있기 전에는 아무도 결과를 듣지 못한다. 테스트는 기록 파일의 잠금을 쥐고 있거나 가짜 GitHub를 붙잡아 두고 그 사이를 본다.
 
@@ -64,7 +71,7 @@ client가 떠나거나 사용자가 중단하면, 승인이 디스크로 가는 
 
 ## 3. 자격 증명
 
-token은 `Start::git_token`으로 들어와 proxy의 `SecretString`에만 있고, 저장소 목록에 든 저장소로 가는 요청에만 붙는다. 제품은 Keychain의 서비스 `PieCrust`, 계정 `github-token`에서 읽는다. 항목이 없으면 git의 요청을 모두 거부하고 까닭을 말한다.
+token은 proxy의 `SecretString`에만 있고, 저장소 목록에 든 저장소로 가는 요청에만 붙는다. `Start::git_token`은 값이 아니라 읽는 함수다. 정책이 받아들인 첫 fetch나 push가 올 때 한 번 부르고, git을 쓰지 않는 세션은 부르지 않는다. 제품은 Keychain의 서비스 `PieCrust`, 계정 `github-token`에서 읽는다. 항목이 없거나 읽기를 거절당하면 그 세션에서는 git의 요청을 모두 거부하고 까닭을 말한다. 다시 묻지 않는 까닭은, 안의 코드가 허락할 때까지 Keychain의 창을 띄울 수 있기 때문이다.
 
 안쪽의 git은 홈의 `.gitconfig`에서 proxy의 주소와 세션 token을 읽는다. 저장소의 `origin`은 `https://github.com/...` 그대로다. 다만 안에서 `git remote -v`는 바뀐 주소를 보인다.
 
@@ -99,15 +106,18 @@ push 둘이 기다리고 git의 자리가 모두 차도 LLM 요청은 지난다.
 | tag, 삭제, branch 여럿 | `only branches are pushed`, `branches are not deleted from here`, `push one branch at a time` |
 | shallow clone에서 push | `run git fetch --unshallow first` |
 | commit ID만 주는 fetch | `GitHub listed no branch or tag at <ID>; fetch a branch or tag by name` |
+| git LFS | `git LFS is not forwarded; the user can fetch and push its files outside this session` |
 | 보냈고 답을 못 들었다 | `the result is unknown; look at the branch on GitHub before you push again` |
 
-fetch에서 안 되는 것은 계획 2.7절 그대로다: commit ID만 주는 fetch, 주로 shallow인 고정 submodule의 일부, partial clone. git LFS의 요청은 git의 경로 넷에 들지 않아 거부된다(추론, 돌려 보지 않았다).
+fetch에서 안 되는 것은 계획 2.7절 그대로다: commit ID만 주는 fetch, 주로 shallow인 고정 submodule의 일부, partial clone.
+
+git LFS는 JSON으로 답한 까닭만 보이고 다른 답이면 접근 권한이 없다고만 한다([소스](https://github.com/git-lfs/git-lfs/blob/main/lfshttp/errors.go)). 그래서 LFS의 경로만 JSON으로 거부한다. 이 기계에는 git LFS가 없어서 답의 모양만 테스트했다. 세션의 git에는 LFS 설정이 없으므로 안에서는 포인터 파일이 보이고, 새로 넣은 큰 파일은 포인터가 되지 않고 보통 파일로 commit된다(둘 다 추론).
 
 ## 6. 도메인
 
 정책에 없는 host는 연결을 붙잡고 묻는다. 이름을 풀거나 접속하는 것은 승인한 뒤다. 같은 host를 기다리는 연결은 질문 하나를 나눠 쓰고, 처음 물은 연결이 떠나도 답은 남는다. 거부는 세션이 끝날 때까지 간다. 만료나 중단은 결정이 아니라서 다시 물을 수 있다.
 
-`github.com`과 그 아래의 host에는 "샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있다"는 문구가 붙는다. 이 문구는 새로 지었고 소유자가 아직 보지 않았다.
+`github.com`과 그 아래의 host에는 "샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있다"는 문구가 붙는다. 이 문구와, 2절의 "이 commit은 사용자의 저장소에 없어서…"는 새로 지었고 소유자가 아직 보지 않았다.
 
 ## 7. 막지 못하는 것
 
@@ -143,5 +153,8 @@ proxy와 boundary에서는 mutation을 돌리지 않는다. 바꾼 코드가 이
 |---|---|---|
 | proxy: 저장, 순서, 시간과 크기의 한도, header, 본문의 두 해석, 침묵하는 GitHub | 26 | 모두 잡혔다 |
 | 승인을 수행하는 쪽: 기록 전에 보내기, 기록 전에 알리기, 떠난 client, 중단, 알 수 없음, UI, host | 33 | 32개가 잡혔다. 남은 하나(같은 고장을 거듭 알리기)는 테스트가 가끔 놓쳤다. 테스트를 고친 뒤 6번 모두 잡혔다 |
+| UI와 전체 길: 꺼내지 않고 묻기, 꺼낸 것을 알리지 않기, 샌드박스가 닿는 승인 기록, 정책보다 먼저 token 읽기 | 4 | 모두 잡혔다 |
 
-`policy`에서 이 브랜치가 바꾼 줄의 mutant는 31개이고 27개가 잡혔다. 4개는 컴파일되지 않는다.
+전체 길은 실제 pi, 실제 git, 실제 세션 프로세스와 UI의 client로 돈다. 에이전트가 commit하고 push하면 질문이 오고, UI가 떠난 뒤 다른 UI가 승인하면 서버에 한 번 도착한다. GitHub가 받고 답하지 않은 동안 세션 프로세스를 `kill -9`하면 다시 연 세션이 "결과 알 수 없음"으로 시작하고 push를 되풀이하지 않는다.
+
+`policy`에서 이 브랜치가 바꾼 줄의 mutant는 35개이고 30개가 잡혔다. 5개는 컴파일되지 않는다.

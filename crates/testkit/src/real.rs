@@ -8,12 +8,15 @@
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use piecrust_client::Config;
+use piecrust_protocol::Places;
 
-use crate::{FakeAnthropic, Reply};
+use crate::place::GITHUB;
+use crate::{FakeAnthropic, FakeGitHub, Fate, Reply, SERVER};
 
 /// Goes with the test. The session processes must have ended by then.
 pub struct RealHome {
@@ -89,6 +92,33 @@ impl RealHome {
             return Err(io::Error::other(said));
         }
         String::from_utf8(answer.stdout).map_err(io::Error::other)
+    }
+
+    /// From now on the workspace has an `origin` that is on GitHub, with its `main`, and its
+    /// policy lets a push there be asked about. Call it before the first session starts.
+    pub fn on_github(&self) -> io::Result<FakeGitHub> {
+        let server = self.home.join(SERVER).display().to_string();
+        self.git(&["clone", "-q", "--bare", ".", &server])?;
+        self.git(&["remote", "add", "origin", GITHUB])?;
+        let github = FakeGitHub::start(self.home.join("server"), |_| Fate::Answered)?;
+        fs::write(self.home.join("world.github"), github.address().to_string())?;
+        let policy = Places::new(&self.home).policy(&self.workspace());
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&policy)?;
+        let listed = "git_repositories = ['github.com/owner/name']";
+        fs::write(policy.join("policy.toml"), listed)?;
+        Ok(github)
+    }
+
+    /// The commit that `main` is on, on GitHub and in the workspace.
+    pub fn main(&self) -> io::Result<[String; 2]> {
+        let server = self.home.join(SERVER).display().to_string();
+        Ok([
+            self.git(&["--git-dir", &server, "rev-parse", "main"])?,
+            self.git(&["rev-parse", "main"])?,
+        ])
     }
 
     /// The program of a UI, beside the programs that it looks for. `name` as cargo builds it.

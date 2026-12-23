@@ -173,6 +173,22 @@ fn cp06_protocol_header_of_the_client_reaches_github() -> Fixture {
     Ok(())
 }
 
+/// It never gets the credential, and its user hears why.
+#[test]
+fn cp06_large_files_are_forwarded_or_refused_without_a_reason() -> Fixture {
+    for (method, target) in [
+        ("POST", "/git/other/lib.git/info/lfs/objects/batch"),
+        ("POST", "/git/other/lib.git/info/lfs/locks/verify"),
+        ("GET", "/git/other/lib/info/lfs/locks?limit=1"),
+    ] {
+        let refused = refusal(method, target)?;
+        assert_eq!(refused, Some(Refusal::LargeFiles), "{method} {target}");
+    }
+    let reason = Refusal::LargeFiles.to_string();
+    assert!(reason.starts_with("git LFS is not forwarded"), "{reason}");
+    Ok(())
+}
+
 #[test]
 fn cp06_request_that_git_never_sends_gets_the_credential() -> Fixture {
     for (method, target) in [
@@ -221,7 +237,7 @@ fn cp06_request_that_git_never_sends_gets_the_credential() -> Fixture {
         ("POST", "/git/other/lib.git/git-receive-pack#x"),
         ("POST", "/git/other/lib.git/git-receive-pack "),
         ("POST", "/git/other/lib.git/git-upload-archive"),
-        ("POST", "/git/other/lib.git/info/lfs/objects/batch"),
+        ("POST", "/git/other/lib.git/info/lfs"),
         ("GET", "/git/other/lib.git/HEAD"),
         ("GET", "/git/other/lib.git/objects/info/packs"),
         ("GET", "/git/other/lib.git"),

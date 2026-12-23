@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
+use tokio::sync::mpsc;
 
 #[cfg(unix)]
 use crate::Commits;
 use crate::approvals::Approvals;
-use crate::{Left, NotStarted, Refusal, Start, WithoutGit};
+use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, WithoutGit};
 
 /// Never made on this system.
 #[cfg(not(unix))]
@@ -21,7 +22,7 @@ pub struct Commits(Infallible);
 
 #[cfg(not(unix))]
 impl Commits {
-    pub fn bring_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
+    pub fn bring_out(&self) -> Result<Vec<Brought>, NotBrought> {
         match self.0 {}
     }
 
@@ -29,7 +30,7 @@ impl Commits {
         match self.0 {}
     }
 
-    pub fn bring_all_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
+    pub fn bring_all_out(&self) -> Result<Vec<Brought>, NotBrought> {
         match self.0 {}
     }
 }
@@ -41,6 +42,7 @@ pub struct Started {
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
     pub approvals: Approvals,
+    pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
     pub earlier: Vec<Left>,
     never: Infallible,
 }

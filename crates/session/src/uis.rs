@@ -121,7 +121,7 @@ impl Served {
             Some(left) = self.tasks.join_next() => {
                 self.uis.retain(|ui| !ui.task.is_finished());
                 self.alone_since = Instant::now();
-                self.awaited |= left.unwrap_or_default();
+                self.cut |= left.unwrap_or_default();
             }
             Ok(()) = self.waiting.changed() => {
                 let waiting = *self.waiting.borrow_and_update();

@@ -38,6 +38,7 @@ fn run() -> Result<ExitCode, String> {
         let helper = own.with_file_name("piecrust-inside");
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
+            environment: piecrust_session::environment()?,
             llm_key: Box::new(piecrust_boundary::llm_key),
             git_token: std::sync::Arc::new(piecrust_boundary::git_token),
             outside: Outside::real(),

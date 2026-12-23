@@ -1,4 +1,5 @@
-//! Starts the untrusted program inside one OS sandbox, and ends everything in it.
+//! Starts the untrusted program inside one OS sandbox, and ends everything in it. Starts an
+//! approved host command outside of it, and ends that too: [`process_tree`].
 //! The only crate with `unsafe`: all of it is in `os.rs`.
 //!
 //! macOS confines with Seatbelt. Linux and Windows compile and refuse every start.
@@ -91,6 +92,7 @@ mod inside;
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "calls the OS to confine and end processes")]
 mod os;
+pub mod process_tree;
 #[cfg(target_os = "macos")]
 mod profile;
 #[cfg(target_os = "macos")]

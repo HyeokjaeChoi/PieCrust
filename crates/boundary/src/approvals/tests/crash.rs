@@ -5,6 +5,7 @@
 use std::io::{self, BufRead, BufReader};
 use std::process::{Child, ChildStdin, ChildStdout};
 
+use piecrust_policy::host_command::HostCommand;
 use piecrust_policy::push::Push;
 use piecrust_policy::recovery::Record;
 
@@ -24,7 +25,7 @@ async fn session(directory: PathBuf) {
     let root = fs::read(directory.join("root")).unwrap();
     let (questions, asked) = mpsc::channel(4);
     let github = (github.parse().unwrap(), &root[..]);
-    let session = start(&directory, github, questions, asked, WAIT).await;
+    let session = start(&directory, github, questions, asked, there(), WAIT).await;
     let mut ui = session.approvals.attach().await;
     let say = |what: String| writeln!(io::stdout(), "\nchild: {what}").unwrap();
     let (tell, mut told) = mpsc::channel(4);
@@ -334,11 +335,11 @@ fn fill(directory: &Path) {
         other => panic!("{other}"),
     };
     let command = |length: u64| {
-        let command = rules::HostCommand {
-            program: "/bin/echo".to_owned(),
-            arguments: vec!["x".repeat(length.try_into().unwrap())],
-            directory: rules::Directory::Empty,
-        };
+        // A line break takes two bytes, and a line without one would be too long.
+        let length: usize = length.try_into().unwrap();
+        let argument = "\n".repeat(length / 2) + &"x".repeat(length % 2);
+        let fields = ["empty", "/bin/echo", "/bin/echo", &argument];
+        let command = HostCommand::from_fields(&fields).unwrap();
         intent(id(1, 1), Action::HostCommand(command))
     };
     let conclusion = rules::Conclusion::Ran(rules::Outcome::Succeeded);

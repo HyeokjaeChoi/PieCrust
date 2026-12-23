@@ -16,7 +16,7 @@ use piecrust_protocol::{
     Attached, Hello, Incoming, MAX_TO_UI, PROTOCOL, Places, SessionEntry, SessionId, ToSession,
     ToUi, Token, build, encode,
 };
-use piecrust_testkit::Reply;
+use piecrust_testkit::{FakeGitHub, Reply};
 use tokio::sync::mpsc::Sender;
 
 use super::fixture::{PATIENCE, Place, Root, Tried, said, same};
@@ -57,6 +57,11 @@ impl Home {
 
     pub(crate) fn unattended(&self, time: Duration) -> Tried {
         self.write("world.unattended", &time.as_millis().to_string())
+    }
+
+    /// And this server is GitHub. The session processes have a token for it.
+    pub(crate) fn github(&self, github: &FakeGitHub) -> Tried {
+        self.write("world.github", &github.address().to_string())
     }
 
     pub(crate) fn write(&self, name: &str, text: &str) -> Tried {

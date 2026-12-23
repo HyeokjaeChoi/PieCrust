@@ -150,6 +150,8 @@ impl Session {
         } else {
             match answer? {
                 (0, _) => return Ok((kept, None)),
+                // It does not know an option.
+                (129, _) => "이 git으로는 볼 수 없습니다. git 2.41 이상이 필요합니다".to_owned(),
                 // What it says about it may hold words from inside.
                 _ => "git이 바뀐 파일을 다 읽지 못했습니다".to_owned(),
             }
@@ -184,9 +186,9 @@ impl Session {
             "-z",
             "--index-info",
         ];
-        let answer =
-            self.host
-                .run_elsewhere_with(&look.0, &look.0, &arguments, Stdio::from(listed))?;
+        let answer = self
+            .host
+            .run_elsewhere(&look.0, &look.0, &arguments, Stdio::from(listed))?;
         answer.line().map(drop).map_err(problem)
     }
 }

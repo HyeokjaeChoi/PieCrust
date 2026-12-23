@@ -1,5 +1,7 @@
 //! Screens that come late, leave early, answer twice or do not listen.
 
+use piecrust_policy::host_command::HostCommand;
+
 use super::*;
 
 /// The question waits without any UI, and the first yes or no counts.
@@ -84,7 +86,9 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
     let hold = hold(&journal);
-    let mut hands = Hands::new(Arc::clone(&journal), Arc::new(Mutex::new(policy)), WAIT);
+    let policy = Arc::new(Mutex::new(policy));
+    let commands = commands(&outer.directory());
+    let mut hands = Hands::new(Arc::clone(&journal), policy, there(), commands, WAIT);
     // One of a repair that nobody waits for any more, and the same one twice.
     let full = "no space\u{202e} left";
     let fail = [(9, "old news"), (0, full), (0, full)].map(|(number, reason)| {
@@ -128,7 +132,9 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
-    let mut hands = Hands::new(journal, Arc::new(Mutex::new(policy)), WAIT);
+    let policy = Arc::new(Mutex::new(policy));
+    let commands = commands(&outer.directory());
+    let mut hands = Hands::new(journal, policy, there(), commands, WAIT);
     hands.tasks.spawn(async { panic!("a bug") });
     let (_questions, asked) = mpsc::channel(1);
     let (approvals, _driver) = drive(state, hands, asked);
@@ -138,29 +144,22 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     assert!(approvals.are_over());
 }
 
-/// What an earlier session ran is only told, also by a session that does not start. A command may
-/// hold any character.
+/// What an earlier session ran is told, also by a session that does not start.
 #[test]
-fn cp10_command_from_the_journal_disguises_itself() {
-    let command = rules::HostCommand {
-        program: "/bin/\u{202e}echo".to_owned(),
-        arguments: vec!["one\u{1b}[2J".to_owned(), "two".to_owned()],
-        directory: rules::Directory::Empty,
-    };
+fn cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back() {
+    let fields = ["empty", "/opt/bin/tool", "/opt/lib/tool", "", "two\nlines"];
+    let command = HostCommand::from_fields(&fields).unwrap();
     let id = rules::RequestId {
         process: 1,
         number: 2,
     };
     let unknown = [(id, Action::HostCommand(command))].into();
+    let what = What::Command {
+        program: "/opt/bin/tool".to_owned(),
+        real: Some("/opt/lib/tool".to_owned()),
+        arguments: vec![String::new(), "two\nlines".to_owned()],
+        directory: Directory::Empty,
+    };
     let told = super::super::unknown(&OpenError::Full { unknown });
-    let [(told_id, What::Command { program, arguments })] = &told[..] else {
-        panic!("{told:?}");
-    };
-    let [first, second] = &arguments[..] else {
-        panic!("{arguments:?}");
-    };
-    assert_eq!((*told_id, &**second), (sent(id), "two"));
-    for text in [program, first] {
-        assert!(!text.contains(['\u{202e}', '\u{1b}']), "{text:?}");
-    }
+    assert_eq!(told, [(sent(id), what)]);
 }

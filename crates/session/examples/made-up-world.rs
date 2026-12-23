@@ -14,7 +14,8 @@ fn main() -> ExitCode {
     use std::io::Write;
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if matches!(arguments.first().map(String::as_str), Some("try" | "watch")) {
+    let first = arguments.first().map(String::as_str);
+    if matches!(first, Some("try" | "watch" | "host")) {
         return piecrust_sandbox::inside();
     }
     program::be_the_program(&arguments).unwrap_or_else(|error| {

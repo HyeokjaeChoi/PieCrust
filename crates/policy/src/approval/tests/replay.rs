@@ -132,7 +132,7 @@ fn action(value: &Value) -> Action {
         "Push" => push("main"),
         "HostCommand" => command("test"),
         "OpenHost" => host(value["value"].as_str().unwrap()),
-        "Oversized" => command(&"x".repeat(SIZE_LIMIT)),
+        "Oversized" => command(&"\n".repeat(SIZE_LIMIT)),
         other => panic!("unknown action {other}"),
     }
 }

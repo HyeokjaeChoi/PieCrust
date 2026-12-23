@@ -617,6 +617,85 @@ pub(crate) fn cp04_commit_takes_over_a_file_that_the_sandbox_closes() -> Tried {
     same("the file", &*machine.host("cat .env")?, "planted\n")
 }
 
+/// git puts a file in the place of a folder with all that is in it, ignored files too. So the
+/// user's next `git checkout .` would take a closed file away that no commit names.
+pub(crate) fn cp04_file_in_place_of_a_folder_takes_a_closed_file_away() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(&format!(
+        "mkdir -p app old; echo a > app/a; echo o > old/o; echo .env > .gitignore; git add .
+         git commit -qm folders; echo {SECRET} > app/.env"
+    ))?;
+    let start = machine.commit("HEAD")?;
+    let put = "put() { git rm -rq --cached $1; git update-index --add --cacheinfo \
+        100644,$(echo planted | git hash-object -w --stdin),$1; git commit -qm $1; }";
+    let stays = |brought: Vec<Brought>, what: &str| -> Tried {
+        let because = Kept::ClosedFile("app".to_owned());
+        let kept = matches!(&*brought, [only] if matches!(&only.landed,
+            Landed::Kept { because: why, .. } if *why == because));
+        check(kept, what, &brought)?;
+        machine.host("git checkout -q .; git reset -q --hard")?;
+        same(what, machine.commit("main")?, start.clone())?;
+        same(what, machine.host("cat app/.env")?, format!("{SECRET}\n"))
+    };
+    let ran = machine.run(&format!("{put}\nput app"))?;
+    stays(ran.brought.map_err(|left| left.to_string())?, "a commit")?;
+    let doomed = machine.doomed(&format!("{put}\nput app"))?;
+    doomed.kill()?;
+    stays(next(&machine, "true")?.1, "after a crash")?;
+    // The twins: the folder is gone here too, or it is one again in the last commit.
+    for script in [
+        "rm -r old; echo now > old; git add old; git commit -qm file",
+        "git rm -q old; mkdir old; git update-index --add --cacheinfo \
+             100644,$(git rev-parse HEAD:.gitignore),new; git commit -qm file
+         git rm -q --cached new; mkdir new; echo n > new/n; git add new; git commit -qm folder",
+    ] {
+        let brought = machine.run(script)?.brought;
+        check(
+            brought.as_ref().is_ok_and(|brought| moved(brought)),
+            script,
+            &brought,
+        )?;
+    }
+    Ok(())
+}
+
+/// Trees that git itself does not make, as a program inside writes them: a path in them would
+/// lead into a `.git`, or out of the workspace, when the user's git writes the files.
+pub(crate) fn cp04_tree_with_a_name_that_git_refuses_is_brought_out() -> Tried {
+    let machine = Machine::new()?;
+    let start = machine.commit("HEAD")?;
+    let commit = |entry: &str| {
+        machine.run(&format!(
+            "blob=$(echo hi | git hash-object -w --stdin); tree=$(printf \"100644 blob $blob\\tx\\n\" | git mktree)
+             git update-ref HEAD $(git commit-tree -p HEAD -m x $(printf \"{entry}\\n\" | git mktree))"
+        ))
+    };
+    for entry in [
+        "100644 blob $blob\\t.git",
+        "040000 tree $tree\\t.git",
+        "040000 tree $tree\\t.GIT",
+        "040000 tree $tree\\t.g\\342\\200\\214it",
+        "040000 tree $tree\\tgit~1",
+        "040000 tree $tree\\t.git ",
+        "040000 tree $tree\\t..",
+        "120000 blob $blob\\t.gitmodules",
+    ] {
+        let left = commit(entry)?.brought.err().ok_or(entry)?;
+        let refused = left.to_string().contains("검사를 통과하지");
+        check(refused, entry, &left)?;
+        same(entry, machine.commit("main")?, start.clone())?;
+        // Or the next session tries again.
+        fs::remove_dir_all(&left.directory).map_err(said)?;
+    }
+    // The twin.
+    let ran = commit("120000 blob $blob\\t.gitattributes")?;
+    check(
+        landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
+        "a name like any other",
+        ran,
+    )
+}
+
 pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
     let machine = Machine::new()?;
     machine.host(
@@ -888,7 +967,6 @@ pub(crate) fn cp04_commit_of_the_user_at_the_same_moment_is_taken_back() -> Trie
     Ok(())
 }
 
-/// A `fetch` leaves the work to processes of its own.
 pub(crate) fn cp04_git_that_is_stopped_leaves_its_helpers_at_work() -> Tried {
     let machine = Machine::new()?;
     machine.host("mkfifo \"$ROOT/held\"")?;
@@ -916,14 +994,14 @@ pub(crate) fn cp04_git_that_is_stopped_leaves_its_helpers_at_work() -> Tried {
     machine.end(started).1.map(drop).map_err(said)
 }
 
-pub(crate) fn cp04_git_that_does_not_check_a_bundle_is_used() -> Tried {
+pub(crate) fn cp04_git_too_old_for_bringing_commits_out_is_used() -> Tried {
     let machine = Machine::new()?;
-    let old = "for word; do case $word in version) echo 'git version 2.45.4'; exit;; esac; done";
+    let old = "for word; do case $word in version) echo 'git version 2.33.8'; exit;; esac; done";
     let started = with_git(&machine, "git log 2>&1 | head -1", old)?;
     let told = started.without_git().map(ToString::to_string);
     let told = told.ok_or("nobody is told")?;
     check(
-        told.contains("2.46") && told.contains("2.45.4"),
+        told.contains("2.34") && told.contains("2.33.8"),
         "told",
         &told,
     )?;

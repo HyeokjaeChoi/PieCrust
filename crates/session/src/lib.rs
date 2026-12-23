@@ -26,7 +26,7 @@
 //! that it can mean then.
 //!
 //! Then the commits that pi made go into the user's repository, beside the loop, and a notice says
-//! where they are.
+//! where they are. The same happens before the user is asked about a push.
 //!
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the last commits come out, the session
@@ -52,6 +52,7 @@
 
 #[cfg(target_os = "macos")]
 mod door;
+mod news;
 mod programs;
 #[cfg(target_os = "macos")]
 mod serve;
@@ -69,7 +70,7 @@ use std::time::Duration;
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
     Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
-    WithoutGit,
+    UserEnvironment, WithoutGit,
 };
 use piecrust_core::{Event, Item, Session, Text, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
@@ -78,7 +79,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
 
-pub use programs::programs;
+use news::News;
+pub use programs::{environment, programs};
 #[cfg(target_os = "macos")]
 pub use serve::run;
 pub use stop::told_to_stop;
@@ -113,6 +115,7 @@ struct Records {
 /// own.
 pub struct World {
     pub programs: Programs,
+    pub environment: UserEnvironment,
     pub llm_key: LlmKey,
     pub git_token: GitToken,
     pub outside: Outside,
@@ -226,10 +229,13 @@ enum Reason {
 /// What came of bringing commits out.
 type Commits = Result<Vec<Brought>, NotBrought>;
 
+const OVER: &str = "이 세션에서는 더 승인할 수 없습니다. 계속하려면 세션을 끝내고 다시 여세요.";
+
 /// What the loop waits for.
 enum Next {
     Command(Option<Command>),
     Commits(Commits),
+    News(Option<Vec<String>>),
     Records(Option<Records>),
 }
 
@@ -247,6 +253,8 @@ struct Loop {
     rested: Option<Settle>,
     /// Brings commits out since the last time that pi came to rest.
     bringing: Option<JoinHandle<Commits>>,
+    /// What came of the same before a push.
+    before_push: mpsc::Receiver<Commits>,
     /// Why that failed the last time. Said once, not after every turn.
     not_brought: Option<NotBrought>,
     logged: usize,
@@ -299,6 +307,8 @@ fn begin(
     };
     let mut running = Loop {
         approvals: started.approvals.clone(),
+        // The other one is closed.
+        before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         served: served(handle.clone()),
         session,
         commands,
@@ -319,10 +329,11 @@ fn begin(
 
 impl Loop {
     async fn run(mut self, started: Started, said: oneshot::Receiver<String>) -> Ended {
+        let mut news = News::new(self.approvals.clone(), &self.session.borrow().clone()).await;
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
-            reason = self.until_over(&started) => reason,
+            reason = self.until_over(&started, &mut news) => reason,
         };
 
         if let Some(served) = &mut self.served {
@@ -336,6 +347,13 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
+        while let Ok(commits) = self.before_push.try_recv() {
+            self.tell(commits);
+        }
+        // Those that are there already.
+        while let Ok(Some(lines)) = timeout(Duration::ZERO, news.next()).await {
+            self.explain_all(lines);
+        }
         let (ended, left) = ended.unwrap_or((Ended::SurvivorsPossible, Left::default()));
         self.explain_all(left.lines());
         match reason {
@@ -425,7 +443,7 @@ impl Loop {
         }
     }
 
-    async fn until_over(&mut self, started: &Started) -> Reason {
+    async fn until_over(&mut self, started: &Started, news: &mut News) -> Reason {
         // Set when the session begins to stop, and never moved while it does.
         let mut stopping = None;
         // Working through one large record can take seconds. A command that has waited for that goes
@@ -460,6 +478,7 @@ impl Loop {
                 commands,
                 records,
                 bringing,
+                before_push,
                 ..
             } = self;
             let came_or_left = async {
@@ -488,6 +507,8 @@ impl Loop {
                             command = commands.recv() => Next::Command(command),
                             records = records.recv() => Next::Records(records),
                             commits = finished(bringing) => Next::Commits(commits),
+                            Some(commits) = before_push.recv() => Next::Commits(commits),
+                            lines = news.next() => Next::News(lines),
                         }
                     } => Some(next),
                 }
@@ -506,6 +527,10 @@ impl Loop {
                 Next::Records(None) => return Reason::HarnessGone,
                 Next::Commits(commits) => {
                     self.tell(commits);
+                    continue;
+                }
+                Next::News(lines) => {
+                    self.explain_all(lines.unwrap_or_else(|| vec![OVER.to_owned()]));
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
