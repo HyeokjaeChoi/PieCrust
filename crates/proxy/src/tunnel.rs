@@ -1,84 +1,21 @@
-//! The `CONNECT` route: a tunnel to port 443 of a host that the policy opens.
+//! The `CONNECT` route: a tunnel to port 443 of a host that the policy opens, for a TLS
+//! connection that names the same host.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
+use std::sync::Arc;
 
 use hyper::StatusCode;
-use piecrust_policy::Policy;
 use piecrust_policy::domain::{Host, HostDenial};
-use piecrust_policy::llm;
+use piecrust_policy::tls::{self, Refusal};
+use piecrust_policy::tunnel::{Denial, is_public, target};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::{Answer, Shared, refusal};
-
-/// Why a tunnel is not opened, decided from the request target alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Denial {
-    /// The target is not a host, a colon and `443`.
-    Port,
-    /// Not a host name. An address is not one: the policy names hosts.
-    Host,
-    /// The LLM API is reached through the LLM route only. A tunnel to it would carry a
-    /// key of the caller's own choosing and a body that nothing has read.
-    LlmHost,
-    /// `NotListed` is where the user is asked from M3 on. Until then it refuses at once.
-    Closed(HostDenial),
-}
-
-/// Decides a `CONNECT` to `authority`, the `host:port` of its request line, before any
-/// name is resolved. `Ok` is the only answer that allows, and it holds the name to resolve.
-pub(crate) fn target(policy: &Policy, authority: &str) -> Result<Host, Denial> {
-    let (name, port) = authority.rsplit_once(':').ok_or(Denial::Port)?;
-    if port != "443" {
-        return Err(Denial::Port);
-    }
-    let host = Host::parse(name).map_err(|_| Denial::Host)?;
-    // Whatever the policy says, and in any spelling `Host` reads as this name.
-    if host.to_string().trim_end_matches('.') == llm::HOST {
-        return Err(Denial::LlmHost);
-    }
-    policy.check_host(&host).map_err(Denial::Closed)?;
-    Ok(host)
-}
-
-/// Whether an address is on the public internet. A name that resolves to anything else
-/// is not connected to, so that an allowed name cannot lead to this machine, its network
-/// or a cloud metadata service.
-pub(crate) fn is_public(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(v4) => is_public_v4(v4),
-        IpAddr::V6(v6) => match v6.segments() {
-            // NAT64: the IPv4 address in the last 32 bits is the one that is reached.
-            [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-                is_public_v4(Ipv4Addr::from_bits(u32::from(high) << 16 | u32::from(low)))
-            }
-            // Protocol assignments (2001::/23, Teredo among them), 6to4, and the two
-            // documentation blocks. Teredo and 6to4 carry an IPv4 address inside.
-            [0x2001, 0..=0x1ff | 0xdb8, ..] | [0x2002, ..] | [0x3fff, 0..=0xfff, ..] => false,
-            // Global unicast. Everything outside it is closed: loopback, IPv4-mapped and
-            // IPv4-compatible addresses, unique local, link-local, multicast.
-            [first, ..] => (0x2000..=0x3fff).contains(&first),
-        },
-    }
-}
-
-/// The special-purpose blocks of the IANA registry, and multicast.
-fn is_public_v4(address: Ipv4Addr) -> bool {
-    let [a, b, c, _] = address.octets();
-    !matches!(
-        (a, b, c),
-        (0 | 10 | 127 | 224..=255, _, _)
-            | (100, 64..=127, _)
-            | (169, 254, _)
-            | (172, 16..=31, _)
-            | (192, 0, 0 | 2)
-            | (192, 88, 99)
-            | (192, 168, _)
-            | (198, 18 | 19, _)
-            | (198, 51, 100)
-            | (203, 0, 113)
-    )
-}
+use crate::{Answer, Shared, leave, refusal};
 
 /// A connection to port 443 of `host`: resolved here, every address checked, and the
 /// connection made to an address that was checked, not to the name again.
@@ -116,14 +53,20 @@ pub(crate) async fn open(shared: &Shared, host: &str) -> Result<TcpStream, Answe
     })
 }
 
+/// A connection to a host, and the name that was checked for it.
+pub(crate) struct Tunnel {
+    name: Host,
+    host: TcpStream,
+}
+
 /// The host's end of the tunnel that an authenticated `CONNECT` asks for.
-pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<TcpStream, Answer> {
+pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
     let decision = match shared.policy.lock() {
         Ok(policy) => target(&policy, authority),
         // A thread died while it held the policy. Nothing is known, so nothing is open.
         Err(_) => Err(Denial::Closed(HostDenial::NotListed)),
     };
-    let host = decision.map_err(|denial| {
+    let name = decision.map_err(|denial| {
         let message = match denial {
             Denial::Port => "PieCrust refused this tunnel: only port 443 of a host is tunnelled",
             Denial::Host => "PieCrust refused this tunnel: the target is not a host name",
@@ -140,5 +83,147 @@ pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<TcpStrea
         };
         refusal(StatusCode::FORBIDDEN, message)
     })?;
-    open(shared, &host.to_string()).await
+    let host = open(shared, &name.to_string()).await?;
+    Ok(Tunnel { name, host })
+}
+
+impl Tunnel {
+    /// Carries bytes both ways until the tunnel ends. `early` is what the client sent right
+    /// behind its request. Inside is the client's TLS with the host, unread but for its
+    /// first messages.
+    pub(crate) async fn carry(mut self, shared: &Arc<Shared>, mut client: TcpStream, early: &[u8]) {
+        let greeting = self.greet(&mut client, early.to_vec());
+        match timeout(shared.limits.dial_time, greeting).await {
+            Ok(Ok(())) => self.relay(shared, client).await,
+            refused => {
+                drop(self.host);
+                if let Ok(Err(Some(refusal))) = refused {
+                    let _told = client.write_all(&refusal.alert()).await;
+                }
+                leave(&shared.limits, client).await;
+            }
+        }
+    }
+
+    /// Each direction in a task of its own. Once a side has finished, the other gets a little
+    /// time for what is on its way: a side that has left looks the same as one that only
+    /// sends no more, and the tunnel holds a place.
+    async fn relay(self, shared: &Arc<Shared>, client: TcpStream) {
+        let (from_client, to_client) = client.into_split();
+        let (from_host, to_host) = self.host.into_split();
+        let open = Arc::new(Open {
+            shared: shared.clone(),
+            name: self.name,
+            moved: watch::Sender::new(Instant::now()),
+        });
+        // Dropping the set stops what is left in it and closes both connections.
+        let mut directions = JoinSet::new();
+        directions.spawn(open.clone().pump(from_client, to_host));
+        directions.spawn(open.pump(from_host, to_client));
+        if let Some(Ok(true)) = directions.join_next().await {
+            let _finished = timeout(shared.limits.tunnel_grace, directions.join_next()).await;
+        }
+    }
+
+    /// Passes on the messages that open the TLS connection, once each has been checked. The
+    /// host gets no byte before the client has named it. An error holds what to tell the
+    /// client, or nothing when a side has gone.
+    async fn greet(
+        &mut self,
+        client: &mut TcpStream,
+        mut sent: Vec<u8>,
+    ) -> Result<(), Option<Refusal>> {
+        let gone = |_| None;
+        let first = |sent: &[u8]| tls::client_hello(sent, &self.name);
+        let end = hello(client, &mut sent, first).await?;
+        // What came behind the hello waits, and nothing more is read, until the host's
+        // answer shows that it cannot be a second hello.
+        let mut waiting = sent.split_off(end);
+        self.host.write_all(&sent).await.map_err(gone)?;
+
+        let mut received = Vec::new();
+        let retries = loop {
+            let known = received.len();
+            more(&mut self.host, &mut received).await?;
+            // The client hears all of it, and so also why a host refuses the connection.
+            let new = received.get(known..).unwrap_or_default();
+            client.write_all(new).await.map_err(gone)?;
+            match tls::server_retries(&received) {
+                Ok(Some(retries)) => break retries,
+                Ok(None) => {}
+                // The client is not to blame, and could not read an alert behind this.
+                Err(_) => return Err(None),
+            }
+        };
+        if retries {
+            let second = |sent: &[u8]| tls::second_hello(sent, &self.name);
+            hello(client, &mut waiting, second).await?;
+        }
+        self.host.write_all(&waiting).await.map_err(gone)
+    }
+}
+
+/// What the two directions of an open tunnel share.
+struct Open {
+    shared: Arc<Shared>,
+    name: Host,
+    /// When bytes last went through, in either direction.
+    moved: watch::Sender<Instant>,
+}
+
+impl Open {
+    /// Carries what one side sends. `true` if that side has finished or the other one takes
+    /// no more, and `false` if the whole tunnel is to end now.
+    async fn pump(self: Arc<Self>, mut from: OwnedReadHalf, mut to: OwnedWriteHalf) -> bool {
+        let idle = self.shared.limits.tunnel_idle;
+        let mut buffer = vec![0; 16 << 10];
+        loop {
+            let last = *self.moved.borrow();
+            let count = match timeout_at(last + idle, from.read(&mut buffer)).await {
+                Ok(Ok(count)) => count,
+                Ok(Err(_)) => return false,
+                // Quiet here, but not in the other direction.
+                Err(_) if *self.moved.borrow() > last => continue,
+                Err(_) => return false,
+            };
+            let bytes = buffer.get(..count).unwrap_or_default();
+            if bytes.is_empty() {
+                return true;
+            }
+            // The user may have refused the host since the tunnel was opened.
+            let policy = self.shared.policy.lock();
+            if !policy.is_ok_and(|policy| policy.check_host(&self.name).is_ok()) {
+                return false;
+            }
+            match timeout(idle, to.write_all(bytes)).await {
+                Ok(Ok(())) => drop(self.moved.send_replace(Instant::now())),
+                Ok(Err(_)) => return true,
+                Err(_) => return false,
+            }
+        }
+    }
+}
+
+/// Reads from the client until `check` has found its hello at the start of `sent`, and says
+/// where the hello ends.
+async fn hello(
+    client: &mut TcpStream,
+    sent: &mut Vec<u8>,
+    check: impl Fn(&[u8]) -> Result<Option<usize>, Refusal>,
+) -> Result<usize, Option<Refusal>> {
+    loop {
+        if let Some(end) = check(sent).map_err(Some)? {
+            return Ok(end);
+        }
+        more(client, sent).await?;
+    }
+}
+
+/// Reads what has arrived, a few KiB at most.
+async fn more(from: &mut TcpStream, into: &mut Vec<u8>) -> Result<(), Option<Refusal>> {
+    into.reserve(4 << 10);
+    match from.read_buf(into).await {
+        Ok(1..) => Ok(()),
+        Ok(0) | Err(_) => Err(None),
+    }
 }

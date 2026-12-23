@@ -276,6 +276,9 @@ fn cp06_server_tool_inside_a_message_reaches_the_llm() {
         ),
         None
     );
+    // The beta `inline-tools`, which pi asks for, lets a definition here be a server tool, and
+    // the API would run it. A server tool has a `type`; a tool of the user's own needs none.
+    // So `type` itself must be what is refused, whatever its value.
     for definition in [
         r#"{"type":"web_fetch_20250910","name":"web_fetch"}"#,
         r#"{"type":"web_search_20250305","name":"web_search"}"#,

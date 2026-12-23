@@ -24,6 +24,7 @@ const withDeps = (crate, ...dependencies) =>
   policy().map((p) => (p.name === crate ? { name: crate, dependencies } : p));
 const rune = (name, at = `rev=${'a'.repeat(40)}`) =>
   ({ name, kind: null, source: `git+https://github.com/anomalyco/rune?${at}` });
+const withFeatures = (features) => [{ ...policy()[0], features }, ...others];
 const fake = { name: 'piecrust-proxy', kind: null, source: null, features: ['fake-outside'] };
 
 test('accepts the listed dependencies', () => {
@@ -34,6 +35,10 @@ test('accepts the listed dependencies', () => {
 test('accepts one revision of rune', () => {
   const { status, stderr } = check(withDeps('piecrust-gui', rune('rune'), rune('rune-kit')));
   assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
+});
+
+test('accepts a crate that only declares the fake outside', () => {
+  assert.equal(check(withFeatures({ 'fake-outside': [], other: ['policy/std'] })).status, 0);
 });
 
 for (const [name, input, message] of [
@@ -52,6 +57,10 @@ for (const [name, input, message] of [
       p.name === 'piecrust-tui' ? { ...p, dependencies: [{ name: 'piecrust-core', kind: null, source: null }] } : p),
     /piecrust-tui links piecrust-pi/,
   ],
+  // `cargo metadata` gives every package's own features as a map from name to what it turns on.
+  ['a fake outside by default', withFeatures({ 'fake-outside': [], default: ['fake-outside'] }), /piecrust-policy: feature default turns on fake-outside/],
+  ['a fake outside through a feature', withFeatures({ demo: ['piecrust-proxy/fake-outside'] }), /piecrust-policy: feature demo turns on fake-outside/],
+  ['a fake outside through a weak feature', withFeatures({ demo: ['piecrust-proxy?/fake-outside'] }), /piecrust-policy: feature demo turns on fake-outside/],
   ['a crate that is not listed', [...policy(), { name: 'new', dependencies: [] }], /new: not listed/],
   ['an empty workspace', [], /not in the workspace/],
   ['unreadable input', '', /SyntaxError/],

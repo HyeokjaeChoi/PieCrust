@@ -6,7 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, PipeWriter, Read};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 
 use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
@@ -27,13 +27,15 @@ pub struct Cleared {
 }
 
 /// The program inside the sandbox. Dropping it ends the session like [`Running::end`], without
-/// waiting.
+/// waiting: a thread of its own does that.
 #[derive(Debug)]
 pub struct Running {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
-    watcher: Child,
+    /// The watcher's pid. It stays the watcher's until `ended` is set.
+    watcher: i32,
+    ended: Option<Ended>,
     /// The watcher kills everything inside once this closes.
     lifeline: Option<PipeWriter>,
 }
@@ -51,12 +53,20 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
     cleared(inputs, policy, Some(group)).err()
 }
 
+/// Open descriptors the session process may need at once. The proxy alone needs up to 448,
+/// and macOS starts a process with a limit of 256 for everything.
+const DESCRIPTORS: libc::rlim_t = 1024;
+
 /// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
 /// variable left for the programs it starts. Call it first in `main`: it refuses to change the
 /// environment once a second thread exists.
+///
+/// It also raises the soft limit on open descriptors to 1024 where the hard limit allows. The
+/// program that [`Cleared::spawn`] starts gets the earlier limit back.
 pub fn harden_process() -> io::Result<()> {
     os::no_core_dumps()?;
     os::no_debugger()?;
+    os::raise_descriptor_limit(DESCRIPTORS)?;
     #[expect(
         clippy::disallowed_methods,
         reason = "this is the place that clears the environment"
@@ -96,7 +106,7 @@ fn text(path: &Path) -> Result<&str, Refusal> {
 }
 
 /// A name that code inside an earlier sandbox could not have guessed and taken.
-fn unguessable() -> String {
+pub(crate) fn unguessable() -> String {
     format!("{:016x}", RandomState::new().hash_one(0_u8))
 }
 
@@ -128,10 +138,12 @@ fn cleared(
     let node = existing(&inputs.node)?;
     let developer_dir = existing(&inputs.developer_dir)?;
     let helper = existing(&inputs.helper)?;
-    let mut executables = vec![helper.clone()];
+    // node and the developer tools outlive the session, and the user runs them too.
+    let mut executables = vec![helper.clone(), node.clone(), developer_dir.clone()];
     for executable in &inputs.executables {
         executables.push(existing(executable)?);
     }
+    let executables: Vec<&str> = executables.iter().map(String::as_str).collect();
     let socket = text(&inputs.socket)?;
 
     let absent: Vec<String> = policy
@@ -141,6 +153,29 @@ fn cleared(
         .map(ToString::to_string)
         .filter(|path| first_missing(Path::new(path)).is_some())
         .collect();
+    let absent: Vec<&str> = absent.iter().map(String::as_str).collect();
+
+    // Where everything lies is judged before the probe runs, because the probe is one of the
+    // programs that may lie wrong.
+    let observed = Observed {
+        workspace: &workspace,
+        git_dir: &git_dir,
+        session_dir: &session_dir,
+        state_dir: &state_dir,
+        executables: &executables,
+        pi: &pi,
+        socket,
+        proxy_port: inputs.proxy_port,
+        absent: &absent,
+        probe_report: &[],
+    };
+    launch::check_places(policy, &observed).map_err(Refusal::Launch)?;
+    // The rules keep code inside from making or changing it, not from using one that is there.
+    let head = Path::new(&workspace).join("HEAD");
+    if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+        return Err(Refusal::RepositoryInWorkspace(head));
+    }
+
     // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
     // to make the first name that is missing on the way: the rules refuse that as well.
     let denied: Vec<(String, Option<PathBuf>)> = policy
@@ -263,16 +298,8 @@ fn cleared(
     drop(closed);
 
     let observed = Observed {
-        workspace: &workspace,
-        git_dir: &git_dir,
-        session_dir: &session_dir,
-        state_dir: &state_dir,
-        executables: &executables.iter().map(String::as_str).collect::<Vec<_>>(),
-        pi: &pi,
-        socket,
-        proxy_port: inputs.proxy_port,
-        absent: &absent.iter().map(String::as_str).collect::<Vec<_>>(),
         probe_report: &report?,
+        ..observed
     };
     let permit = launch::decide(policy, &observed).map_err(Refusal::Launch)?;
     Ok(Cleared {
@@ -289,6 +316,13 @@ fn cleared(
             ("DEVELOPER_DIR", developer_dir),
             ("LANG", "en_US.UTF-8".to_owned()),
             ("SHELL", "/bin/bash".to_owned()),
+            // git would make directories for the reflog of a branch and for rerere, and the
+            // rules refuse them. The reflogs that exist go on.
+            ("GIT_CONFIG_COUNT", "2".to_owned()),
+            ("GIT_CONFIG_KEY_0", "core.logAllRefUpdates".to_owned()),
+            ("GIT_CONFIG_VALUE_0", "false".to_owned()),
+            ("GIT_CONFIG_KEY_1", "rerere.enabled".to_owned()),
+            ("GIT_CONFIG_VALUE_1", "false".to_owned()),
         ],
         workspace,
         _permit: permit,
@@ -335,19 +369,21 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
             .read_to_end(&mut said)
             .map_err(no_sandbox)?;
     }
-    if child.wait().map_err(no_sandbox)?.success() {
+    let status = child.wait().map_err(no_sandbox)?;
+    if status.success() {
         Ok(report)
     } else {
-        Err(Refusal::NoSandbox(
-            String::from_utf8_lossy(&said).trim().to_owned(),
-        ))
+        // A probe that is killed says nothing itself.
+        let said = String::from_utf8_lossy(&said);
+        Err(Refusal::NoSandbox(format!("{status}: {}", said.trim())))
     }
 }
 
 impl Cleared {
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
-    /// `DEVELOPER_DIR`, `LANG`, `SHELL` and the pairs given here.
+    /// `DEVELOPER_DIR`, `LANG`, `SHELL`, two settings for git in `GIT_CONFIG_*`, and the pairs
+    /// given here. Ours win.
     pub fn spawn(
         self,
         program: &Path,
@@ -387,9 +423,23 @@ impl Cleared {
             stdin: watcher.stdin.take(),
             stdout: watcher.stdout.take(),
             stderr: watcher.stderr.take(),
-            watcher,
+            watcher: watcher.id().cast_signed(),
+            ended: None,
             lifeline: Some(writer),
         })
+    }
+}
+
+/// Waits until the watcher is gone, and reaps it.
+fn wait_for(watcher: i32) -> io::Result<Ended> {
+    loop {
+        match os::wait(watcher)? {
+            os::Waited::Exited(code) => return Ok(Ended::Exited(code)),
+            os::Waited::Killed => return Ok(Ended::SurvivorsPossible),
+            // Code inside stopped the watcher, and a stopped watcher ends nothing. It
+            // counts as killed, and nothing waits for whoever stopped it to let it go on.
+            os::Waited::Stopped => os::signal(watcher, libc::SIGKILL)?,
+        }
     }
 }
 
@@ -397,10 +447,12 @@ impl Running {
     /// Waits until the watcher has ended the session: the program exited and nothing is left
     /// inside. Read stdout and stderr meanwhile, or a program that writes much never exits.
     pub fn wait(&mut self) -> io::Result<Ended> {
-        Ok(match self.watcher.wait()?.code() {
-            Some(code) => Ended::Exited(code),
-            None => Ended::SurvivorsPossible,
-        })
+        if let Some(ended) = self.ended {
+            return Ok(ended);
+        }
+        let ended = wait_for(self.watcher)?;
+        self.ended = Some(ended);
+        Ok(ended)
     }
 
     /// Ends the session now: the watcher kills every process inside, then this returns.
@@ -408,5 +460,18 @@ impl Running {
         self.lifeline = None;
         self.stdin = None;
         self.wait()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.lifeline = None;
+        if self.ended.is_none() {
+            // Somebody has to reap the watcher, and to kill it if code inside has stopped it. If
+            // no thread can be had, it stays until this process exits.
+            let watcher = self.watcher;
+            let reaper = std::thread::Builder::new().name("piecrust-reaper".to_owned());
+            drop(reaper.spawn(move || wait_for(watcher)));
+        }
     }
 }

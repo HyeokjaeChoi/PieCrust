@@ -4,8 +4,10 @@ use std::ffi::{CStr, OsString, c_char, c_int};
 use std::fs::File;
 use std::io::{self, PipeReader};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::sync::OnceLock;
 
 /// The descriptor on which the watcher finds its lifeline.
 const LIFELINE: c_int = 3;
@@ -29,6 +31,40 @@ fn done(result: c_int) -> io::Result<()> {
 pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
     // SAFETY: kill takes two integers and touches no memory.
     done(unsafe { libc::kill(pid, signal) })
+}
+
+/// Whether a process still runs. `signal` succeeds for one that is dead and not reaped by its
+/// parent, whoever's it is: the sandbox does not protect the dead.
+pub(crate) fn alive(pid: i32) -> bool {
+    // SAFETY: getpgid takes one integer and touches no memory.
+    unsafe { libc::getpgid(pid) != -1 }
+}
+
+/// What became of a child of this process.
+pub(crate) enum Waited {
+    Exited(i32),
+    Killed,
+    /// Still there, and not reaped: its pid is its own until it is waited for again.
+    Stopped,
+}
+
+/// Waits until the child exits, is killed or is stopped.
+pub(crate) fn wait(pid: i32) -> io::Result<Waited> {
+    let mut status = 0;
+    // SAFETY: `status` is writable for the one integer that waitpid stores.
+    while unsafe { libc::waitpid(pid, &raw mut status, libc::WUNTRACED) } == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(if libc::WIFSTOPPED(status) {
+        Waited::Stopped
+    } else if libc::WIFEXITED(status) {
+        Waited::Exited(libc::WEXITSTATUS(status))
+    } else {
+        Waited::Killed
+    })
 }
 
 /// Reads the arguments and environment of a process, and throws them away.
@@ -73,26 +109,39 @@ pub(crate) fn semaphore(name: &CStr) -> io::Result<()> {
 
 /// Makes the child lead a new session, without a controlling terminal, and hands it the read
 /// end of the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
+/// The child gets the limit on open descriptors that this process started with.
 pub(crate) fn detach(command: &mut Command, lifeline: &PipeReader) {
     let source = lifeline.as_raw_fd();
+    let earlier = EARLIER_DESCRIPTORS.get().copied();
     let enter = move || {
         // SAFETY: setsid takes no argument and touches no memory.
         if unsafe { libc::setsid() } == -1 {
             return Err(io::Error::last_os_error());
         }
+        if let Some(earlier) = earlier {
+            // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+            done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const earlier) })?;
+        }
         // SAFETY: dup2 takes two integers and touches no memory.
         done(unsafe { libc::dup2(source, LIFELINE) })
     };
-    // SAFETY: the closure runs in the forked child before exec. It calls only setsid and dup2,
-    // which are async-signal-safe, and `last_os_error` reads errno without allocating.
+    // SAFETY: the closure runs in the forked child before exec. It calls only setsid, setrlimit
+    // and dup2, which are system calls that take no lock, and `last_os_error` reads errno
+    // without allocating.
     unsafe { command.pre_exec(enter) };
 }
 
 /// Takes the lifeline that `detach` left as descriptor 3, as a copy that no child inherits.
+/// Only a pipe tells when its other end is gone.
 pub(crate) fn lifeline() -> io::Result<File> {
-    // SAFETY: this is the first thing the watcher does, so nothing else in the process owns
-    // descriptor 3. If the launcher left none, the copy below fails and nothing is read.
+    // SAFETY: F_GETFD takes no argument and touches no memory.
+    done(unsafe { libc::fcntl(LIFELINE, libc::F_GETFD) })?;
+    // SAFETY: descriptor 3 is open, and this is the first thing the watcher does, so nothing
+    // else in the process owns it.
     let inherited = unsafe { File::from_raw_fd(LIFELINE) };
+    if !inherited.metadata()?.file_type().is_fifo() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     inherited.try_clone()
 }
 
@@ -103,6 +152,30 @@ pub(crate) fn no_core_dumps() -> io::Result<()> {
     };
     // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
     done(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const none) })
+}
+
+/// The limit on open descriptors that this process started with, once it has been raised.
+static EARLIER_DESCRIPTORS: OnceLock<libc::rlimit> = OnceLock::new();
+
+/// Raises the soft limit on open descriptors to `wanted`, or to the hard limit if that is
+/// lower. A limit that is higher already stays.
+pub(crate) fn raise_descriptor_limit(wanted: libc::rlim_t) -> io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) })?;
+    if limit.rlim_cur >= wanted {
+        return Ok(());
+    }
+    let earlier = limit;
+    limit.rlim_cur = wanted.min(limit.rlim_max);
+    // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) })?;
+    // Only the first raise knows the limit the process started with.
+    EARLIER_DESCRIPTORS.get_or_init(|| earlier);
+    Ok(())
 }
 
 pub(crate) fn no_debugger() -> io::Result<()> {
