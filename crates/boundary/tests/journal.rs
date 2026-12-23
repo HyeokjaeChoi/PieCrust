@@ -21,7 +21,7 @@ use piecrust_policy::approval::{
     Push, Reply, RequestId, UiId, step,
 };
 use piecrust_policy::path::PathFlavor;
-use piecrust_policy::recovery::{self, Record, recover};
+use piecrust_policy::recovery::{Record, recover};
 
 const CHILD: &str = "PIECRUST_TEST_JOURNAL_CHILD";
 const UI: UiId = UiId(1);
@@ -320,7 +320,10 @@ fn write_until_the_limit(dir: &Path) {
         "nothing was torn"
     );
     // If the process ends here, the next one drops the half record.
-    assert_eq!(recovery::read(&torn).unwrap().intact(), good.len());
+    assert_eq!(
+        piecrust_policy::recovery::read(&torn).unwrap().intact(),
+        good.len()
+    );
     // This one would fit, but behind it the half record would no longer be the last.
     assert!(journal.append(&intent(1, 2, "main")).is_err());
     assert_eq!(text(), torn);
