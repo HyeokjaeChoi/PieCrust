@@ -56,18 +56,14 @@ impl Menu {
     }
 }
 
-/// What fits a name that is being written. Nothing if there is none, or if something follows it.
-/// A path is none: it has a second `/`.
+/// What fits a name that is being written. Nothing if there is none, or if something follows it:
+/// no name goes on like that.
 pub fn offers<'own, 'a, T: Own>(
     written: &str,
     own: &'own [T],
     session: &'a Session,
 ) -> Vec<Offer<'own, 'a, T>> {
-    let breaks = |c: char| c == '/' || c.is_whitespace();
-    let Some(typed) = written
-        .strip_prefix('/')
-        .filter(|typed| !typed.contains(breaks))
-    else {
+    let Some(typed) = written.strip_prefix('/') else {
         return Vec::new();
     };
     let typed = strokes(typed);
@@ -251,6 +247,7 @@ mod tests {
         assert_eq!(found("/ne"), ["news", "new"]);
         assert_eq!(found("/new"), ["new", "news"]);
         assert_eq!(found("/skill:h"), ["/skill:helper"]);
+        assert_eq!(found("/실행 환"), ["environment"]);
         for written in ["", "new", " /new", "/new ", "/new x", "/new/x", "/\n"] {
             assert_eq!(found(written), Vec::<String>::new(), "{written:?}");
         }

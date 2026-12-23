@@ -136,7 +136,7 @@ fn cp12_gui_korean_input_is_changed_or_sent_too_early() {
 
 #[test]
 fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
-    let mut ui = Ui::new(USUAL);
+    let mut ui = Ui::new(WIDE);
     ui.events(fixtures::status());
     let composes = |ui: &mut Ui, text: &str| {
         ui.window.ime(Ime::Preedit(text.into(), None, Vec::new()));
@@ -200,6 +200,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Down);
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    // The panel has the keyboard now.
+    ui.click("textbox", "메시지");
     ui.write("/압축");
     ui.click("option", "대화 압축");
     assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
