@@ -704,7 +704,7 @@ pub(crate) fn private_file(path: &Path) -> io::Result<fs::File> {
 /// Flags of `open` that std has no names for.
 #[cfg(target_os = "linux")]
 mod flags {
-    pub(crate) use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
+    pub(crate) use piecrust_sandbox::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
     /// Linux has none that goes for the whole path. There every folder of the session directory
     /// that the sandbox writes is a mount of its own, so nothing inside can put a link in its
     /// place.

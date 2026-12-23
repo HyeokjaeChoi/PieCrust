@@ -74,7 +74,7 @@
 //! - git inside works on a git directory in `session_dir` that borrows the host's objects. The
 //!   caller makes it, and puts a `git` into `ro/bin` that knows it. On macOS the rules do not: a
 //!   program that asks the workspace's own `.git` finds no repository there. On Linux it is
-//!   `git/`, takes the place of the workspace's `.git`, and borrows from [`HOST_OBJECTS`]. The
+//!   `git/`, takes the place of the workspace's `.git`, and borrows from `HOST_OBJECTS`. The
 //!   session has no git if it is not there.
 //! - `state_dir` (policy file, approvals, locks, token) and `run_dir` (the directories of all
 //!   sessions) lie outside the workspace, the session directory, the git directory and the
@@ -155,6 +155,9 @@ mod unsupported;
 
 #[cfg(target_os = "macos")]
 pub use inside::inside;
+/// For `OpenOptions::custom_flags`. Their values differ between the processors that Linux runs on.
+#[cfg(target_os = "linux")]
+pub use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
 #[cfg(target_os = "linux")]
 pub use linux::{
     Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside,
