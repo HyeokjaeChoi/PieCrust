@@ -52,6 +52,15 @@ impl Sessions {
         }
     }
 
+    /// Sessions beside the open one in which something waits for the user's approval, as far as the
+    /// last list knows.
+    pub(crate) fn waiting(&self) -> usize {
+        let others = self.entries.iter().flatten().filter(|entry| {
+            entry.running && entry.approvals > 0 && self.open.as_deref() != Some(entry.id.as_str())
+        });
+        others.count()
+    }
+
     pub(super) fn entry(&self, at: usize) -> Option<&SessionEntry> {
         self.entries.as_ref()?.get(at)
     }

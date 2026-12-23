@@ -4,7 +4,10 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 use std::rc::Rc;
 
-use rune::{El, GrowthSpec, Icon, ScrollSpec, Spring, TextStyle, Transition, col, icon, row, text};
+use rune::{
+    Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextStyle, Transition, col, el,
+    icon, row, text,
+};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit};
 
 use super::theme;
@@ -112,12 +115,115 @@ pub(crate) fn panel(key: &'static str, width: f32, content: Option<El>) -> El {
         .children(content.map(|content| content.w(width).key("content")))
 }
 
-pub(crate) fn icon_button(sign: &'static Icon, name: &str) -> IconButton {
+/// An icon by itself is as strong as the words beside others, not as a title.
+pub(crate) fn icon_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButton {
+    let ink = k.c.icon_base;
     IconButton::new(sign)
         .variant(IconButtonVariant::Ghost)
+        .skin_with(move |skin| skin.icon(ink))
         .control_size(ControlSize::Large)
         .label(name)
         .help(name)
+}
+
+/// What an icon says about what is behind it.
+pub(crate) struct Sign {
+    /// A dot if there is nothing to count.
+    pub count: Option<usize>,
+    /// It waits for the user, or is broken.
+    pub urgent: bool,
+    /// The same in words, for the tooltip and for assistive technology.
+    pub words: String,
+}
+
+/// An icon button with its sign in the corner, on a ground that keeps it apart from the icon.
+pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
+    let Some(sign) = sign else { return button };
+    let color = if sign.urgent {
+        k.c.warning.fg
+    } else {
+        k.c.text_muted
+    };
+    let mark = match sign.count {
+        Some(count) => {
+            let words = if count > 9 {
+                "9+".into()
+            } else {
+                count.to_string()
+            };
+            row()
+                .pin(None, Some(0.0), Some(0.0), None)
+                .h(theme::COUNT.line_height)
+                .min_w(theme::COUNT.line_height)
+                .px(3.0)
+                .center()
+                .radius(theme::COUNT.line_height / 2.0)
+                .fill(k.c.bg_base)
+                .child(tag(words, theme::COUNT, color))
+        }
+        None => el()
+            .pin(None, Some(theme::S1), Some(theme::S1), None)
+            .size(theme::DOT, theme::DOT)
+            .radius(theme::DOT / 2.0)
+            .fill(color),
+    };
+    button.child(mark.key("sign").a11y_hidden())
+}
+
+/// The edge of a panel, which the pointer moves, and the arrow keys once it has the keyboard. Two
+/// clicks bring back the width from the beginning. `leading` is a panel at the left of its edge.
+/// `set` gets the width, or none for that first one, and whether the user is done.
+pub(crate) fn grip<S: 'static>(
+    k: &Kit,
+    name: String,
+    width: f32,
+    (least, most): (f32, f32),
+    leading: bool,
+    set: impl Fn(&mut S, Option<f32>, bool) + Clone + 'static,
+) -> El {
+    let sign = if leading { 1.0 } else { -1.0 };
+    let (by_step, by_key) = (set.clone(), set.clone());
+    let step = move |steps: f32| Some((width + steps * theme::GRIP_STEP).clamp(least, most));
+    let edge = if leading {
+        el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+    } else {
+        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+    };
+    edge.key("grip")
+        .role("separator")
+        .label(name)
+        .range_value(width.into(), least.into(), most.into())
+        .range_step(theme::GRIP_STEP.into())
+        .w(theme::GRIP)
+        .cursor(Cursor::ResizeColumn)
+        .focusable(true)
+        .focus_ring(theme::RING, -theme::RING, k.c.border_focus)
+        .on_drag(move |state: &mut S, drag, tx| match drag.phase {
+            Phase::Down => {
+                drag.data = width;
+                if drag.clicks == 2 {
+                    set(state, None, true);
+                }
+            }
+            Phase::Up if drag.cancelled() => set(state, Some(drag.data), true),
+            Phase::Move | Phase::Up if drag.clicks < 2 && drag.dx != 0.0 => {
+                let to = (drag.data + sign * drag.dx).clamp(least, most);
+                set(state, Some(to), drag.phase == Phase::Up);
+                // The edge stays under the pointer.
+                tx.instant();
+            }
+            _ => {}
+        })
+        .on_step(move |state: &mut S, steps, _| by_step(state, step(steps as f32), true))
+        .on_key(move |state: &mut S, key, _| {
+            let steps = match key.key {
+                Key::Left => -sign,
+                Key::Right => sign,
+                _ => return false,
+            };
+            by_key(state, step(steps), true);
+            true
+        })
 }
 
 /// The one button of the input. Its sign changes with what it does, and it steps back while it

@@ -1,20 +1,23 @@
 //! The window: which pages are in it, where a key goes, and what the session process hears.
 
 mod inbox;
+mod panels;
 mod ui;
 
-use std::cell::Cell;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
 pub(crate) use inbox::{Forward, Inbox};
-use piecrust_client::{Command, Desk, Link, Open, SessionEntry, State, Update, approval};
+use panels::{Layout, PANELS, Panel, Side};
+use piecrust_client::{
+    Command, Desk, LayoutFile, Link, Open, SessionEntry, State, Update, approval,
+};
 use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::pages::chat::{self, Chat};
-use crate::pages::diff::{self, Diff};
-use crate::pages::sessions::{self, Sessions};
-use crate::shared::kit::theme::{PATIENCE, SMALLEST, THREE_COLUMNS, TWO_COLUMNS, WINDOW};
+use crate::pages::diff::Diff;
+use crate::pages::sessions::Sessions;
+use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, Key, KeyEvent, MenuState, Tx, Window, speak_korean,
 };
@@ -30,8 +33,6 @@ pub(crate) struct App {
     sessions: Sessions,
     diff: Diff,
     layout: Layout,
-    /// How wide the last frame was. What a key does depends on what it covers.
-    width: Cell<f32>,
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
     dialog: Option<Dialog>,
@@ -41,14 +42,6 @@ pub(crate) struct App {
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
-}
-
-/// What the user opened. How it is laid out depends on the width of the window.
-struct Layout {
-    sidebar: bool,
-    /// The list of sessions is a page of its own in a narrow window.
-    list: bool,
-    diff: bool,
 }
 
 enum Dialog {
@@ -67,10 +60,32 @@ enum Question {
 
 /// Draws until the window is closed. `connect` makes a link that begins with a session, as
 /// `piecrust_client::connect` does: with `open` at first, and again after a link was lost.
-pub fn run(connect: impl Fn(Option<Open>) -> Link + 'static, open: Option<Open>) {
+/// The file remembers which panels are open and how wide.
+pub fn run(
+    connect: impl Fn(Option<Open>) -> Link + 'static,
+    open: Option<Open>,
+    layout: Option<LayoutFile>,
+) {
+    show_window(connect, open, Layout::new(&PANELS, layout));
+}
+
+/// With an icon for every panel that is planned. They lead nowhere.
+#[cfg(feature = "tooling")]
+pub fn run_with_planned_panels(
+    connect: impl Fn(Option<Open>) -> Link + 'static,
+    open: Option<Open>,
+) {
+    show_window(connect, open, Layout::new(&panels::planned::PLANNED, None));
+}
+
+fn show_window(
+    connect: impl Fn(Option<Open>) -> Link + 'static,
+    open: Option<Open>,
+    layout: Layout,
+) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
-    window(inbox, desk).run();
+    window(inbox, desk, layout).run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);
 }
 
@@ -85,18 +100,19 @@ pub(crate) fn real_desk(
     (Desk::new(Box::new(dial), open), ended)
 }
 
-pub(crate) fn window(inbox: Inbox, desk: Desk) -> Window<App> {
+/// The window as it is without a file of its layout.
+#[cfg(test)]
+pub(crate) fn test_window(inbox: Inbox, desk: Desk) -> Window<App> {
+    window(inbox, desk, Layout::new(&PANELS, None))
+}
+
+fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
     speak_korean();
     let mut app = App {
         chat: Chat::default(),
         sessions: Sessions::default(),
         diff: Diff::default(),
-        layout: Layout {
-            sidebar: true,
-            list: false,
-            diff: false,
-        },
-        width: Cell::new(WINDOW.0),
+        layout,
         waited: false,
         dialog: None,
         menu: MenuState::default(),
@@ -107,7 +123,7 @@ pub(crate) fn window(inbox: Inbox, desk: Desk) -> Window<App> {
     app.follow_desk();
     if app.desk.state() == State::Choosing {
         // The window cannot be too narrow for the list yet.
-        app.layout.list = true;
+        app.layout.page = true;
         app.list();
     }
     let spec = AppSpec {
@@ -197,8 +213,8 @@ impl App {
                     self.list();
                 }
                 // The run may have changed what is on the page.
-                if settled && self.layout.diff {
-                    self.read_changes();
+                if let Some(panel) = self.layout.right().filter(|_| settled) {
+                    (panel.read)(self);
                 }
             }
             Update::Returned(prompt) => {
@@ -230,7 +246,7 @@ impl App {
         self.read_changes();
         self.dialog = None;
         self.menu.close();
-        self.layout.list = false;
+        self.layout.page = false;
         self.looks_around = false;
         chat::focus(tx);
     }
@@ -260,7 +276,7 @@ impl App {
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
             Request::List => self.list(),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
-            Request::Leave => self.show_diff(false, tx),
+            Request::Leave => drop(self.go_back(tx)),
         }
         self.follow_desk();
     }
@@ -273,7 +289,7 @@ impl App {
                     && self.desk.id() == Some(&id)
                     && self.chat.turn() != Turn::Ended =>
             {
-                self.layout.list = false;
+                self.layout.page = false;
                 chat::focus(tx);
                 return;
             }
@@ -351,30 +367,17 @@ impl App {
         self.diff.arrived(text);
     }
 
-    fn show_diff(&mut self, show: bool, tx: &mut Tx) {
-        self.layout.diff = show;
-        self.layout.list = false;
-        if show {
-            self.read_changes();
+    /// What the icon of a panel does, and its shortcut.
+    fn toggle(&mut self, panel: &'static Panel, tx: &mut Tx) {
+        let open = !self.layout.shows(panel);
+        self.layout.show(panel, open);
+        self.layout.save();
+        if open {
+            (panel.read)(self);
         }
-        if show && self.width.get() < THREE_COLUMNS {
-            diff::focus(tx);
-        } else {
-            chat::focus(tx);
-        }
-    }
-
-    /// The list is a page in a narrow window and a column in a wide one.
-    fn show_sessions(&mut self, tx: &mut Tx) {
-        let shown = if self.width.get() < TWO_COLUMNS {
-            &mut self.layout.list
-        } else {
-            &mut self.layout.sidebar
-        };
-        *shown = !*shown;
-        if *shown {
-            self.list();
-            sessions::focus(tx);
+        // Beside the conversation, what belongs to it leaves it the keyboard.
+        if open && (panel.side == Side::Left || self.layout.covers()) {
+            (panel.focus)(tx);
         } else {
             chat::focus(tx);
         }
@@ -382,14 +385,13 @@ impl App {
 
     /// Leaves the page that hides the conversation, if one does.
     fn go_back(&mut self, tx: &mut Tx) -> bool {
-        let width = self.width.get();
-        if width < TWO_COLUMNS && self.layout.list {
-            self.show_sessions(tx);
-        } else if width < THREE_COLUMNS && self.layout.diff {
-            self.show_diff(false, tx);
-        } else {
+        let layout = &self.layout;
+        let page = layout.left().filter(|_| layout.narrow());
+        let over = layout.right().filter(|_| layout.covers());
+        let Some(panel) = page.or(over) else {
             return false;
-        }
+        };
+        self.toggle(panel, tx);
         true
     }
 
@@ -418,9 +420,12 @@ impl App {
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
             Key::Command('n') => self.ask(Request::New, tx),
-            Key::Command('b') => self.show_sessions(tx),
-            Key::Command('d') if key.mods.shift => self.show_diff(!self.layout.diff, tx),
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
+            Key::Command(letter)
+                if let Some(panel) = self.layout.of_key(*letter, key.mods.shift) =>
+            {
+                self.toggle(panel, tx);
+            }
             _ => return false,
         }
         self.menu.close();

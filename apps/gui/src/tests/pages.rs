@@ -172,12 +172,12 @@ fn cp12_gui_wish_for_less_motion_is_ignored() {
 
 #[test]
 fn cp12_gui_window_of_some_size_hides_the_way_back() {
-    for width in [480.0, 640.0, 799.0, 800.0, 1199.0, 1200.0, 3840.0] {
+    for width in [480.0, 640.0, 799.0, 800.0, 1143.0, 1144.0, 3840.0] {
         let mut ui = Ui::after((width, 520.0), fixtures::short_session());
         ui.open_all();
         assert!(ui.shows("src/file0.rs"), "{width}");
         let covered = inputs(&ui).is_empty();
-        assert_eq!(covered, width < 1200.0, "{width}");
+        assert_eq!(covered, width < 1144.0, "{width}");
         if covered {
             ui.click("button", "돌아가기");
         }
@@ -188,6 +188,55 @@ fn cp12_gui_window_of_some_size_hides_the_way_back() {
             assert!(x >= -0.5 && x + w <= width + 0.5, "{width}: {element:#?}");
         }
     }
+}
+
+#[test]
+fn cp12_gui_panel_does_not_follow_its_icon_or_its_edge() {
+    let page = |ui: &Ui| {
+        let elements = ui.window.elements().into_iter();
+        let mut pages = elements.filter(|element| element.role == "main");
+        let [x, _, width, _] = pages.next().unwrap().rect;
+        (x, x + width)
+    };
+    let mut ui = Ui::new(WIDE);
+    let (left, right) = page(&ui);
+    ui.click("button", "바뀐 내용");
+    let beside = page(&ui);
+    assert!(beside.0 == left && beside.1 < right);
+    // The keyboard stays with the conversation. The arrows move the edge that has it.
+    assert_eq!(inputs(&ui), ["메시지"]);
+    let mut reach = |name: &str| {
+        for _ in 0..100 {
+            ui.press(Key::Tab);
+            let elements = ui.window.elements();
+            let focused = elements.into_iter().find(|element| element.focused);
+            if focused
+                .and_then(|element| element.accessible_name)
+                .as_deref()
+                == Some(name)
+            {
+                return;
+            }
+        }
+        panic!("{name}");
+    };
+    reach("세션 목록 너비");
+    ui.press(Key::Right);
+    assert!(page(&ui).0 > left);
+    ui.press(Key::Left);
+    assert_eq!(page(&ui), beside);
+    // The same icon closes it.
+    ui.click("button", "바뀐 내용");
+    assert_eq!(page(&ui), (left, right));
+    ui.click("button", "세션 목록");
+    assert!(page(&ui).0 < left);
+
+    // Another session waits. The icon says so while the list is closed.
+    let mut waiting = sessions();
+    waiting[0].approvals = 1;
+    ui.update(Update::Sessions(waiting));
+    ui.click("button", "세션 목록, 승인 대기 1");
+    assert_eq!(page(&ui).0, left);
 }
 
 /// Tab reaches every control, and each says in Korean what it is.
@@ -217,6 +266,8 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
         "작업 3단계, 실패 1",
         "새 세션",
         "바뀐 줄",
+        "세션 목록 너비",
+        "바뀐 내용 너비",
     ] {
         assert!(reached.contains(&name.into()), "{name}: {reached:#?}");
     }

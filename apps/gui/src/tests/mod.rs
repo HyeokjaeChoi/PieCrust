@@ -17,7 +17,7 @@ use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
 use piecrust_testkit::replay::{Links, attached, desk, entry, id};
 use piecrust_testkit::{CountingAllocator, fixtures};
 
-use crate::app::{App, Inbox, window};
+use crate::app::{App, Inbox, test_window};
 use crate::shared::kit::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime, clipboard, over};
 
 #[global_allocator]
@@ -48,7 +48,7 @@ impl Ui {
         let (updates, inbox) = sync_channel(100_000);
         let (inbox, _) = Inbox::of(updates.clone(), inbox);
         let (desk, links) = desk(open);
-        let window = window(inbox, desk).headless_runtime(size, Env::new(dark, 1.0));
+        let window = test_window(inbox, desk).headless_runtime(size, Env::new(dark, 1.0));
         let mut ui = Self {
             size,
             window,

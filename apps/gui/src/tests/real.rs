@@ -52,7 +52,7 @@ impl Real {
         // Before rune brings one that does nothing. A full channel is a window that is awake.
         inbox.open(Arc::new(move || _ = wake.try_send(())));
         let (desk, ended) = real_desk(forward, move |open| connect(config.clone(), open), open);
-        let window = window(inbox, desk).headless_runtime(USUAL, Env::new(false, 1.0));
+        let window = test_window(inbox, desk).headless_runtime(USUAL, Env::new(false, 1.0));
         let ui = Ui {
             size: USUAL,
             window,

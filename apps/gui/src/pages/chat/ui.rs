@@ -124,7 +124,7 @@ fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
 
 /// The way back to the newest text. It lies over the conversation and takes no room of its own.
 fn to_the_end<S: 'static>(k: &Kit, port: Port<S, Chat>) -> El {
-    let button = icon_button(&ARROW_DOWN, "맨 아래로")
+    let button = icon_button(k, &ARROW_DOWN, "맨 아래로")
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.get_mut)(state).behind = false;

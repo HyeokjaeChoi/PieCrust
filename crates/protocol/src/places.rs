@@ -69,7 +69,8 @@ impl fmt::Display for SessionId {
 /// PieCrust's own directories. No sandbox may reach into either:
 ///
 /// - `~/Library/Application Support/PieCrust`: what stays. `workspaces/<path>/policy.toml` is the
-///   policy of a workspace, with `%2F` for every `/` in its path; `sessions/<id>/` what is kept of a session, with its lock.
+///   policy of a workspace, with `%2F` for every `/` in its path; `sessions/<id>/` what is kept of a session, with its lock;
+///   `window` how the window is laid out.
 /// - `~/.piecrust`: what goes with the process: `<id>.sock`, `<id>.token`, and the directories
 ///   that the sandboxes write in. It is short because the path of a socket must be.
 #[derive(Debug, Clone)]

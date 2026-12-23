@@ -1,4 +1,6 @@
-//! The icons that `rune_kit::glyphs` does not have. Drawn for this app, 16 by 16.
+//! The icons that `rune_kit::glyphs` does not have. Those of 16 by 16 are drawn for this app. Those
+//! of 24 by 24 are from Lucide (`LICENSE-Lucide.txt`) with a thinner line, so that at the size of
+//! this app all lines are as thick.
 
 use super::Icon;
 
@@ -6,12 +8,6 @@ pub(crate) static SIDEBAR: Icon = Icon {
     name: "sidebar",
     view: 16.0,
     body: r#"<rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor"/><path d="M6.5 3V13" stroke="currentColor"/>"#,
-};
-/// What lies beside the conversation.
-pub(crate) static PANEL: Icon = Icon {
-    name: "panel",
-    view: 16.0,
-    body: r#"<rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor"/><path d="M9.5 3V13" stroke="currentColor"/>"#,
 };
 pub(crate) static WRITE: Icon = Icon {
     name: "write",
@@ -44,3 +40,40 @@ pub(crate) static SHIELD: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M8 2L13 4V8C13 11 10.8 13.2 8 14C5.2 13.2 3 11 3 8V4L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"#,
 };
+pub(crate) static FILE_DIFF: Icon = Icon {
+    name: "file-diff",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></g>"#,
+};
+
+/// For panels that are still to come. Whoever builds one takes its icon out of here.
+#[cfg(feature = "tooling")]
+pub(crate) mod planned {
+    use super::Icon;
+
+    pub(crate) static FOLDERS: Icon = Icon {
+        name: "folder-tree",
+        view: 24.0,
+        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M3 5a2 2 0 0 0 2 2h3"/><path d="M3 3v13a2 2 0 0 0 2 2h3"/></g>"#,
+    };
+    pub(crate) static BRANCH: Icon = Icon {
+        name: "git-branch",
+        view: 24.0,
+        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></g>"#,
+    };
+    pub(crate) static TERMINAL: Icon = Icon {
+        name: "square-terminal",
+        view: 24.0,
+        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
+    };
+    pub(crate) static BOOK: Icon = Icon {
+        name: "book-open",
+        view: 24.0,
+        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></g>"#,
+    };
+    pub(crate) static PLUG: Icon = Icon {
+        name: "plug",
+        view: 24.0,
+        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></g>"#,
+    };
+}

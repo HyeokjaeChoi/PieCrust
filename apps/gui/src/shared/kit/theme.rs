@@ -14,17 +14,20 @@ use super::Cx;
 pub(crate) const WINDOW: (f32, f32) = (1120.0, 760.0);
 pub(crate) const SMALLEST: (f32, f32) = (480.0, 520.0);
 pub(crate) const TWO_COLUMNS: f32 = 800.0;
-pub(crate) const THREE_COLUMNS: f32 = 1200.0;
+/// The least that a panel beside it leaves of the conversation.
+pub(crate) const PAGE: f32 = 400.0;
 
 /// The bar at the top of every column. The buttons of the window are in the middle of its height.
 pub(crate) const BAR: f32 = 48.0;
-pub(crate) const SIDEBAR: f32 = 256.0;
-/// The part of the width beside the sidebar that the diff takes when both fit.
-pub(crate) const DIFF_SHARE: f32 = 0.48;
+/// The column of icons at the right edge.
+pub(crate) const RAIL: f32 = 48.0;
+/// The edge of a panel that the pointer can take, and how far one press of an arrow moves it.
+pub(crate) const GRIP: f32 = 8.0;
+pub(crate) const GRIP_STEP: f32 = 16.0;
 /// The widest a line of the conversation gets.
 pub(crate) const MEASURE: f32 = 720.0;
 /// Room for two columns of code.
-pub(crate) const SPLIT_DIFF: f32 = 860.0;
+pub(crate) const SPLIT_DIFF: f32 = 800.0;
 pub(crate) const DIALOG: f32 = 440.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 120.0;
@@ -123,6 +126,9 @@ pub(crate) const UI: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(13.0, STRONG).lh(20.0);
 /// The smallest text there is. Its digits are all as wide.
 pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).features("'tnum' 1");
+/// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
+pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
+pub(crate) const DOT: f32 = 6.0;
 pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
 pub(crate) const CODE: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).mono();
 
