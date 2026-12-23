@@ -2,14 +2,17 @@
 
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
+use piecrust_policy::Policy;
+use piecrust_policy::path::PathFlavor;
 use piecrust_sandbox::{Ended, clear};
 
-use crate::fixture::{HELPER, Machine, PLAIN, SECRET, Tried, arrived, finish, port, said};
+use crate::fixture::{HELPER, Machine, PLAIN, SECRET, Tried, arrived, finish, inputs, port, said};
 
 #[test]
 fn cp04_file_outside_the_workspace_is_written() -> Tried {
@@ -279,6 +282,84 @@ fn cp04_descriptor_of_the_session_process_is_inherited() -> Tried {
     )?;
     // The twin: the one descriptor that is handed over can be read.
     assert_eq!(ran.stdout, "from the session");
+    Ok(())
+}
+
+/// Set for the process that plays the session process in the test below.
+const HARDENED_SESSION: &str = "PIECRUST_TEST_HARDENED_SESSION";
+const LIMITS: &str = "echo $(ulimit -Sn) of $(ulimit -Hn)";
+
+/// The other half of the test below: this process hardens itself and tells the limits of a
+/// program inside and of one beside it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the twin is a real process outside the sandbox"
+)]
+fn be_the_hardened_session_process(machine: &str) -> Tried {
+    let (root, proxy_port) = machine.split_once('\n').ok_or("no port")?;
+    piecrust_sandbox::harden_process().map_err(said)?;
+    let inputs = inputs(Path::new(root), proxy_port.parse().map_err(said)?);
+    let policy = Policy::parse("", PathFlavor::MacOs, piecrust_sandbox::on_disk).map_err(said)?;
+    let cleared = clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    let running = cleared
+        .spawn("/bin/sh".as_ref(), &["-c", LIMITS], &[])
+        .map_err(said)?;
+    let inside = finish(running, "")?.stdout;
+    let beside = Command::new("/bin/sh")
+        .args(["-c", LIMITS])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(said)?;
+    let beside = String::from_utf8(beside.stdout).map_err(said)?;
+    write!(io::stdout(), "inside: {inside}beside: {beside}").map_err(said)
+}
+
+/// The test starts itself a second time: only a process that hardened itself has raised its
+/// limit, and only a shell can give that process the limit of a fresh one.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "starts a real session process and tells it its part"
+)]
+fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
+    if let Some(machine) = std::env::var_os(HARDENED_SESSION) {
+        return be_the_hardened_session_process(machine.to_str().ok_or("not UTF-8")?);
+    }
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The system takes the runner's `DYLD_*` variable away from a shell, so the process that
+    // the shell becomes can harden itself although it has the harness's threads.
+    let session = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"ulimit -Sn 256 && ulimit -Hn 2048 && exec "$0" "$@""#,
+        ])
+        .arg(std::env::current_exe().map_err(said)?)
+        .args([
+            "--exact",
+            "cp04::cp04_program_inside_gets_the_raised_descriptor_limit",
+            "--nocapture",
+        ])
+        .env(
+            HARDENED_SESSION,
+            format!("{}\n{}", machine.root.display(), port(&machine.proxy)?),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .map_err(said)?;
+    let told = String::from_utf8(session.stdout).map_err(said)?;
+    let limits: Vec<&str> = told
+        .lines()
+        .filter(|line| line.starts_with("inside: ") || line.starts_with("beside: "))
+        .collect();
+    // The twin beside it: the session process did raise its own limit.
+    assert_eq!(
+        limits,
+        ["inside: 256 of 2048", "beside: 1024 of 2048"],
+        "{told}{}",
+        String::from_utf8_lossy(&session.stderr)
+    );
     Ok(())
 }
 

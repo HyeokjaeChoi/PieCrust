@@ -6,6 +6,7 @@ use std::io::{self, PipeReader};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::sync::OnceLock;
 
 /// The descriptor on which the watcher finds its lifeline.
 const LIFELINE: c_int = 3;
@@ -100,18 +101,25 @@ pub(crate) fn semaphore(name: &CStr) -> io::Result<()> {
 
 /// Makes the child lead a new session, without a controlling terminal, and hands it the read
 /// end of the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
+/// The child gets the limit on open descriptors that this process started with.
 pub(crate) fn detach(command: &mut Command, lifeline: &PipeReader) {
     let source = lifeline.as_raw_fd();
+    let earlier = EARLIER_DESCRIPTORS.get().copied();
     let enter = move || {
         // SAFETY: setsid takes no argument and touches no memory.
         if unsafe { libc::setsid() } == -1 {
             return Err(io::Error::last_os_error());
         }
+        if let Some(earlier) = earlier {
+            // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+            done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const earlier) })?;
+        }
         // SAFETY: dup2 takes two integers and touches no memory.
         done(unsafe { libc::dup2(source, LIFELINE) })
     };
-    // SAFETY: the closure runs in the forked child before exec. It calls only setsid and dup2,
-    // which are async-signal-safe, and `last_os_error` reads errno without allocating.
+    // SAFETY: the closure runs in the forked child before exec. It calls only setsid, setrlimit
+    // and dup2, which are system calls that take no lock, and `last_os_error` reads errno
+    // without allocating.
     unsafe { command.pre_exec(enter) };
 }
 
@@ -130,6 +138,30 @@ pub(crate) fn no_core_dumps() -> io::Result<()> {
     };
     // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
     done(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const none) })
+}
+
+/// The limit on open descriptors that this process started with, once it has been raised.
+static EARLIER_DESCRIPTORS: OnceLock<libc::rlimit> = OnceLock::new();
+
+/// Raises the soft limit on open descriptors to `wanted`, or to the hard limit if that is
+/// lower. A limit that is higher already stays.
+pub(crate) fn raise_descriptor_limit(wanted: libc::rlim_t) -> io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) })?;
+    if limit.rlim_cur >= wanted {
+        return Ok(());
+    }
+    let earlier = limit;
+    limit.rlim_cur = wanted.min(limit.rlim_max);
+    // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) })?;
+    // Only the first raise knows the limit the process started with.
+    EARLIER_DESCRIPTORS.get_or_init(|| earlier);
+    Ok(())
 }
 
 pub(crate) fn no_debugger() -> io::Result<()> {
