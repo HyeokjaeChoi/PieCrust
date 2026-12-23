@@ -262,11 +262,10 @@ pub fn git() -> Git {
         pushed,
         wrote,
     };
-    let kept = |number, session: &str, name: &str, wrote| Kept {
-        reference: Text::new(&format!("refs/piecrust/{session}/{name}")),
+    let kept = |number, ours, stash, wrote| Kept {
         id: id(number),
-        ours: session.ends_with('1'),
-        stash: name.starts_with("stash"),
+        ours,
+        stash,
         wrote,
     };
     let push = |number, branch: &str, ended| Push {
@@ -324,20 +323,20 @@ pub fn git() -> Git {
         kept: vec![
             kept(
                 0xd5,
-                "0000000000000001",
-                "heads/try",
-                wrote("다른 방법을 시험한다", 4, &[]),
+                true,
+                false,
+                wrote("다른 방법을 시험한다", 4, &["src/lexer.rs"]),
             ),
             kept(
                 0x91,
-                "00000000000000a7",
-                "heads/main",
+                false,
+                false,
                 wrote("설정을 두 파일로 나눈다", 3 * 1440, &["src/config.rs"]),
             ),
             kept(
                 0x80,
-                "00000000000000a7",
-                "stash/0",
+                false,
+                true,
                 wrote("WIP on main: 빈 줄을 센다", 3 * 1440, &["src/parser.rs"]),
             ),
         ],

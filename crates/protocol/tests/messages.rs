@@ -398,7 +398,6 @@ fn git() -> Git {
         cut: Some(text("more")),
         stuck: Some(text("no")),
         kept: vec![Kept {
-            reference: text("refs/piecrust/s/stash/0"),
             id: text("0c"),
             ours: false,
             stash: true,
@@ -845,17 +844,16 @@ fn cp07_policy_of_one_workspace_lies_where_another_looks() {
     assert_eq!(policies_of[1], policies.join("%2Fw%2Fsub"));
 }
 
-/// What a user pastes into a shell. The session chose the name of the ref.
+/// What a user pastes into a shell.
 #[test]
-fn cp04_command_for_a_kept_commit_holds_a_name_from_inside() {
+fn cp04_command_for_a_kept_commit_is_another_one() {
     let kept = |stash| Kept {
-        reference: Text::new("refs/piecrust/s/heads/$(touch x)"),
         id: Text::new("0c"),
         ours: false,
         stash,
         wrote: Wrote::default(),
     };
-    assert_eq!(kept(false).look(), "git log -p HEAD..0c");
+    assert_eq!(kept(false).look(), "git log -p ..0c");
     assert_eq!(kept(false).take(), "git merge 0c");
     assert_eq!(kept(true).look(), "git stash show -p -u 0c");
     assert_eq!(kept(true).take(), "git stash apply 0c");

@@ -78,7 +78,10 @@ impl Page {
             lines.push(line(words, theme::PLAIN));
         }
         if let Some(why) = &git.stuck {
-            let words = format!("마지막 commit을 꺼내지 못했습니다: {}", why.as_str());
+            let words = format!(
+                "새 commit을 아직 저장소로 옮기지 못했습니다: {}",
+                why.as_str()
+            );
             lines.push(line(words, theme::BAD));
         }
 

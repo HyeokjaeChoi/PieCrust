@@ -126,7 +126,7 @@ impl fmt::Display for Place {
             Self::Branch => "branch에 있음",
             Self::Kept(_) => "따로 보관됨",
             Self::Loose => "branch에 없음",
-            Self::Session => "아직 꺼내지 않음",
+            Self::Session => "아직 저장소로 옮기지 않음",
         })
     }
 }
@@ -175,7 +175,6 @@ impl Wrote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
-    pub reference: Text,
     /// The whole id. It is made of hexadecimal digits.
     pub id: Text,
     /// Of this session, or of an earlier one.
@@ -202,7 +201,7 @@ impl Kept {
     pub fn look(&self) -> String {
         match self.stash {
             true => format!("git stash show -p -u {}", self.id.as_str()),
-            false => format!("git log -p HEAD..{}", self.id.as_str()),
+            false => format!("git log -p ..{}", self.id.as_str()),
         }
     }
 

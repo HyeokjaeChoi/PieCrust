@@ -123,7 +123,6 @@ impl Session {
         Ok(first
             .iter()
             .map(|(name, id)| Kept {
-                reference: line(name),
                 id: line(id),
                 ours: name.starts_with(&ours),
                 stash: name.split('/').nth(3) == Some("stash"),
@@ -386,4 +385,68 @@ fn line(words: &str) -> Text {
         short.push('…');
     }
     Text::new(&DisplayText::new(&short).as_str().replace('\n', "␊"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A path and a subject of the session look like the beginning of a commit or of a file.
+    #[test]
+    fn cp10_name_of_a_file_makes_up_a_commit() {
+        let raw = b">0a 7 0b 0c\0:100644 M >0f 9   \0\n\
+            :100644 100644 1 2 M\0>0d 1\0:000000 100644 0 3 A\0:x\0\
+            >0b 5 \0fine \0>0e 3 \0cut o";
+        let found = logged(raw);
+        let ids: Vec<&str> = found.iter().map(|commit| &*commit.id).collect();
+        assert_eq!(ids, ["0a", "0b"]);
+        assert_eq!(found[0].parents, ["0b", "0c"]);
+        let wrote = &found[0].wrote;
+        assert_eq!(
+            (wrote.time, wrote.subject.as_str()),
+            (7, ":100644 M >0f 9")
+        );
+        let files: Vec<&str> = wrote.files.iter().map(Text::as_str).collect();
+        assert_eq!(files, [">0d 1", ":x"]);
+        assert_eq!(found[1].wrote.subject.as_str(), "fine");
+        assert!(found[1].parents.is_empty());
+    }
+
+    #[test]
+    fn cp03_commit_beside_a_pushed_one_counts_as_pushed() {
+        let raw = b">d 4 c b\0m\0>c 3 a\0x\0>b 2 a\0y\0>e 2 a\0z\0>a 1 \0r\0";
+        let all = logged(raw);
+        let ids = |tips: &[&str]| below(&all, tips).into_iter().collect::<String>();
+        assert_eq!(ids(&["d"]), "abcd");
+        assert_eq!(ids(&["c"]), "ac");
+        assert_eq!(ids(&["b", "e"]), "abe");
+        assert_eq!(ids(&["f"]), "");
+    }
+
+    #[test]
+    fn cp12_upstream_is_ahead_when_the_branch_is() {
+        for (track, expected) in [
+            ("", Some((0, 0))),
+            ("ahead 2", Some((2, 0))),
+            ("behind 3", Some((0, 3))),
+            ("ahead 2, behind 3", Some((2, 3))),
+            ("gone", None),
+        ] {
+            assert_eq!(apart(track), expected, "{track}");
+        }
+    }
+
+    #[test]
+    fn cp10_line_of_a_commit_goes_on_as_another_one() {
+        assert_eq!(line("a\nb").as_str(), "a␊b");
+        assert!(
+            !line("a\u{202e}b\u{1b}")
+                .as_str()
+                .contains(['\u{202e}', '\u{1b}'])
+        );
+        let long = line(&"가".repeat(LINE + 1));
+        assert_eq!(long.as_str().chars().count(), LINE + 1);
+        assert!(long.as_str().ends_with('…'));
+        assert!(!line(&"가".repeat(LINE)).as_str().contains('…'));
+    }
 }

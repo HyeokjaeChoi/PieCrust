@@ -126,7 +126,7 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
         }
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
-            let words = format!("마지막 commit을 꺼내지 못했습니다: {why}");
+            let words = format!("새 commit을 아직 저장소로 옮기지 못했습니다: {why}");
             paragraph(words, theme::SMALL, k.c.warning.fg).mt(S3)
         }
         Part::Commits => {
@@ -206,6 +206,7 @@ fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
     };
     let commands = col()
         .w_full()
+        .gap(S2)
         .child(command(kept.look(), "살펴보는 명령 복사"))
         .child(command(kept.take(), "가져오는 명령 복사"));
     col()
