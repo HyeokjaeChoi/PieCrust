@@ -23,6 +23,8 @@
 | 도는 turn의 세션 프로세스를 `kill -9` | 협조적인 자손이 남지 않는다 | `cp08_descendant_outlives_a_killed_turn` |
 | `setsid`와 이중 fork로 떨어져 watcher까지 죽인 자손 | 살아남지만 바깥 파일과 네트워크에 닿지 못하고, 다음 세션의 proxy도 쓰지 못한다 | `cp08_survivor_reaches_files_or_the_next_session` |
 | `bash`가 도는 동안 중단 | 명령이 끝나고 세션은 다음 프롬프트를 받는다 | `cp08_abort_leaves_the_command_running` |
+| 명령의 자식이 pi의 kill을 빠져나간 채 pi가 중단을 확인 | 그 자식도 끝난다. 그 전 실행이 남긴 서버는 산다(짝) | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` |
+| 샌드박스를 지켜보는 프로세스를 멈춰 놓고 중단을 확인 | 5초 뒤 세션을 끝내고 남은 것이 있을 수 있다고 알린다 | `cp08_stopped_watcher_holds_an_abort` |
 | 중단을 무시하는 하네스, 무시하면서 출력을 쏟는 하네스 | 기한(5초)이 지나면 세션을 끝낸다 | `cp08_harness_that_ignores_an_abort_runs_on`, `cp08_flood_from_the_harness_holds_off_the_deadline` |
 | stdin을 읽지 않는 하네스, 스스로 끝난 하네스 | 세션을 끝내고 까닭을 남긴다 | `cp09_harness_that_does_not_read_holds_the_session`, `cp09_harness_that_is_gone_leaves_the_session_open` |
 
@@ -46,6 +48,7 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 - **세션 token은 `agent/models.json`의 `apiKey`로 충분하다.** 환경 변수의 키가 없어도 pi 1.10.0은 그 값을 `x-api-key`로 보낸다.
 - **git이 세션 안에서 전혀 돌지 않았다.** `/etc/gitconfig`를 읽다가 "Operation not permitted"로 끝난다. git은 "없음"만 넘어간다. `GIT_CONFIG_NOSYSTEM=1`과 `GIT_ATTR_NOSYSTEM=1`을 넣어 고쳤다. 이름과 메일은 넣지 않으므로 commit하려면 에이전트가 직접 준다.
 - **`.git`이 symlink이면 다른 저장소가 열렸다.** `.git`은 안쪽 코드가 쓰는 곳에 있고, 샌드박스는 거기서 나온 저장소에 쓰기를 연다. 이제 링크를 따라가지 않고, 연 파일이 보통 파일인지 본다. named pipe가 시작을 붙잡던 것도 이것으로 막는다.
+- **pi가 중단을 확인해도 명령이 남는 일이 있었다.** macOS는 프로세스 그룹의 구성원에게 signal을 하나씩 보낸다. pi는 `SIGSTOP`과 `SIGKILL`을 잇달아 보내지만, 그때 fork 중이던 자식은 둘 다 놓친다. 셸이 죽고 자식 `sleep`만 부모 1로 남은 것을 `ps`로 보았다. 고치기 전에는 `cp08_abort_leaves_the_command_running`이 510번 중 3번, fork 시점을 kill 언저리에 흩어 놓으면 200번 중 4번 이렇게 실패했다. 고친 뒤에는 450번과 500번 중 한 번도 남지 않았다.
 - **node가 `~/.local/bin`이나 `~/bin`에 있으면 시작을 거부한다.** 샌드박스에는 node의 설치 디렉터리 전체가 읽기로 열리는데, 그 자리에서는 `~/.local`이나 홈 전체가 된다(`cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox`).
 
 ## 4. 확인하지 못했거나 남는 것
@@ -59,6 +62,8 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 | 안쪽에서 쓰기 권한을 없앤 디렉터리(예: Go module cache) | 세션 디렉터리를 다 지우지 못할 수 있고, 그 사실을 알리지 않는다 |
 | 끝난 세션의 pi 기록 | 세션 디렉터리와 함께 지운다. 재개(M2a)에는 옮길 곳이 필요하다 |
 | proxy의 listener가 죽었을 때 | proxy가 알리는 길이 생기면 `Loop::until_over`에 까닭 하나로 넣는다. 자리만 남겼다 |
+| `bash` 도구의 시간 초과 | pi가 같은 방법으로 죽이므로 같은 틈이 있다. 사용자가 중단하지 않으면 빠져나간 자식은 배경 프로그램처럼 세션 끝까지 산다 |
+| 중단한 실행이 앞서 띄운 서버 | 함께 끝난다. 남는 것은 그 실행이 시작되기 전부터 있던 것뿐이다 |
 | 출력이 끊이지 않을 때의 기한 | 5초보다 늦을 수 있다. 명시적인 시계 확인을 빼면 한 번은 24.7초였지만, 테스트는 늦음이 아니라 끝남만 본다 |
 | node 설치 디렉터리 안의 `etc/npmrc` | 안쪽에서 읽힌다. registry token을 거기 둔 사용자는 그것을 내준다 |
 

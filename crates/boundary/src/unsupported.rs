@@ -1,6 +1,7 @@
 //! Linux and Windows until their sandboxes exist: the same names, and every start refuses.
 
 use std::convert::Infallible;
+use std::io;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use piecrust_sandbox::Ended;
@@ -38,6 +39,10 @@ pub async fn start(_start: Start) -> Result<Started, Refusal> {
 
 impl Started {
     pub async fn way_out_lost(&self) {
+        match self.never {}
+    }
+
+    pub async fn settle(&self, _stopped: bool) -> io::Result<()> {
         match self.never {}
     }
 

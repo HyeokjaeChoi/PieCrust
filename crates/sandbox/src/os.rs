@@ -2,9 +2,10 @@
 
 use std::ffi::{CStr, OsString, c_char, c_int};
 use std::fs::File;
-use std::io::{self, PipeReader};
+use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::FileTypeExt;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -38,6 +39,14 @@ pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
 pub(crate) fn alive(pid: i32) -> bool {
     // SAFETY: getpgid takes one integer and touches no memory.
     unsafe { libc::getpgid(pid) != -1 }
+}
+
+/// The session that a process belongs to, by the pid of the process that opened it. A pid is
+/// not given again while a session bears it.
+pub(crate) fn session_of(pid: i32) -> Option<i32> {
+    // SAFETY: getsid takes one integer and touches no memory.
+    let session = unsafe { libc::getsid(pid) };
+    (session != -1).then_some(session)
 }
 
 /// What became of a child of this process.
@@ -107,10 +116,10 @@ pub(crate) fn semaphore(name: &CStr) -> io::Result<()> {
     done(unsafe { libc::sem_unlink(name.as_ptr()) })
 }
 
-/// Makes the child lead a new session, without a controlling terminal, and hands it the read
-/// end of the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
+/// Makes the child lead a new session, without a controlling terminal, and hands it its end of
+/// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
 /// The child gets the limit on open descriptors that this process started with.
-pub(crate) fn detach(command: &mut Command, lifeline: &PipeReader) {
+pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
     let source = lifeline.as_raw_fd();
     let earlier = EARLIER_DESCRIPTORS.get().copied();
     let enter = move || {
@@ -139,7 +148,7 @@ pub(crate) fn lifeline() -> io::Result<File> {
     // SAFETY: descriptor 3 is open, and this is the first thing the watcher does, so nothing
     // else in the process owns it.
     let inherited = unsafe { File::from_raw_fd(LIFELINE) };
-    if !inherited.metadata()?.file_type().is_fifo() {
+    if !inherited.metadata()?.file_type().is_socket() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     inherited.try_clone()
