@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -21,7 +21,7 @@ use tokio::time::timeout;
 pub(crate) type Tried<T = ()> = Result<T, String>;
 
 /// Longer than anything here takes. Only a broken test waits this long.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 const LLM_ADDRESS: [u8; 4] = [160, 79, 104, 10];
 
 pub(crate) fn said(error: impl std::fmt::Debug) -> String {
@@ -76,28 +76,42 @@ pub(crate) fn outside(program: &str, arguments: &[&str], directory: &Path) -> Tr
     reason = "the tests start real processes and read CI"
 )]
 pub(crate) fn can_sandbox() -> Tried<bool> {
-    let nested = Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+    let (program, arguments, remedy) = if cfg!(target_os = "macos") {
+        (
+            "/usr/bin/sandbox-exec",
+            &["-p", "(version 1)(allow default)"][..],
+            "this process is itself sandboxed. Run scripts/gate.sh full outside a sandbox",
+        )
+    } else {
+        (
+            "/usr/bin/bwrap",
+            &["--unshare-user", "--unshare-net", "--ro-bind", "/", "/"][..],
+            "bwrap is missing or blocked. crates/sandbox/tests/restricted.rs shows what to install",
+        )
+    };
+    let nested = Command::new(program)
+        .args(arguments)
+        .arg("/usr/bin/true")
         .stderr(Stdio::null())
-        .status()
-        .map_err(said)?;
-    if nested.success() {
+        .status();
+    if nested.is_ok_and(|status| status.success()) {
         return Ok(true);
     }
     if std::env::var_os("CI").is_some() {
-        return Err("sandbox-exec cannot start a sandbox here, and CI must".to_owned());
+        return Err(format!(
+            "{program} cannot start a sandbox here, and CI must"
+        ));
     }
     writeln!(
         io::stderr(),
-        "\n!!! SESSION TESTS SKIPPED: this process is itself sandboxed, so sandbox-exec cannot \
-         start a sandbox. NOTHING was tested. Run scripts/gate.sh full outside a sandbox. !!!\n"
+        "\n!!! SESSION TESTS SKIPPED, NOTHING was tested: {remedy}. !!!\n"
     )
     .map_err(said)?;
     Ok(false)
 }
 
 /// Runs a test on a runtime like the product's.
-pub(crate) fn on_runtime(test: impl Future<Output = Tried>) -> Tried {
+pub(crate) fn on_runtime<T>(test: impl Future<Output = Tried<T>>) -> Tried<T> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -112,10 +126,16 @@ pub(crate) fn on_runtime(test: impl Future<Output = Tried>) -> Tried {
 pub(crate) struct Root(pub(crate) PathBuf);
 
 impl Root {
-    /// Its path is short, because a socket below it may have 104 bytes at most.
+    /// Its path is short, because a socket below it may have 104 bytes at most. On Linux it is
+    /// not in `/tmp`: the sandbox has one of its own, which would hide a hole.
     pub(crate) fn new() -> Tried<Self> {
-        let root = fs::canonicalize(std::env::temp_dir()).map_err(said)?;
-        let root = root.join(format!("pc-{}", random()));
+        let place = if cfg!(target_os = "linux") {
+            "/var/tmp".into()
+        } else {
+            std::env::temp_dir()
+        };
+        let root = fs::canonicalize(place).map_err(said)?;
+        let root = root.join(format!("pc{}", random().split_at(8).0));
         fs::create_dir(&root).map_err(said)?;
         Ok(Self(root))
     }
@@ -133,6 +153,10 @@ pub(crate) struct Place {
     pub(crate) model: FakeAnthropic,
     pub(crate) key: String,
 }
+
+/// What the user is told first in every session here, because no [`Place`] is a repository.
+pub(crate) const NO_GIT: &str = "This session has no git: the folder is not the root of a git \
+    repository. Start in the root, or run `git init` here first";
 
 impl Place {
     pub(crate) fn new(
@@ -175,12 +199,7 @@ impl Place {
 
     /// The outside world of this session: the model, and the hosts of a test.
     pub(crate) fn world(&self) -> Fake {
-        Fake {
-            names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
-            routes: [((LLM_ADDRESS, 443).into(), self.model.address())].into(),
-            root: self.model.root().to_vec(),
-            ..Fake::default()
-        }
+        world(self.model.address(), self.model.root().to_vec())
     }
 
     pub(crate) fn inputs(&self) -> Tried<Start> {
@@ -190,6 +209,8 @@ impl Place {
             workspace: self.path("ws"),
             state_dir: self.path("s"),
             run_dir: self.path("r"),
+            private: Vec::new(),
+            record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
             llm_key: Box::new(|| Ok(key.into())),
             outside: self.world().into(),
@@ -250,8 +271,18 @@ impl Place {
     pub(crate) async fn refusal(&self) -> Tried<Refusal> {
         match piecrust_boundary::start(self.inputs()?).await {
             Ok(_) => Err("the session started".to_owned()),
-            Err(refusal) => Ok(refusal),
+            Err(refused) => Ok(refused.refusal),
         }
+    }
+}
+
+/// A world with nothing in it but the model at this address.
+pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
+    Fake {
+        names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
+        routes: [((LLM_ADDRESS, 443).into(), model)].into(),
+        root,
+        ..Fake::default()
     }
 }
 

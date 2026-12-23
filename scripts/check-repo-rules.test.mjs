@@ -16,7 +16,7 @@ git('config', 'core.autocrlf', 'false');
 for (const path of ['.cargo', '.githooks', '.github', 'clippy.toml', 'docs/critical-paths.md', 'scripts']) {
   cpSync(join(repo, path), join(copy, path), { recursive: true });
 }
-for (const crate of ['policy', 'core', 'pi']) {
+for (const crate of ['policy', 'core', 'pi', 'protocol']) {
   cpSync(join(repo, `crates/${crate}/clippy.toml`), join(copy, `crates/${crate}/clippy.toml`));
 }
 const lib = 'crates/policy/src/lib.rs';

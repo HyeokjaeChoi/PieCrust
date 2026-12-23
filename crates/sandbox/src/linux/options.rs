@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use piecrust_policy::Policy;
 
 use super::RuleGroup;
+use super::git::DotGit;
 use super::mounts::Mount;
 use super::relay::Relay;
-use super::repository::{Fixed, Repository};
 use super::scan::{Found, parents};
 
 /// Directories that are links into `/usr` on most systems.
@@ -86,14 +86,20 @@ impl Options {
         self.mount(None, path, false);
     }
 
+    /// Covers a directory with an empty one.
+    pub(super) fn empty(&mut self, path: &Path) {
+        self.flags(&["--tmpfs"]);
+        self.add([path.as_os_str()]);
+        self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
+        self.mount(None, path.as_os_str(), true);
+    }
+
     /// Covers a directory with an empty one that nobody may enter, and anything else with a
     /// device in a place where devices do not open.
-    fn hide(&mut self, path: &Path) {
+    pub(super) fn hide(&mut self, path: &Path) {
         if path.is_dir() {
-            self.flags(&["--perms", "0000", "--tmpfs"]);
-            self.add([path.as_os_str()]);
-            self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
-            self.mount(None, path.as_os_str(), true);
+            self.flags(&["--perms", "0000"]);
+            self.empty(path);
         } else {
             self.bind_read_only("/dev/null", path);
         }
@@ -177,7 +183,7 @@ impl Options {
     pub(super) fn session(
         places: &Places<'_>,
         policy: &Policy,
-        (repository, fixed): (Option<&Repository>, &Fixed),
+        dot_git: &DotGit,
         found: &Found,
         denied: &[&Path],
         (relay, proxy_port): (&Relay, u16),
@@ -209,11 +215,9 @@ impl Options {
         // What stays closed or fixed in a place that is written must also stay where it is, or
         // the next session, and one beside this one, would find something else there. That goes
         // for the workspace too.
-        let stays: Vec<&Path> = fixed
-            .iter()
-            .map(PathBuf::as_path)
+        let stays: Vec<&Path> = found
+            .covered()
             .chain(denied.iter().copied())
-            .chain(found.covered())
             .chain([places.workspace])
             .collect();
         let written = policy.write_paths().iter().map(ToString::to_string);
@@ -231,14 +235,14 @@ impl Options {
         }
         options.session_directory(places.session_dir, without);
         if with(RuleGroup::Git) {
-            match repository {
-                Some(repository) => repository.show(places.workspace, &mut options),
-                None => options.hide(&places.workspace.join(".git")),
-            }
+            dot_git.show(&mut options);
         }
         if with(RuleGroup::NestedGit) {
-            for path in fixed {
+            for path in &found.fixed {
                 options.bind_read_only(path, path);
+            }
+            for path in &found.repositories {
+                options.hide(path);
             }
         }
         // From here on nothing is bound that could uncover what these hide.

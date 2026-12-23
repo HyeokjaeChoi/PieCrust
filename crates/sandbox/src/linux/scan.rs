@@ -21,14 +21,18 @@ pub(super) struct Found {
     pub(super) sockets: Vec<PathBuf>,
     /// Directories that were not looked at.
     pub(super) unseen: Vec<PathBuf>,
-    /// Entries named `.git` below the root of the workspace.
+    /// Entries named `.git` below the root of the workspace. Their settings can hold a token.
     pub(super) repositories: Vec<PathBuf>,
+    /// Folders that nothing inside may change: those that hold a link named `.git`, which no
+    /// mount can cover.
+    pub(super) fixed: BTreeSet<PathBuf>,
 }
 
 impl Found {
-    /// Everything that nothing inside may open.
+    /// Everything that nothing inside may open or change.
     pub(super) fn covered(&self) -> impl Iterator<Item = &Path> {
         let covered = self.unseen.iter().chain(&self.sockets).chain(&self.secrets);
+        let covered = covered.chain(&self.repositories).chain(&self.fixed);
         covered.map(PathBuf::as_path)
     }
 }
@@ -84,7 +88,7 @@ pub(super) fn scan(
             if closes && disk.replace(it.dev()) != Some(it.dev()) {
                 let kind = os::type_of_disk(&directory)?;
                 if !DISKS.contains(&kind) {
-                    return Ok(None);
+                    return Ok(Err(kind));
                 }
                 // The snapshots of ZFS are in no list of names, and hold what is covered here.
                 let snapshots = directory.join(".zfs");
@@ -92,11 +96,11 @@ pub(super) fn scan(
                     found.unseen.push(snapshots);
                 }
             }
-            fs::read_dir(&directory).map(Some)
+            fs::read_dir(&directory).map(Ok)
         });
         let entries = match entries {
-            Ok(Some(entries)) => entries,
-            Ok(None) => return Err(Refusal::ForeignDisk(directory)),
+            Ok(Ok(entries)) => entries,
+            Ok(Err(kind)) => return Err(Refusal::FileSystem(directory, format!("{kind:#x}"))),
             Err(error) => match error.kind() {
                 io::ErrorKind::PermissionDenied => {
                     found.unseen.push(directory);
@@ -121,7 +125,12 @@ pub(super) fn scan(
                 continue;
             }
             if workspace && name.eq_ignore_ascii_case(".git") {
-                found.repositories.push(path.clone());
+                if kind.is_symlink() {
+                    found.fixed.insert(directory.clone());
+                } else {
+                    found.repositories.push(path);
+                }
+                continue;
             }
             if kind.is_dir() {
                 if path.as_os_str().len() > LONGEST {

@@ -44,6 +44,7 @@ fn cp05_session_starts_where_bwrap_is_missing_or_blocked() -> Result<(), String>
     let inputs = Inputs {
         workspace: at("ws"),
         git_dir: at("ws/.git"),
+        submodules: Vec::new(),
         session_dir: at("ses"),
         state_dir: at("state"),
         run_dir: at("run"),

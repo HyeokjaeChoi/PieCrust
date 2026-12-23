@@ -1,5 +1,5 @@
-//! Linux, and so WSL2: `bwrap` with an empty root, a system call filter, a relay as the way
-//! out, and a git directory of the session's own.
+//! Linux, and so WSL2: `bwrap` with an empty root, a system call filter, and a relay as the way
+//! out.
 
 use std::io::{self, Read, Write};
 use std::process::{ChildStderr, ChildStdout};
@@ -7,19 +7,17 @@ use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::Duration;
 
-mod bring_out;
 mod git;
 mod inside;
 mod mounts;
 mod options;
 mod relay;
 mod remove;
-mod repository;
 mod scan;
 mod seccomp;
 mod start;
 
-pub use bring_out::{Brought, Commits, Kept, Landed, NotBrought};
+pub use git::{HOST_OBJECTS, read_repository};
 pub use inside::inside;
 pub use remove::remove;
 pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};

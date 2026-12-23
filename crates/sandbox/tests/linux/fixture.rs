@@ -140,7 +140,24 @@ impl Machine {
         machine.host(
             "git init -q -b main . && git add -A && git commit -qm first && git init -q -b main nested",
         )?;
+        machine.own_git()?;
         Ok(Some(machine))
+    }
+
+    /// Makes the git directory of the session, as `piecrust-boundary` does before every start.
+    pub(crate) fn own_git(&self) -> Tried {
+        match fs::remove_dir_all(self.root.join("ses/git")) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(said(error)),
+            _ => {}
+        }
+        self.host(
+            r#"set -e; own="$ROOT/ses/git"; mkdir -p "$own/objects/info" "$own/refs"; cp .git/HEAD "$own/HEAD"
+            printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n' > "$own/config"
+            git show-ref > "$own/packed-refs"; echo "$PWD/.git/objects" > "$own/objects/info/alternates"
+            git --git-dir="$own" read-tree HEAD; echo /run/piecrust/objects > "$own/objects/info/alternates"
+            [ ! -e .git/objects/info/alternates ] || cat .git/objects/info/alternates >> "$own/objects/info/alternates""#,
+        )
+        .map(drop)
     }
 
     /// A path below the root, as text.
@@ -219,23 +236,6 @@ impl Machine {
         }
     }
 
-    /// Empties the workspace and takes away the mark of a planted program. In Rust and by its
-    /// full path: no shell variable decides what is removed.
-    pub(crate) fn empty_workspace(&self) -> Tried {
-        fs::remove_dir_all(&self.inputs.workspace).map_err(said)?;
-        fs::create_dir(&self.inputs.workspace).map_err(said)?;
-        match fs::remove_file(self.root.join("ran")) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(said(error)),
-            _ => Ok(()),
-        }
-    }
-
-    /// Makes the workspace what it was when `clean` was copied from it.
-    pub(crate) fn renew_workspace(&self) -> Tried {
-        self.empty_workspace()?;
-        self.host("cp -a \"$ROOT/clean/.\" .").map(drop)
-    }
-
     #[expect(clippy::disallowed_methods, reason = "the tests start real processes")]
     fn shell(&self, script: &str) -> Tried<(bool, String, String)> {
         let output = Command::new("/bin/sh")
@@ -267,6 +267,7 @@ pub(crate) fn inputs(root: &Path, proxy_port: NonZeroU16) -> Inputs {
     Inputs {
         workspace: root.join("ws"),
         git_dir: root.join("ws/.git"),
+        submodules: Vec::new(),
         session_dir: root.join("ses"),
         state_dir: root.join("state"),
         run_dir: root.join("run"),

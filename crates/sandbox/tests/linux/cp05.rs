@@ -219,6 +219,7 @@ for _ in range(60): os.mkdir("d" * 200); os.chdir("d" * 200)
 os.mkdir(".git"); open(".env", "w").close()'
         rm -rf .git/*; echo left"#;
     assert_eq!(machine.run(&policy, script)?.stdout, "left\n");
+    machine.own_git()?;
     let ran = machine.run(
         &policy,
         "cat plain; git status --short plain; git log --format=%s",

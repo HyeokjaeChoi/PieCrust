@@ -419,11 +419,26 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "piecrust-boundary"
 version = "0.0.0"
 dependencies = [
+ "libc",
+ "piecrust-core",
  "piecrust-policy",
+ "piecrust-protocol",
  "piecrust-proxy",
  "piecrust-sandbox",
  "secrecy",
  "security-framework",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "piecrust-client"
+version = "0.0.0"
+dependencies = [
+ "piecrust-core",
+ "piecrust-protocol",
+ "serde_json",
  "tokio",
 ]
 
@@ -433,6 +448,7 @@ version = "0.0.0"
 dependencies = [
  "piecrust-policy",
  "proptest",
+ "serde",
 ]
 
 [[package]]
@@ -453,6 +469,16 @@ dependencies = [
  "serde_json",
  "toml",
  "unicode-normalization",
+]
+
+[[package]]
+name = "piecrust-protocol"
+version = "0.0.0"
+dependencies = [
+ "piecrust-core",
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -484,11 +510,14 @@ name = "piecrust-session"
 version = "0.0.0"
 dependencies = [
  "piecrust-boundary",
+ "piecrust-client",
  "piecrust-core",
  "piecrust-pi",
+ "piecrust-protocol",
  "piecrust-proxy",
  "piecrust-sandbox",
  "piecrust-testkit",
+ "serde_json",
  "tokio",
 ]
 

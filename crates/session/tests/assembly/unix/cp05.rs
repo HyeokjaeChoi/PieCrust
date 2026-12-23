@@ -142,17 +142,23 @@ pub(crate) fn cp05_refused_start_leaves_something_behind() -> Tried {
         inputs.programs.helper = helper;
         let refusal = piecrust_boundary::start(inputs).await.err();
         check(
-            matches!(refusal, Some(Refusal::Sandbox(_))),
+            matches!(&refusal, Some(refused) if matches!(refused.refusal, Refusal::Sandbox(_))),
             "the refusal",
             &refusal,
         )?;
         same("session directories", entries(&place.path("r"))?, vec![])?;
 
         let told = fs::read_to_string(place.path("ws/told")).map_err(said)?;
-        let port = told
-            .lines()
-            .find_map(|line| line.strip_prefix("proxy=connect:"))
-            .ok_or("no port")?;
+        let port = if cfg!(target_os = "macos") {
+            told.lines()
+                .find_map(|line| line.strip_prefix("proxy=connect:"))
+        } else {
+            // `watch`, a descriptor, and the ports that lead out.
+            told.lines()
+                .nth(2)
+                .and_then(|ports| ports.split(',').next())
+        };
+        let port = port.ok_or_else(|| format!("no port: {told}"))?;
         // The runtime closes the listener in the turn after the proxy was dropped.
         tokio::task::yield_now().await;
         let answer = ask(port.parse().map_err(said)?, "").await;

@@ -1,6 +1,6 @@
 //! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
 
 use super::cp08::harness;
-use super::fixture::{Place, Root, Tried, check, on_runtime, outside, said, same};
+use super::fixture::{NO_GIT, Place, Root, Tried, check, on_runtime, outside, said, same};
 
 /// The last of PieCrust's own words.
 fn last(session: &Session) -> String {
@@ -58,20 +58,26 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
         )?;
 
         let id = std::process::id().to_string();
+        let (name, unit, limit) = if cfg!(target_os = "macos") {
+            ("phys_footprint_peak:", " B", 300_000_000)
+        } else {
+            ("VmHWM:", " kB", 300_000)
+        };
         let memory = move || {
-            outside(
-                "/usr/bin/footprint",
-                &["-f", "bytes", "-p", &id],
-                Path::new("/"),
-            )
+            if cfg!(target_os = "macos") {
+                let arguments = ["-f", "bytes", "-p", &id];
+                outside("/usr/bin/footprint", &arguments, Path::new("/"))
+            } else {
+                fs::read_to_string("/proc/self/status").map_err(said)
+            }
         };
         let memory = tokio::task::spawn_blocking(memory).await.map_err(said)??;
         let peak = memory
             .lines()
-            .find_map(|line| line.trim().strip_prefix("phys_footprint_peak: "));
-        let peak = peak.and_then(|peak| peak.strip_suffix(" B")?.parse::<u64>().ok());
+            .find_map(|line| line.trim().strip_prefix(name)?.trim().strip_suffix(unit));
+        let peak = peak.and_then(|peak| peak.parse::<u64>().ok());
         check(
-            peak.is_some_and(|peak| peak < 300_000_000),
+            peak.is_some_and(|peak| peak < limit),
             "the most memory of this process",
             memory,
         )?;
@@ -114,6 +120,7 @@ pub(crate) fn cp09_harness_that_is_gone_leaves_the_session_open() -> Tried {
             "what the user is told",
             kinds(&session),
             vec![
+                ("PieCrust", NO_GIT.to_owned()),
                 ("PieCrust", "pi ended by itself.".to_owned()),
                 ("stderr of pi", "no such option: --mode\n".to_owned()),
             ],
@@ -165,6 +172,7 @@ pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
             "who says what",
             kinds(&session),
             vec![
+                ("PieCrust", NO_GIT.to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),

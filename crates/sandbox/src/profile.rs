@@ -16,6 +16,9 @@ use crate::RuleGroup;
 pub(crate) struct Places<'a> {
     pub(crate) workspace: &'a str,
     pub(crate) git_dir: &'a str,
+    /// Whether the workspace has a `.git` of its own.
+    pub(crate) has_git: bool,
+    pub(crate) submodules: &'a [String],
     pub(crate) session_dir: &'a str,
     pub(crate) pi: &'a str,
     pub(crate) node: &'a str,
@@ -69,13 +72,13 @@ pub(crate) fn arguments(
             ),
             RuleGroup::Injected => text.push_str(INJECTED),
             RuleGroup::Git => {
-                each(
-                    "HEAD",
-                    &mut Path::new(places.workspace)
-                        .ancestors()
-                        .map(|above| above.join("HEAD").display().to_string()),
-                    NO_BARE_REPOSITORY,
-                );
+                // git asks for a bare repository only where it finds no `.git`.
+                let bare = Path::new(places.workspace)
+                    .ancestors()
+                    .filter(|_| !places.has_git)
+                    .map(|above| above.join("HEAD").display().to_string());
+                each("HEAD", &mut { bare }, NO_BARE_REPOSITORY);
+                each("SUB", &mut places.submodules.iter().cloned(), SUBMODULE);
                 text.push_str(GIT);
             }
             RuleGroup::DotEnv => text.push_str(DOT_ENV),
@@ -102,6 +105,41 @@ pub(crate) fn arguments(
     arguments.append(&mut parameters);
     arguments
 }
+
+/// The same for a git that only reads the session's git directory: nothing of the workspace or
+/// the session is there, nothing can be written and nothing can be reached.
+pub(crate) fn for_reading(
+    git_dir: &str,
+    stores: &[String],
+    developer_dir: &str,
+    helper: &str,
+) -> Vec<String> {
+    let mut text = [HEAD, PROCESS, PROCESS_ARGUMENTS, SYSTEM].concat();
+    // Of these, `SYSTEM` shows the way to the first two and the content of the others.
+    let mut parameters = vec![
+        format!("-DWS={git_dir}"),
+        format!("-DSES={git_dir}"),
+        format!("-DPI={developer_dir}"),
+        format!("-DNODE={developer_dir}"),
+        format!("-DDEV={developer_dir}"),
+        format!("-DHELPER={helper}"),
+    ];
+    for (index, shown) in std::iter::once(git_dir)
+        .chain(stores.iter().map(String::as_str))
+        .enumerate()
+    {
+        parameters.push(format!("-DSHOWN_{index}={shown}"));
+        text.push_str(&SHOWN.replace('@', &format!("SHOWN_{index}")));
+    }
+    let mut arguments = vec!["-p".to_owned(), text];
+    arguments.append(&mut parameters);
+    arguments
+}
+
+/// One directory that git may read: `@` stands for it.
+const SHOWN: &str = r###"(allow file-read* file-test-existence (subpath (param "@")))
+(allow file-read-metadata file-test-existence (path-ancestors (param "@")))
+"###;
 
 /// Version 3, not 1: under version 1 `(deny default)` leaves about 35 operations open
 /// (`process-info*`, `file-link`, `nvram*`, `iokit-get-properties` ...). The last rule that
@@ -195,51 +233,45 @@ const INJECTED: &str = r###"(deny file-write-unlink file-write-create file-link 
     (subpath (string-append (param "SES") "/agent/settings.json.lock"))))))
 "###;
 
-/// S3, and what the review of M1b found: git on the host also follows links, moved directories,
-/// alternates and a second repository, wherever on the disk they lie. So the rules hold in every
-/// place that the sandbox writes, not only in the workspace.
+/// The host's git directory is not the sandbox's: git inside works on one of the session's own,
+/// in the session directory, and takes nothing from the host's but objects. So `config`, `hooks`
+/// and `commondir`, which name programs, and `index` and refs, which can name any file, are all
+/// out of reach, and what remotes cost to reach (`config` can hold a token) is not shown.
 ///
-/// They cannot tell a new directory from one that is moved into place with links in it. Where
-/// git has to make directories (`refs`, `objects/ab`, `rebase-merge`), that way stays open.
-const GIT: &str = r###"; --- git: config, hooks, commondir, gitfiles, worktree and submodule redirects all make the NEXT HOST git command, even
-; "git status", run a program. So .git is read-only except for the names below. Names are exact: on a case-insensitive disk
-; COMMONDIR would be read as commondir. GIT is the common git directory (WS/.git, or the main repository's for a linked worktree).
-(allow file-read* file-test-existence file-write* file-link file-clone (subpath (param "GIT")))
+/// The rules about the name `.git` hold in every place that the sandbox writes: git on the host
+/// obeys any repository that it comes upon.
+const GIT: &str = r###"; --- git: GIT is the host's common git directory (WS/.git, or the main repository's for a linked worktree). Objects can be read.
 (allow file-read-metadata file-test-existence (path-ancestors (param "GIT")))
-(define gitdir-inside (regex #"/\.[gG][iI][tT]/"))
-(define git-state (require-any
-  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|refs|logs|rebase-merge|rebase-apply)(/.*)?$")
-  (regex #"/\.git/((modules|worktrees)/.+/)?(HEAD|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|MERGE_MODE|MERGE_MSG|MERGE_RR|MERGE_AUTOSTASH|SQUASH_MSG|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|AUTO_MERGE|COMMIT_EDITMSG|TAG_EDITMSG|packed-refs|index|shallow|rebased-patches|gc\.pid|gc\.log)(\.lock|\.new)?$")
-  (regex #"/\.git/((modules|worktrees)/.+/)?(next-index-[0-9]+(\.lock)?|index\.stash\.[0-9]+(\.lock)?|shallow_[A-Za-z0-9]+|info/refs(_[A-Za-z0-9]+)?(\.lock)?|BISECT_(START|HEAD|LOG|EXPECTED_REV|ANCESTORS_OK|NAMES|TERMS|FIRST_PARENT)(\.lock)?)$")))
-(deny file-write* file-link file-clone (require-all gitdir-inside (require-not git-state)))
-; the .git entry itself: none may be created, replaced or removed, anywhere; a .git file is a redirect, so it is not writable
-(deny file-write-create file-write-unlink file-link file-clone (literal (param "WS")) (literal (param "GIT")) (regex #"/\.[gG][iI][tT]$"))
-(deny file-write* (require-all (regex #"/\.[gG][iI][tT]$") (vnode-type REGULAR-FILE)))
-; The host's git writes through a link that it finds in place of its own file: only files and directories are made here.
-(deny file-write-create (require-all gitdir-inside (require-not (vnode-type REGULAR-FILE DIRECTORY))))
-; A directory can be moved here with links in it, and no rule tells that from mkdir. So directories are made only where git
-; cannot work without. None in logs (git appends the text of a commit message there; start.rs turns new logs off), none
-; beside the packs, and never again the ones that every repository has.
-(deny file-write-create (require-all (vnode-type DIRECTORY) (require-any
-  (regex #"/\.git/((modules|worktrees)/.+/)?logs(/|$)")
-  (regex #"/\.git/((modules|worktrees)/.+/)?objects/(info|pack)(/|$)")
-  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|refs)$"))))
-(deny file-write-unlink (require-all (vnode-type DIRECTORY)
-  (regex #"/\.git/((modules|worktrees)/.+/)?(objects|objects/info|objects/pack|refs|refs/heads|refs/remotes|refs/tags|logs|logs/refs|logs/refs/heads|logs/refs/remotes)$")))
-; The host's git runs a git command in the repository that is named here, with the config that it finds there.
-(deny file-write* file-link file-clone (regex #"/\.git/((modules|worktrees)/.+/)?objects/info/(http-)?alternates"))
+(deny file-read* file-write* file-link file-clone file-map-executable file-test-existence file-ioctl process-exec* (subpath (param "GIT")))
+(allow file-read-metadata file-test-existence (literal (param "GIT")))
+(allow file-read* file-test-existence (subpath (string-append (param "GIT") "/objects")))
+; No .git may be created, replaced or removed, anywhere, and one that is there stays as it is, with its mode and what is in it. In any
+; case of letters, because most disks do not tell them apart. Other spellings count as .git on some disks but not on APFS, and
+; no session starts on another one.
+(deny file-write-create file-write-unlink file-link file-clone (literal (param "WS")) (literal (param "GIT")))
+(deny file-write* file-link file-clone (regex #"/\.[gG][iI][tT](/|$)"))
+; The settings of another repository in the workspace can hold a token. git does not work in it without them.
+(deny file-read-data (require-all (subpath (param "WS"))
+  (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.[wW][oO][rR][kK][tT][rR][eE][eE])?$")))
 "###;
 
-/// One directory from the workspace up: `@` stands for its `HEAD`. Once the content of `.git` is
-/// broken, git takes the directory itself for a repository if it holds `HEAD`, `objects` and
+/// The `.git` of one submodule: `@` stands for it. A file names a git directory in the host's, and
+/// of a folder the settings are closed. git gives up on the whole repository when it cannot read
+/// either. One that it does not see is a submodule that is not checked out.
+const SUBMODULE: &str = r###"(deny file-read* file-test-existence (subpath (param "@")))
+"###;
+
+/// One directory from the workspace up, of a workspace without a `.git`: `@` stands for its
+/// `HEAD`. git takes the directory itself for a repository if it holds `HEAD`, `objects` and
 /// `refs`, and reads its `config`. Without `HEAD` there is none.
 const NO_BARE_REPOSITORY: &str = r###"(deny file-write* file-link file-clone (literal (param "@")))
 "###;
 
 /// S3.
 const DOT_ENV: &str = r###"; --- secret files in the workspace: no read, and no rename or link to a readable name ---
+; In any case of letters, as for .git.
 (deny file-read-data file-write* file-link file-clone (require-all (subpath (param "WS"))
-  (regex #"/\.env(\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
+  (regex #"/\.[eE][nN][vV](\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
 "###;
 
 /// S3.

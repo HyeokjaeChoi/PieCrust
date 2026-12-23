@@ -147,7 +147,6 @@ fn cp04_dotenv_file_is_read() -> Tried {
     Ok(())
 }
 
-/// The sandbox shows a repository below the workspace, so the start has to look into its `.git`.
 #[test]
 fn cp04_dotenv_moved_into_a_new_repository_is_read_by_the_next_session() -> Tried {
     let Some(machine) = Machine::new()? else {
@@ -208,7 +207,9 @@ fn cp04_name_in_another_spelling_reaches_what_is_covered() -> Tried {
     let queues = Path::new("/dev/mqueue");
     let disk = |path: &Path| fs::metadata(path).map(|found| found.dev()).ok();
     if disk(queues).is_some_and(|queues| Some(queues) != disk(Path::new("/dev"))) {
-        let foreign = Some(Refusal::ForeignDisk(queues.to_owned()));
+        // From `linux/magic.h`.
+        let kind = "0x19800202".to_owned();
+        let foreign = Some(Refusal::FileSystem(queues.to_owned(), kind));
         let written = refused(&machine.inputs, "write_paths = ['/dev/mqueue']")?;
         assert_eq!(written, foreign);
         // The twin: where nothing is closed, no cover can fail.
@@ -229,7 +230,9 @@ fn cp04_name_in_another_spelling_reaches_what_is_covered() -> Tried {
     let tried = (|| {
         fs::write(workspace.join(".env"), SECRET).map_err(said)?;
         let refusal = refused(&inputs, "")?;
-        assert_eq!(refusal, Some(Refusal::ForeignDisk(workspace.clone())));
+        let foreign =
+            |refused| matches!(refused, Some(Refusal::FileSystem(at, _)) if at == workspace);
+        assert!(foreign(refusal));
         // The twin: this disk does take one spelling for the other.
         let other = workspace.join(".ENV");
         assert_eq!(fs::read_to_string(other).map_err(said)?, SECRET);

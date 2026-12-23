@@ -1,0 +1,802 @@
+//! CP-11 for real processes: one session process, any number of UIs, one state.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::sync::mpsc::RecvTimeoutError;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use piecrust_client::{Command, Config, Open, Update, connect};
+use piecrust_core::{Event, Item, Session, Text, Turn, step};
+use piecrust_protocol::{Attached, MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
+use piecrust_testkit::{Block, Reply};
+
+use super::cp08::harness;
+use super::fixture::{
+    NO_GIT, PATIENCE, Root, Tried, bash, check, done, entries, outside, said, same,
+};
+use super::ui::{Home, Raw, Ui, hello, list, told, words};
+
+pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried {
+    let root = Root::new()?;
+    // Some thousand events, with text that is changed for display and cut anywhere.
+    let long = "가\u{1b}[31m e\u{301}\u{301}\r\n \"quoted\" \\ 👩\u{200d}🚀 ".repeat(150);
+    let long = || Block::Text(Box::leak(long.clone().into_boxed_str()));
+    let command = "for i in $(seq 300); do echo \"line $i\"; done";
+    let home = Home::new(
+        &root,
+        [
+            Reply::Message(vec![
+                Block::Thinking("hm"),
+                long(),
+                Block::tool("bash", format!("{{\"command\":{command:?}}}")),
+            ]),
+            Reply::Message(vec![long()]),
+            Reply::Message(vec![long()]),
+        ],
+    )?;
+    let mut first = home.open(home.new_session())?;
+    let id = Open::Existing(first.id.clone());
+    first.submit("go on")?;
+    // Two UIs come and go for as long as the turn lasts, whenever the other one lets them.
+    let come_and_go = || -> Tried<usize> {
+        let mut during = 0;
+        loop {
+            let mut ui = home.open(id.clone())?;
+            if ui.session.turn() == Turn::Idle {
+                return Ok(during);
+            }
+            during += 1;
+            // Every other one stays to the end.
+            if during % 2 == 0 {
+                ui.until_turn(Turn::Idle)?;
+                let after = home.open(id.clone())?;
+                same("a UI that stayed", &ui.session, &after.session)?;
+                return Ok(during);
+            }
+        }
+    };
+    let during = thread::scope(|scope| {
+        let others = [(), ()].map(|()| scope.spawn(come_and_go));
+        first.until_turn(Turn::Idle)?;
+        let mut during = 0;
+        for other in others {
+            during += other.join().map_err(said)??;
+        }
+        Ok::<_, String>(during)
+    })?;
+    check(during > 0, "UIs that attached during the turn", during)?;
+
+    let mut last = home.open(id)?;
+    same("the last UI", &last.session, &first.session)?;
+    // Both may speak, and each sees what the other said.
+    last.submit("from the other")?;
+    first.until(|session| words(session).contains(&"> from the other".to_owned()))?;
+    first.until_turn(Turn::Idle)?;
+    last.until_turn(Turn::Idle)?;
+    same("after the second turn", &last.session, &first.session)?;
+    last.end()?;
+    first.until_turn(Turn::Ended)
+}
+
+pub(crate) fn cp11_two_uis_start_two_processes_for_one_session() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, std::iter::repeat_with(done).take(8))?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    let id = ui.id.clone();
+    ui.end()?;
+    for round in 0..3 {
+        home.wait_for_the_end(&id)?;
+        let mut both = thread::scope(|scope| {
+            let open = || home.open(Open::Existing(id.clone()));
+            let both = [scope.spawn(open), scope.spawn(open)];
+            both.map(|one| one.join().map_err(said)?)
+                .into_iter()
+                .collect::<Tried<Vec<Ui>>>()
+        })?;
+        let directories = entries(&home.place.path(".piecrust"))?;
+        let directories = directories.iter().filter(|entry| entry.is_dir()).count();
+        same("session directories", directories, 1)?;
+        let [one, other] = &mut *both else {
+            return Err("not two UIs".to_owned());
+        };
+        // What one of them says reaches the other: they are in the same process.
+        let word = format!("round {round}");
+        one.submit(&word)?;
+        other.until(|session| words(session).contains(&format!("> {word}")))?;
+        other.end()?;
+        one.until_turn(Turn::Ended)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp11_ui_that_comes_while_the_session_ends_finds_none() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    let (id, before) = (ui.id.clone(), words(&ui.session));
+    // The only UI leaves, so the process ends. The next one comes at once, or a little later:
+    // while the process still knows of nothing, while it kills, and while it writes.
+    for _ in 0..4 {
+        drop(ui);
+        ui = home.open(Open::Existing(id.clone()))?;
+        same("the conversation", words(&ui.session), before.clone())?;
+        same("the turn", ui.session.turn(), Turn::Idle)?;
+    }
+    // The other way for a session to end.
+    ui.send(Command::End)?;
+    let mut next = home.open(Open::Existing(id))?;
+    if next.session.turn() == Turn::Idle {
+        same("after an end", words(&next.session), before)?;
+    }
+    next.end()
+}
+
+/// Waits until the session has come to rest for the first time and is on the disk. The UIs are
+/// told before.
+fn until_kept(home: &Home, id: &str) -> Tried {
+    let lock = home.places.lock(&id.parse().map_err(said)?);
+    let view = lock.with_file_name("view.json");
+    let patience = Instant::now() + PATIENCE;
+    while !view.exists() {
+        check(Instant::now() < patience, "no view", &view)?;
+        thread::yield_now();
+    }
+    Ok(())
+}
+
+pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let id = SessionId::new(7);
+    let mut process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.turn()?;
+    let before = words(&ui.session);
+    until_kept(&home, id.as_str())?;
+    process.kill().map_err(said)?; // SIGKILL
+    process.wait().map_err(said)?;
+
+    // Whoever was attached is told, and the link ends.
+    let Update::Problem(sentence) = ui.next()? else {
+        return Err("no word about the end".to_owned());
+    };
+    check(
+        sentence.as_str().contains("다시 열면"),
+        "what the user is told",
+        &sentence,
+    )?;
+    same(
+        "the link",
+        ui.updates.recv_timeout(PATIENCE).err(),
+        Some(RecvTimeoutError::Disconnected),
+    )?;
+    // A process may have survived the kill, so the port stays in the list, and the list with it.
+    let ports = home.places.running().join("ports");
+    let but_ports = || -> Tried<Vec<PathBuf>> {
+        let mut entries = entries(home.places.running())?;
+        entries.retain(|entry| *entry != ports);
+        Ok(entries)
+    };
+    let left = but_ports()?;
+    same(
+        "the socket, the token, the directory and its lock",
+        left.len(),
+        4,
+    )?;
+
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let mut shown = words(&ui.session);
+    let explained = shown.pop();
+    same("the conversation", shown, before)?;
+    check(
+        explained
+            .as_ref()
+            .is_some_and(|last| last.contains("다 보이지")),
+        "what the user is told after it",
+        explained,
+    )?;
+    let now = but_ports()?;
+    same("the files of one process", now.len(), 4)?;
+    let directory = |entries: &[PathBuf]| {
+        let found = entries.iter().find(|entry| entry.is_dir());
+        found.cloned()
+    };
+    check(directory(&left) != directory(&now), "the directory", &now)?;
+    // pi knows the conversation too: its record came out of the directory that was left.
+    ui.turn()?;
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let messages = request.body["messages"].as_array().map(Vec::len);
+    same("messages of the request", messages, Some(3))?;
+    ui.end()?;
+    home.wait_for_the_end(id.as_str())?;
+    same("what an ended session leaves", but_ports()?, vec![])?;
+    let listed = fs::read_to_string(&ports).map_err(said)?;
+    same("ports of killed sessions", listed.lines().count(), 1)
+}
+
+/// Every start removes what killed processes have left, also those of other sessions.
+pub(crate) fn cp11_start_of_another_session_loses_the_record_of_a_killed_one() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let id = SessionId::new(7);
+    let mut process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.turn()?;
+    until_kept(&home, id.as_str())?;
+    process.kill().map_err(said)?; // SIGKILL
+    process.wait().map_err(said)?;
+
+    let directories = || -> Tried<Vec<PathBuf>> {
+        let mut left = entries(home.places.running())?;
+        left.retain(|entry| entry.is_dir());
+        Ok(left)
+    };
+    let left = directories()?;
+    same("what the killed process left", left.len(), 1)?;
+    let mut other = home.open(home.new_session())?;
+    let now = directories()?;
+    check(
+        now.len() == 1 && now != left,
+        "one directory, a new one",
+        &now,
+    )?;
+    other.end()?;
+
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.turn()?;
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let messages = request.body["messages"].as_array().map(Vec::len);
+    same("messages of the request", messages, Some(3))?;
+    ui.end()
+}
+
+pub(crate) fn cp11_continued_session_has_forgotten_the_conversation() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(
+        &root,
+        [
+            bash("echo remembered > file; cat file"),
+            Reply::Message(vec![Block::Text("the first answer")]),
+            Reply::Message(vec![Block::Text("the second answer")]),
+            bash("sleep 1000"),
+        ],
+    )?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.end()?;
+    let mut again = home.open(Open::Existing(ui.id.clone()))?;
+    let items = |session: &Session| -> Vec<Item> {
+        let items = session.transcript().iter();
+        items.map(|(_, item)| item.clone()).collect()
+    };
+    same("the transcript", items(&again.session), items(&ui.session))?;
+    again.turn()?;
+    let said_now = words(&again.session);
+    same(
+        "both turns",
+        said_now.iter().map(String::as_str).collect(),
+        vec![
+            &*format!("PieCrust: {NO_GIT}"),
+            "> go on",
+            "the first answer",
+            "> go on",
+            "the second answer",
+        ],
+    )?;
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let sent = request.body["messages"].to_string();
+    check(
+        sent.contains("remembered") && sent.contains("the first answer"),
+        "what the model is told",
+        sent,
+    )?;
+
+    // Nor what was said in a turn that the end of the session cut off.
+    let cut_off = |session: &Session| words(session).contains(&"> cut off".to_owned());
+    again.submit("cut off")?;
+    again.until(cut_off)?;
+    again.end()?;
+    let mut last = home.open(Open::Existing(ui.id))?;
+    check(cut_off(&last.session), "the last prompt", &last.session)?;
+    last.end()
+}
+
+pub(crate) fn cp11_prompts_that_come_back_hold_the_link() -> Tried {
+    const PROMPTS: usize = 40;
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    home.node(&harness(&root, "exec sleep 1000")?)?;
+    let prompt = "x".repeat(MAX_PROMPT);
+    let send_all = |ui: &Ui| -> Tried {
+        (0..PROMPTS).try_for_each(|_| ui.send(Command::Submit(prompt.clone())))
+    };
+    let come_back = |ui: &mut Ui, prompts: usize| -> Tried {
+        let mut back = 0;
+        while back < prompts {
+            back += usize::from(ui.next()? == Update::Returned(prompt.clone()));
+        }
+        Ok(())
+    };
+
+    // pi never confirms the abort, and until then the session takes no prompt. Both sides have
+    // much to write, and neither may wait for the other to read first.
+    let mut ui = home.open(home.new_session())?;
+    ui.submit("go on")?;
+    ui.send(Command::Abort)?;
+    send_all(&ui)?;
+    come_back(&mut ui, PROMPTS)?;
+    ui.end()?;
+
+    // A session process that stands still takes nothing at all. The UI need not keep it all.
+    let id = SessionId::new(11);
+    let mut process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let pid = process.id().to_string();
+    outside("/bin/kill", &["-STOP", &pid], &root.0)?;
+    send_all(&ui)?;
+    come_back(&mut ui, 1)?;
+    process.kill().map_err(said)?; // SIGKILL
+    process.wait().map_err(said)?;
+    come_back(&mut ui, PROMPTS - 1)
+}
+
+/// The same program under another signature, or with one more byte, is another file, as after a new
+/// build.
+fn other_build(root: &Root, config: &Config) -> Tried<Config> {
+    let program = root.0.join("other-build");
+    fs::copy(&config.program, &program).map_err(said)?;
+    if cfg!(target_os = "macos") {
+        let name = program.to_str().ok_or("not UTF-8")?;
+        let sign = ["--force", "--sign", "-", "--identifier", "other", name];
+        outside("/usr/bin/codesign", &sign, &root.0)?;
+    } else {
+        let copy = fs::OpenOptions::new().append(true).open(&program);
+        copy.and_then(|mut copy| copy.write_all(b"\n"))
+            .map_err(said)?;
+    }
+    Ok(Config {
+        program,
+        ..config.clone()
+    })
+}
+
+pub(crate) fn cp11_process_of_another_build_is_not_noticed() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let mut old = home.open(home.new_session())?;
+    old.turn()?;
+
+    // Another number alone is enough, and then nothing but the end is understood.
+    let (hello, token) = hello(&home, &old.id)?;
+    let mut raw = Raw::connect(&home, &old.id)?;
+    let mut newer = hello.clone();
+    newer.protocol += 1;
+    raw.send(&ToSession::Hello {
+        hello: newer,
+        token: token.clone(),
+    })?;
+    same("the answer", raw.receive()?, Some(ToUi::Hello(hello)))?;
+    raw.send(&ToSession::Submit("not understood".to_owned()))?;
+    same("after a prompt", raw.receive()?, None)?;
+
+    let config = other_build(&root, &home.config)?;
+    let link = connect(config, Some(Open::Existing(old.id.clone())));
+    let next = || link.updates.recv_timeout(PATIENCE).map_err(said);
+    same("the first update", next()?, Update::OtherBuild)?;
+    let prompt = Command::Submit("kept".to_owned());
+    link.commands.try_send(prompt).map_err(said)?;
+    same("a prompt", next()?, Update::Returned("kept".to_owned()))?;
+    same("the session goes on", old.session.turn(), Turn::Idle)?;
+    old.turn()?;
+
+    link.commands.try_send(Command::Restart).map_err(said)?;
+    old.until_turn(Turn::Ended)?;
+    let Update::Attached { id, session, .. } = next()? else {
+        return Err("not attached after the restart".to_owned());
+    };
+    same("the session", id, old.id)?;
+    same("the conversation", words(&session), words(&old.session))?;
+    link.commands.try_send(Command::End).map_err(said)
+}
+
+/// A harness that counts aloud, each number in a write of its own, until it gets a prompt. Then
+/// it says one last thing and rests.
+fn counting(root: &Root) -> Tried<PathBuf> {
+    harness(
+        root,
+        r#"say() { echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"'"$1"'"}'; }
+        i=0; while :; do i=$((i + 1)); say $i; done &
+        read -r prompt
+        kill $!; wait
+        say 'the end'
+        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        echo '{"type":"agent_start"}'
+        echo '{"type":"agent_settled","aborted":false}'
+        exec sleep 1000"#,
+    )
+}
+
+/// Reads as many messages as no UI may be behind, with what the system keeps of a connection.
+fn read_past_the_limit(raw: &mut Raw) -> Tried {
+    for _ in 0..3000 {
+        check(
+            matches!(raw.receive()?, Some(ToUi::Events { .. })),
+            "events",
+            &raw.stream,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp11_ui_that_does_not_read_holds_the_session() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    home.node(&counting(&root)?)?;
+    let ui = home.open(home.new_session())?;
+    let mut deaf = Raw::attach(&home, &ui.id)?;
+    let mut reads = Raw::attach(&home, &ui.id)?;
+    // This one does not notice.
+    read_past_the_limit(&mut reads)?;
+    // Only some of it was kept for the one that did not read, and then it was cut.
+    let mut kept = 0;
+    while let Some(message) = deaf.receive()? {
+        check(matches!(message, ToUi::Events { .. }), "events", &message)?;
+        kept += 1;
+    }
+    check(kept < 3000, "messages kept", kept)?;
+    reads.send(&ToSession::End)?;
+    home.wait_for_the_end(&ui.id)
+}
+
+pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    home.node(&counting(&root)?)?;
+    let mut sleeps = home.open(home.new_session())?;
+    let mut reads = Raw::attach(&home, &sleeps.id)?;
+    read_past_the_limit(&mut reads)?;
+    reads.send(&ToSession::Submit("stop".to_owned()))?;
+    // Now the only UI is one that was cut and has not come back, and the session rests. It has
+    // to wait.
+    drop(reads);
+    let id = sleeps.id.clone();
+    until_kept(&home, &id)?;
+    // It is given what was on its way when it was cut, and then the whole session.
+    sleeps.id.clear();
+    while sleeps.id.is_empty() {
+        sleeps.next()?;
+    }
+    sleeps.until(|session| notices(session).last() == Some(&"the end"))?;
+    let late = home.open(Open::Existing(id))?;
+    same("the two", &sleeps.session, &late.session)?;
+    sleeps.end()
+}
+
+pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    // As fast as it can, and long enough that the loop is always behind.
+    home.node(&harness(
+        &root,
+        r#"exec yes "{\"type\":\"extension_ui_request\",\"id\":\"1\",\"method\":\"notify\",\"message\":\"$(printf '%4000s' x)\"}""#,
+    )?)?;
+    let mut ui = home.open(home.new_session())?;
+    // Until the pipe and the queue behind it are full.
+    for _ in 0..100 {
+        ui.next()?;
+    }
+    // Other tests run beside this one, so one slow time says nothing. The whole session is
+    // written by its first byte; to read it is slow in a debug build, and has nothing to do with
+    // the flood.
+    let mut waited = Vec::new();
+    for _ in 0..3 {
+        let (hello, token) = hello(&home, &ui.id)?;
+        let begin = Instant::now();
+        let mut raw = Raw::connect(&home, &ui.id)?;
+        raw.send(&ToSession::Hello { hello, token })?;
+        check(raw.receive()?.is_some(), "the hello", &raw.stream)?;
+        raw.stream.read_exact(&mut [0]).map_err(said)?;
+        waited.push(begin.elapsed());
+    }
+    let second = Duration::from_secs(1);
+    check(waited.iter().any(|one| *one < second), "waited", waited)?;
+    Raw::attach(&home, &ui.id)?.send(&ToSession::End)?;
+    home.wait_for_the_end(&ui.id)
+}
+
+pub(crate) fn cp11_ui_goes_on_after_a_gap_in_the_events() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    // The test plays the session process: it holds the lock, and a token lies beside its socket.
+    let id = SessionId::new(11);
+    let (lock, token) = (home.places.lock(&id), home.places.token(&id));
+    for file in [&lock, &token] {
+        fs::create_dir_all(file.parent().ok_or("no parent")?).map_err(said)?;
+    }
+    let lock = fs::File::create(lock).map_err(said)?;
+    lock.lock().map_err(said)?;
+    fs::write(token, Token::new([7; 32]).as_str()).map_err(said)?;
+    let listener = UnixListener::bind(home.places.socket(&id)).map_err(said)?;
+    let (hello, _) = hello(&home, id.as_str())?;
+    let whole = |next, notice: &str| {
+        let mut session = Session::default();
+        drop(step(&mut session, Event::Notice(notice.to_owned())));
+        ToUi::Attached(Box::new(Attached {
+            id: id.clone(),
+            workspace: Text::new("ws"),
+            next,
+            session,
+        }))
+    };
+    let notice = |first, text: &str| ToUi::Events {
+        first,
+        events: vec![Event::Notice(text.to_owned())],
+    };
+    let link = connect(home.config.clone(), Some(Open::Existing(id.to_string())));
+    let greet = |messages: [ToUi; 3]| -> Tried<Raw> {
+        let mut raw = Raw::new(listener.accept().map_err(said)?.0)?;
+        for message in [ToUi::Hello(hello.clone())].into_iter().chain(messages) {
+            let bytes = piecrust_protocol::encode(&message).map_err(said)?;
+            raw.stream.write_all(&bytes).map_err(said)?;
+        }
+        Ok(raw)
+    };
+    // Number 6 is missing.
+    let _first = greet([whole(5, "whole"), notice(5, "five"), notice(7, "seven")])?;
+    let _second = greet([whole(8, "again"), notice(8, "eight"), notice(9, "nine")])?;
+    let mut seen = Vec::new();
+    while seen.len() < 5 {
+        seen.push(match link.updates.recv_timeout(PATIENCE).map_err(said)? {
+            Update::Attached { session, .. } => format!("{:?}", notices(&session)),
+            Update::Event(Event::Notice(text)) => text,
+            other => return Err(format!("{other:?} after {seen:?}")),
+        });
+    }
+    let expected = ["[\"whole\"]", "five", "[\"again\"]", "eight", "nine"];
+    same("updates", seen, expected.map(str::to_owned).to_vec())
+}
+
+fn notices(session: &Session) -> Vec<&str> {
+    let items = session.transcript().iter();
+    items
+        .filter_map(|(_, item)| match item {
+            Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn cp11_connection_without_the_token_is_answered() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    let mut ui = home.open(home.new_session())?;
+    let (hello, token) = hello(&home, &ui.id)?;
+    let greeting = |token: Token| ToSession::Hello {
+        hello: hello.clone(),
+        token,
+    };
+    let wrong = [
+        encoded(&greeting(Token::new([0; 32])))?,
+        encoded(&ToSession::End)?,
+        encoded(&ToSession::Submit("let me in".to_owned()))?,
+        // More than a hello can have, promised or sent.
+        u32::try_from(MAX_HELLO + 1)
+            .map_err(said)?
+            .to_be_bytes()
+            .to_vec(),
+        b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+        // The right token, and more before it was accepted.
+        [
+            encoded(&greeting(token.clone()))?,
+            encoded(&ToSession::End)?,
+        ]
+        .concat(),
+    ];
+    for bytes in wrong {
+        let mut raw = Raw::connect(&home, &ui.id)?;
+        raw.stream.write_all(&bytes).map_err(said)?;
+        let mut answer = Vec::new();
+        // An error is an end too: the other side left without reading everything.
+        drop(raw.stream.read_to_end(&mut answer));
+        same("the answer", answer, Vec::new())?;
+    }
+    // Nobody who says nothing keeps the others out.
+    let silent: Tried<Vec<Raw>> = (0..9).map(|_| Raw::connect(&home, &ui.id)).collect();
+    let mut late = home.open(Open::Existing(ui.id.clone()))?;
+    drop(silent?);
+    ui.turn()?;
+    late.until_turn(Turn::Waiting)?;
+    late.until_turn(Turn::Idle)?;
+    same(
+        "the session",
+        words(&late.session),
+        vec![
+            format!("PieCrust: {NO_GIT}"),
+            "> go on".to_owned(),
+            "done".to_owned(),
+        ],
+    )?;
+    ui.end()
+}
+
+fn encoded(message: &ToSession) -> Tried<Vec<u8>> {
+    piecrust_protocol::encode(message).map_err(said)
+}
+
+pub(crate) fn cp11_prompts_without_end_stop_the_session() -> Tried {
+    const PROMPTS: usize = 200;
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    // A harness that reads nothing, so that every prompt has to be kept somewhere.
+    home.node(&harness(&root, "exec sleep 1000")?)?;
+    let mut ui = home.open(home.new_session())?;
+    let long = "x".repeat(8 << 10);
+    let mut raw = Raw::attach(&home, &ui.id)?;
+    let (mut taken, mut returned) = (0, 0);
+    for _ in 0..PROMPTS {
+        raw.send(&ToSession::Submit(long.clone()))?;
+        match raw.receive()? {
+            Some(ToUi::Events { .. }) => taken += 1,
+            Some(ToUi::Returned(text)) if text == long => returned += 1,
+            other => return Err(format!("{other:?} after {taken} and {returned}")),
+        }
+    }
+    check(
+        taken > 0 && returned > PROMPTS / 2,
+        "taken",
+        (taken, returned),
+    )?;
+    // One that is too long never gets as far, and a second hello ends the connection.
+    raw.send(&ToSession::Submit("y".repeat(MAX_PROMPT + 1)))?;
+    check(
+        matches!(raw.receive()?, Some(ToUi::Returned(_))),
+        "a prompt that is too long",
+        &raw.stream,
+    )?;
+    raw.send(&ToSession::Hello {
+        hello: hello_again(&home, &ui)?,
+        token: Token::new([0; 32]),
+    })?;
+    same("after a second hello", raw.receive()?, None)?;
+    // The session has survived all of it.
+    ui.until_turn(Turn::Waiting)?;
+    ui.end()
+}
+
+fn hello_again(home: &Home, ui: &Ui) -> Tried<piecrust_protocol::Hello> {
+    hello(home, &ui.id).map(|(hello, _)| hello)
+}
+
+pub(crate) fn cp11_start_that_fails_gives_no_reason() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    let config = || home.config.clone();
+    let said_once = |what: &str, told: Vec<String>, expected: &[&str]| {
+        let whole = matches!(&*told, [one] if expected.iter().all(|part| one.contains(part)));
+        check(whole, what, told)
+    };
+
+    let mut missing = config();
+    missing.program = root.0.join("piecrust-session");
+    let build = "cargo build --workspace";
+    said_once(
+        "no program",
+        told(missing, home.new_session())?,
+        &["piecrust-session", build],
+    )?;
+    let beside = Config::beside_this_program().err();
+    check(
+        beside
+            .as_ref()
+            .is_some_and(|problem| problem.contains(build)),
+        "nothing beside this program",
+        beside,
+    )?;
+
+    // One name less than the longest path that a socket can have fits, and is tested by every
+    // other test here.
+    let mut long = config();
+    long.home = root.0.join("h".repeat(100));
+    fs::create_dir(&long.home).map_err(said)?;
+    said_once(
+        "a long home",
+        told(long, home.new_session())?,
+        &["홈 폴더의 경로가 길어서"],
+    )?;
+
+    let unknown = Open::Existing("0123456789abcdef".to_owned());
+    said_once(
+        "no such session",
+        told(config(), unknown)?,
+        &["세션이 없습니다"],
+    )?;
+    let forged = Open::Existing("../../../../tmp/x".to_owned());
+    said_once("no id", told(config(), forged)?, &["세션이 없습니다"])?;
+
+    let workspace = root.0.join("not there");
+    said_once(
+        "no workspace",
+        told(config(), Open::New(workspace.clone()))?,
+        &["not there"],
+    )?;
+
+    // Refused by the session process itself, after the UI has connected.
+    let policy = home.places.policy(&home.place.path("ws"));
+    let private = home.places.kept().strip_prefix(&root.0).map_err(said)?;
+    home.place.private(private.to_str().ok_or("not UTF-8")?)?;
+    fs::create_dir_all(&policy).map_err(said)?;
+    outside(
+        "/bin/chmod",
+        &["-R", "go=", policy.to_str().ok_or("not UTF-8")?],
+        &root.0,
+    )?;
+    fs::write(policy.join("policy.toml"), "read_path = []\n").map_err(said)?;
+    said_once(
+        "a policy that is not understood",
+        told(config(), home.new_session())?,
+        &["'read_path'라는 설정은 없습니다"],
+    )
+}
+
+pub(crate) fn cp11_list_shows_another_session_than_there_is() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let mut old = home.open(home.new_session())?;
+    old.submit(&format!("the first {}", "x".repeat(1000)))?;
+    old.until_turn(Turn::Idle)?;
+    old.end()?;
+    home.wait_for_the_end(&old.id)?;
+    // Nobody ever said anything in this one.
+    let mut empty = home.open(home.new_session())?;
+    let shown = list(&mut empty)?;
+    same("both", shown.len(), 2)?;
+    let entry = |id: &str| {
+        let found = shown.iter().find(|entry| entry.id.as_str() == id);
+        found.ok_or(format!("{id} is missing from {shown:#?}"))
+    };
+    let (first, second) = (entry(&old.id)?, entry(&empty.id)?);
+    same("running", (first.running, second.running), (false, true))?;
+    let workspace = home.place.text("ws");
+    same("the workspace", first.workspace.as_str(), &*workspace)?;
+    let prompt = first.first_prompt.as_str();
+    check(
+        prompt.starts_with("the first xxx") && prompt.len() == 200,
+        "the beginning of the prompt",
+        prompt,
+    )?;
+    same("no prompt", second.first_prompt.as_str(), "")?;
+    check(
+        second.last_used >= first.last_used && first.last_used > 1_700_000_000,
+        "the times",
+        &shown,
+    )?;
+    let empty_id = empty.id.clone();
+    empty.end()?;
+    home.wait_for_the_end(&empty_id)?;
+
+    // What lies there and is no session hides nothing.
+    let sessions = home.places.sessions();
+    fs::create_dir(sessions.join("not a session")).map_err(said)?;
+    fs::create_dir(sessions.join("ffffffffffffffff")).map_err(said)?;
+    fs::write(sessions.join("ffffffffffffffff/about.json"), "{").map_err(said)?;
+    // A UI may begin with the list.
+    let link = connect(home.config.clone(), None);
+    link.commands
+        .try_send(Command::ListSessions)
+        .map_err(said)?;
+    let first = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    let Update::Sessions(shown) = first else {
+        return Err(format!("no list: {first:?}"));
+    };
+    let ids: Vec<&str> = shown.iter().map(|entry| entry.id.as_str()).collect();
+    same("after the empty one is over", ids, vec![&*old.id])?;
+    let open = Command::Open(Open::Existing(old.id.clone()));
+    link.commands.try_send(open).map_err(said)?;
+    let mut ui = Ui::attached(link)?;
+    ui.end()
+}

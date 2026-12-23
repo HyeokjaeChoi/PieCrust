@@ -59,6 +59,26 @@ pub enum PathError {
     ShortName,
 }
 
+impl fmt::Display for PathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLong => "4096바이트보다 깁니다",
+            Self::ControlCharacter => "제어 문자가 들어 있습니다",
+            Self::NotAbsolute => "절대 경로로 적으세요",
+            Self::EmptyComponent => "'/'가 겹치거나 끝에 남아 있습니다",
+            Self::DotComponent => "'.'이나 '..' 없이 적으세요",
+            Self::Alias => "다른 이름으로 가는 경로입니다. 실제 경로로 적으세요",
+            Self::NetworkOrDevice => "네트워크나 장치의 경로는 쓸 수 없습니다",
+            Self::ForbiddenCharacter(character) => {
+                return write!(f, "'{character}' 글자는 쓸 수 없습니다");
+            }
+            Self::TrailingDotOrSpace => "이름이 점이나 공백으로 끝납니다",
+            Self::ReservedName => "Windows가 장치에 쓰는 이름입니다",
+            Self::ShortName => "줄인 이름입니다. 원래 이름으로 적으세요",
+        })
+    }
+}
+
 /// Why a path is not allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathDenial {
@@ -335,6 +355,28 @@ pub(crate) const IGNORABLE: [RangeInclusive<char>; 17] = [
     '\u{e0000}'..='\u{e0fff}',
 ];
 
+/// Whether a commit that adds or changes this path would touch a file that the sandbox closes: a
+/// `.env` file, or something in or around a path of `denied`. Every path is relative to the
+/// workspace and has `/` between its names.
+///
+/// Code inside can neither read nor write such a file, but it can commit any name. The next git
+/// command of the user then puts the committed content in the file's place, or commits what is in
+/// the file, where code inside can read it.
+pub fn commit_touches_closed(path: &str, denied: &[String]) -> bool {
+    let is_env = |name: &str| {
+        // The sandbox leaves these three open, in this spelling.
+        let example = matches!(name, ".env.example" | ".env.sample" | ".env.template");
+        let folded = fold(name).unwrap_or_default();
+        let env = folded.strip_prefix(".env");
+        !example && env.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    let names = |path: &str| path.split('/').map(fold).collect::<Vec<_>>();
+    let folded = names(path);
+    path.split('/').any(is_env)
+        // Also a file in the place of a folder that a denied path is in.
+        || denied.iter().any(|denied| folded.iter().zip(&names(denied)).all(may_be_same))
+}
+
 /// How far `root` covers `path`. The order matters: the best cover wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Cover {
@@ -344,10 +386,12 @@ enum Cover {
     Exact,
 }
 
+/// Whether some file system takes two folded names for the same.
+fn may_be_same((one, other): (&Option<String>, &Option<String>)) -> bool {
+    one.is_none() || other.is_none() || one == other
+}
+
 fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
-    let may_be_same = |(root, name): (&Option<String>, &Option<String>)| {
-        root.is_none() || name.is_none() || root == name
-    };
     if path.names.starts_with(&root.names) {
         Cover::Exact
     } else if root.folded.len() <= path.folded.len()

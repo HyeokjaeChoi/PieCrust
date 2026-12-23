@@ -85,7 +85,12 @@ pub(crate) fn cp06_llm_key_is_found_inside_the_sandbox() -> Tried {
                 files.push_str(&String::from_utf8_lossy(&fs::read(file).map_err(said)?));
             }
         }
-        let processes = outside("/bin/ps", &["-axEww", "-o", "command"], Path::new("/"))?;
+        let all = if cfg!(target_os = "macos") {
+            "-axEww"
+        } else {
+            "axeww"
+        };
+        let processes = outside("/bin/ps", &[all, "-o", "command"], Path::new("/"))?;
         for (what, text) in [
             ("the environment inside", output(&session)?),
             ("what the user sees", format!("{session:?}")),

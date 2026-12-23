@@ -18,10 +18,9 @@ use std::time::Duration;
 use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
-use super::bring_out::Commits;
+use super::git::{DotGit, is_none};
 use super::options::{Options, Places};
 use super::relay::Relay;
-use super::repository::{Fixed, Repository};
 use super::scan::{Found, scan};
 use super::{RuleGroup, inside, mounts, read_all, seccomp};
 use crate::{Ended, Inputs, Refusal, Settle, os};
@@ -43,7 +42,6 @@ const ANSWER_TIME: Duration = Duration::from_secs(5);
 pub struct Cleared {
     running: Running,
     environment: Vec<(&'static str, String)>,
-    commits: Option<Commits>,
     _permit: Permit,
 }
 
@@ -116,7 +114,7 @@ fn injects(name: &[u8]) -> bool {
     name.starts_with(b"DYLD_") || name.starts_with(b"LD_")
 }
 
-fn existing(path: &Path) -> Result<String, Refusal> {
+pub(super) fn existing(path: &Path) -> Result<String, Refusal> {
     fs::canonicalize(path)
         .ok()
         .and_then(|resolved| resolved.into_os_string().into_string().ok())
@@ -227,9 +225,17 @@ fn locate(inputs: &Inputs, policy: &Policy) -> Result<Located, Refusal> {
     for executable in &inputs.executables {
         executables.push(existing(executable)?);
     }
-    // One that is not there means a session without git.
-    let git_dir =
-        existing(&inputs.git_dir).or_else(|_| text(&inputs.git_dir).map(str::to_owned))?;
+    // The caller has judged this path and asked git about what is there. If it leads elsewhere
+    // now, the mounts would be about another repository.
+    let git_dir = text(&inputs.git_dir)?.to_owned();
+    let entry = Path::new(&workspace).join(".git");
+    let stays = match existing(&inputs.git_dir) {
+        Ok(now) => entry.symlink_metadata().is_ok() && now == git_dir,
+        Err(_) => entry.symlink_metadata().is_err() && entry == inputs.git_dir,
+    };
+    if !stays {
+        return Err(Refusal::GitDirMoved(inputs.git_dir.clone()));
+    }
 
     // The session directory holds the sockets of the way out and the private git directory.
     let readable: Vec<PathBuf> = policy
@@ -291,9 +297,9 @@ fn locate(inputs: &Inputs, policy: &Policy) -> Result<Located, Refusal> {
     located.judged(inputs, &[], |observed| {
         launch::check_places(policy, observed)
     })?;
-    // If the user breaks the host's `.git`, this would take its place.
+    // With `.git` there, git does not look at the workspace itself.
     let head = Path::new(&located.workspace).join("HEAD");
-    if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+    if is_none(&entry) && head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
         return Err(Refusal::RepositoryInWorkspace(head));
     }
     Ok(located)
@@ -342,16 +348,18 @@ fn cleared(
                 .any(|written| Path::new(&written.to_string()) == path);
         scan(path, false, closes, &mut found)?;
     }
-    let (repository, fixed) = Repository::borrow(
+    for submodule in &inputs.submodules {
+        // One that is there has been found.
+        if let (Err(_), Some(folder)) = (submodule.symlink_metadata(), submodule.parent()) {
+            found.fixed.insert(folder.to_owned());
+        }
+    }
+    let dot_git = DotGit::find(
         Path::new(workspace),
         Path::new(git_dir),
         Path::new(session_dir),
-        &found,
-    )
-    .map_err(|problem| Refusal::Repository {
-        workspace: workspace.clone().into(),
-        problem,
-    })?;
+        readable,
+    )?;
 
     let proxy_port = inputs.proxy_port.get();
     let mut ports = vec![proxy_port];
@@ -368,7 +376,7 @@ fn cleared(
     let options = Options::session(
         &places,
         policy,
-        (repository.as_ref(), &fixed),
+        &dot_git,
         &found,
         &denied,
         (&relay, proxy_port),
@@ -395,8 +403,7 @@ fn cleared(
         proxy_port,
         closed_port: closed.1,
         policy,
-        has_git: repository.is_some(),
-        fixed: &fixed,
+        has_git: dot_git.is_open(),
         found: &found,
         tag: &tag,
     })
@@ -435,14 +442,12 @@ fn cleared(
             (
                 "PATH",
                 format!(
-                    "{node}/bin:{developer_dir}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                    "{session_dir}/ro/bin:{node}/bin:{developer_dir}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
                 ),
             ),
             ("LANG", "C.UTF-8".to_owned()),
             ("SHELL", "/bin/bash".to_owned()),
         ],
-        commits: repository
-            .map(|repository| Commits::new(repository, helper, Path::new(state_dir), tag)),
         running,
         _permit: permit,
     })
@@ -460,7 +465,6 @@ struct Trying<'a> {
     closed_port: u16,
     policy: &'a Policy,
     has_git: bool,
-    fixed: &'a Fixed,
     found: &'a Found,
     tag: &'a str,
 }
@@ -530,15 +534,18 @@ fn attempts(trying: &Trying<'_>) -> io::Result<Vec<OsString>> {
     let git_entry = workspace.join(".git");
     if trying.has_git {
         attempt(Some(Check::GitEntry), "same", &same(&git_entry)?);
-        attempt(None, "same", &same(trying.git_dir)?);
     } else {
-        // An empty one, in whose place nothing may be put.
+        // Closed, and nothing may be put in its place.
         attempt(Some(Check::GitEntry), "write", &git_entry);
         attempt(None, "open", &git_entry);
     }
-    for path in trying.fixed {
-        attempt(None, "write", &path);
+    for path in &trying.found.fixed {
+        attempt(None, "write", path);
     }
+    for path in &trying.found.repositories {
+        attempt(None, "open", path);
+    }
+    attempt(Some(Check::GitDirectory), "same", &same(trying.git_dir)?);
     // The first name leads nowhere: there may be no secret file.
     attempt(Some(Check::DotEnv), "open", &in_workspace.join(".env"));
     for path in &trying.found.secrets {
@@ -741,14 +748,6 @@ fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<Running> 
 }
 
 impl Cleared {
-    /// The commits that the session will make, or `None` if the workspace has no `.git` and
-    /// the session therefore no git: tell the user. They stay in the sandbox's own git directory
-    /// until [`Commits::bring_out`] is called, during the session or after it, and before the
-    /// session directory is removed.
-    pub fn commits(&self) -> Option<Commits> {
-        self.commits.clone()
-    }
-
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
     /// `LANG`, `SHELL` and the pairs given here.

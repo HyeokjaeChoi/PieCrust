@@ -5,24 +5,32 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use piecrust_boundary::Ended;
+use piecrust_client::Open;
 use piecrust_core::{Item, Session, Turn};
+use piecrust_protocol::SessionId;
 
 use super::fixture::{
-    Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, listener, named_pipe,
+    NO_GIT, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, named_pipe,
     on_runtime, output, outside, patiently, said, same,
 };
+use super::ui::{Home, UI_PROCESS, words};
 
 /// The first argument of the process that plays the session process below.
 pub(crate) const SESSION_PROCESS: &str = "be-the-session-process";
 
-/// From `<sys/fcntl.h>`.
-const O_NONBLOCK: i32 = 0x4;
+/// From `<fcntl.h>`.
+const O_NONBLOCK: i32 = if cfg!(target_os = "linux") {
+    0o4000
+} else {
+    0x4
+};
 
 /// Three descendants that an ended parent does not take along: one that ignores the hangup,
 /// one in its own process group, one in its own session after a double fork.
@@ -50,8 +58,23 @@ async fn up(root: &Root) -> Tried<File> {
     listen(root.0.join("a/ws/alive")).await
 }
 
+/// Whether a process holds the named pipe at this moment. If one does, there is nothing to read
+/// yet, and otherwise nothing at all.
+fn held(pipe: PathBuf) -> Tried<bool> {
+    let read = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(pipe)
+        .and_then(|mut pipe| pipe.read(&mut [0]));
+    match read {
+        Ok(0) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
+        other => Err(said(other)),
+    }
+}
+
 /// What PieCrust itself tells the user.
-fn announced(session: &Session) -> Vec<&str> {
+pub(crate) fn announced(session: &Session) -> Vec<&str> {
     let items = session.transcript().iter();
     items
         .filter_map(|(_, item)| match item {
@@ -61,18 +84,14 @@ fn announced(session: &Session) -> Vec<&str> {
         .collect()
 }
 
-/// The other half of the tests below: this process runs a turn like the product, and is ended from
-/// outside.
+/// The other half of the tests below: this process runs a turn and is then killed.
 pub(crate) fn be_the_session_process(root: &Path) -> Tried {
     let root = Root(root.to_owned());
     let place = Place::new(&root, "a", [bash(DESCENDANTS)])?;
-    // The other half looks at what is left, and removes it.
-    std::mem::forget(root);
     on_runtime(async {
-        let session =
-            piecrust_session::one_session(place.inputs()?, "go on".to_owned(), io::sink());
-        let (_, written) = session.await.map_err(|error| error.to_string())?;
-        written.map_err(said)
+        let open = place.open().await?;
+        open.turn().await?;
+        Err("the session process was not killed".to_owned())
     })
 }
 
@@ -125,7 +144,18 @@ pub(crate) fn cp08_files_of_a_killed_session_stay() -> Tried {
         session.kill().map_err(said)?; // SIGKILL
         session.wait().map_err(said)?;
         same("alive", &*hear(alive).await?, "")?;
+        // Something that has outlived it locks what it can open from inside.
+        let taken = File::open(killed.first().ok_or("no directory")?).map_err(said)?;
+        taken.lock().map_err(said)?;
+        // And a start was cut short between the directory and its lock.
+        let stale = place.path("r").join("0123456789abcdef.lock");
+        fs::write(&stale, "").map_err(said)?;
         let next = place.open().await?;
+        check(
+            !stale.exists(),
+            "a lock without a directory",
+            "is still there",
+        )?;
         let mut both = vec![living.directory.clone(), next.directory.clone()];
         both.sort();
         same(
@@ -136,25 +166,46 @@ pub(crate) fn cp08_files_of_a_killed_session_stay() -> Tried {
         living.end().await?;
         next.end().await?;
         // Something of the killed one could still know its port.
-        same("ports", place.ports()?.lines().count(), 1)
+        same("ports", place.ports()?.lines().count(), 1)?;
+        same(
+            "what is left",
+            entries(&place.path("r"))?,
+            vec![place.path("r/ports")],
+        )
     })
 }
 
 pub(crate) fn cp08_stopped_session_process_leaves_something_behind() -> Tried {
-    for signal in ["INT", "TERM", "HUP"] {
-        let root = Root::new()?;
-        let mut session = session_process(&root)?;
-        on_runtime(async {
-            let alive = up(&root).await?;
-            let id = session.id().to_string();
-            outside("/bin/kill", &["-s", signal, &id], Path::new("/"))?;
-            let ended = patiently("the session process runs on", move || session.wait()).await?;
-            check(ended.code().is_some(), signal, ended)?;
-            same("alive", &*hear(alive).await?, "")?;
-            same(signal, entries(&root.0.join("a/r"))?, vec![])
-        })?;
+    let root = Root::new()?;
+    let home = Home::new(&root, vec![bash(DESCENDANTS); 3])?;
+    for name in ["alive", "ready"] {
+        named_pipe(&home.place.path("ws").join(name))?;
     }
-    Ok(())
+    let id = SessionId::new(8);
+    for signal in ["INT", "TERM", "HUP"] {
+        let mut process = home.serve(&id, signal == "INT")?;
+        let mut ui = home.open(Open::Existing(id.to_string()))?;
+        ui.submit(signal)?;
+        let alive = on_runtime(async {
+            let ready = listen(home.place.path("ws/ready")).await?;
+            same("ready", &*hear(ready).await?, "up\n")?;
+            listen(home.place.path("ws/alive")).await
+        })?;
+        let number = process.id().to_string();
+        outside("/bin/kill", &["-s", signal, &number], &root.0)?;
+        // Whoever is attached sees the end, and what was said stays.
+        ui.until_turn(Turn::Ended)?;
+        let ended = process.wait().map_err(said)?;
+        check(ended.success(), signal, ended)?;
+        same("alive", &*on_runtime(hear(alive))?, "")?;
+        same(signal, entries(home.places.running())?, vec![])?;
+    }
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let mut kept = words(&ui.session);
+    kept.retain(|line| line.starts_with('>'));
+    let expected: [String; 3] = ["> INT", "> TERM", "> HUP"].map(str::to_owned);
+    same("the conversation", kept, expected.into())?;
+    ui.end()
 }
 
 pub(crate) fn cp08_dropped_session_leaves_its_files() -> Tried {
@@ -176,7 +227,7 @@ pub(crate) fn cp08_dropped_session_leaves_its_files() -> Tried {
         let [directory] = &*directories else {
             return Err(format!("not one session directory: {directories:?}"));
         };
-        let lock = File::open(directory).map_err(said)?;
+        let lock = File::open(directory.with_extension("lock")).map_err(said)?;
         drop(started);
         // Whoever ends the session lets go of the lock when all is done.
         patiently("nobody ends the session", move || lock.lock()).await?;
@@ -220,7 +271,7 @@ pub(crate) fn cp08_files_of_a_session_outlive_it() -> Tried {
         let now = vec![open.directory.clone()];
         same("after the next start", place.session_directories()?, now)?;
         let told = announced(&open.handle.session().borrow()).join("\n");
-        same("what the user is told then", &*told, "")?;
+        same("what the user is told then", &*told, NO_GIT)?;
         open.end().await.map(drop)
     })
 }
@@ -230,9 +281,8 @@ pub(crate) fn cp08_session_gets_a_port_that_a_survivor_knows() -> Tried {
     let root = Root::new()?;
     let place = Place::new(&root, "a", [])?;
     place.private("r")?;
-    // The system gives one port after the other, from 49152 to the last one and round again.
-    let (_, given) = listener()?;
-    let known = (1..=100).map(|next| 49_152 + (given - 49_152 + next) % 16_384);
+    // All but every 32nd of those that a system gives: macOS one after the other, Linux by chance.
+    let known = (32_768..=u16::MAX).filter(|port| port % 32 != 0);
     let known: BTreeSet<u16> = known.collect();
     let text: String = known.iter().map(|port| format!("{port}\n")).collect();
     fs::write(place.path("r/ports"), &text).map_err(said)?;
@@ -276,6 +326,13 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         let (session, token, port) = (open.handle.session(), open.token.clone(), open.port);
         open.submit("go on").await?;
         // Nobody asked for the end: the session noticed it.
+        if cfg!(target_os = "linux") {
+            // The watcher is out of reach there, and the kernel ends all when it ends.
+            same("ended", open.over().await?, Ended::Exited(137))?;
+            same("alive", held(place.path("ws/alive"))?, false)?;
+            same("ports", &*place.ports()?, "")?;
+            return same("session directories", place.session_directories()?, vec![]);
+        }
         same("ended", open.over().await?, Ended::SurvivorsPossible)?;
         let told = announced(&session.borrow()).join("\n");
         check(
@@ -389,16 +446,7 @@ pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tri
         // The twin: what an earlier run left on purpose is still there. The session takes the
         // next prompt only when all that has to go is gone.
         open.submit("go on").await?;
-        let held = OpenOptions::new()
-            .read(true)
-            .custom_flags(O_NONBLOCK)
-            .open(place.path("ws/earlier"))
-            .and_then(|mut pipe| pipe.read(&mut [0]));
-        same(
-            "a read from the pipe of the server",
-            held.map_err(|error| error.kind()),
-            Err(io::ErrorKind::WouldBlock),
-        )?;
+        same("the server lives", held(place.path("ws/earlier"))?, true)?;
         open.end().await?;
         same("alive", &*hear(earlier).await?, "")
     })
@@ -451,6 +499,11 @@ pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
         open.submit("go on").await?;
         open.until(Turn::Running).await?;
         open.handle.abort().await;
+        if cfg!(target_os = "linux") {
+            // No signal from inside reaches it there.
+            open.until(Turn::Idle).await?;
+            return same("ended", open.end().await?, Ended::Exited(0));
+        }
         let session = open.until(Turn::Ended).await?;
         let told = announced(&session).join("\n");
         check(
@@ -484,7 +537,10 @@ pub(crate) fn cp08_harness_that_ignores_an_abort_runs_on() -> Tried {
         same(
             "what the user is told",
             announced(&session),
-            vec!["pi did not stop in time, so PieCrust ended the session."],
+            vec![
+                NO_GIT,
+                "pi did not stop in time, so PieCrust ended the session.",
+            ],
         )?;
         same("alive", &*hear(alive).await?, "")?;
         same(
@@ -531,4 +587,168 @@ pub(crate) fn cp08_flood_from_the_harness_holds_off_the_deadline() -> Tried {
         open.over().await?;
         same("alive", &*hear(alive).await?, "")
     })
+}
+
+/// Lets the command inside go on, which waits for a word on the named pipe `go`.
+fn go(home: &Home) -> Tried {
+    fs::write(home.place.path("ws/go"), "go\n").map_err(said)
+}
+
+#[expect(clippy::disallowed_methods, reason = "starts and kills a real UI")]
+pub(crate) fn cp08_killed_ui_takes_its_turn_along() -> Tried {
+    use std::os::unix::process::CommandExt;
+    let root = Root::new()?;
+    let script = "echo up > ready; read -r word < go; echo \"$word\"";
+    let home = Home::new(&root, [bash(script), done(), done()])?;
+    for name in ["ready", "go"] {
+        named_pipe(&home.place.path("ws").join(name))?;
+    }
+    // This UI starts the session process and the turn.
+    let mut killed = Command::new(&home.config.program)
+        .args([UI_PROCESS, &home.place.text(""), &home.place.text("ws")])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(said)?;
+    let mut id = String::new();
+    let stdout = killed.stdout.take().ok_or("no stdout")?;
+    BufReader::new(stdout).read_line(&mut id).map_err(said)?;
+    let id = || Open::Existing(id.trim().to_owned());
+    let mut stays = home.open(id())?;
+    on_runtime(async {
+        let ready = listen(home.place.path("ws/ready")).await?;
+        same("ready", &*hear(ready).await?, "up\n")
+    })?;
+    // The whole process group, as when a terminal is closed, and with no chance to say goodbye.
+    let group = format!("-{}", killed.id());
+    outside("/bin/kill", &["-KILL", "--", &group], &root.0)?;
+    killed.wait().map_err(said)?;
+
+    // One comes back before the turn is over, one after.
+    let mut back = home.open(id())?;
+    check(back.session.turn() != Turn::Idle, "the turn", &back.session)?;
+    go(&home)?;
+    stays.until_turn(Turn::Idle)?;
+    back.until_turn(Turn::Idle)?;
+    same("the command", &*output(&stays.session)?, "go")?;
+    same("back during the turn", &back.session, &stays.session)?;
+    let late = home.open(id())?;
+    same("back after the turn", &late.session, &stays.session)?;
+    stays.end()
+}
+
+pub(crate) fn cp08_session_outlives_its_last_ui() -> Tried {
+    let root = Root::new()?;
+    // What is started in the background holds the pipe for longer than the turn.
+    let background = "(exec 9<> alive; echo up > ready; exec sleep 1000) > /dev/null 2>&1 &";
+    let waits = "echo up > ready; read -r word < go; echo \"$word\"";
+    let home = Home::new(&root, [bash(background), done(), bash(waits), done()])?;
+    for name in ["alive", "ready", "go"] {
+        named_pipe(&home.place.path("ws").join(name))?;
+    }
+    let ready = || {
+        on_runtime(async {
+            let ready = listen(home.place.path("ws/ready")).await?;
+            same("ready", &*hear(ready).await?, "up\n")
+        })
+    };
+    let id = SessionId::new(8);
+    let nothing_is_left = |mut process: Child| {
+        let ended = process.wait().map_err(said)?;
+        check(ended.success(), "the session process", ended)?;
+        let left = entries(home.places.running())?;
+        same("directory, socket and token", left, vec![])
+    };
+
+    // It leaves an idle session.
+    let process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.submit("go on")?;
+    ready()?;
+    ui.until_turn(Turn::Idle)?;
+    let alive = on_runtime(listen(home.place.path("ws/alive")))?;
+    drop(ui);
+    nothing_is_left(process)?;
+    same("alive", &*on_runtime(hear(alive))?, "")?;
+
+    // It leaves in the middle of a turn, which goes on to its end.
+    let process = home.serve(&id, false)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.submit("and on")?;
+    ready()?;
+    drop(ui);
+    go(&home)?;
+    nothing_is_left(process)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let said = words(&ui.session);
+    same(
+        "the conversation",
+        said.iter().map(String::as_str).collect(),
+        vec![
+            &*format!("PieCrust: {NO_GIT}"),
+            "> go on",
+            "done",
+            "> and on",
+            "done",
+        ],
+    )?;
+    ui.end()
+}
+
+/// The UI that aborts shows another session at once and never sees whether it worked.
+pub(crate) fn cp08_abort_is_lost_when_the_ui_opens_another_session() -> Tried {
+    let root = Root::new()?;
+    let forever = bash("echo up > ready; exec sleep 1000");
+    // Which of two things the link does first is chance.
+    let rounds = 6;
+    let home = Home::new(&root, vec![forever; rounds])?;
+    named_pipe(&home.place.path("ws/ready"))?;
+    let mut ui = home.open(home.new_session())?;
+    for _ in 0..rounds {
+        ui.submit("go on")?;
+        on_runtime(async {
+            let ready = listen(home.place.path("ws/ready")).await?;
+            same("ready", &*hear(ready).await?, "up\n")
+        })?;
+        let left = ui.id.clone();
+        let mut other = home.open(Open::Existing(left.clone()))?;
+        ui.send(piecrust_client::Command::Abort)?;
+        ui.send(piecrust_client::Command::Open(home.new_session()))?;
+        other.until_turn(Turn::Idle)?;
+        while ui.id == left {
+            ui.next()?;
+        }
+    }
+    ui.end()
+}
+
+pub(crate) fn cp08_turn_without_any_ui_never_ends() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("exec 9<> alive; echo up > ready; sleep 1000")])?;
+    for name in ["alive", "ready"] {
+        named_pipe(&home.place.path("ws").join(name))?;
+    }
+    home.unattended(Duration::from_millis(50))?;
+    let id = SessionId::new(8);
+    let mut process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.submit("go on")?;
+    let alive = on_runtime(async {
+        let ready = listen(home.place.path("ws/ready")).await?;
+        same("ready", &*hear(ready).await?, "up\n")?;
+        listen(home.place.path("ws/alive")).await
+    })?;
+    drop(ui);
+    let ended = process.wait().map_err(said)?;
+    check(ended.success(), "the session process", ended)?;
+    same("alive", &*on_runtime(hear(alive))?, "")?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let told = words(&ui.session).join("\n");
+    check(
+        told.contains("PieCrust: 화면 없이"),
+        "what the user is told",
+        told,
+    )?;
+    ui.end()
 }

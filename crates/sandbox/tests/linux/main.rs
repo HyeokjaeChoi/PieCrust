@@ -7,7 +7,6 @@
 //! bytes on the pipes. Each name says what has happened when the test fails.
 #![cfg(target_os = "linux")]
 
-mod bring_out;
 mod cp04;
 mod cp05;
 mod cp07;

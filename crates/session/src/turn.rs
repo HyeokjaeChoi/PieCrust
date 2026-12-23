@@ -1,51 +1,10 @@
 //! One prompt, one answer, on a plain stream. It stands in for a UI until one can connect.
 
-use std::error::Error;
 use std::io::{self, Write};
 
-use piecrust_boundary::Start;
 use piecrust_core::{Item, ItemId, Session, ToolState, Turn};
-use tokio::task::spawn_blocking;
 
-use crate::{Handle, open, told_to_stop};
-
-/// Starts a session, runs one turn like [`one_turn`] and ends the session, all in order also when
-/// this process is told to stop. Returns PieCrust's own words, to be shown now that nothing from
-/// inside can follow, and whether all of the turn was written.
-pub async fn one_session(
-    start: Start,
-    prompt: String,
-    mut out: impl Write + Send + 'static,
-) -> Result<(Vec<String>, io::Result<()>), Box<dyn Error>> {
-    let stop = told_to_stop()?;
-    tokio::pin!(stop);
-    let started = tokio::select! {
-        started = piecrust_boundary::start(start) => started,
-        // What the start holds goes with it. The next one removes what this process cannot.
-        () = &mut stop => return Err("stopped before the session began".into()),
-    };
-    let (handle, ended) = open(started.map_err(|refusal| refusal.to_string())?);
-    let writer = handle.clone();
-    let runtime = tokio::runtime::Handle::current();
-    // Off the runtime: whoever reads the output may let the write wait for ever.
-    let written = spawn_blocking(move || runtime.block_on(one_turn(&writer, prompt, &mut out)));
-    let written = tokio::select! {
-        written = written => written?,
-        () = &mut stop => Err(io::Error::other("stopped before the turn was over")),
-    };
-    handle.end().await;
-    ended.await?;
-    let session = handle.session();
-    let session = session.borrow();
-    let own = session
-        .transcript()
-        .iter()
-        .filter_map(|(_, item)| match item {
-            Item::Announcement(text) => Some(text.as_str().to_owned()),
-            _ => None,
-        });
-    Ok((own.collect(), written))
-}
+use crate::Handle;
 
 /// Sends a prompt and writes the conversation as it grows, until the session rests or is over.
 /// PieCrust's own words are left out: on a plain stream pi could write the same. They stay in the
