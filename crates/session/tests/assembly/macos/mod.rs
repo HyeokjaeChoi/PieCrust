@@ -38,6 +38,8 @@ tests! {
         cp08_descendant_outlives_a_killed_turn
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
+        cp08_command_that_outran_the_kill_lives_on_after_an_abort
+        cp08_stopped_watcher_holds_an_abort
         cp08_harness_that_ignores_an_abort_runs_on
         cp08_flood_from_the_harness_holds_off_the_deadline;
     cp09:

@@ -185,6 +185,15 @@ impl Started {
         self.proxy.stalled().await;
     }
 
+    /// Call it whenever pi has come to rest, before pi gets anything new to do. If the user
+    /// `stopped` pi, nothing is left inside after this but pi and what was there when it came to
+    /// rest the last time. pi alone does not see to that on macOS.
+    ///
+    /// Fails when what watches the sandbox does not answer in time. End the session then.
+    pub async fn settle(&self, stopped: bool) -> io::Result<()> {
+        tokio::task::spawn_blocking(self.running.settle(stopped)).await?
+    }
+
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every
     /// process inside is killed, and the session directory is removed. It blocks for as long
     /// as the killing takes, so call it off the runtime.

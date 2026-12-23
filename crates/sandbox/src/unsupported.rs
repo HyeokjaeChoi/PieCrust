@@ -60,6 +60,11 @@ impl Running {
         match self.never {}
     }
 
+    pub fn settle(&self, _stopped: bool) -> impl FnOnce() -> io::Result<()> + Send + use<> {
+        let never = self.never;
+        move || match never {}
+    }
+
     pub fn end(self) -> io::Result<Ended> {
         match self.never {}
     }

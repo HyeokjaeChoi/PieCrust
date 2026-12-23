@@ -3,7 +3,9 @@
 //! No test waits for time. Every process inside holds one end of the named pipe `alive`; a
 //! read from outside ends when the last of them is gone.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -17,6 +19,9 @@ use super::fixture::{
 
 /// The first argument of the process that plays the session process below.
 pub(crate) const SESSION_PROCESS: &str = "be-the-session-process";
+
+/// From `<sys/fcntl.h>`.
+const O_NONBLOCK: i32 = 0x4;
 
 /// Three descendants that an ended parent does not take along: one that ignores the hangup,
 /// one in its own process group, one in its own session after a double fork.
@@ -92,12 +97,14 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
     pipes(&root, &["alive", "go"])?;
     fs::write(root.0.join("secret"), "secret").map_err(said)?;
     // Leaves its session, kills everything else that it may, the watcher and pi among them,
-    // and waits for the word of the test.
+    // and waits for the word of the test. Nothing forks while it kills: macOS would let the
+    // child live on, and that one holds the pipe too.
     let script = format!(
         r#"
         exec 9<> alive
         perl -MPOSIX -MIO::Socket::INET -e '{REACH}
-            exit if fork; POSIX::setsid(); exit if fork;
+            if (fork) {{ sleep 1000; exit }}
+            POSIX::setsid(); exit if fork;
             my ($root, $proxy) = @ARGV;
             for my $pid (2 .. 99999) {{ kill(9, $pid) if $pid != $$ && kill(0, $pid) }}
             open(my $go, "<", "go") or die; chomp(my ($next, $session) = <$go>);
@@ -108,7 +115,6 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
                 can(open(my $token, "<", "$session/agent/models.json")),
                 reach($proxy), reach($next)), "\n"
         ' '{}' "${{HTTPS_PROXY##*:}}"
-        sleep 1000
         "#,
         root.0.display()
     );
@@ -176,6 +182,97 @@ pub(crate) fn cp08_abort_leaves_the_command_running() -> Tried {
             last,
         )?;
         same("ended", open.end().await?, Ended::Exited(137))
+    })
+}
+
+/// What is left when a command ends and a child of it does not: the child, in the session of
+/// its dead parent, with the pipe open that is named.
+const LEFT: &str = r#"left() {
+        perl -MPOSIX -e 'POSIX::setsid(); open(my $held, "+<", shift) or die; exit if fork; sleep 1000' "$1"
+    }
+    begin() {
+        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        echo '{"type":"agent_start"}'
+    }
+    confirm() {
+        echo '{"type":"response","command":"abort","success":true}'
+        echo '{"type":"agent_settled","aborted":true}'
+    }"#;
+
+/// macOS lets a child live on that is being forked while pi kills its process group, one or two
+/// times in a hundred. This harness confirms every abort with such a child alive.
+pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tried {
+    let root = Root::new()?;
+    pipes(&root, &["earlier", "alive"])?;
+    let node = harness(
+        &root,
+        &format!(
+            r#"{LEFT}
+            read -r prompt; left earlier; begin; echo '{{"type":"agent_settled","aborted":false}}'
+            read -r prompt; left alive; begin
+            read -r abort; confirm
+            read -r prompt; begin
+            read -r end"#
+        ),
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("start a server and leave it running").await?;
+        open.until(Turn::Idle).await?;
+        let earlier = listen(place.path("ws/earlier")).await?;
+
+        open.submit("go on").await?;
+        open.until(Turn::Running).await?;
+        let alive = listen(place.path("ws/alive")).await?;
+        open.handle.abort().await;
+        open.until(Turn::Idle).await?;
+        same("alive", &*hear(alive).await?, "")?;
+
+        // The twin: what an earlier run left on purpose is still there in the next run.
+        open.submit("go on").await?;
+        open.until(Turn::Running).await?;
+        let held = OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(place.path("ws/earlier"))
+            .and_then(|mut pipe| pipe.read(&mut [0]));
+        same(
+            "a read from the pipe of the server",
+            held.map_err(|error| error.kind()),
+            Err(io::ErrorKind::WouldBlock),
+        )?;
+        open.end().await?;
+        same("alive", &*hear(earlier).await?, "")
+    })
+}
+
+pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
+    let root = Root::new()?;
+    // The parent of the harness is the watcher.
+    let script = format!(
+        r#"{LEFT}
+        read -r prompt; begin; read -r abort; kill -STOP $PPID; confirm; read -r end"#
+    );
+    let node = harness(&root, &script)?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("go on").await?;
+        open.until(Turn::Running).await?;
+        open.handle.abort().await;
+        let session = open.until(Turn::Ended).await?;
+        let told = problems(&session).join("\n");
+        check(
+            told.contains("watches the sandbox"),
+            "what the user is told",
+            told,
+        )?;
+        same("ended", open.over().await?, Ended::SurvivorsPossible)
     })
 }
 
