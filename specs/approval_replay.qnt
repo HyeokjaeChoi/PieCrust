@@ -62,6 +62,7 @@ module approval_replay {
     .then(recordIntent(Set(A)))
       .expect(effects == Set(RecordResult({ id: A, conclusion: DidNotRun(Aborted) })))
     .then(recordResult(Set(A))).expect(effects == Set())
+    .then(crashAndRestart(Set(Set()))).expect(manager.unknown == Map())
 
   run approvalWinsTest = asked(Push)
     .then(approve("tui", A, Push))
@@ -100,6 +101,7 @@ module approval_replay {
     .then(submit(Set(Push))).expect(effects == Set(Respond(QueueFull)))
     .then(submit(Set(Oversized))).expect(effects == Set(Respond(TooLarge)))
     .then(approve("tui", B, HostCommand)).expect(effects == Set() and manager.isIn(B, Pending))
+    .then(refuse("tui", B, HostCommand)).expect(effects == Set() and manager.isIn(B, Pending))
     .then(refuse("tui", A, Push)).expect(asks("tui", B, HostCommand, 0))
 
   // Added in M3: failed writes, and the note on a repeated action.
@@ -136,6 +138,12 @@ module approval_replay {
     .then(loseRequester(Set(A))).expect(asksAfter("tui", B, HostCommand, 0, Set(Stopped(Abandoned))))
     .then(submit(Set(Push)))
     .then(refuse("tui", B, HostCommand)).expect(asks("tui", { process: 1, n: 3 }, Push, 0))
+
+  /// The next connection must not wait for a question that ended.
+  run abortedHostIsAskedAgainTest = asked(NEW)
+    .then(approve("tui", A, NEW))
+    .then(requestAbort(Set(A))).expect(says(Announce({ id: A, settlement: Stopped(Aborted) })))
+    .then(submit(Set(NEW))).expect(says(Respond(Waiting(B))) and asks("tui", B, NEW, 0))
 
   /// The next question says it also if the screen was empty in between.
   run questionAfterAnExpiredOneTest = asked(Push)
