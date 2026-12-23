@@ -68,7 +68,7 @@ pub mod approvals;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
-mod host_command;
+pub mod host_command;
 #[cfg(target_os = "macos")]
 pub mod index;
 pub mod journal;

@@ -14,7 +14,13 @@ pub struct Running(Infallible);
 /// Never made on this system.
 #[derive(Debug)]
 pub struct Stop {
-    _never: Infallible,
+    never: Infallible,
+}
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        match self.never {}
+    }
 }
 
 pub(super) fn run(

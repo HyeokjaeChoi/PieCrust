@@ -135,7 +135,7 @@ impl Approvals {
     /// Opens the journal of the session, which blocks for a moment, and takes the questions of
     /// its proxy from then on. `policy` is the one that the proxy reads. Call it inside the
     /// runtime that the proxy lives on.
-    pub(crate) fn start(
+    pub fn start(
         journal: &Path,
         policy: Arc<Mutex<Policy>>,
         questions: mpsc::Receiver<Request>,

@@ -44,6 +44,17 @@ scripts/gate.sh full
 - **`read_paths`와 `write_paths`에 적은 곳은 그대로 열린다.** 거기 있는 `.env`와 저장소 설정도 에이전트가 읽는다.
 - **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 거기서는 새 `.git`도 이름을 바꾸고 알린다. (Linux 지원은 M4에 온다.)
 
+## 호스트 명령
+
+에이전트는 `docker`나 `xcrun simctl`처럼 샌드박스 안에서 안 되는 프로그램을 밖에서 돌려 달라고 부탁할 수 있다. **부탁마다 묻는다.** 같은 명령도 다시 묻는다.
+
+- **승인한 명령은 사용자가 할 수 있는 일을 다 한다.** 그 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 도는 동안에도 바뀐다. `make`나 `docker compose up`을 승인하기 전에는 그 파일을 본다.
+- **환경 변수는 `PATH`, `HOME`, `LANG`만 간다.** `DOCKER_HOST`, `DOCKER_CONFIG`, `DEVELOPER_DIR`로 설정을 바꿔 쓰면 명령은 그것을 모른다. Docker는 `docker context use`로, Xcode는 `sudo xcode-select -s`로 바꾸면 통한다.
+- **프로그램은 PieCrust를 시작한 셸의 `PATH`에서 찾는다.** 워크스페이스와 `write_paths` 안에 있는 것은 돌리지 않는다. `git`은 샌드박스 안에서만 돈다.
+- **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
+- **출력은 모델이 읽는다.** 비밀을 찍는 명령은 승인하지 않는다.
+- macOS에서만 된다. (Linux와 Windows는 M4에 온다.)
+
 ## 저장소 설정 (소유자)
 
 `main`의 규칙은 [`.github/ruleset-main.json`](.github/ruleset-main.json)에 있다. `ci-required`가 PR에서 한 번 성공한 뒤에 적용한다.

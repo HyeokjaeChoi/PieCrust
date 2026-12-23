@@ -50,7 +50,7 @@ pub(crate) const UNKNOWN: &str = "The program ran or may have run, and nobody kn
 
 /// Finds and runs the commands of one session.
 #[derive(Debug)]
-pub(crate) struct Commands {
+pub struct Commands {
     environment: UserEnvironment,
     reach: Reach,
     /// `piecrust-inside`.
@@ -79,7 +79,7 @@ type NotRun = String;
 impl Commands {
     /// `workspace` is resolved, `own` is everything else in which the sandbox may write apart
     /// from the policy, and `state_dir` is out of its reach.
-    pub(crate) fn new(
+    pub fn new(
         policy: &Policy,
         environment: UserEnvironment,
         helper: PathBuf,

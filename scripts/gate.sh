@@ -58,7 +58,7 @@ case "${1:-}" in
     echo "gate: $versions"
     fmt
     arch
-    node --test scripts/*.test.mjs .claude/hooks/*.test.mjs
+    node --test scripts/*.test.mjs .claude/hooks/*.test.mjs packages/pi-extension/test/*.test.ts
     clippy
     test_names
     cargo nextest run --workspace --locked
