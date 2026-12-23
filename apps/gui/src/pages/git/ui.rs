@@ -201,6 +201,7 @@ fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
         row()
             .w_full()
             .gap(S1)
+            .center_y()
             .child(words.grow(1.0))
             .child(copy.build(k))
     };
