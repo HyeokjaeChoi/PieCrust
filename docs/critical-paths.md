@@ -176,6 +176,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_link_in_the_place_of_a_folder_leads_to_a_name_elsewhere` | linux |
 | CP-04 | `cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them` | macos |
 | CP-04 | `cp04_killed_session_process_takes_the_commits_or_the_record_along` | macos |
+| CP-04 | `cp04_nobody_hears_about_large_files_or_again_and_again` | macos |
 | CP-04 | `cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back` | macos |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | macos |
 | CP-04 | `cp04_folder_that_cannot_be_searched_for_repositories_is_not_told` | macos |
@@ -198,6 +199,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_session_in_a_linked_worktree_moves_the_main_checkout` | macos |
 | CP-04 | `cp04_session_whose_files_go_late_is_taken_for_one_with_commits` | macos |
 | CP-04 | `cp04_session_without_git_shows_another_repository_or_is_not_explained` | macos |
+| CP-04 | `cp04_large_files_change_in_a_way_that_the_user_is_not_told_of` | macos |
 | CP-04 | `cp04_setting_of_the_users_repository_is_read` | macos |
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | macos |
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | linux |
@@ -795,6 +797,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_answer_goes_over_a_link_that_did_not_bring_the_question` | macos |
 | CP-11 | `cp11_question_or_its_answer_reaches_only_some_uis` | macos |
 | CP-01 | `cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice` | macos |
+| CP-01 | `cp01_yes_to_one_session_sends_the_push_of_another` | macos |
 | CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
 | CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |

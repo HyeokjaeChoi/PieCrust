@@ -78,7 +78,8 @@ struct Link {
     updates: SyncSender<Update>,
     reach: Reach,
     seat: Option<Seat>,
-    /// The commands that are next to come and were sent before the link was made anew.
+    /// The commands that are next to come and were sent before the link was made anew, or while it
+    /// was. The UI had not seen any question of the new connection then.
     stale: usize,
 }
 
@@ -103,7 +104,12 @@ impl Link {
             };
             tokio::select! {
                 command = commands.recv() => {
-                    self.command(command.ok_or(Gone)?).await?;
+                    let command = command.ok_or(Gone)?;
+                    let moves = matches!(command, Command::Open(_) | Command::Restart);
+                    self.command(command).await?;
+                    if moves {
+                        self.stale = commands.len();
+                    }
                 }
                 message = message => {
                     let kept = match message {
@@ -114,7 +120,6 @@ impl Link {
                         if !self.lost().await? {
                             return Ok(());
                         }
-                        // The UI had not seen any question of the new connection yet.
                         self.stale = commands.len();
                     }
                 }
@@ -166,7 +171,7 @@ impl Link {
                 unknown,
                 answer,
             } => {
-                let asks = |seat: &&mut Seat| !stale && seat.question == Some(id);
+                let asks = |seat: &&mut Seat| !stale && seat.question.as_ref() == Some(&id);
                 if let Some(seat) = self.seat.as_mut().filter(asks) {
                     seat.connection.send(&ToSession::Answer {
                         id,
@@ -284,9 +289,11 @@ impl Link {
             }
             ToUi::Approval(event) => {
                 match &event {
-                    approval::Event::Asked(question) => seat.question = Some(question.id),
+                    approval::Event::Asked(question) => {
+                        seat.question = Some(question.id.clone());
+                    }
                     approval::Event::Approved(id) | approval::Event::Ended { id, .. }
-                        if seat.question == Some(*id) =>
+                        if seat.question.as_ref() == Some(id) =>
                     {
                         seat.question = None;
                     }
@@ -298,6 +305,11 @@ impl Link {
             ToUi::Changes(changes) => {
                 seat.wants_changes = false;
                 self.tell(Update::Changes(changes))?;
+                Ok(true)
+            }
+            // Without the UI: whether its user does anything makes no difference.
+            ToUi::Ping => {
+                seat.connection.send(&ToSession::Pong);
                 Ok(true)
             }
             ToUi::Hello(_) | ToUi::Attached(_) | ToUi::Refused(_) => Ok(false),

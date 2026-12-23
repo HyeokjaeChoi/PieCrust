@@ -87,6 +87,12 @@ pub use stop::told_to_stop;
 pub use turn::one_turn;
 use uis::Served;
 
+/// Git in a session runs no filter of the user's: a filter is a program. So it takes a large file
+/// for what is on the disk, and a pointer for the file.
+const LARGE_FILES: &str = "This repository uses git LFS, and git in a session does not. A large \
+    file that the agent changes or adds is committed as an ordinary file. One that its git checks \
+    out, as with git switch or git stash, turns into a short pointer in your folder: run \
+    `git lfs pull` outside the session to get it back. Uploads to LFS are refused.";
 /// One read of a pipe.
 const READ: usize = 64 << 10;
 /// Reads that wait for the loop, decoded. One can end a record of
@@ -283,7 +289,8 @@ fn begin(
         items.any(|(_, item)| matches!(item, Item::Announcement(text) if text.as_str() == line))
     };
     let without_git = started.without_git().map(WithoutGit::to_string);
-    let without_git = without_git.filter(|line| !known(line));
+    let large_files = started.uses_lfs.then(|| LARGE_FILES.to_owned());
+    let about_git = without_git.or(large_files).filter(|line| !known(line));
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -321,7 +328,7 @@ fn begin(
         logged: 0,
     };
     let earlier = started.earlier.iter().flat_map(Left::lines);
-    running.explain_all(without_git.into_iter().chain(earlier));
+    running.explain_all(about_git.into_iter().chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
     (handle, ended)

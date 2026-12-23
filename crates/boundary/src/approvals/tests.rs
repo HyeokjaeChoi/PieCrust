@@ -54,6 +54,10 @@ fn at_once(_: &GitRequest) -> Fate {
 }
 
 /// The user has every commit.
+fn this_session() -> SessionId {
+    SessionId::new(1)
+}
+
 fn there() -> BringOut {
     Arc::new(|_| true)
 }
@@ -207,7 +211,14 @@ async fn start(
     let git_config = proxy.git_config().expose_secret();
     fs::write(directory.join("gitconfig"), git_config).unwrap();
     let commands = commands(directory);
-    let hands = Hands::new(Arc::clone(&journal), policy, bring_out, commands, wait);
+    let hands = Hands::new(
+        this_session(),
+        Arc::clone(&journal),
+        policy,
+        bring_out,
+        commands,
+        wait,
+    );
     let (approvals, driver) = drive(state, hands, asked);
     Session {
         proxy,
@@ -423,7 +434,7 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
         panic!("{question:?}");
     };
     let expected = Question {
-        id: question.id,
+        id: question.id.clone(),
         what: What::Push {
             repository: "github.com/owner/name".to_owned(),
             branch: "main".to_owned(),
@@ -444,8 +455,8 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
     let named = fs::read_dir(outer.directory().join("packs")).unwrap();
     assert_eq!((packs(), named.count()), (1, 0));
 
-    ui.answer(question.id, 0, Answer::Approve).await;
-    assert_eq!(next(&mut ui).await, Event::Approved(question.id));
+    ui.answer(question.id.clone(), 0, Answer::Approve).await;
+    assert_eq!(next(&mut ui).await, Event::Approved(question.id.clone()));
     gate.arrived().await;
     let journal = outer.journal();
     assert!(journal.contains(&new), "sent without an intent: {journal}");
@@ -464,7 +475,7 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
     let early = early.await;
     assert!(early.is_err(), "the result is not on the disk: {early:?}");
     drop(hold);
-    let (id, ending) = (question.id, Ending::Done);
+    let (id, ending) = (question.id.clone(), Ending::Done);
     assert_eq!(next(&mut ui).await, Event::Ended { id, ending });
     assert!(outer.journal().trim_end().ends_with("succeeded"));
 
@@ -492,7 +503,7 @@ async fn cp01_push_of_a_new_branch_is_shown_as_the_move_of_one() {
         panic!("{:?}", question.what);
     };
     assert_eq!((&*branch, old), ("topic/new", None));
-    ui.answer(question.id, 0, Answer::Approve).await;
+    ui.answer(question.id.clone(), 0, Answer::Approve).await;
     assert_eq!(ended(&mut ui).await, Ending::Done);
     assert!(git.end().await.0);
     let new = format!("{} refs/heads/topic/new", outer.head());
@@ -520,7 +531,7 @@ async fn cp02_push_that_was_not_approved_is_sent_or_leaves_its_pack_or_says_no_r
         let question = asked(&mut ui).await;
         let mut git = Some(git);
         match expected {
-            Ending::Refused => ui.answer(question.id, 0, Answer::Deny).await,
+            Ending::Refused => ui.answer(question.id.clone(), 0, Answer::Deny).await,
             Ending::Aborted => session.approvals.abort().await,
             Ending::Left => git.take().unwrap().kill().await,
             _ => {}
@@ -532,7 +543,7 @@ async fn cp02_push_that_was_not_approved_is_sent_or_leaves_its_pack_or_says_no_r
             assert!(said.contains(reason), "{expected:?}: {said}");
         }
         // An answer that comes now is one to nothing.
-        ui.answer(question.id, 0, Answer::Approve).await;
+        ui.answer(question.id.clone(), 0, Answer::Approve).await;
         assert_eq!(heard(&mut ui, &session.approvals).await, []);
         let left = (outer.sent(), outer.main(), packs());
         assert_eq!(left, (0, old, 0), "{expected:?}");
@@ -550,8 +561,8 @@ async fn cp02_push_starts_after_its_client_left_or_after_the_abort() {
         let git = outer.git(&PUSH);
         let question = asked(&mut ui).await;
         let hold = hold(&session.journal);
-        ui.answer(question.id, 0, Answer::Approve).await;
-        assert_eq!(next(&mut ui).await, Event::Approved(question.id));
+        ui.answer(question.id.clone(), 0, Answer::Approve).await;
+        assert_eq!(next(&mut ui).await, Event::Approved(question.id.clone()));
         if expected == Ending::Left {
             git.kill().await;
             assert_eq!(ended(&mut ui).await, expected);
@@ -588,11 +599,14 @@ async fn cp03_push_that_started_ends_with_its_client_or_the_abort() {
     let mut ui = session.approvals.attach().await;
     let git = outer.git(&PUSH);
     let question = asked(&mut ui).await;
-    ui.answer(question.id, 0, Answer::Approve).await;
+    ui.answer(question.id.clone(), 0, Answer::Approve).await;
     gate.arrived().await;
     git.kill().await;
     let events = heard(&mut ui, &session.approvals).await;
-    let (approved, late) = (Event::Approved(question.id), Event::TooLate(question.id));
+    let (approved, late) = (
+        Event::Approved(question.id.clone()),
+        Event::TooLate(question.id.clone()),
+    );
     assert_eq!(events, [approved, late]);
     gate.go.send(Fate::Answered).unwrap();
     assert_eq!(ended(&mut ui).await, Ending::Done);
@@ -607,7 +621,7 @@ async fn cp03_push_with_a_lost_answer_is_called_failed_or_forgotten() {
     let mut ui = session.approvals.attach().await;
     let git = outer.git(&PUSH);
     let first = asked(&mut ui).await;
-    ui.answer(first.id, 0, Answer::Approve).await;
+    ui.answer(first.id.clone(), 0, Answer::Approve).await;
     assert_eq!(ended(&mut ui).await, Ending::Unknown);
     let (succeeded, said) = git.end().await;
     assert!(!succeeded, "{said}");
@@ -616,14 +630,14 @@ async fn cp03_push_with_a_lost_answer_is_called_failed_or_forgotten() {
     // The next process says so before anything else, and does nothing by itself.
     let session = outer.session().await;
     let mut ui = session.approvals.attach().await;
-    let unknown = Event::Unknown(vec![(first.id, first.what)]);
+    let unknown = Event::Unknown(vec![(first.id.clone(), first.what)]);
     assert_eq!(next(&mut ui).await, unknown);
     outer.place.commit("work", "four");
     let git = outer.git(&PUSH);
     let second = asked(&mut ui).await;
     assert_eq!(second.unknown, 1);
     // A screen that did not say so cannot approve.
-    ui.answer(second.id, 0, Answer::Approve).await;
+    ui.answer(second.id.clone(), 0, Answer::Approve).await;
     let (id, ending) = (second.id, Ending::Aborted);
     let events = heard(&mut ui, &session.approvals).await;
     assert_eq!(events, [Event::Ended { id, ending }]);
@@ -643,7 +657,7 @@ async fn cp03_refusal_of_github_is_called_done_or_unknown() {
     let mut ui = session.approvals.attach().await;
     let git = outer.git(&PUSH);
     let question = asked(&mut ui).await;
-    ui.answer(question.id, 0, Answer::Approve).await;
+    ui.answer(question.id.clone(), 0, Answer::Approve).await;
     let reason = "pre-receive hook declined";
     let failed = Ending::Failed(reason.to_owned());
     assert_eq!(ended(&mut ui).await, failed);
@@ -666,7 +680,7 @@ async fn cp08_push_outlives_its_session() {
         let question = asked(&mut ui).await;
         assert_eq!(packs(), 1);
         if unknown {
-            ui.answer(question.id, 0, Answer::Approve).await;
+            ui.answer(question.id.clone(), 0, Answer::Approve).await;
             gate.arrived().await;
         }
         over(session, ui).await;
@@ -687,7 +701,7 @@ async fn cp06_git_token_is_in_a_question_or_a_file_or_reaches_git() {
     let mut ui = session.approvals.attach().await;
     let git = outer.git(&PUSH);
     let question = asked(&mut ui).await;
-    ui.answer(question.id, 0, Answer::Approve).await;
+    ui.answer(question.id.clone(), 0, Answer::Approve).await;
     let (approved, end) = (next(&mut ui).await, next(&mut ui).await);
     let (succeeded, said) = git.end().await;
     assert!(succeeded, "{said}");

@@ -24,7 +24,7 @@ fn questions() -> [Question; 3] {
 
 fn answer(question: &Question, answer: Answer) -> Command {
     Command::Answer {
-        id: question.id,
+        id: question.id.clone(),
         unknown: question.unknown,
         answer,
     }
@@ -120,7 +120,7 @@ fn cp13_key_that_was_pressed_before_the_question_answers_it() {
     assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
 
     // The next one comes under the same finger.
-    ui.update(Update::Approval(Event::Approved(push.id)));
+    ui.update(Update::Approval(Event::Approved(push.id.clone())));
     assert!(!ui.is_asking());
     ui.asks(&host);
     ui.ctrl('y');
@@ -250,9 +250,9 @@ fn cp13_refusing_and_stopping_leaves_the_work_or_the_question() {
 fn cp11_question_stays_when_it_is_settled_or_its_session_is_gone() {
     let [push, host, _] = questions();
     let gone = [
-        Update::Approval(Event::Approved(push.id)),
+        Update::Approval(Event::Approved(push.id.clone())),
         Update::Approval(Event::Ended {
-            id: push.id,
+            id: push.id.clone(),
             ending: Ending::Refused,
         }),
         Update::Approval(Event::Over),
@@ -274,10 +274,19 @@ fn cp11_question_stays_when_it_is_settled_or_its_session_is_gone() {
     ui.asks(&push);
     ui.update(Update::Approval(Event::Approved(RequestId {
         number: 9,
-        ..push.id
+        ..push.id.clone()
     })));
     assert!(ui.is_asking());
 
+    // Neither does one of the session that is being left.
+    ui.key(KeyCode::Esc, NONE);
+    ui.write("/새로");
+    ui.key(KeyCode::Enter, NONE);
+    assert!(matches!(ui.sent()[..], [Command::Open(_)]));
+    assert!(!ui.screen().contains("승인 대기"), "{}", ui.screen());
+
+    let mut ui = Ui::new(80, 24);
+    ui.asks(&push);
     ui.app.link_lost();
     ui.draw();
     assert!(!ui.is_asking());

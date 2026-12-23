@@ -232,7 +232,7 @@ async fn cp03_command_without_a_known_end_is_told_as_done_or_failed() {
     let mut ui = session.approvals.attach().await;
     let tool = wants(&session, BODY);
     let question = asked(&mut ui).await;
-    ui.answer(question.id, 0, Answer::Approve).await;
+    ui.answer(question.id.clone(), 0, Answer::Approve).await;
     assert_eq!(ended(&mut ui).await, Ending::Unknown);
     let (failed, text) = told(tool).await;
     assert!(failed && text.contains("nobody knows") && text.contains("Do not run it again"));

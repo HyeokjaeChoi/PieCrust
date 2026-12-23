@@ -30,6 +30,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::SessionId;
+
 /// Characters of a command in one line.
 const SHORT: usize = 160;
 
@@ -53,10 +55,12 @@ pub enum Event {
     Over,
 }
 
-/// Names one request, for ever.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// Names one request among those of all sessions, for as long as the journal of its session is
+/// kept. The numbers alone do not: every session counts from 1.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequestId {
+    pub session: SessionId,
     /// Differs for every start of the session process.
     pub process: u64,
     pub number: u64,

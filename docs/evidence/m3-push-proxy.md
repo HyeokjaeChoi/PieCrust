@@ -71,7 +71,7 @@ client가 떠나거나 사용자가 중단하면, 승인이 디스크로 가는 
 
 ## 3. 자격 증명
 
-token은 proxy의 `SecretString`에만 있고, 저장소 목록에 든 저장소로 가는 요청에만 붙는다. `Start::git_token`은 값이 아니라 읽는 함수다. 정책이 받아들인 첫 fetch나 push가 올 때 한 번 부르고, git을 쓰지 않는 세션은 부르지 않는다. 제품은 Keychain의 서비스 `PieCrust`, 계정 `github-token`에서 읽는다. 항목이 없거나 읽기를 거절당하면 그 세션에서는 git의 요청을 모두 거부하고 까닭을 말한다. 다시 묻지 않는 까닭은, 안의 코드가 허락할 때까지 Keychain의 창을 띄울 수 있기 때문이다.
+token은 proxy의 `SecretString`에만 있고, 저장소 목록에 든 저장소로 가는 요청에만 붙는다. `Start::git_token`은 값이 아니라 읽는 함수다. 정책이 받아들인 첫 fetch나 push가 올 때 한 번 부르고, git을 쓰지 않는 세션은 부르지 않는다. 제품은 Keychain의 서비스 `PieCrust`, 계정 `github-token`에서 읽는다. 항목이 없거나 읽기를 거절당하면 그 세션에서는 git의 요청을 모두 거부하고 까닭을 말한다. 다시 묻지 않는 까닭은, 안의 코드가 허락할 때까지 Keychain의 창을 띄울 수 있기 때문이다. 거부하는 글은 새 세션이 다시 묻는다고 말한다.
 
 안쪽의 git은 홈의 `.gitconfig`에서 proxy의 주소와 세션 token을 읽는다. 저장소의 `origin`은 `https://github.com/...` 그대로다. 다만 안에서 `git remote -v`는 바뀐 주소를 보인다.
 
@@ -111,7 +111,7 @@ push 둘이 기다리고 git의 자리가 모두 차도 LLM 요청은 지난다.
 
 fetch에서 안 되는 것은 계획 2.7절 그대로다: commit ID만 주는 fetch, 주로 shallow인 고정 submodule의 일부, partial clone.
 
-git LFS는 JSON으로 답한 까닭만 보이고 다른 답이면 접근 권한이 없다고만 한다([소스](https://github.com/git-lfs/git-lfs/blob/main/lfshttp/errors.go)). 그래서 LFS의 경로만 JSON으로 거부한다. 이 기계에는 git LFS가 없어서 답의 모양만 테스트했다. 세션의 git에는 LFS 설정이 없으므로 안에서는 포인터 파일이 보이고, 새로 넣은 큰 파일은 포인터가 되지 않고 보통 파일로 commit된다(둘 다 추론).
+git LFS는 JSON으로 답한 까닭만 보이고 다른 답이면 접근 권한이 없다고만 한다([소스](https://github.com/git-lfs/git-lfs/blob/main/lfshttp/errors.go)). 그래서 LFS의 경로만 JSON으로 거부한다. 이 기계에는 git LFS가 없어서 답의 모양만 테스트했다. 세션의 git에는 사용자의 filter가 없다. 그래서 LFS 저장소에서는 이렇게 된다(LFS 대신 같은 자리의 가짜 filter로 돌려 보았다). 이미 받은 큰 파일은 그대로 보인다. 고치거나 더한 큰 파일은 보통 파일로 commit된다. 안의 git이 꺼낸 파일은 워크스페이스에서 포인터가 된다. 추적하는 `.gitattributes`에 `filter=lfs`가 있으면 세션이 시작할 때 알린다.
 
 ## 6. 도메인
 

@@ -576,6 +576,10 @@ impl App {
         }
         // The header says what is under way.
         self.changed |= self.desk.is_opening();
+        // An answer to the session that is left would go nowhere. It asks again when it is back.
+        if self.desk.is_opening() {
+            self.approval.forget();
+        }
         sent.is_ok()
     }
 

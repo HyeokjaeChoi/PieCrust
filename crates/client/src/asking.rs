@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use piecrust_protocol::approval::{Answer, Directory, Ending, Event, Question, What};
+use piecrust_protocol::approval::{Answer, Directory, Ending, Event, Question, RequestId, What};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::Command;
@@ -47,7 +47,7 @@ pub enum Yes {
 impl Asking {
     /// Returns whether another question is there now, or none in place of one.
     pub fn take(&mut self, event: Event) -> bool {
-        let current = |id| self.question.as_ref().is_some_and(|known| known.id == id);
+        let current = |id: &RequestId| self.question.as_ref().is_some_and(|known| known.id == *id);
         match event {
             Event::Asked(question) => {
                 *self = Self {
@@ -58,9 +58,9 @@ impl Asking {
                 };
                 return true;
             }
-            Event::Approved(id) | Event::Ended { id, .. } if current(id) => self.question = None,
+            Event::Approved(id) | Event::Ended { id, .. } if current(&id) => self.question = None,
             Event::Over if self.question.is_some() => self.question = None,
-            Event::NotCounted(id) if current(id) => {
+            Event::NotCounted(id) if current(&id) => {
                 (self.answered, self.not_counted) = (false, true);
                 // The answer was for a screen that did not say so.
                 self.shown = None;
@@ -133,7 +133,7 @@ impl Asking {
             Answer::Deny => self.shown.is_some() && !self.answered,
         };
         counts.then_some(Command::Answer {
-            id: question.id,
+            id: question.id.clone(),
             unknown: question.unknown,
             answer,
         })
@@ -403,14 +403,18 @@ fn clock(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use piecrust_protocol::approval::RequestId;
+    use piecrust_protocol::SessionId;
 
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
 
     fn id(number: u64) -> RequestId {
-        RequestId { process: 1, number }
+        RequestId {
+            session: SessionId::new(1),
+            process: 1,
+            number,
+        }
     }
 
     fn asked(number: u64, unknown: usize) -> Event {

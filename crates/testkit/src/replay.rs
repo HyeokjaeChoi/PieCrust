@@ -262,8 +262,9 @@ impl Process {
                         Answer::Deny => Ending::Refused,
                     };
                     self.event(Event::Announced(format!("지어낸 결과: {ending:?}")))?;
+                    let next = usize::try_from(id.number).unwrap_or_default();
                     self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
-                    self.ask(usize::try_from(id.number).unwrap_or_default())?;
+                    self.ask(next)?;
                 }
                 Ok(Command::Changes) => self.tell(Update::Changes(Ok(Changes {
                     diff: Text::new(&fixtures::large_diff(2, 3)),

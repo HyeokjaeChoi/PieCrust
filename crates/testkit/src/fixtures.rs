@@ -4,11 +4,16 @@ use std::time::Duration;
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_core::{Block, Event, MessageEnd, PromptAnswer};
+use piecrust_protocol::SessionId;
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 3] {
     let question = |number, what, warnings: &[&str], hold| Question {
-        id: RequestId { process: 7, number },
+        id: RequestId {
+            session: SessionId::new(1),
+            process: 7,
+            number,
+        },
         what,
         warnings: warnings.iter().map(|line| (*line).to_owned()).collect(),
         unknown: 0,

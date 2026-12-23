@@ -207,7 +207,7 @@ impl Ui {
 
     pub(crate) fn answer(&self, question: &Question, answer: Answer) -> Tried {
         self.send(Command::Answer {
-            id: question.id,
+            id: question.id.clone(),
             unknown: question.unknown,
             answer,
         })

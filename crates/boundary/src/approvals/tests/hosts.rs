@@ -19,7 +19,7 @@ async fn cp07_host_is_asked_about_twice_or_opened_without_a_yes() {
     relay.pass(1).await;
     let question = asked(&mut ui).await;
     let expected = Question {
-        id: question.id,
+        id: question.id.clone(),
         what: opens("new.example"),
         warnings: Vec::new(),
         unknown: 0,
@@ -35,10 +35,13 @@ async fn cp07_host_is_asked_about_twice_or_opened_without_a_yes() {
     let second = connect(&session, "NEW.example");
     relay.pass(1).await;
 
-    ui.answer(question.id, 0, Answer::Approve).await;
-    let (id, ending) = (question.id, Ending::Done);
+    ui.answer(question.id.clone(), 0, Answer::Approve).await;
+    let (id, ending) = (question.id.clone(), Ending::Done);
     let events = [next(&mut ui).await, next(&mut ui).await];
-    assert_eq!(events, [Event::Approved(id), Event::Ended { id, ending }]);
+    assert_eq!(
+        events,
+        [Event::Approved(id.clone()), Event::Ended { id, ending }]
+    );
     assert_eq!(refusal(second).await, None);
     // It stays open, and nothing else is.
     assert_eq!(refusal(connect(&session, "new.example")).await, None);
@@ -59,8 +62,8 @@ async fn cp07_refused_host_is_asked_about_again_or_opened() {
     let waiting = [(); 3].map(|()| connect(&session, "new.example"));
     relay.pass(3).await;
     let question = asked(&mut ui).await;
-    ui.answer(question.id, 0, Answer::Deny).await;
-    let (id, ending) = (question.id, Ending::Refused);
+    ui.answer(question.id.clone(), 0, Answer::Deny).await;
+    let (id, ending) = (question.id.clone(), Ending::Refused);
     assert_eq!(next(&mut ui).await, Event::Ended { id, ending });
     for tool in waiting {
         assert!(refusal(tool).await.unwrap().contains(REFUSED));

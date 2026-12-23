@@ -318,6 +318,7 @@ async fn converse(
                 } => answers.answer(id, unknown, answer).await,
                 // Those that come while an answer is made get one more, of what is there then.
                 ToSession::Changes => wanted.notify_one(),
+                ToSession::Pong => {}
                 ToSession::Submit(text) => {
                     let taken = if text.len() > MAX_PROMPT {
                         Err(text)

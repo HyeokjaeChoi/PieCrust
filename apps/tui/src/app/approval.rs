@@ -134,9 +134,9 @@ impl Approval {
 
     /// The last frame has reached the terminal. What was typed until now was not for it.
     pub(super) fn written(&mut self) {
-        let asked = self.asking.question().map(|question| question.id);
+        let asked = self.asking.question().map(|question| &question.id);
         if let Some((id, end)) = self.drawn.take()
-            && asked == Some(id)
+            && asked == Some(&id)
         {
             self.asking.on_screen(self.clock(), end);
         }
@@ -243,7 +243,7 @@ impl Approval {
         let buffer = frame.buffer_mut();
         let (Some(card), Some(id)) = (
             self.asking.card(workspace),
-            self.asking.question().map(|question| question.id),
+            self.asking.question().map(|question| question.id.clone()),
         ) else {
             return;
         };

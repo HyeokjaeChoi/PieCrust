@@ -96,6 +96,7 @@ pub use commits::{
 };
 pub use host_command::UserEnvironment;
 use piecrust_policy::PolicyError;
+pub use piecrust_protocol::SessionId;
 pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
@@ -116,6 +117,8 @@ pub type LlmKey = Box<dyn FnOnce() -> Result<SecretString, Refusal> + Send>;
 
 /// What one session starts from.
 pub struct Start {
+    /// The questions to the user name it, and an answer counts only if it does too.
+    pub session: SessionId,
     pub workspace: PathBuf,
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file. A push that waits lies here too, in a file without a name.
     /// Made if it is not there.

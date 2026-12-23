@@ -82,11 +82,11 @@ pub(crate) fn cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token() -> 
         same("before the yes", clone.main(), [old.clone(), new.clone()])?;
         let mut seen = look(&clone, &open)?;
 
-        ui.answer(question.id, question.unknown, Answer::Approve)
+        ui.answer(question.id.clone(), question.unknown, Answer::Approve)
             .await;
         let events = [ui.next().await, ui.next().await];
-        let (id, ending) = (question.id, Ending::Done);
-        let expected = [Event::Approved(id), Event::Ended { id, ending }];
+        let (id, ending) = (question.id.clone(), Ending::Done);
+        let expected = [Event::Approved(id.clone()), Event::Ended { id, ending }];
         same("events", &events, &expected.map(Some))?;
         same("after the yes", clone.main(), [new.clone(), new.clone()])?;
         let session = open.until(Turn::Idle).await?;
@@ -142,8 +142,11 @@ pub(crate) fn cp08_push_waits_on_after_an_abort() -> Tried {
         open.submit("go on").await?;
         let id = asked(&mut ui).await?.id;
         open.handle.abort().await;
-        let ending = Ending::Aborted;
-        same("event", ui.next().await, Some(Event::Ended { id, ending }))?;
+        let aborted = Event::Ended {
+            id: id.clone(),
+            ending: Ending::Aborted,
+        };
+        same("event", ui.next().await, Some(aborted))?;
         open.until(Turn::Idle).await?;
         ui.answer(id, 0, Answer::Approve).await;
         open.end().await?;

@@ -52,8 +52,9 @@ fn command(place: &Place, name: &str, arguments: &[&str], directory: Directory) 
 }
 
 async fn approve(ui: &mut Ui, question: &Question) -> Tried {
-    let id = question.id;
-    ui.answer(id, question.unknown, Answer::Approve).await;
+    let id = question.id.clone();
+    ui.answer(id.clone(), question.unknown, Answer::Approve)
+        .await;
     same("event", ui.next().await, Some(Event::Approved(id)))
 }
 
@@ -176,7 +177,7 @@ pub(crate) fn cp08_command_outlives_an_abort_or_whoever_asked_for_it() -> Tried 
                 patiently("nobody waits", move || fs::write(go, "go\n")).await?;
             }
             let id = question.id;
-            same("event", ui.next().await, Some(Event::Stopping(id)))?;
+            same("event", ui.next().await, Some(Event::Stopping(id.clone())))?;
             let ending = expected.clone();
             same("event", ui.next().await, Some(Event::Ended { id, ending }))?;
             same("alive", &*hear(alive).await?, "")?;
