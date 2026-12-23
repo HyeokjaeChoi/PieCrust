@@ -13,6 +13,7 @@ use piecrust_core::{
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -478,6 +479,30 @@ fn git() -> Git {
     }
 }
 
+/// Every state of a command. The match has no wildcard, as above.
+fn commands() -> Commands {
+    let (mut commands, mut state) = (Vec::new(), Some(State::Running));
+    while let Some(now) = state {
+        state = match now {
+            State::Running => Some(State::Exited(3)),
+            State::Exited(_) => Some(State::Killed(9)),
+            State::Killed(_) => Some(State::Stopped),
+            State::Stopped => Some(State::NotStarted),
+            State::NotStarted => Some(State::Failed),
+            State::Failed => Some(State::Unknown),
+            State::Unknown => None,
+        };
+        commands.push(Job {
+            command: Text::new("/bin/docker ps"),
+            state: now,
+            since: Some(1_766_500_000),
+            until: (now != State::Running).then_some(1_766_500_007),
+            output: Text::new("가\n"),
+        });
+    }
+    Commands { commands, more: 1 }
+}
+
 fn hello() -> Hello {
     Hello {
         protocol: 7,
@@ -523,6 +548,7 @@ fn cp11_message_changes_without_a_new_version() {
         answer(0, Answer::Deny),
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
+        ToSession::Ask(Ask::Commands),
     ];
     let changes = |cut| {
         let diff = Text::new("+가\n");
@@ -561,13 +587,16 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
     to_ui.push(failed(Ask::Git));
+    to_ui.push(found(Ask::Commands, Found::Commands(Ok(commands()))));
+    to_ui.push(failed(Ask::Commands));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
-            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment) => {}
+            ToSession::Ask(Ask::Git | Ask::Commands) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -578,7 +607,8 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
-                Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Changes(_) | Found::Environment(_) => {}
+                Found::Git(_) | Found::Commands(_) => {}
             },
         }
     }

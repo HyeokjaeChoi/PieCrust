@@ -69,7 +69,7 @@ pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git,
+    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, jobs,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 use tokio::sync::mpsc;

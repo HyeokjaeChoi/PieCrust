@@ -30,6 +30,10 @@ impl Handle {
                 let pushes = self.approvals.pushes().await;
                 Found::Git(beside(move || commits?.git(pushes?, LOOK_TIME).map(Box::new)).await)
             }
+            Ask::Commands => {
+                let commands = self.approvals.commands().await;
+                Found::Commands(commands.map_err(|why| Text::new(&why)))
+            }
             Ask::Environment => {
                 let surroundings = self.surroundings.clone();
                 Found::Environment(beside(move || surroundings.environment().map(Box::new)).await)

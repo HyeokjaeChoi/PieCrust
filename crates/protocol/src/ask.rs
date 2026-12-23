@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::Environment;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
+use crate::jobs::Commands;
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -27,6 +28,8 @@ pub enum Ask {
     /// The content of one file.
     File(FilePath),
     Git,
+    /// The host commands that the user approved.
+    Commands,
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -39,6 +42,7 @@ pub enum Found {
     Folders(Folders),
     File(FilePath, Result<File, Text>),
     Git(Result<Box<Git>, Text>),
+    Commands(Result<Commands, Text>),
 }
 
 impl Found {
@@ -53,6 +57,7 @@ impl Found {
             }
             Ask::File(path) => Self::File(path.clone(), Err(why)),
             Ask::Git => Self::Git(Err(why)),
+            Ask::Commands => Self::Commands(Err(why)),
         }
     }
 }

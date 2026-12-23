@@ -60,6 +60,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),
+    (
+        "features/jobs/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/jobs/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
@@ -384,6 +388,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         text(session_dir.join(RECORD))?,
     ];
     let record = record.map(text).transpose()?;
+    let helper = text(inputs.helper.clone())?;
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
@@ -416,6 +421,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             ("HTTPS_PROXY", https_proxy.expose_secret()),
             ("https_proxy", https_proxy.expose_secret()),
             ("NODE_USE_ENV_PROXY", "1"),
+            ("PIECRUST_INSIDE", &helper),
             // The files of the whole machine are closed inside, and git gives up on "not
             // permitted" where it expects "not found".
             ("GIT_CONFIG_NOSYSTEM", "1"),

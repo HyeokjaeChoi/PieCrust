@@ -40,6 +40,7 @@ async function tool(
     registerTool: (definition: { name: string; execute: Execute }) => {
       if (definition.name === "host_command") execute = definition.execute;
     },
+    on: () => {},
   } as unknown as ExtensionAPI);
   assert(execute);
   try {

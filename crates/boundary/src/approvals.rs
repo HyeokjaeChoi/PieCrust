@@ -50,7 +50,7 @@ use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
 use piecrust_policy::host_command::{self, HostCommand, Refusal, WayOut};
 use piecrust_policy::push::Outcome;
-use piecrust_policy::recovery;
+use piecrust_policy::recovery::{self, Listed};
 use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request, Requester};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
@@ -64,10 +64,12 @@ use crate::host_command::{Commands, Ended, UNKNOWN};
 use crate::journal::{Journal, OpenError};
 
 use piecrust_protocol::SessionId;
+use piecrust_protocol::approval::command_line;
 pub use piecrust_protocol::approval::{
     Answer, Directory, Ending, Event, Question, RequestId, What,
 };
 use piecrust_protocol::git::{Push, Pushed};
+use piecrust_protocol::jobs::{self, Job, State};
 
 /// Brings the commits of the session into the user's repository, and says whether this one is there
 /// then. It is called before each push is asked about, on a thread of its own: the user can look
@@ -80,6 +82,8 @@ pub const WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// Events that wait for one UI. There are a few for each answer of a person.
 const UI_QUEUE: usize = 64;
+/// Host commands that the panel shows.
+const COMMANDS: usize = 20;
 /// The longest pause between two tries whether the journal can be written again.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
@@ -146,6 +150,7 @@ enum Command {
     },
     Abort(oneshot::Sender<()>),
     Pushes(oneshot::Sender<Result<Vec<Push>, String>>),
+    Commands(oneshot::Sender<Result<jobs::Commands, String>>),
 }
 
 impl Approvals {
@@ -210,8 +215,21 @@ impl Approvals {
     /// newest first. The journal alone says so, and nothing inside can write in it. `Err` is a
     /// sentence for the user.
     pub async fn pushes(&self) -> Result<Vec<Push>, String> {
+        self.look(Command::Pushes).await
+    }
+
+    /// The same for host commands. How long one ran and what it wrote is known of those that this
+    /// process has started.
+    pub async fn commands(&self) -> Result<jobs::Commands, String> {
+        self.look(Command::Commands).await
+    }
+
+    async fn look<T>(
+        &self,
+        ask: impl FnOnce(oneshot::Sender<Result<T, String>>) -> Command,
+    ) -> Result<T, String> {
         let (tell, told) = oneshot::channel();
-        drop(self.commands.send(Command::Pushes(tell)).await);
+        drop(self.commands.send(ask(tell)).await);
         let over = |_| "세션이 끝났습니다".to_owned();
         told.await.map_err(over)?
     }
@@ -347,6 +365,8 @@ struct Hands {
     /// The request that is being submitted in this very step, and whether the user can look at it.
     asking: Option<(Request, bool)>,
     open: BTreeMap<rules::RequestId, Open>,
+    /// The last host commands that were started.
+    ran: BTreeMap<rules::RequestId, Job>,
     /// With the wait for the UI to leave.
     uis: BTreeMap<UiId, (mpsc::Sender<Event>, AbortHandle)>,
     /// The number of the last repair that was asked for.
@@ -411,6 +431,12 @@ async fn run(
                     spawn_blocking(move || tell.send(pushes(&journal, &unknown)));
                     continue;
                 }
+                Command::Commands(tell) => {
+                    let unknown = state.unknown().keys().copied().collect();
+                    let (journal, ran) = (Arc::clone(&hands.journal), hands.ran.clone());
+                    spawn_blocking(move || tell.send(commands_in(&journal, &unknown, ran)));
+                    continue;
+                }
             },
             Some(question) = questions.recv() => match hands.prepare(question) {
                 Some(event) => event,
@@ -470,6 +496,7 @@ impl Hands {
             prepared: 0,
             asking: None,
             open: BTreeMap::new(),
+            ran: BTreeMap::new(),
             uis: BTreeMap::new(),
             repair: 0,
             broken: None,
@@ -577,6 +604,10 @@ impl Hands {
             }
             Report::Ran { id, ended } => {
                 let outcome = ended.outcome;
+                if let Some(job) = self.ran.get_mut(&id) {
+                    (job.state, job.until) = (ended.state, Some(seconds()));
+                    job.output.clone_from(&ended.output);
+                }
                 if let Some(Waiting::Command {
                     running, result, ..
                 }) = self.waiting(id)
@@ -634,8 +665,7 @@ impl Hands {
             Effect::StartTimer(id) => {
                 let end = Instant::now() + self.wait;
                 if let Some(open) = self.open.get_mut(&id) {
-                    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-                    open.expires = since.map_or(0, |now| (now + self.wait).as_secs());
+                    open.expires = seconds() + self.wait.as_secs();
                 }
                 self.watch(id, async move {
                     sleep_until(end).await;
@@ -710,6 +740,19 @@ impl Hands {
                     let outcome = Some(rules::Outcome::Failed);
                     return events.push_back(rules::Event::ActionFinished { id, outcome });
                 };
+                let command = approved.value();
+                let command = command_line(command.program(), command.arguments());
+                let job = Job {
+                    command: Text::new(&command),
+                    state: State::Running,
+                    since: Some(seconds()),
+                    until: None,
+                    output: Text::default(),
+                };
+                self.ran.insert(id, job);
+                if self.ran.len() > COMMANDS {
+                    self.ran.pop_first();
+                }
                 let commands = Arc::clone(&self.commands);
                 self.tasks.spawn(async move {
                     let ended = commands.carry_out(approved, request, stopped).await;
@@ -935,16 +978,69 @@ fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
     journal.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What the journal says about every push. The caller holds up no other work: this waits for the
+/// Since 1970.
+fn seconds() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |now| now.as_secs())
+}
+
+/// What the journal says, the newest first. The caller holds up no other work: this waits for the
 /// disk.
+fn listed<T>(
+    journal: &Mutex<Journal>,
+    read: fn(&[u8]) -> Result<Vec<Listed<T>>, recovery::Unreadable>,
+) -> Result<Vec<Listed<T>>, String> {
+    let text = lock(journal).text().map_err(|error| error.to_string())?;
+    let mut found = read(&text).map_err(|at| OpenError::Unreadable(at).to_string())?;
+    found.reverse();
+    Ok(found)
+}
+
+/// Every host command. The journal alone says how one ended, and `ran` adds what it does not hold.
+fn commands_in(
+    journal: &Mutex<Journal>,
+    unknown: &BTreeSet<rules::RequestId>,
+    mut ran: BTreeMap<rules::RequestId, Job>,
+) -> Result<jobs::Commands, String> {
+    let mut found = listed(journal, recovery::commands)?;
+    let more = found.len().saturating_sub(COMMANDS);
+    found.truncate(COMMANDS);
+    let job = |Listed {
+                   id,
+                   action,
+                   conclusion,
+               }: Listed<HostCommand>| {
+        let known = ran.remove(&id);
+        let state = match conclusion {
+            Some(Conclusion::Ran(rules::Outcome::Succeeded)) => State::Exited(0),
+            Some(Conclusion::Ran(rules::Outcome::Failed)) => {
+                known.as_ref().map_or(State::Failed, |job| job.state)
+            }
+            Some(Conclusion::Ran(rules::Outcome::Cut(_))) => State::Stopped,
+            Some(Conclusion::DidNotRun(_)) => State::NotStarted,
+            None if unknown.contains(&id) => State::Unknown,
+            None => State::Running,
+        };
+        Job {
+            command: Text::new(&command_line(action.program(), action.arguments())),
+            state,
+            since: known.as_ref().and_then(|job| job.since),
+            until: known.as_ref().and_then(|job| job.until),
+            output: known.map(|job| job.output).unwrap_or_default(),
+        }
+    };
+    Ok(jobs::Commands {
+        commands: found.into_iter().map(job).collect(),
+        more,
+    })
+}
+
+/// What became of every push.
 fn pushes(
     journal: &Mutex<Journal>,
     unknown: &BTreeSet<rules::RequestId>,
 ) -> Result<Vec<Push>, String> {
-    let text = lock(journal).text().map_err(|error| error.to_string())?;
-    let found = recovery::pushes(&text);
-    let mut found = found.map_err(|at| OpenError::Unreadable(at).to_string())?;
-    found.reverse();
+    let found = listed(journal, recovery::pushes)?;
     let ended = |id, conclusion| match conclusion {
         Some(Conclusion::Ran(rules::Outcome::Succeeded)) => Pushed::Done,
         Some(Conclusion::Ran(rules::Outcome::Failed)) => Pushed::Refused,
@@ -957,14 +1053,14 @@ fn pushes(
     Ok(found
         .into_iter()
         .map(
-            |recovery::Pushed {
+            |Listed {
                  id,
-                 push,
+                 action,
                  conclusion,
              }| Push {
-                repository: Text::new(&push.repository().to_string()),
-                branch: Text::new(push.branch().as_str()),
-                id: Text::new(&push.new_id().to_string()),
+                repository: Text::new(&action.repository().to_string()),
+                branch: Text::new(action.branch().as_str()),
+                id: Text::new(&action.new_id().to_string()),
                 ended: ended(id, conclusion),
             },
         )
