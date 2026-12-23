@@ -304,12 +304,14 @@ fn cp04_descriptor_of_the_session_process_is_inherited() -> Tried {
     Ok(())
 }
 
-/// Set for the process that plays the session process in the test below.
+/// Set for the process that plays the session process in the two tests below.
 const HARDENED_SESSION: &str = "PIECRUST_TEST_HARDENED_SESSION";
-const LIMITS: &str = "echo $(ulimit -Sn) of $(ulimit -Hn)";
+/// The limits on descriptors, and what can be read from two that nobody handed over.
+const DESCRIPTORS: &str =
+    "echo \"$(ulimit -Sn) of $(ulimit -Hn) $(cat <&9)$(cat <&900)\" 2>/dev/null";
 
-/// The other half of the test below: this process hardens itself and tells the limits of a
-/// program inside and of one beside it.
+/// The other half of `hardened_session`: this process hardens itself and tells what a program
+/// inside and one beside it see.
 #[expect(
     clippy::disallowed_methods,
     reason = "the twin is a real process outside the sandbox"
@@ -321,11 +323,11 @@ fn be_the_hardened_session_process(machine: &str) -> Tried {
     let policy = Policy::parse("", PathFlavor::MacOs, piecrust_sandbox::on_disk).map_err(said)?;
     let cleared = clear(&inputs, &policy).map_err(|refusal| refusal.to_string())?;
     let running = cleared
-        .spawn("/bin/sh".as_ref(), &["-c", LIMITS], &[])
+        .spawn("/bin/sh".as_ref(), &["-c", DESCRIPTORS], &[])
         .map_err(said)?;
     let inside = finish(running, "")?.stdout;
     let beside = Command::new("/bin/sh")
-        .args(["-c", LIMITS])
+        .args(["-c", DESCRIPTORS])
         .stdin(Stdio::null())
         .output()
         .map_err(said)?;
@@ -333,33 +335,32 @@ fn be_the_hardened_session_process(machine: &str) -> Tried {
     write!(io::stdout(), "inside: {inside}beside: {beside}").map_err(said)
 }
 
-/// The test starts itself a second time: only a process that hardened itself has raised its
-/// limit, and only a shell can give that process the limit of a fresh one.
-#[test]
+/// What the program inside and the one beside it tell. This test starts itself a second time: only
+/// a process that hardened itself has raised its limit, and only a shell can give that process the
+/// limit of a fresh one, and descriptors that are not marked as its own.
 #[expect(
     clippy::disallowed_methods,
     reason = "starts a real session process and tells it its part"
 )]
-fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
+fn hardened_session(test: &str) -> Tried<Option<[String; 2]>> {
     if let Some(machine) = std::env::var_os(HARDENED_SESSION) {
-        return be_the_hardened_session_process(machine.to_str().ok_or("not UTF-8")?);
+        be_the_hardened_session_process(machine.to_str().ok_or("not UTF-8")?)?;
+        return Ok(None);
     }
     let Some(machine) = Machine::new()? else {
-        return Ok(());
+        return Ok(None);
     };
     // The process that the shell becomes has the harness's threads, so it can harden itself only
     // if no loader variable is left to remove. It gets no variable of the runner's at all.
+    // Descriptor 900 is above the limit that the program inside gets.
     let session = Command::new("/bin/sh")
         .args([
             "-c",
-            r#"ulimit -Sn 256 && ulimit -Hn 2048 && exec "$0" "$@""#,
+            r#"ulimit -Sn 1024 && ulimit -Hn 2048 && exec 9<"$0" 900<"$0" && ulimit -Sn 256 && exec "$@""#,
         ])
+        .arg(machine.root.join("home/.ssh/key"))
         .arg(std::env::current_exe().map_err(said)?)
-        .args([
-            "--exact",
-            "cp04::cp04_program_inside_gets_the_raised_descriptor_limit",
-            "--nocapture",
-        ])
+        .args(["--exact", test, "--nocapture"])
         .env_clear()
         .env(
             HARDENED_SESSION,
@@ -369,17 +370,37 @@ fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
         .output()
         .map_err(said)?;
     let told = String::from_utf8(session.stdout).map_err(said)?;
-    let limits: Vec<&str> = told
-        .lines()
-        .filter(|line| line.starts_with("inside: ") || line.starts_with("beside: "))
-        .collect();
+    let line = |start: &str| {
+        let line = told.lines().find_map(|line| line.strip_prefix(start));
+        let problem = String::from_utf8_lossy(&session.stderr);
+        line.map(|line| line.trim_end().to_owned())
+            .ok_or_else(|| format!("no {start}{told}{problem}"))
+    };
+    Ok(Some([line("inside: ")?, line("beside: ")?]))
+}
+
+#[test]
+fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
+    let test = "cp04::cp04_program_inside_gets_the_raised_descriptor_limit";
+    let Some([inside, beside]) = hardened_session(test)? else {
+        return Ok(());
+    };
+    assert!(inside.starts_with("256 of 2048"), "{inside}");
     // The twin beside it: the session process did raise its own limit.
-    assert_eq!(
-        limits,
-        ["inside: 256 of 2048", "beside: 1024 of 2048"],
-        "{told}{}",
-        String::from_utf8_lossy(&session.stderr)
-    );
+    assert!(beside.starts_with("1024 of 2048"), "{beside}");
+    Ok(())
+}
+
+/// A library may open one without the mark that std sets on every descriptor.
+#[test]
+fn cp04_descriptor_without_a_mark_is_inherited() -> Tried {
+    let test = "cp04::cp04_descriptor_without_a_mark_is_inherited";
+    let Some([inside, beside]) = hardened_session(test)? else {
+        return Ok(());
+    };
+    assert_eq!(inside, "256 of 2048");
+    // The twin beside it: the session process has both.
+    assert_eq!(beside, format!("1024 of 2048 {SECRET}{SECRET}"));
     Ok(())
 }
 
