@@ -104,6 +104,8 @@ pub(crate) const HAIR: f32 = 1.0;
 pub(crate) const QUOTE: f32 = 2.0;
 /// The least width of the menu.
 pub(crate) const MENU: f32 = 208.0;
+/// The menu of the slash commands, and at most.
+pub(crate) const COMMANDS: (f32, f32) = (400.0, 280.0);
 /// This far from the end the way back to it shows.
 pub(crate) const BEHIND: f32 = 120.0;
 /// Where the sign of a changed line is, from the end of the numbers and from the top.
@@ -172,6 +174,8 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.c.bg_base = Color::srgb(page);
     k.c.bg_deep = Color::srgb(side);
     k.c.layer_01 = Color::srgb(layer);
+    // The row that the keyboard is on has to be seen in a menu too, which is lighter than the page.
+    k.c.hover = k.alpha(k.c.text_base, 0.08);
     // rune's own values stay under 4.5:1 as text and under 3:1 as the edge of a control. With
     // increased contrast rune already goes further than these.
     if !env.increased_contrast {
@@ -238,6 +242,7 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     });
     // What floats has a shadow. On a dark page that can hardly be seen, so there it is lighter too.
     let raised = if env.dark { layer } else { page };
+    k.c.surface_raised = Color::srgb(raised);
     k.metrics.menu = Some(MenuMetrics {
         fill: Some(Color::srgb(raised)),
         padding: S1,

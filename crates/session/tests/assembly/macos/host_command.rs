@@ -363,16 +363,90 @@ pub(crate) fn cp04_command_runs_code_from_the_workspace_through_git() -> Tried {
             "why not",
             &first,
         )?;
-        let directory = place.text("s/command-");
+        let directory = place.text("s/commands/");
         for part in [&*directory, "not a git repository", "128"] {
             check(second.contains(part), part, &second)?;
         }
         check(!marker.exists(), "the trap ran", &second)?;
-        let left = super::fixture::entries(&place.path("s"))?;
-        let left = left
-            .iter()
-            .any(|path| path.display().to_string().contains("command-"));
-        check(!left, "the empty directory stays", left)?;
+        let left = super::fixture::entries(&place.path("s/commands"))?;
+        check(left.is_empty(), "the empty directory stays", left)?;
         open.end().await.map(drop)
+    })
+}
+
+/// The question says "an empty directory", so `../policy.toml` must not be the user's policy.
+pub(crate) fn cp14_empty_directory_lies_beside_the_policy() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [host("look", "", "empty"), done()])?;
+    let policy = "# MARKER-OF-THE-POLICY\n";
+    place.policy(policy)?;
+    let look = "ls -A; echo above; ls -A ..; cat ../policy.toml; echo x >> ../policy.toml";
+    install(&place, "host/look", look)?;
+    on_runtime(async {
+        let open = place.open().await?;
+        let mut ui = open.handle.approvals().attach().await;
+        open.submit("go on").await?;
+        let question = asked(&mut ui).await?;
+        approve(&mut ui, &question).await?;
+        let (id, ending) = (question.id, Ending::Done);
+        same("event", ui.next().await, Some(Event::Ended { id, ending }))?;
+        let session = open.until(Turn::Idle).await?;
+        let said_by_it = outputs(&session).concat();
+        open.end().await?;
+        check(
+            said_by_it.contains("\nabove\ncwd\ncat: "),
+            "it is not alone",
+            &said_by_it,
+        )?;
+        let now = fs::read_to_string(place.path("s/policy.toml")).map_err(said)?;
+        same("the policy", &*now, policy)
+    })
+}
+
+/// The sandbox can lay a link to a file that it cannot read, and a harmless program outside
+/// follows it. The user is told where it leads, and nothing else is read after that.
+pub(crate) fn cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen() -> Tried {
+    const SECRET: &str = "MARKER-OF-A-FILE-OUTSIDE";
+    let root = Root::new()?;
+    let files = ["one", "two"].map(|name| root.0.join("a/p").join(name));
+    let [one, two] = &files;
+    let link = format!(
+        "ln -s '{}' notes.txt; cat notes.txt; echo \"read=$?\"",
+        one.display()
+    );
+    let read = host("cat", r#""notes.txt""#, "workspace");
+    let place = Place::new(&root, "a", [bash(&link), read, done()])?;
+    place.private("p")?;
+    for file in &files {
+        fs::write(file, SECRET).map_err(said)?;
+    }
+    on_runtime(async {
+        let open = place.open().await?;
+        let mut ui = open.handle.approvals().attach().await;
+        open.submit("go on").await?;
+        let question = asked(&mut ui).await?;
+        let end = format!(": {}", one.display());
+        let told = question.warnings.first().is_some_and(|w| w.ends_with(&end));
+        check(told, "nobody says where it leads", &question.warnings)?;
+        // As code in the sandbox could do it while the user reads.
+        let notes = place.path("ws/notes.txt");
+        fs::remove_file(&notes).map_err(said)?;
+        std::os::unix::fs::symlink(two, &notes).map_err(said)?;
+        approve(&mut ui, &question).await?;
+        let Some(Event::Ended { ending, .. }) = ui.next().await else {
+            return Err("it did not end".to_owned());
+        };
+        let refused =
+            matches!(&ending, Ending::Failed(why) if why.contains("what the user approved"));
+        check(refused, "it ran", &ending)?;
+        let session = open.until(Turn::Idle).await?;
+        let texts = outputs(&session).concat();
+        open.end().await?;
+        // The twin: the link is there, and the sandbox cannot read what it leads to.
+        check(
+            texts.contains("read=1") && !texts.contains(SECRET),
+            "the file came inside",
+            &texts,
+        )
     })
 }

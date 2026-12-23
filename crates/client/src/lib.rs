@@ -53,6 +53,7 @@ mod layout;
 mod link;
 #[cfg(target_os = "macos")]
 mod reach;
+pub mod slash;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};

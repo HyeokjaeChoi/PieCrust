@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::{Ask, Command};
 use piecrust_core::Event;
+use piecrust_core::status::Order;
 use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
@@ -182,12 +183,12 @@ fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
         ui.key(KeyCode::Esc, NONE);
         assert!(!ui.screen().contains(command.trim()), "{}", ui.screen());
     }
-    for command in ["/reload", "/diff 전부", "/"] {
+    for command in ["/reload", "/diff 전부", "/ "] {
         ui.write(command);
         ui.key(KeyCode::Enter, NONE);
         assert_eq!(ui.sent(), []);
         assert!(ui.screen().contains("없는 명령"));
-        assert!(ui.screen().contains(command));
+        assert!(ui.screen().contains(command.trim_end()));
         ui.ctrl('c');
     }
     for message in ["/usr/bin/env가 없대", "a/b", "무슨 뜻이야?"] {
@@ -200,6 +201,63 @@ fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
     ui.write("/세션");
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::ListSessions]);
+}
+
+#[test]
+fn cp12_slash_menu_hides_a_command_or_runs_another() {
+    let mut ui = Ui::new(80, 24);
+    ui.events(fixtures::status());
+    // It lists every command, though not all at once.
+    ui.write("/");
+    for entry in MENU {
+        assert!(ui.screen().contains(entry.about), "{}", ui.screen());
+        ui.key(KeyCode::Down, NONE);
+    }
+    let screen = ui.screen();
+    assert!(
+        screen.contains("▌ /review         pi의 명령. 고친 내용을"),
+        "{screen}"
+    );
+    // One of the harness may need more words, and nothing is sent before they are there.
+    ui.key(KeyCode::Enter, NONE);
+    assert!(ui.screen().contains("▸ /review"), "{}", ui.screen());
+    assert!(!ui.screen().contains("pi의 명령"));
+    assert_eq!(ui.sent(), []);
+    ui.write("src");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("/review src"));
+    ui.write("/review");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("/review"));
+
+    // What is written picks one, and Enter runs what is picked.
+    ui.write("/압");
+    assert!(!ui.screen().contains("/변경"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
+    ui.write("/");
+    ui.key(KeyCode::Up, NONE);
+    for _ in 0..3 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    ui.key(KeyCode::Up, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    assert!(ui.screen().contains("모델과 비용"), "{}", ui.screen());
+    ui.key(KeyCode::Esc, NONE);
+
+    // Esc closes it, and only then stops the work.
+    let mut ui = Ui::after(80, 24, fixtures::prompt("시작"));
+    ui.write("/새");
+    ui.key(KeyCode::Esc, NONE);
+    assert_eq!(ui.sent(), []);
+    assert!(!ui.screen().contains("새 세션"), "{}", ui.screen());
+    assert!(ui.screen().contains("/새"));
+    ui.key(KeyCode::Esc, NONE);
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+    // A path, and a name with something behind it, are for the arrows of the input.
+    ui.ctrl('c');
+    ui.write("/tmp/a");
+    assert!(!ui.screen().contains("고르기"), "{}", ui.screen());
 }
 
 #[test]

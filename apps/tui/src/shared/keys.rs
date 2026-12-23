@@ -70,6 +70,7 @@ pub(crate) const HELP: Key = key(
     "도움말",
     &[(KeyCode::Char('?'), NONE), (KeyCode::Char('?'), SHIFT)],
 );
+pub(crate) const SLASH: Key = key("/", "명령", &[(KeyCode::Char('/'), NONE)]);
 pub(crate) const REPAINT: Key = key("Ctrl+L", "다시 그리기", &[(KeyCode::Char('l'), CTRL)]);
 pub(crate) const OLDER: Key = key("Ctrl+P", "이전 입력", &[(KeyCode::Char('p'), CTRL)]);
 pub(crate) const NEWER: Key = key("Ctrl+N", "다음 입력", &[(KeyCode::Char('n'), CTRL)]);

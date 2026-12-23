@@ -12,8 +12,8 @@ use crate::shared::kit::{
     side_row, signed, waits_for_another,
 };
 
-const HELP: (&str, bool) = ("/", false);
-const NEW: (&str, bool) = ("N", false);
+pub(super) const HELP: (&str, bool) = ("/", false);
+pub(super) const NEW: (&str, bool) = ("N", false);
 
 /// The caps of what is pressed with the command key, and with Shift if it says so.
 fn caps((letter, shift): (&'static str, bool)) -> Vec<&'static str> {
@@ -32,7 +32,7 @@ fn caps((letter, shift): (&'static str, bool)) -> Vec<&'static str> {
 }
 
 /// A shortcut in one word, as the system writes it.
-fn keys(key: (&'static str, bool)) -> String {
+pub(super) fn keys(key: (&'static str, bool)) -> String {
     caps(key).join(if cfg!(target_os = "macos") { "" } else { "+" })
 }
 
@@ -431,6 +431,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
     let mut rows = vec![
         (vec!["Enter"], "보내기"),
         (vec!["Shift", "Enter"], "줄바꿈"),
+        (vec!["/"], "맨 앞에 쓰면 명령 고르기"),
         (vec!["Esc"], "작업 중단, 돌아가기. 쉴 때는 그대로"),
         (vec!["Page Up"], "대화를 위로"),
         (vec!["Page Down"], "대화를 아래로"),

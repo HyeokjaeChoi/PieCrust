@@ -6,6 +6,7 @@ use piecrust_core::Sourced;
 use piecrust_core::status::{Effort, Order, Status};
 
 use super::model::Chat;
+use super::ui::focus;
 use crate::shared::kit::theme::{self, S1, S3};
 use crate::shared::kit::{El, Kit, Menu, MenuItem, MenuState, Placement, Tx, col, quiet, row, tag};
 use crate::shared::{Port, Request};
@@ -13,7 +14,7 @@ use crate::shared::{Port, Request};
 /// The menus of these buttons.
 #[derive(Default)]
 pub(crate) struct Menus {
-    model: MenuState,
+    pub(super) model: MenuState,
     effort: MenuState,
     usage: MenuState,
 }
@@ -47,6 +48,7 @@ pub(super) fn buttons<S: 'static>(
     let orders = |item: MenuItem, order: Order| {
         item.on_select_tx(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::Send(Command::Order(order.clone())), tx);
+            focus(tx);
         })
     };
     let model = status.model.as_ref().map(|model| {
