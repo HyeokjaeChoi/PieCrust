@@ -149,6 +149,17 @@ fn until_kept(home: &Home, id: &str) -> Tried {
     Ok(())
 }
 
+/// How many messages the last request has of the user and the model. For some models pi says the
+/// effort between them.
+fn remembered(home: &Home) -> Tried<usize> {
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let messages = request.body["messages"].as_array().ok_or("no messages")?;
+    let said = messages
+        .iter()
+        .filter(|message| message["role"] != "system");
+    Ok(said.count())
+}
+
 pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [done(), done()])?;
@@ -209,9 +220,7 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     check(directory(&left) != directory(&now), "the directory", &now)?;
     // pi knows the conversation too: its record came out of the directory that was left.
     ui.turn()?;
-    let request = home.place.model.requests().pop().ok_or("no request")?;
-    let messages = request.body["messages"].as_array().map(Vec::len);
-    same("messages of the request", messages, Some(3))?;
+    same("what the model remembers", remembered(&home)?, 3)?;
     ui.end()?;
     home.wait_for_the_end(id.as_str())?;
     same("what an ended session leaves", but_ports()?, vec![])?;
@@ -249,9 +258,7 @@ pub(crate) fn cp11_start_of_another_session_loses_the_record_of_a_killed_one() -
 
     let mut ui = home.open(Open::Existing(id.to_string()))?;
     ui.turn()?;
-    let request = home.place.model.requests().pop().ok_or("no request")?;
-    let messages = request.body["messages"].as_array().map(Vec::len);
-    same("messages of the request", messages, Some(3))?;
+    same("what the model remembers", remembered(&home)?, 3)?;
     ui.end()
 }
 
