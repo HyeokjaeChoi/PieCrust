@@ -4,6 +4,7 @@ use std::convert::Infallible;
 use std::io;
 use std::path::Path;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitCode};
+use std::time::Duration;
 
 use piecrust_policy::Policy;
 
@@ -32,6 +33,11 @@ pub fn check(_inputs: &Inputs, _policy: &Policy) -> Result<(), Refusal> {
 /// Refuses: this system has no sandbox yet.
 pub fn clear(_inputs: &Inputs, _policy: &Policy) -> Result<Cleared, Refusal> {
     Err(Refusal::Unsupported)
+}
+
+/// Fails: no session has run on this system.
+pub fn remove(_directory: &Path, _patience: Duration) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, REASON))
 }
 
 #[doc(hidden)]

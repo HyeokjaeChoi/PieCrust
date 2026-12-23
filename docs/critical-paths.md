@@ -206,6 +206,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-07 | `cp07_denied_path_is_read_under_another_name` | macos |
 | CP-07 | `cp07_moved_or_cloned_parent_exposes_a_denied_path` | macos |
 | CP-07 | `cp07_policy_path_under_another_name_than_on_disk_starts_a_session` | macos |
+| CP-08 | `cp08_code_inside_keeps_its_directory_from_being_removed` | macos |
 | CP-08 | `cp08_descendant_outlives_a_killed_session_process` | macos |
 | CP-08 | `cp08_descendant_outlives_an_ended_session` | macos |
 | CP-08 | `cp08_program_that_exits_leaves_descendants` | macos |

@@ -87,6 +87,8 @@ mod os;
 #[cfg(target_os = "macos")]
 mod profile;
 #[cfg(target_os = "macos")]
+mod remove;
+#[cfg(target_os = "macos")]
 mod start;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
@@ -94,10 +96,13 @@ mod unsupported;
 #[cfg(target_os = "macos")]
 pub use inside::inside;
 #[cfg(target_os = "macos")]
+pub use remove::remove;
+#[cfg(target_os = "macos")]
 pub use start::{Cleared, Running, check, clear, harden_process, read_repository, refusal_without};
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
     Cleared, Running, check, clear, harden_process, inside, read_repository, refusal_without,
+    remove,
 };
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
