@@ -162,7 +162,7 @@ function run(command, args, options) {
 /// goes by the time of a file: only a new copy is sure to be built.
 function copyOfCode() {
   const dir = mkdtempSync(join(tmpdir(), 'spec-bug-'));
-  for (const part of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', '.cargo', '.config', 'crates']) {
+  for (const part of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', '.cargo', '.config', 'crates', 'apps']) {
     cpSync(join(root, part), join(dir, part), { recursive: true });
   }
   return dir;
