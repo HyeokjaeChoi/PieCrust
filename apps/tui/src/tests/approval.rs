@@ -277,6 +277,7 @@ fn cp11_key_for_the_session_that_is_left_answers_its_question() {
     nothing_counts(&mut ui, start + 10 * SECOND);
     // The other session is there, without a question.
     ui.update(attached(2, "~/other", Session::default()));
+    drop(ui.sent());
     nothing_counts(&mut ui, start + 15 * SECOND);
 
     // Nothing comes of it, so the old one goes on, and can be answered.
