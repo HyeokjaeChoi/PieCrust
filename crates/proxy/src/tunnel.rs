@@ -2,16 +2,20 @@
 //! connection that names the same host.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use hyper::StatusCode;
 use piecrust_policy::domain::{Host, HostDenial};
 use piecrust_policy::tls::{self, Refusal};
 use piecrust_policy::tunnel::{Denial, is_public, target};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::{Answer, Shared, refusal};
+use crate::{Answer, Shared, leave, refusal};
 
 /// A connection to port 443 of `host`: resolved here, every address checked, and the
 /// connection made to an address that was checked, not to the name again.
@@ -84,16 +88,40 @@ pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, 
 }
 
 impl Tunnel {
-    /// Carries bytes both ways until either side closes. `early` is what the client sent
-    /// right behind its request. Inside is the client's TLS with the host, unread but for
-    /// its first messages.
-    pub(crate) async fn carry(mut self, shared: &Shared, client: &mut TcpStream, early: &[u8]) {
-        let greeting = self.greet(client, early.to_vec());
+    /// Carries bytes both ways until the tunnel ends. `early` is what the client sent right
+    /// behind its request. Inside is the client's TLS with the host, unread but for its
+    /// first messages.
+    pub(crate) async fn carry(mut self, shared: &Arc<Shared>, mut client: TcpStream, early: &[u8]) {
+        let greeting = self.greet(&mut client, early.to_vec());
         match timeout(shared.limits.dial_time, greeting).await {
-            // An error here is one side going away, which is how every tunnel ends.
-            Ok(Ok(())) => drop(copy_bidirectional(client, &mut self.host).await),
-            Ok(Err(Some(refusal))) => drop(client.write_all(&refusal.alert()).await),
-            Ok(Err(None)) | Err(_) => {}
+            Ok(Ok(())) => self.relay(shared, client).await,
+            refused => {
+                drop(self.host);
+                if let Ok(Err(Some(refusal))) = refused {
+                    let _told = client.write_all(&refusal.alert()).await;
+                }
+                leave(&shared.limits, client).await;
+            }
+        }
+    }
+
+    /// Each direction in a task of its own. Once a side has finished, the other gets a little
+    /// time for what is on its way: a side that has left looks the same as one that only
+    /// sends no more, and the tunnel holds a place.
+    async fn relay(self, shared: &Arc<Shared>, client: TcpStream) {
+        let (from_client, to_client) = client.into_split();
+        let (from_host, to_host) = self.host.into_split();
+        let open = Arc::new(Open {
+            shared: shared.clone(),
+            name: self.name,
+            moved: watch::Sender::new(Instant::now()),
+        });
+        // Dropping the set stops what is left in it and closes both connections.
+        let mut directions = JoinSet::new();
+        directions.spawn(open.clone().pump(from_client, to_host));
+        directions.spawn(open.pump(from_host, to_client));
+        if let Some(Ok(true)) = directions.join_next().await {
+            let _finished = timeout(shared.limits.tunnel_grace, directions.join_next()).await;
         }
     }
 
@@ -132,6 +160,47 @@ impl Tunnel {
             hello(client, &mut waiting, second).await?;
         }
         self.host.write_all(&waiting).await.map_err(gone)
+    }
+}
+
+/// What the two directions of an open tunnel share.
+struct Open {
+    shared: Arc<Shared>,
+    name: Host,
+    /// When bytes last went through, in either direction.
+    moved: watch::Sender<Instant>,
+}
+
+impl Open {
+    /// Carries what one side sends. `true` if that side has finished or the other one takes
+    /// no more, and `false` if the whole tunnel is to end now.
+    async fn pump(self: Arc<Self>, mut from: OwnedReadHalf, mut to: OwnedWriteHalf) -> bool {
+        let idle = self.shared.limits.tunnel_idle;
+        let mut buffer = vec![0; 16 << 10];
+        loop {
+            let last = *self.moved.borrow();
+            let count = match timeout_at(last + idle, from.read(&mut buffer)).await {
+                Ok(Ok(count)) => count,
+                Ok(Err(_)) => return false,
+                // Quiet here, but not in the other direction.
+                Err(_) if *self.moved.borrow() > last => continue,
+                Err(_) => return false,
+            };
+            let bytes = buffer.get(..count).unwrap_or_default();
+            if bytes.is_empty() {
+                return true;
+            }
+            // The user may have refused the host since the tunnel was opened.
+            let policy = self.shared.policy.lock();
+            if !policy.is_ok_and(|policy| policy.check_host(&self.name).is_ok()) {
+                return false;
+            }
+            match timeout(idle, to.write_all(bytes)).await {
+                Ok(Ok(())) => drop(self.moved.send_replace(Instant::now())),
+                Ok(Err(_)) => return true,
+                Err(_) => return false,
+            }
+        }
     }
 }
 

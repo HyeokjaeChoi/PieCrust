@@ -136,6 +136,12 @@ struct Limits {
     bodies_kib: usize,
     /// Resolving a name and connecting, and again for the TLS handshake.
     dial_time: Duration,
+    /// How long a tunnel stays once one of its sides has finished. The other side may still
+    /// have an answer on its way.
+    tunnel_grace: Duration,
+    /// How long a tunnel stays without a byte in either direction. A git server is silent
+    /// while it packs, and tools keep connections for their next request.
+    tunnel_idle: Duration,
 }
 
 impl Limits {
@@ -147,6 +153,8 @@ impl Limits {
         body_time: Duration::from_secs(60),
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
+        tunnel_grace: Duration::from_secs(10),
+        tunnel_idle: Duration::from_secs(600),
     };
 }
 
@@ -284,20 +292,24 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, _slot: OwnedSemaphorePerm
     // hyper answers, well or not, and gives the socket back unclosed.
     let _answered = poll_fn(|context| connection.poll_without_shutdown(context)).await;
     let Parts { io, read_buf, .. } = connection.into_parts();
-    let mut client = io.into_inner();
+    let client = io.into_inner();
 
     let tunnel = tunnel.lock().ok().and_then(|mut tunnel| tunnel.take());
     if let Some(tunnel) = tunnel {
-        tunnel.carry(&shared, &mut client, &read_buf).await;
+        return tunnel.carry(&shared, client, &read_buf).await;
     }
-    // Closing while the client still sends resets the connection, and the answer can be
-    // lost with it. So the client is told that nothing more comes, and what it sends is
-    // read and dropped until it leaves, for a bounded time.
+    leave(&shared.limits, client).await;
+}
+
+/// Closing while the client still sends resets the connection, and the answer can be lost
+/// with it. So the client is told that nothing more comes, and what it sends is read and
+/// dropped until it leaves, for a bounded time.
+async fn leave(limits: &Limits, mut client: TcpStream) {
     let leaving = async {
         client.shutdown().await?;
         tokio::io::copy(&mut client, &mut tokio::io::sink()).await
     };
-    let _left = timeout(shared.limits.head_time, leaving).await;
+    let _left = timeout(limits.head_time, leaving).await;
 }
 
 async fn answer(

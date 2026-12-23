@@ -854,6 +854,118 @@ async fn cp07_tunnel_of_a_real_tls_client_is_refused() {
     assert_eq!(rest(&mut client).await, alert(40));
 }
 
+/// Room for one tunnel, which ends soon after one of its sides has.
+const ONE_TUNNEL: Limits = Limits {
+    connections: 1,
+    tunnel_grace: Duration::from_millis(100),
+    ..Limits::PRODUCT
+};
+
+#[tokio::test]
+async fn cp07_tunnel_lives_on_after_its_client_has_left() {
+    let (world, listener) = world_and_host(ONE_TUNNEL).await;
+    // A client that leaves, and one that only says that it sends no more. The host keeps
+    // its side open in both cases. Each new tunnel needs the place of the one before.
+    for leaves in [true, false] {
+        let (mut client, mut host) = greeted(&world, &listener).await;
+        client.write_all(b"last").await.unwrap();
+        client.shutdown().await.unwrap();
+        let staying = (!leaves).then_some(client);
+        // What it still sent arrives before the end does.
+        assert_eq!(rest(&mut host).await, b"last");
+        if let Some(mut client) = staying {
+            assert_eq!(rest(&mut client).await, b"");
+        }
+    }
+    // A host that leaves, with a client that stays.
+    let (mut client, mut host) = greeted(&world, &listener).await;
+    host.write_all(b"last").await.unwrap();
+    drop(host);
+    assert_eq!(rest(&mut client).await, b"last");
+    greeted(&world, &listener).await;
+}
+
+#[tokio::test]
+async fn cp07_answer_to_a_client_that_has_finished_sending_is_lost() {
+    let limits = Limits {
+        tunnel_grace: Duration::from_secs(60),
+        ..ONE_TUNNEL
+    };
+    let (world, listener) = world_and_host(limits).await;
+    let (mut client, mut host) = greeted(&world, &listener).await;
+    client.write_all(b"question").await.unwrap();
+    client.shutdown().await.unwrap();
+    assert_eq!(rest(&mut host).await, b"question");
+    host.write_all(b"answer").await.unwrap();
+    drop(host);
+    assert_eq!(rest(&mut client).await, b"answer");
+}
+
+#[tokio::test]
+async fn cp07_quiet_tunnel_is_kept_for_ever() {
+    let limits = Limits {
+        tunnel_idle: Duration::from_millis(300),
+        ..ONE_TUNNEL
+    };
+    let (world, listener) = world_and_host(limits).await;
+    let (mut client, mut host) = greeted(&world, &listener).await;
+    assert_eq!(rest(&mut client).await, b"");
+    assert_eq!(rest(&mut host).await, b"");
+
+    // A host that reads nothing: the bytes that wait for it are not a sign of life.
+    let (mut client, _host) = greeted(&world, &listener).await;
+    let endless = async { while client.write_all(&[0; 1 << 16]).await.is_ok() {} };
+    let ended = timeout(Duration::from_secs(20), endless).await;
+    assert!(ended.is_ok(), "a stalled tunnel is still open");
+}
+
+#[tokio::test]
+async fn cp07_tunnel_that_flows_one_way_is_cut_as_quiet() {
+    let limits = Limits {
+        tunnel_idle: Duration::from_secs(1),
+        ..ONE_TUNNEL
+    };
+    let (world, listener) = world_and_host(limits).await;
+    // A download and an upload that take longer than a quiet tunnel may stay.
+    for download in [true, false] {
+        let (client, host) = greeted(&world, &listener).await;
+        let (mut from, mut to) = if download {
+            (host, client)
+        } else {
+            (client, host)
+        };
+        let mut every = tokio::time::interval(Duration::from_millis(100));
+        for _ in 0..15 {
+            every.tick().await;
+            from.write_all(b"part").await.unwrap();
+            assert_eq!(read(&mut to, 4).await, "part");
+        }
+    }
+}
+
+#[tokio::test]
+async fn cp07_host_refused_during_the_session_keeps_its_open_tunnel() {
+    for from_the_client in [true, false] {
+        let (world, listener) = world_and_host(Limits::PRODUCT).await;
+        let (mut client, mut host) = greeted(&world, &listener).await;
+        client.write_all(b"before").await.unwrap();
+        assert_eq!(read(&mut host, 6).await, "before");
+
+        let refused = Host::parse("allowed.example").unwrap();
+        world.policy.lock().unwrap().refuse_host(refused);
+        let from = if from_the_client {
+            &mut client
+        } else {
+            &mut host
+        };
+        from.write_all(b"after").await.unwrap();
+        // Neither side gets another byte, and both are told at once.
+        let both = async { (rest(&mut client).await, rest(&mut host).await) };
+        let told = timeout(Duration::from_secs(5), both).await.unwrap();
+        assert_eq!(told, (vec![], vec![]), "{from_the_client}");
+    }
+}
+
 #[tokio::test]
 async fn cp08_dropped_proxy_keeps_a_tunnel_open() {
     let (world, listener) = world_and_host(Limits::PRODUCT).await;
