@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_boundary::{Commits, Started};
 use piecrust_client::approval::Answer;
-use piecrust_client::git::{Git, Kept, Place, Push, Pushed};
+use piecrust_client::git::{Git, Kept, Place, Push, Pushed, Upstream};
 use piecrust_client::{Ask, Command, Found, Update};
 use piecrust_core::{Text, Turn};
 use piecrust_testkit::Fate;
@@ -253,11 +253,13 @@ pub(crate) fn cp12_repository_of_some_kind_has_no_git_panel() -> Tried {
          git update-ref refs/remotes/origin/main HEAD~1",
     )?;
     let (_started, commits) = machine.session("true")?;
-    let upstream = || -> Tried<Option<(String, Option<(u32, u32)>)>> {
-        let upstream = look(&commits)?.upstream;
-        Ok(upstream.map(|upstream| (upstream.name.as_str().to_owned(), upstream.apart)))
+    let upstream = || Ok::<_, String>(look(&commits).map_err(|why| why.to_string())?.upstream);
+    let origin = |apart| {
+        Some(Upstream {
+            name: Text::new("origin/main"),
+            apart,
+        })
     };
-    let origin = |apart| Some(("origin/main".to_owned(), apart));
     same("ahead", upstream()?, origin(Some((1, 0))))?;
     let other =
         "git update-ref refs/remotes/origin/main $(git commit-tree -p HEAD~1 -m x HEAD^{tree})";

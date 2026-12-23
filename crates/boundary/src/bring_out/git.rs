@@ -397,19 +397,22 @@ mod tests {
         let raw = b">0a 7 0b 0c\0:100644 M >0f 9   \0\n\
             :100644 100644 1 2 M\0>0d 1\0:000000 100644 0 3 A\0:x\0\
             >0b 5 \0fine \0>0e 3 \0cut o";
-        let found = logged(raw);
-        let ids: Vec<&str> = found.iter().map(|commit| &*commit.id).collect();
-        assert_eq!(ids, ["0a", "0b"]);
-        assert_eq!(found[0].parents, ["0b", "0c"]);
-        let wrote = &found[0].wrote;
-        assert_eq!(
-            (wrote.time, wrote.subject.as_str()),
-            (7, ":100644 M >0f 9")
-        );
-        let files: Vec<&str> = wrote.files.iter().map(Text::as_str).collect();
-        assert_eq!(files, [">0d 1", ":x"]);
-        assert_eq!(found[1].wrote.subject.as_str(), "fine");
-        assert!(found[1].parents.is_empty());
+        let commit = |id: &str, parents: &[&str], time, subject, files: &[&str]| Logged {
+            id: id.into(),
+            parents: parents.iter().map(|id| (*id).into()).collect(),
+            wrote: Wrote {
+                subject: Text::new(subject),
+                time,
+                files: files.iter().map(|file| Text::new(file)).collect(),
+                more_files: 0,
+            },
+        };
+        let files = [">0d 1", ":x"];
+        let expected = [
+            commit("0a", &["0b", "0c"], 7, ":100644 M >0f 9", &files),
+            commit("0b", &[], 5, "fine", &[]),
+        ];
+        assert_eq!(logged(raw), expected);
     }
 
     #[test]
