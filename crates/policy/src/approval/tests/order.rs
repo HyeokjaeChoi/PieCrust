@@ -26,6 +26,7 @@ fn event() -> impl Strategy<Value = Event> {
         Event::ResultRecorded,
         Event::ResultFailed,
         |id| finished(id, Outcome::Succeeded),
+        |id| finished(id, Outcome::Cut(Stop::Aborted)),
         |id| finished(id, None),
     ]);
     let unknown = prop_oneof![3 => Just(0), 1 => 1..4usize];

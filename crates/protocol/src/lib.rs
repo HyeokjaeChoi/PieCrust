@@ -62,7 +62,7 @@ pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
 
 /// Raise it with every change to a message.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// Bytes of a message before the token was right.
 pub const MAX_HELLO: usize = 4 << 10;

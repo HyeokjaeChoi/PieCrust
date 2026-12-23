@@ -210,13 +210,12 @@ async fn start(
     let proxy = Proxy::start(config).await.unwrap();
     let git_config = proxy.git_config().expose_secret();
     fs::write(directory.join("gitconfig"), git_config).unwrap();
-    let commands = commands(directory);
     let hands = Hands::new(
         this_session(),
         Arc::clone(&journal),
         policy,
         bring_out,
-        commands,
+        commands(directory),
         wait,
     );
     let (approvals, driver) = drive(state, hands, asked);

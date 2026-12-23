@@ -5,8 +5,13 @@ use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use piecrust_boundary::approvals::{Answer, Directory, Ending, Event, Question, Ui, What};
+use piecrust_boundary::SessionId;
+use piecrust_boundary::approvals::{
+    Answer, Directory, Ending, Event, Question, RequestId, Ui, What,
+};
+use piecrust_client::Open as Which;
 use piecrust_core::Turn;
 use piecrust_testkit::{Block, Reply};
 
@@ -15,6 +20,7 @@ use super::fixture::{
     outside, patiently, said, same,
 };
 use super::push::asked;
+use super::ui::{Home, Raw, words};
 
 /// The first argument of the process that plays the session process below.
 pub(crate) const SESSION_PROCESS: &str = "be-the-session-process-of-a-command";
@@ -52,10 +58,9 @@ fn command(place: &Place, name: &str, arguments: &[&str], directory: Directory) 
 }
 
 async fn approve(ui: &mut Ui, question: &Question) -> Tried {
-    let id = question.id.clone();
-    ui.answer(id.clone(), question.unknown, Answer::Approve)
-        .await;
-    same("event", ui.next().await, Some(Event::Approved(id)))
+    let id = || question.id.clone();
+    ui.answer(id(), question.unknown, Answer::Approve).await;
+    same("event", ui.next().await, Some(Event::Approved(id())))
 }
 
 pub(crate) fn cp14_command_runs_without_a_yes_or_with_more_than_was_shown() -> Tried {
@@ -91,6 +96,12 @@ pub(crate) fn cp14_command_runs_without_a_yes_or_with_more_than_was_shown() -> T
         // The same again is another question, and a no is an answer to that one.
         let question = asked(&mut ui).await?;
         same("the second question", &question.what, &what)?;
+        // A yes to the question of another session comes first. It has the same numbers.
+        let elsewhere = RequestId {
+            session: SessionId::new(2),
+            ..question.id.clone()
+        };
+        ui.answer(elsewhere, 0, Answer::Approve).await;
         ui.answer(question.id, 0, Answer::Deny).await;
         let session = open.until(Turn::Idle).await?;
         let [first, second] = <[String; 2]>::try_from(outputs(&session)).map_err(said)?;
@@ -177,7 +188,8 @@ pub(crate) fn cp08_command_outlives_an_abort_or_whoever_asked_for_it() -> Tried 
                 patiently("nobody waits", move || fs::write(go, "go\n")).await?;
             }
             let id = question.id;
-            same("event", ui.next().await, Some(Event::Stopping(id.clone())))?;
+            let stopping = Event::Stopping(id.clone());
+            same("event", ui.next().await, Some(stopping))?;
             let ending = expected.clone();
             same("event", ui.next().await, Some(Event::Ended { id, ending }))?;
             same("alive", &*hear(alive).await?, "")?;
@@ -189,6 +201,61 @@ pub(crate) fn cp08_command_outlives_an_abort_or_whoever_asked_for_it() -> Tried 
         })?;
     }
     Ok(())
+}
+
+/// A UI that is stopped answers no ping and is cut. That is no abort, but once nobody else is
+/// there, nobody watches the command.
+pub(crate) fn cp08_silent_ui_ends_a_command_or_keeps_it_running() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [host("sh", r#""stay""#, "workspace"), done()])?;
+    let place = &home.place;
+    for pipe in ["ws/alive", "ws/ready", "ws/go"] {
+        named_pipe(&place.path(pipe))?;
+    }
+    let stay = "exec 9<> alive; echo up > ready
+        read -r word < go; echo \"$word\" > ready; sleep 1000";
+    install(place, "ws/stay", stay)?;
+    home.unattended(Duration::from_millis(50))?;
+    home.silence(Duration::from_secs(1))?;
+    let mut ui = home.open(home.new_session())?;
+    let id = ui.id.clone();
+    ui.submit("go on")?;
+    let question = ui.asked()?;
+    ui.answer(&question, Answer::Approve)?;
+    same("event", ui.approval()?, Event::Approved(question.id))?;
+    let ready = async || hear(listen(place.path("ws/ready")).await?).await;
+    let alive = on_runtime(async {
+        same("ready", &*ready().await?, "up\n")?;
+        listen(place.path("ws/alive")).await
+    })?;
+    let cut = |mut silent: Raw| {
+        while silent.receive()?.is_some() {}
+        Tried::Ok(())
+    };
+    cut(Raw::attach(&home, &id)?)?;
+    fs::write(place.path("ws/go"), "still here\n").map_err(said)?;
+    same("the command", &*on_runtime(ready())?, "still here\n")?;
+
+    let last = Raw::attach(&home, &id)?;
+    drop(ui);
+    cut(last)?;
+    same("alive", &*on_runtime(hear(alive))?, "")?;
+    let mut ui = home.open(Which::Existing(id.clone()))?;
+    let told = words(&ui.session).join("\n");
+    check(
+        told.contains("PieCrust: 화면 없이"),
+        "the user is told",
+        told,
+    )?;
+    ui.send(piecrust_client::Command::End)?;
+    loop {
+        match ui.approval()? {
+            Event::Over => return home.wait_for_the_end(&id),
+            // The news of its end may still be on the way.
+            Event::Ended { ending, .. } => same("the end", ending, Ending::AbortedRunning)?,
+            other => return Err(format!("not known how it ended: {other:?}")),
+        }
+    }
 }
 
 /// The other half of the next test: this process runs a command and is then killed.

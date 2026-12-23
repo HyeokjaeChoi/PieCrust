@@ -154,14 +154,15 @@ const SESSION_PROCESS: &str = "PIECRUST_TEST_SESSION_PROCESS";
 #[expect(clippy::disallowed_methods, reason = "a session process of its own")]
 fn this_test(name: &str, directory: &Path) -> Tried<Command> {
     let mut command = Command::new("/usr/bin/script");
-    // A terminal, and descriptor 9 for every process that does not close it.
+    // A terminal, and descriptors 9 and 900 for every process that does not close them. The
+    // second lies above the limit, where a count up to the limit does not come.
     command
         .args([
             "-q",
             "/dev/null",
             "/bin/sh",
             "-c",
-            "exec \"$@\" 9</etc/hosts",
+            "ulimit -Sn 1024 && exec 9</etc/hosts 900</etc/hosts && ulimit -Sn 256 && exec \"$@\"",
             "sh",
         ])
         .arg(std::env::current_exe()?)
@@ -183,9 +184,12 @@ fn cp14_program_has_input_or_a_terminal_or_a_file_of_the_session_process() -> Tr
     const LOOK: &str = "
         cat
         (: </dev/tty) 2>/dev/null && echo terminal
-        for i in 0 1 2 3 4 5 6 7 8 9; do (eval \": <&$i\") 2>/dev/null && echo open $i; done
+        for i in 0 1 2 3 4 5 6 7 8 9 900; do (eval \": <&$i\") 2>/dev/null && echo open $i; done
         echo end";
     if let Some(directory) = part() {
+        for descriptor in ["9", "900"] {
+            File::open(Path::new("/dev/fd").join(descriptor))?;
+        }
         let said = finished(&directory, "/bin/sh", &["-c", LOOK])?;
         fs::write(directory.join("said"), text(&said))?;
         return Ok(());

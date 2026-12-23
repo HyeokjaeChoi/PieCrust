@@ -495,6 +495,91 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
     sleeps.end()
 }
 
+/// As many as there may be, and none of them reads or says anything any more.
+pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
+    let root = Root::new()?;
+    // More than a socket holds.
+    let long = Block::Text(Box::leak("long ".repeat(10_000).into_boxed_str()));
+    let home = Home::new(&root, [Reply::Message(vec![long])])?;
+    home.silence(Duration::from_secs(3))?;
+    let id = SessionId::new(8);
+    let mut process = home.serve(&id, true)?;
+    let mut lives = home.open(Open::Existing(id.to_string()))?;
+    lives.turn()?;
+    let (hello, token) = hello(&home, id.as_str())?;
+    // The first of them does not even read what the session is.
+    let mut deaf = Raw::connect(&home, id.as_str())?;
+    deaf.send(&ToSession::Hello {
+        hello: hello.clone(),
+        token: token.clone(),
+    })?;
+    check(deaf.receive()?.is_some(), "a hello", id.as_str())?;
+    let silent = |_| Raw::attach(&home, id.as_str());
+    let silent: Vec<Raw> = (0..6).map(silent).collect::<Tried<_>>()?;
+    let kept_out = told(home.config.clone(), Open::Existing(id.to_string()))?;
+    check(kept_out.concat().contains("8개"), "the ninth UI", kept_out)?;
+    for mut raw in silent {
+        same("a ping", raw.receive()?, Some(ToUi::Ping))?;
+        same("after it", raw.receive()?, None)?;
+    }
+    same("half of the session", deaf.receive()?, None)?;
+    // It answered, or it would have come back since.
+    lives.send(Command::Submit("again".to_owned()))?;
+    let next = lives.next()?;
+    let submitted = Event::Submit("again".to_owned());
+    check(next == Update::Event(submitted), "the UI that lives", next)?;
+    home.open(Open::Existing(id.to_string()))?;
+
+    // The same for those of another build, which are pinged by nobody.
+    let other = || {
+        let mut raw = Raw::connect(&home, id.as_str())?;
+        let mut hello = hello.clone();
+        hello.protocol += 1;
+        let token = token.clone();
+        raw.send(&ToSession::Hello { hello, token })?;
+        check(raw.receive()?.is_some(), "a hello", id.as_str())?;
+        Tried::Ok(raw)
+    };
+    for mut raw in (0..8).map(|_| other()).collect::<Tried<Vec<_>>>()? {
+        same("without the end", raw.receive()?, None)?;
+    }
+    other()?.send(&ToSession::End)?;
+    let ended = process.wait().map_err(said)?;
+    check(ended.success(), "the session process", ended)
+}
+
+/// Only a session that nobody watched any more goes on by itself.
+pub(crate) fn cp11_killed_session_is_started_again_unasked() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    let id = SessionId::new(11);
+    let played = Played::new(&home, id.clone())?;
+    let link = connect(home.config.clone(), Some(Open::Existing(id.to_string())));
+    let mut client = played.accept()?;
+    client.send(&played.whole(0, Session::default()))?;
+    for _ in 0..2 {
+        client.send(&ToUi::Ping)?;
+        client.expect(&ToSession::Pong)?;
+    }
+    drop((client, played));
+    let mut seen = Vec::new();
+    loop {
+        match link.updates.recv_timeout(PATIENCE) {
+            Ok(Update::Attached { .. }) if seen.is_empty() => seen.push("attached".to_owned()),
+            Ok(Update::Problem(sentence)) => seen.push(sentence.as_str().to_owned()),
+            Ok(other) => return Err(format!("{other:?} after {seen:?}")),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => return Err(format!("no end after {seen:?}")),
+        }
+    }
+    let lost = "세션 프로세스가 끝났습니다. 세션을 다시 열면 이어집니다";
+    same(
+        "the updates",
+        &*seen,
+        &["attached".to_owned(), lost.to_owned()],
+    )
+}
+
 pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;

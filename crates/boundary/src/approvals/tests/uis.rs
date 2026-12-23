@@ -145,9 +145,14 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
-    let policy = Arc::new(Mutex::new(policy));
-    let commands = commands(&outer.directory());
-    let mut hands = Hands::new(this_session(), journal, policy, there(), commands, WAIT);
+    let mut hands = Hands::new(
+        this_session(),
+        journal,
+        Arc::new(Mutex::new(policy)),
+        there(),
+        commands(&outer.directory()),
+        WAIT,
+    );
     hands.tasks.spawn(async { panic!("a bug") });
     let (_questions, asked) = mpsc::channel(1);
     let (approvals, _driver) = drive(state, hands, asked);

@@ -137,10 +137,19 @@ fn action(value: &Value) -> Action {
     }
 }
 
+fn stop(value: &Value) -> Stop {
+    match tag(value) {
+        "Aborted" => Stop::Aborted,
+        "Abandoned" => Stop::Abandoned,
+        other => panic!("unknown reason {other}"),
+    }
+}
+
 fn outcome(value: &Value) -> Outcome {
     match tag(value) {
         "Succeeded" => Outcome::Succeeded,
         "Failed" => Outcome::Failed,
+        "Cut" => Outcome::Cut(stop(&value["value"])),
         other => panic!("unknown outcome {other}"),
     }
 }
@@ -154,11 +163,10 @@ fn report(value: &Value) -> Option<Outcome> {
 }
 
 fn conclusion(value: &Value) -> Conclusion {
-    match (tag(value), tag(&value["value"])) {
-        ("Ran", _) => Conclusion::Ran(outcome(&value["value"])),
-        ("DidNotRun", "Aborted") => Conclusion::DidNotRun(Stop::Aborted),
-        ("DidNotRun", "Abandoned") => Conclusion::DidNotRun(Stop::Abandoned),
-        other => panic!("unknown conclusion {other:?}"),
+    match tag(value) {
+        "Ran" => Conclusion::Ran(outcome(&value["value"])),
+        "DidNotRun" => Conclusion::DidNotRun(stop(&value["value"])),
+        other => panic!("unknown conclusion {other}"),
     }
 }
 
@@ -223,9 +231,16 @@ fn spec_action(stored: &Action) -> Value {
     }
 }
 
+fn spec_outcome(outcome: Outcome) -> Value {
+    match outcome {
+        Outcome::Cut(stop) => variant("Cut", unit(stop)),
+        Outcome::Succeeded | Outcome::Failed => unit(outcome),
+    }
+}
+
 fn spec_conclusion(conclusion: Conclusion) -> Value {
     match conclusion {
-        Conclusion::Ran(outcome) => variant("Ran", unit(outcome)),
+        Conclusion::Ran(outcome) => variant("Ran", spec_outcome(outcome)),
         Conclusion::DidNotRun(stop) => variant("DidNotRun", unit(stop)),
     }
 }
@@ -233,7 +248,7 @@ fn spec_conclusion(conclusion: Conclusion) -> Value {
 fn spec_settlement(settlement: Settlement) -> Value {
     match settlement {
         Settlement::Stopped(stop) => variant("Stopped", unit(stop)),
-        Settlement::Completed(outcome) => variant("Completed", unit(outcome)),
+        Settlement::Completed(outcome) => variant("Completed", spec_outcome(outcome)),
         Settlement::Refused
         | Settlement::Expired
         | Settlement::NotRecorded
@@ -310,6 +325,9 @@ fn spec_effect(effect: Effect) -> Value {
             "CannotApprove",
             json!({ "ui": spec_ui(ui), "id": spec_id(id) }),
         ),
+        Effect::EndCommand { id, why } => {
+            variant("EndCommand", json!({ "id": spec_id(id), "why": unit(why) }))
+        }
         Effect::AbortTooLate(id) => variant("AbortTooLate", spec_id(id)),
         Effect::RepairRecording(number) => variant("RepairRecording", json!(number)),
     }
@@ -341,7 +359,7 @@ fn spec_state(state: &Approvals) -> Value {
     let phase = |phase: &Phase| match phase {
         Phase::RecordingIntent(_) => variant("RecordingIntent", json!({ "#tup": [] })),
         Phase::Closing(stop) => variant("Closing", unit(stop)),
-        Phase::RecordingResult(outcome) => variant("RecordingResult", unit(outcome)),
+        Phase::RecordingResult(outcome) => variant("RecordingResult", spec_outcome(*outcome)),
         Phase::Pending | Phase::Running => unit(phase),
     };
     let request = |(id, r): (&RequestId, &Request)| json!([spec_id(*id), { "act": spec_action(&r.action), "phase": phase(&r.phase) }]);

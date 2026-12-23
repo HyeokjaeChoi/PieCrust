@@ -263,6 +263,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-07 | `cp07_denied_path_that_appears_later_is_read` | macos |
 | CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | macos |
 | CP-04 | `cp04_program_inside_gets_the_raised_descriptor_limit` | macos |
+| CP-04 | `cp04_descriptor_without_a_mark_is_inherited` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
 | CP-05 | `cp05_refusal_does_not_say_what_is_in_the_way` | windows |
@@ -819,6 +820,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-08 | `cp08_killed_ui_takes_its_turn_along` | macos |
 | CP-08 | `cp08_session_outlives_its_last_ui` | macos |
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | macos |
+| CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_never_comes_back` | macos |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | macos |
 | CP-11 | `cp11_forged_bytes_stop_the_reader` | all |
@@ -849,6 +851,8 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_ui_that_comes_while_the_session_ends_finds_none` | macos |
 | CP-11 | `cp11_ui_that_does_not_read_holds_the_session` | macos |
 | CP-11 | `cp11_ui_that_was_cut_goes_on_with_an_old_state` | macos |
+| CP-11 | `cp11_silent_uis_keep_the_user_out` | macos |
+| CP-11 | `cp11_killed_session_is_started_again_unasked` | macos |
 | CP-14 | `cp14_request_that_is_not_understood_is_asked_about` | all |
 | CP-14 | `cp14_request_without_a_bound_is_read` | all |
 | CP-14 | `cp14_program_is_named_by_a_path_or_a_line_for_a_shell` | all |
@@ -896,4 +900,5 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-03 | `cp03_command_of_a_killed_session_process_runs_on_or_runs_again` | macos |
 | CP-04 | `cp04_command_runs_code_from_the_workspace_through_git` | macos |
 | CP-08 | `cp08_command_outlives_an_abort_or_whoever_asked_for_it` | macos |
+| CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | macos |
 | CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | macos |

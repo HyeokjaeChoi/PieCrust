@@ -29,7 +29,7 @@ const SPEC = [
     'else if (m.isIn(id, RecordingIntent)) m.move(id, Closing(why)).announce(id, Stopped(why))',
     'else if (m.isIn(id, RecordingIntent)) m.announce(id, Stopped(why))'],
   ['an abort that is too late is confirmed', 'abortIsAnswered',
-    '| Running => ignore(m).also(AbortTooLate(id))', '| Running => m.settle(id, Stopped(Aborted))'],
+    'else ignore(m).also(AbortTooLate(id))\n', 'else m.settle(id, Stopped(Aborted))\n'],
   ['the expiry overrules an approval', 'firstAnswerDecides',
     '| TimerFired(id) => if (m.isIn(id, Pending))', '| TimerFired(id) => if (m.isIn(id, Pending) or m.isIn(id, RecordingIntent))'],
   ['only a new UI gets the next question', 'uisShowTheSame',
@@ -87,6 +87,17 @@ const SPEC = [
     'm.unknown.keys().size()', 'm.unknown.keys().filter(old => m.unknown.get(old) == act).size()'],
   ['an executor that cannot tell counts as failed', 'unknownIsWhatMayHaveRun',
     '| NotKnown => m.loseResult(f.id)', '| NotKnown => m.settle(f.id, Completed(Failed))'],
+  ['a command that runs outlives its requester', 'leavingEndsTheRequest',
+    'else if (m.isIn(id, Running) and m.requests.get(id).act == HostCommand)',
+    'else if (why == Aborted and m.isIn(id, Running) and m.requests.get(id).act == HostCommand)'],
+  ['a command that was cut counts as failed', 'resultsAreTrue',
+    '| Known(outcome) => ignore(m.move(f.id, RecordingResult(outcome)))\n' +
+    '                .also(RecordResult({ id: f.id, conclusion: Ran(outcome) }))',
+    '| Known(outcome) => {\n' +
+    '                val told = if (outcome == Succeeded) Succeeded else Failed\n' +
+    '                ignore(m.move(f.id, RecordingResult(told)))\n' +
+    '                  .also(RecordResult({ id: f.id, conclusion: Ran(told) }))\n' +
+    '              }'],
 ];
 
 // name, file, text, replacement
@@ -140,6 +151,8 @@ const RUST = [
     '            && *settlement != Settlement::Refused\n', ''],
   ['an executor that cannot tell counts as failed', STEP,
     'return self.lose_result(id);', 'return self.settle(id, Settlement::Completed(Outcome::Failed));'],
+  ['a command that runs outlives its requester', STEP,
+    'Some(Phase::Running) if is_command =>', 'Some(Phase::Running) if is_command && stop == Stop::Aborted =>'],
   ['a refused host is asked about again', STEP,
     'self.hosts.refuse(host.clone());', 'drop(host.clone());'],
   ['an approved host is asked about again', STEP,

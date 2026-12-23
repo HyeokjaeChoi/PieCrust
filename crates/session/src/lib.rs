@@ -37,7 +37,8 @@
 //! [`run`] is the program `piecrust-session`: it holds the lock of the session, opens a socket
 //! and lets in who shows the token (`door`). `Served` is the loop's other half then. It numbers
 //! the events that the loop takes and sends them to every UI, which changes its copy of the state
-//! with the same `core::step`. A UI that does not read is cut and never waited for.
+//! with the same `core::step`. A UI that does not read is cut and never waited for. One that is
+//! stopped or hangs answers no ping, and is cut after [`SILENCE`].
 //!
 //! Such a session ends when a UI says so, or when the last UI has left and the run that it left
 //! is over. After two hours without a UI the run is aborted.
@@ -127,6 +128,8 @@ pub struct World {
     pub outside: Outside,
     /// How long a run goes on without any UI. [`UNATTENDED`].
     pub unattended: Duration,
+    /// How long a UI may leave a ping without an answer. [`SILENCE`].
+    pub silence: Duration,
 }
 
 /// How long a run goes on without any UI, and is aborted then.
@@ -136,6 +139,13 @@ pub struct World {
 /// Without a limit, a model that goes round in circles would spend the user's money all night.
 /// The clock stands still while the computer sleeps.
 pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// How long a UI may leave a ping without an answer. There is one ping in this time, so a UI that
+/// is stopped counts as somebody who watches for at most twice as long.
+///
+/// The thread of the UI that answers does nothing else for long, and a UI that was cut although
+/// it runs attaches again by itself.
+pub const SILENCE: Duration = Duration::from_secs(60);
 
 enum Command {
     /// Hands the text back when the session cannot take it.

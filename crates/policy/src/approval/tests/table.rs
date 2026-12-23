@@ -29,7 +29,7 @@ const APPROVE: fn(RequestId) -> Event = |id| yes(TUI, id);
 const FAIL: fn(RequestId) -> Event = |id| finished(id, Outcome::Failed);
 const BROKEN: &str = "repair";
 
-/// A push and a host command.
+/// A push and a host command, apart from the one that runs.
 #[rustfmt::skip]
 const RUN_ONCE: &[Row] = &[
     ("pending", &[],
@@ -40,14 +40,24 @@ const RUN_ONCE: &[Row] = &[
      ["", "", "", "", "", "write DidNotRun(Aborted)", BROKEN, "", "", BROKEN, ""]),
     ("abandoned while recording", &[APPROVE, Event::RequesterGone],
      ["", "", "", "", "", "write DidNotRun(Abandoned)", BROKEN, "", "", BROKEN, ""]),
-    ("running", &[APPROVE, Event::IntentRecorded],
-     ["", "", "", "", "too late", "", BROKEN, "write Ran(Succeeded)", "", BROKEN, "unknown"]),
     ("recording the result", &[APPROVE, Event::IntentRecorded, FAIL],
      ["", "", "", "", "too late", "", BROKEN, "", "completed Failed", "unknown, repair", ""]),
     ("completed", &[APPROVE, Event::IntentRecorded, FAIL, Event::ResultRecorded],
      ["", "", "", "", "", "", BROKEN, "", "", BROKEN, ""]),
     ("refused", &[|id| no(TUI, id)],
      ["", "", "", "", "", "", BROKEN, "", "", BROKEN, ""]),
+];
+
+#[rustfmt::skip]
+const PUSH_RUNS: &[Row] = &[
+    ("running", &[APPROVE, Event::IntentRecorded],
+     ["", "", "", "", "too late", "", BROKEN, "write Ran(Succeeded)", "", BROKEN, "unknown"]),
+];
+
+#[rustfmt::skip]
+const COMMAND_RUNS: &[Row] = &[
+    ("running", &[APPROVE, Event::IntentRecorded],
+     ["end it (Abandoned)", "", "", "", "end it (Aborted)", "", BROKEN, "write Ran(Succeeded)", "", BROKEN, "unknown"]),
 ];
 
 #[rustfmt::skip]
@@ -69,6 +79,7 @@ fn said(effects: &[Effect]) -> String {
         // Always together with `Withdraw`.
         Effect::Record(Record::Intent { .. }) => String::new(),
         Effect::Record(Record::Result { conclusion, .. }) => format!("write {conclusion:?}"),
+        Effect::EndCommand { why, .. } => format!("end it ({why:?})"),
         Effect::AbortTooLate(_) => "too late".into(),
         Effect::RepairRecording(1) => "repair".into(),
         Effect::Announce { settlement, .. } => match settlement {
@@ -94,7 +105,9 @@ fn said(effects: &[Effect]) -> String {
 fn each_cell(mut check: impl FnMut(&str, Approvals, RequestId, Event, &str)) {
     let kinds = [
         (push("main"), RUN_ONCE),
+        (push("main"), PUSH_RUNS),
         (command("test"), RUN_ONCE),
+        (command("test"), COMMAND_RUNS),
         (host("new.example"), HOST),
     ];
     for (action, rows) in kinds {
@@ -123,14 +136,15 @@ fn cp02_action_starts_without_an_approval() {
     assert_eq!(started, 3, "one cell for each kind of action");
 }
 
-/// Where the table says nothing, nothing changes either. Nor does it when an abort is too late.
+/// Where the table says nothing, nothing changes either. Nor does it when an abort is too late or
+/// a command is told to end.
 #[test]
 fn cp02_report_nobody_asked_for_moves_a_request() {
     let mut silent = 0;
     each_cell(|cell, mut state, _, event, expected| {
         let before = format!("{state:?}");
         let effects = step(&mut state, event);
-        let stays = ["", "too late"].contains(&expected);
+        let stays = ["", "too late"].contains(&expected) || expected.starts_with("end it");
         assert_eq!(format!("{state:?}") == before, stays, "{cell}: {effects:?}");
         silent += u32::from(stays);
     });

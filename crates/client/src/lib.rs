@@ -166,7 +166,9 @@ pub enum Command {
     /// nothing if that one is over and none goes on. [`Desk::stop`] sends it.
     Abort(u64),
     /// Answers the question on the screen, with the values that came with it. It is dropped if the
-    /// link was lost since the question came: then the question comes again, if it still waits.
+    /// link was lost since the question came, or this command was sent before a session was open:
+    /// then the question comes again, if it still waits. So is an answer to the question of another
+    /// session. Nothing tells whether the question was drawn, and for its `hold`: only the UI knows.
     Answer {
         id: approval::RequestId,
         unknown: usize,

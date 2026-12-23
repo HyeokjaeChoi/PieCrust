@@ -19,7 +19,7 @@ use piecrust_protocol::{
 use piecrust_testkit::{FakeGitHub, Reply};
 use tokio::sync::mpsc::Sender;
 
-use super::fixture::{PATIENCE, Place, Root, Tried, said, same};
+use super::fixture::{PATIENCE, Place, Root, Tried, check, said, same};
 
 /// The first argument of a UI that a test kills.
 pub(crate) const UI_PROCESS: &str = "be-a-ui";
@@ -59,6 +59,11 @@ impl Home {
         self.write("world.unattended", &time.as_millis().to_string())
     }
 
+    /// And this long without an answer to a ping.
+    pub(crate) fn silence(&self, time: Duration) -> Tried {
+        self.write("world.silence", &time.as_millis().to_string())
+    }
+
     /// And this server is GitHub. The session processes have a token for it.
     pub(crate) fn github(&self, github: &FakeGitHub) -> Tried {
         self.write("world.github", &github.address().to_string())
@@ -93,6 +98,17 @@ impl Home {
         let lock = self.places.lock(&id.parse().map_err(said)?);
         let lock = fs::File::open(lock).map_err(said)?;
         lock.lock_shared().map_err(said)
+    }
+
+    /// Returns when another process runs the session, after one that ended in order.
+    pub(crate) fn wait_for_a_process(&self, id: &str) -> Tried {
+        let socket = self.places.socket(&id.parse().map_err(said)?);
+        let until = Instant::now() + PATIENCE;
+        while !socket.exists() {
+            check(Instant::now() < until, "nobody runs", id)?;
+            std::thread::yield_now();
+        }
+        Ok(())
     }
 }
 

@@ -179,9 +179,17 @@ fn cp03_text_for_people_changes_the_outcome() -> Fixture {
 fn cp03_status_is_taken_for_the_outcome() -> Fixture {
     for (status, expected) in [
         (399, Outcome::Unknown),
-        (400, refused("GitHub answered with status 400")),
+        // It says these before it takes anything.
+        (401, refused("GitHub answered with status 401")),
         (403, refused("GitHub answered with status 403")),
-        (499, refused("GitHub answered with status 499")),
+        (404, refused("GitHub answered with status 404")),
+        // A timeout, or whatever stands before GitHub, may say these after the push went on.
+        (400, Outcome::Unknown),
+        (402, Outcome::Unknown),
+        (405, Outcome::Unknown),
+        (408, Outcome::Unknown),
+        (429, Outcome::Unknown),
+        (499, Outcome::Unknown),
         // GitHub may have carried it out before it failed.
         (500, Outcome::Unknown),
         (502, Outcome::Unknown),

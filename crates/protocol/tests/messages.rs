@@ -250,9 +250,9 @@ fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
 }
 
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
-const VERSION: u32 = 3;
-const TO_SESSION: &str = include_str!("../messages/v3-to-session.jsonl");
-const TO_UI: &str = include_str!("../messages/v3-to-ui.jsonl");
+const VERSION: u32 = 4;
+const TO_SESSION: &str = include_str!("../messages/v4-to-session.jsonl");
+const TO_UI: &str = include_str!("../messages/v4-to-ui.jsonl");
 
 #[test]
 fn cp11_message_changes_without_a_new_version() {

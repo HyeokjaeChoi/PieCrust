@@ -24,7 +24,13 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
     let home = std::env::home_dir().ok_or("no home")?;
     let own = std::env::current_exe().map_err(said)?;
     let read = |name: &str| fs::read_to_string(home.join(name));
-    let (node, unattended) = (read("world.node"), read("world.unattended"));
+    let time = |name: &str, usual| match read(name) {
+        Ok(millis) => millis.parse().map(Duration::from_millis).map_err(said),
+        Err(_) => Ok(usual),
+    };
+    let node = read("world.node");
+    let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
+    let silence = time("world.silence", piecrust_session::SILENCE)?;
     let github = read("world.github").ok();
     let model = read("world").map_err(said)?;
     let world = move || {
@@ -48,10 +54,8 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
             llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
             outside: outside.into(),
-            unattended: match unattended {
-                Ok(millis) => Duration::from_millis(millis.parse().map_err(said)?),
-                Err(_) => piecrust_session::UNATTENDED,
-            },
+            unattended,
+            silence,
         })
     };
     piecrust_session::run(&Places::new(&home), arguments, world)
