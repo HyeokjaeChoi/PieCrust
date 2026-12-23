@@ -76,7 +76,12 @@ impl Options {
             words: Vec::new(),
             filtered: without != Some(RuleGroup::Seccomp),
         };
-        options.flags(&["--unshare-user", "--unshare-uts", "--unshare-cgroup-try"]);
+        options.flags(&[
+            "--die-with-parent",
+            "--unshare-user",
+            "--unshare-uts",
+            "--unshare-cgroup-try",
+        ]);
         for (group, flags) in [
             // The first process is ours, so nothing inside can stop it: the kernel keeps
             // signals from inside away from it.
@@ -91,7 +96,6 @@ impl Options {
                 &["--cap-drop", "ALL", "--disable-userns"],
             ),
             (RuleGroup::NewSession, &["--new-session"]),
-            (RuleGroup::DieWithParent, &["--die-with-parent"]),
         ] {
             if without != Some(group) {
                 options.flags(flags);

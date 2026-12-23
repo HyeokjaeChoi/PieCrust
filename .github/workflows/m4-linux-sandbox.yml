@@ -83,7 +83,6 @@ jobs:
           cd ~/piecrust
           uname -a
           bwrap --version
-          rustup toolchain install </dev/null
           # One at a time: a test that stops everything it has started may not meet another.
           CI=1 cargo test --locked -p piecrust-sandbox -- --test-threads=1 </dev/null
           EOF

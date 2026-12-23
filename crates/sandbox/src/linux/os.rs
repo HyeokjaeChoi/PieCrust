@@ -141,12 +141,12 @@ pub(crate) fn close_to_others() -> io::Result<()> {
     done(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) })
 }
 
-/// Whether the kernel kills this process when its parent dies.
-pub(crate) fn dies_with_parent() -> bool {
-    let mut signal: c_int = 0;
-    // SAFETY: PR_GET_PDEATHSIG stores one integer through a pointer that is valid for the call.
-    let asked = unsafe { libc::prctl(libc::PR_GET_PDEATHSIG, &raw mut signal) };
-    asked == 0 && signal == libc::SIGKILL
+/// Asks the kernel to kill this process when the thread that started it dies. `bwrap` has asked
+/// for the same before it became this process, but where AppArmor gives the program a profile of
+/// its own, as on Ubuntu, the kernel forgets that.
+pub(crate) fn die_with_parent() -> io::Result<()> {
+    // SAFETY: PR_SET_PDEATHSIG takes an integer and touches no memory.
+    done(unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) })
 }
 
 /// Whether the leader of this process's session is in this PID namespace.

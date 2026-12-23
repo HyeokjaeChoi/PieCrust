@@ -82,11 +82,6 @@ fn cp05_sandbox_without_own_terminal_session_starts_a_session() -> Tried {
 }
 
 #[test]
-fn cp05_sandbox_that_outlives_the_session_process_starts_a_session() -> Tried {
-    without(RuleGroup::DieWithParent, no_sandbox(NOT_ALONE))
-}
-
-#[test]
 fn cp05_sandbox_without_system_call_filter_starts_a_session() -> Tried {
     without(RuleGroup::Seccomp, |refusal| {
         *refusal == unexpected(Check::SetUserId, Outcome::Done)

@@ -31,7 +31,6 @@ pub enum RuleGroup {
     Ipc,
     Privileges,
     NewSession,
-    DieWithParent,
     Seccomp,
     PolicyRead,
     Writable,
