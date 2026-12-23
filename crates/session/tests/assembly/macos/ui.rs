@@ -3,23 +3,24 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Child, Command as Program, ExitCode, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use piecrust_client::approval::{self, Answer, Question};
 use piecrust_client::{Command, Config, Link, Open, Update, connect};
-use piecrust_core::{Item, Session, Turn, step};
+use piecrust_core::{Item, Session, Text, Turn, step};
 use piecrust_protocol::{
-    Hello, Incoming, MAX_TO_UI, PROTOCOL, Places, SessionEntry, SessionId, ToSession, ToUi, Token,
-    build, encode,
+    Attached, Hello, Incoming, MAX_TO_UI, PROTOCOL, Places, SessionEntry, SessionId, ToSession,
+    ToUi, Token, build, encode,
 };
 use piecrust_session::World;
 use piecrust_testkit::Reply;
 use tokio::sync::mpsc::Sender;
 
-use super::fixture::{PATIENCE, Place, Root, Tried, said, world};
+use super::fixture::{PATIENCE, Place, Root, Tried, said, same, world};
 
 /// The first argument of a UI that a test kills.
 pub(crate) const UI_PROCESS: &str = "be-a-ui";
@@ -216,6 +217,46 @@ impl Ui {
     }
 }
 
+impl Ui {
+    /// The next event about an approval. What else comes is applied to the copy.
+    pub(crate) fn approval(&mut self) -> Tried<approval::Event> {
+        loop {
+            if let Update::Approval(event) = self.next()? {
+                return Ok(event);
+            }
+        }
+    }
+
+    pub(crate) fn asked(&mut self) -> Tried<Question> {
+        match self.approval()? {
+            approval::Event::Asked(question) => Ok(question),
+            other => Err(format!("no question but {other:?}")),
+        }
+    }
+
+    pub(crate) fn answer(&self, question: &Question, answer: Answer) -> Tried {
+        self.send(Command::Answer {
+            id: question.id,
+            unknown: question.unknown,
+            answer,
+        })
+    }
+
+    /// Returns when the list says that this many requests of the session wait.
+    pub(crate) fn until_listed(&mut self, id: &str, waiting: u32) -> Tried {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let entries = list(self)?;
+            let entry = entries.iter().find(|entry| entry.id.as_str() == id);
+            match entry.map(|entry| entry.approvals) {
+                Some(listed) if listed == waiting => return Ok(()),
+                _ if Instant::now() < until => {}
+                listed => return Err(format!("not {waiting} but {listed:?}")),
+            }
+        }
+    }
+}
+
 /// What the transcript says, without the tools.
 pub(crate) fn words(session: &Session) -> Vec<String> {
     let words = |item: &Item| match item {
@@ -296,6 +337,83 @@ impl Raw {
                 read => self.left.extend(buffer.iter().take(read)),
             }
         }
+    }
+}
+
+/// The test in the place of a session process: it holds the lock, and a token lies beside its
+/// socket.
+pub(crate) struct Played {
+    id: SessionId,
+    listener: UnixListener,
+    hello: Hello,
+    token: Token,
+    _lock: fs::File,
+}
+
+impl Played {
+    pub(crate) fn new(home: &Home, id: SessionId) -> Tried<Self> {
+        let (lock, token) = (home.places.lock(&id), home.places.token(&id));
+        for file in [&lock, &token] {
+            fs::create_dir_all(file.parent().ok_or("no parent")?).map_err(said)?;
+        }
+        let lock = fs::File::create(lock).map_err(said)?;
+        lock.lock().map_err(said)?;
+        fs::write(token, Token::new([7; 32]).as_str()).map_err(said)?;
+        let listener = UnixListener::bind(home.places.socket(&id)).map_err(said)?;
+        let (hello, token) = hello(home, id.as_str())?;
+        Ok(Self {
+            id,
+            listener,
+            hello,
+            token,
+            _lock: lock,
+        })
+    }
+
+    /// The next connection of a UI, which has shown the token and waits.
+    pub(crate) fn accept(&self) -> Tried<Client> {
+        let (stream, _) = self.listener.accept().map_err(said)?;
+        stream.set_read_timeout(Some(PATIENCE)).map_err(said)?;
+        let mut client = Client(stream);
+        client.expect(&ToSession::Hello {
+            hello: self.hello.clone(),
+            token: self.token.clone(),
+        })?;
+        client.send(&ToUi::Hello(self.hello.clone()))?;
+        Ok(client)
+    }
+
+    pub(crate) fn whole(&self, next: u64, session: Session) -> ToUi {
+        ToUi::Attached(Box::new(Attached {
+            id: self.id.clone(),
+            workspace: Text::new("ws"),
+            next,
+            session,
+        }))
+    }
+}
+
+/// A UI, as the session process that the test plays sees it.
+pub(crate) struct Client(UnixStream);
+
+impl Client {
+    pub(crate) fn send(&mut self, message: &ToUi) -> Tried {
+        self.0
+            .write_all(&encode(message).map_err(said)?)
+            .map_err(said)
+    }
+
+    /// Fails unless this is the next message.
+    pub(crate) fn expect(&mut self, message: &ToSession) -> Tried {
+        let expected = encode(message).map_err(said)?;
+        let mut came = vec![0; expected.len()];
+        self.0.read_exact(&mut came).map_err(said)?;
+        let came = String::from_utf8_lossy(&came).into_owned();
+        same(
+            "message",
+            came,
+            String::from_utf8_lossy(&expected).into_owned(),
+        )
     }
 }
 

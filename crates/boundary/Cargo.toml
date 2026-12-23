@@ -9,6 +9,9 @@ publish.workspace = true
 
 [dependencies]
 piecrust-policy = { version = "0.0.0", path = "../policy" }
+# Questions and answers are the messages that a UI gets and sends. The list of sessions is made of
+# the protocol's entries, and lies where the UI looks for it.
+piecrust-protocol = { version = "0.0.0", path = "../protocol" }
 piecrust-proxy = { version = "0.0.0", path = "../proxy" }
 piecrust-sandbox = { version = "0.0.0", path = "../sandbox" }
 # The LLM key does not show in `Debug` and is wiped when dropped. The proxy takes it as this type.
@@ -18,9 +21,8 @@ secrecy = "0.10.3"
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The list of sessions is made of the protocol's entries, and lies where the UI looks for it.
+# The list of sessions shows texts that the user can draw.
 piecrust-core = { version = "0.0.0", path = "../core" }
-piecrust-protocol = { version = "0.0.0", path = "../protocol" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # std cannot read the Keychain, where ADR 0007 keeps the LLM key. This is the safe wrapper

@@ -8,22 +8,12 @@
 //! # For whoever serves the UIs
 //!
 //! [`Approvals::attach`] once for each connection of a UI. What [`Ui::next`] gives and what
-//! [`Ui::answer`] takes is plain data without a type of git or the proxy, made to be sent as
-//! messages. All text in it is safe to draw, and what a person approves is never changed for it.
+//! [`Answers::answer`] takes are the messages of [`piecrust_protocol::approval`], which says what
+//! a UI does with each. All text in them is safe to draw, and what a person approves is never
+//! changed for it.
 //!
-//! | [`Event`] | What the UI does |
-//! |---|---|
-//! | [`Unknown`](Event::Unknown) | shows what ran or may have run and nobody knows how it went. It comes first, if there is any |
-//! | [`Asked`](Event::Asked) | draws this question in place of any other. For [`Question::hold`] after it is drawn an approval is dropped, not kept for later. A refusal counts at once |
-//! | [`Approved`](Event::Approved) | takes the question off the screen. Its `Ended` follows |
-//! | [`Ended`](Event::Ended) | takes the question off the screen if it is still there, and says how it ended |
-//! | [`TooLate`](Event::TooLate) | says that the abort did not stop this one: it goes on until its `Ended` |
-//! | [`NotCounted`](Event::NotCounted) | says that the approval did not count, because nothing can be recorded. The question stays |
-//! | [`CannotRecord`](Event::CannotRecord), [`Records`](Event::Records) | says that nothing can be approved now, and why, or that it works again |
-//!
-//! An event about a request that this UI never showed is still news to the user, except
-//! `Approved`. A UI that does not read is cut off: [`Ui::next`] ends, and it may attach again.
-//! If that one ends without any event, the approvals are over for this session.
+//! A UI that does not read is cut off: [`Ui::next`] ends, and it may attach again, unless
+//! [`Approvals::are_over`].
 //!
 //! # The end of a session
 //!
@@ -38,11 +28,11 @@
 //!   to begin at some moment.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use std::{fmt, io};
 
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement, Stop, UiId};
@@ -51,7 +41,7 @@ use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
 use piecrust_policy::push::Outcome;
 use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
 
@@ -61,7 +51,7 @@ mod tests;
 
 use crate::journal::{Journal, OpenError};
 
-pub use piecrust_policy::approval::{Answer, RequestId};
+pub use piecrust_protocol::approval::{Answer, Ending, Event, Question, RequestId, What};
 
 /// How long a question waits for an answer. git waits as long, and connections to a host give
 /// up earlier, but the answer still serves the next one.
@@ -85,105 +75,12 @@ const UNRELATED: &str =
 const MAY_DROP: &str = "기존 commit이 사라질 수 있습니다.";
 const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
 
-/// What a UI is told.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    Unknown(Vec<(RequestId, What)>),
-    Asked(Question),
-    Approved(RequestId),
-    Ended {
-        id: RequestId,
-        ending: Ending,
-    },
-    TooLate(RequestId),
-    NotCounted(RequestId),
-    /// With the reason of the system.
-    CannotRecord(String),
-    Records,
-}
-
-/// One request that waits for an answer. Show all of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Question {
-    pub id: RequestId,
-    pub what: What,
-    /// Whole sentences. They belong to the question.
-    pub warnings: Vec<&'static str>,
-    /// How many actions ran or may have run without a known result. This may be one of them
-    /// again. Show it if it is not 0, and send it back with the answer.
-    pub unknown: usize,
-    /// How the question before this one ended if nobody answered it. The user may have been
-    /// reading that one.
-    pub unanswered: Option<Ending>,
-    pub hold: Duration,
-}
-
-/// What is asked for, or was carried out.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum What {
-    Push {
-        /// `github.com/owner/name`.
-        repository: String,
-        branch: String,
-        /// Where the branch is now. `None` if the push creates it.
-        old: Option<String>,
-        new: String,
-        /// The size of the upload, whatever is in it.
-        bytes: u64,
-    },
-    /// Connections to this host for the rest of the session.
-    Host(String),
-    /// From the journal of a later PieCrust. This one asks about no command.
-    Command {
-        program: String,
-        arguments: Vec<String>,
-    },
-}
-
-/// One line for a log or a stream. A question on a screen shows each field by itself.
-impl fmt::Display for What {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Push {
-                repository,
-                branch,
-                old,
-                new,
-                bytes,
-            } => {
-                let old = old.as_deref().unwrap_or("nothing");
-                write!(
-                    f,
-                    "git push to {repository}, {branch} from {old} to {new}, {bytes} bytes"
-                )
-            }
-            Self::Host(host) => write!(f, "connections to {host}"),
-            Self::Command { program, arguments } => write!(f, "{program} {arguments:?}"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ending {
-    Refused,
-    Expired,
-    Aborted,
-    /// Whoever asked is gone.
-    Left,
-    /// It was approved, and the intent could not be written. It did not run.
-    NotRecorded,
-    Done,
-    /// It ran and did not succeed. What the other side gave as the reason.
-    Failed(String),
-    /// It ran or may have run. It is never done again by itself.
-    Unknown,
-}
-
 /// The approvals of one session. Every clone may do the same.
 #[derive(Debug, Clone)]
 pub struct Approvals {
     commands: mpsc::Sender<Command>,
     next_ui: Arc<AtomicU64>,
+    waiting: watch::Receiver<usize>,
 }
 
 /// Holds the task that does the work. Dropping it ends every request, see the module.
@@ -196,8 +93,14 @@ pub struct Driver {
 /// One connection of a UI. Dropping it detaches the UI. Questions go on waiting without one.
 #[derive(Debug)]
 pub struct Ui {
-    id: UiId,
     events: mpsc::Receiver<Event>,
+    answers: Answers,
+}
+
+/// What a UI answers with, for a task that does not read its events.
+#[derive(Debug, Clone)]
+pub struct Answers {
+    ui: UiId,
     commands: mpsc::Sender<Command>,
 }
 
@@ -206,9 +109,9 @@ enum Command {
     Attach(UiId, mpsc::Sender<Event>),
     Answer {
         ui: UiId,
-        id: RequestId,
+        id: rules::RequestId,
         unknown: usize,
-        answer: Answer,
+        answer: rules::Answer,
     },
     Abort(oneshot::Sender<()>),
 }
@@ -238,10 +141,23 @@ impl Approvals {
         // Without a driver the sender is gone, and the UI has seen its last event.
         drop(self.commands.send(Command::Attach(id, sender)).await);
         Ui {
-            id,
             events,
-            commands: self.commands.clone(),
+            answers: Answers {
+                ui: id,
+                commands: self.commands.clone(),
+            },
         }
+    }
+
+    /// Whether nothing can be approved in this session any more. Nobody answers then, and a new
+    /// [`Ui`] ends without an event.
+    pub fn are_over(&self) -> bool {
+        self.commands.is_closed()
+    }
+
+    /// How many requests wait for an answer.
+    pub fn waiting(&self) -> watch::Receiver<usize> {
+        self.waiting.clone()
     }
 
     /// Ends every request that has not started. When this returns, none of them can start any
@@ -260,17 +176,42 @@ impl Ui {
         self.events.recv().await
     }
 
+    /// Answers the question on the screen, see [`Answers::answer`].
+    pub async fn answer(&self, id: RequestId, unknown: usize, answer: Answer) {
+        self.answers.answer(id, unknown, answer).await;
+    }
+
+    /// For as long as this UI is attached. Later answers change nothing.
+    pub fn answers(&self) -> Answers {
+        self.answers.clone()
+    }
+}
+
+impl Answers {
     /// Answers the question on the screen, with the number of unknown results it was drawn with.
     /// An answer to any other question changes nothing.
     pub async fn answer(&self, id: RequestId, unknown: usize, answer: Answer) {
-        let ui = self.id;
         let command = Command::Answer {
-            ui,
-            id,
+            ui: self.ui,
+            id: rules::RequestId {
+                process: id.process,
+                number: id.number,
+            },
             unknown,
-            answer,
+            answer: match answer {
+                Answer::Approve => rules::Answer::Approve,
+                Answer::Deny => rules::Answer::Deny,
+            },
         };
         drop(self.commands.send(command).await);
+    }
+}
+
+/// The name of a request as the UIs know it.
+fn sent(id: rules::RequestId) -> RequestId {
+    RequestId {
+        process: id.process,
+        number: id.number,
     }
 }
 
@@ -278,7 +219,7 @@ impl Ui {
 enum Report {
     Event(rules::Event),
     Sent {
-        id: RequestId,
+        id: rules::RequestId,
         outcome: Outcome,
         messages: Vec<u8>,
     },
@@ -303,6 +244,7 @@ enum Waiting {
 
 struct Open {
     waiting: Waiting,
+    approved: bool,
     /// The timer, and the wait for the client to leave.
     watches: Vec<AbortHandle>,
 }
@@ -314,7 +256,7 @@ struct Hands {
     wait: Duration,
     /// The request that is being submitted in this very step.
     asking: Option<Request>,
-    open: BTreeMap<RequestId, Open>,
+    open: BTreeMap<rules::RequestId, Open>,
     /// With the wait for the UI to leave.
     uis: BTreeMap<UiId, (mpsc::Sender<Event>, AbortHandle)>,
     /// The number of the last repair that was asked for.
@@ -322,6 +264,8 @@ struct Hands {
     /// Why the journal takes nothing.
     broken: Option<String>,
     tasks: JoinSet<Report>,
+    /// How many requests wait for an answer.
+    waiting: watch::Sender<usize>,
 }
 
 fn drive(
@@ -330,12 +274,13 @@ fn drive(
     questions: mpsc::Receiver<Request>,
 ) -> (Approvals, Driver) {
     let (commands, received) = mpsc::channel(16);
-    let mut task = JoinSet::new();
-    task.spawn(run(state, hands, received, questions));
     let approvals = Approvals {
         commands,
         next_ui: Arc::default(),
+        waiting: hands.waiting.subscribe(),
     };
+    let mut task = JoinSet::new();
+    task.spawn(run(state, hands, received, questions));
     (approvals, Driver { _task: task })
 }
 
@@ -356,7 +301,7 @@ async fn run(
                     while let Ok(question) = questions.try_recv() {
                         refuse(question, STOPPED);
                     }
-                    let ids: Vec<RequestId> = hands.open.keys().copied().collect();
+                    let ids: Vec<rules::RequestId> = hands.open.keys().copied().collect();
                     for id in ids {
                         handle(&mut state, &mut hands, rules::Event::AbortRequested(id));
                     }
@@ -392,6 +337,12 @@ fn handle(state: &mut rules::Approvals, hands: &mut Hands, event: rules::Event) 
             hands.carry_out(effect, &mut events);
         }
     }
+    let waiting = hands.open.values().filter(|open| !open.approved).count();
+    hands.waiting.send_if_modified(|told| {
+        let changed = *told != waiting;
+        *told = waiting;
+        changed
+    });
 }
 
 impl Hands {
@@ -406,6 +357,7 @@ impl Hands {
             repair: 0,
             broken: None,
             tasks: JoinSet::new(),
+            waiting: watch::Sender::default(),
         }
     }
 
@@ -509,7 +461,7 @@ impl Hands {
                 unanswered,
             } => {
                 let question = Question {
-                    id,
+                    id: sent(id),
                     what: what(&action),
                     warnings: warnings(&action),
                     unknown,
@@ -518,7 +470,12 @@ impl Hands {
                 };
                 self.tell(ui, Event::Asked(question));
             }
-            Effect::Withdraw(id) => self.tell_all(&Event::Approved(id)),
+            Effect::Withdraw(id) => {
+                if let Some(open) = self.open.get_mut(&id) {
+                    open.approved = true;
+                }
+                self.tell_all(&Event::Approved(sent(id)));
+            }
             Effect::Record(record) => {
                 let journal = Arc::clone(&self.journal);
                 self.tasks
@@ -557,8 +514,8 @@ impl Hands {
                 }
             }
             Effect::Announce { id, settlement } => self.settle(id, settlement),
-            Effect::CannotApprove { ui, id } => self.tell(ui, Event::NotCounted(id)),
-            Effect::AbortTooLate(id) => self.tell_all(&Event::TooLate(id)),
+            Effect::CannotApprove { ui, id } => self.tell(ui, Event::NotCounted(sent(id))),
+            Effect::AbortTooLate(id) => self.tell_all(&Event::TooLate(sent(id))),
             Effect::RepairRecording(number) => self.repair(number, Duration::ZERO),
         }
         // A UI whose queue is full now has heard its last.
@@ -589,6 +546,7 @@ impl Hands {
                 };
                 let open = Open {
                     waiting,
+                    approved: false,
                     watches: Vec::new(),
                 };
                 self.open.insert(id, open);
@@ -602,6 +560,7 @@ impl Hands {
                 let host = question.host().clone();
                 let open = self.open.entry(id).or_insert_with(|| Open {
                     waiting: Waiting::Host(host, Vec::new()),
+                    approved: false,
                     watches: Vec::new(),
                 });
                 if let Waiting::Host(_, questions) = &mut open.waiting {
@@ -616,7 +575,7 @@ impl Hands {
         }
     }
 
-    fn settle(&mut self, id: RequestId, settlement: Settlement) {
+    fn settle(&mut self, id: rules::RequestId, settlement: Settlement) {
         let reason = match settlement {
             Settlement::Refused => REFUSED,
             Settlement::Expired => EXPIRED,
@@ -662,11 +621,18 @@ impl Hands {
             None => {}
         }
         let ending = ending(settlement, failure);
-        self.tell_all(&Event::Ended { id, ending });
+        self.tell_all(&Event::Ended {
+            id: sent(id),
+            ending,
+        });
     }
 
     /// Reports this event when it happens, as long as the request is open.
-    fn watch(&mut self, id: RequestId, event: impl Future<Output = rules::Event> + Send + 'static) {
+    fn watch(
+        &mut self,
+        id: rules::RequestId,
+        event: impl Future<Output = rules::Event> + Send + 'static,
+    ) {
         let watch = self.tasks.spawn(async { Report::Event(event.await) });
         match self.open.get_mut(&id) {
             Some(open) => open.watches.push(watch),
@@ -689,7 +655,7 @@ impl Hands {
         });
     }
 
-    fn waiting(&mut self, id: RequestId) -> Option<&mut Waiting> {
+    fn waiting(&mut self, id: rules::RequestId) -> Option<&mut Waiting> {
         self.open.get_mut(&id).map(|open| &mut open.waiting)
     }
 
@@ -733,9 +699,9 @@ pub fn unknown(error: &OpenError) -> Vec<(RequestId, What)> {
     }
 }
 
-fn list(actions: &BTreeMap<RequestId, Action>) -> Vec<(RequestId, What)> {
+fn list(actions: &BTreeMap<rules::RequestId, Action>) -> Vec<(RequestId, What)> {
     let list = actions.iter();
-    list.map(|(id, action)| (*id, what(action))).collect()
+    list.map(|(id, action)| (sent(*id), what(action))).collect()
 }
 
 fn what(action: &Action) -> What {
@@ -759,13 +725,17 @@ fn what(action: &Action) -> What {
     }
 }
 
-fn warnings(action: &Action) -> Vec<&'static str> {
-    match action {
-        Action::Push(push) if push.may_drop_commits() => vec![NOT_CHECKED, UNRELATED, MAY_DROP],
-        Action::Push(_) => vec![NOT_CHECKED, UNRELATED],
-        Action::OpenHost(host) if takes_pushes(host) => vec![TAKES_PUSHES],
-        Action::OpenHost(_) | Action::HostCommand(_) => Vec::new(),
-    }
+fn warnings(action: &Action) -> Vec<String> {
+    let warnings: &[&str] = match action {
+        Action::Push(push) if push.may_drop_commits() => &[NOT_CHECKED, UNRELATED, MAY_DROP],
+        Action::Push(_) => &[NOT_CHECKED, UNRELATED],
+        Action::OpenHost(host) if takes_pushes(host) => &[TAKES_PUSHES],
+        Action::OpenHost(_) | Action::HostCommand(_) => &[],
+    };
+    warnings
+        .iter()
+        .map(|warning| (*warning).to_owned())
+        .collect()
 }
 
 fn ending(settlement: Settlement, failure: String) -> Ending {

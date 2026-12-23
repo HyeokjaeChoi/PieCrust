@@ -42,6 +42,9 @@ pub struct About {
     /// The name of the session directory while a process runs the session. It is still there after
     /// a process that was killed.
     pub directory: Option<SessionId>,
+    /// How many requests wait for the user, as long as a process runs the session.
+    #[serde(default)]
+    pub approvals: u32,
 }
 
 /// A session that this process has to itself until it drops this.
@@ -65,6 +68,7 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             workspace,
             first_prompt,
             last_used,
+            approvals,
             ..
         } = read(&sessions.join(id.as_str()).join("about.json"), MAX_ABOUT)?;
         let running = is_running(places, &id);
@@ -76,7 +80,8 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             first_prompt: Text::new(&first_prompt),
             last_used,
             running,
-            approvals: 0,
+            // What a process that was killed has left there waits for nobody.
+            approvals: if running { approvals } else { 0 },
         })
     };
     let mut entries: Vec<SessionEntry> = found

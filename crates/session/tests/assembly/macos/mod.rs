@@ -1,3 +1,4 @@
+mod approvals;
 mod bring_out;
 mod cp04;
 mod cp05;
@@ -26,6 +27,9 @@ macro_rules! tests {
 }
 
 tests! {
+    approvals:
+        cp11_answer_goes_over_a_link_that_did_not_bring_the_question
+        cp11_question_or_its_answer_reaches_only_some_uis;
     bring_out:
         cp04_commit_of_the_session_does_not_reach_the_users_branch
         cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told

@@ -384,7 +384,7 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
             new: new.clone(),
             bytes,
         },
-        warnings: vec![NOT_CHECKED, UNRELATED, MAY_DROP],
+        warnings: [NOT_CHECKED, UNRELATED, MAY_DROP].map(str::to_owned).into(),
         unknown: 0,
         unanswered: None,
         hold: Duration::from_secs(1),

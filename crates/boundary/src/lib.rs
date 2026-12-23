@@ -311,6 +311,7 @@ impl From<Refusal> for NotStarted {
 /// Where the LLM key and the git token lie in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
 const KEY_ACCOUNT: &str = "anthropic-api-key";
+#[cfg(target_os = "macos")]
 const GIT_ACCOUNT: &str = "github-token";
 
 #[cfg(test)]

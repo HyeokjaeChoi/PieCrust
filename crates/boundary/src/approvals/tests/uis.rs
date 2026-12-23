@@ -11,6 +11,8 @@ async fn cp11_question_needs_a_ui_that_is_there_or_is_answered_twice() {
     let git = outer.git(&PUSH);
     let shown = asked(&mut early).await;
     drop(early);
+    let mut waiting = session.approvals.waiting();
+    assert_eq!(*waiting.borrow(), 1);
 
     let mut tui = session.approvals.attach().await;
     let mut gui = session.approvals.attach().await;
@@ -19,6 +21,9 @@ async fn cp11_question_needs_a_ui_that_is_there_or_is_answered_twice() {
     assert_eq!(asked(&mut gui).await, question);
     tui.answer(question.id, 0, Answer::Approve).await;
     assert_eq!(next(&mut gui).await, Event::Approved(question.id));
+    let none = timeout(PATIENCE, waiting.wait_for(|waiting| *waiting == 0)).await;
+    none.expect("it counts as waiting after the answer")
+        .unwrap();
     gui.answer(question.id, 0, Answer::Deny).await;
     let (id, ending) = (question.id, Ending::Done);
     assert_eq!(next(&mut gui).await, Event::Ended { id, ending });
@@ -130,6 +135,7 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     let mut ui = approvals.attach().await;
     let end = timeout(Duration::from_secs(20), ui.next()).await;
     assert_eq!(end, Ok(None));
+    assert!(approvals.are_over());
 }
 
 /// What an earlier session ran is only told, also by a session that does not start. A command may
@@ -141,7 +147,7 @@ fn cp10_command_from_the_journal_disguises_itself() {
         arguments: vec!["one\u{1b}[2J".to_owned(), "two".to_owned()],
         directory: rules::Directory::Empty,
     };
-    let id = RequestId {
+    let id = rules::RequestId {
         process: 1,
         number: 2,
     };
@@ -153,7 +159,7 @@ fn cp10_command_from_the_journal_disguises_itself() {
     let [first, second] = &arguments[..] else {
         panic!("{arguments:?}");
     };
-    assert_eq!((*told_id, &**second), (id, "two"));
+    assert_eq!((*told_id, &**second), (sent(id), "two"));
     for text in [program, first] {
         assert!(!text.contains(['\u{202e}', '\u{1b}']), "{text:?}");
     }

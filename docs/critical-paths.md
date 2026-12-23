@@ -635,6 +635,8 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-11 | `cp11_files_of_a_killed_process_block_the_next_one` | macos |
 | CP-11 | `cp11_flood_from_pi_keeps_a_ui_out` | macos |
 | CP-11 | `cp11_list_shows_another_session_than_there_is` | macos |
+| CP-11 | `cp11_answer_goes_over_a_link_that_did_not_bring_the_question` | macos |
+| CP-11 | `cp11_question_or_its_answer_reaches_only_some_uis` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
 | CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |
 | CP-11 | `cp11_prompts_without_end_stop_the_session` | macos |
