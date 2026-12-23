@@ -2,7 +2,6 @@
 
 use std::convert::Infallible;
 use std::io;
-use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use piecrust_sandbox::{Ended, Settle};
@@ -10,7 +9,7 @@ use secrecy::SecretString;
 
 #[cfg(unix)]
 use crate::Commits;
-use crate::{Brought, NotRemoved, Refusal, Start, WithoutGit};
+use crate::{Left, NotStarted, Refusal, Start, WithoutGit};
 
 /// Never made on this system.
 #[cfg(not(unix))]
@@ -19,11 +18,11 @@ pub struct Commits(Infallible);
 
 #[cfg(not(unix))]
 impl Commits {
-    pub fn bring_out(&self) -> Result<Vec<Brought>, crate::NotBrought> {
+    pub fn bring_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
         match self.0 {}
     }
 
-    pub fn bring_all_out(&self) -> Result<Vec<Brought>, crate::NotBrought> {
+    pub fn bring_all_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
         match self.0 {}
     }
 }
@@ -34,8 +33,7 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
-    pub recovered: Vec<(PathBuf, Brought)>,
-    pub not_removed: Vec<NotRemoved>,
+    pub earlier: Vec<Left>,
     never: Infallible,
 }
 
@@ -54,8 +52,8 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
 }
 
 /// Refuses: this system has no sandbox yet.
-pub async fn start(_start: Start) -> Result<Started, Refusal> {
-    Err(unsupported())
+pub async fn start(_start: Start) -> Result<Started, NotStarted> {
+    Err(unsupported().into())
 }
 
 impl Started {
@@ -75,7 +73,7 @@ impl Started {
         match self.never {}
     }
 
-    pub fn end(self) -> (Ended, Vec<Brought>, Option<NotRemoved>) {
+    pub fn end(self) -> (Ended, Left) {
         match self.never {}
     }
 }

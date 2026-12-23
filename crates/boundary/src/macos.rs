@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
@@ -19,11 +20,12 @@ use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use crate::bring_out::{Commits, PRIVATE};
-use crate::commits::NotRemoved;
+use crate::commits::Left;
+use crate::repositories::{DotGit, remember};
 use crate::repository::{Host, Unusable};
 use crate::run_dir::{Directory, change_ports, make, ports};
 use crate::{
-    Brought, KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim,
+    KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -33,14 +35,14 @@ const MAX_GIT_LINK: u64 = 4096;
 /// How long each part of a start may take. All of it takes some 200 ms. Longer than the probe gets,
 /// which says better what is wrong.
 const PATIENCE: Duration = Duration::from_secs(30);
-/// How long the removal of a session directory may take at its end. The next start goes on with it.
-const REMOVAL_PATIENCE: Duration = Duration::from_secs(30);
-/// How long a start brings out the commits that earlier sessions left. The user waits for it, and
-/// what such a session holds may have been made to take long.
-/// ponytail: about 1 GB at most, or else the directory stays and the user hears of it each time.
-const RECOVERY_PATIENCE: Duration = Duration::from_secs(20);
-/// How long a start removes what earlier sessions left. The user waits for it.
-const SWEEP_PATIENCE: Duration = Duration::from_secs(5);
+/// How long it may take at the end of a session to bring out what has to outlive its directory, and
+/// to remove that. The next start goes on with it.
+const END_PATIENCE: Duration = Duration::from_mins(2);
+/// The same for what earlier sessions have left. The user waits for the start, and what such a
+/// session holds may have been made to take long.
+/// ponytail: about 1 GB of commits at most, or else the directory stays and the user hears of it
+/// each time.
+const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
@@ -53,11 +55,8 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
-    /// What sessions of killed processes had committed or put aside, and the git directory of the
-    /// user that it is in now. That may be the one of another workspace.
-    pub recovered: Vec<(PathBuf, Brought)>,
-    /// What those sessions left, as far as this start could not remove it.
-    pub not_removed: Vec<NotRemoved>,
+    /// What became of sessions whose processes were killed. Tell the user.
+    pub earlier: Vec<Left>,
     // In the order in which a drop lets them go: the way out first, the files last.
     proxy: Proxy,
     inside: Ending,
@@ -78,23 +77,18 @@ struct Ending(Option<Inside>);
 
 impl Inside {
     /// The one order in which a session goes, once its proxy is closed.
-    fn end(self) -> (Ended, Vec<Brought>, Option<NotRemoved>) {
+    fn end(self) -> (Ended, Left) {
         let ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
         let run_dir = self.directory.path.parent().map(Path::to_owned);
-        let commits = self.commits.ok();
-        let (brought, problem) = match commits.map(|commits| commits.bring_all_out()) {
-            Some(Ok(brought)) => (brought, None),
-            Some(Err(why)) => (Vec::new(), Some(why)),
-            None => (Vec::new(), None),
-        };
-        let not_removed = self.directory.take_away(problem, REMOVAL_PATIENCE);
+        let until = Instant::now() + END_PATIENCE;
+        let left = self.directory.take_away(Ok(self.commits.ok()), until);
         if let (Some(run_dir), true) = (run_dir, ended != Ended::SurvivorsPossible) {
             // If this fails, the port is not given again. There are others.
             drop(change_ports(&run_dir, |ports| {
                 ports.remove(&self.port.get());
             }));
         }
-        (ended, brought, not_removed)
+        (ended, left)
     }
 }
 
@@ -102,7 +96,7 @@ impl Drop for Ending {
     fn drop(&mut self) {
         if let Some(inside) = self.0.take() {
             // Without a thread, pi ends all the same, and the next start removes the directory.
-            let end = std::thread::Builder::new().name("piecrust-end".to_owned());
+            let end = thread::Builder::new().name("piecrust-end".to_owned());
             drop(end.spawn(move || inside.end()));
         }
     }
@@ -136,7 +130,16 @@ async fn part<T: Send + 'static>(
 
 /// Starts one session. Call it inside the tokio runtime that the session lives on, and shut that
 /// runtime down in the background after [`Refusal::TooSlow`]: something may still hang.
-pub async fn start(start: Start) -> Result<Started, Refusal> {
+pub async fn start(start: Start) -> Result<Started, NotStarted> {
+    let mut earlier = Vec::new();
+    match begin(start, &mut earlier).await {
+        Ok(started) => Ok(Started { earlier, ..started }),
+        Err(refusal) => Err(NotStarted { earlier, refusal }),
+    }
+}
+
+/// `earlier` gets what became of sessions that are over, whatever becomes of this one.
+async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal> {
     let Start {
         workspace,
         state_dir,
@@ -158,7 +161,7 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     } = prepared;
     // First, because the session's git directory begins where the user's branch is then.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
-    let swept = part(move || sweep(left, &developer_dir, &helper)).await?;
+    *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
     let (policy, mut inputs, commits) = part(move || {
         let commits = match own {
             None => Err(WithoutGit::NotTheRoot),
@@ -233,12 +236,27 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
 
     // The probe and the start of pi block for as long as a process takes.
     let mut inside = part(move || {
-        let cleared = {
-            let policy = policy
-                .lock()
-                .map_err(|_| Refusal::Proxy("its policy is lost".to_owned()))?;
-            piecrust_sandbox::clear(&inputs, &policy).map_err(Refusal::Sandbox)?
-        };
+        let policy = policy
+            .lock()
+            .map_err(|_| Refusal::Proxy("its policy is lost".to_owned()))?;
+        let (cleared, known) = thread::scope(|scope| {
+            // In a large workspace this takes longer than the probe.
+            let look = scope.spawn(|| {
+                let common = Some(&*inputs.git_dir);
+                remember(
+                    &inputs.workspace,
+                    common,
+                    DotGit::Closed,
+                    &inputs.session_dir,
+                )
+            });
+            (piecrust_sandbox::clear(&inputs, &policy), look.join())
+        });
+        drop(policy);
+        let cleared = cleared.map_err(Refusal::Sandbox)?;
+        known
+            .unwrap_or_else(|_| Err("it broke off".to_owned()))
+            .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let environment = [
             ("PI_OFFLINE", "1"),
@@ -276,8 +294,7 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         proxy,
         inside,
-        recovered: swept.recovered,
-        not_removed: swept.not_removed,
+        earlier: Vec::new(),
     })
 }
 
@@ -340,46 +357,30 @@ fn prepare(
     Ok((prepared, left))
 }
 
-/// What became of the directories that dead sessions have left.
-#[derive(Default)]
-struct Swept {
-    recovered: Vec<(PathBuf, Brought)>,
-    not_removed: Vec<NotRemoved>,
-}
-
-/// Brings the commits of dead sessions into the repositories that they belong to, and removes the
-/// directories of those sessions.
-fn sweep(left: Vec<Directory>, developer_dir: &Path, helper: &Path) -> Result<Swept, Refusal> {
-    let mut swept = Swept::default();
+/// Takes away the directories that dead sessions have left. Their commits go into the repositories
+/// that they belong to before.
+fn sweep(left: Vec<Directory>, developer_dir: &Path, helper: &Path) -> Result<Vec<Left>, Refusal> {
     if left.is_empty() {
-        return Ok(swept);
+        return Ok(Vec::new());
     }
     let developer_dir =
         fs::canonicalize(developer_dir).map_err(|error| directory_problem(developer_dir, error))?;
-    let before = |deadline: Instant| deadline.saturating_duration_since(Instant::now());
-
-    let deadline = Instant::now() + RECOVERY_PATIENCE;
-    let mut tried = Vec::new();
-    for old in left {
-        let brought = match Commits::left_in(&old.path, &developer_dir, helper) {
-            Ok(Some(commits)) => commits
-                .bring_all_out_within(before(deadline))
-                .map(|brought| {
-                    let repository = commits.repository();
-                    let owned = brought.iter().map(|one| (repository.clone(), one.clone()));
-                    swept.recovered.extend(owned);
-                }),
-            Ok(None) => Ok(()),
-            Err(why) => Err(why),
-        };
-        tried.push((old, brought));
-    }
-    let deadline = Instant::now() + SWEEP_PATIENCE;
-    for (old, brought) in tried {
-        let not_removed = old.take_away(brought.err(), before(deadline));
-        swept.not_removed.extend(not_removed);
-    }
-    Ok(swept)
+    let until = Instant::now() + SWEEP_PATIENCE;
+    let mut waiting = u32::try_from(left.len()).unwrap_or(u32::MAX);
+    let sweep = |old: Directory| {
+        let commits = Commits::left_in(&old.path, &developer_dir, helper);
+        let cut_short = commits.as_ref().ok().and_then(Option::as_ref);
+        let cut_short = cut_short.map(Commits::repository);
+        // None of them can use up the time of those after it.
+        let now = Instant::now();
+        let share = until.saturating_duration_since(now) / waiting;
+        waiting -= 1;
+        Left {
+            cut_short,
+            ..old.take_away(commits, now + share)
+        }
+    };
+    Ok(left.into_iter().map(sweep).collect())
 }
 
 /// Gives the session a git directory of its own and a `git` that uses it. `own` is the
@@ -467,13 +468,14 @@ impl Started {
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every
-    /// process inside is killed, the last commits are brought out, and the session directory is
-    /// removed. If one of the last two does not work, the third value says so, and the next start
-    /// tries again. It blocks for as long as all this takes, so call it off the runtime.
+    /// process inside is killed, the last commits are brought out, repositories that the session
+    /// has left in the workspace are disarmed, and the session directory is removed. If something
+    /// of that does not work, the directory stays and the next start tries again: the second value
+    /// has it all. It blocks for as long as this takes, so call it off the runtime.
     ///
     /// After [`Ended::SurvivorsPossible`] something may live on inside the sandbox. It has no
     /// proxy: no other session gets that port or that token.
-    pub fn end(self) -> (Ended, Vec<Brought>, Option<NotRemoved>) {
+    pub fn end(self) -> (Ended, Left) {
         let Self {
             stdin,
             proxy,
@@ -484,7 +486,7 @@ impl Started {
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
         let inside = inside.0.take();
-        inside.map_or((Ended::SurvivorsPossible, Vec::new(), None), Inside::end)
+        inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end)
     }
 }
 

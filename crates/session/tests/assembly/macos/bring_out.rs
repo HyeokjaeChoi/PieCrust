@@ -5,7 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use piecrust_boundary::{Brought, Commits, Kept, Landed, NotBrought, Started, Stays};
+use piecrust_boundary::{
+    Brought, Commits, Kept, Landed, Left, NotBrought, Refusal, Started, Stays,
+};
 use piecrust_core::Item;
 
 use super::cp08::announced;
@@ -739,14 +741,28 @@ fn directory(machine: &Machine) -> Tried<PathBuf> {
     }
 }
 
+/// What came out of the one session that died, if it had commits. Nothing stays of it.
+fn recovered(machine: &Machine, earlier: &[Left]) -> Tried<Vec<Brought>> {
+    let left = match earlier {
+        [left] => left,
+        // It had come to its end before it was killed.
+        [] => return Ok(vec![]),
+        _ => return Err(said(earlier)),
+    };
+    same("not removed", left.not_removed.clone(), None)?;
+    let own = machine.workspace.join(".git");
+    check(
+        left.cut_short.iter().all(|git_dir| *git_dir == own),
+        "the repository",
+        left,
+    )?;
+    Ok(left.brought.clone())
+}
+
 /// What the next start finds of a session that died: nothing stays of it.
 fn next(machine: &Machine, script: &str) -> Tried<(String, Vec<Brought>)> {
     let started = machine.begin(script)?;
-    same("not removed", started.not_removed.clone(), vec![])?;
-    let (repositories, recovered): (Vec<_>, Vec<_>) = started.recovered.iter().cloned().unzip();
-    let own = machine.workspace.join(".git");
-    let elsewhere = repositories.iter().any(|repository| *repository != own);
-    check(!elsewhere, "the repository", &repositories)?;
+    let recovered = recovered(machine, &started.earlier)?;
     // Its own is the only one.
     directory(machine)?;
     let ran = machine.finish(started)?;
@@ -853,6 +869,30 @@ pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_after_a_crash() ->
     let (inside, recovered) = next(&machine, log)?;
     same("inside", &*inside, "agent\n")?;
     check(moved(&recovered), "moved", recovered)
+}
+
+/// The start that brings them out may still be refused, and then nobody else knows of them.
+pub(crate) fn cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start() -> Tried {
+    let machine = Machine::new()?;
+    machine
+        .doomed("git commit -q --allow-empty -m agent")?
+        .kill()?;
+    let mut inputs = machine.inputs("true")?;
+    inputs.llm_key = Box::new(|| Err(Refusal::Key("there is none".to_owned())));
+    let started = machine.runtime.block_on(piecrust_boundary::start(inputs));
+    let refused = started.err().ok_or("it started")?;
+    let brought = recovered(&machine, &refused.earlier)?;
+    check(moved(&brought), "moved", &brought)?;
+    let commit = machine.commit("HEAD")?;
+    let told = refused.to_string();
+    for word in [
+        "there is none",
+        "\"main\"",
+        commit.get(..12).unwrap_or_default(),
+    ] {
+        check(told.contains(word), word, &told)?;
+    }
+    same("directories", machine.place.session_directories()?, vec![])
 }
 
 /// Code inside can make commits that never come out. Then their directory stays, the user hears

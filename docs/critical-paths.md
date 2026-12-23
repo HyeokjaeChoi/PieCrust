@@ -136,6 +136,8 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_workspace_that_holds_a_repository_beside_its_git_directory_starts_a_session` | macos |
 | CP-04 | `cp04_directory_above_the_workspace_is_moved` | macos |
 | CP-04 | `cp04_branch_that_the_user_moved_is_moved_back` | macos |
+| CP-04 | `cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_directory_whose_commits_nobody_asked_for_is_removed` | macos |
 | CP-04 | `cp04_bringing_commits_out_runs_code_on_the_host` | macos |
 | CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | macos |
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | macos |
@@ -143,6 +145,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_with_the_next` | macos |
 | CP-04 | `cp04_commits_are_lost_when_the_session_process_dies` | macos |
 | CP-04 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` | macos |
+| CP-04 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` | macos |
 | CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | macos |

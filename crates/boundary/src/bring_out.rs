@@ -47,7 +47,7 @@ const STASH: &str = "refs/stash";
 pub const PRIVATE: &str = "git";
 /// What [`Commits::left_in`] reads: the repository, and what is out already. Then the empty
 /// repository. Nothing inside can write in `ro`.
-const RECORD: &str = "ro/commits";
+pub(crate) const RECORD: &str = "ro/commits";
 const DONE: &str = "ro/brought";
 const STAGING: &str = "ro/out";
 /// The name of [`Session::last`] in [`DONE`]. No ref of a session is called so.

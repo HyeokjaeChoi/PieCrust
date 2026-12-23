@@ -4,7 +4,7 @@
 //! macOS only so far. Linux and Windows compile and refuse, like `piecrust-sandbox`.
 //!
 //! ```no_run
-//! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::Refusal> {
+//! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::NotStarted> {
 //! // In `main`, before the runtime and every other thread:
 //! piecrust_boundary::harden()?;
 //! // Inside the tokio runtime that the session lives on:
@@ -14,7 +14,7 @@
 //! // ... talk to pi over the three pipes. When a turn has ended, off the runtime:
 //! let brought = commits.map(|commits| commits.bring_out());
 //! // Blocks until nothing is left, and brings the last commits out: call it off the runtime.
-//! let (ended, brought, not_removed) = started.end();
+//! let (ended, left) = started.end();
 //! # Ok(()) }
 //! ```
 //!
@@ -30,13 +30,16 @@
 //!    the session is over.
 //! 5. `piecrust_sandbox::check` judges where everything lies.
 //! 6. Directories in the same place that nobody holds were left by session processes that were
-//!    killed. Their commits are brought out, and then they are removed.
+//!    killed. Their commits are brought out, repositories that they have left in a workspace are
+//!    disarmed ([`repositories`]), and then they are removed. What there is to say about that is in
+//!    [`Started::earlier`], or in [`NotStarted`] if one of the next steps refuses.
 //! 7. The session gets a git directory of its own ([`repository`]) and a `git` that uses it.
 //! 8. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
 //!    nothing that is known to be refused gets here.
 //! 9. The proxy listens, with a new port and a new token. The port is none that something inside
 //!    an earlier sandbox may still know.
-//! 10. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
+//! 10. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs. Meanwhile the
+//!     workspace is searched for repositories, so that the end of the session can tell new ones.
 //! 11. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
 //!
 //! A refusal at any step leaves no process, no listener and no session directory. A start that
@@ -50,7 +53,10 @@
 //!   readable by this user only. It holds pi's own record of the conversation, a token that died
 //!   with the proxy, and maybe commits that are nowhere else.
 //! - A commit that came out holds what the session put into it. Files that the user's own git
-//!   configuration runs, such as `.husky/`, `Makefile` or `.gitattributes`, are among them.
+//!   configuration runs, such as `.husky/`, `Makefile` or `.gitattributes`, are among them, and
+//!   so is a folder that is laid out like a bare repository.
+//! - Such a folder works from when the session makes it until the session ends, and for good where
+//!   only a policy write path leads to it: nobody looks there.
 //! - Everything `piecrust_sandbox` lists.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
@@ -76,7 +82,9 @@ use std::path::PathBuf;
 
 #[cfg(unix)]
 pub use bring_out::Commits;
-pub use commits::{Brought, Kept, Landed, NotBrought, NotRemoved, Stays, WithoutGit};
+pub use commits::{
+    Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
+};
 use piecrust_policy::PolicyError;
 pub use piecrust_proxy::Outside;
 pub use piecrust_sandbox::{Ended, Settle};
@@ -212,6 +220,32 @@ impl fmt::Display for Refusal {
                 "the session did not start in time. A disk that does not answer, such as a network \
                  volume, can be the reason"
             ),
+        }
+    }
+}
+
+/// A start that was refused, and what it had done for sessions that are over by then. The second
+/// is as true as if the session had started, so tell the user both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    pub earlier: Vec<Left>,
+    pub refusal: Refusal,
+}
+
+impl fmt::Display for NotStarted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for line in self.earlier.iter().flat_map(Left::lines) {
+            writeln!(f, "{line}")?;
+        }
+        fmt::Display::fmt(&self.refusal, f)
+    }
+}
+
+impl From<Refusal> for NotStarted {
+    fn from(refusal: Refusal) -> Self {
+        Self {
+            earlier: Vec::new(),
+            refusal,
         }
     }
 }

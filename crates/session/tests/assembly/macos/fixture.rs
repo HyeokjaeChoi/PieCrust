@@ -251,7 +251,7 @@ impl Place {
     pub(crate) async fn refusal(&self) -> Tried<Refusal> {
         match piecrust_boundary::start(self.inputs()?).await {
             Ok(_) => Err("the session started".to_owned()),
-            Err(refusal) => Ok(refusal),
+            Err(refused) => Ok(refused.refusal),
         }
     }
 }

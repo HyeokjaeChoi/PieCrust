@@ -38,6 +38,7 @@ tests! {
         cp04_commits_go_to_a_repository_that_took_the_place_of_the_users
         cp04_commits_are_lost_when_the_session_process_dies
         cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told
+        cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start
         cp04_session_whose_files_go_late_is_taken_for_one_with_commits
         cp04_commit_that_the_user_threw_away_comes_back_after_a_crash;
     cp04:
@@ -77,6 +78,7 @@ tests! {
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
     git:
+        cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host
         cp04_ordinary_git_work_inside_is_refused
         cp04_ordinary_git_work_in_a_linked_worktree_is_refused
         cp04_session_in_a_linked_worktree_moves_the_main_checkout

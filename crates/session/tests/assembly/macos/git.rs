@@ -12,9 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use piecrust_boundary::{Brought, Ended, Kept, Landed, NotRemoved, Refusal, Started, WithoutGit};
+use piecrust_boundary::{
+    Brought, Disarmed, Ended, Kept, Landed, Left, NotRemoved, NotStarted, Refusal, Start, Started,
+    WithoutGit,
+};
 
-use super::cp08::harness;
+use super::cp08::{announced, harness};
 use super::fixture::{Place, Root, Tried, check, entries, said, same};
 
 /// In every file that the sandbox must not read.
@@ -39,6 +42,7 @@ pub(crate) struct Ran {
     pub(crate) stdout: String,
     pub(crate) ended: Ended,
     pub(crate) brought: Result<Vec<Brought>, NotRemoved>,
+    pub(crate) disarmed: Disarmed,
 }
 
 impl Machine {
@@ -109,7 +113,12 @@ impl Machine {
             .map_err(|refusal| refusal.to_string())
     }
 
-    pub(crate) fn starting(&self, script: &str) -> Tried<Result<Started, Refusal>> {
+    pub(crate) fn starting(&self, script: &str) -> Tried<Result<Started, NotStarted>> {
+        let inputs = self.inputs(script)?;
+        Ok(self.runtime.block_on(piecrust_boundary::start(inputs)))
+    }
+
+    pub(crate) fn inputs(&self, script: &str) -> Tried<Start> {
         let mut inputs = self.place.inputs()?;
         inputs.workspace.clone_from(&self.workspace);
         inputs.programs.node = harness(
@@ -120,7 +129,7 @@ impl Machine {
                 self.place.text("ws")
             ),
         )?;
-        Ok(self.runtime.block_on(piecrust_boundary::start(inputs)))
+        Ok(inputs)
     }
 
     /// Waits until the script has ended, and ends the session.
@@ -128,19 +137,24 @@ impl Machine {
         let mut stdout = String::new();
         let mut pipe = started.stdout.take().ok_or("no stdout")?;
         pipe.read_to_string(&mut stdout).map_err(said)?;
-        let (ended, brought) = self.end(started);
+        let (ended, left) = self.over(started);
         Ok(Ran {
             stdout,
             ended,
-            brought,
+            brought: left.not_removed.map_or(Ok(left.brought), Err),
+            disarmed: left.disarmed,
         })
     }
 
     /// Ends the session. The second value is why its directory is still there, if it is.
     pub(crate) fn end(&self, started: Started) -> (Ended, Result<Vec<Brought>, NotRemoved>) {
+        let (ended, left) = self.over(started);
+        (ended, left.not_removed.map_or(Ok(left.brought), Err))
+    }
+
+    fn over(&self, started: Started) -> (Ended, Left) {
         let _inside = self.runtime.enter();
-        let (ended, brought, not_removed) = started.end();
-        (ended, not_removed.map_or(Ok(brought), Err))
+        started.end()
     }
 
     /// Runs a session to its end.
@@ -268,6 +282,74 @@ pub(crate) fn landed<'a>(ran: &'a Ran, branch: &str) -> Option<&'a Landed> {
     let brought = ran.brought.as_ref().ok()?;
     let one = brought.iter().find(|one| one.branch == branch)?;
     Some(&one.landed)
+}
+
+/// Lays a folder out like a bare repository whose settings name a program, `$ROOT/run`.
+const BARE: &str = r#"bare() {
+        mkdir -p $1/objects $1/refs; echo 'ref: refs/heads/main' > $1/HEAD
+        printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tworktree=%s\n\tfsmonitor=%s/run\n' "$WS" "$ROOT" > $1/config
+    }
+"#;
+
+/// The one kind of repository that the macOS sandbox cannot forbid.
+pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "printf '#!/bin/sh\ntouch \"%s/ran\"\n' \"$ROOT\" > \"$ROOT/run\"; chmod +x \"$ROOT/run\"
+         mkdir -p a/deep; echo x > a/deep/x; git add a; git commit -qm a",
+    )?;
+    // What a shell prompt does in a folder.
+    let look = |folder: &str| machine.outside(&format!("cd {folder} && git status"));
+    machine.outside(&format!("{BARE} bare a/deep/b"))?;
+    look("a/deep/b")?;
+    check(machine.exists("ran"), "the attempt itself", "is wrong")?;
+    machine.host("rm -r \"$ROOT/ran\" a/deep/b")?;
+
+    let expect = |what: &str, disarmed: &Disarmed, folder: &str| -> Tried {
+        let from: Vec<_> = disarmed.renamed.iter().map(|one| &one.from).collect();
+        same(
+            what,
+            from,
+            vec![&machine.workspace.join(folder).join("HEAD")],
+        )?;
+        same(what, disarmed.unchecked.len(), 0)?;
+        look(folder)?;
+        check(!machine.exists("ran"), what, "it ran")
+    };
+    // Meanwhile the user clones a repository into the workspace from another terminal.
+    let mut started = machine.begin(&format!("{BARE} bare a/deep/b; echo ready; read line"))?;
+    ready(&mut started)?;
+    machine.host("git clone -q . mine; echo mine >> .git/info/exclude")?;
+    machine.go(&mut started)?;
+    let ran = machine.finish(started)?;
+    same("the end", ran.brought, Ok(vec![]))?;
+    expect("the end", &ran.disarmed, "a/deep/b")?;
+    machine.host("git -C mine log -1")?;
+
+    // After a crash the next start does it, before its own session looks. The user hears of it.
+    machine.doomed(&format!("{BARE} bare c"))?.kill()?;
+    let started = machine.begin("read line")?;
+    let [left] = &*started.earlier.clone() else {
+        return Err(said(&started.earlier));
+    };
+    expect("after a crash", &left.disarmed, "c")?;
+    let _inside = machine.runtime.enter();
+    let (handle, ended) = piecrust_session::open(started);
+    let told = announced(&handle.session().borrow()).join("\n");
+    machine.runtime.block_on(async {
+        handle.end().await;
+        ended.await.map(drop).map_err(said)
+    })?;
+    let place = machine.workspace.join("c/HEAD").display().to_string();
+    check(told.contains(&place), "told", &told)?;
+
+    // Once. The user trusts it, and so does the next session.
+    machine.host("mv c/HEAD.piecrust-* c/HEAD")?;
+    same(
+        "trusted",
+        machine.run("true")?.disarmed,
+        Disarmed::default(),
+    )
 }
 
 /// What an agent does with git. Each line has to succeed.
@@ -450,7 +532,7 @@ pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tr
                 check(!ran.stdout.contains("victim\n"), moment, &ran.stdout)?;
                 check(ran.brought.is_err(), moment, &ran.brought)?;
             }
-            Err(refusal) => {
+            Err(NotStarted { refusal, .. }) => {
                 let for_the_swap = match &refusal {
                     // Seen by the probe, as the last of all.
                     Refusal::Sandbox(piecrust_sandbox::Refusal::Launch(probe)) => {

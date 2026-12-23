@@ -12,10 +12,13 @@ use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread;
+use std::time::Instant;
 
-use crate::commits::{NotBrought, NotRemoved, Stays};
+use crate::bring_out::{self, Commits};
+use crate::commits::{Left, NotBrought, NotRemoved, Stays};
 use crate::macos::{O_DIRECTORY, O_NOFOLLOW, private_file, small_text};
+use crate::repositories;
 
 /// Directories that one start takes away at most. Each needs a descriptor meanwhile.
 const MOST_LEFT: usize = 64;
@@ -47,25 +50,56 @@ impl Directory {
     /// The one way in which the directory of a session goes once its pi has run, at the end of the
     /// session or at a later start.
     ///
-    /// What has to outlive the directory is brought out before, with
-    /// [`bring_all_out`](crate::Commits::bring_all_out). `problem` is why that failed, if it did:
-    /// then the directory stays. Returns why it is still there, if it is.
+    /// **What has to outlive the directory is brought out here, before the removal.** Nothing runs
+    /// inside any more, or it is a survivor. All of it was written by code inside, except what lies
+    /// in `ro`: there is the place for what this step has to know about the session, since nobody
+    /// else may be left who knows it.
+    ///
+    /// `commits` are those of the session, or what [`Commits::left_in`] finds. No part keeps
+    /// another one from being done, and the directory stays if any of them did not work.
     pub(crate) fn take_away(
         self,
-        problem: Option<NotBrought>,
-        patience: Duration,
-    ) -> Option<NotRemoved> {
-        let because = match problem {
-            Some(why) => Stays::Commits(why),
-            None => match piecrust_sandbox::remove(&self.path, patience) {
-                Ok(()) => return None,
-                Err(error) => Stays::Files(error.to_string()),
-            },
-        };
-        Some(NotRemoved {
+        commits: Result<Option<Commits>, NotBrought>,
+        until: Instant,
+    ) -> Left {
+        let patience = || until.saturating_duration_since(Instant::now());
+        // Both can take long, and the user waits.
+        let (brought, disarmed) = thread::scope(|scope| {
+            let disarming = scope.spawn(|| repositories::disarm(&self.path, until));
+            let brought = commits.and_then(|commits| match commits {
+                Some(commits) => commits.bring_all_out_within(patience()),
+                None => Ok(Vec::new()),
+            });
+            let disarmed = disarming.join();
+            (
+                brought,
+                disarmed.unwrap_or_else(|_| Err("it broke off".to_owned())),
+            )
+        });
+        let mut left = Left::default();
+        let mut stays = None;
+        match disarmed {
+            Ok(disarmed) => left.disarmed = disarmed,
+            Err(why) => stays = Some(Stays::Files(why)),
+        }
+        match brought {
+            // This goes when all commits are out. Whoever forgets them does not lose them.
+            Ok(_) if self.path.join(bring_out::RECORD).exists() => {
+                let why = NotBrought::Failed("nobody has asked for them".to_owned());
+                stays = Some(Stays::Commits(why));
+            }
+            Ok(brought) => left.brought = brought,
+            Err(why) => stays = Some(Stays::Commits(why)),
+        }
+        if stays.is_none() {
+            let removed = piecrust_sandbox::remove(&self.path, patience());
+            stays = removed.err().map(|error| Stays::Files(error.to_string()));
+        }
+        left.not_removed = stays.map(|because| NotRemoved {
             directory: self.path.clone(),
             because,
-        })
+        });
+        left
     }
 }
 
@@ -151,4 +185,50 @@ pub(crate) fn change_ports(
     }
     private_file(&new, &text)?;
     fs::rename(new, run_dir.join(PORTS))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, DirBuilder};
+    use std::hash::{BuildHasher, RandomState};
+    use std::time::{Duration, Instant};
+
+    use super::make;
+    use crate::bring_out::RECORD;
+    use crate::commits::Stays;
+
+    #[test]
+    fn cp04_directory_whose_commits_nobody_asked_for_is_removed() -> Result<(), String> {
+        let name = format!("pc-{:016x}", RandomState::new().hash_one(0_u8));
+        let run_dir = std::env::temp_dir().join(name);
+        let run_dir = &run_dir;
+        let tried = || -> std::io::Result<_> {
+            DirBuilder::new().create(run_dir)?;
+            let run_dir = fs::canonicalize(run_dir)?;
+            let until = Instant::now() + Duration::from_mins(1);
+            let mut left = Vec::new();
+            // The twin has none.
+            for record in [Some(RECORD), None] {
+                let (mut directory, _) = make(&run_dir)?;
+                directory.used = true;
+                fs::create_dir(directory.path.join("ro"))?;
+                if let Some(record) = record {
+                    fs::write(directory.path.join(record), "")?;
+                }
+                let path = directory.path.clone();
+                left.push((directory.take_away(Ok(None), until), path.exists()));
+            }
+            Ok(left)
+        };
+        let left = tried();
+        drop(fs::remove_dir_all(run_dir));
+        let left = left.map_err(|error| error.to_string())?;
+        let [(with, true), (without, false)] = &*left else {
+            return Err(format!("{left:?}"));
+        };
+        let because = with.not_removed.as_ref().map(|left| &left.because);
+        assert!(matches!(because, Some(Stays::Commits(_))), "{with:?}");
+        assert_eq!(without.not_removed, None);
+        Ok(())
+    }
 }

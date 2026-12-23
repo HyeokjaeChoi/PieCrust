@@ -10,10 +10,10 @@
 //! inside, so that comes from the caller.
 
 use std::fmt::Display;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::mpsc::sync_channel;
@@ -237,7 +237,10 @@ pub(crate) fn make(directory: &Path) -> Result<(), String> {
 }
 
 fn write(file: &Path, content: &[u8]) -> Result<(), String> {
-    File::create(file)
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
+    options
+        .open(file)
         .and_then(|mut opened| opened.write_all(content))
         .map_err(at(file))
 }

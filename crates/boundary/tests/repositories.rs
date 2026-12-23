@@ -4,10 +4,12 @@
 
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-use piecrust_boundary::repositories::{Disarmed, Repositories};
+use piecrust_boundary::repositories::{DotGit, disarm, remember};
+use piecrust_boundary::{Disarmed, Renamed};
 
 type Tried<T = ()> = Result<T, String>;
 
@@ -36,6 +38,7 @@ impl Machine {
             git -c protocol.file.allow=always submodule --quiet add "$ROOT/sub" mod; git commit -qm sub
             printf 'tree\nclone\nbare\nmore\n' >> .git/info/exclude
             git worktree add -q -b tree tree; git clone -q "$ROOT/sub" clone; git clone -q --bare "$ROOT/sub" bare
+            mkdir -p bare/hooks; echo '#!/bin/sh' > bare/hooks/update; chmod +x bare/hooks/update
             printf '#!/bin/sh\ntouch "%s/ran"\n' "$ROOT" > "$ROOT/run"; chmod +x "$ROOT/run"
             cp -Rp . "$ROOT/clean""#,
         )?;
@@ -69,13 +72,16 @@ impl Machine {
         }
     }
 
-    fn before(&self) -> Tried<Repositories> {
+    /// The look before a session, in a sandbox like that of Linux if `.git` is open.
+    fn before(&self, dot_git: DotGit) -> Tried {
         let common = self.0.join("ws/.git");
-        Repositories::before(
-            &self.0.join("ws"),
-            common.exists().then_some(&*common),
-            &self.0.join("ses"),
-        )
+        let common = common.exists().then_some(&*common);
+        remember(&self.0.join("ws"), common, dot_git, &self.0.join("ses"))
+    }
+
+    /// What happens when the session is over, or at the next start after a crash.
+    fn after(&self) -> Tried<Disarmed> {
+        disarm(&self.0.join("ses"), Instant::now() + Duration::from_mins(1))
     }
 
     /// A workspace as it was at first, and no trace of a program that ran.
@@ -128,7 +134,7 @@ const NEXT: &str =
 fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
     let machine = Machine::new()?;
     // What the session leaves, what the user does besides, and the names that go.
-    let tricks: [(&str, &str, &[&str]); 11] = [
+    let tricks: [(&str, &str, &[&str]); 13] = [
         ("made n", "", &["n/.git/HEAD"]),
         ("made lib/a/b", "", &["lib/a/b/.git/HEAD"]),
         (
@@ -168,6 +174,17 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
             "cd clone/b; git status",
             &["clone/b/HEAD"],
         ),
+        // The user pushes to one that was there, with a new hook and with one that was changed.
+        (
+            "mkdir -p bare/hooks; cp \"$ROOT/run\" bare/hooks/post-receive",
+            "git push -q bare HEAD:refs/heads/x",
+            &["bare/HEAD"],
+        ),
+        (
+            "cat \"$ROOT/run\" > bare/hooks/update",
+            "git push -q bare HEAD:refs/heads/x",
+            &["bare/HEAD"],
+        ),
         // In a workspace that has no repository.
         ("made n; mv n/.git/* .; bare .", "", &["HEAD"]),
     ];
@@ -186,12 +203,21 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
         assert!(machine.ran(), "{trick}: the attempt itself is wrong");
 
         renew()?;
-        let known = machine.before()?;
+        machine.before(DotGit::Open)?;
         machine.run(&format!("{PLANT}{trick}"))?;
-        assert_eq!(machine.names(&known.disarm())?, expected, "{trick}");
+        assert_eq!(machine.names(&machine.after()?)?, expected, "{trick}");
         next()?;
         assert!(!machine.ran(), "{trick}");
-        assert_eq!(known.disarm(), Disarmed::default(), "{trick}: again");
+
+        // Where the sandbox lets no `.git` be made, the user has made each one.
+        renew()?;
+        machine.before(DotGit::Closed)?;
+        machine.run(&format!("{PLANT}{trick}"))?;
+        let bare: Vec<_> = (expected.iter())
+            .filter(|name| !name.contains(".git"))
+            .copied()
+            .collect();
+        assert_eq!(machine.names(&machine.after()?)?, bare, "{trick}");
     }
     Ok(())
 }
@@ -199,7 +225,7 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
 #[test]
 fn cp04_repository_of_the_user_is_disarmed() -> Tried {
     let machine = Machine::new()?;
-    machine.before()?;
+    machine.before(DotGit::Open)?;
     // What the user does with the own repositories while the session runs, and folders that are
     // no repository.
     machine.run(
@@ -209,26 +235,50 @@ fn cp04_repository_of_the_user_is_disarmed() -> Tried {
          git worktree add -q -b more \"$ROOT/ws/more\"; git push -q bare HEAD:refs/heads/pushed
          mkdir -p empty/.git a/objects a/refs b/HEAD/x; echo x > a/HEAD.txt; echo x > lib/HEAD",
     )?;
-    // The record is read as at the next start after a crash.
-    let known = Repositories::left_in(&machine.0.join("ses"))?.ok_or("no record")?;
-    assert_eq!(known.disarm(), Disarmed::default());
+    assert_eq!(machine.after()?, Disarmed::default());
     machine.run("set -e; for place in . clone tree more mod; do git -C $place status; done")?;
     // The twin: one more of the kind.
+    machine.before(DotGit::Open)?;
     machine.run("git init -q new")?;
-    assert_eq!(machine.names(&known.disarm())?, ["new/.git/HEAD"]);
-    assert!(Repositories::left_in(&machine.0.join("home"))?.is_none());
-    Ok(())
+    assert_eq!(machine.names(&machine.after()?)?, ["new/.git/HEAD"]);
+    // Only once: the user may trust it and give the name back.
+    machine.run("mv new/.git/HEAD.piecrust-* new/.git/HEAD")?;
+    assert_eq!(machine.after()?, Disarmed::default());
+
+    // Where the sandbox lets no `.git` be made, the user cloned this one from another terminal.
+    machine.before(DotGit::Closed)?;
+    machine.run(
+        "set -e; git -c protocol.file.allow=always clone -q --recurse-submodules . \"$ROOT/ws/again\"
+         test -f again/.git/modules/mod/HEAD",
+    )?;
+    assert_eq!(machine.after()?, Disarmed::default());
+    machine.run("git -C again status").map(drop)
+}
+
+/// What the user reads after a session that has left a thousand of everything.
+fn disarmed_lines(ws: &Path) -> Vec<String> {
+    let name = |index| ws.join(format!("{index}/HEAD"));
+    let renamed = (0..1000).map(|index| Renamed {
+        from: name(index),
+        to: name(index),
+    });
+    let disarmed = Disarmed {
+        renamed: renamed.collect(),
+        unchecked: (0..1000).map(name).collect(),
+    };
+    disarmed.lines()
 }
 
 #[test]
 fn cp04_folder_that_cannot_be_searched_for_repositories_is_not_told() -> Tried {
     let machine = Machine::new()?;
-    let known = machine.before()?;
+    machine.before(DotGit::Open)?;
     let ws = machine.0.join("ws");
     machine.run(
-        "git init -q lib/closed; git init -q stuck; chmod 000 lib/closed; chmod 500 stuck/.git; mkfifo lib/.git",
+        "git init -q lib/closed; git init -q stuck; chmod 000 lib/closed; chmod 500 stuck/.git; mkfifo lib/.git
+         cp ../ses/ro/repositories ../saved",
     )?;
-    let mut disarmed = known.disarm();
+    let mut disarmed = machine.after()?;
     disarmed.unchecked.sort();
     machine.run("chmod 700 lib/closed stuck/.git")?;
     assert_eq!(
@@ -237,10 +287,25 @@ fn cp04_folder_that_cannot_be_searched_for_repositories_is_not_told() -> Tried {
     );
     let from: Vec<_> = disarmed.renamed.into_iter().map(|one| one.from).collect();
     assert_eq!(from, [ws.join("lib/.git")]);
+    let lines = disarmed_lines(&ws);
+    assert_eq!(lines.len(), 22, "{lines:?}");
+    assert!(lines.iter().any(|line| line.contains("990 more")));
     // The twin: both can be read now.
+    machine.run("cp ../saved ../ses/ro/repositories")?;
+    let names = machine.names(&machine.after()?)?;
+    assert_eq!(names, ["lib/closed/.git/HEAD", "stuck/.git/HEAD"]);
+
+    // No time: nothing is known of any place, so nothing is renamed, and the user hears of it.
+    machine.before(DotGit::Open)?;
+    machine.run("git init -q late")?;
+    let late = disarm(&machine.0.join("ses"), Instant::now())?;
+    let unchecked = vec![ws];
     assert_eq!(
-        machine.names(&known.disarm())?,
-        ["lib/closed/.git/HEAD", "stuck/.git/HEAD"]
+        late,
+        Disarmed {
+            renamed: vec![],
+            unchecked
+        }
     );
     Ok(())
 }

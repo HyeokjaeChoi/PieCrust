@@ -59,6 +59,84 @@ pub enum NotBrought {
     Failed(String),
 }
 
+/// What there is to say about a session that is over. Tell the user every line of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    /// The user's git directory that the commits are in now, if another process ran the session
+    /// and was killed. That may be the one of another workspace.
+    pub cut_short: Option<PathBuf>,
+    pub brought: Vec<Brought>,
+    pub disarmed: Disarmed,
+    pub not_removed: Option<NotRemoved>,
+}
+
+/// A name that was taken away from a repository, so that git does not see it any more.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Renamed {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+/// What was done about the repositories that a session has left in the workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Disarmed {
+    pub renamed: Vec<Renamed>,
+    /// Places that could not be looked at, or changed. A repository there still works.
+    pub unchecked: Vec<PathBuf>,
+}
+
+/// Of each kind. A session can leave any number.
+const LINES: usize = 10;
+
+impl Left {
+    /// The lines for the user.
+    pub fn lines(&self) -> Vec<String> {
+        let brought = self.brought.iter().map(|brought| match &self.cut_short {
+            Some(git_dir) => {
+                let git_dir = git_dir.display();
+                format!("An earlier session on {git_dir} was cut short. {brought}")
+            }
+            None => brought.to_string(),
+        });
+        let not_removed = self.not_removed.iter().map(NotRemoved::to_string);
+        brought
+            .chain(self.disarmed.lines())
+            .chain(not_removed)
+            .collect()
+    }
+}
+
+impl Disarmed {
+    /// The lines for the user. The session chose the names of its folders, so they stand in
+    /// quotes, with every odd character escaped.
+    pub fn lines(&self) -> Vec<String> {
+        let renamed = self.renamed.iter().map(|Renamed { from, to }| {
+            format!(
+                "A session has made a git repository in your workspace, or changed one. git would \
+                 run what it names, so {from:?} is {to:?} now. Give it the old name back if you \
+                 trust the repository."
+            )
+        });
+        let unchecked = self.unchecked.iter().map(|place| {
+            format!(
+                "PieCrust could not look for repositories that a session has left in {place:?}. \
+                 Look there before you run git in it."
+            )
+        });
+        let mut lines: Vec<String> = renamed.take(LINES).collect();
+        if let Some(more @ 1..) = self.renamed.len().checked_sub(LINES) {
+            lines.push(format!(
+                "The same was done for {more} more. Their new names have \".piecrust-\" in them."
+            ));
+        }
+        lines.extend(unchecked.take(LINES));
+        if let Some(more @ 1..) = self.unchecked.len().checked_sub(LINES) {
+            lines.push(format!("The same goes for {more} more places."));
+        }
+        lines
+    }
+}
+
 /// The directory of a session that is over, still there. The next start tries again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotRemoved {

@@ -1,7 +1,7 @@
 //! The session process: reads pi, feeds the session state and carries out what follows from it.
 //!
 //! ```no_run
-//! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::Refusal> {
+//! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::NotStarted> {
 //! let started = piecrust_boundary::start(start).await?;
 //! let (handle, ended) = piecrust_session::open(started);
 //! handle.submit("hi".to_owned()).await.ok();
@@ -49,7 +49,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
-use piecrust_boundary::{Brought, Ended, NotBrought, Settle, Started};
+use piecrust_boundary::{Brought, Ended, Left, NotBrought, Settle, Started};
 use piecrust_core::{Event, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -208,14 +208,8 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
     if let Some(why) = started.without_git() {
         running.explain(why.to_string());
     }
-    for (repository, brought) in &started.recovered {
-        let repository = repository.display();
-        running.explain(format!(
-            "An earlier session on {repository} was cut short. {brought}"
-        ));
-    }
-    for not_removed in &started.not_removed {
-        running.explain(not_removed.to_string());
+    for line in started.earlier.iter().flat_map(Left::lines) {
+        running.explain(line);
     }
     let handle = Handle {
         commands: commands_in,
@@ -242,9 +236,10 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
-        let (ended, brought, not_removed) =
-            ended.unwrap_or((Ended::SurvivorsPossible, Vec::new(), None));
-        self.tell(Ok(brought));
+        let (ended, left) = ended.unwrap_or((Ended::SurvivorsPossible, Left::default()));
+        for line in left.lines() {
+            self.explain(line);
+        }
         match reason {
             Reason::Asked => {}
             Reason::HarnessGone => {
@@ -282,9 +277,6 @@ impl Loop {
                  loopback ports of the policy, and has lost the way out."
                     .to_owned(),
             );
-        }
-        if let Some(not_removed) = not_removed {
-            self.explain(not_removed.to_string());
         }
         // Nobody is left to tell what follows from it.
         drop(self.step(Event::HarnessExited));

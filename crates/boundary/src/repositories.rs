@@ -3,21 +3,21 @@
 //! git on the host obeys every repository that it comes upon: `git add .` makes a link of one in
 //! a folder, and the `git status` after that runs the program that its `config` names. Inside a
 //! folder that is laid out like a bare repository any git command does, also that of a shell
-//! prompt. The macOS sandbox lets no `.git` be made. Linux cannot forbid it, so there this
-//! compares the workspace after the session, or before the next one if the session crashed,
-//! with what was there when it started.
+//! prompt. The macOS sandbox lets no `.git` be made, so there only the second kind is left. Linux
+//! cannot forbid either. So this compares the workspace after the session, or at the next start
+//! if the session crashed, with what was there before it.
 //!
 //! What came new loses the one name without which git sees no repository: `HEAD` of a git
 //! directory, or `.git` if that is a file or a link. Nothing is deleted, and who wants the
 //! repository gives the name back.
 //!
-//! What this does not see: places outside the workspace, and repositories that were there
-//! before and in which only something other than `HEAD`, `config` and `commondir` has changed.
-//! The sandbox has to keep those of the kind `.git` closed.
+//! What this does not see: places outside the workspace, what a commit holds and a `git checkout`
+//! puts back, and repositories that were there before and in which only something other than
+//! `HEAD`, `config`, `commondir` and the hooks has changed. The sandbox has to keep those of the
+//! kind `.git` closed.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::fmt;
 use std::fs::{self, Metadata};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
@@ -26,47 +26,36 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::commits::{Disarmed, Renamed};
 use crate::repository::{small, write_whole};
 
 /// In the session directory, where nothing inside can write.
 const RECORD: &str = "ro/repositories";
-/// A session can make more folders than anyone waits for.
-const TIME: Duration = Duration::from_mins(1);
+/// How long a start looks. The user waits for it. 50,000 files take less than half a second.
+const LOOK_TIME: Duration = Duration::from_secs(20);
+/// Folders that wait to be read. A session can make more than fit into the memory.
+const WAITING: usize = 1 << 18;
+/// Hooks of one repository that are looked at one by one.
+const HOOKS: usize = 64;
+
+/// Whether the sandbox lets a `.git` be made, or one that is there be changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DotGit {
+    /// It does not. So each one is the user's, also one that is new, and nobody touches it.
+    Closed,
+    Open,
+}
 
 /// The repositories that were in a workspace when a session started.
-#[derive(Debug)]
-pub struct Repositories {
+struct Known {
     workspace: PathBuf,
     /// The common git directory of the workspace's own repository. Only the user writes there.
     common: Option<PathBuf>,
+    dot_git: DotGit,
     /// One key for each: its path and what tells it from another one there.
-    known: BTreeSet<Vec<u8>>,
-}
-
-/// A name that was taken away.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Renamed {
-    pub from: PathBuf,
-    pub to: PathBuf,
-}
-
-/// What [`Repositories::disarm`] has done. Tell the user each line of it.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Disarmed {
-    pub renamed: Vec<Renamed>,
-    /// Places that could not be looked at, or changed. A repository there still works.
-    pub unchecked: Vec<PathBuf>,
-}
-
-impl fmt::Display for Renamed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "The session left a git repository in your workspace. git would run what its settings \
-             name, so {:?} is {:?} now. Rename it back if you trust the repository.",
-            self.from, self.to
-        )
-    }
+    keys: BTreeSet<Vec<u8>>,
+    /// Where the look did not get to. What lies there may be the user's.
+    skipped: BTreeSet<PathBuf>,
 }
 
 /// What the walk comes upon: the entry that makes it a repository, and its key.
@@ -75,67 +64,93 @@ struct Repository {
     key: Vec<u8>,
 }
 
-impl Repositories {
-    /// Looks through the workspace of a session that is about to start, before anything of it
-    /// runs, and writes what is there into the session directory. Both are resolved. `common` is
-    /// the common git directory of the workspace's repository, if it has one.
-    pub fn before(
-        workspace: &Path,
-        common: Option<&Path>,
-        session_dir: &Path,
-    ) -> Result<Self, String> {
-        let mut found = Self {
-            workspace: workspace.to_owned(),
-            common: common.map(Path::to_owned),
-            known: BTreeSet::new(),
-        };
-        let mut known = BTreeSet::new();
-        // What cannot be read now is new if it can be read later.
-        found.walk(|repository| {
-            known.insert(repository.key);
-            Ok(())
-        });
-        found.known = known;
+/// The places that a walk has not dealt with.
+#[derive(Default)]
+struct Missed {
+    failed: Vec<PathBuf>,
+    /// It did not get there: there was too much, or no time.
+    skipped: Vec<PathBuf>,
+}
 
-        let common = common.unwrap_or(Path::new(""));
-        let mut record = Vec::new();
-        let paths = [workspace, common].map(|path| path.as_os_str().as_bytes());
-        let known = found.known.iter().map(Vec::as_slice);
-        for field in paths.into_iter().chain(known) {
-            record.extend([field, b"\0"].concat());
-        }
-        write_whole(&session_dir.join(RECORD), &record)?;
-        Ok(found)
+/// Looks through the workspace of a session that is about to start, before anything of it runs,
+/// and writes what is there into the session directory. Both are resolved. `common` is the common
+/// git directory of the workspace's repository, if it has one.
+pub fn remember(
+    workspace: &Path,
+    common: Option<&Path>,
+    dot_git: DotGit,
+    session_dir: &Path,
+) -> Result<(), String> {
+    let known = Known {
+        workspace: workspace.to_owned(),
+        common: common.map(Path::to_owned),
+        dot_git,
+        keys: BTreeSet::new(),
+        skipped: BTreeSet::new(),
+    };
+    let mut record = Vec::new();
+    let mut add = |kind: &[u8], field: &[u8]| record.extend([kind, field, b"\0"].concat());
+    add(b"W", workspace.as_os_str().as_bytes());
+    if let Some(common) = common {
+        add(b"C", common.as_os_str().as_bytes());
+    }
+    if dot_git == DotGit::Closed {
+        add(b"D", b"");
+    }
+    // What cannot be read now is new if it can be read later: code inside can open a folder.
+    let missed = known.walk(Instant::now() + LOOK_TIME, |repository| {
+        add(b"K", &repository.key);
+        Ok(())
+    });
+    for folder in missed.skipped {
+        add(b"S", folder.as_os_str().as_bytes());
+    }
+    write_whole(&session_dir.join(RECORD), &record)
+}
+
+/// Takes the name away from every repository in the workspace that was not there when the session
+/// of this directory started. Call it when nothing of the session runs any more, at its end or at
+/// a later start. It works once: whoever gives a name back keeps it.
+pub fn disarm(session_dir: &Path, until: Instant) -> Result<Disarmed, String> {
+    let file = session_dir.join(RECORD);
+    let problem = |error: io::Error| format!("{}: {error}", file.display());
+    let record = match fs::read(&file) {
+        // It had not got that far, or this has been done.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Disarmed::default()),
+        record => record.map_err(problem)?,
+    };
+    let known = Known::from_record(&record).ok_or("the record of the session is not understood")?;
+    let disarmed = known.disarm(until);
+    fs::remove_file(&file).map_err(problem)?;
+    Ok(disarmed)
+}
+
+impl Known {
+    fn from_record(record: &[u8]) -> Option<Self> {
+        let fields: Vec<(&u8, &[u8])> = (record.split(|byte| *byte == 0))
+            .filter_map(<[u8]>::split_first)
+            .collect();
+        let all = |wanted: u8| {
+            let of_kind = fields.iter().filter(move |(kind, _)| **kind == wanted);
+            of_kind.map(|(_, field)| field.to_vec())
+        };
+        let path = |field| PathBuf::from(OsString::from_vec(field));
+        Some(Self {
+            workspace: all(b'W').next().map(path)?,
+            common: all(b'C').next().map(path),
+            dot_git: match all(b'D').next() {
+                Some(_) => DotGit::Closed,
+                None => DotGit::Open,
+            },
+            keys: all(b'K').collect(),
+            skipped: all(b'S').map(path).collect(),
+        })
     }
 
-    /// The same from the directory of a session whose process is gone. `None` if it had not got
-    /// that far.
-    pub fn left_in(session_dir: &Path) -> Result<Option<Self>, String> {
-        let Some(record) = small(&session_dir.join(RECORD))? else {
-            return Ok(None);
-        };
-        let mut fields = record.split(|byte| *byte == 0).map(<[u8]>::to_vec);
-        let mut path = || {
-            fields
-                .next()
-                .map(|path| PathBuf::from(OsString::from_vec(path)))
-        };
-        let (Some(workspace), Some(common)) = (path(), path()) else {
-            return Err("the record of the session is not understood".to_owned());
-        };
-        Ok(Some(Self {
-            workspace,
-            common: Some(common).filter(|common| common.is_absolute()),
-            known: fields.collect(),
-        }))
-    }
-
-    /// Takes the name away from every repository that was not there before. Call it when nothing
-    /// of the session runs any more. Calling it again does no harm.
-    pub fn disarm(&self) -> Disarmed {
+    fn disarm(&self, until: Instant) -> Disarmed {
         let mut renamed = Vec::new();
-        let unchecked = self.walk(|repository| {
-            if self.known.contains(&repository.key) {
+        let missed = self.walk(until, |repository| {
+            if self.keys.contains(&repository.key) {
                 return Ok(());
             }
             let from = repository.entry;
@@ -154,53 +169,71 @@ impl Repositories {
             renamed.push(Renamed { from, to });
             Ok(())
         });
+        let mut unchecked = missed.failed;
+        unchecked.extend(missed.skipped);
         Disarmed { renamed, unchecked }
     }
 
-    /// Calls `each` for every repository in the workspace but the workspace's own, and returns
-    /// the places where that failed. Links are not followed.
-    fn walk(&self, mut each: impl FnMut(Repository) -> io::Result<()>) -> Vec<PathBuf> {
-        let until = Instant::now() + TIME;
-        let mut unchecked = Vec::new();
+    /// Calls `each` for every repository in the workspace but the workspace's own. Links are not
+    /// followed.
+    fn walk(&self, until: Instant, mut each: impl FnMut(Repository) -> io::Result<()>) -> Missed {
+        let mut missed = Missed::default();
         let mut to_read = vec![self.workspace.clone()];
         while let Some(folder) = to_read.pop() {
-            if Instant::now() > until {
-                unchecked.push(folder);
-                break;
-            }
-            let Ok(found) = self.look(&folder, &mut to_read) else {
-                unchecked.push(folder);
+            if self.skipped.contains(&folder) {
+                missed.skipped.push(folder);
                 continue;
+            }
+            let found = match self.look(&folder, until, &mut to_read) {
+                Ok(Some(found)) => found,
+                Ok(None) => {
+                    missed.skipped.push(folder);
+                    break;
+                }
+                Err(_) => {
+                    missed.failed.push(folder);
+                    continue;
+                }
             };
             for repository in found {
                 let entry = repository.entry.clone();
                 if each(repository).is_err() {
-                    unchecked.push(entry);
+                    missed.failed.push(entry);
                 }
             }
         }
-        unchecked
+        missed.skipped.append(&mut to_read);
+        missed
     }
 
     /// Reads one folder: whether it is a git directory, whether it holds a `.git` that is no
-    /// folder, and which folders are below it.
-    fn look(&self, folder: &Path, to_read: &mut Vec<PathBuf>) -> io::Result<Vec<Repository>> {
+    /// folder, and which folders are below it. `None` if there is too much, or no time.
+    fn look(
+        &self,
+        folder: &Path,
+        until: Instant,
+        to_read: &mut Vec<PathBuf>,
+    ) -> io::Result<Option<Vec<Repository>>> {
         let mut found = Vec::new();
         let mut below = Vec::new();
         let mut head = None;
         let (mut objects, mut refs, mut elsewhere) = (false, false, false);
         for entry in fs::read_dir(folder)? {
+            if Instant::now() >= until || to_read.len() + below.len() > WAITING {
+                return Ok(None);
+            }
             let entry = entry?;
             let (name, path, kind) = (entry.file_name(), entry.path(), entry.file_type()?);
             // Some disks do not tell cases apart.
             let is = |other: &str| name.eq_ignore_ascii_case(other);
+            let closed = self.dot_git == DotGit::Closed && is(".git");
             if kind.is_dir() {
-                if self.common.as_ref() != Some(&path) {
+                if self.common.as_ref() != Some(&path) && !closed {
                     below.push(path);
                 }
             } else if is("HEAD") {
                 head = Some(path);
-            } else if is(".git") && !self.of_the_user(&path) {
+            } else if is(".git") && !closed && !self.of_the_user(&path) {
                 let key = key(&path, &[&path], true);
                 found.push(Repository { entry: path, key });
             }
@@ -218,16 +251,21 @@ impl Repositories {
             let key = if usual {
                 key(&head, &[folder], false)
             } else {
-                let more = ["config", "commondir"].map(|name| folder.join(name));
-                key(&head, &[&head, &more[0], &more[1]], true)
+                let parts = ["HEAD", "config", "commondir", "hooks"].map(|name| folder.join(name));
+                let hooks = fs::read_dir(folder.join("hooks")).into_iter().flatten();
+                let mut hooks: Vec<_> = hooks.flatten().take(HOOKS).map(|one| one.path()).collect();
+                hooks.sort();
+                let parts: Vec<&Path> = parts.iter().chain(&hooks).map(PathBuf::as_path).collect();
+                key(&head, &parts, true)
             };
-            if usual && self.known.contains(&key) {
-                return Ok(found);
+            if usual && self.keys.contains(&key) {
+                // Neither does anybody look below it: its submodules change with it.
+                return Ok(Some(found));
             }
             found.push(Repository { entry: head, key });
         }
         to_read.append(&mut below);
-        Ok(found)
+        Ok(Some(found))
     }
 
     /// Whether this `.git` file leads to a git directory that lies in the workspace's own: that
