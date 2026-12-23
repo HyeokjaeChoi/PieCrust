@@ -10,8 +10,11 @@
 //! // Inside the tokio runtime that the session lives on:
 //! let mut started = piecrust_boundary::start(start).await?;
 //! let (stdin, stdout, stderr) = (started.stdin.take(), started.stdout.take(), started.stderr.take());
-//! // ... talk to pi over the three pipes ...
-//! let ended = started.end(); // blocks until nothing is left: call it off the runtime
+//! let commits = started.commits();
+//! // ... talk to pi over the three pipes. When a turn has ended, off the runtime:
+//! let brought = commits.map(|commits| commits.bring_out());
+//! // Blocks until nothing is left, and brings the last commits out: call it off the runtime.
+//! let (ended, brought) = started.end();
 //! # Ok(()) }
 //! ```
 //!
@@ -34,8 +37,11 @@
 //! # What still gets through
 //!
 //! - A session process that is killed leaves its session directory behind, readable by this
-//!   user only. It holds pi's own record of the conversation and a token that died with the
-//!   proxy. Nothing sweeps such directories yet.
+//!   user only. It holds pi's own record of the conversation, a token that died with the proxy,
+//!   and maybe commits that are nowhere else. Nothing sweeps such directories yet. Whoever does
+//!   calls [`Commits::left_in`] and [`Commits::bring_out`] first and keeps what they fail on.
+//! - A commit that came out holds what the session put into it. Files that the user's own git
+//!   configuration runs, such as `.husky/`, `Makefile` or `.gitattributes`, are among them.
 //! - Everything `piecrust_sandbox` lists.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]

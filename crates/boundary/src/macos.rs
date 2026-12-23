@@ -361,6 +361,10 @@ fn session_directory(run_dir: &Path, state_dir: &Path) -> Result<(Directory, Str
         path: path.clone(),
         keep: false,
     };
+    // `git init` and `git clone` fail inside, because no `.git` can be made. This is where a
+    // volume of its own for `tmp` would go, a disk image mounted here, with an exception for it
+    // in the profile's rule about that name: what is made there cannot be renamed or linked into
+    // the workspace (`EXDEV`), and the user's git never comes upon it.
     for part in ["ro", "agent", "home", "tmp", "sessions"] {
         private.create(path.join(part)).map_err(problem)?;
     }
