@@ -6,6 +6,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use piecrust_sandbox::Ended;
 use secrecy::SecretString;
 
+use crate::approvals::Approvals;
 use crate::{Refusal, Start};
 
 /// Never made on this system.
@@ -14,6 +15,7 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    pub approvals: Approvals,
     never: Infallible,
 }
 
@@ -28,6 +30,11 @@ pub fn harden() -> Result<(), Refusal> {
 
 /// Refuses: this system has no sandbox yet, so nothing needs the key.
 pub fn llm_key() -> Result<SecretString, Refusal> {
+    Err(unsupported())
+}
+
+/// Refuses: this system has no sandbox yet, so nothing needs the token.
+pub fn git_token() -> Result<Option<SecretString>, Refusal> {
     Err(unsupported())
 }
 

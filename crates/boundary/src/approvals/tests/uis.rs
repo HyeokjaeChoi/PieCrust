@@ -105,3 +105,30 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
         assert_eq!(next(ui).await, Event::Records);
     }
 }
+
+/// What an earlier session ran is only told, also by a session that does not start. A command may
+/// hold any character.
+#[test]
+fn cp10_command_from_the_journal_disguises_itself() {
+    let command = rules::HostCommand {
+        program: "/bin/\u{202e}echo".to_owned(),
+        arguments: vec!["one\u{1b}[2J".to_owned(), "two".to_owned()],
+        directory: rules::Directory::Empty,
+    };
+    let id = RequestId {
+        process: 1,
+        number: 2,
+    };
+    let unknown = [(id, Action::HostCommand(command))].into();
+    let told = super::super::unknown(&OpenError::Full { unknown });
+    let [(told_id, What::Command { program, arguments })] = &told[..] else {
+        panic!("{told:?}");
+    };
+    let [first, second] = &arguments[..] else {
+        panic!("{arguments:?}");
+    };
+    assert_eq!((*told_id, &**second), (id, "two"));
+    for text in [program, first] {
+        assert!(!text.contains(['\u{202e}', '\u{1b}']), "{text:?}");
+    }
+}

@@ -5,6 +5,7 @@ mod cp07;
 mod cp08;
 mod cp09;
 mod fixture;
+mod git;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -44,6 +45,11 @@ tests! {
         cp06_session_runs_on_without_its_way_out
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
+    git:
+        cp02_push_without_anybody_to_ask_is_sent_or_waits
+        cp03_session_starts_without_knowing_what_was_done
+        cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token
+        cp08_push_waits_on_after_an_abort;
 }
 
 pub(crate) fn main() -> ExitCode {

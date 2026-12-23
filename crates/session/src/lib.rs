@@ -37,6 +37,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
+use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{Ended, Started};
 use piecrust_core::{Event, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
@@ -73,6 +74,7 @@ enum Command {
 /// What a UI holds. Every clone may do the same. Dropping the last one ends the session.
 #[derive(Debug, Clone)]
 pub struct Handle {
+    approvals: Approvals,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -96,7 +98,14 @@ impl Handle {
         }
     }
 
-    /// Stops the run and everything queued. pi that does not confirm it in time is ended.
+    /// What waits for the user to approve it. A UI attaches to this, beside
+    /// [`session`](Self::session).
+    pub fn approvals(&self) -> &Approvals {
+        &self.approvals
+    }
+
+    /// Stops the run and everything queued, and first what waits for an approval. pi that does
+    /// not confirm it in time is ended.
     pub async fn abort(&self) {
         // Over already is as good as aborted.
         drop(self.commands.send(Command::Abort).await);
@@ -126,6 +135,7 @@ enum Reason {
 }
 
 struct Loop {
+    approvals: Approvals,
     session: watch::Sender<Session>,
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
@@ -151,7 +161,9 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         // Nobody waits for it when the session was ended from outside.
         thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
     }
+    let approvals = started.approvals.clone();
     let running = Loop {
+        approvals: approvals.clone(),
         session,
         commands,
         records,
@@ -159,6 +171,7 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         logged: 0,
     };
     let handle = Handle {
+        approvals,
         commands: commands_in,
         session: seen,
     };
@@ -253,7 +266,11 @@ impl Loop {
             let told = match next {
                 Ok(None | Some(Command::End)) => return Reason::Asked,
                 Err(None) => return Reason::HarnessGone,
-                Ok(Some(Command::Abort)) => self.step(Event::Abort),
+                Ok(Some(Command::Abort)) => {
+                    // Before the screen says that it stops, nothing that waited can start.
+                    self.approvals.abort().await;
+                    self.step(Event::Abort)
+                }
                 Ok(Some(Command::Submit(text, answer))) => {
                     let takes =
                         !matches!(self.session.borrow().turn(), Turn::Stopping | Turn::Ended);

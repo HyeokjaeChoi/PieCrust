@@ -23,9 +23,11 @@
 //! 3. The common git directory of the workspace is found. A linked worktree counts only if the
 //!    repository it names lists this very worktree.
 //! 4. A new session directory is made in [`Start::run_dir`], for this user only.
-//! 5. The proxy listens, with a new port and a new token.
-//! 6. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
-//! 7. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
+//! 5. The journal of the approvals is opened, and whoever asks is heard from then on.
+//! 6. The proxy listens, with a new port and a new token.
+//! 7. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
+//! 8. pi starts inside it. Its key is the session token; the user's key and git token stay in
+//!    the proxy. git finds the way to the proxy in the `.gitconfig` of its home.
 //!
 //! A refusal at any step leaves no process, no listener and no session directory.
 //!
@@ -48,15 +50,16 @@ mod unsupported;
 use std::fmt;
 use std::path::PathBuf;
 
+use approvals::{RequestId, What};
 use piecrust_policy::PolicyError;
 pub use piecrust_proxy::Outside;
 pub use piecrust_sandbox::Ended;
 use secrecy::SecretString;
 
 #[cfg(target_os = "macos")]
-pub use macos::{Started, harden, llm_key, start};
+pub use macos::{Started, git_token, harden, llm_key, start};
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{Started, harden, llm_key, start};
+pub use unsupported::{Started, git_token, harden, llm_key, start};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";
@@ -66,14 +69,21 @@ pub const POLICY_FILE: &str = "policy.toml";
 pub struct Start {
     pub workspace: PathBuf,
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file now,
-    /// approvals and locks later. Made if it is not there.
+    /// approvals and locks later. A push that waits lies here too, in a file without a name.
+    /// Made if it is not there.
     pub state_dir: PathBuf,
+    /// The [`journal`] of this session's approvals, one file for each session, in `state_dir`
+    /// or elsewhere out of reach of the sandbox. Made if it is not there.
+    pub journal: PathBuf,
     /// A short directory of this user alone. Session directories are made in it, and the
     /// sockets of the UI will lie beside them. Made if it is not there.
     pub run_dir: PathBuf,
     pub programs: Programs,
     /// The user's key for the LLM API, from [`llm_key`]. Only the proxy gets it.
     pub llm_key: SecretString,
+    /// The user's token for GitHub, from [`git_token`]. Only the proxy gets it. Without one, only
+    /// what everybody may read can be fetched.
+    pub git_token: Option<SecretString>,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,
 }
@@ -102,6 +112,8 @@ pub enum Refusal {
     Process(String),
     /// The credential store gave no key.
     Key(String),
+    /// The credential store has a git token and did not give it.
+    GitToken(String),
     Policy {
         file: PathBuf,
         error: PolicyError,
@@ -119,6 +131,14 @@ pub enum Refusal {
     /// `.git` in the workspace is neither a git directory nor the file of a worktree that the
     /// repository it names knows about.
     Git(PathBuf),
+    /// The journal of the approvals cannot be used, so nobody could say what already ran.
+    Approvals {
+        journal: PathBuf,
+        problem: String,
+        /// What ran or may have run and nobody knows how it went, if the journal says so. Show
+        /// all of it.
+        unknown: Vec<(RequestId, What)>,
+    },
     Proxy(String),
     Sandbox(piecrust_sandbox::Refusal),
     /// The sandbox was whole and pi did not start in it.
@@ -133,6 +153,11 @@ impl fmt::Display for Refusal {
                 f,
                 "no LLM key: {problem}. Store one with: security add-generic-password -U \
                  -s {KEY_SERVICE} -a {KEY_ACCOUNT} -w"
+            ),
+            Self::GitToken(problem) => write!(
+                f,
+                "the git token cannot be read: {problem}. Allow it, or remove the entry \
+                 {GIT_ACCOUNT} of {KEY_SERVICE} to go on without one"
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -155,6 +180,21 @@ impl fmt::Display for Refusal {
                  worktree. Start the session in the main checkout, or make the worktree with git",
                 link.display()
             ),
+            Self::Approvals {
+                journal,
+                problem,
+                unknown,
+            } => {
+                write!(
+                    f,
+                    "{problem}. Move {} away to go on without it",
+                    journal.display()
+                )?;
+                for (_, what) in unknown {
+                    write!(f, "\nnobody knows how this went: {what}")?;
+                }
+                Ok(())
+            }
             Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
             Self::Harness(problem) => write!(f, "pi did not start: {problem}"),
@@ -162,6 +202,7 @@ impl fmt::Display for Refusal {
     }
 }
 
-/// Where the LLM key lies in the credential store.
+/// Where the LLM key and the git token lie in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
 const KEY_ACCOUNT: &str = "anthropic-api-key";
+const GIT_ACCOUNT: &str = "github-token";

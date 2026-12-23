@@ -12,7 +12,7 @@ use super::fixture::{
 };
 
 /// Every directory and file below, itself included.
-fn everything(path: &Path) -> Tried<Vec<PathBuf>> {
+pub(super) fn everything(path: &Path) -> Tried<Vec<PathBuf>> {
     let mut found = vec![path.to_owned()];
     if fs::symlink_metadata(path).map_err(said)?.is_dir() {
         for entry in entries(path)? {

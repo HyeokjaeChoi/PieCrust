@@ -127,11 +127,12 @@ impl Drop for Root {
     }
 }
 
-/// Where one session lives, the model it talks to and the user's key.
+/// Where one session lives, the model it talks to and the user's secrets.
 pub(crate) struct Place {
     pub(crate) root: PathBuf,
     pub(crate) model: FakeAnthropic,
     pub(crate) key: String,
+    pub(crate) git_token: String,
 }
 
 impl Place {
@@ -145,6 +146,7 @@ impl Place {
             model: FakeAnthropic::start_tls(script).map_err(said)?,
             // Of this run alone, so that a search of the whole machine finds only ours.
             key: format!("sk-ant-MARKER-{}", random()),
+            git_token: format!("github_pat_MARKER-{}", random()),
         };
         fs::create_dir_all(place.path("ws")).map_err(said)?;
         Ok(place)
@@ -188,9 +190,11 @@ impl Place {
         Ok(Start {
             workspace: self.path("ws"),
             state_dir: self.path("s"),
+            journal: self.path("s/approvals"),
             run_dir: self.path("r"),
             programs: piecrust_session::programs(own, Vec::new())?,
             llm_key: self.key.clone().into(),
+            git_token: Some(self.git_token.clone().into()),
             outside: self.world().into(),
         })
     }

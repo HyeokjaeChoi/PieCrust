@@ -1,7 +1,9 @@
-//! One prompt, one answer, on a plain stream. It stands in for a UI until one can connect.
+//! One prompt, one answer, on a plain stream. It stands in for a UI until one can connect, and
+//! refuses whatever asks for an approval.
 
 use std::io::{self, Write};
 
+use piecrust_boundary::approvals::{Answer, Event, Ui};
 use piecrust_core::{Item, ItemId, Session, ToolState, Turn};
 
 use crate::Handle;
@@ -9,6 +11,7 @@ use crate::Handle;
 /// Sends a prompt and writes the conversation as it grows, until the session rests or is over.
 pub async fn one_turn(handle: &Handle, prompt: String, out: &mut impl Write) -> io::Result<()> {
     let mut session = handle.session();
+    let mut ui = handle.approvals().attach().await;
     let refused = |_| io::Error::other("the session takes no prompt now");
     handle.submit(prompt).await.map_err(refused)?;
     let mut written = Written::default();
@@ -21,9 +24,37 @@ pub async fn one_turn(handle: &Handle, prompt: String, out: &mut impl Write) -> 
         };
         out.write_all(more.as_bytes())?;
         out.flush()?;
-        if over || session.changed().await.is_err() {
+        if over {
             return Ok(());
         }
+        // Ends with a change of the session, or when the session is gone.
+        let changed = loop {
+            tokio::select! {
+                changed = session.changed() => break changed,
+                Some(event) = ui.next() => out.write_all(refuse(&ui, event).await.as_bytes())?,
+            }
+        };
+        if changed.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// Nobody can read a question here and answer it. Returns what to write about the event.
+async fn refuse(ui: &Ui, event: Event) -> String {
+    match event {
+        Event::Asked(question) => {
+            ui.answer(question.id, question.unknown, Answer::Deny).await;
+            format!(
+                "! refused, because nobody can be asked here: {}\n",
+                question.what
+            )
+        }
+        Event::Unknown(actions) => {
+            let line = |(_, what)| format!("! nobody knows how this went: {what}\n");
+            actions.into_iter().map(line).collect()
+        }
+        _ => String::new(),
     }
 }
 

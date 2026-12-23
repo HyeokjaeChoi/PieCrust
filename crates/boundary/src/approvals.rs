@@ -37,11 +37,11 @@
 //!   to begin at some moment.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use std::{fmt, io};
 
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement, Stop, UiId};
@@ -137,6 +137,29 @@ pub enum What {
         program: String,
         arguments: Vec<String>,
     },
+}
+
+/// One line for a log or a stream. A question on a screen shows each field by itself.
+impl fmt::Display for What {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Push {
+                repository,
+                branch,
+                old,
+                new,
+                bytes,
+            } => {
+                let old = old.as_deref().unwrap_or("nothing");
+                write!(
+                    f,
+                    "git push to {repository}, {branch} from {old} to {new}, {bytes} bytes"
+                )
+            }
+            Self::Host(host) => write!(f, "connections to {host}"),
+            Self::Command { program, arguments } => write!(f, "{program} {arguments:?}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,8 +411,7 @@ impl Hands {
         events: mpsc::Sender<Event>,
         state: &rules::Approvals,
     ) -> rules::Event {
-        let unknown = state.unknown().iter();
-        let unknown: Vec<_> = unknown.map(|(id, action)| (*id, what(action))).collect();
+        let unknown = list(state.unknown());
         let first = (!unknown.is_empty()).then_some(Event::Unknown(unknown));
         let broken = self.broken.clone().map(Event::CannotRecord);
         for event in first.into_iter().chain(broken) {
@@ -698,6 +720,20 @@ fn refuse(request: Request, reason: &'static str) {
     }
 }
 
+/// What ran or may have run and nobody knows how it went, if the journal did not open and says
+/// so.
+pub(crate) fn unknown(error: &OpenError) -> Vec<(RequestId, What)> {
+    match error {
+        OpenError::Full { unknown } => list(unknown),
+        _ => Vec::new(),
+    }
+}
+
+fn list(actions: &BTreeMap<RequestId, Action>) -> Vec<(RequestId, What)> {
+    let list = actions.iter();
+    list.map(|(id, action)| (*id, what(action))).collect()
+}
+
 fn what(action: &Action) -> What {
     match action {
         Action::Push(push) => What::Push {
@@ -708,10 +744,14 @@ fn what(action: &Action) -> What {
             bytes: push.pack_bytes(),
         },
         Action::OpenHost(host) => What::Host(host.to_string()),
-        Action::HostCommand(command) => What::Command {
-            program: command.program.clone(),
-            arguments: command.arguments.clone(),
-        },
+        // It ran once and is not asked about, so it may look different where it would deceive.
+        Action::HostCommand(command) => {
+            let shown = |text: &String| DisplayText::new(text).as_str().to_owned();
+            What::Command {
+                program: shown(&command.program),
+                arguments: command.arguments.iter().map(shown).collect(),
+            }
+        }
     }
 }
 

@@ -5,6 +5,7 @@
 //!
 //! - `~/Library/Application Support/PieCrust/workspaces/<path of the workspace>/policy.toml`:
 //!   the policy of that workspace. No file is the empty policy.
+//! - `approvals` beside it: what was approved there, and what came of it.
 //! - `~/.piecrust`: the directories of running sessions. Short, because the path of a socket in
 //!   it may have 104 bytes at most.
 #![forbid(unsafe_code)]
@@ -48,10 +49,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     let programs = piecrust_session::programs(helper, vec![own])?;
     let start = Start {
         workspace,
+        // ponytail: the sessions of a workspace share it, so there is one at a time. Each gets its
+        // own once sessions have names (M2a).
+        journal: state_dir.join("approvals"),
         state_dir,
         run_dir: home.join(".piecrust"),
         programs,
         llm_key: piecrust_boundary::llm_key().map_err(|refusal| refusal.to_string())?,
+        git_token: piecrust_boundary::git_token().map_err(|refusal| refusal.to_string())?,
         outside: Outside::real(),
     };
 

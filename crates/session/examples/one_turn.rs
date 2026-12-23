@@ -74,9 +74,11 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
     let start = Start {
         workspace,
         state_dir: root.join("state"),
+        journal: root.join("state/approvals"),
         run_dir: root.join("run"),
         programs: piecrust_session::programs(env::current_exe()?, Vec::new())?,
         llm_key: KEY.to_owned().into(),
+        git_token: None,
         outside: fake.into(),
     };
 

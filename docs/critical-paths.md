@@ -519,3 +519,9 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-11 | `cp11_ui_that_does_not_read_holds_up_the_others` | linux |
 | CP-13 | `cp13_question_takes_the_place_of_another_one_without_a_word` | macos |
 | CP-13 | `cp13_question_takes_the_place_of_another_one_without_a_word` | linux |
+| CP-10 | `cp10_command_from_the_journal_disguises_itself` | macos |
+| CP-10 | `cp10_command_from_the_journal_disguises_itself` | linux |
+| CP-02 | `cp02_push_without_anybody_to_ask_is_sent_or_waits` | macos |
+| CP-03 | `cp03_session_starts_without_knowing_what_was_done` | macos |
+| CP-06 | `cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token` | macos |
+| CP-08 | `cp08_push_waits_on_after_an_abort` | macos |

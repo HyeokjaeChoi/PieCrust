@@ -15,7 +15,8 @@ use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running};
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Refusal, Start};
+use crate::approvals::{self, Approvals, Driver};
+use crate::{GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Refusal, Start};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
@@ -31,8 +32,12 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
-    // In the order in which a drop lets them go: the way out first, the files last.
+    /// For the UIs, and for whoever stops the work.
+    pub approvals: Approvals,
+    // In the order in which a drop lets them go: the way out first, then what is on its way
+    // because of a yes, the files last.
     proxy: Proxy,
+    driver: Driver,
     running: Running,
     directory: Directory,
 }
@@ -63,14 +68,32 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
     Ok(key.into())
 }
 
+/// From `<Security/SecBase.h>`: there is no such entry.
+const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+
+/// The user's token for GitHub, from the Keychain (ADR 0007), or `None` if there is none. The
+/// system may ask the user to allow it. Only the session process calls this, once, when it starts.
+pub fn git_token() -> Result<Option<SecretString>, Refusal> {
+    match security_framework::passwords::get_generic_password(KEY_SERVICE, GIT_ACCOUNT) {
+        Ok(token) => match String::from_utf8(token) {
+            Ok(token) => Ok(Some(token.into())),
+            Err(_) => Err(Refusal::GitToken("it is not text".to_owned())),
+        },
+        Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
+        Err(error) => Err(Refusal::GitToken(error.to_string())),
+    }
+}
+
 /// Starts one session. Call it inside the tokio runtime that the session lives on.
 pub async fn start(start: Start) -> Result<Started, Refusal> {
     let Start {
         workspace,
         state_dir,
+        journal,
         run_dir,
         programs,
         llm_key,
+        git_token,
         outside,
     } = start;
 
@@ -81,13 +104,19 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let (directory, name) = session_directory(&run_dir, &state_dir)?;
 
     let policy = Arc::new(Mutex::new(policy));
+    let (questions, asked) = tokio::sync::mpsc::channel(4);
+    let approving = Approvals::start(&journal, Arc::clone(&policy), asked, approvals::WAIT);
+    let (approvals, driver) = approving.map_err(|error| Refusal::Approvals {
+        journal,
+        problem: error.to_string(),
+        unknown: approvals::unknown(&error),
+    })?;
     let config = Config {
         llm_key,
-        git_token: None,
+        git_token,
         policy: Arc::clone(&policy),
         packs: state_dir.clone(),
-        // Nobody can be asked yet, so what is not in the policy file is refused.
-        questions: tokio::sync::mpsc::channel(1).0,
+        questions,
         outside,
     };
     let proxy = Proxy::start(config)
@@ -107,6 +136,8 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     );
     private_file(&session_dir.join("agent/models.json"), &models).map_err(settings)?;
     private_file(&session_dir.join("agent/settings.json"), "{}").map_err(settings)?;
+    let git_config = proxy.git_config().expose_secret();
+    private_file(&session_dir.join("home/.gitconfig"), git_config).map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
@@ -176,7 +207,9 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         stdin: running.stdin.take(),
         stdout: running.stdout.take(),
         stderr: running.stderr.take(),
+        approvals,
         proxy,
+        driver,
         running,
         directory,
     })
@@ -189,8 +222,9 @@ impl Started {
         self.proxy.stalled().await;
     }
 
-    /// Ends the session and returns when nothing of it is left: the proxy is closed, every
-    /// process inside is killed, and the session directory is removed. It blocks for as long
+    /// Ends the session and returns when nothing of it is left: the proxy is closed, what waits
+    /// for an approval or was approved is cut off, every process inside is killed, and the
+    /// session directory is removed. It blocks for as long
     /// as the killing takes, so call it off the runtime.
     ///
     /// After [`Ended::SurvivorsPossible`] something may live on inside the sandbox. It has no
@@ -199,6 +233,7 @@ impl Started {
         let Self {
             stdin,
             proxy,
+            driver,
             running,
             directory,
             ..
@@ -206,6 +241,7 @@ impl Started {
         drop(stdin);
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
+        drop(driver);
         let ended = running.end().unwrap_or(Ended::SurvivorsPossible);
         drop(directory);
         ended
