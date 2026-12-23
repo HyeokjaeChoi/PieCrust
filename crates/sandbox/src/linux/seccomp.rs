@@ -45,11 +45,13 @@ const fn refuse(errno: i32) -> Instruction {
 const FCHMODAT2: i64 = 452;
 
 /// Calls that are refused whatever they ask.
-const REFUSED: [(i64, i32); 10] = [
+const REFUSED: [(i64, i32); 11] = [
     // The session keyring is inherited, and no namespace hides it.
     (libc::SYS_add_key, libc::EPERM),
     (libc::SYS_request_key, libc::EPERM),
     (libc::SYS_keyctl, libc::EPERM),
+    // The kernel's messages are about the whole machine.
+    (libc::SYS_syslog, libc::EPERM),
     // Wide kernel interfaces that no tool of a coding session needs.
     (libc::SYS_bpf, libc::EPERM),
     (libc::SYS_perf_event_open, libc::EPERM),
@@ -98,8 +100,14 @@ const FAMILIES: [i32; 4] = [
     libc::AF_INET6,
     libc::AF_NETLINK,
 ];
-/// Both put characters into the terminal, as if the user had typed them.
-const TYPING: [u32; 2] = [libc::TIOCSTI as u32, libc::TIOCLINUX as u32];
+/// Two put characters into the terminal, as if the user had typed them. Two make a snapshot of
+/// a btrfs subvolume, in which nothing is covered: `BTRFS_IOC_SNAP_CREATE` and its second version.
+const CONTROLS: [u32; 4] = [
+    libc::TIOCSTI as u32,
+    libc::TIOCLINUX as u32,
+    0x5000_9401,
+    0x5000_9417,
+];
 
 /// The filter as `bwrap --seccomp` reads it.
 pub(crate) fn filter() -> Vec<u8> {
@@ -129,16 +137,13 @@ pub(crate) fn filter() -> Vec<u8> {
         body.extend([refuse(libc::EAFNOSUPPORT), ALLOW]);
         on(number, &body);
     }
-    on(
-        libc::SYS_ioctl,
-        &[
-            (LOAD, 0, 0, argument(1)),
-            (EQUAL, 1, 0, TYPING[0]),
-            (EQUAL, 0, 1, TYPING[1]),
-            refuse(libc::EPERM),
-            ALLOW,
-        ],
-    );
+    let mut body = vec![(LOAD, 0, 0, argument(1))];
+    body.extend(CONTROLS.iter().enumerate().map(|(index, control)| {
+        let to_refuse = CONTROLS.len() - index;
+        (EQUAL, to_refuse as u8, 0, *control)
+    }));
+    body.extend([ALLOW, refuse(libc::EPERM)]);
+    on(libc::SYS_ioctl, &body);
     for (number, mode) in MODES {
         on(
             number,
