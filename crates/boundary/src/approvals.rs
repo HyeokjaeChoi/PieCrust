@@ -45,7 +45,7 @@ use std::time::Duration;
 use std::{fmt, io};
 
 use piecrust_policy::Policy;
-use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement, Stop, UiId};
+use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement, UiId};
 use piecrust_policy::display::DisplayText;
 use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
@@ -61,7 +61,8 @@ mod tests;
 
 use crate::journal::{Journal, OpenError};
 
-pub use piecrust_policy::approval::{Answer, RequestId};
+pub use piecrust_policy::approval::{Answer, RequestId, Stop};
+pub use piecrust_policy::host_command::Directory;
 
 /// How long a question waits for an answer. git waits as long, and connections to a host give
 /// up earlier, but the answer still serves the next one.
@@ -133,10 +134,16 @@ pub enum What {
     },
     /// Connections to this host for the rest of the session.
     Host(String),
-    /// From the journal of a later PieCrust. This one asks about no command.
+    /// One run of a program outside the sandbox.
     Command {
+        /// The path that was found, and under whose name it runs.
         program: String,
+        /// The file that runs, if the path leads to another one.
+        real: Option<String>,
+        /// One line for each, with a mark on the lines that go on after a line break. An empty
+        /// one and spaces at the ends have to be seen.
         arguments: Vec<String>,
+        directory: Directory,
     },
 }
 
@@ -158,7 +165,19 @@ impl fmt::Display for What {
                 )
             }
             Self::Host(host) => write!(f, "connections to {host}"),
-            Self::Command { program, arguments } => write!(f, "{program} {arguments:?}"),
+            Self::Command {
+                program,
+                real,
+                arguments,
+                directory,
+            } => {
+                let real = real.as_deref().unwrap_or(program);
+                let directory = match directory {
+                    Directory::Workspace => "the workspace",
+                    Directory::Empty => "an empty directory",
+                };
+                write!(f, "{program} ({real}) {arguments:?} in {directory}")
+            }
         }
     }
 }
@@ -175,6 +194,9 @@ pub enum Ending {
     Done,
     /// It ran and did not succeed. What the other side gave as the reason.
     Failed(String),
+    /// A host command that was ended while it ran, and nothing of it is left. Say why: the
+    /// work was stopped, or whoever asked for it is gone.
+    Cut(Stop),
     /// It ran or may have run. It is never done again by itself.
     Unknown,
 }
@@ -748,14 +770,12 @@ fn what(action: &Action) -> What {
             bytes: push.pack_bytes(),
         },
         Action::OpenHost(host) => What::Host(host.to_string()),
-        // It ran once and is not asked about, so it may look different where it would deceive.
-        Action::HostCommand(command) => {
-            let shown = |text: &String| DisplayText::new(text).as_str().to_owned();
-            What::Command {
-                program: shown(&command.program),
-                arguments: command.arguments.iter().map(shown).collect(),
-            }
-        }
+        Action::HostCommand(command) => What::Command {
+            program: command.program().to_owned(),
+            real: (command.real() != command.program()).then(|| command.real().to_owned()),
+            arguments: command.arguments().to_vec(),
+            directory: command.directory(),
+        },
     }
 }
 
@@ -777,6 +797,7 @@ fn ending(settlement: Settlement, failure: String) -> Ending {
         Settlement::NotRecorded => Ending::NotRecorded,
         Settlement::Completed(rules::Outcome::Succeeded) => Ending::Done,
         Settlement::Completed(rules::Outcome::Failed) => Ending::Failed(failure),
+        Settlement::Completed(rules::Outcome::Cut(why)) => Ending::Cut(why),
         Settlement::Unknown => Ending::Unknown,
     }
 }

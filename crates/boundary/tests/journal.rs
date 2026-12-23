@@ -18,9 +18,10 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use piecrust_boundary::journal::{Journal, MAX_LEN, OpenError};
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{
-    Action, Answer, Approvals, Conclusion, Directory, Effect, Event, HostCommand, Outcome, Reply,
-    RequestId, SIZE_LIMIT, UiId, step,
+    Action, Answer, Approvals, Conclusion, Effect, Event, Outcome, Reply, RequestId, SIZE_LIMIT,
+    UiId, step,
 };
+use piecrust_policy::host_command::HostCommand;
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::push::Push;
 use piecrust_policy::recovery::Record;
@@ -335,7 +336,7 @@ fn write_until_the_limit(dir: &Path) {
     assert!(takes(&mut journal, &intent(1, 1, "main")));
     let good = text();
 
-    assert!(!takes(&mut journal, &command(2, "x".repeat(8192))));
+    assert!(!takes(&mut journal, &command(2, filling(8192))));
     let torn = text();
     assert!(
         torn.starts_with(&good) && torn.len() > good.len(),
@@ -367,15 +368,17 @@ fn write_until_the_limit(dir: &Path) {
     say(&appended.to_string());
 }
 
+/// An argument that takes this many bytes in the journal. No line of one may be that long.
+fn filling(bytes: usize) -> String {
+    "\n".repeat(bytes / 2) + &"x".repeat(bytes % 2)
+}
+
 /// An intent of a host command with one argument.
 fn command(number: u64, argument: String) -> Record {
+    let fields = ["empty", "/bin/echo", "/bin/echo", &argument];
     Record::Intent {
         id: RequestId { process: 1, number },
-        action: Action::HostCommand(HostCommand {
-            program: "/bin/echo".into(),
-            arguments: vec![argument],
-            directory: Directory::Empty,
-        }),
+        action: Action::HostCommand(HostCommand::from_fields(&fields).unwrap()),
     }
 }
 
@@ -389,16 +392,16 @@ fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
     let length = || fs::metadata(&path).unwrap().len();
     let (mut journal, _) = open(&dir);
     let max = usize::try_from(MAX_LEN).unwrap();
-    assert!(!takes(&mut journal, &command(1, "x".repeat(max))));
+    assert!(!takes(&mut journal, &command(1, filling(max))));
     assert_eq!(length(), START[0].len() as u64, "it wrote what cannot fit");
     // Nothing was written, so nothing is broken.
     assert!(takes(&mut journal, &intent(1, 1, "main")));
     assert!(takes(&mut journal, &result(1, 1)));
 
     // The largest request, all of it in characters that take two bytes in the journal.
-    let largest = command(3, "\t".repeat(SIZE_LIMIT - 50));
+    let largest = command(3, "\n".repeat(SIZE_LIMIT - 50));
     let left = largest.to_text().len() + 4096;
-    let filler = "x".repeat(max - left - usize::try_from(length()).unwrap() - 100);
+    let filler = filling(max - left - usize::try_from(length()).unwrap() - 100);
     assert!(takes(&mut journal, &command(2, filler)));
     journal.repair(1).unwrap();
     assert!(takes(&mut journal, &largest));

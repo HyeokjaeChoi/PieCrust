@@ -298,7 +298,8 @@ impl Error for OpenError {}
 
 #[cfg(test)]
 mod tests {
-    use piecrust_policy::approval::{Conclusion, Directory, HostCommand, Outcome};
+    use piecrust_policy::approval::{Conclusion, Outcome};
+    use piecrust_policy::host_command::HostCommand;
 
     use super::*;
 
@@ -309,14 +310,12 @@ mod tests {
             process: u64::MAX,
             number: u64::MAX,
         };
-        // Every byte takes two in the journal. The limit counts one more for each of the four
+        // Every byte takes two in the journal. The limit counts one more for each of the five
         // fields, and the kind and the directory are fields too.
-        let words = ["command", "in-workspace", "/p"].concat().len();
-        let action = Action::HostCommand(HostCommand {
-            program: "/p".into(),
-            arguments: vec!["\n".repeat(SIZE_LIMIT - words - 4)],
-            directory: Directory::Workspace,
-        });
+        let words = ["command", "workspace", "/p", "/p"].concat().len();
+        let argument = "\n".repeat(SIZE_LIMIT - words - 5);
+        let command = HostCommand::from_fields(&["workspace", "/p", "/p", &argument]);
+        let action = Action::HostCommand(command.unwrap());
         let intent = Record::Intent { id, action }.to_text().len() as u64;
         assert!(intent <= INTENT_LEN && intent > INTENT_LEN - 128);
         let conclusion = Conclusion::Ran(Outcome::Succeeded);

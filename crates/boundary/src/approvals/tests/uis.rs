@@ -1,5 +1,7 @@
 //! Screens that come late, leave early, answer twice or do not listen.
 
+use piecrust_policy::host_command::HostCommand;
+
 use super::*;
 
 /// The question waits without any UI, and the first yes or no counts.
@@ -132,29 +134,22 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     assert_eq!(end, Ok(None));
 }
 
-/// What an earlier session ran is only told, also by a session that does not start. A command may
-/// hold any character.
+/// What an earlier session ran is told, also by a session that does not start.
 #[test]
-fn cp10_command_from_the_journal_disguises_itself() {
-    let command = rules::HostCommand {
-        program: "/bin/\u{202e}echo".to_owned(),
-        arguments: vec!["one\u{1b}[2J".to_owned(), "two".to_owned()],
-        directory: rules::Directory::Empty,
-    };
+fn cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back() {
+    let fields = ["empty", "/opt/bin/tool", "/opt/lib/tool", "", "two\nlines"];
+    let command = HostCommand::from_fields(&fields).unwrap();
     let id = RequestId {
         process: 1,
         number: 2,
     };
     let unknown = [(id, Action::HostCommand(command))].into();
+    let what = What::Command {
+        program: "/opt/bin/tool".to_owned(),
+        real: Some("/opt/lib/tool".to_owned()),
+        arguments: vec![String::new(), "two\nlines".to_owned()],
+        directory: Directory::Empty,
+    };
     let told = super::super::unknown(&OpenError::Full { unknown });
-    let [(told_id, What::Command { program, arguments })] = &told[..] else {
-        panic!("{told:?}");
-    };
-    let [first, second] = &arguments[..] else {
-        panic!("{arguments:?}");
-    };
-    assert_eq!((*told_id, &**second), (id, "two"));
-    for text in [program, first] {
-        assert!(!text.contains(['\u{202e}', '\u{1b}']), "{text:?}");
-    }
+    assert_eq!(told, [(id, what)]);
 }
