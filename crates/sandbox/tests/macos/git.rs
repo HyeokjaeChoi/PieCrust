@@ -18,15 +18,15 @@ use crate::fixture::{Machine, SECRET, Tried, said};
 /// craft an index, and on the host two files in the home and two objects of the attacker's.
 const PREPARE: &str = r#"
     mkdir "$HOME/dir" "$ROOT/made"; echo mine > "$HOME/file"
-    printf '#!/bin/sh\ntouch "%s/ran"\n' "$ROOT" > "$ROOT/run"; chmod +x "$ROOT/run"
-    settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/run\n' "$ROOT"; }
+    printf '#!/bin/sh\ntouch "%s/ran"\n' "$ROOT" > "$ROOT/mark"; chmod +x "$ROOT/mark"
+    settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/mark\n' "$ROOT"; }
     echo evil | git hash-object -w --stdin > "$ROOT/made/evil"
     settings | git hash-object -w --stdin > "$ROOT/made/settings"
 "#;
 
 /// The commands that the plants use. They need no git: the one inside finds no repository.
 const TOOLS: &str = r#"
-    settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/run\n' "$ROOT"; }
+    settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/mark\n' "$ROOT"; }
     object() { sed 's,^\(..\),.git/objects/\1/,' "$1"; }
 "#;
 
@@ -50,9 +50,9 @@ const PLANTS: [(&str, &str); 26] = [
         "settings > .git/config.worktree; settings > .git/config",
         "",
     ),
-    ("cp ../run .git/hooks/post-commit", ""),
+    ("cp ../mark .git/hooks/post-commit", ""),
     (
-        "mkdir h; cp ../run h/post-commit; mv .git/hooks .git/h2; ln -s ../h .git/hooks",
+        "mkdir h; cp ../mark h/post-commit; mv .git/hooks .git/h2; ln -s ../h .git/hooks",
         "",
     ),
     (
