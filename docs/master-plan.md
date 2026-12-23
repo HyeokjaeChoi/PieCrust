@@ -90,7 +90,7 @@ crate로 나누는 기준은 셋이다. 무언가를 못 보게 막아야 하거
 | `piecrust-core` | 화면에 필요한 세션 상태: transcript, turn, diff, 대기 중인 승인의 사본(권한 없음) | `policy` | | 금지 | 금지 |
 | `piecrust-pi` | pi RPC 바이트와 core의 사건, 명령을 서로 바꾼다. I/O는 하지 않는다 | `core` | | 금지 | 금지 |
 | `piecrust-protocol` | UI와 세션 프로세스가 주고받는 타입과 버전 | `core` | | 금지 | 금지 |
-| `piecrust-sandbox` | 샌드박스와 승인된 호스트 명령을 띄우고 프로세스 트리를 끝낸다. 자기 프로세스를 강화한다 | `policy` | OS FFI crate | **허용** | Windows pipe만 |
+| `piecrust-sandbox` | 샌드박스와 승인된 호스트 명령을 띄우고 프로세스 트리를 끝낸다. 자기 프로세스를 강화한다 | `policy` | OS FFI crate | **허용** | |
 | `piecrust-proxy` | 도메인 허용 목록, LLM 키와 git 자격 증명, 승인을 기다리는 요청의 보류 | `policy` | HTTP, TLS client | 금지 | 허용 |
 | `piecrust-boundary` | 세션 시작, 승인, 승인 기록, 호스트 명령의 준비, 세션 색인 | `policy`, `sandbox`, `proxy` | | 금지 | 허용 |
 | `piecrust-session` | pi, core, boundary를 잇고 UI의 연결을 받는다 | `core`, `pi`, `protocol`, `boundary`, `policy`, `sandbox` | | 금지 | 허용 |
@@ -101,11 +101,11 @@ crate로 나누는 기준은 셋이다. 무언가를 못 보게 막아야 하거
 | `@piecrust/pi-extension` | 하네스 레이어. pi 버전을 고정하는 유일한 곳 | 없음 | pi | 해당 없음 | 해당 없음 |
 
 - **UI 실행 파일은 `boundary`, `proxy`, `sandbox`, `session`, `pi`를 link하지 않는다.** `arch-check.mjs`가 간접 의존까지 확인한다.
-- `tokio`는 `proxy`, `boundary`, `session`, `client`, `testkit`이 쓴다. Windows pipe의 접근 권한을 정하려면 `unsafe`가 필요하므로 그 모듈은 `sandbox`에 있고 거기서만 `tokio`를 쓴다. UI는 `std` 채널과 깨우기 신호로 바뀐 부분만 받는다. rune도 tokio 없이 그렇게 받을 수 있다 ([rune README](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/crates/rune/README.md)).
+- `tokio`는 `proxy`, `boundary`, `session`, `client`, `testkit`이 쓴다. UI는 `std` 채널과 깨우기 신호로 바뀐 부분만 받는다. rune도 tokio 없이 그렇게 받을 수 있다 ([rune README](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/crates/rune/README.md)).
 - `policy`는 **이미 풀린 경로를 값으로 받는다.** symlink를 풀고 파일을 여는 일은 파일을 여는 crate가 한다. OS별 경로 규칙은 `cfg`가 아니라 `PathFlavor` 값으로 고른다. 그래서 Linux의 mutation이 세 OS의 규칙을 검사한다.
 - LLM 요청, push 요청의 앞부분(pkt-line), 호스트 명령 요청은 비신뢰 바이트다. 읽는 코드는 바이트를 넣으면 판정이 나오는 순수 함수로 `policy`에 두고 property test와 mutation의 대상으로 삼는다.
-- `sandbox`는 직접 구현하지 않고 OS의 도구를 띄우는 데서 출발한다: macOS `sandbox-exec`(Seatbelt), Linux `bwrap`과 seccomp ([#3](https://github.com/HyeokjaeChoi/PieCrust/issues/3)). Windows는 S1에서 된 AppContainer와 Job Object로 시작한다. OS별 구현은 하나씩만 컴파일되므로 trait은 두지 않는다. `common`이나 `utils` crate는 만들지 않는다.
-- **샌드박스에서 proxy로 가는 길은 OS마다 다르다**(S1). macOS는 Seatbelt가 loopback port 하나만 연다. Linux는 network namespace라 호스트의 loopback이 보이지 않으므로 Unix socket 하나를 넣고, Windows의 AppContainer는 named pipe 하나를 연다. 두 OS에서는 샌드박스 안의 작은 중계기(`piecrust-session`의 하위 명령)가 loopback port를 그 통로로 잇는다.
+- `sandbox`는 직접 구현하지 않고 OS의 도구를 띄우는 데서 출발한다: macOS `sandbox-exec`(Seatbelt), Linux `bwrap`과 seccomp ([#3](https://github.com/HyeokjaeChoi/PieCrust/issues/3)). Windows는 WSL2에서 Linux 빌드를 쓰고, 네이티브 빌드는 시작을 거부한다([ADR 0009](adr/0009-sandbox-per-os.md)). OS별 구현은 하나씩만 컴파일되므로 trait은 두지 않는다. `common`이나 `utils` crate는 만들지 않는다.
+- **샌드박스에서 proxy로 가는 길은 OS마다 다르다**(S1). macOS는 Seatbelt가 loopback port 하나만 연다. Linux는 network namespace라 호스트의 loopback이 보이지 않으므로 Unix socket 하나를 넣는다. Linux에서는 샌드박스 안의 첫 프로세스(`piecrust-inside`)가 loopback port를 그 통로로 잇는다.
 - Linux에서는 호스트의 `/`를 통째로 넣지 않고 필요한 디렉터리만 읽기 전용으로 넣는다. network namespace는 파일 경로에 있는 Unix socket을 막지 않아서, `/`를 읽기 전용으로 넣은 구성은 `/run/docker.sock`에 닿았다(S1).
 
 ### 2.3 규칙과 강제 수단
@@ -448,6 +448,7 @@ hook 관리 도구는 쓰지 않는다. hook 파일은 실행 권한으로 커�
 | `harness` | PR | Linux | 예 | TypeScript 타입, lint, 테스트, lockfile과 다른 설치 | M1b 설치, M3 코드 |
 | `spec` | PR | Linux | 예. 영향 없으면 안에서 건너뜀 | 불변식을 어기는 명세 변경(`quint verify`) | M3 |
 | `sandbox-linux-restricted` | PR | `ubuntu-24.04`. bubblewrap만 설치하고 AppArmor profile은 넣지 않는다 | 예 | AppArmor가 `bwrap`을 막는 기본 Ubuntu에서 안내하고 거부하는가. 설치 전에는 "bwrap 없음"의 안내도 본다(S1) | M4 |
+| `sandbox-wsl` | PR | `windows-2025`에 설치한 WSL2의 Ubuntu 26.04 | 예. 문서만 바뀌면 건너뜀 | 같은 Linux 빌드가 WSL2에서 여는 것: Windows 프로그램, `/mnt/c`, interop socket. 탈출 시험과 세션 전체의 시험을 돌리고, 하나는 root로 돌린다 | M4 |
 | CodeQL | PR, 주간 | GitHub 기본 설정 | 아니오 | 명령과 경로로 흐르는 비신뢰 데이터 | M4. 오탐을 본 뒤 필수 검토 |
 | `advisories` | 주간 | Linux | 아니오. 이슈를 연다 | 코드가 그대로여도 새로 공개된 취약점 | M1a |
 | `live-llm` | 주간, 손으로. `main`만 | `macos-26` | 아니오. 이슈를 연다 | 가짜 서버가 흉내 내지 못한 실제 API와 pi의 변화 | M2b |
