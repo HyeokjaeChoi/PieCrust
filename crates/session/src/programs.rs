@@ -77,3 +77,43 @@ fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
     }
     Ok(installation.to_owned())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+    use std::hash::{BuildHasher, RandomState};
+    use std::os::unix::fs::symlink;
+
+    use super::node;
+
+    #[test]
+    fn cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox() {
+        let root = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = root.join(format!("pc-{:x}", RandomState::new().hash_one(0_u8)));
+        let home = root.join("home/nodefan");
+        let install = |directory: &str| {
+            let bin = home.join(directory).join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join("node"), "").unwrap();
+            node(bin.as_os_str(), Some(&home))
+        };
+        // The name of the user does not count as a name for the directory.
+        for shared in ["", ".local", "tools"] {
+            let refused = install(shared).unwrap_err();
+            assert!(refused.contains("would read everything there"), "{refused}");
+        }
+        for own in [".nvm/versions/node/v24.22.1", "node-v24.22.1-darwin-arm64"] {
+            assert_eq!(install(own), Ok(home.join(own)));
+        }
+        // What counts is where the program lies, not the link that PATH names.
+        let links = root.join("links");
+        fs::create_dir(&links).unwrap();
+        symlink(home.join(".local/bin/node"), links.join("node")).unwrap();
+        assert!(node(links.as_os_str(), Some(&home)).is_err());
+        // Outside the home, but above it.
+        fs::create_dir(root.join("bin")).unwrap();
+        fs::write(root.join("bin/node"), "").unwrap();
+        assert!(node(root.join("bin").as_os_str(), Some(&home)).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

@@ -11,9 +11,11 @@ use std::error::Error;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Instant;
 use std::{env, fs, process};
 
 use piecrust_boundary::Start;
+use piecrust_core::Turn;
 use piecrust_proxy::Fake;
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
 
@@ -82,15 +84,32 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         .enable_all()
         .build()?;
     runtime.block_on(async {
+        let begin = Instant::now();
         let started = piecrust_boundary::start(start).await;
         let (handle, ended) =
             piecrust_session::open(started.map_err(|refusal| refusal.to_string())?);
+        let cleared = begin.elapsed();
+        let mut session = handle.session();
         let prompt = "What can you do in here?".to_owned();
-        let written = piecrust_session::one_turn(&handle, prompt, &mut io::stdout()).await;
+        let mut out = io::stdout();
+        let (written, answered) = tokio::join!(
+            piecrust_session::one_turn(&handle, prompt, &mut out),
+            async {
+                // pi has taken the prompt.
+                let seen = session.wait_for(|session| session.turn() == Turn::Running);
+                seen.await.map(|_| begin.elapsed())
+            }
+        );
         handle.end().await;
         let ended = ended.await?;
         written?;
-        writeln!(io::stdout(), "the session is over: {ended:?}")?;
+        writeln!(
+            io::stdout(),
+            "the session is over: {ended:?}. From the call: sandbox proven and pi started after \
+             {} ms, first answer of pi after {} ms",
+            cleared.as_millis(),
+            answered?.as_millis()
+        )?;
         if model.unused() != 0 {
             return Err("the turn ended early".into());
         }

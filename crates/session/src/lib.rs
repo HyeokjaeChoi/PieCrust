@@ -19,7 +19,7 @@
 //! be told to a third. A thread per pipe does the blocking reading and writing, so pi can never
 //! hold up the loop, and a pi that is not read never stops for longer than the loop takes.
 //!
-//! The loop ends for exactly one [`Reason`], and what comes after it is the only end of a
+//! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the session directory goes.
 //!
 //! # What pi says is not authority
