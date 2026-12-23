@@ -222,7 +222,7 @@ impl Loop {
                 Turn::Stopping => deadline.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
                 Turn::Idle | Turn::Waiting | Turn::Running | Turn::Ended => None,
             };
-            // Looked at here as well: `timeout_at` never gives up while pi keeps the queue full.
+            // `timeout_at` looks at the clock only now and then while pi keeps the queue full.
             if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
                 return Reason::IgnoredAbort;
             }
