@@ -235,10 +235,14 @@ fn cp09_real_pi_says_something_we_do_not_understand() {
     ])
     .unwrap();
     let mut pi = Pi::start("conversation", &model);
+    pi.apply(Event::Ordered(Order::Compact));
+    pi.until("refusal", |session| session.status().compacting.is_none());
+    let refusal = "problem: 아직 압축할 만큼 대화가 길지 않습니다";
+    assert_eq!(pi.lines(), [refusal]);
     pi.submit("look");
     pi.until_idle();
     assert_eq!(
-        pi.lines(),
+        pi.lines().split_off(1),
         [
             "> look",
             "Complete thought: let me see",
@@ -249,7 +253,7 @@ fn cp09_real_pi_says_something_we_do_not_understand() {
     );
     pi.submit("again");
     pi.until_idle();
-    let lines = pi.lines();
+    let lines = pi.lines().split_off(1);
     assert_eq!(lines[5], "> again");
     assert!(
         lines[6].starts_with("problem: ") && lines[6].contains("overloaded_error"),

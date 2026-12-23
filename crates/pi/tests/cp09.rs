@@ -347,7 +347,13 @@ fn cp09_status_of_the_harness_is_misread() {
         ),
         (
             r#"{"type":"compaction_end","reason":"overflow","aborted":false,"willRetry":false,"errorMessage":"too large"}"#,
-            Report::Compacted(Compacted::Failed("too large".into())),
+            Report::Compacted(Compacted::Failed(
+                "대화를 압축하지 못했습니다: too large".into(),
+            )),
+        ),
+        (
+            r#"{"type":"compaction_end","reason":"manual","aborted":false,"willRetry":false,"errorMessage":"Compaction failed: Already compacted"}"#,
+            Report::Compacted(Compacted::Failed("대화를 이미 압축했습니다".into())),
         ),
         (
             r#"{"type":"compaction_end","reason":"manual","result":{"summary":"s","tokensBefore":9,"estimatedTokensAfter":3},"aborted":false,"willRetry":false}"#,

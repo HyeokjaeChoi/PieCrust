@@ -30,7 +30,7 @@ pub(crate) fn record(kind: &str, line: &str) -> Result<Option<Report>, Rejected>
         "compaction_end" => {
             let record: CompactionEnd = parse(line, "compaction_end")?;
             Report::Compacted(match (record.error, record.result) {
-                (Some(why), _) => Compacted::Failed(why),
+                (Some(why), _) => Compacted::Failed(not_compacted(&why)),
                 (None, Some(result)) => Compacted::Done {
                     before: result.before,
                     after: result.after,
@@ -116,6 +116,17 @@ struct Level {
 #[derive(Deserialize)]
 struct Levels {
     levels: Vec<Effort>,
+}
+
+/// The two that a user meets who asks for it, and the rest as pi says it.
+fn not_compacted(why: &str) -> String {
+    match why.strip_prefix("Compaction failed: ").unwrap_or(why) {
+        "Nothing to compact (session too small)" => {
+            "아직 압축할 만큼 대화가 길지 않습니다".to_owned()
+        }
+        "Already compacted" => "대화를 이미 압축했습니다".to_owned(),
+        why => format!("대화를 압축하지 못했습니다: {why}"),
+    }
 }
 
 #[derive(Deserialize)]

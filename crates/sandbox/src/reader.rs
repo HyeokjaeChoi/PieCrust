@@ -172,6 +172,7 @@ fn content(root: &Path, path: &Path) -> Result<(u8, Vec<u8>, Vec<u8>), Closed> {
 
 #[cfg(test)]
 mod tests {
+    use std::hash::{BuildHasher, RandomState};
     use std::os::unix::fs::symlink;
 
     use super::*;
@@ -183,7 +184,10 @@ mod tests {
     #[test]
     fn cp04_link_that_appears_between_look_and_read_is_followed() {
         let root = fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = root.join(format!("pc-reader-{}", std::process::id()));
+        let root = root.join(format!(
+            "pc-reader-{:016x}",
+            RandomState::new().hash_one(0_u8)
+        ));
         let ws = root.join("ws");
         fs::create_dir_all(ws.join("folder")).unwrap();
         fs::create_dir(root.join("outside")).unwrap();
