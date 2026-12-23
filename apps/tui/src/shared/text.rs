@@ -1,0 +1,158 @@
+//! Measuring, breaking and painting text. Nothing here makes text safe: what comes from the
+//! session process is `DisplayText` already, and the input cleans what is typed.
+
+use ratatui::buffer::{Buffer, CellWidth};
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::shared::keys::Key;
+use crate::shared::theme;
+
+pub(crate) fn width(text: &str) -> usize {
+    text.graphemes(true)
+        .map(|grapheme| usize::from(grapheme.cell_width()))
+        .sum()
+}
+
+/// The part of `text` that starts at a byte. Empty if there is no character boundary.
+pub(crate) fn from(text: &str, start: usize) -> &str {
+    text.get(start..).unwrap_or_default()
+}
+
+/// Breaks `text`, from the byte `start` on, into rows that fit `width` columns, and calls `row`
+/// with the start and end of each. Breaks at a space where it can, and else between any two
+/// characters. The space at a break belongs to no row.
+///
+/// Where a row starts depends only on the text before it, so text that grows at the end keeps
+/// all its rows but those of its last line.
+pub(crate) fn wrap(text: &str, start: usize, width: usize, mut row: impl FnMut(usize, usize)) {
+    let width = width.max(1);
+    let mut row_start = start;
+    let mut used = 0;
+    // The last space after a word: where it is, and the columns up to and with it.
+    let mut space = None;
+    let mut word_seen = false;
+    for (at, grapheme) in from(text, start).grapheme_indices(true) {
+        let at = start + at;
+        if grapheme == "\n" {
+            row(row_start, at);
+            (row_start, used, space, word_seen) = (at + 1, 0, None, false);
+            continue;
+        }
+        let columns = usize::from(grapheme.cell_width());
+        if grapheme == " " && used >= width && word_seen {
+            row(row_start, at);
+            (row_start, used, space, word_seen) = (at + 1, 0, None, false);
+            continue;
+        }
+        while used > 0 && used + columns > width {
+            if let Some((end, columns_with_it)) = space.take() {
+                row(row_start, end);
+                row_start = end + 1;
+                used -= columns_with_it;
+            } else {
+                row(row_start, at);
+                row_start = at;
+                used = 0;
+                word_seen = false;
+            }
+        }
+        used += columns;
+        if grapheme != " " {
+            word_seen = true;
+        } else if word_seen {
+            space = Some((at, used));
+        }
+    }
+    row(row_start, text.len());
+}
+
+/// In the cell behind a wide character. A space there would equal the space of the next frame,
+/// and ratatui would not send it: its releases up to 0.30.2 forget that the terminal blanks
+/// what is left of a wide character, in the colours of what is written over the other half
+/// (ratatui #2804 and #2968). No visible cell holds this, so the next one always differs.
+const COVERED: &str = "";
+
+/// Paints one row and returns the column after it. What does not fit is left out.
+///
+/// All text goes through here. ratatui's own widgets would not mark the covered cells.
+pub(crate) fn paint(buffer: &mut Buffer, area: Rect, text: &str, style: Style) -> u16 {
+    if area.is_empty() || !buffer.area.contains(area.as_position()) {
+        return area.x;
+    }
+    // The first cell may be the second half of a wide character, which then goes as a whole.
+    if buffer[(area.x, area.y)].symbol() == COVERED {
+        buffer[(area.x - 1, area.y)].set_symbol(" ");
+    }
+    let (end, _) = buffer.set_stringn(area.x, area.y, text, area.width.into(), style);
+    let mut x = area.x;
+    while x < end {
+        let next = x + buffer[(x, area.y)].symbol().cell_width().max(1);
+        for covered in x + 1..next.min(end) {
+            buffer[(covered, area.y)].set_symbol(COVERED);
+        }
+        x = next;
+    }
+    if let Some(after) = buffer.cell_mut((end, area.y))
+        && after.symbol() == COVERED
+    {
+        after.set_symbol(" ");
+    }
+    end
+}
+
+/// Like [`paint`], with an ellipsis if something was left out.
+pub(crate) fn paint_clipped(buffer: &mut Buffer, area: Rect, text: &str, style: Style) -> u16 {
+    let end = paint(buffer, area, text, style);
+    if usize::from(end.saturating_sub(area.x)) + 2 <= usize::from(area.width)
+        || width(text) <= area.width.into()
+    {
+        return end;
+    }
+    let last = Rect {
+        x: area.right().saturating_sub(1),
+        width: area.width.min(1),
+        ..area
+    };
+    paint(buffer, last, theme::ELLIPSIS, style)
+}
+
+/// Paints as many hints as fit, the first ones first.
+pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) {
+    let mut x = area.x;
+    for hint in hints {
+        let columns = width(hint.label) + 1 + width(hint.meaning);
+        let left = area.right().saturating_sub(x);
+        if columns > left.into() {
+            return;
+        }
+        let rest = |x| Rect {
+            x,
+            width: area.right().saturating_sub(x),
+            ..area
+        };
+        x = paint(buffer, rest(x), hint.label, theme::ACCENT) + 1;
+        x = paint(buffer, rest(x), hint.meaning, theme::QUIET) + theme::HINT_GAP;
+    }
+}
+
+/// One row of an area, counted from its top. Empty below its end.
+pub(crate) fn row(area: Rect, at: usize) -> Rect {
+    let at = u16::try_from(at).unwrap_or(u16::MAX);
+    Rect {
+        y: area.y.saturating_add(at),
+        height: u16::from(at < area.height),
+        ..area
+    }
+}
+
+/// The area without its first columns.
+pub(crate) fn indent(area: Rect, columns: u16) -> Rect {
+    let columns = columns.min(area.width);
+    Rect {
+        x: area.x + columns,
+        width: area.width - columns,
+        ..area
+    }
+}

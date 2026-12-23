@@ -1,0 +1,28 @@
+//! What every page uses. Knows no page.
+
+pub(crate) mod keys;
+pub(crate) mod link;
+pub(crate) mod text;
+pub(crate) mod theme;
+
+use crate::shared::link::Command;
+
+/// What a page asks of the app after a key.
+pub(crate) enum Reply {
+    /// The key means nothing here, or changed nothing.
+    Nothing,
+    Redraw,
+    Send(Command),
+    /// Text for the clipboard.
+    Copy(String),
+    /// Something to say to the user until the next key.
+    Say(&'static str),
+    /// Back to the chat.
+    Leave,
+}
+
+impl Reply {
+    pub(crate) fn redraw_if(changed: bool) -> Self {
+        if changed { Self::Redraw } else { Self::Nothing }
+    }
+}

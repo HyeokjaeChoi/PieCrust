@@ -1,0 +1,232 @@
+//! Items broken into rows. A row says which part of an item it shows and where that part's text
+//! starts and ends, so it holds no text itself.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use piecrust_core::{Item, ItemId, Progress, Text, ToolState};
+
+use crate::shared::{text, theme};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part {
+    /// What kind of item this is, and its state.
+    Label,
+    /// The text of anything but a tool call.
+    Body,
+    Input,
+    Output,
+    /// Rows above this one are folded away.
+    Folded,
+    /// The item stopped early.
+    Cut,
+    /// The end was too long to keep.
+    Dropped,
+    /// Between two items.
+    Gap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Row {
+    pub(super) part: Part,
+    pub(super) start: usize,
+    pub(super) end: usize,
+}
+
+struct Laid {
+    rows: Vec<Row>,
+    /// The first row of the last line of the body, and the byte where that line starts.
+    /// What is before stays when text is added.
+    last_line: Option<(usize, usize)>,
+    /// The item could still change when it was laid out.
+    open: bool,
+    /// Text was added since.
+    grown: bool,
+}
+
+/// The layout of the items that were needed lately.
+#[derive(Default)]
+pub(super) struct Shelf {
+    width: usize,
+    laid: BTreeMap<ItemId, Laid>,
+    unfolded: BTreeSet<ItemId>,
+}
+
+impl Shelf {
+    pub(super) fn width(&self) -> usize {
+        self.width
+    }
+
+    pub(super) fn set_width(&mut self, width: usize) {
+        self.width = width;
+        self.laid.clear();
+    }
+
+    /// The session changed. An item that is not open never changes again.
+    pub(super) fn session_changed(&mut self, only_grew: bool) {
+        if only_grew {
+            for laid in self.laid.values_mut() {
+                laid.grown |= laid.open;
+            }
+        } else {
+            self.laid.retain(|_, laid| !laid.open);
+        }
+    }
+
+    pub(super) fn keep(&mut self, first: ItemId, last: ItemId) {
+        self.laid.retain(|id, _| (first..=last).contains(id));
+    }
+
+    pub(super) fn is_unfolded(&self, id: ItemId) -> bool {
+        self.unfolded.contains(&id)
+    }
+
+    pub(super) fn toggle(&mut self, id: ItemId) {
+        if !self.unfolded.remove(&id) {
+            self.unfolded.insert(id);
+        }
+        self.laid.remove(&id);
+    }
+
+    pub(super) fn rows(&mut self, id: ItemId, item: &Item) -> &[Row] {
+        let unfolded = self.unfolded.contains(&id);
+        let width = self.width;
+        let laid = self.laid.entry(id).or_insert_with(|| Laid {
+            rows: Vec::new(),
+            last_line: None,
+            open: item.is_open(),
+            grown: true,
+        });
+        if laid.grown {
+            laid.grown = false;
+            laid.lay_out(item, unfolded, width);
+        }
+        &laid.rows
+    }
+}
+
+pub(super) fn can_unfold(item: &Item) -> bool {
+    matches!(item, Item::Thinking(..) | Item::Tool(_))
+}
+
+impl Laid {
+    /// Only an item whose body is broken in full keeps rows from the last time.
+    // ponytail: an unfolded tool call is laid out again for each piece of output, at most 2 MiB.
+    // Core replaces the output as a whole, so there is no prefix to keep.
+    fn lay_out(&mut self, item: &Item, unfolded: bool, width: usize) {
+        let body = width.saturating_sub(theme::INDENT.into());
+        let quote = width.saturating_sub(theme::QUOTE_INDENT.into());
+        // A carriage return at the end goes when a line break follows, and then less is left.
+        let kept = match item {
+            Item::Answer(shown, _) | Item::Thinking(shown, _) => {
+                let length = trimmed(shown).len();
+                self.last_line.take().filter(|(_, from)| *from <= length)
+            }
+            _ => None,
+        };
+        self.rows.truncate(kept.map_or(0, |(rows, _)| rows));
+        if kept.is_none() && !matches!(item, Item::User(_) | Item::Answer(..)) {
+            self.push(Part::Label, 0, 0);
+        }
+        match item {
+            Item::User(shown)
+            | Item::Dismissed(shown)
+            | Item::Notice(shown)
+            | Item::Problem(shown) => {
+                self.body(shown, kept, body);
+                self.dropped(shown);
+            }
+            Item::Answer(shown, progress) => {
+                self.body(shown, kept, body);
+                self.dropped(shown);
+                self.cut(*progress == Progress::Cut);
+            }
+            Item::Thinking(shown, progress) => {
+                if unfolded {
+                    self.body(shown, kept, quote);
+                    self.dropped(shown);
+                } else {
+                    self.last_lines(Part::Body, shown, theme::FOLDED_THOUGHT);
+                }
+                self.cut(*progress == Progress::Cut);
+            }
+            Item::Tool(tool) => {
+                if unfolded {
+                    self.wrapped(Part::Input, &tool.input, quote);
+                    self.dropped(&tool.input);
+                    self.wrapped(Part::Output, &tool.output, quote);
+                } else {
+                    self.last_lines(Part::Output, &tool.output, theme::FOLDED_OUTPUT);
+                }
+                self.dropped(&tool.output);
+                self.cut(tool.state == ToolState::Cut);
+            }
+        }
+        self.push(Part::Gap, 0, 0);
+    }
+
+    fn push(&mut self, part: Part, start: usize, end: usize) {
+        self.rows.push(Row { part, start, end });
+    }
+
+    fn body(&mut self, shown: &Text, kept: Option<(usize, usize)>, width: usize) {
+        let body = trimmed(shown);
+        let (_, from) = kept.unwrap_or((0, 0));
+        let last_line = body.rfind('\n').map_or(0, |at| at + 1).max(from);
+        let mut last_line_row = None;
+        let rows = &mut self.rows;
+        text::wrap(body, from, width, |start, end| {
+            if start >= last_line {
+                last_line_row.get_or_insert(rows.len());
+            }
+            rows.push(Row {
+                part: Part::Body,
+                start,
+                end,
+            });
+        });
+        self.last_line = last_line_row.map(|row| (row, last_line));
+    }
+
+    fn wrapped(&mut self, part: Part, shown: &Text, width: usize) {
+        let shown = trimmed(shown);
+        if !shown.is_empty() {
+            text::wrap(shown, 0, width, |start, end| self.push(part, start, end));
+        }
+    }
+
+    /// One row for each of the last lines, however long they are.
+    fn last_lines(&mut self, part: Part, shown: &Text, lines: usize) {
+        let shown = trimmed(shown);
+        if shown.is_empty() {
+            return;
+        }
+        let first = shown.rmatch_indices('\n').nth(lines - 1);
+        let first = first.map_or(0, |(at, _)| at + 1);
+        if first > 0 {
+            self.push(Part::Folded, 0, 0);
+        }
+        let mut start = first;
+        for line in text::from(shown, first).split('\n') {
+            self.push(part, start, start + line.len());
+            start += line.len() + 1;
+        }
+    }
+
+    fn cut(&mut self, cut: bool) {
+        if cut {
+            self.push(Part::Cut, 0, 0);
+        }
+    }
+
+    /// `end` holds how many bytes are missing.
+    fn dropped(&mut self, shown: &Text) {
+        if shown.dropped() > 0 {
+            self.push(Part::Dropped, 0, shown.dropped());
+        }
+    }
+}
+
+/// Empty lines at the end say nothing, and the gap below an item is always the same.
+fn trimmed(shown: &Text) -> &str {
+    shown.as_str().trim_end_matches('\n')
+}
