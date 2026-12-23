@@ -54,20 +54,26 @@ function named(dir) {
   rmSync(raw, { recursive: true });
 }
 
-/// What a step does, without its IDs: the event, the kind and phase of its request before it,
-/// whether writes work, and the effects.
+/// What a step does, without its IDs: the event, the kind and phase of its request before it and
+/// whether that is on screen, whether writes work, and the effects. For a crash: what the disk holds.
 function arms(states) {
   const tag = (value) => (value?.tag ? value.tag + (value.value?.tag ? `.${value.value.tag}` : '') : '');
-  return states.slice(1).map(({ input, effects }, i) => {
+  return states.slice(1).flatMap(({ input, effects, disk }, i) => {
+    if (input.tag === 'CrashLosing') {
+      return disk['#map'].map(([, { act, entry }]) => ['crash', act.tag, tag(entry), entry.value?.value?.tag].join('|'));
+    }
     const { requests, recording } = states[i].manager;
     const event = input.value;
     const id = JSON.stringify(event.value?.id ?? event.value);
-    const [, request] = requests['#map'].find(([key]) => JSON.stringify(key) === id) ?? [];
+    const at = requests['#map'].findIndex(([key]) => JSON.stringify(key) === id);
+    const request = requests['#map'][at]?.[1];
+    const waitsBehind = request?.phase.tag === 'Pending'
+      && requests['#map'].slice(0, at).some(([, { phase }]) => phase.tag === 'Pending');
     const said = effects['#set'].map((e) =>
       [e.tag, e.value.tag, e.value.settlement, e.value.conclusion, e.value.question?.earlier]
         .map((part) => (typeof part === 'string' ? part : tag(part))).filter(Boolean).join(' '));
-    return [input.tag, tag(event), event.value?.answer?.tag, event.value?.outcome?.tag, request?.act.tag,
-      tag(request?.phase), recording.tag, ...said.sort()].join('|');
+    return [[input.tag, tag(event), event.value?.answer?.tag, event.value?.outcome?.tag, request?.act.tag,
+      tag(request?.phase), waitsBehind, recording.tag, ...said.sort()].join('|')];
   });
 }
 

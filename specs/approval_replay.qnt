@@ -92,6 +92,7 @@ module approval_replay {
   run queueShowsOneAtATimeTest = asked(Push)
     .then(submit(Set(HostCommand))).expect(effects == Set(Respond(Waiting(B)), StartTimer(B)))
     .then(submit(Set(Push))).expect(effects == Set(Respond(QueueFull)))
+    .then(approve("tui", B, HostCommand)).expect(effects == Set() and manager.isIn(B, Pending))
     .then(refuse("tui", A, Push)).expect(asks("tui", B, HostCommand, NothingUnknown))
 
   // Added in M3: failed writes, and the note on a repeated action.
