@@ -18,7 +18,20 @@ Quint 0.35.0, TLC(Apalache 0.62.4에 든 것). 이 기계는 Apple M2 Pro 12코�
 - `everyRequestEnds`(타이머, 디스크, 실행기가 계속 답하면 모든 요청이 끝난다)는 작은 범위에서만 본다. 큰 범위에서는 돌리지 않았다.
 - S6의 19,664개보다 상태가 많은 까닭은 실패한 쓰기, 복구, 결과를 모르는 행동의 표시를 넣었기 때문이다.
 
-runner에서 걸린 시간: PR의 `spec` 작업 전체 2분 41초. 도구 설치 5초, 모델 검사 1분 28초, 순서 파일 다시 만들기 20초, 임의 실행 1,000개를 만들고 재생하기 27초, 나머지는 Rust 준비다. `model-deep`은 세 작업이 나란히 돌고 가장 긴 큰 범위의 검사가 26분 34초다. 새 seed의 임의 실행 10,000개 재생과 property 20,000회는 4분 23초, 심은 버그 전부는 6분 41초다.
+runner에서 걸린 시간. 이 branch에 잠시 trigger를 달아 돌렸고 지금은 지웠다.
+
+| 작업 | 시간 | 실행 |
+|---|---|---|
+| `spec` 전체 (PR) | 2분 41초, 3분 41초 | [51253822212](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822212), [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
+| 그중 모델 검사 | 1분 28초 | |
+| 그중 임의 실행 1,000개를 만들고 재생하기 | 27초 | |
+| `spec`, 영향 없음 | 8초 | [51259884523](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51259884523) |
+| `model-deep`, 큰 범위 | 26분 34초 | [51253822406](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822406) |
+| `model-deep`, 새 seed의 실행 10,000개와 property 20,000회 | 4분 23초, 5분 20초 | [51253822406](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822406), [51258505769](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505769) |
+| `model-deep`, 심은 버그 40개 | 7분 41초 | [51258505769](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505769) |
+| `mutation-critical`, `policy` 전체 | 40분 58초 | [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
+
+`model-deep`이 한 실행에서 모두 초록이었던 적은 없다. 첫 실행은 심은 버그 셋을 놓쳐 빨갰고(아래 표), 큰 범위는 여기서 통과했다. 고친 뒤의 둘째 실행은 버그 40개와 새 실행이 통과했고, 큰 범위는 다음 push가 취소했다. 두 실행 사이에 `approval.qnt`와 범위는 바뀌지 않았다. 이 기계의 큰 범위 시간은 `firstAnswerDecides`와 환경 조건을 고치기 전에 쟀다.
 
 macOS에서 만든 순서 파일과 Linux runner에서 만든 것은 바이트까지 같다. PR마다 다시 만들어 비교한다.
 
@@ -37,7 +50,7 @@ macOS에서 만든 순서 파일과 Linux runner에서 만든 것은 바이트�
 
 ## 상태기계와 기록
 
-- `policy`의 mutant: `approval`과 `recovery`에서 93개 중 73개를 잡았고 20개는 컴파일되지 않았다. crate 전체는 429개 중 384개를 잡았고 45개는 컴파일되지 않았다. **놓친 것은 없다.**
+- `policy`의 mutant: `approval`과 `recovery`에서 93개 중 73개를 잡았고 20개는 컴파일되지 않았다. crate 전체는 429개 중 384개를 잡았고 45개는 컴파일되지 않았다. **놓친 것은 없다.** runner의 `mutation-critical`은 테스트가 바뀌면 crate 전체를 돌린다. 전에는 8분에서 21분이었고 지금 41분이라 상한 60분에 가깝다. `policy`가 더 커지기 전에 나눠 돌려야 한다.
 - `journal`은 이 기계에서 mutation을 돌리지 않았다. 손으로 고른 버그 12개를 심었고 하나(실패한 쓰기가 남긴 것을 자르지 않음)를 놓쳐서 테스트를 고쳤다. 지금은 모두 걸린다.
 - 세션 프로세스를 여섯 지점에서 `kill -9`했다. 수행은 0번이나 1번이고, 의도가 디스크에 있고 결과가 없으면 언제나 "결과 알 수 없음"이다.
 - 쓰는 도중의 `kill -9` 일곱 번 뒤에 보고된 기록이 모두 있고 ID가 겹치지 않는다.
