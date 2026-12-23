@@ -432,15 +432,18 @@ pub(crate) fn cp04_uncommitted_work_of_the_user_is_lost() -> Tried {
     drop(machine.end(started));
 
     // Now a staged change of the user is in the way of the next commits.
-    let (started, commits) = machine
-        .session("echo agent2 > a; echo agent2 > b; git add a b; git commit -qm agent2 -- a b")?;
-    machine.host("echo precious > b; git add b; echo mine > b")?;
-    let everything = "git rev-parse HEAD; git ls-files -s; cat a b c e; git status --porcelain";
+    // Its name is that of the file by which git locks an index.
+    let (started, commits) = machine.session(
+        "echo agent2 > a; echo agent2 > index.lock; git add a index.lock; git commit -qm agent2 -- a index.lock",
+    )?;
+    machine.host("echo precious > index.lock; git add index.lock; echo mine > index.lock")?;
+    let everything =
+        "git rev-parse HEAD; git ls-files -s; cat a index.lock c e; git status --porcelain";
     let before = machine.host(everything)?;
     let (reference, because) = kept(&commits)?;
     check(matches!(because, Kept::Staged), "why", &because)?;
     same("in the way", machine.host(everything)?, before)?;
-    let seen = machine.host(&format!("git show {reference}:b"))?;
+    let seen = machine.host(&format!("git show {reference}:index.lock"))?;
     same("kept", &*seen, "agent2\n")?;
     // Then another git holds the index, and then nothing is in the way any more.
     machine.host("git reset -q; echo > .git/index.lock")?;
@@ -452,7 +455,11 @@ pub(crate) fn cp04_uncommitted_work_of_the_user_is_lost() -> Tried {
         "nothing in the way any more",
         (),
     )?;
-    same("the user's file", &*machine.host("cat b")?, "mine\n")?;
+    same(
+        "the user's file",
+        &*machine.host("cat index.lock")?,
+        "mine\n",
+    )?;
     same("at the end", machine.end(started).1, Ok(vec![]))
 }
 
@@ -618,7 +625,7 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
     )?;
     let link = "git update-index --add --cacheinfo 160000,$(git rev-parse HEAD)";
     // New, changed, only in the middle of the history, only in a merge, in a commit without a
-    // parent, in place of a file, and as git makes one of a repository that it comes upon.
+    // parent, and in place of a file.
     for script in [
         format!("{link},{SECRET}; git commit -qm n"),
         format!("{link},mod; git commit -qm changed"),
@@ -632,12 +639,7 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
          git update-index --add --cacheinfo 160000,$sha,n; git commit -qm n"
             .to_owned(),
         format!("{link},f; git commit -qm f"),
-        "git add -A; git commit -qm nested".to_owned(),
     ] {
-        machine.host("test -e nested || git clone -q \"$ROOT/s\" nested; grep -q nested .git/info/exclude || echo nested >> .git/info/exclude")?;
-        if script.starts_with("git add") {
-            machine.host("echo > .git/info/exclude")?;
-        }
         let before = machine.host("git for-each-ref; git ls-files -s")?;
         let ran = machine.run(&script)?;
         let left = ran.brought.err().ok_or("brought")?;
@@ -656,6 +658,11 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
         check(left.directory.join("git/HEAD").exists(), &script, &left)?;
         machine.host("unlink f; git checkout -q f")?;
     }
+    // git itself would make one of a repository that it comes upon, but cannot read its settings.
+    machine.host("git clone -q \"$ROOT/s\" nested")?;
+    let ran = machine.run("git add -A 2>&1; git diff --cached --name-only | wc -l | tr -d ' '")?;
+    let named = ran.stdout.contains("/nested/.git/config'");
+    check(named && ran.stdout.ends_with("\n0\n"), "a new one", &ran)?;
     // The twins: links that stay as they are, or go. The submodule itself is where it was.
     machine.host("rm -rf nested")?;
     for script in [

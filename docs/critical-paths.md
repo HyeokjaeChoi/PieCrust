@@ -161,6 +161,9 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 | CP-04 | `cp04_old_git_is_trusted_with_the_commits_of_a_session` | linux |
 | CP-04 | `cp04_name_of_a_branch_speaks_for_piecrust` | macos |
 | CP-04 | `cp04_name_goes_on_as_if_piecrust_was_speaking` | all |
+| CP-04 | `cp04_session_starts_on_a_disk_with_other_names_for_git` | macos |
+| CP-04 | `cp04_link_in_the_place_of_a_folder_leads_to_a_name_elsewhere` | macos |
+| CP-04 | `cp04_link_in_the_place_of_a_folder_leads_to_a_name_elsewhere` | linux |
 | CP-04 | `cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them` | macos |
 | CP-04 | `cp04_killed_session_process_takes_the_commits_or_the_record_along` | macos |
 | CP-04 | `cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back` | macos |

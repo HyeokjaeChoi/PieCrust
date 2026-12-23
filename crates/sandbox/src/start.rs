@@ -190,18 +190,6 @@ fn find(inputs: &Inputs, policy: &Policy) -> Result<Found, Refusal> {
         submodules.push(text(file)?.to_owned());
     }
     let session_dir = existing(&inputs.session_dir)?;
-    let written = policy.write_paths().iter().map(ToString::to_string);
-    for place in [workspace.clone(), session_dir.clone()]
-        .into_iter()
-        .chain(written)
-    {
-        let kind = CString::new(&*place).map(|path| os::file_system(&path).ok());
-        match kind.ok().flatten().as_deref() {
-            Some("apfs") => {}
-            Some(kind) => return Err(Refusal::FileSystem(place.into(), kind.to_owned())),
-            None => return Err(Refusal::Unresolved(place.into())),
-        }
-    }
     let state_dir = existing(&inputs.state_dir)?;
     let run_dir = existing(&inputs.run_dir)?;
     let pi = existing(&inputs.pi)?;
@@ -239,6 +227,22 @@ fn find(inputs: &Inputs, policy: &Policy) -> Result<Found, Refusal> {
     found.judged(inputs, &[], |observed| {
         launch::check_places(policy, observed)
     })?;
+    let written: Vec<String> = policy
+        .write_paths()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    for place in [&found.workspace, &found.session_dir]
+        .into_iter()
+        .chain(&written)
+    {
+        let kind = CString::new(&**place).map(|path| os::file_system(&path).ok());
+        match kind.ok().flatten().as_deref() {
+            Some("apfs") => {}
+            Some(kind) => return Err(Refusal::FileSystem(place.into(), kind.to_owned())),
+            None => return Err(Refusal::Unresolved(place.into())),
+        }
+    }
     // The rules keep code inside from making or changing it, not from using one that is there.
     let head = Path::new(&found.workspace).join("HEAD");
     if !has_git && head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {

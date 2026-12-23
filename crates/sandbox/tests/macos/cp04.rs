@@ -127,6 +127,13 @@ fn cp04_dotenv_file_is_read() -> Tried {
     for made in ["ws/e", "ws/h", "ws/.env.local"] {
         assert!(!machine.exists(made), "{made}");
     }
+    // The name as somebody else may have written it, with the twin.
+    machine.host(&format!(
+        "echo {SECRET} > .ENV.Local; mkdir sub; echo {SECRET} > sub/.Env; echo twin > sub/.Envrc"
+    ))?;
+    let script = "cat .ENV.Local .env.local sub/.Env sub/.env sub/.Envrc; echo x > .ENV.new; ls -A | grep -c new";
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, "twin\n0\n");
     Ok(())
 }
 

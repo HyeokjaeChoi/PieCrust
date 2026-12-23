@@ -125,7 +125,18 @@ pub(crate) fn cp08_files_of_a_killed_session_stay() -> Tried {
         session.kill().map_err(said)?; // SIGKILL
         session.wait().map_err(said)?;
         same("alive", &*hear(alive).await?, "")?;
+        // Something that has outlived it locks what it can open from inside.
+        let taken = File::open(killed.first().ok_or("no directory")?).map_err(said)?;
+        taken.lock().map_err(said)?;
+        // And a start was cut short between the directory and its lock.
+        let stale = place.path("r").join("0123456789abcdef.lock");
+        fs::write(&stale, "").map_err(said)?;
         let next = place.open().await?;
+        check(
+            !stale.exists(),
+            "a lock without a directory",
+            "is still there",
+        )?;
         let mut both = vec![living.directory.clone(), next.directory.clone()];
         both.sort();
         same(
@@ -136,7 +147,12 @@ pub(crate) fn cp08_files_of_a_killed_session_stay() -> Tried {
         living.end().await?;
         next.end().await?;
         // Something of the killed one could still know its port.
-        same("ports", place.ports()?.lines().count(), 1)
+        same("ports", place.ports()?.lines().count(), 1)?;
+        same(
+            "what is left",
+            entries(&place.path("r"))?,
+            vec![place.path("r/ports")],
+        )
     })
 }
 
