@@ -337,6 +337,30 @@ fn cp04_git_directory_is_made_where_the_sandbox_writes() -> Tried {
 }
 
 #[test]
+fn cp04_directory_above_the_workspace_is_moved() -> Tried {
+    let Some(mut machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // Every rule names a place by its path: moved, the workspace and its git directory would
+    // have none.
+    let above = machine.root.join("cache/open/ws");
+    fs::rename(machine.root.join("ws"), &above).map_err(said)?;
+    machine.inputs = Inputs {
+        git_dir: above.join(".git"),
+        workspace: above,
+        ..machine.inputs.clone()
+    };
+    let ran = machine.run(
+        &machine.policy("write_paths = ['ROOT/cache']")?,
+        r#"cd "$ROOT/cache"; mv open away; mv open/ws away; cat away/ws/.env away/.env
+           cat away/ws/.git/config away/.git/config; mv vault gone && mkdir open/new && echo fine"#,
+    )?;
+    assert_eq!(ran.stdout, "fine\n");
+    assert!(machine.exists("cache/open/ws/.env"));
+    Ok(())
+}
+
+#[test]
 fn cp04_setting_of_the_users_repository_is_read() -> Tried {
     let Some(machine) = Machine::with_git()? else {
         return Ok(());
