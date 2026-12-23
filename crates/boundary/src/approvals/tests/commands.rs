@@ -209,6 +209,11 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
         });
         Ok(ways_out.collect::<Vec<_>>())
     };
+    let too_long = find(&steep, "workspace");
+    // Before the next build cargo empties the directory in which this lies, and it cannot follow
+    // a path of this length.
+    fs::remove_dir_all(ws.join("d".repeat(199))).unwrap();
+    assert_eq!(too_long, Err(Refusal::WayOut(2)));
     let absolute = |name: &str| ws.join(name).to_str().unwrap().to_owned();
     for (argument, end) in [
         ("notes.txt", "key"),
@@ -249,7 +254,7 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
     ] {
         assert_eq!(find(argument, "workspace"), Ok(vec![]), "{argument}");
     }
-    let mut refused = vec!["circle", &steep];
+    let mut refused = vec!["circle"];
     if cfg!(target_os = "linux") {
         // This process has another working directory than the command.
         symlink("/proc/self/cwd/../home/key", ws.join("own")).unwrap();

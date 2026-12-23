@@ -28,7 +28,7 @@ scripts/gate.sh full
 
 ## 실행
 
-시스템을 준비하고 LLM key를 한 번 넣는다. macOS, Linux, Windows의 순서로 아래에 있다. 그다음은 모두 같다. 저장소에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
+[rustup](https://rustup.rs)과 Node 24 이상이 필요하다. 시스템마다 더 필요한 것과 LLM key를 넣는 법은 아래에 있다. 그다음은 모두 같다. 저장소에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
 
 ```sh
 corepack enable; pnpm install --frozen-lockfile --prod   # pi
@@ -57,7 +57,7 @@ Ubuntu 26.04에서 시험한다. 다른 배포판에서는 같은 것을 그 이
 ```sh
 sudo apt install bubblewrap git build-essential curl                   # 샌드박스와 빌드
 sudo apt install libfontconfig1 libxkbcommon-x11-0 libwayland-client0 \
-  libvulkan1 mesa-vulkan-drivers                                       # 창. 터미널만 쓰면 없어도 된다
+  libvulkan1 mesa-vulkan-drivers                                       # 창. 데스크탑과 WSL의 Ubuntu에는 거의 다 있다
 sudo apt install libsecret-tools gnome-keyring                         # key를 둘 곳
 secret-tool store --label=PieCrust service PieCrust account anthropic-api-key
 ```

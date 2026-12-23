@@ -1,6 +1,6 @@
 # M2b와 M5에서 두 화면이 진짜 세션과 도는 것
 
-2026-12-23에 macOS(arm64) 한 대에서 돌렸다. pi 1.10.0. 세션 프로세스, Seatbelt 샌드박스, pi는 진짜이고 홈과 키와 모델 서버는 가짜다. **실제 키, 실제 Keychain, 실제 API는 쓰지 않았다.** 그래서 제품 `piecrust-session`이 키를 읽어 첫 대답을 받는 길은 아직 아무도 돌려 보지 않았다.
+2026-12-23에 macOS(arm64) 한 대에서 돌렸다. pi 1.10.0. Linux와 WSL2는 5절에 있다. 세션 프로세스, Seatbelt 샌드박스, pi는 진짜이고 홈과 키와 모델 서버는 가짜다. **실제 키, 실제 Keychain, 실제 API는 쓰지 않았다.** 그래서 제품 `piecrust-session`이 키를 읽어 첫 대답을 받는 길은 아직 아무도 돌려 보지 않았다.
 
 TUI는 제품 바이너리 `piecrust`를 실제 터미널(PTY)에서 띄웠다. 바이너리는 자기 옆의 `piecrust-session`을 띄우므로, 그 자리에 가짜 바깥을 아는 시험용 세션 프로그램을 두었다. 제품에는 시험을 위한 스위치가 없다. GUI는 `piecrust-gui`와 같은 코드를 디스플레이 없이 돌렸다. 진짜 창으로는 세션을 열어 보지 않았다.
 
@@ -56,3 +56,16 @@ GUI의 메모리에는 화면을 PNG로 읽어 내는 버퍼 13.6 MB가 들어 �
 | 진짜 창에서의 한글 입력, 창 닫기, Finder에서 띄우기 | 소유자가 해 본다. Finder는 `PATH`에 node가 없을 수 있고, 그러면 창이 그렇게 말한다 |
 | 승인의 까닭 | pi에게 가는 거절의 까닭은 영어다. 화면은 자기 말로 적는다 |
 | 모델 고르기, 세션 지우기 | 없다 |
+
+## 5. Linux와 WSL2
+
+2026-12-24에 GitHub의 runner에서 돌렸다. Ubuntu 26.04 하나와, Windows Server 2025의 WSL2 안의 Ubuntu 26.04 하나다. **1절의 표에 있는 시험 11개가 두 곳에서 그대로 통과한다.** Ubuntu에서는 다섯 번 되풀이해도 같았다. 홈과 키와 모델 서버가 가짜인 것도 같다. 네이티브 Windows에는 세션이 없고, 화면이 WSL2를 가리킨다.
+
+| 무엇 | Linux에서 |
+|---|---|
+| 폴더의 파일을 읽는 git | `bwrap` 안에서 돈다. 워크스페이스는 읽기 전용이다. `.env`, 정책이 닫은 파일, socket, 사용자의 `.git`, 워크스페이스 안의 다른 저장소의 `.git`을 덮는다 |
+| 그 시험이 보는 것 | 보호 다섯 가지(읽기 전용, 비밀, 정책, `.git`, 다른 저장소)를 하나씩 빼면 `cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes`가 실패한다 |
+| commit의 작성자 | `PieCrust <piecrust@localhost>`. 이것이 없으면 이 시험의 첫 commit이 "Please tell me who you are"로 실패한다. macOS의 git은 계정과 컴퓨터의 이름으로 짓지만 Linux의 git은 대개 짓지 못한다 |
+| 창에 필요한 것 | WSL2의 Ubuntu에는 이미 다 있다. 진짜 창이 WSLg의 Wayland로 열렸다. X11로 열려면 `libxkbcommon-x11-0`이 더 필요하다 |
+
+확인하지 못한 것: 사람이 쓰는 Windows와 데스크탑 Linux, 한글 입력, 클립보드, 배율이 다른 화면, 화면을 다시 그리는 속도, Secret Service가 묻는 창.
