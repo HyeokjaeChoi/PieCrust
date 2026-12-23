@@ -88,6 +88,8 @@ fn cp01_refusal_waits_for_the_end_of_the_pack() {
     for start in [b"X".as_slice(), b"PACX", b"PACK\0\0\0\x03", b"0000"] {
         assert_eq!(pack().add(start), Err(Refusal::Pack), "{start:?}");
     }
+    // If nothing is counted, stop here and not after a checksum over 2 GiB.
+    assert_eq!(size([EMPTY_PACK.as_slice()]), Ok(32));
     // The system gives these bytes without memory behind them until somebody reads them.
     let zeros = vec![0; 2 << 30];
     let mut pack = pack();

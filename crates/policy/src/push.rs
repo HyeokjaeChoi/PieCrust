@@ -565,12 +565,16 @@ pub struct ReportReader {
 impl ReportReader {
     /// Takes the next piece of the decoded answer.
     pub fn read(&mut self, mut piece: &[u8]) {
-        while self.state != State::Broken && !piece.is_empty() {
+        loop {
             self.state = match (self.state, self.packets.next(&mut piece)) {
+                (_, Ok(None)) => return,
                 (State::Open, Ok(Some(Packet::Line(line)))) => self.band(&line),
                 (State::Open, Ok(Some(Packet::Flush))) => State::Ended,
-                (State::Open, Ok(None)) => State::Open,
-                _ => State::Broken,
+                (_, Ok(Some(_))) => State::Broken,
+                (_, Err(_)) => {
+                    self.state = State::Broken;
+                    return;
+                }
             };
         }
     }
@@ -601,7 +605,9 @@ impl ReportReader {
     /// from 400 to 499 says that the request was not accepted; after any other, nobody knows.
     pub fn finish(self, status: u16) -> (Outcome, Vec<u8>) {
         let outcome = match status {
-            200 if self.state == State::Ended => self.outcome().unwrap_or(Outcome::Unknown),
+            200 if self.state == State::Ended && self.packets.is_between() => {
+                self.outcome().unwrap_or(Outcome::Unknown)
+            }
             400..=499 => Outcome::Refused(format!("GitHub answered with status {status}")),
             _ => Outcome::Unknown,
         };
