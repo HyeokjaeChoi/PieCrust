@@ -23,7 +23,7 @@
 | CP-11 | 같은 기록을 재생하면 두 UI가 승인의 모든 필드를 실제로 그리고 같은 명령을 보낸다. 한 세션의 세션 프로세스는 하나다. UI가 둘이면 먼저 온 유효한 답만 효력이 있고 둘 다 같은 결과를 보인다. 다시 붙은 UI의 상태는 계속 붙어 있던 UI와 같다. 재시작 전의 답은 새 요청에 효력이 없다 | UI마다 다른 진실, 이중 답 | TUI buffer와 GUI 접근성 트리에서 필드마다 확인. client 둘을 붙이는 component 테스트. 잠금 테스트 | 임의 시점에 끊는 property, 두 답의 경합을 Quint로 | M2a 연결과 잠금, M3 두 답, M5 두 UI |
 | CP-12 | 한 사이클이 UI마다 끝까지 돈다 | 제품을 쓸 수 없다 | 실제 바이너리와 pi, 가짜 모델 서버와 git 서버 e2e | 예약된 실제 모델 시험 | M2b 대화, M3 TUI 승인, M5 GUI |
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
-| CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. 뿌리에서 호스트의 git을 부르는 `gh` 같은 이름은 거부한다. 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
+| CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도가 쓰이고 세션을 다시 열어도 남는다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 
@@ -33,7 +33,7 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 
 `scripts/check-repo-rules.sh tests`가 아래 표를 `cargo nextest list`와 비교한다. 이름이 하나라도 없으면 `gate.sh check`, `gate.sh full`, CI가 실패한다. 셋째 칸은 그 테스트가 있어야 하는 OS이고 `all`, `macos`, `linux`, `windows` 중 하나다. 읽을 수 없는 줄도 실패다. 마일스톤이 새 CP를 필수로 만들면 같은 PR에서 줄을 더한다.
 
-M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
+M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인수로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
 M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다. tunnel의 첫 TLS 메시지가 확인한 host를 부르는지는 `policy::tls`의 순수 함수가 정하고, 실제 도구가 보낸 hello로도 시험한다. 파일 descriptor가 떨어진 listener의 테스트는 자기를 낮은 한도로 다시 띄우므로 macOS와 Linux에만 있다.
@@ -267,6 +267,7 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | macos |
 | CP-04 | `cp04_program_inside_gets_the_raised_descriptor_limit` | macos |
 | CP-04 | `cp04_descriptor_without_a_mark_is_inherited` | macos |
+| CP-04 | `cp04_descriptor_that_a_library_opened_is_inherited` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
 | CP-05 | `cp05_refusal_does_not_say_what_is_in_the_way` | windows |
@@ -869,6 +870,10 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-14 | `cp14_program_is_found_somewhere_else_than_a_shell_finds_it` | all |
 | CP-14 | `cp14_program_that_the_sandbox_can_exchange_is_run` | all |
 | CP-14 | `cp14_script_runs_with_an_interpreter_that_the_sandbox_wrote` | all |
+| CP-14 | `cp14_file_is_run_by_a_shell_that_nobody_judged` | all |
+| CP-14 | `cp14_argument_leads_out_of_the_workspace_unseen` | all |
+| CP-02 | `cp02_question_is_longer_than_any_screen_takes` | all |
+| CP-14 | `cp14_program_that_runs_code_of_the_workspace_looks_harmless` | all |
 | CP-06 | `cp06_refusal_tells_the_sandbox_where_things_are_on_the_host` | all |
 | CP-14 | `cp14_output_is_taken_for_a_part_of_the_answer` | all |
 | CP-14 | `cp14_tool_and_policy_speak_differently` | all |
@@ -884,12 +889,20 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-02 | `cp02_inside_floods_the_user_with_commands` | all |
 | CP-14 | `cp14_question_does_not_show_what_would_run` | macos |
 | CP-14 | `cp14_question_does_not_show_what_would_run` | linux |
+| CP-14 | `cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs` | macos |
+| CP-14 | `cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs` | linux |
+| CP-14 | `cp14_link_in_an_argument_is_followed_to_another_end` | macos |
+| CP-14 | `cp14_link_in_an_argument_is_followed_to_another_end` | linux |
 | CP-14 | `cp14_command_that_cannot_run_is_asked_about` | macos |
 | CP-14 | `cp14_command_that_cannot_run_is_asked_about` | linux |
 | CP-14 | `cp14_program_that_a_shell_would_not_run_is_found` | macos |
 | CP-14 | `cp14_program_that_a_shell_would_not_run_is_found` | linux |
 | CP-01 | `cp01_command_that_changed_after_the_question_runs` | macos |
 | CP-01 | `cp01_command_that_changed_after_the_question_runs` | linux |
+| CP-01 | `cp01_argument_that_leads_elsewhere_than_the_question_said_is_used` | macos |
+| CP-01 | `cp01_argument_that_leads_elsewhere_than_the_question_said_is_used` | linux |
+| CP-08 | `cp08_command_starts_after_it_was_stopped` | macos |
+| CP-08 | `cp08_command_starts_after_it_was_stopped` | linux |
 | CP-02 | `cp02_command_is_asked_about_after_the_abort` | macos |
 | CP-02 | `cp02_command_is_asked_about_after_the_abort` | linux |
 | CP-03 | `cp03_command_without_a_known_end_is_told_as_done_or_failed` | macos |
@@ -934,3 +947,5 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-12 | `cp12_menu_offers_something_else_than_what_is_written` | all |
 | CP-12 | `cp12_message_does_something_else_than_it_says` | all |
 | CP-12 | `cp12_menu_picks_what_was_picked_for_other_letters` | all |
+| CP-14 | `cp14_empty_directory_lies_beside_the_policy` | macos |
+| CP-14 | `cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen` | macos |

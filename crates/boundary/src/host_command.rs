@@ -5,15 +5,17 @@
 //! is different then, nothing runs and the approval is spent.
 //!
 //! What still gets through: between the last look and the start a few milliseconds pass. Code
-//! in the sandbox can write to none of the places that are looked at, so only another program
-//! of the user could use them, and it needs no command for that. The empty directory of a
-//! command stays behind if the session process is killed meanwhile.
+//! in the sandbox can write to none of the places that lead to the program, so only another
+//! program of the user could use them, and it needs no command for that. The links that the
+//! arguments name are another matter: code in the sandbox can make one at any time, also while
+//! the command runs, and `piecrust_policy::host_command` says which are not seen at all. The
+//! empty directory of a command stays behind if the session process is killed meanwhile.
 
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, Metadata};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,11 +27,17 @@ use piecrust_policy::host_command::{
 use piecrust_sandbox::process_tree::{
     End, Finished, OUTPUT_LIMIT, Running, Stop as Line, Surroundings, run,
 };
-use tokio::sync::oneshot;
+use tokio::sync::oneshot::{self, error::TryRecvError};
 use tokio::task::spawn_blocking;
 
 /// More symlinks than any system follows on the way to one file.
 const LINKS: usize = 40;
+
+/// Where in the state directory the empty directories are made. Each has a parent of its own, so
+/// that `..` in one is empty as well and not the directory of `policy.toml`.
+const EMPTY: &str = "commands";
+/// The empty directory in its parent.
+const CWD: &str = "cwd";
 
 /// What a host command gets of the user's environment, and there is nothing else in it. None of
 /// it may come from the sandbox.
@@ -88,12 +96,11 @@ impl Commands {
         state_dir: PathBuf,
     ) -> io::Result<Self> {
         let not_text = || io::Error::other("a directory of the session is not UTF-8");
-        let mut own = own.to_vec();
-        own.push(&workspace);
-        let own: Option<Vec<&str>> = own.into_iter().map(Path::to_str).collect();
+        let own: Option<Vec<&str>> = own.iter().map(|path| path.to_str()).collect();
         let own = own.ok_or_else(not_text)?;
-        let reach =
-            Reach::new(policy, &own).map_err(|error| io::Error::other(error.to_string()))?;
+        let root = workspace.to_str().ok_or_else(not_text)?;
+        let reach = Reach::new(policy, root, &own);
+        let reach = reach.map_err(|error| io::Error::other(error.to_string()))?;
         Ok(Self {
             environment,
             reach,
@@ -106,7 +113,13 @@ impl Commands {
 
     /// Reads the disk.
     pub(crate) fn find(&self, request: &Request) -> Result<HostCommand, Refusal> {
-        request.find(&self.search_path(), &self.reach, look)
+        let from = match request.directory() {
+            Directory::Workspace => self.workspace.clone(),
+            // The one that will be made has another name in the middle, and nothing is below it.
+            Directory::Empty => self.state_dir.join(EMPTY).join("-").join(CWD),
+        };
+        let follow = |argument: &str| Some(way(&from, argument)?.places);
+        request.find(&self.search_path(), &self.reach, look, follow)
     }
 
     fn search_path(&self) -> SearchPath {
@@ -117,7 +130,12 @@ impl Commands {
     }
 
     /// The last look, and the start.
-    fn start(&self, approved: Approved<HostCommand>, request: &Request) -> Result<Run, NotRun> {
+    fn start(
+        &self,
+        approved: Approved<HostCommand>,
+        request: &Request,
+        stop: &mut oneshot::Receiver<Stop>,
+    ) -> Result<Run, NotRun> {
         if self.find(request).as_ref() != Ok(approved.value()) {
             let name = approved.value().program();
             return Err(format!("{name} is no longer what the user approved"));
@@ -142,6 +160,7 @@ impl Commands {
             home: &self.environment.home,
             language: self.environment.language.as_deref(),
         };
+        not_stopped(stop)?;
         let (running, line) = run(approved, &surroundings).map_err(|error| error.to_string())?;
         Ok(Run {
             running,
@@ -151,29 +170,33 @@ impl Commands {
     }
 
     /// Runs an approved command to its end, once. A word on `stop` ends it, and so does dropping
-    /// the other half of `stop` or this future.
+    /// the other half of `stop` or this future. If that comes before the start, nothing runs.
     pub(crate) async fn carry_out(
         self: Arc<Self>,
         approved: Approved<HostCommand>,
         request: Request,
-        stop: oneshot::Receiver<Stop>,
+        mut stop: oneshot::Receiver<Stop>,
     ) -> Ended {
+        if let Err(reason) = not_stopped(&mut stop) {
+            return Ended::not_run(&reason);
+        }
         // Of a thread that panicked nobody knows how far it came.
         let unknown = Finished {
             end: End::Unknown,
             output: Vec::new(),
             left_out: 0,
         };
-        let start = spawn_blocking(move || self.start(approved, &request));
+        let start = spawn_blocking(move || (self.start(approved, &request, &mut stop), stop));
+        let (run, stop) = match start.await {
+            Ok((Ok(run), stop)) => (run, stop),
+            Ok((Err(reason), _)) => return Ended::not_run(&reason),
+            Err(_) => return Ended::new(&unknown, Stop::Aborted),
+        };
         let Run {
             running,
             line,
             empty,
-        } = match start.await {
-            Ok(Ok(run)) => run,
-            Ok(Err(reason)) => return Ended::not_run(&reason),
-            Err(_) => return Ended::new(&unknown, Stop::Aborted),
-        };
+        } = run;
         let mut end = spawn_blocking(move || {
             let finished = running.wait();
             drop(empty);
@@ -202,13 +225,24 @@ impl Commands {
     }
 
     fn empty_directory(&self) -> io::Result<Empty> {
-        let name = format!("command-{:016x}", RandomState::new().hash_one(0_u8));
-        let path = self.state_dir.join(name);
-        if !path.to_str().is_some_and(|path| self.reach.spares(path)) {
+        let name = format!("{:016x}", RandomState::new().hash_one(0_u8));
+        let parent = self.state_dir.join(EMPTY).join(name);
+        if !parent.to_str().is_some_and(|path| self.reach.spares(path)) {
             return Err(io::Error::other("the sandbox could write in it"));
         }
-        private(&mut DirBuilder::new()).create(&path)?;
-        Ok(Empty(path))
+        let made = Empty(parent.join(CWD));
+        private(DirBuilder::new().recursive(true)).create(&made.0)?;
+        Ok(made)
+    }
+}
+
+/// Whether nobody has said yet that the command is to end.
+fn not_stopped(stop: &mut oneshot::Receiver<Stop>) -> Result<(), NotRun> {
+    match stop.try_recv() {
+        Err(TryRecvError::Empty) => Ok(()),
+        Ok(_) | Err(TryRecvError::Closed) => {
+            Err("the work was stopped before the start".to_owned())
+        }
     }
 }
 
@@ -220,14 +254,15 @@ struct Run {
     empty: Option<Empty>,
 }
 
-/// The directory of one command. It goes away with what the command left in it.
+/// The directory of one command. It goes away with its parent and with what the command left in
+/// them.
 #[derive(Debug)]
 struct Empty(PathBuf);
 
 impl Drop for Empty {
     fn drop(&mut self) {
         // Nobody reads it, whoever is still in there.
-        drop(fs::remove_dir_all(&self.0));
+        drop(self.0.parent().map(fs::remove_dir_all));
     }
 }
 
@@ -312,16 +347,44 @@ fn look(path: &str) -> Option<File> {
 /// Where every symlink on the way to an absolute path lies, and last where the path itself
 /// leads. `None` if nothing is there.
 fn places(path: &str) -> Option<Vec<String>> {
-    let mut rest: VecDeque<OsString> = names(Path::new(path));
-    let mut resolved = PathBuf::from("/");
+    let way = way(Path::new("/"), path)?;
+    way.is_there.then_some(way.places)
+}
+
+struct Way {
+    /// Where every symlink on it lies, and last where it ends.
+    places: Vec<String>,
+    is_there: bool,
+}
+
+/// Follows a path from this directory, which has no symlink above it. What is not there cannot
+/// be a link, so the way goes on behind it as the path spells it. `None` if it has too many
+/// links, or if a link could lie where nobody can look.
+fn way(from: &Path, path: &str) -> Option<Way> {
+    let path = Path::new(path);
+    let mut rest: VecDeque<OsString> = names(path);
+    let mut resolved = if path.is_absolute() {
+        PathBuf::from("/")
+    } else {
+        from.to_owned()
+    };
     let mut places = Vec::new();
+    let mut is_there = true;
     while let Some(name) = rest.pop_front() {
         if name == ".." {
             resolved.pop();
             continue;
         }
         let next = resolved.join(&name);
-        if !fs::symlink_metadata(&next).ok()?.is_symlink() {
+        let is_link = match fs::symlink_metadata(&next) {
+            Ok(found) => found.is_symlink(),
+            Err(error) if is_there && !hides_nothing(&error, &name) => return None,
+            Err(_) => {
+                is_there = false;
+                false
+            }
+        };
+        if !is_link {
             resolved = next;
             continue;
         }
@@ -337,7 +400,18 @@ fn places(path: &str) -> Option<Vec<String>> {
         rest = target.into_iter().chain(rest).collect();
     }
     places.push(resolved.to_str()?.to_owned());
-    Some(places)
+    Some(Way { places, is_there })
+}
+
+/// Whether the command, which starts as the same user, can find nothing under this name either.
+/// A path that is too long from the root on can be short enough from the working directory.
+fn hides_nothing(error: &io::Error, name: &OsStr) -> bool {
+    match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied => true,
+        ErrorKind::InvalidFilename => fs::symlink_metadata(Path::new("/").join(name))
+            .is_err_and(|error| error.kind() == ErrorKind::InvalidFilename),
+        _ => false,
+    }
 }
 
 /// The steps of a path from where it starts.
