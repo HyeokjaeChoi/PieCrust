@@ -267,6 +267,11 @@ fn cp12_gui_search_opens_another_session_or_another_place() {
     ui.chord(Key::Command('f'), COMMAND);
     ui.write("둘째");
     shows(&ui, "둘째", "1개 중 1번째");
+    ui.press(Key::Escape);
+    ui.write("/찾기");
+    ui.press(Key::Enter);
+    ui.write("셋째");
+    shows(&ui, "셋째", "1개 중 1번째");
 }
 
 #[test]
