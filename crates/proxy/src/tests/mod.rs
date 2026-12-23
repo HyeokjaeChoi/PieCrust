@@ -20,6 +20,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
@@ -52,6 +53,10 @@ impl Authority {
 
     /// A server that proves to be `name` under this authority.
     fn server(&self, name: &str) -> TlsAcceptor {
+        self.server_with(name, provider())
+    }
+
+    fn server_with(&self, name: &str, provider: Arc<CryptoProvider>) -> TlsAcceptor {
         let key = KeyPair::generate().unwrap();
         let issuer = Issuer::from_params(&self.params, &self.key);
         let certificate = CertificateParams::new(vec![name.to_owned()])
@@ -59,7 +64,7 @@ impl Authority {
             .signed_by(&key, &issuer)
             .unwrap();
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
-        let config = ServerConfig::builder_with_provider(provider())
+        let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()

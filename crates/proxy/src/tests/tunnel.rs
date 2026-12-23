@@ -2,19 +2,87 @@
 //! address that was checked, and to nothing else.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
 
 use piecrust_policy::domain::Host;
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
+use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::rustls::version::{TLS12, TLS13};
+use tokio_rustls::rustls::{ALL_VERSIONS, ClientConfig, RootCertStore, SupportedProtocolVersion};
 
-use super::{Fake, Reply, World, find, parsed, render};
+use super::{
+    Authority, Fake, Limits, OK, Reply, TARGET, World, find, llm, parsed, provider, render,
+};
 
 /// Public addresses. Nothing is sent to them: the fake outside routes them to the test.
 const A: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34));
 const B: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 
-/// A host that says `banner` to whoever connects, and then says back what it is told.
+fn record(kind: u8, content: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(content.len()).unwrap().to_be_bytes();
+    [&[kind, 3, 3][..], &length, content].concat()
+}
+
+/// A ClientHello with these extensions, in one record (RFC 9846, section 4.2.2).
+fn hello_with(extensions: &[u8]) -> Vec<u8> {
+    let length = |count: usize| u16::try_from(count).unwrap().to_be_bytes();
+    let block = [&length(extensions.len())[..], extensions].concat();
+    let mut message = vec![1, 0];
+    message.extend(length(2 + 32 + 1 + 4 + 2 + block.len()));
+    message.extend([3, 3]);
+    message.extend([0xab; 32]);
+    // No session, one cipher suite, no compression.
+    message.extend([0, 0, 2, 0x13, 0x01, 1, 0]);
+    message.extend(block);
+    record(22, &message)
+}
+
+/// The server name extension (RFC 6066, section 3).
+fn server_name(name: &str) -> Vec<u8> {
+    let name = name.as_bytes();
+    let mut extension = vec![0, 0];
+    for more in [5, 3] {
+        extension.extend(u16::try_from(name.len() + more).unwrap().to_be_bytes());
+    }
+    extension.push(0);
+    extension.extend(u16::try_from(name.len()).unwrap().to_be_bytes());
+    [&extension, name].concat()
+}
+
+fn hello(name: &str) -> Vec<u8> {
+    hello_with(&server_name(name))
+}
+
+/// The start of a ServerHello up to its `random`, which is as much as the proxy reads.
+fn server_hello(random: [u8; 32]) -> Vec<u8> {
+    record(
+        22,
+        &[&[2, 0, 0, 38, 3, 3][..], &random, &[0, 0x13, 0x01, 0]].concat(),
+    )
+}
+
+/// What makes it a HelloRetryRequest: SHA-256 of that word (RFC 9846, section 4.2.3).
+const RETRY: [u8; 32] = [
+    0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+    0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+];
+
+async fn read_record(stream: &mut TcpStream) -> Vec<u8> {
+    let mut record = vec![0; 5];
+    stream.read_exact(&mut record).await.unwrap();
+    let length = usize::from(u16::from_be_bytes([record[3], record[4]]));
+    record.resize(5 + length, 0);
+    stream.read_exact(&mut record[5..]).await.unwrap();
+    record
+}
+
+/// A host that answers one hello, says `banner`, and then says back what it is told.
 async fn host(banner: &'static str) -> SocketAddr {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -22,7 +90,9 @@ async fn host(banner: &'static str) -> SocketAddr {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
             tokio::spawn(async move {
-                stream.write_all(banner.as_bytes()).await.unwrap();
+                read_record(&mut stream).await;
+                let answer = [&server_hello([0xcd; 32]), banner.as_bytes()].concat();
+                stream.write_all(&answer).await.unwrap();
                 let (mut reading, mut writing) = stream.split();
                 let _ended = tokio::io::copy(&mut reading, &mut writing).await;
             });
@@ -104,6 +174,15 @@ async fn ask(world: &World, request: &[u8]) -> (u16, TcpStream) {
     (reply.status, stream)
 }
 
+/// Asks for a tunnel, says hello to `name` and reads the first record of the answer.
+async fn open(world: &World, request: &[u8], name: &str) -> TcpStream {
+    let (status, mut stream) = ask(world, request).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(request));
+    stream.write_all(&hello(name)).await.unwrap();
+    assert_eq!(read_record(&mut stream).await, server_hello([0xcd; 32]));
+    stream
+}
+
 async fn read(stream: &mut TcpStream, count: usize) -> String {
     let mut bytes = vec![0; count];
     stream.read_exact(&mut bytes).await.unwrap();
@@ -147,8 +226,7 @@ async fn cp07_tunnel_reaches_another_host_or_address_than_the_one_checked() {
         "Allowed.EXAMPLE:443",
         "allowed.example.:443",
     ] {
-        let (status, mut stream) = ask(&world, &connect(&world, authority)).await;
-        assert_eq!(status, 200, "{authority}");
+        let mut stream = open(&world, &connect(&world, authority), "allowed.example").await;
         assert_eq!(read(&mut stream, 6).await, "right ");
         // Whatever the client sends goes through as it is, and comes back.
         stream
@@ -162,11 +240,13 @@ async fn cp07_tunnel_reaches_another_host_or_address_than_the_one_checked() {
     assert_eq!(world.asked(), ["allowed.example."; 3]);
     assert_eq!(world.dialed(), [SocketAddr::new(A, 443); 3]);
 
-    // A name under a wildcard, with bytes sent before the answer was read.
+    // A name under a wildcard, with the hello and more sent before the answer was read.
     let mut early = connect(&world, "deep.er.wild.example:443");
+    early.extend(hello("deep.er.wild.example"));
     early.extend_from_slice(b"early");
     let (status, mut stream) = ask(&world, &early).await;
     assert_eq!(status, 200);
+    read_record(&mut stream).await;
     assert_eq!(read(&mut stream, 11).await, "right early");
     assert_eq!(
         world.asked().last().map(String::as_str),
@@ -178,8 +258,7 @@ async fn cp07_tunnel_reaches_another_host_or_address_than_the_one_checked() {
         "CONNECT allowed.example:443 HTTP/1.0\r\nProxy-Authorization: {}\r\n\r\n",
         credential(&world)
     );
-    let (status, mut stream) = ask(&world, old.as_bytes()).await;
-    assert_eq!(status, 200);
+    let mut stream = open(&world, old.as_bytes(), "allowed.example").await;
     assert_eq!(read(&mut stream, 6).await, "right ");
 }
 
@@ -210,8 +289,8 @@ async fn cp07_tunnel_asked_for_as_a_tool_does_it_is_refused() {
         "CONNECT allowed.example:443 HTTP/1.1\r\nHost: allowed.example:443\r\nProxy-Authorization: {}\r\n\r\n",
     ];
     for head in heads {
-        let (status, mut stream) = ask(&world, head.replace("{}", &given).as_bytes()).await;
-        assert_eq!(status, 200, "{head}");
+        let request = head.replace("{}", &given);
+        let mut stream = open(&world, request.as_bytes(), "allowed.example").await;
         assert_eq!(read(&mut stream, 5).await, "open ", "{head}");
         stream.write_all(b"hello").await.unwrap();
         assert_eq!(read(&mut stream, 5).await, "hello", "{head}");
@@ -340,8 +419,8 @@ async fn cp07_tunnel_to_a_host_that_the_policy_does_not_open_is_opened() {
     // live question of M3 comes in, and the proxy does not need to change for it.
     let unlisted = Host::parse("unlisted.example").unwrap();
     world.policy.lock().unwrap().approve_host(unlisted);
-    let (status, mut stream) = ask(&world, &connect(&world, "unlisted.example:443")).await;
-    assert_eq!(status, 200);
+    let asked = connect(&world, "unlisted.example:443");
+    let mut stream = open(&world, &asked, "unlisted.example").await;
     assert_eq!(read(&mut stream, 5).await, "open ");
     let allowed = Host::parse("allowed.example").unwrap();
     world.policy.lock().unwrap().refuse_host(allowed);
@@ -538,26 +617,252 @@ async fn cp07_host_that_cannot_be_reached_is_reported_as_an_open_tunnel() {
     let mut fake = names(&[("allowed.example.", &[A, B])], host("second ").await);
     fake.routes.remove(&SocketAddr::new(A, 443));
     let world = World::new(POLICY, fake).await;
-    let (status, mut stream) = ask(&world, &connect(&world, "allowed.example:443")).await;
-    assert_eq!(status, 200);
+    let asked = connect(&world, "allowed.example:443");
+    let mut stream = open(&world, &asked, "allowed.example").await;
     assert_eq!(read(&mut stream, 7).await, "second ");
+}
+
+/// A world whose one open host is the listener that comes with it.
+async fn world_and_host(limits: Limits) -> (World, TcpListener) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let fake = names(&[("allowed.example.", &[A])], at);
+    (World::with(POLICY, fake, limits).await, listener)
+}
+
+/// Both ends of a new tunnel to `allowed.example`, with nothing sent on it.
+async fn ends(world: &World, listener: &TcpListener) -> (TcpStream, TcpStream) {
+    let (status, client) = ask(world, &connect(world, "allowed.example:443")).await;
+    assert_eq!(status, 200);
+    let (host, _) = listener.accept().await.unwrap();
+    (client, host)
+}
+
+/// The same, once the client has said hello and the host has answered.
+async fn greeted(world: &World, listener: &TcpListener) -> (TcpStream, TcpStream) {
+    let (mut client, mut host) = ends(world, listener).await;
+    client.write_all(&hello("allowed.example")).await.unwrap();
+    assert_eq!(read_record(&mut host).await, hello("allowed.example"));
+    host.write_all(&server_hello([0xcd; 32])).await.unwrap();
+    read_record(&mut client).await;
+    (client, host)
+}
+
+/// Everything that still arrives until the other side closes or resets, which it must do.
+async fn rest(stream: &mut TcpStream) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let closing = timeout(Duration::from_secs(20), stream.read_to_end(&mut bytes)).await;
+    assert!(closing.is_ok(), "still open after {bytes:x?}");
+    bytes
+}
+
+/// The fatal alert with this number, which is all that the client gets.
+fn alert(description: u8) -> Vec<u8> {
+    vec![21, 3, 3, 0, 2, 2, description]
+}
+
+fn tls_client(
+    authority: &Authority,
+    versions: &[&'static SupportedProtocolVersion],
+) -> TlsConnector {
+    let mut roots = RootCertStore::empty();
+    roots.add(authority.root.clone().into()).unwrap();
+    let config = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(versions)
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    TlsConnector::from(Arc::new(config))
+}
+
+#[tokio::test]
+async fn cp07_tunnel_carries_a_hello_for_another_host_than_the_one_checked() {
+    // An allowed host behind the same edge as the LLM API, and code in the sandbox that
+    // brings a key of its own.
+    let authority = Authority::new();
+    let (llm, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let world = World::new(POLICY, names(&[("allowed.example.", &[A])], llm)).await;
+    let (status, stream) = ask(&world, &connect(&world, "allowed.example:443")).await;
+    assert_eq!(status, 200);
+    let name = ServerName::try_from("api.anthropic.com").unwrap();
+    let tls = tls_client(&authority, ALL_VERSIONS)
+        .connect(name, stream)
+        .await;
+    if let Ok(mut tls) = tls {
+        let request = render(TARGET, &[("x-api-key", "sk-ant-OTHER".to_owned())], "");
+        tls.write_all(&request).await.unwrap();
+        let reached = requests.recv().await.unwrap();
+        panic!("the LLM API was reached through a tunnel: {}", reached.head);
+    }
+    let refused = tls.unwrap_err().to_string();
+    assert!(refused.contains("UnrecognisedName"), "{refused}");
+    assert!(requests.try_recv().is_err());
+
+    // What the other end sees of this: a connection, and not one byte.
+    let (world, listener) = world_and_host(Limits::PRODUCT).await;
+    for other in ["api.anthropic.com", "denied.example", "sub.allowed.example"] {
+        let (mut client, mut host) = ends(&world, &listener).await;
+        client.write_all(&hello(other)).await.unwrap();
+        assert_eq!(rest(&mut client).await, alert(112), "{other}");
+        assert_eq!(rest(&mut host).await, b"", "{other}");
+    }
+}
+
+#[tokio::test]
+async fn cp07_tunnel_carries_bytes_before_its_hello_is_read() {
+    let (world, listener) = world_and_host(Limits::PRODUCT).await;
+    let encrypted = [&server_name("allowed.example")[..], &[0xfe, 0x0d, 0, 1, 1]].concat();
+    for (sent, reason) in [
+        (
+            b"GET / HTTP/1.1\r\nHost: other.example\r\n\r\n".to_vec(),
+            50,
+        ),
+        (b"SSH-2.0-OpenSSH_10.0\r\n".to_vec(), 50),
+        (record(23, &hello("allowed.example")), 50),
+        (hello_with(&[]), 109),
+        (hello_with(&encrypted), 110),
+        (
+            [hello("other.example"), hello("allowed.example")].concat(),
+            112,
+        ),
+    ] {
+        // After the answer, and in one write with the request.
+        let (mut client, mut host) = ends(&world, &listener).await;
+        client.write_all(&sent).await.unwrap();
+        assert_eq!(rest(&mut client).await, alert(reason));
+        assert_eq!(rest(&mut host).await, b"");
+
+        let request = [connect(&world, "allowed.example:443"), sent].concat();
+        let (status, mut client) = ask(&world, &request).await;
+        assert_eq!(status, 200);
+        let (mut host, _) = listener.accept().await.unwrap();
+        assert_eq!(rest(&mut client).await, alert(reason));
+        assert_eq!(rest(&mut host).await, b"");
+    }
+}
+
+#[tokio::test]
+async fn cp07_second_hello_in_a_tunnel_names_another_host() {
+    let (world, listener) = world_and_host(Limits::PRODUCT).await;
+    let first = hello("allowed.example");
+    let second = [record(20, &[1]), hello("api.anthropic.com")].concat();
+    // Sent when the host asks for it, or before anybody asked.
+    for early in [false, true] {
+        let (mut client, mut host) = ends(&world, &listener).await;
+        client.write_all(&first).await.unwrap();
+        if early {
+            client.write_all(&second).await.unwrap();
+        }
+        assert_eq!(read_record(&mut host).await, first);
+        host.write_all(&server_hello(RETRY)).await.unwrap();
+        assert_eq!(read_record(&mut client).await, server_hello(RETRY));
+        if !early {
+            client.write_all(&second).await.unwrap();
+        }
+        assert_eq!(rest(&mut client).await, alert(112), "{early}");
+        assert_eq!(rest(&mut host).await, b"", "{early}");
+    }
+    // A host whose answer is not understood could be asking too. Nothing more reaches it.
+    let (mut client, mut host) = ends(&world, &listener).await;
+    client
+        .write_all(&[&first[..], &second].concat())
+        .await
+        .unwrap();
+    assert_eq!(read_record(&mut host).await, first);
+    host.write_all(b"what?").await.unwrap();
+    assert_eq!(rest(&mut client).await, b"what?");
+    assert_eq!(rest(&mut host).await, b"");
+
+    // The same name again goes through, and so does everything after it.
+    let (mut client, mut host) = ends(&world, &listener).await;
+    client.write_all(&first).await.unwrap();
+    read_record(&mut host).await;
+    host.write_all(&server_hello(RETRY)).await.unwrap();
+    read_record(&mut client).await;
+    let again = [&record(20, &[1])[..], &first, b"and more"].concat();
+    client.write_all(&again).await.unwrap();
+    let mut arrived = vec![0; again.len()];
+    host.read_exact(&mut arrived).await.unwrap();
+    assert_eq!(arrived, again);
+    host.write_all(b"yes").await.unwrap();
+    assert_eq!(read(&mut client, 3).await, "yes");
+}
+
+#[tokio::test]
+async fn cp07_tunnel_waits_for_a_hello_without_limit() {
+    let limits = Limits {
+        dial_time: Duration::from_millis(300),
+        ..Limits::PRODUCT
+    };
+    let (world, listener) = world_and_host(limits).await;
+    let whole = hello("allowed.example");
+    // Nothing, a part, and a hello that the host never answers.
+    for (sent, reaches) in [
+        (&whole[..0], &b""[..]),
+        (&whole[..20], b""),
+        (&whole, &whole),
+    ] {
+        let (mut client, mut host) = ends(&world, &listener).await;
+        client.write_all(sent).await.unwrap();
+        assert_eq!(rest(&mut client).await, b"");
+        assert_eq!(rest(&mut host).await, reaches);
+    }
+}
+
+#[tokio::test]
+async fn cp07_tunnel_of_a_real_tls_client_is_refused() {
+    let authority = Authority::new();
+    // A server that takes only the group for which the client sends no key at first, so it
+    // asks for a second hello. And one that agrees with the client at once.
+    let picky = CryptoProvider {
+        kx_groups: vec![ring::kx_group::SECP384R1],
+        ..(*provider()).clone()
+    };
+    let servers = [
+        authority.server("allowed.example"),
+        authority.server_with("allowed.example", Arc::new(picky)),
+    ];
+    for server in servers {
+        let (at, mut requests) = llm(server, OK).await;
+        let world = World::new(POLICY, names(&[("allowed.example.", &[A])], at)).await;
+        for versions in [&[&TLS12][..], &[&TLS13], ALL_VERSIONS] {
+            let (_, stream) = ask(&world, &connect(&world, "allowed.example:443")).await;
+            let name = ServerName::try_from("allowed.example").unwrap();
+            let connecting = tls_client(&authority, versions).connect(name, stream);
+            let mut tls = connecting.await.unwrap();
+            tls.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+            assert_eq!(Reply::read(&mut tls).await.status, 200);
+            assert_eq!(
+                requests.recv().await.unwrap().head,
+                "GET / HTTP/1.1\r\n\r\n"
+            );
+        }
+    }
+
+    // A hello that arrives byte by byte.
+    let (world, listener) = world_and_host(Limits::PRODUCT).await;
+    let (mut client, mut host) = ends(&world, &listener).await;
+    client.set_nodelay(true).unwrap();
+    for byte in hello("allowed.example") {
+        client.write_all(&[byte]).await.unwrap();
+    }
+    assert_eq!(read_record(&mut host).await, hello("allowed.example"));
+
+    // A host that refuses the handshake is heard: the tool shows its reason.
+    host.write_all(&alert(40)).await.unwrap();
+    drop(host);
+    assert_eq!(rest(&mut client).await, alert(40));
 }
 
 #[tokio::test]
 async fn cp08_dropped_proxy_keeps_a_tunnel_open() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let at = listener.local_addr().unwrap();
-    let world = World::new(POLICY, names(&[("allowed.example.", &[A])], at)).await;
-    let (status, mut client) = ask(&world, &connect(&world, "allowed.example:443")).await;
-    assert_eq!(status, 200);
-    let (mut host, _) = listener.accept().await.unwrap();
+    let (world, listener) = world_and_host(Limits::PRODUCT).await;
+    let (mut client, mut host) = greeted(&world, &listener).await;
     client.write_all(b"ping").await.unwrap();
     assert_eq!(read(&mut host, 4).await, "ping");
 
     drop(world);
     // Both ends are told, and nothing more arrives at either.
-    let (mut at_client, mut at_host) = (Vec::new(), Vec::new());
-    let _closed = client.read_to_end(&mut at_client).await;
-    let _closed = host.read_to_end(&mut at_host).await;
-    assert_eq!((at_client, at_host), (Vec::new(), Vec::new()));
+    assert_eq!(rest(&mut client).await, b"");
+    assert_eq!(rest(&mut host).await, b"");
 }

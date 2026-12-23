@@ -86,7 +86,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use piecrust_policy::Policy;
 use secrecy::{ExposeSecret, SecretString};
-use tokio::io::{AsyncWriteExt, copy_bidirectional};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
@@ -98,6 +98,7 @@ use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+use crate::tunnel::Tunnel;
 
 /// What one session's proxy works with.
 #[derive(Debug)]
@@ -285,15 +286,9 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, _slot: OwnedSemaphorePerm
     let Parts { io, read_buf, .. } = connection.into_parts();
     let mut client = io.into_inner();
 
-    let host = tunnel.lock().ok().and_then(|mut host| host.take());
-    if let Some(mut host) = host {
-        // Carries bytes both ways until either side closes, first what the client sent
-        // right behind its request. Inside is the client's TLS with the host, unread.
-        if host.write_all(&read_buf).await.is_ok() {
-            // An error here is one side going away, which is how every tunnel ends.
-            let _ended = copy_bidirectional(&mut client, &mut host).await;
-        }
-        return;
+    let tunnel = tunnel.lock().ok().and_then(|mut tunnel| tunnel.take());
+    if let Some(tunnel) = tunnel {
+        tunnel.carry(&shared, &mut client, &read_buf).await;
     }
     // Closing while the client still sends resets the connection, and the answer can be
     // lost with it. So the client is told that nothing more comes, and what it sends is
@@ -307,7 +302,7 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, _slot: OwnedSemaphorePerm
 
 async fn answer(
     shared: &Shared,
-    tunnel: &Mutex<Option<TcpStream>>,
+    tunnel: &Mutex<Option<Tunnel>>,
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
     Ok(route(shared, tunnel, request)
@@ -317,7 +312,7 @@ async fn answer(
 
 async fn route(
     shared: &Shared,
-    tunnel: &Mutex<Option<TcpStream>>,
+    tunnel: &Mutex<Option<Tunnel>>,
     request: Request<Incoming>,
 ) -> Result<Answer, Answer> {
     // A browser adds `Origin` to what a page makes it send. Nothing in the sandbox does.
@@ -362,10 +357,10 @@ async fn route(
             let message = "PieCrust needs the session token as Proxy-Authorization";
             return Err(refusal(StatusCode::PROXY_AUTHENTICATION_REQUIRED, message));
         }
-        let host = tunnel::connect(shared, &authority).await?;
+        let opened = tunnel::connect(shared, &authority).await?;
         // The tunnel runs on this connection once hyper has written the answer.
         match tunnel.lock() {
-            Ok(mut tunnel) => *tunnel = Some(host),
+            Ok(mut tunnel) => *tunnel = Some(opened),
             Err(_) => {
                 return Err(refusal(
                     StatusCode::BAD_GATEWAY,
