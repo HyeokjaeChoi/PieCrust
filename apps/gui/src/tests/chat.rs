@@ -1,3 +1,4 @@
+use piecrust_core::Block;
 use piecrust_core::status::Order;
 
 use super::*;
@@ -332,6 +333,34 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
          원인은 split('\\n')이 Windows 줄바꿈의 \\r을 남긴 것입니다.\n\n\
          src/parser.rs에서 lines()로 바꿨고, 이제 테스트 셋이 모두 통과합니다."
     );
+}
+
+#[test]
+fn cp12_gui_copy_of_a_korean_answer_is_not_what_was_written() {
+    let answer = "저장소의 `parser`를 고쳤고 **테스트**도 통과합니다.";
+    let mut ui = Ui::after(USUAL, fixtures::message(&[Block::Answer(answer.into())]));
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let drawn = ui.window.elements().into_iter().find(|element| {
+        let text = element.text.as_deref();
+        text.is_some_and(|text| text.contains('\u{2060}'))
+    });
+    // The joiners that keep the words whole are in what is drawn.
+    let [x, y, _, _] = drawn.expect("an answer with joiners").rect;
+    ui.window.pointer_move(x + 4.0, y + 8.0);
+    ui.window.pointer_down(x + 4.0, y + 8.0);
+    ui.window.pointer_up(x + 4.0, y + 8.0);
+    ui.settle();
+    ui.chord(Key::Command('a'), COMMAND);
+    ui.chord(Key::Command('c'), COMMAND);
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "저장소의 parser를 고쳤고 테스트도 통과합니다."
+    );
+    // What is looked for is still found.
+    ui.chord(Key::Command('f'), COMMAND);
+    ui.write("통과합니다");
+    assert!(ui.shows("1개 중 1번째"), "{:?}", ui.texts());
 }
 
 #[test]

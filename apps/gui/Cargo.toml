@@ -23,6 +23,8 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b
   "x11",           # Wayland needs no feature
 ] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = ["extra-widgets", "markdown", "menu"] }
+# The parser that the Markdown of rune-kit uses, to tell its words from its code and its syntax.
+rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.1.0" }
 # The arguments of a tool call.
 serde_json = "1.0.157"
 

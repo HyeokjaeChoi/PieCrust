@@ -12,7 +12,7 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent,
     Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx,
-    arrives, boxed, button, col, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
+    arrives, boxed, button, col, copies_words, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
     paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
@@ -199,7 +199,7 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
 
 fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
     let of_row = Row { k: k.clone(), port };
-    let rows = col()
+    let rows = copies_words(col())
         .w_full()
         .selection_group(true)
         .caret_browsing(true)

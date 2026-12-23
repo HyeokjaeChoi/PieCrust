@@ -23,7 +23,7 @@ pub(crate) use parts::{
     keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
     tag, unfolding, waits_for_another,
 };
-pub(crate) use prose::prose;
+pub(crate) use prose::{copies_words, prose};
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
