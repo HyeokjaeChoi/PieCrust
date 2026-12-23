@@ -127,6 +127,8 @@ mod os;
 #[cfg(target_os = "macos")]
 mod profile;
 #[cfg(target_os = "macos")]
+mod remove;
+#[cfg(target_os = "macos")]
 mod start;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
@@ -139,9 +141,13 @@ pub use linux::{
     harden_process, inside, refusal_without,
 };
 #[cfg(target_os = "macos")]
+pub use remove::remove;
+#[cfg(target_os = "macos")]
 pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub use unsupported::{Cleared, Running, check, clear, harden_process, inside, refusal_without};
+pub use unsupported::{
+    Cleared, Running, check, clear, harden_process, inside, refusal_without, remove,
+};
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
 /// every name in the case and form it is stored in. Of a path that is not there, the part that

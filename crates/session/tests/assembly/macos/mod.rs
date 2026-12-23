@@ -38,6 +38,11 @@ tests! {
         cp07_host_outside_the_policy_file_is_reached_from_a_session;
     cp08:
         cp08_descendant_outlives_a_killed_turn
+        cp08_files_of_a_killed_session_stay
+        cp08_stopped_session_process_leaves_something_behind
+        cp08_dropped_session_leaves_its_files
+        cp08_files_of_a_session_outlive_it
+        cp08_session_gets_a_port_that_a_survivor_knows
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
         cp08_command_that_outran_the_kill_lives_on_after_an_abort

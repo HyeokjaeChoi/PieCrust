@@ -11,7 +11,7 @@
 //! let mut started = piecrust_boundary::start(start).await?;
 //! let (stdin, stdout, stderr) = (started.stdin.take(), started.stdout.take(), started.stderr.take());
 //! // ... talk to pi over the three pipes ...
-//! let ended = started.end(); // blocks until nothing is left: call it off the runtime
+//! let (ended, not_removed) = started.end(); // blocks until nothing is left: call it off the runtime
 //! # Ok(()) }
 //! ```
 //!
@@ -22,11 +22,14 @@
 //!    disk. No file is the empty policy of ADR 0006. A file that is not understood refuses.
 //! 3. The common git directory of the workspace is found. A linked worktree counts only if the
 //!    repository it names lists this very worktree.
-//! 4. A new session directory is made in [`Start::run_dir`], for this user only.
+//! 4. A new session directory is made in [`Start::run_dir`], for this user only, and locked until
+//!    the session is over. Directories there that nobody holds were left by session processes that
+//!    were killed. They are removed.
 //! 5. `piecrust_sandbox::check` judges where everything lies.
 //! 6. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
 //!    nothing that is known to be refused gets here.
-//! 7. The proxy listens, with a new port and a new token.
+//! 7. The proxy listens, with a new port and a new token. The port is none that something inside
+//!    an earlier sandbox may still know.
 //! 8. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
 //! 9. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
 //!
@@ -37,15 +40,17 @@
 //!
 //! # What still gets through
 //!
-//! - A session process that is killed leaves its session directory behind, readable by this
-//!   user only. It holds pi's own record of the conversation and a token that died with the
-//!   proxy. Nothing sweeps such directories yet.
+//! - A session process that is killed leaves its session directory behind until the next start,
+//!   readable by this user only. It holds pi's own record of the conversation and a token that
+//!   died with the proxy.
 //! - Everything `piecrust_sandbox` lists.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod run_dir;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
 
@@ -59,8 +64,10 @@ use secrecy::SecretString;
 
 #[cfg(target_os = "macos")]
 pub use macos::{Started, harden, llm_key, start};
+#[cfg(target_os = "macos")]
+pub use run_dir::NotRemoved;
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{Started, harden, llm_key, start};
+pub use unsupported::{NotRemoved, Started, harden, llm_key, start};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";
