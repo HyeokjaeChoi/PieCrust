@@ -647,6 +647,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-11 | `cp11_answer_goes_over_a_link_that_did_not_bring_the_question` | macos |
 | CP-11 | `cp11_question_or_its_answer_reaches_only_some_uis` | macos |
 | CP-01 | `cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice` | macos |
+| CP-01 | `cp01_yes_to_one_session_sends_the_push_of_another` | macos |
 | CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
 | CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |

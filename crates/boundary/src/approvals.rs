@@ -51,6 +51,7 @@ mod tests;
 
 use crate::journal::{Journal, OpenError};
 
+use piecrust_protocol::SessionId;
 pub use piecrust_protocol::approval::{Answer, Ending, Event, Question, RequestId, What};
 
 /// Brings the commits of the session into the user's repository, and says whether this one is there
@@ -85,6 +86,7 @@ const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자
 /// The approvals of one session. Every clone may do the same.
 #[derive(Debug, Clone)]
 pub struct Approvals {
+    session: SessionId,
     commands: mpsc::Sender<Command>,
     next_ui: Arc<AtomicU64>,
     waiting: watch::Receiver<usize>,
@@ -107,6 +109,7 @@ pub struct Ui {
 /// What a UI answers with, for a task that does not read its events.
 #[derive(Debug, Clone)]
 pub struct Answers {
+    session: SessionId,
     ui: UiId,
     commands: mpsc::Sender<Command>,
 }
@@ -124,10 +127,11 @@ enum Command {
 }
 
 impl Approvals {
-    /// Opens the journal of the session, which blocks for a moment, and takes the questions of
+    /// Opens the journal of this session, which blocks for a moment, and takes the questions of
     /// its proxy from then on. `policy` is the one that the proxy reads. Call it inside the
     /// runtime that the proxy lives on.
     pub fn start(
+        session: SessionId,
         journal: &Path,
         policy: Arc<Mutex<Policy>>,
         questions: mpsc::Receiver<Request>,
@@ -138,7 +142,8 @@ impl Approvals {
             Ok(policy) => Journal::open(journal, &policy)?,
             Err(_) => return Err(io::Error::other("the policy is lost").into()),
         };
-        let hands = Hands::new(Arc::new(Mutex::new(journal)), policy, bring_out, wait);
+        let journal = Arc::new(Mutex::new(journal));
+        let hands = Hands::new(session, journal, policy, bring_out, wait);
         Ok(drive(state, hands, questions))
     }
 
@@ -151,6 +156,7 @@ impl Approvals {
         Ui {
             events,
             answers: Answers {
+                session: self.session.clone(),
                 ui: id,
                 commands: self.commands.clone(),
             },
@@ -197,8 +203,11 @@ impl Ui {
 
 impl Answers {
     /// Answers the question on the screen, with the number of unknown results it was drawn with.
-    /// An answer to any other question changes nothing.
+    /// An answer to any other question changes nothing, also if it is one of another session.
     pub async fn answer(&self, id: RequestId, unknown: usize, answer: Answer) {
+        if id.session != self.session {
+            return;
+        }
         let command = Command::Answer {
             ui: self.ui,
             id: rules::RequestId {
@@ -216,8 +225,9 @@ impl Answers {
 }
 
 /// The name of a request as the UIs know it.
-fn sent(id: rules::RequestId) -> RequestId {
+fn sent(session: &SessionId, id: rules::RequestId) -> RequestId {
     RequestId {
+        session: session.clone(),
         process: id.process,
         number: id.number,
     }
@@ -266,6 +276,7 @@ struct Open {
 
 /// Everything that [`carry_out`](Self::carry_out) works with.
 struct Hands {
+    session: SessionId,
     journal: Arc<Mutex<Journal>>,
     policy: Arc<Mutex<Policy>>,
     bring_out: BringOut,
@@ -296,6 +307,7 @@ fn drive(
 ) -> (Approvals, Driver) {
     let (commands, received) = mpsc::channel(16);
     let approvals = Approvals {
+        session: hands.session.clone(),
         commands,
         next_ui: Arc::default(),
         waiting: hands.waiting.subscribe(),
@@ -377,12 +389,14 @@ fn handle(state: &mut rules::Approvals, hands: &mut Hands, event: rules::Event) 
 
 impl Hands {
     fn new(
+        session: SessionId,
         journal: Arc<Mutex<Journal>>,
         policy: Arc<Mutex<Policy>>,
         bring_out: BringOut,
         wait: Duration,
     ) -> Self {
         Self {
+            session,
             journal,
             policy,
             bring_out,
@@ -399,13 +413,18 @@ impl Hands {
         }
     }
 
+    /// The name of a request as the UIs know it.
+    fn sent(&self, id: rules::RequestId) -> RequestId {
+        sent(&self.session, id)
+    }
+
     fn attach(
         &mut self,
         ui: UiId,
         events: mpsc::Sender<Event>,
         state: &rules::Approvals,
     ) -> rules::Event {
-        let unknown = list(state.unknown());
+        let unknown = list(&self.session, state.unknown());
         let first = (!unknown.is_empty()).then_some(Event::Unknown(unknown));
         let broken = self.broken.clone().map(Event::CannotRecord);
         for event in first.into_iter().chain(broken) {
@@ -524,7 +543,7 @@ impl Hands {
                 let has_it = self.open.get(&id).is_none_or(|open| open.has_it);
                 let unseen = (!has_it).then(|| NOT_BROUGHT.to_owned());
                 let question = Question {
-                    id: sent(id),
+                    id: self.sent(id),
                     what: what(&action),
                     warnings: unseen.into_iter().chain(warnings(&action)).collect(),
                     unknown,
@@ -537,7 +556,7 @@ impl Hands {
                 if let Some(open) = self.open.get_mut(&id) {
                     open.approved = true;
                 }
-                self.tell_all(&Event::Approved(sent(id)));
+                self.tell_all(&Event::Approved(self.sent(id)));
             }
             Effect::Record(record) => {
                 let journal = Arc::clone(&self.journal);
@@ -577,8 +596,8 @@ impl Hands {
                 }
             }
             Effect::Announce { id, settlement } => self.settle(id, settlement),
-            Effect::CannotApprove { ui, id } => self.tell(ui, Event::NotCounted(sent(id))),
-            Effect::AbortTooLate(id) => self.tell_all(&Event::TooLate(sent(id))),
+            Effect::CannotApprove { ui, id } => self.tell(ui, Event::NotCounted(self.sent(id))),
+            Effect::AbortTooLate(id) => self.tell_all(&Event::TooLate(self.sent(id))),
             Effect::RepairRecording(number) => self.repair(number, Duration::ZERO),
         }
         // A UI whose queue is full now has heard its last.
@@ -687,7 +706,7 @@ impl Hands {
         }
         let ending = ending(settlement, failure);
         self.tell_all(&Event::Ended {
-            id: sent(id),
+            id: self.sent(id),
             ending,
         });
     }
@@ -757,16 +776,20 @@ fn refuse(request: Request, reason: &'static str) {
 
 /// What ran or may have run and nobody knows how it went, if the journal did not open and says
 /// so.
-pub fn unknown(error: &OpenError) -> Vec<(RequestId, What)> {
+pub fn unknown(session: &SessionId, error: &OpenError) -> Vec<(RequestId, What)> {
     match error {
-        OpenError::Full { unknown } => list(unknown),
+        OpenError::Full { unknown } => list(session, unknown),
         _ => Vec::new(),
     }
 }
 
-fn list(actions: &BTreeMap<rules::RequestId, Action>) -> Vec<(RequestId, What)> {
+fn list(
+    session: &SessionId,
+    actions: &BTreeMap<rules::RequestId, Action>,
+) -> Vec<(RequestId, What)> {
     let list = actions.iter();
-    list.map(|(id, action)| (sent(*id), what(action))).collect()
+    list.map(|(id, action)| (sent(session, *id), what(action)))
+        .collect()
 }
 
 fn what(action: &Action) -> What {

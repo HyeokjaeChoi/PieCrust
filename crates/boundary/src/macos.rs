@@ -180,6 +180,7 @@ pub async fn start(start: Start) -> Result<Started, NotStarted> {
 /// `earlier` gets what became of sessions that are over, whatever becomes of this one.
 async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal> {
     let Start {
+        session,
         workspace,
         state_dir,
         journal,
@@ -238,11 +239,18 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         commits.has(commit)
     });
     let (approvals, driver) = part(move || {
-        let approving = Approvals::start(&journal, shared, asked, bring_out, approvals::WAIT);
+        let approving = Approvals::start(
+            session.clone(),
+            &journal,
+            shared,
+            asked,
+            bring_out,
+            approvals::WAIT,
+        );
         approving.map_err(|error| Refusal::Approvals {
             journal,
             problem: error.to_string(),
-            unknown: approvals::unknown(&error),
+            unknown: approvals::unknown(&session, &error),
         })
     })
     .await?;

@@ -10,6 +10,12 @@ async fn cp11_question_needs_a_ui_that_is_there_or_is_answered_twice() {
     let mut early = session.approvals.attach().await;
     let git = outer.git(&PUSH);
     let shown = asked(&mut early).await;
+    // The first question of another session has the same numbers.
+    let elsewhere = RequestId {
+        session: SessionId::new(2),
+        ..shown.id.clone()
+    };
+    early.answer(elsewhere, 0, Answer::Approve).await;
     drop(early);
     let mut waiting = session.approvals.waiting();
     assert_eq!(*waiting.borrow(), 1);
@@ -19,13 +25,13 @@ async fn cp11_question_needs_a_ui_that_is_there_or_is_answered_twice() {
     let question = asked(&mut tui).await;
     assert_eq!(question, shown);
     assert_eq!(asked(&mut gui).await, question);
-    tui.answer(question.id, 0, Answer::Approve).await;
-    assert_eq!(next(&mut gui).await, Event::Approved(question.id));
+    tui.answer(question.id.clone(), 0, Answer::Approve).await;
+    assert_eq!(next(&mut gui).await, Event::Approved(question.id.clone()));
     let none = timeout(PATIENCE, waiting.wait_for(|waiting| *waiting == 0)).await;
     none.expect("it counts as waiting after the answer")
         .unwrap();
-    gui.answer(question.id, 0, Answer::Deny).await;
-    let (id, ending) = (question.id, Ending::Done);
+    gui.answer(question.id.clone(), 0, Answer::Deny).await;
+    let (id, ending) = (question.id.clone(), Ending::Done);
     assert_eq!(next(&mut gui).await, Event::Ended { id, ending });
     assert_eq!(ended(&mut tui).await, Ending::Done);
     let (succeeded, said) = git.end().await;
@@ -85,7 +91,7 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
     let journal = Arc::new(Mutex::new(journal));
     let hold = hold(&journal);
     let policy = Arc::new(Mutex::new(policy));
-    let mut hands = Hands::new(Arc::clone(&journal), policy, there(), WAIT);
+    let mut hands = Hands::new(this_session(), Arc::clone(&journal), policy, there(), WAIT);
     // One of a repair that nobody waits for any more, and the same one twice.
     let full = "no space\u{202e} left";
     let fail = [(9, "old news"), (0, full), (0, full)].map(|(number, reason)| {
@@ -129,7 +135,13 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
-    let mut hands = Hands::new(journal, Arc::new(Mutex::new(policy)), there(), WAIT);
+    let mut hands = Hands::new(
+        this_session(),
+        journal,
+        Arc::new(Mutex::new(policy)),
+        there(),
+        WAIT,
+    );
     hands.tasks.spawn(async { panic!("a bug") });
     let (_questions, asked) = mpsc::channel(1);
     let (approvals, _driver) = drive(state, hands, asked);
@@ -153,14 +165,14 @@ fn cp10_command_from_the_journal_disguises_itself() {
         number: 2,
     };
     let unknown = [(id, Action::HostCommand(command))].into();
-    let told = super::super::unknown(&OpenError::Full { unknown });
+    let told = super::super::unknown(&this_session(), &OpenError::Full { unknown });
     let [(told_id, What::Command { program, arguments })] = &told[..] else {
         panic!("{told:?}");
     };
     let [first, second] = &arguments[..] else {
         panic!("{arguments:?}");
     };
-    assert_eq!((*told_id, &**second), (sent(id), "two"));
+    assert_eq!((told_id, &**second), (&sent(&this_session(), id), "two"));
     for text in [program, first] {
         assert!(!text.contains(['\u{202e}', '\u{1b}']), "{text:?}");
     }

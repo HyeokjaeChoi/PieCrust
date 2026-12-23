@@ -24,9 +24,13 @@
 //! 4. [`ToUi::Events`] brings every event after that. The UI changes its copy with
 //!    `piecrust_core::step`, as the session process does. A UI that misses a number connects
 //!    again. What it submits and aborts itself comes back this way too.
+//! 5. [`ToUi::Ping`] comes now and then, and the UI answers [`ToSession::Pong`]. One that does not
+//!    is stopped or hangs. It is cut, so that it does not count as somebody who watches.
 //!
 //! The connection ends when either side closes it. If [`Turn::Ended`](piecrust_core::Turn) had
-//! not come, the session process was lost, or it has cut a UI that did not read.
+//! not come, the session process was lost, or it has cut a UI that did not read or answer. A UI
+//! that was cut connects again. If no process runs the session by then, [`Places::token`] tells
+//! why: a process that ends in order takes its token away, and one that was killed leaves it.
 //!
 //! # Versions
 //!
@@ -39,7 +43,8 @@
 //! questions of [`approval`] belong to them. Every connection is one UI to the session process, so
 //! an answer needs no name for who sent it. A UI that attaches gets the question that waits right
 //! after [`ToUi::Attached`]. An answer is good for the connection that brought the question: it is
-//! never sent again on another one.
+//! never sent again on another one. The id of a question names its session, and a session process
+//! drops an answer to a question of another one.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
@@ -57,7 +62,7 @@ pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
 
 /// Raise it with every change to a message.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// Bytes of a message before the token was right.
 pub const MAX_HELLO: usize = 4 << 10;
@@ -102,6 +107,8 @@ pub enum ToSession {
         unknown: usize,
         answer: approval::Answer,
     },
+    /// The answer to [`ToUi::Ping`].
+    Pong,
 }
 
 /// From the session process to a UI.
@@ -121,6 +128,9 @@ pub enum ToUi {
     Approval(approval::Event),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
+    /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by
+    /// the user.
+    Ping,
 }
 
 /// The whole session as it is when a UI attaches.

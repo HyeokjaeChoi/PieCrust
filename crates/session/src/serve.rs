@@ -104,7 +104,7 @@ fn serve(
             .map_err(|error| format!("{}: {error}", socket.display()))?;
         let held = Arc::new(held);
         let begun = tokio::select! {
-            started = start(places, &held, &about, world) => started?,
+            started = start(places, id, &held, &about, world) => started?,
             // What the start holds goes with it. The next one removes what this process cannot.
             () = &mut stop => return Err("세션이 시작되기 전에 멈췄습니다".to_owned()),
         };
@@ -135,6 +135,7 @@ struct Begun {
 
 async fn start(
     places: &Places,
+    id: &SessionId,
     held: &Arc<Held>,
     about: &About,
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
@@ -161,6 +162,7 @@ async fn start(
         }
     }
     let start = Start {
+        session: id.clone(),
         workspace: about.workspace.clone(),
         state_dir: places.policy(&about.workspace),
         journal: held.approvals(),

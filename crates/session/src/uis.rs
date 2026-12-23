@@ -315,6 +315,7 @@ async fn converse(
                     unknown,
                     answer,
                 } => answers.answer(id, unknown, answer).await,
+                ToSession::Pong => {}
                 ToSession::Submit(text) => {
                     let taken = if text.len() > MAX_PROMPT {
                         Err(text)
