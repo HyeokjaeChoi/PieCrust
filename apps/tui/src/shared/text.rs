@@ -1,6 +1,9 @@
 //! Measuring, breaking and painting text. Nothing here makes text safe: what comes from the
 //! session process is `DisplayText` already, and the input cleans what is typed.
 
+use std::ops::Range;
+
+use piecrust_core::find::Words;
 use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -116,6 +119,44 @@ pub(crate) fn paint_clipped(buffer: &mut Buffer, area: Rect, text: &str, style: 
         ..area
     };
     paint(buffer, last, theme::ELLIPSIS, style)
+}
+
+/// Paints a short text at the right end and returns what is left of the area before it.
+pub(crate) fn paint_right(buffer: &mut Buffer, area: Rect, text: &str) -> Rect {
+    let columns = u16::try_from(width(text)).unwrap_or(u16::MAX);
+    let left = area.width.saturating_sub(columns);
+    paint(buffer, indent(area, left), text, theme::QUIET);
+    Rect {
+        width: left.saturating_sub(u16::from(columns > 0)),
+        ..area
+    }
+}
+
+/// Marks the words in a row that shows the part `shown` of `text`, which has been painted.
+pub(crate) fn mark(
+    buffer: &mut Buffer,
+    area: Rect,
+    text: &str,
+    shown: Range<usize>,
+    words: &Words,
+) {
+    // Words are on one line, and may have been broken between two rows.
+    let before = text.get(..shown.start).unwrap_or_default();
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = from(text, start).split('\n').next().unwrap_or_default();
+    let columns = |end| {
+        let columns = width(text.get(shown.start..end).unwrap_or_default());
+        u16::try_from(columns).unwrap_or(u16::MAX)
+    };
+    for found in words.find(line) {
+        let first = (start + found.start).max(shown.start);
+        let end = (start + found.end).min(shown.end);
+        if first < end {
+            let place = indent(area, columns(first));
+            let width = place.width.min(columns(end) - columns(first));
+            buffer.set_style(Rect { width, ..place }, theme::FOUND);
+        }
+    }
 }
 
 /// Paints a text over as many rows as it takes, from the row `at` on. Returns the row after it.

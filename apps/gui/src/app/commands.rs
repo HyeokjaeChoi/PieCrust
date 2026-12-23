@@ -7,7 +7,7 @@ use piecrust_client::Command;
 use piecrust_core::status::Order;
 
 use super::panels::Panel;
-use super::ui::{HELP, NEW, keys};
+use super::ui::{FIND, HELP, NEW, keys};
 use super::{App, Dialog};
 use crate::shared::kit::Tx;
 use crate::shared::{Own, Request};
@@ -45,6 +45,11 @@ const COMMANDS: &[Entry] = &[
                 app.chat.say("끝낼 세션이 없습니다");
             }
         },
+    },
+    Entry {
+        names: ["대화에서 찾기", "find"],
+        key: Some(FIND),
+        does: |app, tx| app.find(tx),
     },
     Entry {
         names: ["도움말과 단축키", "help"],

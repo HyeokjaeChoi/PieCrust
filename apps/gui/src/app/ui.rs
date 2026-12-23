@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use piecrust_client::{MAX_NAME, what_goes};
+
 use super::panels::{Panel, Place, Side};
 use super::{App, Dialog, Question};
 use crate::features::approval;
@@ -7,13 +9,14 @@ use crate::pages::{chat, sessions};
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, Tx,
-    WRITE, button, col, el, grip, icon_button, keycaps, kit, label, mark, panel, paragraph, row,
-    side_row, signed, waits_for_another,
+    ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
+    TextEdit, TextInput, Tx, WRITE, button, col, el, field, grip, icon_button, keycaps, kit, label,
+    mark, panel, paragraph, row, side_row, signed, waits_for_another,
 };
 
 pub(super) const HELP: (&str, bool) = ("/", false);
 pub(super) const NEW: (&str, bool) = ("N", false);
+pub(super) const FIND: (&str, bool) = ("F", false);
 
 /// The caps of what is pressed with the command key, and with Shift if it says so.
 fn caps((letter, shift): (&'static str, bool)) -> Vec<&'static str> {
@@ -101,9 +104,11 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
-        Some(Dialog::Ask(question)) => ask(*question, k, &mut layers),
+        Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
+        Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
         None => {}
     }
+    sessions::menu(&app.sessions, k, App::sessions_port(), &mut layers);
     approval::view(
         &app.approval,
         app.chat.workspace(),
@@ -267,7 +272,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     // The list beside it says which session this is.
     let title = alone.then(|| {
         label(
-            app.chat.title().unwrap_or("새 대화"),
+            title(app).unwrap_or("새 대화"),
             theme::UI_STRONG,
             k.c.text_base,
         )
@@ -299,6 +304,12 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         .child(chat::view(&app.chat, app.waited, k, App::chat_port(), layers).grow(1.0))
 }
 
+/// The name that the list has for it, or what was asked first.
+fn title(app: &App) -> Option<&str> {
+    let named = app.desk.id().and_then(|id| app.sessions.title(id));
+    named.filter(|name| !name.is_empty()).or(app.chat.title())
+}
+
 /// What is needed now and then, and what ends something, out of the way of what is needed often.
 fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     let mut menu = Menu::new("more")
@@ -316,6 +327,11 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
                 .shortcut(keys(HELP))
                 .on_select(|app: &mut App| app.dialog = Some(Dialog::Shortcuts)),
         )
+        .item(
+            MenuItem::new("대화에서 찾기")
+                .shortcut(keys(FIND))
+                .on_select_tx(App::find),
+        )
         .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list));
     if app.lives() {
         menu = menu.separator().item(
@@ -328,8 +344,7 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
 }
 
 fn close(app: &mut App, tx: &mut Tx) {
-    app.dialog = None;
-    chat::focus(tx);
+    app.close_dialog(tx);
 }
 
 /// The model chose the address and its words, so the whole address is shown before it is opened.
@@ -382,8 +397,14 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter
 /// agrees to nothing. The approvals of the agent are not asked here.
-fn ask(question: Question, k: &Kit, layers: &mut Vec<El>) {
+fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     let (title, about, no, yes) = match question {
+        Question::Delete(_, weighed) => (
+            "이 세션을 지울까요?",
+            &*what_goes(*weighed),
+            "그대로 두기",
+            "지우기",
+        ),
         Question::End => (
             "이 세션을 끝낼까요?",
             "도는 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 \
@@ -399,6 +420,13 @@ fn ask(question: Question, k: &Kit, layers: &mut Vec<El>) {
             "끝내고 다시 시작",
         ),
     };
+    // Which one, in the words of the list.
+    let which = match question {
+        Question::Delete(id, _) => app.sessions.title(id.as_str()),
+        Question::End | Question::Restart => None,
+    };
+    let which = which.map(|title| label(title, theme::BODY_STRONG, k.c.text_base));
+    let answered = question.clone();
     let buttons = row()
         .w_full()
         .gap(S2)
@@ -407,7 +435,7 @@ fn ask(question: Question, k: &Kit, layers: &mut Vec<El>) {
         .child(
             button(yes, k)
                 .variant(ButtonVariant::Danger)
-                .on_press(move |app: &mut App, tx: &mut Tx| app.answer(question, tx))
+                .on_press(move |app: &mut App, tx: &mut Tx| app.answer(answered.clone(), tx))
                 .build(k),
         );
     Card::alert("ask", title)
@@ -421,7 +449,56 @@ fn ask(question: Question, k: &Kit, layers: &mut Vec<El>) {
             col()
                 .w_full()
                 .gap(S4)
-                .child(paragraph(about, theme::BODY, k.c.text_base))
+                .child(col().w_full().gap(S1).children(which).child(paragraph(
+                    about,
+                    theme::BODY,
+                    k.c.text_base,
+                )))
+                .child(buttons),
+        )
+        .build(k, layers);
+}
+
+/// Asks for the name of a session.
+fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
+    let input = TextInput::new(name)
+        .label("세션 이름")
+        .placeholder("첫 메시지가 이름이 됩니다")
+        .max_len(MAX_NAME)
+        .on_edit_opt(|app: &mut App| match &mut app.dialog {
+            Some(Dialog::Name(_, name)) => Some(name),
+            _ => None,
+        })
+        .on_submit(App::rename)
+        .autofocus();
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .child(el().grow(1.0))
+        .child(button("그대로 두기", k).on_press(close).build(k))
+        .child(button("이름 저장", k).on_press(App::rename).build(k));
+    Card::new("name", "세션 이름 바꾸기")
+        .open(true)
+        .fit()
+        .body_padded(true)
+        .width(theme::DIALOG)
+        .close_button(false)
+        .on_close_tx(close)
+        .child(
+            col()
+                .w_full()
+                .gap(S4)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(S2)
+                        .child(field(input, k))
+                        .child(paragraph(
+                            "비워 두면 첫 메시지가 이름이 됩니다.",
+                            theme::UI,
+                            k.c.text_muted,
+                        )),
+                )
                 .child(buttons),
         )
         .build(k, layers);
@@ -436,6 +513,8 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
         (vec!["Page Up"], "대화를 위로"),
         (vec!["Page Down"], "대화를 아래로"),
         (caps(NEW), "새 세션"),
+        (caps(FIND), "대화에서 찾기"),
+        (vec!["→"], "목록에서 세션 이름 바꾸기, 지우기"),
     ];
     let panels = [Side::Left, Side::Right].into_iter();
     let panels = panels.flat_map(|side| app.layout.on(side));

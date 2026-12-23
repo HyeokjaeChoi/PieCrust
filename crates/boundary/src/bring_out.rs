@@ -367,6 +367,17 @@ impl Commits {
         self.bring(true, patience)
     }
 
+    /// How many commits, and entries of the stash, [`bring_all_out`](Self::bring_all_out) has not
+    /// brought out yet, for a session whose process is gone. What the user has thrown away since
+    /// is not among them. The count comes from files that code inside has written.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn nowhere_else(&self, until: Instant) -> Result<u32, NotBrought> {
+        let broken = |_| NotBrought::Failed("앞선 시도가 도중에 끊겼습니다".to_owned());
+        let mut session = self.0.lock().map_err(broken)?;
+        session.host.until = until;
+        session.nowhere_else()
+    }
+
     /// Whether the user's repository has this commit, so that `git show` finds it there. It blocks
     /// for as long as git takes.
     pub fn has(&self, commit: &str) -> bool {
@@ -464,6 +475,31 @@ impl Session {
             .collect();
         write_whole(&self.session_dir.join(DONE), done.as_bytes())?;
         Ok(news)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn nowhere_else(&self) -> Result<u32, NotBrought> {
+        let stash = self.stash()?;
+        let mut out: Vec<String> = self.seen.iter().map(|(_, seen)| seen.clone()).collect();
+        out.extend(self.host.start.clone());
+        for (name, _) in self.list()?.iter().chain(&stash) {
+            // What stays below a name of its own is tried again, and not among those above.
+            out.extend(self.host.commit(&self.reference(name))?);
+        }
+        let aside = stash.iter().filter(|(_, commit)| !out.contains(commit));
+        let known: Vec<String> = out.iter().map(|commit| format!("^{commit}")).collect();
+        // The session may have rewritten a commit that is out, and removed the old one.
+        let mut asked = vec!["rev-list", "--count", "--ignore-missing"];
+        asked.extend(["--exclude=refs/[!h]*", "--all"]);
+        asked.extend(known.iter().map(String::as_str));
+        asked.push("--");
+        let git_dir = self.session_dir.join(PRIVATE);
+        let (code, counted) = self.confined(&git_dir, None, &asked, Vec::new(), LISTING_LIMIT)?;
+        let counted = String::from_utf8_lossy(&counted).trim().parse::<u32>();
+        match (code, counted, u32::try_from(aside.count())) {
+            (0, Ok(commits), Ok(aside)) => Ok(commits.saturating_add(aside)),
+            _ => Err(problem("세션의 commit을 셀 수 없습니다").into()),
+        }
     }
 
     /// Every branch of the session's git directory and its HEAD.

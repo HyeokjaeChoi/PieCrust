@@ -34,6 +34,12 @@ pub(crate) const MENU: &[Entry] = &[
         about: "세션 끝내기",
         does: Does::Go(Place::End),
     },
+    Entry {
+        names: ["찾기", "find"],
+        key: None,
+        about: "이 대화에서 찾기. Ctrl+O 다음 /도 됩니다",
+        does: Does::Go(Place::Find),
+    },
     help::ENTRY,
 ];
 

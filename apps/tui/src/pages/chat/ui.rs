@@ -1,6 +1,7 @@
 //! How the conversation looks.
 
 use piecrust_client::slash::Offer;
+use piecrust_core::find::Words;
 use piecrust_core::{Item, Session, ToolState, Turn};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -8,10 +9,13 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::widgets::{Clear, Widget};
 
+use super::find::Find;
 use super::layout::{Part, Row};
 use super::model::{Chat, draft_width};
 use crate::shared::keys::Key;
-use crate::shared::text::{indent, paint, paint_clipped, paint_rule, paint_wrapped, row};
+use crate::shared::text::{
+    indent, mark, paint, paint_clipped, paint_right, paint_rule, paint_wrapped, row,
+};
 use crate::shared::{keys, theme};
 
 /// What the page says where the conversation cannot speak for itself.
@@ -27,6 +31,13 @@ pub(crate) struct About<'a> {
 
 impl Chat {
     pub(crate) fn hints(&self, session: &Session) -> Vec<Key> {
+        if self.find.is_some() {
+            return vec![
+                keys::UP.to("이전"),
+                keys::DOWN.to("다음"),
+                keys::ESCAPE.to("찾기 닫기"),
+            ];
+        }
         if let Some(picked) = self.picked {
             let unfolded = self.shelf.is_unfolded(picked);
             return vec![
@@ -34,6 +45,7 @@ impl Chat {
                 keys::TOGGLE.to(if unfolded { "접기" } else { "펼치기" }),
                 keys::UP.to("이전"),
                 keys::DOWN.to("다음"),
+                keys::FIND,
                 keys::ESCAPE.to("입력으로"),
             ];
         }
@@ -63,7 +75,12 @@ impl Chat {
         self.width = area.width.into();
         let shape = self.draft.shape(draft_width(area.width.into()));
         let most = (area.height / theme::INPUT_SHARE).max(1);
-        let input_rows = shape.rows.len().min(most.into());
+        let rows = if self.find.is_some() {
+            1
+        } else {
+            shape.rows.len()
+        };
+        let input_rows = rows.min(most.into());
         let above = usize::from(area.height).saturating_sub(input_rows + 1);
         let transcript = Rect {
             width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),
@@ -81,6 +98,10 @@ impl Chat {
         self.draw_menu(buffer, space, session);
 
         let input = |at| row(area, above + 1 + at);
+        if let Some(find) = &self.find {
+            draw_find(frame, input(0), find);
+            return;
+        }
         paint(buffer, input(0), theme::PROMPT, theme::USER);
         let first = (shape.cursor_row + 1).saturating_sub(input_rows);
         for (at, (start, end)) in shape.rows.iter().skip(first).take(input_rows).enumerate() {
@@ -223,13 +244,18 @@ impl Chat {
             let Some(item) = session.transcript().get(shown.item) else {
                 continue;
             };
-            let picked = self.picked == Some(shown.item);
+            let find = self.find.as_ref();
+            let picked = self.picked.or(find.and_then(Find::item)) == Some(shown.item);
+            let words = find.and_then(|find| find.words.as_ref());
             for at in shown.from..shown.to {
                 let Some(line) = self.shelf.rows(shown.item, item).get(at).copied() else {
                     break;
                 };
                 let place = row(area, y);
                 draw_row(buffer, place, item, &line, self.shelf.about(shown.item));
+                if let Some(words) = words {
+                    mark_words(buffer, place, item, &line, words);
+                }
                 if picked && line.part != Part::Gap {
                     paint(buffer, place, theme::PICKED, theme::ACCENT);
                 }
@@ -290,6 +316,35 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: &st
         }
         Part::Gap => {}
     }
+}
+
+/// `/ words           17개 중 3번째`
+fn draw_find(frame: &mut Frame, area: Rect, find: &Find) {
+    paint(frame.buffer_mut(), area, keys::FIND.label, theme::USER);
+    let place = indent(area, theme::INDENT);
+    let field = paint_right(frame.buffer_mut(), place, &find.position());
+    find.field.draw_line(frame, field, "이 대화에서 찾을 말");
+}
+
+fn mark_words(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, words: &Words) {
+    let (left, text) = match line.part {
+        Part::Body | Part::Input | Part::Output => (
+            if matches!(item, Item::Thinking(..) | Item::Tool(_)) {
+                theme::QUOTE_INDENT
+            } else {
+                theme::INDENT
+            },
+            part_text(item, line.part),
+        ),
+        _ => return,
+    };
+    mark(
+        buffer,
+        indent(area, left),
+        text,
+        line.start..line.end,
+        words,
+    );
 }
 
 fn part_text(item: &Item, part: Part) -> &str {

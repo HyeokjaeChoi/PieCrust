@@ -6,6 +6,7 @@ use piecrust_client::{Command, State};
 use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
 
 use super::call::{Part, parts};
+use super::find::Find;
 use super::harness::Menus;
 use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{TextEdit, Tx, starts};
@@ -62,6 +63,7 @@ pub(crate) struct Chat {
     /// The end of the conversation is out of sight.
     pub(super) behind: bool,
     pub(super) draft: TextEdit,
+    pub(super) find: Option<Find>,
     /// Said under the input until the next key or answer.
     pub(super) note: Option<&'static str>,
     /// When the turn began, on the clock of the window, and the whole seconds since.

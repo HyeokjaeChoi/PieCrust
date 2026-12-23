@@ -144,6 +144,7 @@ FSD는 모든 레이어를 쓰지 않아도 된다 ([레이어](https://fsd.how/
 - 두 UI는 `core`의 데이터를 함께 쓰고 위젯, 줄바꿈, 색, 키 배치는 함께 쓰지 않는다. 의존성 검사로 막는다.
 - `crates/`는 일반 feature 모듈이고, `approval`처럼 같은 일은 어디서나 같은 이름을 쓴다.
 - **세션 목록**은 `boundary::index`의 색인을 보여 준다: 세션 ID, 워크스페이스, 시각, 사용자가 쓴 첫 프롬프트의 앞부분. 샌드박스가 쓴 세션 파일은 목록을 만들려고 열지 않는다. 앱은 파일을 열지 않으므로 `piecrust-session --list`가 읽어 준다. 고르면 도는 세션에는 붙고 끝난 세션은 재개한다.
+- **남은 세션의 이름, 삭제, 검색** (M7)은 연결이 필요 없으므로 UI 프로토콜에 없다. UI마다 `client`가 `piecrust-session --kept`를 띄우고 요청 하나(`protocol::kept`)를 준다. 이름은 색인에, 곧 샌드박스 밖에 둔다. 삭제는 세션의 잠금을 쥐고 하므로 도는 세션은 거부하고, 폴더의 이름을 먼저 바꾼 뒤 지우므로 도중에 죽으면 다음 시작이 마저 지운다. 나오지 못한 commit은 갇힌 git으로 세어 먼저 말한다. 검색은 pi의 기록이 아니라 세션 프로세스가 샌드박스 밖에 남긴 대화(`view.json`)를 읽는다. 내용은 안쪽에서 온 것이라 믿지 않는다. 파일마다 크기에, 전체에 시간의 상한이 있고, 다 못 본 세션은 그 수를 말한다. 색인은 없다: 세션 400개, 168MB에서 0.2~1.6초였다(2026-12-24, 릴리스 빌드).
 - **diff 화면**의 내용은 샌드박스 안에서 나온다. pi의 edit 도구가 돌려주는 diff와 ([edit.ts](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/edit.ts)), pi RPC의 `bash`로 실행한 `git diff`다. `excludeFromContext`를 켜면 결과가 모델에 가지 않는다 ([rpc-commands.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc-commands.md)). 비신뢰 글이므로 승인의 근거로 보여 주지 않는다.
 - **하네스 레이어.** 새 기능은 `src/features/<이름>/`에 두고 등록 함수 하나만 내보낸다. `index.ts`만 그 함수를 부른다. [#11](https://github.com/HyeokjaeChoi/PieCrust/issues/11)의 권고안이다. 첫 기능은 모델에게 호스트 명령 도구를 주는 `host-command`다. 판정은 하지 않는다. 모델이 알아야 할 것은 pi의 `--append-system-prompt`로 넣는다: 허용된 저장소와 도메인, 승인을 기다리는 push에는 긴 timeout이 필요하다는 것, 실패하는 git 명령(2.7절), `gh`를 쓰는 법.
 

@@ -19,7 +19,7 @@ pub(crate) use icons::{
     FOLDERS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, WARNING, WRITE,
 };
 pub(crate) use parts::{
-    Sign, answer, arrives, boxed, button, chevron, disclosure, floating, grip, icon_button,
+    Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,
     keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
     tag, unfolding, waits_for_another,
 };
@@ -28,19 +28,20 @@ pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
-    Align, App as Window, AppSpec, AutoComplete, Color, Cx, El, GrowthSpec, Icon, Key, KeyEvent,
-    LiveRegion, PresentedOutcome, ScrollSpec, Side as HelpSide, TextEdit, Tx, Waker, col, el, row,
+    Align, App as Window, AppSpec, AutoComplete, Color, Cx, El, FocusGroupAxis, GrowthSpec, Icon,
+    InputMode, Key, KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec,
+    Side as HelpSide, TextEdit, TextHighlight, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
     DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff, FileStatus,
     LineKind, PreparedDiff, Side, parse,
 };
 pub(crate) use rune_kit::{
-    ButtonVariant, Dialog, Kit, Menu, MenuItem, MenuState, Placement, PopupItem, PopupList,
-    StateColors, TextArea, TextInput, glyphs,
+    ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
+    PopupList, StateColors, TextArea, TextInput, context_menu, glyphs,
 };
 
 #[cfg(test)]
-pub(crate) use rune::{Env, Ime, Mods, Runtime, clipboard};
+pub(crate) use rune::{ElementInfo, Env, Ime, Mods, Runtime, clipboard};
 #[cfg(test)]
 pub(crate) use rune_kit::over;

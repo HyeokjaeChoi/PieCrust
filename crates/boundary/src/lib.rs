@@ -76,6 +76,8 @@ pub mod host_command;
 pub mod index;
 pub mod journal;
 #[cfg(target_os = "macos")]
+pub mod kept;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
 pub mod repositories;

@@ -12,16 +12,17 @@ pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::{
-    Ask, Command, Desk, Found, LayoutFile, Link, Open, SessionEntry, State, Update,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
+    State, Update,
 };
 use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
-use crate::pages::sessions::Sessions;
+use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, Key, KeyEvent, MenuState, Tx, Window, speak_korean,
+    AppSpec, FAMILIES, FONTS, Key, KeyEvent, MenuState, TextEdit, Tx, Window, speak_korean,
 };
 use crate::shared::{Port, Request, Seat};
 
@@ -46,6 +47,8 @@ pub(crate) struct App {
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
+    /// The words that a session was picked for, until it is there.
+    looks_for: Option<(String, String)>,
 }
 
 enum Dialog {
@@ -53,11 +56,15 @@ enum Dialog {
     Link(String),
     Shortcuts,
     Ask(Question),
+    /// The name that this session gets, as it is typed.
+    Name(SessionId, Box<TextEdit>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Question {
     End,
+    /// The commits that are lost, as `KeptAnswer::Weighed` says it.
+    Delete(SessionId, Option<u32>),
     /// The session runs in a process of another build.
     Restart,
 }
@@ -124,6 +131,7 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
         inbox,
         desk,
         looks_around: false,
+        looks_for: None,
     };
     app.follow_desk();
     if app.desk.state() == State::Choosing {
@@ -247,6 +255,7 @@ impl App {
             }
             Update::Found(_, found) => self.beside.arrived(found),
             Update::Sessions(entries) => self.listed(entries),
+            Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
                 // What was approved may have changed it, too.
                 if matches!(event, Decision::Ended { .. }) {
@@ -289,6 +298,44 @@ impl App {
         self.layout.page = false;
         self.looks_around = false;
         chat::focus(tx);
+        if let Some((id, words)) = self.looks_for.take()
+            && self.desk.id() == Some(&id)
+        {
+            self.chat.find(Some(&words), tx);
+        }
+    }
+
+    /// What came of a request about a session that is kept.
+    fn kept(&mut self, kept: Kept, answer: KeptAnswer) {
+        match (kept, answer) {
+            (Kept::Search(typed), KeptAnswer::Hits { hits, unread }) => {
+                self.sessions.found(&typed, hits, unread);
+            }
+            (_, KeptAnswer::Renamed) => self.list(),
+            (_, KeptAnswer::Deleted(lines)) => {
+                let said = lines.iter().map(Text::as_str);
+                let said: Vec<&str> = ["세션을 지웠습니다"].into_iter().chain(said).collect();
+                self.sessions.tell(Text::new(&said.join("\n")));
+                self.list();
+            }
+            // More may have come since the user was asked the last time.
+            (Kept::Weigh(id) | Kept::Delete { id, .. }, KeptAnswer::Weighed(weighed)) => {
+                if self.approval.is_open() || self.dialog.is_some() {
+                    // The user has gone on to something else.
+                    self.sessions.tell(Text::new("세션을 지우지 않았습니다"));
+                } else {
+                    self.sessions.go_on();
+                    self.close_menus();
+                    self.dialog = Some(Dialog::Ask(Question::Delete(id, weighed)));
+                }
+            }
+            (_, KeptAnswer::Refused(why)) => {
+                self.sessions.failed();
+                self.sessions.tell(why);
+            }
+            // No answer to what was asked.
+            (_, KeptAnswer::Weighed(_) | KeptAnswer::Hits { .. }) => {}
+        }
     }
 
     fn listed(&mut self, entries: Vec<SessionEntry>) {
@@ -316,6 +363,12 @@ impl App {
             }
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
             Request::List => self.list(),
+            Request::Name(id) => {
+                let title = self.sessions.title(id.as_str()).unwrap_or_default();
+                let mut name = TextEdit::new(title);
+                name.set_selection(0, title.len());
+                self.dialog = Some(Dialog::Name(id, Box::new(name)));
+            }
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
@@ -331,7 +384,11 @@ impl App {
                 self.go_back(tx);
                 chat::focus(tx);
             }
-            Request::Leave => drop(self.go_back(tx)),
+            Request::Leave => {
+                if !self.go_back(tx) {
+                    chat::focus(tx);
+                }
+            }
             Request::Answer(answer) => {
                 self.decide(answer);
             }
@@ -367,10 +424,28 @@ impl App {
                     && self.chat.turn() != Turn::Ended =>
             {
                 self.layout.page = false;
-                chat::focus(tx);
+                match self.sessions.words(&id) {
+                    Some(words) => self.chat.find(Some(&words), tx),
+                    None => chat::focus(tx),
+                }
                 return;
             }
-            Command::Open(open) => self.desk.open(open),
+            Command::Open(open) => {
+                self.looks_for = match &open {
+                    Open::Existing(id) => Some(id.clone()).zip(self.sessions.words(id)),
+                    Open::New(_) => None,
+                };
+                self.desk.open(open)
+            }
+            Command::Kept(kept) => {
+                self.sessions.asked(&kept);
+                let sent = self.desk.send(Command::Kept(kept));
+                if let Err(why) = sent {
+                    self.sessions.failed();
+                    self.sessions.tell(Text::new(why));
+                }
+                return;
+            }
             Command::Order(order) => self.desk.order(self.chat.session(), order),
             command => self.desk.send(command),
         };
@@ -418,16 +493,41 @@ impl App {
     }
 
     fn answer(&mut self, question: Question, tx: &mut Tx) {
-        self.dialog = None;
+        self.close_dialog(tx);
         self.send(
             match question {
                 Question::End => Command::End,
+                Question::Delete(id, told) => Command::Kept(Kept::Delete { id, told }),
                 Question::Restart => Command::Restart,
             },
             tx,
         );
         self.follow_desk();
-        chat::focus(tx);
+    }
+
+    /// The keyboard goes back to where the dialog came from.
+    fn close_dialog(&mut self, tx: &mut Tx) {
+        match self.dialog.take() {
+            Some(Dialog::Name(id, _) | Dialog::Ask(Question::Delete(id, _))) => {
+                sessions::focus_on(&id, tx);
+            }
+            _ => chat::focus(tx),
+        }
+    }
+
+    fn rename(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Name(id, name)) = &self.dialog else {
+            return;
+        };
+        let (id, name) = (id.clone(), name.text.clone());
+        self.close_dialog(tx);
+        self.send(Command::Kept(Kept::Rename { id, name }), tx);
+    }
+
+    /// Opens the field over the conversation, which has to be in sight.
+    fn find(&mut self, tx: &mut Tx) {
+        while self.go_back(tx) {}
+        self.chat.find(None, tx);
     }
 
     /// Asks for what a panel shows, or tells the panel why nobody can be asked. Returns whether
@@ -506,10 +606,12 @@ impl App {
         match &key.key {
             // What is on top goes first.
             Key::Escape if self.go_back(tx) => {}
+            Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
             Key::Command('n') => self.ask(Request::New, tx),
+            Key::Command('f') if !key.mods.shift => self.find(tx),
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
             Key::Command(letter)
                 if let Some(panel) = self.layout.of_key(*letter, key.mods.shift) =>
@@ -525,6 +627,7 @@ impl App {
     fn close_menus(&mut self) {
         self.menu.close();
         self.chat.menus.close();
+        self.sessions.close_menu();
     }
 
     fn approval_port() -> Port<Self, Approval> {

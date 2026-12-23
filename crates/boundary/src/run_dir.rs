@@ -87,6 +87,17 @@ impl Directory {
         })
     }
 
+    /// One that a killed process of a session left. Fails if a start is at it.
+    pub(crate) fn unless_locked(path: PathBuf) -> io::Result<Self> {
+        let lock = open_lock(&path)?;
+        lock.try_lock()?;
+        Ok(Self {
+            path,
+            used: true,
+            _lock: lock,
+        })
+    }
+
     /// Notes that pi's record goes to this file when the directory goes, whoever removes it.
     pub(crate) fn bring_record_to(&self, file: &str) -> io::Result<()> {
         private_file(&self.path.join(RECORD_GOES_TO))?.write_all(file.as_bytes())
@@ -243,6 +254,27 @@ pub(crate) fn make(run_dir: &Path) -> io::Result<(Directory, Vec<Directory>)> {
     Ok((new, left))
 }
 
+/// Every session directory whose record goes to this file: those that processes of one session
+/// have left, or that the one that runs has. Code inside cannot change where the record goes.
+pub(crate) fn left_by(run_dir: &Path, record: &Path) -> io::Result<Vec<PathBuf>> {
+    let run_dir = match fs::canonicalize(run_dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        run_dir => run_dir?,
+    };
+    let mut left = Vec::new();
+    for entry in fs::read_dir(run_dir)? {
+        let path = entry?.path();
+        let goes_to = |path: &Path| small_text(&path.join(RECORD_GOES_TO), MAX_PATH);
+        if is_session(&path)
+            && is_directory(&path)
+            && goes_to(&path).is_ok_and(|file| Path::new(&file) == record)
+        {
+            left.push(path);
+        }
+    }
+    Ok(left)
+}
+
 /// Whether PieCrust gives such names to the directories of sessions. Nothing else is removed.
 fn is_session(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().as_encoded_bytes();
@@ -250,7 +282,7 @@ fn is_session(path: &Path) -> bool {
     name.len() == 16 && name.iter().all(digit)
 }
 
-fn is_directory(path: &Path) -> bool {
+pub(crate) fn is_directory(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|found| found.is_dir())
 }
 
@@ -276,8 +308,8 @@ fn open_directory(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Waits until nobody else works on the run directory. That takes some milliseconds.
-fn locked(run_dir: &Path) -> io::Result<File> {
+/// Waits until nobody else works on this directory of PieCrust's. That takes some milliseconds.
+pub(crate) fn locked(run_dir: &Path) -> io::Result<File> {
     let lock = open_directory(run_dir)?;
     lock.lock()?;
     Ok(lock)

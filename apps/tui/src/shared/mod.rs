@@ -1,5 +1,6 @@
 //! What every page uses. Knows no page.
 
+pub(crate) mod draft;
 pub(crate) mod keys;
 pub(crate) mod menu;
 pub(crate) mod scroll;
@@ -17,6 +18,8 @@ pub(crate) enum Place {
     New,
     /// The question whether to end the session.
     End,
+    /// Looking for words in the conversation.
+    Find,
 }
 
 /// What a page asks of the app after a key.

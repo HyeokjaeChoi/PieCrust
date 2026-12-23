@@ -1,0 +1,291 @@
+//! Names, deletion and search in the list of sessions, and words in the conversation.
+
+use piecrust_client::approval::{Ending, Event as Decision};
+use piecrust_client::{Hit, Kept, KeptAnswer, SessionId};
+use piecrust_testkit::fixtures::{call, message, prompt};
+
+use super::*;
+use crate::shared::kit::ElementInfo;
+
+fn of(n: u64) -> SessionId {
+    id(n).parse().unwrap()
+}
+
+fn list() -> Vec<SessionEntry> {
+    let entry = |n| entry(n, "~/work", &format!("질문 {n}"), n, n == 1);
+    (1..=4).map(entry).collect()
+}
+
+fn listed(size: (f32, f32)) -> Ui {
+    let mut ui = Ui::new(size);
+    ui.update(Update::Sessions(list()));
+    if size == SMALL {
+        ui.chord(Key::Command('b'), COMMAND);
+    }
+    drop(ui.sent());
+    ui
+}
+
+fn delete(ui: &mut Ui, n: u64) {
+    ui.click("button", &format!("질문 {n} 메뉴"));
+    ui.click("menuitem", "세션 지우기…");
+    assert_eq!(ui.sent(), [Command::Kept(Kept::Weigh(of(n)))]);
+}
+
+fn weighed(n: u64, count: Option<u32>) -> Update {
+    Update::Kept(Kept::Weigh(of(n)), KeptAnswer::Weighed(count))
+}
+
+#[test]
+fn cp04_gui_session_is_deleted_without_saying_what_is_lost() {
+    for size in [USUAL, SMALL] {
+        let mut ui = listed(size);
+        delete(&mut ui, 3);
+        assert!(ui.shows("확인하는 중입니다"));
+        ui.update(weighed(3, Some(2)));
+        assert_eq!(ui.names("alertdialog"), ["이 세션을 지울까요?"]);
+        let dialog = ui.texts().join("\n");
+        for said in ["2개", "대화", "승인 기록", "되돌릴 수 없습니다"] {
+            assert!(dialog.contains(said), "{said}: {dialog}");
+        }
+        // Enter agrees to nothing.
+        ui.press(Key::Enter);
+        assert!(ui.names("alertdialog").is_empty());
+        assert_eq!(ui.sent(), []);
+
+        delete(&mut ui, 3);
+        ui.update(weighed(3, Some(0)));
+        assert!(!ui.shows("commit"));
+        ui.click("button", "지우기");
+        let kept = |told| Kept::Delete { id: of(3), told };
+        assert_eq!(ui.sent(), [Command::Kept(kept(Some(0)))]);
+        // There is more by now, and it is asked again.
+        ui.update(Update::Kept(kept(Some(0)), KeptAnswer::Weighed(None)));
+        assert!(ui.shows("확인하지 못했습니다"));
+        ui.click("button", "지우기");
+        assert_eq!(ui.sent(), [Command::Kept(kept(None))]);
+        let line = Text::new("남은 파일이 있습니다");
+        ui.update(Update::Kept(kept(None), KeptAnswer::Deleted(vec![line])));
+        assert_eq!(ui.sent(), [Command::ListSessions]);
+        let mut left = list();
+        left.remove(2);
+        ui.update(Update::Sessions(left));
+        assert!(!ui.shows("질문 3") && ui.shows("남은 파일이 있습니다"));
+    }
+}
+
+#[test]
+fn cp04_gui_question_whether_to_delete_comes_over_something_else() {
+    let mut ui = listed(USUAL);
+    delete(&mut ui, 3);
+    ui.choose("도움말과 단축키");
+    ui.update(weighed(3, Some(0)));
+    assert!(ui.names("alertdialog").is_empty());
+    ui.press(Key::Escape);
+    assert!(ui.shows("세션을 지우지 않았습니다"));
+
+    // The approval came first, and it came last.
+    delete(&mut ui, 3);
+    let (question, _) = &fixtures::questions()[0];
+    ui.asks(question);
+    ui.update(weighed(3, Some(0)));
+    assert!(!ui.shows("이 세션을 지울까요?"));
+    ui.update(Update::Approval(Decision::Ended {
+        id: question.id.clone(),
+        ending: Ending::Left,
+    }));
+    drop(ui.sent());
+    delete(&mut ui, 3);
+    ui.update(weighed(3, Some(0)));
+    assert!(ui.shows("이 세션을 지울까요?"));
+    ui.asks(question);
+    assert!(!ui.shows("이 세션을 지울까요?"));
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp04_gui_refused_deletion_goes_unnoticed() {
+    let mut ui = listed(SMALL);
+    delete(&mut ui, 1);
+    let why = KeptAnswer::Refused(Text::new("도는 세션은 지울 수 없습니다"));
+    ui.update(Update::Kept(Kept::Weigh(of(1)), why));
+    assert!(ui.shows("도는 세션은 지울 수 없습니다"));
+    assert!(ui.names("alertdialog").is_empty());
+}
+
+#[test]
+fn cp12_gui_name_is_given_to_another_session_or_is_not_shown() {
+    let mut ui = listed(SMALL);
+    // Without a mouse: the third session, its menu, and the first line there.
+    ui.press(Key::Down);
+    ui.press(Key::Down);
+    ui.press(Key::Right);
+    assert_eq!(ui.names("menuitem"), ["이름 바꾸기…", "세션 지우기…"]);
+    ui.press(Key::Enter);
+    // What it is called now is there and is replaced.
+    ui.write("새 이름");
+    ui.press(Key::Enter);
+    let name = "새 이름".to_owned();
+    let kept = Kept::Rename { id: of(3), name };
+    assert_eq!(ui.sent(), [Command::Kept(kept.clone())]);
+    assert!(ui.names("dialog").is_empty());
+    ui.update(Update::Kept(kept, KeptAnswer::Renamed));
+    assert_eq!(ui.sent(), [Command::ListSessions]);
+    let mut entries = list();
+    entries[2].name = Some(Text::new("새 이름"));
+    ui.update(Update::Sessions(entries));
+    assert!(ui.shows("새 이름") && !ui.shows("질문 3"));
+
+    // Esc leaves the name, and not the page. The keyboard is where it was.
+    ui.press(Key::Right);
+    ui.press(Key::Enter);
+    ui.write("x");
+    ui.press(Key::Escape);
+    assert!(ui.names("dialog").is_empty() && ui.shows("질문 4"));
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(3)))]);
+}
+
+/// A conversation in which "바늘" is in four places, two of them folded away and one of these in
+/// a box that scrolls.
+fn haystack() -> Session {
+    let answer = |text: &str| message(&[Block::Answer(text.into())]);
+    let filler = "건초\n\n".repeat(60);
+    let mut events = prompt("찾아 줘");
+    events.push(Event::RunStarted);
+    events.extend(answer(&format!("첫 **바늘**\n\n{filler}")));
+    let command = r#"{"command":"echo \"둘째 바늘\""}"#;
+    events.extend(message(&[
+        call("1", "bash", command),
+        call("2", "bash", "{}"),
+        call("3", "bash", "{}"),
+    ]));
+    for (call, output) in [
+        ("1", format!("{filler}셋째 바늘\n{filler}")),
+        ("2", String::new()),
+        ("3", String::new()),
+    ] {
+        events.push(Event::ToolFinished {
+            call: call.into(),
+            output,
+            failed: false,
+        });
+    }
+    events.extend(answer(&format!("넷째 바늘\n\n{filler}")));
+    events.push(Event::RunSettled);
+    let mut session = Session::default();
+    for event in events {
+        drop(piecrust_core::step(&mut session, event));
+    }
+    session
+}
+
+/// The line with the place that the user is at. It has to be in sight.
+fn here(ui: &Ui) -> Option<String> {
+    let elements = ui.window.elements();
+    let is_here = |element: &&ElementInfo| element.key.as_deref() == Some("found here");
+    let mark = elements.iter().find(is_here)?;
+    let [_, y, _, height] = mark.rect;
+    // Below the bar of the window and above the input.
+    assert!(y >= 48.0 && y + height <= ui.size.1 - 90.0, "{mark:#?}");
+    let (path, _) = mark.path.rsplit_once('#')?;
+    let around = elements.iter().find(|element| element.path == path)?;
+    around.text.clone()
+}
+
+#[test]
+fn cp12_gui_search_opens_another_session_or_another_place() {
+    let mut ui = listed(USUAL);
+    ui.click("textbox", "모든 세션에서 찾기");
+    ui.write("바늘");
+    ui.press(Key::Enter);
+    let search = Kept::Search("바늘".into());
+    assert_eq!(ui.sent(), [Command::Kept(search.clone())]);
+    let hits = |lines: &[(u64, Option<&str>)], unread| {
+        let hit = |(n, line): &(u64, Option<&str>)| Hit {
+            id: of(*n),
+            line: line.map(Text::new),
+        };
+        let hits = lines.iter().map(hit).collect();
+        KeptAnswer::Hits { hits, unread }
+    };
+    // The answer to other words is late.
+    let other = Kept::Search("바".into());
+    ui.update(Update::Kept(other, hits(&[(4, None)], 0)));
+    assert!(ui.shows("찾는 중") && ui.shows("질문 1"));
+    let found = hits(&[(2, None), (3, Some("넷째 바늘"))], 5);
+    ui.update(Update::Kept(search, found));
+    for said in [
+        "질문 2",
+        "이름에 있습니다",
+        "질문 3",
+        "넷째 바늘",
+        "5개는 끝까지",
+    ] {
+        assert!(ui.shows(said), "{said}: {:#?}", ui.texts());
+    }
+    assert!(!ui.shows("질문 4") && !ui.shows("질문 1"));
+    // Enter goes on to the first one, and the arrow to the next.
+    ui.press(Key::Enter);
+    ui.press(Key::Down);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(3)))]);
+    ui.update(attached(3, "~/work", haystack()));
+
+    // From the last place up, unfolding what hides one, and around.
+    let shows = |ui: &Ui, words: &str, number: &str| {
+        let around = here(ui).unwrap_or_default();
+        assert!(
+            around.contains(words) && ui.shows(number),
+            "{words}: {around}"
+        );
+    };
+    shows(&ui, "넷째", "4개 중 4번째");
+    ui.press(Key::Enter);
+    shows(&ui, "셋째", "4개 중 3번째");
+    ui.press(Key::Enter);
+    shows(&ui, "둘째", "4개 중 2번째");
+    ui.press(Key::Enter);
+    shows(&ui, "첫", "4개 중 1번째");
+    ui.press(Key::Enter);
+    shows(&ui, "넷째", "4개 중 4번째");
+    ui.chord(
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Mods::NONE
+        },
+    );
+    shows(&ui, "첫", "4개 중 1번째");
+    ui.write("?");
+    assert!(ui.shows("없습니다") && here(&ui).is_none());
+    // Esc closes it and stops nothing.
+    drop(ui.sent());
+    ui.press(Key::Escape);
+    assert!(ui.names("search").is_empty());
+    assert_eq!(ui.sent(), []);
+    ui.chord(Key::Command('f'), COMMAND);
+    ui.write("둘째");
+    shows(&ui, "둘째", "1개 중 1번째");
+    ui.press(Key::Escape);
+    ui.write("/찾기");
+    ui.press(Key::Enter);
+    ui.write("셋째");
+    shows(&ui, "셋째", "1개 중 1번째");
+}
+
+#[test]
+fn cp12_gui_search_without_a_hit_has_no_way_back() {
+    let mut ui = listed(USUAL);
+    ui.click("textbox", "모든 세션에서 찾기");
+    ui.write("없는 말");
+    ui.press(Key::Enter);
+    let search = Kept::Search("없는 말".into());
+    assert_eq!(ui.sent(), [Command::Kept(search.clone())]);
+    let hits = Vec::new();
+    ui.update(Update::Kept(search, KeptAnswer::Hits { hits, unread: 0 }));
+    assert!(ui.shows("맞는 세션이 없습니다") && !ui.shows("질문 4"));
+    ui.press(Key::Escape);
+    assert!(!ui.shows("맞는 세션이 없습니다") && ui.shows("질문 4"));
+    assert_eq!(ui.sent(), []);
+}

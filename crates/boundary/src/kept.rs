@@ -1,0 +1,287 @@
+//! What the user does with a session that is kept: gives it a name, deletes it, looks for words
+//! in all of them.
+//!
+//! # How a session is deleted
+//!
+//! Only while no process runs it, and under its lock. One rename decides: `sessions/<id>` becomes
+//! `sessions/<id>.deleted`, which no list and no start takes for a session. Before it nothing has
+//! changed. After it the rest goes, what a killed process has left in the run directory first, and
+//! whoever is cut short there leaves it to [`finish_deletions`], which every start of a session
+//! and every deletion begins with.
+//!
+//! Commits of the session that are already in the user's repository stay there, and so do their
+//! refs below `refs/piecrust/`.
+
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use piecrust_core::find::{Words, excerpt};
+use piecrust_core::{Session, Text};
+use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
+
+use crate::bring_out;
+use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
+use crate::macos::{O_NOFOLLOW, SWEEP_PATIENCE, replace};
+use crate::run_dir::{Directory, is_directory, left_by, locked};
+use crate::{Commits, Left, Programs};
+
+/// What a deleted session is called after its id until all of it is gone.
+const DELETED: &str = "deleted";
+/// Somebody who makes the list holds each lock for a moment.
+const TRIES: u32 = 20;
+const TRY_AGAIN: Duration = Duration::from_millis(20);
+/// Sessions that one search shows.
+const MOST_HITS: usize = 200;
+
+const UNKNOWN: &str = "그런 세션이 없습니다. 다른 창에서 지웠을 수 있습니다";
+const RUNS: &str = "도는 세션은 지울 수 없습니다. 먼저 세션을 끝내세요";
+const BUSY: &str =
+    "다른 세션이 시작하면서 이 세션이 남긴 파일을 정리하고 있습니다. 잠시 뒤에 다시 하세요";
+
+/// Gives the session a name, also while it runs. An empty one is taken away.
+pub fn rename(places: &Places, id: &SessionId, name: &str) -> Result<(), String> {
+    let sessions = places.sessions();
+    let directory = sessions.join(id.as_str());
+    let problem = |error: io::Error| format!("이름을 저장하지 못했습니다: {error}");
+    // Two UIs may do this at once, and a session process holds the lock of the session.
+    let _alone = locked(&sessions).map_err(|_| UNKNOWN)?;
+    if !directory.join(ABOUT).exists() {
+        return Err(UNKNOWN.to_owned());
+    }
+    let one_line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = one_line.chars().take(MAX_NAME).collect();
+    let file = directory.join(NAME);
+    if name.is_empty() {
+        return match fs::remove_file(file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(problem(error)),
+            _ => Ok(()),
+        };
+    }
+    let name = Text::new(&name);
+    replace(&file, &mut name.as_str().as_bytes()).map_err(problem)
+}
+
+/// Counts what [`KeptAnswer::Weighed`] tells of. Nothing changes.
+pub fn weigh(
+    places: &Places,
+    id: &SessionId,
+    programs: impl FnOnce() -> Result<Programs, String>,
+) -> Result<Option<u32>, String> {
+    if !places.sessions().join(id.as_str()).join(ABOUT).exists() {
+        return Err(UNKNOWN.to_owned());
+    }
+    if index::is_running(places, id) {
+        return Err(RUNS.to_owned());
+    }
+    // A session that starts now takes them away under this. Then they cannot be counted, and it
+    // cannot be deleted either.
+    let left = left_by(places.running(), &record_of(places, id)?).map_err(|_| BUSY)?;
+    Ok(count(&left, programs))
+}
+
+/// Deletes the session if no more would be lost than the user was `told`.
+pub fn delete(
+    places: &Places,
+    id: &SessionId,
+    told: Option<u32>,
+    programs: impl FnOnce() -> Result<Programs, String>,
+) -> Result<KeptAnswer, String> {
+    let mut lines = finish_deletions(places);
+    let directory = places.sessions().join(id.as_str());
+    if !is_directory(&directory) {
+        return Err(UNKNOWN.to_owned());
+    }
+    let _lock = take_lock(&directory)?;
+    // Before the rename, because these paths have to be there to be resolved.
+    let record = record_of(places, id)?;
+    let left = left_by(places.running(), &record).map_err(|_| BUSY)?;
+    let left = left.into_iter().map(Directory::unless_locked);
+    let left: Vec<Directory> = left.collect::<io::Result<_>>().map_err(|_| BUSY)?;
+    let paths: Vec<PathBuf> = left.iter().map(|left| left.path.clone()).collect();
+    let now = count(&paths, programs);
+    // Who was told that nobody knows has agreed to any number.
+    if told.is_some_and(|told| now.is_none_or(|now| now > told)) {
+        return Ok(KeptAnswer::Weighed(now));
+    }
+    let deleted = directory.with_extension(DELETED);
+    fs::rename(&directory, &deleted)
+        .map_err(|error| format!("세션을 지우지 못했습니다: {error}"))?;
+    lines.extend(remove(places, id, &deleted, left));
+    Ok(KeptAnswer::Deleted(
+        lines.iter().map(|line| Text::new(line)).collect(),
+    ))
+}
+
+/// Goes on with every deletion that was cut short. Returns what there is to tell the user.
+pub fn finish_deletions(places: &Places) -> Vec<String> {
+    let Ok(sessions) = fs::read_dir(places.sessions()) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for deleted in sessions.filter_map(|found| Some(found.ok()?.path())) {
+        let id = deleted
+            .file_stem()
+            .and_then(|stem| stem.to_str()?.parse().ok());
+        let is_deleted = deleted.extension().is_some_and(|kind| kind == DELETED);
+        let Some(id) = id.filter(|_| is_deleted && is_directory(&deleted)) else {
+            continue;
+        };
+        // Otherwise somebody is at it.
+        if let Ok(_lock) = take_lock(&deleted)
+            && let Ok(record) = record_of(places, &id)
+            && let Ok(left) = left_by(places.running(), &record)
+            && let Ok(left) = left.into_iter().map(Directory::unless_locked).collect()
+        {
+            lines.extend(remove(places, &id, &deleted, left));
+        }
+    }
+    lines
+}
+
+/// Removes all that is left of a deleted session. The caller holds its lock.
+fn remove(places: &Places, id: &SessionId, deleted: &Path, left: Vec<Directory>) -> Vec<String> {
+    let mut all_gone = true;
+    let mut lines = Vec::new();
+    let until = Instant::now() + SWEEP_PATIENCE;
+    for directory in left {
+        // First, so that no later start brings into the user's repository what the user has
+        // deleted.
+        let forgotten = fs::remove_file(directory.path.join(bring_out::RECORD));
+        if forgotten.is_err_and(|error| error.kind() != io::ErrorKind::NotFound) {
+            all_gone = false;
+            continue;
+        }
+        // Nobody keeps pi's record any more: the directory that it goes to is not there.
+        let left = directory.take_away(Ok(None), until);
+        all_gone &= left.not_removed.is_none();
+        lines.extend(
+            Left {
+                not_removed: None,
+                ..left
+            }
+            .lines(),
+        );
+    }
+    for file in [places.socket(id), places.token(id)] {
+        drop(fs::remove_file(file));
+    }
+    // Without it nobody would know whose the rest is.
+    if !all_gone || fs::remove_dir_all(deleted).is_err() {
+        lines.push(
+            "세션을 지웠지만 남은 파일이 있습니다. 다음 세션을 시작할 때 마저 지웁니다.".to_owned(),
+        );
+    }
+    lines
+}
+
+/// Where the record of the session goes, as its session directories have noted it.
+fn record_of(places: &Places, id: &SessionId) -> Result<PathBuf, String> {
+    let sessions = fs::canonicalize(places.sessions()).map_err(|_| UNKNOWN)?;
+    Ok(sessions.join(id.as_str()).join(index::RECORD))
+}
+
+fn count(left: &[PathBuf], programs: impl FnOnce() -> Result<Programs, String>) -> Option<u32> {
+    // Looking for the programs takes a while.
+    if !left
+        .iter()
+        .any(|left| left.join(bring_out::RECORD).exists())
+    {
+        return Some(0);
+    }
+    let Programs {
+        developer_dir,
+        helper,
+        ..
+    } = programs().ok()?;
+    let developer_dir = fs::canonicalize(developer_dir).ok()?;
+    let until = Instant::now() + SWEEP_PATIENCE;
+    left.iter().try_fold(0_u32, |all, left| {
+        let of_one = match Commits::left_in(left, &developer_dir, &helper).ok()? {
+            Some(commits) => commits.nowhere_else(until).ok()?,
+            None => 0,
+        };
+        all.checked_add(of_one)
+    })
+}
+
+/// The lock of the session in this directory. A session process that runs has it.
+fn take_lock(directory: &Path) -> Result<File, String> {
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
+        .open(directory.join(index::LOCK));
+    let lock = lock.map_err(|_| UNKNOWN)?;
+    let (_nobody, waits) = mpsc::sync_channel::<()>(0);
+    for _ in 0..TRIES {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) => drop(waits.recv_timeout(TRY_AGAIN)),
+            Err(TryLockError::Error(error)) => return Err(error.to_string()),
+        }
+    }
+    Err(RUNS.to_owned())
+}
+
+/// The sessions with these words in their name or in what the UI last showed of them, and how
+/// many were not read to the end, because they are too large or it is later than `until`.
+///
+/// ponytail: reads every file each time. A few hundred sessions take well under a second. Keep an
+/// index if anybody has thousands.
+pub fn search(places: &Places, typed: &str, until: Instant) -> Result<(Vec<Hit>, u32), String> {
+    let Some(words) = Words::new(typed) else {
+        return Ok((Vec::new(), 0));
+    };
+    let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
+    let (mut hits, mut unread) = (Vec::new(), 0);
+    for entry in entries {
+        if hits.len() == MOST_HITS || Instant::now() > until {
+            unread += 1;
+            continue;
+        }
+        let view = places.sessions().join(entry.id.as_str()).join(VIEW);
+        let line = last_line(&view, &words).unwrap_or_else(|_| {
+            unread += 1;
+            None
+        });
+        if line.is_some() || words.are_in(entry.title()) {
+            hits.push(Hit { id: entry.id, line });
+        }
+    }
+    Ok((hits, unread))
+}
+
+/// The last line of the conversation in this file that has the words in it.
+fn last_line(view: &Path, words: &Words) -> io::Result<Option<Text>> {
+    let json = match File::open(view) {
+        // It runs for the first time.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        file => {
+            let mut json = String::new();
+            file?.take(MAX_VIEW + 1).read_to_string(&mut json)?;
+            json
+        }
+    };
+    if json.len() as u64 > MAX_VIEW {
+        return Err(io::Error::other("too large"));
+    }
+    // JSON writes a text as it is, apart from these. So most files need not be taken apart.
+    if !words.has(|c| matches!(c, '"' | '\\') || c.is_control()) && !words.are_in(&json) {
+        return Ok(None);
+    }
+    let session: Session = serde_json::from_str(&json)?;
+    let mut items = session.transcript().iter().rev();
+    Ok(items.find_map(|(_, item)| {
+        let texts: Vec<&Text> = item.texts().collect();
+        texts.into_iter().rev().find_map(|text| {
+            let found = words.find(text.as_str()).last()?;
+            Some(excerpt(text.as_str(), &found))
+        })
+    }))
+}

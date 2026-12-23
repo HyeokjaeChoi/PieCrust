@@ -165,6 +165,11 @@ pub(crate) const WORD_RIGHT: Key = key(
     ],
 );
 
+/// While something of the conversation is picked, where no letter is typed.
+pub(crate) const FIND: Key = key("/", "찾기", &[(KeyCode::Char('/'), NONE)]);
+/// On the picked session.
+pub(crate) const ACTIONS: Key = key("Tab", "이름·삭제", &[(KeyCode::Tab, NONE)]);
+
 /// The character that a key types, if it types one.
 pub(crate) fn typed(key: &KeyEvent) -> Option<char> {
     match key.code {

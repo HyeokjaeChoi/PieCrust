@@ -5,18 +5,19 @@ use piecrust_client::slash::Offer;
 use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
 
 use super::call::about;
+use super::find::{self, Part, To, marks};
 use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, GrowthSpec, Icon, Key, KeyEvent, Kit,
-    LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, arrives,
-    boxed, button, col, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent,
+    Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx,
+    arrives, boxed, button, col, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
     paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
-const TRANSCRIPT: &str = "transcript";
+pub(super) const TRANSCRIPT: &str = "transcript";
 const PROMPT: &str = "prompt";
 
 /// What one row needs from outside of the state.
@@ -61,6 +62,7 @@ pub(crate) fn view<S: 'static>(
         .w_full()
         .h_full()
         .min_h(0.0)
+        .children(chat.find.as_ref().map(|find| find_bar(find, k, port)))
         .child(waits_for_another(session))
         .child(composer(chat, k, port, layers))
         // The input is in the middle as long as there is nothing above it.
@@ -155,6 +157,46 @@ fn to_the_end<S: 'static>(k: &Kit, port: Port<S, Chat>) -> El {
         .child(floating(k, ground.child(button.build(k).radius(round))))
 }
 
+/// Above the conversation, so that it hides none of it.
+fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
+    let get_mut = port.get_mut;
+    let step = move |state: &mut S, newer: bool, tx: &mut Tx| {
+        get_mut(state).look(if newer { To::Newer } else { To::Older }, tx);
+    };
+    let bar = FindBar::new(&find.field)
+        .label("대화에서 찾기")
+        .placeholder("대화에서 찾기")
+        .input_key(find::FIELD)
+        .matches(find.number, find.count)
+        .on_edit_opt(move |state: &mut S| {
+            let find = get_mut(state).find.as_mut();
+            find.map(|find| &mut find.field)
+        })
+        .on_change(move |state: &mut S, tx| get_mut(state).look(To::Last, tx))
+        .on_step(step)
+        // It begins at the end, so Enter goes up.
+        .on_enter(move |state: &mut S, forward, tx| {
+            step(state, !forward, tx);
+            true
+        })
+        .previous_shortcut("enter")
+        .next_shortcut("shift+enter")
+        .close_shortcut("escape")
+        .on_close(move |state: &mut S, tx| {
+            get_mut(state).close_find();
+            focus(tx);
+        })
+        .build(k)
+        .fill(k.c.bg_base);
+    row()
+        .key("find")
+        .w_full()
+        .justify_end()
+        .px(S4)
+        .pb(S2)
+        .child(bar)
+}
+
 fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
     let of_row = Row { k: k.clone(), port };
     let rows = col()
@@ -213,15 +255,19 @@ impl<S: 'static> Row<S> {
                 .py(S2)
                 .role("article")
                 .label("답")
-                .child(self.prose("answer", text, *progress == Progress::Streaming))
+                .child(self.prose(chat, id, "answer", text, *progress == Progress::Streaming))
                 .children(shortened(k, text))
                 .children(cut(k, *progress)),
             Item::Thinking(text, progress) => self.thinking(chat, id, text, *progress),
             Item::Tool(tool) => self.tool(chat, id, tool),
-            Item::Dismissed(text) => event(k, None, "답하지 않고 닫은 질문", text),
-            Item::Notice(text) => event(k, None, "알림", text),
-            Item::HarnessStderr(text) => event(k, None, "샌드박스 안 pi의 오류 출력", text),
-            Item::Announcement(text) => announcement(k, text),
+            Item::Dismissed(text) => self.event(chat, id, None, "답하지 않고 닫은 질문", text),
+            Item::Notice(text) => self.event(chat, id, None, "알림", text),
+            Item::HarnessStderr(text) => {
+                self.event(chat, id, None, "샌드박스 안 pi의 오류 출력", text)
+            }
+            Item::Announcement(text) => {
+                announcement(k, self.event(chat, id, None, "PieCrust 알림", text))
+            }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.c.danger.icon);
                 // The next message goes on from here, which is all there is to do about it.
@@ -230,7 +276,8 @@ impl<S: 'static> Row<S> {
                     let words = "메시지를 보내면 여기서 이어집니다.";
                     paragraph(words, theme::UI, k.c.text_base)
                 });
-                event(k, Some(sign), "오류", text).children(next)
+                self.event(chat, id, Some(sign), "오류", text)
+                    .children(next)
             }
         }
     }
@@ -271,13 +318,20 @@ impl<S: 'static> Row<S> {
         col().items_start().child(head).child(step)
     }
 
-    fn prose(&self, key: &str, text: &Text, grows: bool) -> El {
+    /// With the words marked that the user looks for.
+    fn marked(&self, chat: &Chat, id: ItemId, part: Part, text: El) -> El {
+        text.highlight_texts(|text| marks(&self.k, chat.found(id, part, 0, text)))
+    }
+
+    fn prose(&self, chat: &Chat, id: ItemId, key: &str, text: &Text, grows: bool) -> El {
         let ask = self.port.ask;
         prose::<S>(
             &self.k,
             key,
             text.as_str(),
             grows,
+            chat.found(id, Part::Text, 0, text.as_str()),
+            find::HERE,
             move |state, address, tx| {
                 ask(state, Request::OpenLink(address.into()), tx);
             },
@@ -318,7 +372,12 @@ impl<S: 'static> Row<S> {
                 .py(S2)
                 .radius(theme::PROMPT_ROUND)
                 .fill(k.c.layer_01)
-                .child(paragraph(shown, theme::BODY, k.c.text_base))
+                .child(self.marked(
+                    chat,
+                    id,
+                    Part::Text,
+                    paragraph(shown, theme::BODY, k.c.text_base),
+                ))
                 .children(button)
                 .children(shortened(k, text)),
         )
@@ -333,7 +392,7 @@ impl<S: 'static> Row<S> {
             .child(tag("생각", theme::UI, k.c.text_muted).min_w(theme::TOOL_NAME.0))
             .children((!open).then(|| label(first_line(text), theme::UI, k.c.text_faint)));
         let words = open.then(|| {
-            let words = self.prose("thinking", text, progress == Progress::Streaming);
+            let words = self.prose(chat, id, "thinking", text, progress == Progress::Streaming);
             inside(col().child(words).children(shortened(k, text)))
         });
         col()
@@ -361,16 +420,15 @@ impl<S: 'static> Row<S> {
             (None, _) => Text::new(first_line(&tool.input)),
         };
         let about = about.as_str();
+        let called = tag(name, theme::UI, k.c.text_muted)
+            .help_when_truncated(name)
+            .truncate()
+            .min_w(theme::TOOL_NAME.0)
+            .max_w(theme::TOOL_NAME.1);
         let line = row()
             .gap(S2)
             .center_y()
-            .child(
-                tag(name, theme::UI, k.c.text_muted)
-                    .help_when_truncated(name)
-                    .truncate()
-                    .min_w(theme::TOOL_NAME.0)
-                    .max_w(theme::TOOL_NAME.1),
-            )
+            .child(self.marked(chat, id, Part::Text, called))
             .child(label(about, theme::CODE, k.c.text_muted))
             // Most of them go well, and that needs no word on each line.
             .children(
@@ -382,26 +440,61 @@ impl<S: 'static> Row<S> {
             format!("{name} {about}, {state}")
         };
         let head = disclosure(k, spoken, unfolded.is_some(), line).on_press(self.toggle(id));
-        let detail = unfolded.map(|unfolded| self.call(id, tool, unfolded));
+        let detail = unfolded.map(|unfolded| self.call(chat, id, tool, unfolded));
         col().items_start().child(head).child(unfolding(detail))
     }
 
+    fn event(
+        &self,
+        chat: &Chat,
+        id: ItemId,
+        sign: Option<(&'static Icon, Color)>,
+        name: &'static str,
+        text: &Text,
+    ) -> El {
+        let k = &*self.k;
+        let title = row()
+            .gap(S1)
+            .center_y()
+            .children(sign.map(|(sign, color)| mark(sign, color)))
+            .child(tag(name, theme::UI_STRONG, k.c.text_base));
+        let text = paragraph(text.as_str(), theme::UI, k.c.text_muted);
+        col()
+            .role("note")
+            .label(name)
+            .items_start()
+            .gap(S1)
+            .py(S2)
+            .child(title)
+            .child(self.marked(chat, id, Part::Text, text))
+    }
+
     /// Everything that went into a tool and came out of it.
-    fn call(&self, id: ItemId, tool: &Tool, unfolded: &Unfolded) -> El {
+    fn call(&self, chat: &Chat, id: ItemId, tool: &Tool, unfolded: &Unfolded) -> El {
         let k = &*self.k;
         let get = self.port.get;
+        // A long text, with the words marked in the lines that are in sight.
+        let long = |name: &str, part: Part, starts, whole: Whole<S>| {
+            let key = chat.box_key(id, part).unwrap_or_default();
+            let of_line = self.k.clone();
+            lines::<S>(k, key, name, starts, whole, move |state, from, line| {
+                marks(&of_line, get(state).found(id, part, from, line))
+            })
+        };
         let named = |name: El, content: El| col().w_full().gap(S1).child(name).child(content);
         let title = |words: &str| label(words, theme::SMALL, k.c.text_muted);
         let input = unfolded.parts.iter().enumerate().map(|(nth, part)| {
             let name = part.name.as_str();
             let content = if part.starts.len() > theme::OUTPUT_LINES {
-                let key = format!("input {nth}");
-                let starts = part.starts.clone();
-                lines::<S>(k, key, &format!("입력 {name}"), starts, move |state| {
-                    get(state).argument(id, nth)
-                })
+                long(
+                    &format!("입력 {name}"),
+                    Part::Input(nth),
+                    part.starts.clone(),
+                    Box::new(move |state| get(state).argument(id, nth)),
+                )
             } else {
-                boxed(k, paragraph(part.text.as_str(), theme::CODE, k.c.text_base))
+                let text = paragraph(part.text.as_str(), theme::CODE, k.c.text_base);
+                boxed(k, self.marked(chat, id, Part::Input(nth), text))
             };
             let name = match (name.is_empty(), part.known) {
                 (true, _) => title("입력"),
@@ -411,10 +504,12 @@ impl<S: 'static> Row<S> {
             named(name, content)
         });
         let output = (!tool.output.as_str().is_empty()).then(|| {
-            let starts = unfolded.starts.clone();
-            let content = lines::<S>(k, "output", "출력", starts, move |state| {
-                get(state).output(id)
-            });
+            let content = long(
+                "출력",
+                Part::Output,
+                unfolded.starts.clone(),
+                Box::new(move |state| get(state).output(id)),
+            );
             named(title("출력"), content)
         });
         inside(
@@ -427,29 +522,15 @@ impl<S: 'static> Row<S> {
     }
 }
 
+type Whole<S> = Box<dyn Fn(&S) -> &str>;
+
 /// What belongs to the line above it.
 fn inside(content: El) -> El {
     content.w_full().pt(S1).pb(S3)
 }
 
-fn event(k: &Kit, sign: Option<(&'static Icon, Color)>, name: &'static str, text: &Text) -> El {
-    let title = row()
-        .gap(S1)
-        .center_y()
-        .children(sign.map(|(sign, color)| mark(sign, color)))
-        .child(tag(name, theme::UI_STRONG, k.c.text_base));
-    col()
-        .role("note")
-        .label(name)
-        .items_start()
-        .gap(S1)
-        .py(S2)
-        .child(title)
-        .child(paragraph(text.as_str(), theme::UI, k.c.text_muted))
-}
-
 /// What PieCrust itself says. Its sign is in the margin, where nothing from the session is drawn.
-fn announcement(k: &Kit, text: &Text) -> El {
+fn announcement(k: &Kit, event: El) -> El {
     let words = row()
         .items_start()
         .ml(-theme::MARGIN_SIGN)
@@ -460,7 +541,7 @@ fn announcement(k: &Kit, text: &Text) -> El {
                 .justify_center()
                 .child(mark(&SHIELD, k.c.text_accent)),
         )
-        .child(event(k, None, "PieCrust 알림", text).shrink().min_w(0.0));
+        .child(event.shrink().min_w(0.0));
     // The column of the conversation is centered, which would move the words by half the sign.
     col().child(words)
 }

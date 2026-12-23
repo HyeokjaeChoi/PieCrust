@@ -9,6 +9,7 @@ mod files;
 mod pages;
 #[cfg(target_os = "macos")]
 mod real;
+mod sessions;
 mod untrusted;
 
 use std::sync::mpsc::{SyncSender, sync_channel};

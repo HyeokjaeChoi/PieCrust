@@ -614,10 +614,10 @@ fn faint(ui: &Ui) -> Vec<String> {
     faint
 }
 
-/// The input is the only one with this name. Its frame has the role too.
+/// The input for a message, if it is there. The field above the sessions is another one.
 fn inputs(ui: &Ui) -> Vec<String> {
     let names = ui.names("textbox");
-    names.into_iter().filter(|name| !name.is_empty()).collect()
+    names.into_iter().filter(|name| name == "메시지").collect()
 }
 
 fn contrast(a: Color, b: Color) -> f32 {

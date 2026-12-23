@@ -1,6 +1,6 @@
 //! The conversation: what was said and done, and the input.
 
-mod draft;
+mod find;
 mod layout;
 mod model;
 mod ui;

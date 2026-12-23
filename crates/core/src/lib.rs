@@ -36,6 +36,7 @@
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
 
 mod file_path;
+pub mod find;
 mod session;
 mod source;
 pub mod status;

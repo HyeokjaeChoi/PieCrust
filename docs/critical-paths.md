@@ -54,6 +54,7 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분이다. `proxy`의 테스트는 요청 하나하나를 본다. 기다리는 push가 LLM 요청을 막지 않는지, 저장한 pack의 상한과 수명, 침묵하거나 끝없이 말하는 상대, 물어보기 전에 열리는 host다. `boundary::approvals`의 테스트는 순서를 본다. 진짜 git client와 `git http-backend` 사이에 실제 proxy, 실제 승인 기록, 실제 상태기계를 두고, TLS와 host 이름만 가짜다. 의도 기록, 전송, 결과 기록, 알림의 순서(CP-02), 다섯 시점에서 죽인 세션 프로세스와 그다음 프로세스(CP-03), 승인 앞뒤에 떠난 client와 중단(CP-02, CP-03), 꽉 찬 디스크(CP-02), 표식 token(CP-06), host 질문(CP-07), 늦거나 읽지 않는 UI(CP-11)를 본다. git과 프로세스 그룹을 쓰므로 Windows는 M4에 더한다.
 M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS에만 있고 Linux와 Windows는 M4에 더한다.
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
+M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -1011,3 +1012,24 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-12 | `cp12_workspace_without_git_has_no_files_to_find` | macos |
 | CP-09 | `cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files` | macos |
 | CP-12 | `cp12_one_name_of_a_file_is_two` | all |
+| CP-04 | `cp04_deleted_session_takes_more_along_than_the_user_was_told` | macos |
+| CP-04 | `cp04_deletion_follows_a_link_out_of_the_session` | macos |
+| CP-04 | `cp04_session_is_deleted_without_saying_what_is_lost` | all |
+| CP-04 | `cp04_question_whether_to_delete_comes_over_something_else` | all |
+| CP-04 | `cp04_gui_session_is_deleted_without_saying_what_is_lost` | all |
+| CP-04 | `cp04_gui_question_whether_to_delete_comes_over_something_else` | all |
+| CP-04 | `cp04_gui_refused_deletion_goes_unnoticed` | all |
+| CP-11 | `cp11_deletion_that_is_killed_leaves_half_a_session` | macos |
+| CP-11 | `cp11_two_uis_delete_open_or_name_one_session_at_once` | macos |
+| CP-12 | `cp12_search_misses_a_session_or_shows_what_nobody_said` | macos |
+| CP-12 | `cp12_words_are_missed_or_taken_for_others` | all |
+| CP-12 | `cp12_line_around_the_words_does_not_show_them` | all |
+| CP-12 | `cp12_part_of_an_item_cannot_be_found` | all |
+| CP-12 | `cp12_words_from_a_text_are_not_found_in_it` | all |
+| CP-12 | `cp12_session_has_another_title_than_its_name` | all |
+| CP-12 | `cp12_name_is_given_to_another_session_or_is_not_shown` | all |
+| CP-12 | `cp12_search_opens_another_session_or_another_place` | all |
+| CP-12 | `cp12_search_without_a_hit_starts_a_session` | all |
+| CP-12 | `cp12_gui_name_is_given_to_another_session_or_is_not_shown` | all |
+| CP-12 | `cp12_gui_search_opens_another_session_or_another_place` | all |
+| CP-12 | `cp12_gui_search_without_a_hit_has_no_way_back` | all |

@@ -23,6 +23,7 @@
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
+//!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
 //!         Update::Problem(sentence) => eprintln!("{}", sentence.as_str()),
 //!     }
@@ -48,6 +49,7 @@
 mod asked;
 mod asking;
 mod desk;
+mod kept;
 mod layout;
 #[cfg(target_os = "macos")]
 mod link;
@@ -62,12 +64,14 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
+pub use kept::what_goes;
 pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git,
 };
+pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
 
@@ -154,6 +158,8 @@ pub enum Update {
     Found(Ask, Found),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
+    /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.
+    Kept(Kept, KeptAnswer),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
     /// ends that process with everything that runs in it, and continues in a new one.
     OtherBuild,
@@ -191,6 +197,10 @@ pub enum Command {
     /// [`End`](Self::End), and then the same session in a new process. Also if it has ended before.
     Restart,
     ListSessions,
+    /// Names, deletes or searches the sessions that are kept. [`Update::Kept`] answers when it is
+    /// done, and the link goes on meanwhile. A deletion that has begun is not stopped by the end
+    /// of the UI.
+    Kept(Kept),
     /// Leaves this session and shows another one. If that fails, this one stays.
     Open(Open),
 }

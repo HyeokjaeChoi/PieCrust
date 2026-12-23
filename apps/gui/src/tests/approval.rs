@@ -35,7 +35,7 @@ fn squashed(text: &str) -> String {
 
 impl Ui {
     /// It comes, and one frame shows it.
-    fn asks(&mut self, question: &Question) {
+    pub(super) fn asks(&mut self, question: &Question) {
         let asked = Update::Approval(Approval::Asked(question.clone()));
         self.updates.try_send(Some(asked)).unwrap();
         self.shortly();

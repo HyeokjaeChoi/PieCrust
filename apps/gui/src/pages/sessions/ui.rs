@@ -1,28 +1,164 @@
 use std::rc::Rc;
 
-use piecrust_client::{Command, Open, SessionEntry};
+use piecrust_client::{Command, Kept, Open, SessionEntry, SessionId};
+use piecrust_core::Text;
+use piecrust_core::find::Words;
 
-use super::model::{Line, Sessions, first_line};
+use super::model::{Line, Sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, GrowthSpec, Kit, ScrollSpec, Tx, button, col, el, label, paragraph, path, row, side_row,
-    tag,
+    El, FocusGroupAxis, GrowthSpec, InputMode, Key, Kit, LiveRegion, MORE, MenuItem, PointerPress,
+    ScrollSpec, TextInput, Tx, button, col, context_menu, el, field, icon_button, label, paragraph,
+    path, row, side_row, tag,
 };
 use crate::shared::{Port, Request};
 
 const LIST: &str = "sessions";
+const FIELD: &str = "words for all sessions";
+/// Characters before the words in the line that was found. More would push them out of the column.
+const BEFORE: usize = 10;
 
 pub(crate) fn focus(tx: &mut Tx) {
     tx.focus_next_in(LIST, true);
 }
 
-/// `waited` is whether the start already took longer than anyone overlooks.
+/// Back to the session that something was asked about.
+pub(crate) fn focus_on(id: &SessionId, tx: &mut Tx) {
+    tx.focus(row_key(id), true);
+}
+
+fn row_key(id: &SessionId) -> String {
+    format!("row of {}", id.as_str())
+}
+
+fn menu_key(id: &SessionId) -> String {
+    format!("menu of {}", id.as_str())
+}
+
+/// The field for the words, and what came of the last request, above the list.
+fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> El {
+    let get_mut = port.get_mut;
+    let clear = move |state: &mut S| {
+        let sessions = get_mut(state);
+        sessions.field.clear();
+        sessions.typed();
+    };
+    let mut input = TextInput::new(&sessions.field)
+        .label("모든 세션에서 찾기")
+        .placeholder("모든 세션에서 찾기")
+        .input_mode(InputMode::Search)
+        .leading_icon(k.glyph.search)
+        .on_edit(move |state: &mut S| &mut get_mut(state).field)
+        .on_change(move |state: &mut S, _| get_mut(state).typed())
+        .on_submit(move |state: &mut S, tx| {
+            let sessions = get_mut(state);
+            match sessions.search() {
+                Some(command) => (port.ask)(state, Request::Send(command), tx),
+                // It is all there.
+                None => focus(tx),
+            }
+        })
+        .on_key_preview(move |state: &mut S, key, tx| {
+            let sessions = (port.get)(state);
+            if sessions.field.is_composing() {
+                return false;
+            }
+            match key.key {
+                Key::Escape if !sessions.field.text.is_empty() => clear(state),
+                Key::Escape => (port.ask)(state, Request::Leave, tx),
+                Key::Down => focus(tx),
+                _ => return false,
+            }
+            true
+        });
+    if !sessions.field.text.is_empty() {
+        input = input
+            .clear_button()
+            .clear_button_label("모두 보기")
+            .on_action(move |state: &mut S, tx| {
+                clear(state);
+                tx.focus(FIELD, false);
+            });
+    }
+    let note = sessions.note.as_ref().map(Text::as_str);
+    let note = note.map(|note| {
+        paragraph(note, theme::SMALL, k.c.text_muted)
+            .key("note")
+            .px(S2)
+            .pt(S2)
+    });
+    col()
+        .w_full()
+        .px(S2)
+        .pt(S1)
+        .child(field(input, k).key(FIELD))
+        .child(
+            col()
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .w_full()
+                .children(note),
+        )
+}
+
+/// What can be done with one session, at the place where the user asked for it. It is a layer of
+/// the window.
+pub(crate) fn menu<S: 'static>(
+    sessions: &Sessions,
+    k: &Kit,
+    port: Port<S, Sessions>,
+    layers: &mut Vec<El>,
+) {
+    let asks = |name: &str, request: fn(SessionId) -> Request| {
+        let id = sessions.menu.as_ref().map(|(id, _)| id.clone());
+        MenuItem::new(name).on_select_tx(move |state: &mut S, tx: &mut Tx| {
+            (port.get_mut)(state).close_menu();
+            if let Some(id) = id.clone() {
+                (port.ask)(state, request(id), tx);
+            }
+        })
+    };
+    let at = sessions.menu.as_ref().map(|(_, at)| *at);
+    // It has a place in the window instead of a trigger.
+    let _trigger = context_menu("menu of a session", el(), at)
+        .label("세션 메뉴")
+        .min_width(theme::MENU)
+        .on_close(move |state: &mut S| (port.get_mut)(state).close_menu())
+        .item(asks("이름 바꾸기…", Request::Name))
+        .separator()
+        .item(
+            asks("세션 지우기…", |id| {
+                Request::Send(Command::Kept(Kept::Weigh(id)))
+            })
+            .danger(true),
+        )
+        .build(k, layers);
+}
+
+/// The list and the field above it.
 pub(crate) fn view<S: 'static>(
     sessions: &Sessions,
     waited: bool,
     k: &Rc<Kit>,
     port: Port<S, Sessions>,
 ) -> El {
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // Nothing to look through yet.
+        .children(
+            sessions
+                .entries
+                .as_ref()
+                .filter(|entries| !entries.is_empty())
+                .map(|_| search(sessions, k, port)),
+        )
+        .child(list(sessions, waited, k, port))
+}
+
+/// `waited` is whether the start already took longer than anyone overlooks.
+fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S, Sessions>) -> El {
     let page = col()
         .key(LIST)
         .role("navigation")
@@ -71,6 +207,7 @@ pub(crate) fn view<S: 'static>(
         .w_full()
         .px(S2)
         .focus_group()
+        .focus_group_axis(FocusGroupAxis::Vertical)
         .growth(GrowthSpec::default())
         .virtual_rows::<S>(
             sessions.lines.len(),
@@ -116,7 +253,14 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
     let Some(entry) = sessions.entry(at) else {
         return el();
     };
-    let prompt = first_line(entry).unwrap_or("(빈 대화)");
+    let title = Some(entry.title()).filter(|title| !title.is_empty());
+    let title = title.unwrap_or("(빈 대화)");
+    let hit = sessions.hit(&entry.id);
+    let words = hit.map(|(words, _)| words);
+    let line = hit.map(|(words, line)| match line {
+        Some(line) => near(words, line.as_str()),
+        None => "이름에 있습니다".to_owned(),
+    });
     let age = sessions.age(entry);
     let open = sessions.open.as_deref() == Some(entry.id.as_str());
     let state = match (entry.running, entry.approvals) {
@@ -124,10 +268,15 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
         (true, 0) => "실행 중".to_owned(),
         (true, waiting) => format!("승인 대기 {waiting}"),
     };
-    let mut name = prompt.to_owned();
-    for part in [open.then_some("지금 열린 세션"), Some(&state), Some(&age)]
-        .into_iter()
-        .flatten()
+    let mut name = title.to_owned();
+    for part in [
+        open.then_some("지금 열린 세션"),
+        Some(&state),
+        Some(&age),
+        line.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
     {
         name = format!("{name}, {part}");
     }
@@ -137,20 +286,89 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
         (true, 0) => (&*state, k.c.info.fg),
         (true, _) => (&*state, k.c.warning.fg),
     };
-    let id = entry.id.as_str().to_owned();
-    let row = side_row(k, name)
-        .child(label(prompt, theme::UI, k.c.text_base).grow(1.0))
-        .child(tag(aside, theme::SMALL, color))
-        .on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.ask)(
-                state,
-                Request::Send(Command::Open(Open::Existing(id.clone()))),
-                tx,
-            );
-        });
-    if open {
-        row.fill(k.alpha(k.c.text_base, theme::OPEN))
+    let found = |text: El| match words {
+        Some(words) => text.highlight_texts(|text| {
+            let found = words.find(text);
+            found
+                .map(|range| k.find_highlight(range, false))
+                .collect::<Vec<_>>()
+        }),
+        None => text,
+    };
+    let has_menu = sessions
+        .menu
+        .as_ref()
+        .is_some_and(|(id, _)| *id == entry.id);
+    // The menu takes the place of the time while the pointer is here.
+    let (rest, hovered) = if has_menu { (0.0, 0.0) } else { (1.0, 0.0) };
+    let first = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .child(found(label(title, theme::UI, k.c.text_base)).grow(1.0))
+        .child(tag(aside, theme::SMALL, color).group_opacity(rest, hovered));
+    let second = line.map(|line| found(label(line, theme::SMALL, k.c.text_muted)));
+    let height = if second.is_some() {
+        theme::FOUND_ROW
     } else {
-        row
+        theme::SIDE_ROW
+    };
+    let (id, of_menu, of_key) = (entry.id.clone(), entry.id.clone(), entry.id.clone());
+    let line = side_row(k, name)
+        .key(row_key(&entry.id))
+        .h(height)
+        .child(col().grow(1.0).min_w(0.0).child(first).children(second))
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            let open = Open::Existing(id.as_str().to_owned());
+            (port.ask)(state, Request::Send(Command::Open(open)), tx);
+        })
+        .on_secondary_press(move |state: &mut S, at, _| {
+            (port.get_mut)(state).menu = Some((of_menu.clone(), at));
+        })
+        // The button of the menu takes no part in the arrows and has no stop of its own.
+        .on_key(move |_: &mut S, key, tx| {
+            let opens = key.key == Key::Right;
+            if opens {
+                open_menu(port, &of_key, tx);
+            }
+            opens
+        });
+    let line = match (open, has_menu) {
+        (true, _) => line.fill(k.alpha(k.c.text_base, theme::OPEN)),
+        (false, true) => line.fill(k.c.hover),
+        (false, false) => line,
+    };
+    let id = entry.id.clone();
+    let (rest, hovered) = if has_menu { (1.0, 1.0) } else { (0.0, 1.0) };
+    let more = icon_button(k, &MORE, "이름 바꾸기, 지우기")
+        .label(format!("{title} 메뉴"))
+        .on_press(move |_: &mut S, tx: &mut Tx| open_menu(port, &id, tx))
+        .build(k)
+        .key(menu_key(&entry.id))
+        .focusable(false)
+        .pin(None, Some(0.0), Some(0.0), None)
+        .group_opacity(rest, hovered);
+    row().w_full().hover_group().child(line).child(more)
+}
+
+/// Below its button.
+fn open_menu<S: 'static>(port: Port<S, Sessions>, id: &SessionId, tx: &mut Tx) {
+    let id = id.clone();
+    tx.read_layout(menu_key(&id), move |state: &mut S, place, _| {
+        if let Some([x, y, _, height]) = place {
+            let y = y + height;
+            (port.get_mut)(state).menu = Some((id, PointerPress { x, y }));
+        }
+    });
+}
+
+/// The line from shortly before the words on, so that they are in sight.
+fn near(words: &Words, line: &str) -> String {
+    let start = words.find(line).next().map_or(0, |found| found.start);
+    let before = line.get(..start).unwrap_or("");
+    let cut = before.char_indices().rev().nth(BEFORE).map(|(at, _)| at);
+    match cut.and_then(|at| line.get(at..)) {
+        Some(rest) => format!("…{rest}"),
+        None => line.to_owned(),
     }
 }
