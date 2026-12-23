@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -16,7 +17,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
 use piecrust_sandbox::{Ended, Settle};
 
-use crate::fixture::{Machine, REACH, Tried, greet, inputs, port, read_ready, ready, said};
+use crate::fixture::{Machine, REACH, Tried, finish, greet, inputs, port, read_ready, ready, said};
 
 /// Descendants that an ended parent does not take along: one that ignores signals, one in its
 /// own process group, one in its own session after a double fork, one that is stopped, and a
@@ -315,6 +316,40 @@ open("f", "w").close()'"#,
     std::os::unix::fs::symlink(machine.root.join("app"), &directory).map_err(said)?;
     assert!(piecrust_sandbox::remove(&directory, patience).is_err());
     assert!(machine.exists("app/session"));
+    Ok(())
+}
+
+/// Such a process could keep every later session waiting: a start ends what host commands have left.
+#[test]
+#[expect(clippy::disallowed_methods, reason = "the tests start real processes")]
+fn cp08_code_inside_passes_for_what_a_command_left() -> Tried {
+    // The mark of a host command, for the processes that are named.
+    const MARKED: &str = r#"
+import resource, sys
+limit = resource.RLIMIT_MSGQUEUE
+for pid in sys.argv[1:]: resource.prlimit(int(pid), limit, (819117, resource.getrlimit(limit)[1]))
+print("ready", flush=True)
+print("heard", input())"#;
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The first process inside and itself.
+    let script = format!("exec /usr/bin/python3 -c '{MARKED}' 1 0");
+    let mut inside = machine.start(&machine.policy("")?, &script)?;
+    ready(&mut inside)?;
+    // The twin outside has nobody above it that looks after it.
+    let mut outside = Command::new("/usr/bin/python3")
+        .args(["-c", MARKED, "0"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(said)?;
+    read_ready(outside.stdout.as_mut().ok_or("no stdout")?)?;
+    piecrust_sandbox::process_tree::end_leftovers();
+    assert_eq!(outside.wait().map_err(said)?.signal(), Some(15));
+    let ran = finish(inside, "it\n")?;
+    assert_eq!(ran.stdout, "heard it\n");
+    assert_eq!(ran.ended, Ended::Exited(0));
     Ok(())
 }
 

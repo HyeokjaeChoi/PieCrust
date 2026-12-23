@@ -26,8 +26,9 @@ const KILLING: Duration = Duration::from_secs(5);
 /// `setsid` nor a new parent takes it away. The usual limit is 819 200 bytes, so no program
 /// misses anything.
 const COMMAND: u64 = 819_117;
-/// The same for a watcher. What is below a living one is none of our business.
-const WATCHER: u64 = 819_118;
+/// The same for a watcher, and for a sandbox, where code could take the mark of a command. What is
+/// below a living one of either is looked after.
+pub(crate) const WATCHER: u64 = 819_118;
 
 /// A number and when the process with it started.
 type Process = (i32, u64);

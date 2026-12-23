@@ -24,6 +24,7 @@ use super::options::{Options, Places};
 use super::relay::Relay;
 use super::scan::{Found, scan};
 use super::{RuleGroup, inside, mounts, read_all, seccomp};
+use crate::process_tree::system::WATCHER;
 use crate::{Ended, Inputs, Refusal, Settle, os};
 
 /// The one place that the AppArmor profile of Ubuntu allows it.
@@ -709,6 +710,7 @@ fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<Running> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     os::hand_over(&mut command, descriptors);
+    os::limit_message_queues_of(&mut command, WATCHER);
 
     // `--die-with-parent` follows the thread that starts `bwrap`, not the process. So a thread
     // of its own does it, and lives for as long as `bwrap` does.

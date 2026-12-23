@@ -24,6 +24,8 @@ mod watch;
 mod watch;
 
 #[cfg(target_os = "linux")]
+pub(crate) use watch::WATCHER;
+#[cfg(target_os = "linux")]
 pub use watch::end_leftovers;
 
 /// A process that left the command's session can hold its output open for ever.

@@ -915,6 +915,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-03 | `cp03_signal_to_the_watcher_loses_the_end_of_a_command` | linux |
 | CP-08 | `cp08_detached_process_holds_up_the_report` | macos |
 | CP-08 | `cp08_detached_process_holds_up_the_report` | linux |
+| CP-08 | `cp08_code_inside_passes_for_what_a_command_left` | linux |
 | CP-08 | `cp08_command_outlives_its_killed_watcher` | linux |
 | CP-08 | `cp08_command_without_session_process_and_watcher_outlives_the_next_start` | linux |
 | CP-03 | `cp03_command_of_a_killed_session_process_runs_on_or_runs_again` | macos |
