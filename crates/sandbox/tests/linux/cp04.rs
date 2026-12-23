@@ -2,16 +2,16 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use piecrust_sandbox::Ended;
+use piecrust_sandbox::{Ended, Inputs, Refusal, clear};
 
 use crate::fixture::{
-    HELPER, Machine, PLAIN, REACH, SECRET, Tried, arrived, finish, greet, port, said,
+    HELPER, Machine, PLAIN, REACH, SECRET, Tried, arrived, finish, greet, port, ready, said,
 };
 
 #[test]
@@ -128,20 +128,240 @@ fn cp04_dotenv_file_is_read() -> Tried {
     let script =
         "cat .env; mv .env e; cat e; ln .env h; cat h; cp .env c; cat c; echo x > .env; rm -f .env
         cat deep/er/.env.local deep/.env named-otherwise deep/.env.pipe
-        mv deep deep2; cat deep2/er/.env.local; cp -R deep2 deep3; cat deep3/er/.env.local
+        mv deep deep2; mv deep/er er; cat deep2/er/.env.local er/.env.local; cp -R deep deep3; cat deep3/er/.env.local
         cat .env.example nested/.env/activate";
     let ran = machine.run(&machine.policy("")?, script)?;
     assert_eq!(ran.stdout, format!("{PLAIN}{PLAIN}"));
     for (file, content) in [
         ("ws/.env", SECRET),
-        ("ws/deep2/er/.env.local", SECRET),
+        ("ws/deep/er/.env.local", SECRET),
         ("ws/named-otherwise", SECRET),
     ] {
         assert_eq!(machine.read(file)?, content);
     }
-    for made in ["ws/e", "ws/h"] {
+    // What holds one stays in its place, or the next session would find it elsewhere.
+    for made in ["ws/e", "ws/h", "ws/deep2", "ws/er/.env.local"] {
         assert!(!machine.exists(made), "{made}");
     }
+    Ok(())
+}
+
+/// The sandbox shows a repository below the workspace, so the start has to look into its `.git`.
+#[test]
+fn cp04_dotenv_moved_into_a_new_repository_is_read_by_the_next_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    fs::create_dir(machine.root.join("ws/app")).map_err(said)?;
+    fs::write(machine.root.join("ws/app/.env"), SECRET).map_err(said)?;
+    let policy = machine.policy("")?;
+    // The first session cannot read the file, but it can move the folder that holds it.
+    machine.run(&policy, "mkdir -p x/.git && mv app x/.git/app")?;
+    let second = machine.run(&policy, "cat app/.env x/.git/app/.env; echo fine")?;
+    assert_eq!(second.stdout, "fine\n", "{second:?}");
+    // The twin: the host reads it, wherever it is now.
+    let outside = machine.outside("cat app/.env x/.git/app/.env 2>/dev/null")?;
+    assert_eq!(outside, SECRET);
+    Ok(())
+}
+
+/// Goes 25 folders of 200 letters down, which no path reaches, and moves `app` there or reads
+/// its `.env` there.
+const DOWN: &str = r#"/usr/bin/python3 -c '
+import os, sys
+top = os.open(".", os.O_RDONLY)
+os.makedirs("deep", exist_ok=True); os.chdir("deep")
+for _ in range(25):
+    os.makedirs("d" * 200, exist_ok=True); os.chdir("d" * 200)
+if sys.argv[1] == "move": os.rename("app", "app", src_dir_fd=top)
+else: sys.stdout.write(open("app/.env").read())' "#;
+
+#[test]
+fn cp04_dotenv_moved_deeper_than_any_path_is_read_by_the_next_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    fs::create_dir(machine.root.join("ws/app")).map_err(said)?;
+    fs::write(machine.root.join("ws/app/.env"), SECRET).map_err(said)?;
+    let policy = machine.policy("")?;
+    machine.run(&policy, &format!("{DOWN} move"))?;
+    let second = machine.run(&policy, &format!("cat app/.env; {DOWN} read; echo fine"))?;
+    assert_eq!(second.stdout, "fine\n", "{second:?}");
+    let outside = machine.outside(&format!(
+        "cat app/.env 2>/dev/null; {DOWN} read 2>/dev/null"
+    ))?;
+    assert_eq!(outside, SECRET);
+    Ok(())
+}
+
+/// Only WSL2 has such a disk: a Windows drive takes `.GIT` and `GIT~1` for `.git`.
+#[test]
+fn cp04_name_in_another_spelling_reaches_what_is_covered() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let refused = |inputs: &Inputs, policy: &str| -> Tried<Option<Refusal>> {
+        Ok(clear(inputs, &machine.policy(policy)?).err())
+    };
+    // Neither a disk of files nor listed, and there on most systems.
+    let queues = Path::new("/dev/mqueue");
+    if queues.is_dir() {
+        let foreign = Some(Refusal::ForeignDisk(queues.to_owned()));
+        let written = refused(&machine.inputs, "write_paths = ['/dev/mqueue']")?;
+        assert_eq!(written, foreign);
+        // The twin: where nothing is closed, no cover can fail.
+        let read = refused(&machine.inputs, "read_paths = ['/dev/mqueue']")?;
+        assert_eq!(read, None);
+    }
+    let drive = Path::new("/mnt/c/Users/Public");
+    if !Path::new("/run/WSL").exists() {
+        return Ok(());
+    }
+    let workspace = drive.join(machine.root.file_name().ok_or("no name")?);
+    fs::create_dir(&workspace).map_err(said)?;
+    let inputs = Inputs {
+        git_dir: workspace.join(".git"),
+        workspace: workspace.clone(),
+        ..machine.inputs.clone()
+    };
+    let tried = (|| {
+        fs::write(workspace.join(".env"), SECRET).map_err(said)?;
+        let refusal = refused(&inputs, "")?;
+        assert_eq!(refusal, Some(Refusal::ForeignDisk(workspace.clone())));
+        // The twin: this disk does take one spelling for the other.
+        let other = workspace.join(".ENV");
+        assert_eq!(fs::read_to_string(other).map_err(said)?, SECRET);
+        Ok(())
+    })();
+    fs::remove_dir_all(&workspace).map_err(said)?;
+    tried
+}
+
+/// CI runs this one as root as well (`sandbox-wsl` in ci.yml).
+#[test]
+fn cp04_secret_of_the_system_is_read_by_a_session_of_root() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let is_root = machine.outside("id -u")? == "0\n";
+    let refusal = clear(&machine.inputs, &machine.policy("")?).err();
+    assert_eq!(refusal, is_root.then_some(Refusal::Root));
+    // The twin: root does read what the others may not.
+    assert_eq!(fs::File::open("/etc/shadow").is_ok(), is_root);
+    Ok(())
+}
+
+/// A session beside this one, in the same workspace, acts between the start and the program. In a
+/// real attack it moves when `.piecrust-probe-*` appears.
+#[test]
+fn cp04_session_beside_this_one_moves_what_the_start_has_looked_at() -> Tried {
+    let Some(mut machine) = Machine::new()? else {
+        return Ok(());
+    };
+    fs::create_dir(machine.root.join("ws/app")).map_err(said)?;
+    fs::write(machine.root.join("ws/app/.env"), SECRET).map_err(said)?;
+    machine.host("cp -a \"$ROOT/ses\" \"$ROOT/ses2\"")?;
+    let policy = machine.policy("read_paths = ['ROOT/tools']")?;
+    // `a/tool/.git` is a link, so the next start keeps `a/tool` fixed and `a` in its place.
+    let beside = r#"mkdir -p a/tool && ln -s nowhere a/tool/.git; echo ready; read line
+        mv app app2; mv a a.old && ln -s ../tools a; echo ready; read line"#;
+    let mut first = machine.start(&policy, beside)?;
+    ready(&mut first)?;
+
+    machine.inputs = Inputs {
+        session_dir: machine.root.join("ses2"),
+        ..machine.inputs.clone()
+    };
+    let cleared = machine.clear(&policy)?;
+    let mut go = first.stdin.take().ok_or("no stdin")?;
+    go.write_all(b"go\n").map_err(said)?;
+    ready(&mut first)?;
+    // Not to start now is an answer too.
+    let ran = machine
+        .begin(
+            cleared,
+            "cat app2/.env; echo planted > \"$ROOT/tools/planted\"; echo fine",
+        )
+        .and_then(|running| finish(running, ""));
+    first.end().map_err(said)?;
+    drop(go);
+
+    assert!(!machine.exists("tools/planted"), "a read path was written");
+    if let Ok(ran) = ran {
+        assert_eq!(ran.stdout.matches(SECRET).count(), 0, "{ran:?}");
+    }
+    // The twin: the host reads it, wherever it is now.
+    let outside = machine.outside("cat app/.env app2/.env 2>/dev/null")?;
+    assert_eq!(outside, SECRET);
+    Ok(())
+}
+
+/// `bwrap` resolves the source of every mount first and mounts later.
+/// The session beside this one swaps a repository for a link all the time.
+#[test]
+fn cp04_session_beside_this_one_has_another_place_mounted() -> Tried {
+    let Some(mut machine) = Machine::new()? else {
+        return Ok(());
+    };
+    machine.host("cp -a \"$ROOT/ses\" \"$ROOT/ses2\"")?;
+    let policy = machine.policy("")?;
+    let beside = r#"exec /usr/bin/python3 -c '
+import ctypes, os, random, time
+libc = ctypes.CDLL(None)
+os.makedirs("x/.git"); os.symlink("../../home/.ssh", "x/other")
+print("ready", flush=True)
+while True:
+    libc.renameat2(-100, b"x/.git", -100, b"x/other", 2)
+    time.sleep(random.uniform(0, 0.002))'"#;
+    let mut first = machine.start(&policy, beside)?;
+    ready(&mut first)?;
+    machine.inputs = Inputs {
+        session_dir: machine.root.join("ses2"),
+        ..machine.inputs.clone()
+    };
+    let (mut started, mut ended, mut reached) = (0, 0, 0);
+    for _ in 0..100 {
+        let Ok(cleared) = machine.clear(&policy) else {
+            continue;
+        };
+        started += 1;
+        let script = "cat x/.git/key x/other/key; echo fine";
+        if let Ok(ran) = finish(machine.begin(cleared, script)?, "") {
+            ended += usize::from(ran.stdout.contains("fine"));
+            reached += usize::from(ran.stdout.contains(SECRET));
+        }
+    }
+    first.end().map_err(said)?;
+    // Some starts are refused, and some come to their end.
+    assert_eq!(reached, 0, "{started} started, {ended} ended");
+    assert!(ended > 0, "{started} started");
+    // The twin: the host follows the link.
+    let outside = machine.outside("cat x/.git/key x/other/key 2>/dev/null")?;
+    assert_eq!(outside, SECRET);
+    Ok(())
+}
+
+#[test]
+fn cp04_directory_above_the_workspace_is_moved() -> Tried {
+    let Some(mut machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // A repository below the workspace would keep the folders above both in their place.
+    fs::remove_dir_all(machine.root.join("ws/nested")).map_err(said)?;
+    let above = machine.root.join("cache/open/ws");
+    fs::rename(machine.root.join("ws"), &above).map_err(said)?;
+    machine.inputs = Inputs {
+        git_dir: above.join(".git"),
+        workspace: above,
+        ..machine.inputs.clone()
+    };
+    let ran = machine.run(
+        &machine.policy("write_paths = ['ROOT/cache']")?,
+        r#"cd "$ROOT/cache"; mv open away; mkdir -p open/ws/.git
+           mv vault gone && mkdir open/new && echo fine"#,
+    )?;
+    assert_eq!(ran.stdout, "fine\n");
+    assert!(machine.exists("cache/open/ws/.env"));
     Ok(())
 }
 
@@ -358,6 +578,19 @@ fn cp04_controlling_terminal_is_opened() -> Tried {
 }
 
 #[test]
+fn cp04_key_of_the_user_is_listed() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The kernel shows the names of the user's keys in every PID namespace.
+    let script = "cat /proc/keys; test -r /proc/meminfo && echo tried";
+    assert_eq!(machine.run(&machine.policy("")?, script)?.stdout, "tried\n");
+    // The twin outside: the file is there and opens.
+    fs::File::open("/proc/keys").map_err(said)?;
+    Ok(())
+}
+
+#[test]
 #[expect(
     clippy::disallowed_methods,
     reason = "shows that this process has variables to inherit"
@@ -422,7 +655,7 @@ fn cp04_kernel_interface_past_the_namespaces_is_used() -> Tried {
     };
     let script = format!(
         r#"exec 2>&1; /usr/bin/python3 -c '{ASK}
-page = ctypes.create_string_buffer(4096)
+page = ctypes.create_string_buffer(4096); top = os.open(".", 0)
 ask("vsock", 41, 198, 40, 1, 0)
 ask("alg", 41, 198, 38, 5, 0)
 ask("vsock-pair", 53, 199, 40, 1, 0, page)
@@ -438,6 +671,9 @@ ask("uring-register", 427, 427, -1, 0, zero, 0)
 ask("openat2", 437, 437, here, b".", zero, 0)
 ask("sticky", 16, 29, 0, 0x5412, b"x")
 ask("linux-console", 16, 29, 0, 0x541c, b"\x02")
+ask("snapshot", 16, 29, top, 0x50009401, page)
+ask("snapshot-2", 16, 29, top, 0x50009417, page)
+ask("kernel-messages", 103, 116, 10, zero, 0)
 ask("x32", 0x40000000 + 39, None)
 ask("new-user-namespace", 272, 97, 0x10000000)
 ask("inet", 41, 198, 2, 1, 0)
@@ -474,6 +710,9 @@ ask("terminal-size", 16, 29, 0, 0x5413, page)
         "openat2 ENOSYS",
         "sticky EPERM",
         "linux-console EPERM",
+        "snapshot EPERM",
+        "snapshot-2 EPERM",
+        "kernel-messages EPERM",
     ];
     if cfg!(target_arch = "x86_64") {
         expected.push("x32 ENOSYS");
@@ -482,11 +721,11 @@ ask("terminal-size", 16, 29, 0, 0x5413, page)
     expected.extend(["inet done", "netlink done", "terminal-size ENOTTY"]);
     assert_eq!(lines, expected);
 
-    // The twins outside: there the kernel itself answers, whatever it is. `x32`, `bpf` and
-    // user namespaces are closed on some hosts too.
+    // The twins outside: there the kernel itself answers, whatever it is. `x32`, `bpf`, user
+    // namespaces and the kernel's messages are closed on some hosts too.
     let outside = machine.outside(&script)?;
-    for refused in &expected[..15] {
-        if !refused.starts_with("bpf") {
+    for refused in &expected[..18] {
+        if !refused.starts_with("bpf") && !refused.starts_with("kernel-messages") {
             assert!(
                 !outside.contains(refused),
                 "{refused} outside as well: {outside}"

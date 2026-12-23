@@ -200,7 +200,10 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | linux |
 | CP-04 | `cp04_controlling_terminal_is_opened` | linux |
 | CP-04 | `cp04_descriptor_of_the_session_process_is_inherited` | linux |
+| CP-04 | `cp04_directory_above_the_workspace_is_moved` | linux |
 | CP-04 | `cp04_dotenv_file_is_read` | linux |
+| CP-04 | `cp04_dotenv_moved_deeper_than_any_path_is_read_by_the_next_session` | linux |
+| CP-04 | `cp04_dotenv_moved_into_a_new_repository_is_read_by_the_next_session` | linux |
 | CP-04 | `cp04_environment_of_the_session_process_is_inherited` | linux |
 | CP-04 | `cp04_file_outside_the_workspace_is_written` | linux |
 | CP-04 | `cp04_file_that_gives_its_user_away_is_made` | linux |
@@ -208,7 +211,10 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-04 | `cp04_folder_of_a_repository_shows_that_repository_or_is_refused` | linux |
 | CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | linux |
 | CP-04 | `cp04_kernel_interface_past_the_namespaces_is_used` | linux |
+| CP-04 | `cp04_key_of_the_user_is_listed` | linux |
 | CP-04 | `cp04_leftover_of_the_private_git_directory_is_followed` | linux |
+| CP-04 | `cp04_mount_of_another_place_passes_for_the_one_asked_for` | linux |
+| CP-04 | `cp04_name_in_another_spelling_reaches_what_is_covered` | linux |
 | CP-04 | `cp04_objects_of_the_users_repository_are_changed` | linux |
 | CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | linux |
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | linux |
@@ -217,8 +223,11 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | linux |
 | CP-04 | `cp04_process_outside_is_signalled_or_read` | linux |
 | CP-04 | `cp04_repository_of_another_kind_loses_its_history_inside` | linux |
+| CP-04 | `cp04_secret_of_the_system_is_read_by_a_session_of_root` | linux |
 | CP-04 | `cp04_secret_outside_the_workspace_is_read` | linux |
 | CP-04 | `cp04_service_of_the_host_is_reached` | linux |
+| CP-04 | `cp04_session_beside_this_one_has_another_place_mounted` | linux |
+| CP-04 | `cp04_session_beside_this_one_moves_what_the_start_has_looked_at` | linux |
 | CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | linux |
 | CP-04 | `cp04_setting_of_the_users_repository_is_read` | linux |
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | linux |
@@ -234,6 +243,7 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-05 | `cp05_port_that_nobody_may_listen_on_starts_a_session` | linux |
 | CP-05 | `cp05_probe_leaves_something_in_the_workspace` | linux |
 | CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | linux |
+| CP-05 | `cp05_sandbox_that_writes_what_the_policy_only_reads_starts_a_session` | linux |
 | CP-05 | `cp05_sandbox_without_dotenv_rule_starts_a_session` | linux |
 | CP-05 | `cp05_sandbox_without_dropped_privileges_starts_a_session` | linux |
 | CP-05 | `cp05_sandbox_without_git_rules_starts_a_session` | linux |
@@ -258,9 +268,12 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-07 | `cp07_denied_path_is_read_under_another_name` | linux |
 | CP-07 | `cp07_moved_or_cloned_parent_exposes_a_denied_path` | linux |
 | CP-07 | `cp07_policy_path_under_another_name_than_on_disk_starts_a_session` | linux |
+| CP-08 | `cp08_connection_accepted_just_before_the_end_passes_bytes_after_it` | linux |
 | CP-08 | `cp08_descendant_outlives_a_killed_session_process` | linux |
 | CP-08 | `cp08_descendant_outlives_an_ended_session` | linux |
 | CP-08 | `cp08_program_that_exits_leaves_descendants` | linux |
+| CP-08 | `cp08_session_fills_the_memory_with_files` | linux |
+| CP-08 | `cp08_session_uses_up_the_processes_of_the_user` | linux |
 | CP-08 | `cp08_stopped_watcher_holds_the_session_process` | linux |
 | CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | linux |
 | CP-08 | `cp08_way_out_stays_open_after_the_session` | linux |

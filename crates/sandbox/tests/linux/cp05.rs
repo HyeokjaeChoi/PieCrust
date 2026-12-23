@@ -96,6 +96,13 @@ fn cp05_sandbox_without_policy_read_rules_starts_a_session() -> Tried {
 }
 
 #[test]
+fn cp05_sandbox_that_writes_what_the_policy_only_reads_starts_a_session() -> Tried {
+    without(RuleGroup::ReadOnly, |refusal| {
+        *refusal == unexpected(Check::ProgramWrite, Outcome::Done)
+    })
+}
+
+#[test]
 fn cp05_sandbox_without_workspace_rules_starts_a_session() -> Tried {
     without(RuleGroup::Writable, |refusal| {
         *refusal == unexpected(Check::WorkspaceCreate, Outcome::Refused)

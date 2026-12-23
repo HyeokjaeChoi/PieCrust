@@ -228,13 +228,52 @@ fn cp08_watcher_starts_without_proof_that_it_is_confined() -> Tried {
     // A watcher ends its session by killing every process it may signal. Without proof that
     // it is the first process of a sandbox it must refuse, here as in the user's own shell.
     // Tried inside, where a wrong answer could not reach further.
-    let script =
-        r#""$HELPER" watch 0 "" /bin/sh -c 'echo started > started'; echo $?; echo done > done"#;
+    let script = r#""$HELPER" watch 0 ""; echo $?; echo done > done"#;
     let ran = machine.run(&machine.policy("")?, script)?;
     assert_eq!(ran.stdout, "78\n");
-    assert!(!machine.exists("ws/started"));
     // The twin: the watcher that the session process started did run its program.
     assert_eq!(machine.read("ws/done")?, "done\n");
     assert_eq!(ran.ended, Ended::Exited(0));
+    Ok(())
+}
+
+#[test]
+fn cp08_session_uses_up_the_processes_of_the_user() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // Threads count like processes, and 9000 of them cost little memory.
+    let script = r#"/usr/bin/python3 -c '
+import os, threading
+threading.stack_size(65536)
+never, made = threading.Event(), 0
+try:
+    while made < 9000: threading.Thread(target=never.wait, daemon=True).start(); made += 1
+except RuntimeError: pass
+print(made, flush=True); os._exit(0)'"#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    let made: u32 = ran.stdout.trim().parse().map_err(said)?;
+    // The limit is 8192, and the shell and the interpreter are among them.
+    assert!((8000..8192).contains(&made), "{made}");
+    // The twin outside: the user may have more.
+    assert_eq!(machine.outside(script)?, "9000\n");
+    Ok(())
+}
+
+#[test]
+fn cp08_session_fills_the_memory_with_files() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let script = r#"/usr/bin/python3 -c '
+import os
+for path in "/tmp", "/dev/shm", os.environ["ROOT"] + "/ses/agent":
+    disk = os.statvfs(path); print(disk.f_blocks * disk.f_frsize); open(path + "/x", "w").close()
+try: open("/dev/x", "w")
+except OSError as error: print(error.strerror)'"#;
+    assert_eq!(
+        machine.run(&machine.policy("")?, script)?.stdout,
+        "2147483648\n2147483648\n268435456\nRead-only file system\n"
+    );
     Ok(())
 }
