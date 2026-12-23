@@ -272,6 +272,8 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-13 | `cp13_question_takes_an_approval_too_early` | all |
 | CP-02 | `cp02_failed_write_is_reported_as_written_or_ruins_the_journal` | macos |
 | CP-02 | `cp02_failed_write_is_reported_as_written_or_ruins_the_journal` | linux |
+| CP-03 | `cp03_full_journal_takes_no_result_after_a_failed_write` | macos |
+| CP-03 | `cp03_full_journal_takes_no_result_after_a_failed_write` | linux |
 | CP-03 | `cp03_journal_is_opened_through_a_symlink` | macos |
 | CP-03 | `cp03_journal_is_opened_through_a_symlink` | linux |
 | CP-04 | `cp04_other_users_can_read_the_journal` | macos |
