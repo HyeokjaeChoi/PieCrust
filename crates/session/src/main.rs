@@ -59,7 +59,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async {
+    let done = runtime.block_on(async {
         let started = piecrust_boundary::start(start).await;
         let (handle, ended) =
             piecrust_session::open(started.map_err(|refusal| refusal.to_string())?);
@@ -73,5 +73,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
         }
         Ok(written?)
-    })
+    });
+    // A start that hung may still wait for the disk, and nobody waits for it.
+    runtime.shutdown_background();
+    done
 }
