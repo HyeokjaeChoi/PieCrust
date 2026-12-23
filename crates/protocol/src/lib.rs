@@ -1,0 +1,184 @@
+//! What a UI and a session process say to each other, and where they find each other. Pure: no
+//! files, network, processes or clock.
+//!
+//! ```
+//! use piecrust_core::Event;
+//! use piecrust_protocol::{Incoming, MAX_TO_SESSION, ToSession, encode};
+//!
+//! let sent = encode(&ToSession::Submit("hi".to_owned()))?;
+//! let mut incoming = Incoming::<ToSession>::new(MAX_TO_SESSION);
+//! let mut read = &sent[..];
+//! assert_eq!(incoming.next(&mut read)?, Some(ToSession::Submit("hi".to_owned())));
+//! assert_eq!(incoming.next(&mut read)?, None);
+//! # Ok::<(), piecrust_protocol::Broken>(())
+//! ```
+//!
+//! # A connection
+//!
+//! 1. The UI sends [`ToSession::Hello`] with the token from the file beside the socket. A wrong
+//!    one ends the connection without a word.
+//! 2. The session process sends [`ToUi::Hello`]. If the two differ, only [`ToSession::End`] is
+//!    understood from here on.
+//! 3. [`ToUi::Attached`] brings the whole session and the number of the next event, or
+//!    [`ToUi::Refused`] says why there is no session. Until then the session is starting.
+//! 4. [`ToUi::Events`] brings every event after that. The UI changes its copy with
+//!    `piecrust_core::step`, as the session process does. A UI that misses a number connects
+//!    again. What it submits and aborts itself comes back this way too.
+//!
+//! The connection ends when either side closes it. If [`Turn::Ended`](piecrust_core::Turn) had
+//! not come, the session process was lost, or it has cut a UI that did not read.
+//!
+//! # Versions
+//!
+//! Any change to a message needs a new [`PROTOCOL`] and a new file in `messages/`. A test compares
+//! the messages with that file. The two `Hello` and `End` never change, whatever the number.
+//!
+//! # What will come here
+//!
+//! Some messages are for one UI and no part of the numbered events, like [`ToUi::Returned`]. The
+//! requests for approval (M3) and the text of `git diff` belong to them. Every connection is one
+//! UI to the session process, so an answer needs no name for who sent it. A UI that attaches gets
+//! the requests that wait right after [`ToUi::Attached`].
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing)]
+
+mod frame;
+mod places;
+
+use std::fmt;
+use std::hash::{DefaultHasher, Hasher};
+
+use piecrust_core::{Event, Session, Text};
+use serde::{Deserialize, Serialize};
+
+pub use frame::{Broken, Incoming, MAX_FRAME, encode};
+pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
+
+/// Raise it with every change to a message.
+pub const PROTOCOL: u32 = 1;
+
+/// Bytes of a message before the token was right.
+pub const MAX_HELLO: usize = 4 << 10;
+/// Bytes of a prompt.
+pub const MAX_PROMPT: usize = 256 << 10;
+/// Bytes of a message to the session process. JSON writes some characters as six bytes.
+pub const MAX_TO_SESSION: usize = 6 * MAX_PROMPT + 64;
+/// Bytes of a message to a UI: a full transcript of 16 MiB, in which JSON doubles every quote, or
+/// the events of the longest record that pi may write.
+pub const MAX_TO_UI: usize = 64 << 20;
+
+/// Who speaks. It never changes, so that two versions can still tell each other apart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub protocol: u32,
+    /// [`build`] of the `piecrust-session` that runs, or that the UI would start.
+    pub build: String,
+}
+
+/// From a UI to the session process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ToSession {
+    /// The first message, and only the first. Never changes.
+    Hello { hello: Hello, token: Token },
+    /// Ends the session at once, whatever runs. Never changes: a UI of any version can send it.
+    End,
+    /// A prompt of at most [`MAX_PROMPT`] bytes. It comes back as an event, or as
+    /// [`ToUi::Returned`].
+    Submit(String),
+    /// Stops the run and everything queued.
+    Abort,
+}
+
+/// From the session process to a UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ToUi {
+    /// The answer to a hello with the right token. Never changes.
+    Hello(Hello),
+    Attached(Box<Attached>),
+    /// `first` is the number of the first one. The others follow it without a gap.
+    Events {
+        first: u64,
+        events: Vec<Event>,
+    },
+    /// A prompt that the session did not take. Only the UI that sent it gets it back.
+    Returned(String),
+    /// Why there is no session. The connection ends with it.
+    Refused(Text),
+}
+
+/// The whole session as it is when a UI attaches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attached {
+    pub id: SessionId,
+    pub workspace: Text,
+    /// The number of the event that comes next.
+    pub next: u64,
+    pub session: Session,
+}
+
+/// One line in the list of sessions, as `piecrust-session --list` prints them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionEntry {
+    pub id: SessionId,
+    pub workspace: Text,
+    /// The beginning of it. Empty before the first prompt.
+    pub first_prompt: Text,
+    /// Seconds since 1970.
+    pub last_used: u64,
+    /// Its process lives, so opening it attaches. Otherwise opening it continues the conversation.
+    pub running: bool,
+    /// Requests that wait for the user's approval. Always 0 before M3.
+    pub approvals: u32,
+}
+
+/// The secret that a UI must show. It lies in a file that no sandbox can read.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Token(String);
+
+impl Token {
+    pub fn new(random: [u8; 32]) -> Self {
+        Self(random.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    /// The token in the text of its file. The file is missing something if it is shorter.
+    pub fn read(text: &str) -> Option<Self> {
+        let whole = text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+        whole.then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Takes as long for a nearly right token as for a wrong one.
+impl PartialEq for Token {
+    fn eq(&self, other: &Self) -> bool {
+        let differ = self.0.bytes().zip(other.0.bytes());
+        self.0.len() == other.0.len() && differ.fold(0, |all, (a, b)| all | (a ^ b)) == 0
+    }
+}
+
+impl Eq for Token {}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Token")
+    }
+}
+
+/// Names a build by its `piecrust-session` program, so that a UI notices that the process it
+/// found is not the one it would start.
+///
+/// It keeps honest builds apart and proves nothing: whoever can write the program or the socket
+/// is this user, outside every sandbox.
+pub fn build(program: &[u8]) -> String {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(program);
+    format!("{:016x}", hasher.finish())
+}

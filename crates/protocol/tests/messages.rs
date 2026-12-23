@@ -1,0 +1,486 @@
+//! CP-11 for what a UI and a session process say to each other. Each name says what is broken
+//! when it fails.
+
+use std::path::Path;
+
+use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
+use piecrust_protocol::{
+    Attached, Broken, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI, PROTOCOL, Places,
+    SessionId, ToSession, ToUi, Token, encode,
+};
+use proptest::collection::vec;
+use proptest::prelude::{Just, Strategy, any};
+use proptest::test_runner::Config;
+use proptest::{prop_assert, prop_assert_eq, prop_oneof, proptest};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+fn id() -> SessionId {
+    SessionId::new(0x0123_4567_89ab_cdef)
+}
+
+fn after(events: &[Event]) -> Session {
+    let mut session = Session::default();
+    for event in events {
+        step(&mut session, event.clone());
+    }
+    session
+}
+
+fn blocks() -> Vec<Block> {
+    vec![
+        Block::Answer("a".into()),
+        Block::Thinking("t".into()),
+        Block::Tool {
+            call: "c".into(),
+            name: "bash".into(),
+            input: "{}".into(),
+        },
+    ]
+}
+
+/// One of every kind. The match has no wildcard, so a new kind of event does not compile until
+/// it has an example, and with it a new version.
+fn events() -> Vec<Event> {
+    let call = || "c".to_owned();
+    let mut events = Vec::new();
+    let mut last = Event::Submit("go".into());
+    loop {
+        let next = match &last {
+            Event::Submit(_) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::PromptAnswered(PromptAnswer::Started) => {
+                Event::PromptAnswered(PromptAnswer::Queued)
+            }
+            Event::PromptAnswered(PromptAnswer::Queued) => {
+                Event::PromptAnswered(PromptAnswer::Handled)
+            }
+            Event::PromptAnswered(PromptAnswer::Handled) => {
+                Event::PromptAnswered(PromptAnswer::Refused("no".into()))
+            }
+            Event::PromptAnswered(PromptAnswer::Refused(_)) => Event::RunStarted,
+            Event::RunStarted => Event::UserMessage("go".into()),
+            Event::UserMessage(_) => Event::Notice("n".into()),
+            Event::Notice(_) => Event::Problem("\u{1b}[31m가\r\n\"\\".into()),
+            Event::Problem(_) => Event::DialogOpened {
+                id: "d".into(),
+                title: "Sure?".into(),
+            },
+            Event::DialogOpened { .. } => Event::MessageStarted,
+            Event::MessageStarted => Event::MessageFinished {
+                blocks: blocks(),
+                end: MessageEnd::Complete,
+            },
+            Event::MessageFinished {
+                end: MessageEnd::Complete,
+                ..
+            } => Event::MessageFinished {
+                blocks: Vec::new(),
+                end: MessageEnd::Cut,
+            },
+            Event::MessageFinished {
+                end: MessageEnd::Cut,
+                ..
+            } => Event::MessageFinished {
+                blocks: Vec::new(),
+                end: MessageEnd::Failed("529".into()),
+            },
+            Event::MessageFinished {
+                end: MessageEnd::Failed(_),
+                ..
+            } => Event::ToolStarted {
+                call: call(),
+                name: "bash".into(),
+                input: "{}".into(),
+            },
+            Event::ToolStarted { .. } => Event::ToolOutput {
+                call: call(),
+                output: "1".into(),
+            },
+            Event::ToolOutput { .. } => Event::ToolFinished {
+                call: call(),
+                output: "1".into(),
+                failed: true,
+            },
+            Event::ToolFinished { .. } => Event::BlockStarted {
+                block: 0,
+                content: Block::Answer("a".into()),
+            },
+            Event::BlockStarted { .. } => Event::BlockGrew {
+                block: 0,
+                text: "b".into(),
+            },
+            Event::BlockGrew { .. } => Event::BlockFinished {
+                block: 0,
+                content: Block::Answer("ab".into()),
+            },
+            Event::BlockFinished { .. } => Event::RunSettled,
+            Event::RunSettled => Event::Abort,
+            Event::Abort => Event::AbortConfirmed,
+            Event::AbortConfirmed => Event::HarnessExited,
+            Event::HarnessExited => {
+                events.push(last);
+                return events;
+            }
+        };
+        events.push(std::mem::replace(&mut last, next));
+    }
+}
+
+/// A session with every kind of item, and with a block and a tool call that are still open.
+fn session() -> Session {
+    let mut events = events();
+    events.truncate(events.len() - 5);
+    events.push(Event::BlockStarted {
+        block: 7,
+        content: Block::Tool {
+            call: "open".into(),
+            name: "read".into(),
+            input: String::new(),
+        },
+    });
+    after(&events)
+}
+
+fn hello() -> Hello {
+    Hello {
+        protocol: 7,
+        build: "00000000deadbeef".into(),
+    }
+}
+
+fn token() -> Token {
+    Token::new([0xab; 32])
+}
+
+fn lines<T: Serialize>(messages: &[T]) -> serde_json::Result<String> {
+    let line = |message| Ok(serde_json::to_string(message)? + "\n");
+    messages.iter().map(line).collect()
+}
+
+fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
+    lines.lines().map(serde_json::from_str).collect()
+}
+
+/// What this version said when it was new. Another build may speak it, so nobody may change it.
+const VERSION: u32 = 1;
+const TO_SESSION: &str = include_str!("../messages/v1-to-session.jsonl");
+const TO_UI: &str = include_str!("../messages/v1-to-ui.jsonl");
+
+#[test]
+fn cp11_message_changes_without_a_new_version() {
+    let to_session = [ToSession::Submit("가\n\"\u{1b}".into()), ToSession::Abort];
+    let to_ui = [
+        ToUi::Attached(Box::new(Attached {
+            id: id(),
+            workspace: Text::new("/w"),
+            next: 3,
+            session: session(),
+        })),
+        ToUi::Events {
+            first: 3,
+            events: events(),
+        },
+        ToUi::Returned("later".into()),
+        ToUi::Refused(Text::new("no key")),
+    ];
+    for kind in &to_session {
+        // The same trick as above: a new kind needs an example.
+        match kind {
+            ToSession::Hello { .. } | ToSession::End => {}
+            ToSession::Submit(_) | ToSession::Abort => {}
+        }
+    }
+    for kind in &to_ui {
+        match kind {
+            ToUi::Hello(_) => {}
+            ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
+        }
+    }
+    assert_eq!(PROTOCOL, VERSION, "commit the messages of the new version");
+    assert_eq!(lines(&to_session).unwrap(), TO_SESSION, "raise PROTOCOL");
+    assert_eq!(lines(&to_ui).unwrap(), TO_UI, "raise PROTOCOL");
+    assert_eq!(read::<ToSession>(TO_SESSION).unwrap(), to_session);
+    assert_eq!(read::<ToUi>(TO_UI).unwrap(), to_ui);
+
+    // Every state of an item is in the example.
+    let items = session();
+    let seen = |wanted: fn(&Item) -> bool| items.transcript().iter().any(|(_, item)| wanted(item));
+    assert!(seen(|item| matches!(item, Item::User(_))));
+    assert!(seen(|item| matches!(item, Item::Answer(..))));
+    assert!(seen(|item| matches!(item, Item::Thinking(..))));
+    assert!(seen(|item| matches!(item, Item::Dismissed(_))));
+    assert!(seen(|item| matches!(item, Item::Notice(_))));
+    assert!(seen(|item| matches!(item, Item::Problem(_))));
+    assert!(seen(
+        |item| matches!(item, Item::Tool(tool) if item.is_open() && tool.output.as_str().is_empty())
+    ));
+}
+
+/// Written out here and not kept in a file with a version, because no version may change them.
+#[test]
+fn cp11_hello_or_end_changes_with_the_version() {
+    let hello_to_session = ToSession::Hello {
+        hello: hello(),
+        token: token(),
+    };
+    let first = format!(
+        r#"{{"Hello":{{"hello":{{"protocol":7,"build":"00000000deadbeef"}},"token":"{}"}}}}"#,
+        "ab".repeat(32)
+    );
+    assert_eq!(serde_json::to_string(&hello_to_session).unwrap(), first);
+    assert_eq!(read::<ToSession>(&first).unwrap(), [hello_to_session]);
+    assert_eq!(serde_json::to_string(&ToSession::End).unwrap(), r#""End""#);
+    assert_eq!(read::<ToSession>(r#""End""#).unwrap(), [ToSession::End]);
+    let answer = r#"{"Hello":{"protocol":7,"build":"00000000deadbeef"}}"#;
+    let hello_to_ui = ToUi::Hello(hello());
+    assert_eq!(serde_json::to_string(&hello_to_ui).unwrap(), answer);
+    assert_eq!(read::<ToUi>(answer).unwrap(), [hello_to_ui]);
+
+    // The frame around them: four bytes of length, the top bit for "more follows".
+    let end = encode(&ToSession::End).unwrap();
+    assert_eq!(end, *b"\x00\x00\x00\x05\"End\"");
+}
+
+#[test]
+fn cp11_message_beyond_its_limit_is_kept_in_memory() {
+    let refused = |limit: usize, bytes: &[u8]| {
+        let mut incoming = Incoming::<ToSession>::new(limit);
+        incoming.next(&mut { bytes })
+    };
+    let framed = |length: u32, bytes: &[u8]| [&length.to_be_bytes(), bytes].concat();
+    let json = br#"{"Submit":"0123456789"}"#;
+    let length = u32::try_from(json.len()).unwrap();
+    let submit = ToSession::Submit("0123456789".into());
+    // The twin: exactly as long as it may be.
+    assert_eq!(
+        refused(json.len(), &framed(length, json)),
+        Ok(Some(submit.clone()))
+    );
+    // Refused by the length alone, before a byte of it has come.
+    let too_long = Err(Broken::Length);
+    assert_eq!(refused(json.len() - 1, &framed(length, b"")), too_long);
+    let frame = u32::try_from(MAX_FRAME).unwrap();
+    assert_eq!(refused(usize::MAX, &framed(frame + 1, b"")), too_long);
+    assert_eq!(refused(usize::MAX, &framed(frame, b"")), Ok(None));
+    // Frames that say "more" add up. Empty ones would come without end.
+    let more = 1 << 31;
+    let two = [
+        framed(more | 12, &json[..12]),
+        framed(length - 12, &json[12..]),
+    ]
+    .concat();
+    assert_eq!(refused(json.len(), &two), Ok(Some(submit)));
+    assert_eq!(refused(json.len() - 1, &two), too_long);
+    assert_eq!(refused(usize::MAX, &framed(0, b"")), too_long);
+    assert_eq!(refused(usize::MAX, &framed(more, b"")), too_long);
+
+    // The longest prompt fits.
+    let prompt = ToSession::Submit("\u{1}".repeat(piecrust_protocol::MAX_PROMPT));
+    let sent = encode(&prompt).unwrap();
+    let mut incoming = Incoming::<ToSession>::new(MAX_TO_SESSION);
+    assert_eq!(incoming.next(&mut &*sent), Ok(Some(prompt)));
+    // A transcript holds 16 MiB, and a quote is what JSON makes longest of all it can hold.
+    let largest = after(&[Event::Notice("\"".repeat(1 << 20))]);
+    let sent = encode(&attached(&largest, 1)).unwrap();
+    assert!(sent.len() > 2 << 20, "{}", sent.len());
+    assert!(16 * sent.len() < MAX_TO_UI, "{}", sent.len());
+}
+
+#[test]
+fn cp11_message_that_is_not_understood_is_guessed_at() {
+    for json in [
+        "",
+        "null",
+        "\"Quit\"",
+        "\"End\" \"End\"",
+        r#"{"End":null,"Abort":null}"#,
+        r#"{"Submit":1}"#,
+        r#"{"Submit":"a","Submit":"b"}"#,
+        r#"{"Hello":{"hello":{"protocol":1,"build":""}}}"#,
+        r#"{"Hello":{"hello":{"protocol":1,"build":""},"token":"","more":1}}"#,
+        r#"{"Hello":{"hello":{"protocol":-1,"build":""},"token":""}}"#,
+        "\"\u{fffd}",
+    ] {
+        let length = u32::try_from(json.len()).unwrap().to_be_bytes();
+        let sent = [&length, json.as_bytes()].concat();
+        let read = Incoming::<ToSession>::new(1 << 10).next(&mut &*sent);
+        assert!(read.is_err(), "{json}: {read:?}");
+    }
+}
+
+#[test]
+fn cp11_session_id_or_token_names_something_else() {
+    for bad in [
+        "",
+        "0123456789abcde",
+        "0123456789abcdef0",
+        "0123456789ABCDEF",
+        "../../../../etc/",
+        "0123456789abcde/",
+        "0123456789abcde\0",
+        "0123456789abcde가",
+    ] {
+        assert!(bad.parse::<SessionId>().is_err(), "{bad}");
+        let json = serde_json::to_string(bad).unwrap();
+        assert!(serde_json::from_str::<SessionId>(&json).is_err(), "{bad}");
+    }
+    let places = Places::new(Path::new("/h"));
+    let lock = "/h/Library/Application Support/PieCrust/sessions/0123456789abcdef/lock";
+    assert_eq!(places.lock(&id()), Path::new(lock));
+    let socket = "/h/.piecrust/0123456789abcdef.sock";
+    assert_eq!(places.socket(&id()), Path::new(socket));
+    let token = "/h/.piecrust/0123456789abcdef.token";
+    assert_eq!(places.token(&id()), Path::new(token));
+
+    // A file that is not written to its end is no token, and nothing prints one.
+    let whole = Token::new([7; 32]);
+    assert_eq!(Token::read(whole.as_str()), Some(whole.clone()));
+    assert_eq!(Token::read(""), None);
+    assert_eq!(Token::read(&"0".repeat(63)), None);
+    assert_ne!(whole, Token::new([8; 32]));
+    let empty: Token = serde_json::from_str("\"\"").unwrap();
+    assert_ne!(whole, empty);
+    assert_eq!(format!("{whole:?}"), "Token");
+}
+
+fn attached(session: &Session, next: usize) -> ToUi {
+    ToUi::Attached(Box::new(Attached {
+        id: id(),
+        workspace: Text::new("/w"),
+        next: next as u64,
+        session: session.clone(),
+    }))
+}
+
+/// Text as code in the sandbox would choose it: what the conversion for display changes, and
+/// what it treats differently at the beginning and the end of a piece.
+fn hostile_text() -> impl Strategy<Value = String> {
+    let piece = prop_oneof![
+        Just("a"),
+        Just("가"),
+        Just("\n"),
+        Just("\r"),
+        Just("␍"),
+        Just("\t"),
+        Just("\u{1b}[2J"),
+        Just("\u{301}"),
+        Just("\u{202e}"),
+        Just("\u{200d}"),
+        Just("👩"),
+        Just("\""),
+        Just("\\"),
+        Just("\u{2028}"),
+        Just("\u{0}"),
+    ];
+    vec(piece, 0..8).prop_map(|pieces| pieces.concat())
+}
+
+fn any_block() -> impl Strategy<Value = Block> {
+    prop_oneof![
+        hostile_text().prop_map(Block::Answer),
+        hostile_text().prop_map(Block::Thinking),
+        ("[x-z]", hostile_text()).prop_map(|(call, input)| Block::Tool {
+            call,
+            name: "t".into(),
+            input
+        }),
+    ]
+}
+
+/// Any event in any order, as code inside the sandbox can forge them.
+fn any_event() -> impl Strategy<Value = Event> {
+    let call = || "[x-z]";
+    let block = 0..3_u32;
+    prop_oneof![
+        Just(Event::Submit("p".into())),
+        Just(Event::Abort),
+        Just(Event::AbortConfirmed),
+        Just(Event::RunStarted),
+        Just(Event::RunSettled),
+        Just(Event::MessageStarted),
+        Just(Event::PromptAnswered(PromptAnswer::Started)),
+        Just(Event::PromptAnswered(PromptAnswer::Queued)),
+        hostile_text().prop_map(Event::Notice),
+        (block.clone(), any_block())
+            .prop_map(|(block, content)| Event::BlockStarted { block, content }),
+        (block.clone(), hostile_text()).prop_map(|(block, text)| Event::BlockGrew { block, text }),
+        (block, any_block()).prop_map(|(block, content)| Event::BlockFinished { block, content }),
+        vec(any_block(), 0..3).prop_map(|blocks| Event::MessageFinished {
+            blocks,
+            end: MessageEnd::Cut
+        }),
+        (call(), hostile_text()).prop_map(|(call, input)| Event::ToolStarted {
+            call,
+            name: "t".into(),
+            input
+        }),
+        (call(), hostile_text()).prop_map(|(call, output)| Event::ToolOutput { call, output }),
+        (call(), any::<bool>()).prop_map(|(call, failed)| Event::ToolFinished {
+            call,
+            output: "done".into(),
+            failed
+        }),
+    ]
+}
+
+proptest! {
+    #![proptest_config(Config { failure_persistence: None, ..Config::default() })]
+
+    /// One UI is there from the beginning. The other attaches after any number of events, and
+    /// the bytes for it arrive in any pieces.
+    #[test]
+    fn cp11_ui_that_attaches_late_holds_another_state(
+        events in vec(any_event(), 0..60),
+        at in any::<proptest::sample::Index>(),
+        batch in 1..5_usize,
+        cuts in vec(1..200_usize, 1..20),
+    ) {
+        let at = at.index(events.len() + 1);
+        let (before, rest) = events.split_at(at);
+        let mut stayed = after(before);
+
+        let mut sent = encode(&attached(&stayed, at)).unwrap();
+        for (number, events) in rest.chunks(batch).enumerate() {
+            let first = (at + number * batch) as u64;
+            sent.extend(encode(&ToUi::Events { first, events: events.to_vec() }).unwrap());
+        }
+
+        let mut incoming = Incoming::<ToUi>::new(MAX_TO_UI);
+        let (mut copy, mut next) = (Session::default(), None);
+        let mut cuts = cuts.iter().cycle();
+        let mut left = &*sent;
+        while !left.is_empty() {
+            let (mut read, rest) = left.split_at((*cuts.next().unwrap()).min(left.len()));
+            left = rest;
+            while let Some(message) = incoming.next(&mut read).unwrap() {
+                match message {
+                    ToUi::Attached(attached) => {
+                        (copy, next) = (attached.session, Some(attached.next));
+                    }
+                    ToUi::Events { first, events } => {
+                        prop_assert_eq!(Some(first), next);
+                        next = next.map(|next| next + events.len() as u64);
+                        for event in events {
+                            step(&mut copy, event);
+                        }
+                    }
+                    other => prop_assert!(false, "{:?}", other),
+                }
+            }
+        }
+        for event in rest {
+            step(&mut stayed, event.clone());
+        }
+        prop_assert_eq!(next, Some(events.len() as u64));
+        prop_assert_eq!(copy.turn() == Turn::Ended, false);
+        prop_assert_eq!(copy, stayed);
+    }
+
+    #[test]
+    fn cp11_forged_bytes_stop_the_reader(bytes in vec(any::<u8>(), 0..64)) {
+        let mut incoming = Incoming::<ToSession>::new(1 << 10);
+        let mut read = &*bytes;
+        // It ends: every message uses up bytes.
+        while let Ok(Some(_)) = incoming.next(&mut read) {}
+    }
+}

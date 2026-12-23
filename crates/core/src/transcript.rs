@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use piecrust_policy::display::DisplayText;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Bytes one text may hold. What comes after is counted and dropped.
 const MAX_TEXT: usize = 1 << 20;
@@ -11,15 +12,26 @@ const MAX_TRANSCRIPT: usize = 16 << 20;
 /// Charged for each item on top of its text, so that empty items count too.
 const ITEM_COST: usize = 256;
 
-/// Safe text with a size limit.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Safe text with a size limit. Reading it from another process makes it safe again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Text {
+    #[serde(serialize_with = "write_shown", deserialize_with = "read_shown")]
     shown: DisplayText,
     dropped: usize,
 }
 
+fn write_shown<S: Serializer>(shown: &DisplayText, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(shown.as_str())
+}
+
+/// Text that was made for display comes back unchanged.
+fn read_shown<'de, D: Deserializer<'de>>(deserializer: D) -> Result<DisplayText, D::Error> {
+    Ok(DisplayText::new(&String::deserialize(deserializer)?))
+}
+
 impl Text {
-    pub(crate) fn new(untrusted: &str) -> Self {
+    /// For what reaches a UI beside the transcript, such as a diff. The limit holds there too.
+    pub fn new(untrusted: &str) -> Self {
         let mut text = Self::default();
         text.push(untrusted);
         text
@@ -56,7 +68,7 @@ impl Text {
 
 /// One thing in the transcript. Once [`is_open`](Self::is_open) is false it never changes again,
 /// so a UI can keep its layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Item {
     /// The user's message as the harness repeated it, templates expanded.
     User(Text),
@@ -70,7 +82,7 @@ pub enum Item {
     Problem(Text),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Progress {
     Streaming,
     Complete,
@@ -78,7 +90,7 @@ pub enum Progress {
     Cut,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tool {
     pub name: Text,
     /// The arguments as JSON text.
@@ -88,7 +100,7 @@ pub struct Tool {
     pub state: ToolState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolState {
     /// The model is writing the call, or it waits for its turn.
     Requested,
@@ -137,15 +149,37 @@ impl Item {
 }
 
 /// Names an item for as long as the session lives. Later items have larger ids.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ItemId(u64);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Written")]
 pub struct Transcript {
     items: VecDeque<Item>,
     /// How many items were dropped from the front.
     forgotten: u64,
+    #[serde(skip_serializing)]
     cost: usize,
+}
+
+/// A transcript as it is written down. What it costs is counted, not believed.
+#[derive(Deserialize)]
+struct Written {
+    items: VecDeque<Item>,
+    forgotten: u64,
+}
+
+impl From<Written> for Transcript {
+    fn from(Written { items, forgotten }: Written) -> Self {
+        let cost = items.iter().map(Item::cost).sum();
+        let mut transcript = Self {
+            items,
+            forgotten,
+            cost,
+        };
+        transcript.shrink();
+        transcript
+    }
 }
 
 impl Transcript {

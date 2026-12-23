@@ -423,6 +423,7 @@ version = "0.0.0"
 dependencies = [
  "piecrust-policy",
  "proptest",
+ "serde",
 ]
 
 [[package]]
@@ -443,6 +444,16 @@ dependencies = [
  "serde_json",
  "toml",
  "unicode-normalization",
+]
+
+[[package]]
+name = "piecrust-protocol"
+version = "0.0.0"
+dependencies = [
+ "piecrust-core",
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
