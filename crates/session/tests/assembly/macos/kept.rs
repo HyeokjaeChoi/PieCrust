@@ -311,7 +311,7 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
 
 pub(crate) fn cp11_two_uis_delete_open_or_name_one_session_at_once() -> Tried {
     let root = Root::new()?;
-    let home = Home::new(&root, std::iter::repeat_with(done).take(3))?;
+    let home = Home::new(&root, std::iter::repeat_with(done).take(4))?;
     let mut ui = home.open(home.new_session())?;
     ui.turn()?;
     ui.end()?;
@@ -346,15 +346,48 @@ pub(crate) fn cp11_two_uis_delete_open_or_name_one_session_at_once() -> Tried {
         &left,
     )?;
 
-    let delete = || {
+    let delete = |id: &SessionId| {
         home.keep(Kept::Delete {
             id: id.clone(),
             told: Some(0),
         })
     };
+    let runs = |answer: KeptAnswer| {
+        let said =
+            matches!(&answer, KeptAnswer::Refused(why) if why.as_str().contains("도는 세션"));
+        check(said, "it runs", &answer)
+    };
+    // While it runs. It still answers after that.
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.turn()?;
+    runs(delete(&id)?)?;
+    let name = Kept::Rename {
+        id: id.clone(),
+        name: " 돌 때\n준 이름 ".to_owned(),
+    };
+    same("named", home.keep(name)?, KeptAnswer::Renamed)?;
+    ui.turn()?;
+    ui.end()?;
+    home.wait_for_the_end(id.as_str())?;
+    let listed = vec![(id.to_string(), "돌 때 준 이름".to_owned())];
+    same("the name after the end", home.listed()?, listed)?;
+
+    // Two delete one at once.
+    let second = SessionId::new(4);
+    home.made_up(&second)?;
+    let both = thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(|| delete(&second)));
+        let both = both.map(|one| one.join().map_err(said)?);
+        both.into_iter().collect::<Tried<Vec<_>>>()
+    })?;
+    let done = both
+        .iter()
+        .filter(|one| matches!(one, KeptAnswer::Deleted(_)));
+    same("deletions", done.count(), 1)?;
+
     // One UI opens it at the same moment. Whoever comes first has it, and has all of it.
     let (opened, answer) = thread::scope(|scope| {
-        let deleting = scope.spawn(delete);
+        let deleting = scope.spawn(|| delete(&id));
         let opened = home.open(Open::Existing(id.to_string()));
         Ok::<_, String>((opened, deleting.join().map_err(said)??))
     })?;
@@ -362,34 +395,9 @@ pub(crate) fn cp11_two_uis_delete_open_or_name_one_session_at_once() -> Tried {
         Ok(mut ui) => {
             check(matches!(answer, KeptAnswer::Refused(_)), "it runs", &answer)?;
             ui.turn()?;
-            // Also when nobody races, and after that it still answers.
-            let answer = delete()?;
-            check(
-                matches!(&answer, KeptAnswer::Refused(why) if why.as_str().contains("도는 세션")),
-                "it runs",
-                &answer,
-            )?;
-            let name = Kept::Rename {
-                id: id.clone(),
-                name: " 돌 때\n준 이름 ".to_owned(),
-            };
-            same("named", home.keep(name)?, KeptAnswer::Renamed)?;
-            ui.turn()?;
             ui.end()?;
             home.wait_for_the_end(id.as_str())?;
-            let listed = vec![(id.to_string(), "돌 때 준 이름".to_owned())];
-            same("the name after the end", home.listed()?, listed)?;
-            // Two at once.
-            let both = thread::scope(|scope| {
-                let both = [scope.spawn(delete), scope.spawn(delete)];
-                both.map(|one| one.join().map_err(said)?)
-                    .into_iter()
-                    .collect::<Tried<Vec<_>>>()
-            })?;
-            let done = both
-                .iter()
-                .filter(|one| **one == KeptAnswer::Deleted(vec![]));
-            same("deletions", done.count(), 1)?;
+            same("deleted", delete(&id)?, KeptAnswer::Deleted(vec![]))?;
         }
         Err(_) => same("deleted", answer, KeptAnswer::Deleted(vec![]))?,
     }
@@ -411,7 +419,7 @@ pub(crate) fn cp12_search_misses_a_session_or_shows_what_nobody_said() -> Tried 
     let root = Root::new()?;
     let script = [
         bash("printf 'before\\n\\033[31mStra\\303\\237e der Z\\303\\244hler\\nafter\\n'"),
-        Reply::Message(vec![Block::Text("첫 줄\n둘째 줄에 답이 있다\n끝")]),
+        Reply::Message(vec![Block::Text("첫 줄\n둘째 줄에 답이 있다\n\"끝\"")]),
     ];
     let home = Home::new(&root, script)?;
     let mut ui = home.open(home.new_session())?;
@@ -438,6 +446,7 @@ pub(crate) fn cp12_search_misses_a_session_or_shows_what_nobody_said() -> Tried 
         search("STRAßE DER zähler")?,
         hit("␛[31mStraße der Zähler"),
     )?;
+    same("what JSON writes otherwise", search("끝\"")?, hit("\"끝\""))?;
     same("the prompt", search("go on")?, hit("go on"))?;
     same("nothing", search("셋째 줄")?, (vec![], 0))?;
     // Words of the file itself, which nobody said.

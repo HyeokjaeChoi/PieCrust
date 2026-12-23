@@ -27,6 +27,9 @@ fn cp12_words_are_missed_or_taken_for_others() {
     // One character that becomes two counts as a whole.
     assert_eq!(found("i", "İ"), [""; 0]);
     assert_eq!(found("i\u{307}x", "İX"), ["İX"]);
+    let words = Words::new("a\"b").unwrap();
+    assert!(words.are_in("A\"B") && !words.are_in("ab"));
+    assert!(words.has(|c| c == '"') && !words.has(|c| c == 'c'));
 }
 
 #[test]

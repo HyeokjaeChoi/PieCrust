@@ -322,7 +322,7 @@ impl App {
                     self.sessions.tell(Text::new("세션을 지우지 않았습니다"));
                 } else {
                     self.sessions.go_on();
-                    self.menu.close();
+                    self.close_menus();
                     self.dialog = Some(Dialog::Ask(Question::Delete(id, weighed)));
                 }
             }
