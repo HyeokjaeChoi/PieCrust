@@ -878,9 +878,63 @@ fn cp12_git_panel_tells_another_time_or_place_than_there_is() {
     }
     // Whoever made the commit chose its time.
     assert_eq!(wrote.age(0), "방금");
+    let mut git = git();
+    let upstream = |apart| {
+        Some(Upstream {
+            name: Text::new("origin/main"),
+            apart,
+        })
+    };
+    let head = Some(Text::new("0123456789abcdef"));
+    for (branch, head, upstream, expected) in [
+        (
+            true,
+            None,
+            None,
+            "main · 아직 commit이 없습니다/따라가는 원격 branch가 없습니다",
+        ),
+        (
+            false,
+            head.clone(),
+            None,
+            "branch 없이 0123456789에 있습니다 (detached HEAD)",
+        ),
+        (true, head.clone(), upstream(None), "이제 없습니다"),
+        (true, head.clone(), upstream(Some((0, 0))), "같습니다"),
+        (true, head.clone(), upstream(Some((1, 0))), "1개 앞섬"),
+        (true, head.clone(), upstream(Some((0, 2))), "2개 뒤처짐"),
+        (
+            true,
+            head.clone(),
+            upstream(Some((1, 2))),
+            "1개 앞섬, 2개 뒤처짐",
+        ),
+    ] {
+        git.branch = branch.then(|| Text::new("main"));
+        (git.head, git.upstream) = (head, upstream);
+        let expected = match git.upstream {
+            Some(_) => format!("main · 0123456789/origin/main: {expected} (마지막 fetch 기준)"),
+            None => expected.to_owned(),
+        };
+        assert_eq!(git.standing().join("/"), expected);
+    }
+    let mut wrote = git.commits.remove(0).wrote;
+    assert_eq!(wrote.changed(), "a b 외 2개");
+    wrote.files.push(Text::new("c"));
+    wrote.more_files = 0;
+    assert_eq!(wrote.changed(), "a b, c");
+    assert_eq!(Wrote::default().changed(), "바뀐 파일 없음");
+    assert!(git.rest().is_some_and(|rest| rest.starts_with("1개 더")));
+    git.more_kept = 0;
+    assert_eq!(git.rest(), None);
     // No two of them read alike.
     let mut words: Vec<String> = Vec::new();
-    let git = git();
+    let git = self::git();
+    assert!(
+        git.commits
+            .iter()
+            .all(|one| one.to_string().ends_with(" · push됨") == one.pushed)
+    );
     words.extend(git.commits.iter().map(|commit| commit.place.to_string()));
     words.extend(git.pushes.iter().map(|push| push.ended.to_string()));
     words.sort();

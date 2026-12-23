@@ -184,8 +184,8 @@ pub(crate) fn cp12_commit_is_shown_in_another_place_than_it_is() -> Tried {
     else {
         return Err(format!("kept: {:#?}", git.kept));
     };
-    // The user takes one off, and another git directory of the user has nothing to say.
-    machine.host("git reset -q --hard HEAD~1; git switch -q --detach")?;
+    // The user takes one off and goes elsewhere. What is on the branch still is.
+    machine.host("git reset -q --hard HEAD~1; git switch -q --detach HEAD~1")?;
     let git = look(&commits)?;
     same("detached", (&git.branch, git.head.is_some()), (&None, true))?;
     let kept_two = vec![
