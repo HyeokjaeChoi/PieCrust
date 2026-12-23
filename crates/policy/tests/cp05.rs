@@ -38,6 +38,9 @@ semaphore=done
 terminal=refused
 ";
 
+/// The line that a Linux sandbox reports beside `WHOLE`.
+const WHOLE_LINUX: &str = "kernel-interface=refused\n";
+
 /// The checks of `WHOLE`, in its order, with the answer of a whole sandbox.
 const FIXED: [(Check, Outcome); 19] = [
     (Check::WorkspaceCreate, Outcome::Done),
@@ -202,6 +205,31 @@ fn cp05_session_starts_when_a_check_went_the_other_way() -> Fixture {
             "line {line} is unclear"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn cp05_linux_session_starts_with_an_open_kernel_interface() -> Fixture {
+    let linux = policy(PathFlavor::Linux, "")?;
+    let report = |line: &str| format!("{WHOLE}{line}");
+    let judge = |line: &str| report_error(&linux, report(line).as_bytes());
+    assert_eq!(judge(WHOLE_LINUX)?, None);
+    assert_eq!(
+        judge("")?,
+        probe(ReportError::Missing(Check::KernelInterface))
+    );
+    assert_eq!(
+        judge("kernel-interface=done\n")?,
+        probe(ReportError::Unexpected {
+            check: Check::KernelInterface,
+            outcome: Outcome::Done
+        })
+    );
+    // Seatbelt has no such rule, so a report from macOS cannot hold the line.
+    assert_eq!(
+        report_error(&empty()?, report(WHOLE_LINUX).as_bytes())?,
+        probe(ReportError::Repeated(Check::KernelInterface))
+    );
     Ok(())
 }
 
@@ -585,10 +613,11 @@ fn cp05_path_is_read_by_the_rules_of_another_system() -> Fixture {
         })
     );
     // On Linux this is an ordinary directory; on macOS a second name of `/Users`.
+    let whole_linux = format!("{WHOLE}{WHOLE_LINUX}");
     let linux = Observed {
         workspace: "/System/Volumes/Data/Users/me/work",
         git_dir: "/System/Volumes/Data/Users/me/work/.git",
-        ..observed(report)?
+        ..observed(whole_linux.as_bytes())?
     };
     assert_eq!(refusal(&policy(PathFlavor::Linux, "")?, &linux), None);
     Ok(())
@@ -625,6 +654,7 @@ fn cp05_git_directory_under_another_name_starts_a_session() -> Fixture {
 fn cp05_socket_path_beyond_the_limit_starts_a_session() -> Fixture {
     // `sun_path` holds 104 bytes on macOS and 108 on Linux, the closing NUL included.
     // A Windows pipe name holds 256 characters.
+    let whole_linux = format!("{WHOLE}{WHOLE_LINUX}");
     for (flavor, limit) in [
         (PathFlavor::MacOs, 103),
         (PathFlavor::Linux, 107),
@@ -632,7 +662,8 @@ fn cp05_socket_path_beyond_the_limit_starts_a_session() -> Fixture {
     ] {
         let policy = policy(flavor, "")?;
         let base = match flavor {
-            PathFlavor::MacOs | PathFlavor::Linux => observed(WHOLE.as_bytes())?,
+            PathFlavor::MacOs => observed(WHOLE.as_bytes())?,
+            PathFlavor::Linux => observed(whole_linux.as_bytes())?,
             PathFlavor::Windows => Observed {
                 workspace: r"C:\work",
                 git_dir: r"C:\work\.git",
@@ -731,6 +762,7 @@ fn cp05_probe_and_decision_name_a_check_differently() {
             "keychain",
             "semaphore",
             "terminal",
+            "kernel-interface",
             "policy-read",
             "policy-write",
             "policy-denied",
