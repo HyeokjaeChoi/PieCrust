@@ -15,6 +15,8 @@ use crate::Command;
 #[derive(Debug, Default)]
 pub struct Asking {
     question: Option<Question>,
+    /// The session that asks is being left for another one.
+    away: bool,
     /// Since when it is on the screen.
     shown: Option<Duration>,
     /// Its last line has been on the screen.
@@ -52,6 +54,7 @@ impl Asking {
             Event::Asked(question) => {
                 *self = Self {
                     question: Some(question),
+                    away: self.away,
                     blocked: self.blocked.take(),
                     counted: self.counted,
                     ..Self::default()
@@ -86,14 +89,27 @@ impl Asking {
         true
     }
 
+    /// Nothing while its session is being left: whatever is pressed then was meant for the next.
     pub fn question(&self) -> Option<&Question> {
-        self.question.as_ref()
+        self.question.as_ref().filter(|_| !self.away)
+    }
+
+    /// Call it with [`Desk::is_opening`](crate::Desk::is_opening) whenever that may have changed.
+    /// The question comes back if the other session cannot be opened. Returns whether it came or
+    /// went.
+    pub fn leave(&mut self, away: bool) -> bool {
+        let changes = self.away != away && self.question.is_some();
+        self.away = away;
+        if changes {
+            self.put_down();
+        }
+        changes
     }
 
     /// Call it when a frame with the question on it has reached the screen. `end`: its last line
     /// is on that frame.
     pub fn on_screen(&mut self, now: Duration, end: bool) {
-        if self.question.is_some() {
+        if self.question().is_some() {
             self.shown = self.shown.or(Some(now));
             self.read |= end;
         }
@@ -127,7 +143,7 @@ impl Asking {
     /// The command for this answer, if it counts now. A no counts as soon as the question is on
     /// the screen. Call [`sent`](Self::sent) when the command is on its way.
     pub fn answer(&self, answer: Answer, now: Duration) -> Option<Command> {
-        let question = self.question.as_ref()?;
+        let question = self.question()?;
         let counts = match answer {
             Answer::Approve => self.yes(now) == Yes::Counts,
             Answer::Deny => self.shown.is_some() && !self.answered,
@@ -150,7 +166,7 @@ impl Asking {
 
     /// What the question on the screen says, in the workspace of its session.
     pub fn card(&self, workspace: &str) -> Option<Card> {
-        let question = self.question.as_ref()?;
+        let question = self.question()?;
         let mut card = Card::new(&question.what, workspace);
         card.until = format!("{}에 만료되어 거부됩니다", clock(question.expires));
         card.warnings = question.warnings.clone();

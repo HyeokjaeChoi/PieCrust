@@ -11,6 +11,8 @@ const PIECE: usize = 4096;
 pub(crate) struct Diff {
     /// Nothing until it arrives. Then the diff, or why there is none.
     pub(super) found: Option<Result<Changes, Text>>,
+    /// Another one is on its way.
+    pub(super) reading: bool,
     pub(super) state: DiffState,
     pub(super) files: usize,
     pub(super) added: usize,
@@ -25,12 +27,22 @@ struct Changed {
 }
 
 impl Diff {
-    /// What was here is out of date: another session is shown, or a run may have changed it.
+    /// What was here belongs to another session.
     pub(crate) fn forget(&mut self) {
         *self = Self::default();
     }
 
+    pub(crate) fn asked(&mut self) {
+        self.reading = true;
+    }
+
+    /// How many files changed, as far as it is known.
+    pub(crate) fn files(&self) -> usize {
+        self.files
+    }
+
     pub(crate) fn arrived(&mut self, found: Result<Changes, Text>) {
+        self.reading = false;
         if self.found.as_ref() == Some(&found) {
             // Where the reader is, and what is unfolded, stays.
             return;
@@ -38,6 +50,7 @@ impl Diff {
         let diff = found.as_ref().map_or("", |changes| changes.diff.as_str());
         let files = parse(&whole_lines(diff));
         *self = Self {
+            reading: false,
             files: files.len(),
             added: count(&files, LineKind::Added),
             removed: count(&files, LineKind::Removed),

@@ -52,7 +52,7 @@ impl Real {
         // Before rune brings one that does nothing. A full channel is a window that is awake.
         inbox.open(Arc::new(move || _ = wake.try_send(())));
         let (desk, ended) = real_desk(forward, move |open| connect(config.clone(), open), open);
-        let window = window(inbox, desk).headless_runtime(USUAL, Env::new(false, 1.0));
+        let window = test_window(inbox, desk).headless_runtime(USUAL, Env::new(false, 1.0));
         let ui = Ui {
             size: USUAL,
             window,
@@ -89,7 +89,7 @@ impl Real {
     }
 
     fn end(&mut self) {
-        self.click("button", "세션 종료");
+        self.choose("세션 끝내기…");
         self.click("button", "끝내기");
         self.until_shows("끝난 세션입니다");
     }
@@ -128,7 +128,11 @@ fn cp12_gui_user_cannot_work_with_the_agent_in_the_window() -> Tried {
     let made = fs::read_to_string(home.workspace().join("made.txt"))?;
     assert_eq!(made, "made\n");
     // A new file that git has never seen, compared by the real git in its sandbox.
-    ui.click("button", "바뀐 내용");
+    let icon = "바뀐 내용, 파일 1개";
+    ui.until("the icon says so", |ui| {
+        ui.names("button").iter().any(|name| name == icon)
+    });
+    ui.click("button", icon);
     ui.until_shows("파일 1개 · 추가 1줄 · 삭제 0줄");
     assert!(
         ui.names("listitem")

@@ -74,18 +74,26 @@ fn cp11_gui_session_of_another_build_is_restarted_without_a_yes() {
 fn cp12_gui_session_ends_without_a_yes_or_cannot_be_ended() {
     for size in [USUAL, SMALL] {
         let mut ui = Ui::after(size, fixtures::short_session());
-        ui.click("button", "세션 종료");
+        // Without a mouse too. The first Enter opens the question, the second one agrees to nothing.
+        ui.click("button", "더 보기");
+        ui.press(Key::Up);
         ui.press(Key::Enter);
+        assert_eq!(ui.names("alertdialog"), ["이 세션을 끝낼까요?"]);
+        assert!(ui.names("menuitem").is_empty());
+        ui.press(Key::Enter);
+        assert!(ui.names("alertdialog").is_empty());
         assert_eq!(ui.sent(), []);
-        ui.click("button", "세션 종료");
+        ui.choose("세션 끝내기…");
         ui.click("button", "끝내기");
         assert_eq!(ui.sent(), [Command::End]);
 
         // Another UI was faster. The question is gone.
-        ui.click("button", "세션 종료");
+        ui.choose("세션 끝내기…");
         ui.events([Event::HarnessExited]);
         assert!(ui.names("alertdialog").is_empty());
-        assert!(!ui.names("button").contains(&"세션 종료".into()));
+        ui.click("button", "더 보기");
+        assert_eq!(ui.names("menuitem").len(), 2, "nothing is left to end");
+        ui.press(Key::Escape);
         assert!(!ui.shows("샌드박스 안"));
         ui.sent();
         ui.click("button", "이어서 하기");

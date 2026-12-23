@@ -14,10 +14,10 @@ fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
         [
             "파서를 고쳐 줘, 실행 중, 5분 전",
             "(빈 대화), 끝남, 2일 전",
-            "문구를 다듬어 줘, ~/work/site, 끝남, 3시간 전",
+            "문구를 다듬어 줘, 끝남, 3시간 전",
         ]
     );
-    ui.click("button", "문구를 다듬어 줘, ~/work/site, 끝남, 3시간 전");
+    ui.click("button", "문구를 다듬어 줘, 끝남, 3시간 전");
     assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(2)))]);
 }
 
@@ -145,8 +145,20 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     // The run may have changed the files again.
     ui.events([Event::RunSettled]);
     assert_eq!(ui.sent(), [Command::Changes]);
-    assert!(!ui.shows("src/file0.rs"));
+    assert!(ui.shows("src/file0.rs") && ui.shows("다시 읽는 중"));
     ui.changes(&fixtures::large_diff(1, 3));
+    assert!(!ui.shows("다시 읽는 중") && !ui.shows("src/file1.rs"));
+    // The icon says how many files changed, while the panel is closed too.
+    ui.click("button", "바뀐 내용, 파일 1개");
+    assert!(!ui.shows("src/file0.rs"));
+    ui.events(fixtures::prompt("더 고쳐 줘"));
+    drop(ui.sent());
+    ui.events([Event::RunSettled]);
+    assert_eq!(ui.sent(), [Command::Changes]);
+    ui.changes(&fixtures::large_diff(12, 3));
+    assert!(ui.shows("9+"));
+    ui.click("button", "바뀐 내용, 파일 12개");
+    assert!(ui.shows("src/file0.rs"));
     ui.update(attached(2, "~/work/site", Session::default()));
     assert!(!ui.shows("src/file0.rs"));
 }
@@ -192,12 +204,12 @@ fn cp12_gui_wish_for_less_motion_is_ignored() {
 
 #[test]
 fn cp12_gui_window_of_some_size_hides_the_way_back() {
-    for width in [480.0, 640.0, 799.0, 800.0, 1199.0, 1200.0, 3840.0] {
+    for width in [480.0, 640.0, 799.0, 800.0, 1143.0, 1144.0, 3840.0] {
         let mut ui = Ui::after((width, 520.0), fixtures::short_session());
         ui.open_all();
         assert!(ui.shows("src/file0.rs"), "{width}");
         let covered = inputs(&ui).is_empty();
-        assert_eq!(covered, width < 1200.0, "{width}");
+        assert_eq!(covered, width < 1144.0, "{width}");
         if covered {
             ui.click("button", "돌아가기");
         }
@@ -210,11 +222,61 @@ fn cp12_gui_window_of_some_size_hides_the_way_back() {
     }
 }
 
+#[test]
+fn cp12_gui_panel_does_not_follow_its_icon_or_its_edge() {
+    let page = |ui: &Ui| {
+        let elements = ui.window.elements().into_iter();
+        let mut pages = elements.filter(|element| element.role == "main");
+        let [x, _, width, _] = pages.next().unwrap().rect;
+        (x, x + width)
+    };
+    let mut ui = Ui::new(WIDE);
+    let (left, right) = page(&ui);
+    ui.click("button", "바뀐 내용");
+    let beside = page(&ui);
+    assert!(beside.0 == left && beside.1 < right);
+    // The keyboard stays with the conversation. The arrows move the edge that has it.
+    assert_eq!(inputs(&ui), ["메시지"]);
+    let mut reach = |name: &str| {
+        for _ in 0..100 {
+            ui.press(Key::Tab);
+            let elements = ui.window.elements();
+            let focused = elements.into_iter().find(|element| element.focused);
+            if focused
+                .and_then(|element| element.accessible_name)
+                .as_deref()
+                == Some(name)
+            {
+                return;
+            }
+        }
+        panic!("{name}");
+    };
+    reach("세션 목록 너비");
+    ui.press(Key::Right);
+    assert!(page(&ui).0 > left);
+    ui.press(Key::Left);
+    assert_eq!(page(&ui), beside);
+    // The same icon closes it.
+    ui.click("button", "바뀐 내용");
+    assert_eq!(page(&ui), (left, right));
+    ui.click("button", "세션 목록");
+    assert!(page(&ui).0 < left);
+
+    // Another session waits. The icon says so while the list is closed.
+    let mut waiting = sessions();
+    waiting[0].approvals = 1;
+    ui.update(Update::Sessions(waiting));
+    ui.click("button", "세션 목록, 승인 대기 1");
+    assert_eq!(page(&ui).0, left);
+}
+
 /// Tab reaches every control, and each says in Korean what it is.
 #[test]
 fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
     let mut ui = Ui::after(WIDE, fixtures::short_session());
     ui.open_all();
+    ui.click("button", "작업 3단계, 실패 1");
     let mut reached = Vec::new();
     for _ in 0..100 {
         ui.press(Key::Tab);
@@ -227,16 +289,17 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
     for name in [
         "세션 목록",
         "파서를 고쳐 줘, 실행 중, 5분 전",
-        "도움말",
-        "바뀐 내용",
+        "더 보기",
+        "바뀐 내용, 파일 3개",
         "대화 기록",
         "생각",
         "메시지",
         "보내기",
-        "다시 읽기",
+        "작업 3단계, 실패 1",
         "새 세션",
-        "세션 종료",
         "바뀐 줄",
+        "세션 목록 너비",
+        "바뀐 내용 너비",
     ] {
         assert!(reached.contains(&name.into()), "{name}: {reached:#?}");
     }
@@ -265,6 +328,8 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         ui.update(attached(1, "~/work/parser", session));
         ui.open_all();
         assert!(ui.shows("지금 열린 세션"));
+        ui.click("button", "작업 3단계, 실패 1");
+        ui.click("button", "더 보기");
         let elements = ui.window.elements();
         // Everything below, from the window up. Its tints are translucent.
         let ground = |path: &str| {

@@ -94,6 +94,15 @@ impl Approval {
         waited
     }
 
+    /// While another session is being opened no key or press can mean this question.
+    pub(crate) fn leave(&mut self, away: bool) {
+        if self.asking.leave(away) {
+            self.open = false;
+            self.frame = Frame::None(0.0);
+            self.news = Some(self.waits());
+        }
+    }
+
     pub(crate) fn show(&mut self) {
         self.open = self.waits();
         (self.end, self.note) = (false, None);

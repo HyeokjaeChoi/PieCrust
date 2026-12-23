@@ -3,10 +3,10 @@ use std::rc::Rc;
 use piecrust_client::Changes;
 
 use super::model::Diff;
-use crate::shared::kit::theme::{self, S2, S3};
+use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
-    DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, Kit, LineKind, Side, Tx,
-    button, col, label, paragraph, row, tag,
+    ARROW_LEFT, COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, Kit,
+    LineKind, Side, Tx, col, icon_button, label, paragraph, row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -43,7 +43,7 @@ pub(crate) fn view<S: 'static>(
         .child(
             col()
                 .w_full()
-                .px(S3)
+                .px(S4)
                 .pb(S2)
                 .child(paragraph(
                     "샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다.",
@@ -60,7 +60,7 @@ pub(crate) fn view<S: 'static>(
             Some(Err(why)) => why.as_str(),
         };
         let note = paragraph(words, theme::UI, k.c.text_muted);
-        return page.child(col().w_full().grow(1.0).center().px(S3).child(note));
+        return page.child(col().w_full().grow(1.0).center().px(S4).child(note));
     }
     let lines = signed(rows(port), k, port, width)
         .key("diff")
@@ -122,18 +122,21 @@ fn head<S: 'static>(
     width: f32,
     covers: Option<f32>,
 ) -> El {
-    let back = button("돌아가기", k)
+    let back = icon_button(k, &ARROW_LEFT, "돌아가기")
+        .shortcut("Esc")
+        .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Leave, tx));
     let split = diff.state.mode() == DiffMode::Split;
-    let columns = button(
-        if split {
-            "한 열로 보기"
-        } else {
-            "두 열로 보기"
-        },
-        k,
-    )
-    .on_press(move |state: &mut S| (port.get_mut)(state).split(!split));
+    let columns = icon_button(k, &COLUMNS, "두 열로 보기")
+        .press_on_return(true)
+        .pressed(split)
+        .on_press(move |state: &mut S| (port.get_mut)(state).split(!split));
+    let columns = if split {
+        let ground = k.alpha(k.c.text_base, theme::OPEN);
+        columns.skin_with(move |skin| skin.fill(ground))
+    } else {
+        columns
+    };
     let summary = match diff.files {
         0 => String::new(),
         files => format!(
@@ -141,13 +144,21 @@ fn head<S: 'static>(
             diff.added, diff.removed
         ),
     };
+    // The page says so itself while it has nothing else to say.
+    let summary = if diff.reading && diff.found.is_some() {
+        format!("{summary} · 다시 읽는 중")
+    } else {
+        summary
+    };
+    let two = split || width >= theme::SPLIT_DIFF;
     row()
         .w_full()
         .h(theme::BAR)
-        .pl(covers.unwrap_or(S3))
-        .pr(S3)
+        .pl(covers.unwrap_or(S4))
+        .pr(S2)
         .gap(S2)
         .center_y()
+        .window_drag()
         .children(covers.map(|_| back.build(k)))
         .child(
             tag("바뀐 내용", theme::UI_STRONG, k.c.text_base)
@@ -155,7 +166,7 @@ fn head<S: 'static>(
                 .level(1),
         )
         .child(label(summary, theme::SMALL, k.c.text_muted).grow(1.0))
-        .children((split || width >= theme::SPLIT_DIFF).then(|| columns.build(k)))
+        .children(two.then(|| columns.build(k)))
 }
 
 fn korean(label: &DiffLabel<'_>) -> Option<String> {

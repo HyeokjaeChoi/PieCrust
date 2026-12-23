@@ -419,6 +419,8 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | linux |
 | CP-12 | `cp12_gui_diff_tells_added_from_removed_only_by_color` | macos |
 | CP-12 | `cp12_gui_diff_tells_added_from_removed_only_by_color` | linux |
+| CP-12 | `cp12_gui_korean_word_breaks_at_the_end_of_a_line` | macos |
+| CP-12 | `cp12_gui_korean_word_breaks_at_the_end_of_a_line` | linux |
 | CP-12 | `cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read` | macos |
 | CP-12 | `cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read` | linux |
 | CP-12 | `cp12_gui_error_does_not_say_what_to_do_next` | macos |

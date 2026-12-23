@@ -251,6 +251,51 @@ fn cp13_refusing_and_stopping_leaves_the_work_or_the_question() {
 }
 
 #[test]
+fn cp11_key_for_the_session_that_is_left_answers_its_question() {
+    let [push, host, _] = questions();
+    let mut ui = Ui::new(80, 24);
+    let start = Instant::now() + SECOND;
+    ui.asks(&push);
+    ui.at(start);
+    ui.key(KeyCode::Esc, NONE);
+    ui.write("/새로");
+    ui.key(KeyCode::Enter, NONE);
+    assert!(matches!(ui.sent()[..], [Command::Open(_)]));
+    let nothing_counts = |ui: &mut Ui, at| {
+        ui.at(at);
+        assert!(!ui.screen().contains("승인 대기"), "{}", ui.screen());
+        ui.key(KeyCode::Tab, NONE);
+        assert!(!ui.is_asking());
+        for key in ['y', 'n', 'x'] {
+            ui.ctrl(key);
+        }
+        assert_eq!(ui.sent(), []);
+    };
+    nothing_counts(&mut ui, start + 5 * SECOND);
+    // It was on its way while the other session was asked for.
+    ui.asks(&host);
+    nothing_counts(&mut ui, start + 10 * SECOND);
+    // The other session is there, without a question.
+    ui.update(attached(2, "~/other", Session::default()));
+    nothing_counts(&mut ui, start + 15 * SECOND);
+
+    // Nothing comes of it, so the old one goes on, and can be answered.
+    ui.asks(&push);
+    ui.key(KeyCode::Esc, NONE);
+    ui.write("/새로");
+    ui.key(KeyCode::Enter, NONE);
+    assert!(matches!(ui.sent()[..], [Command::Open(_)]));
+    ui.update(Update::Problem(piecrust_core::Text::new("열지 못했습니다")));
+    assert!(ui.screen().contains("승인 대기"), "{}", ui.screen());
+    ui.key(KeyCode::Tab, NONE);
+    ui.ctrl('y');
+    assert_eq!(ui.sent(), []);
+    ui.at(start + 20 * SECOND);
+    ui.ctrl('y');
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
+}
+
+#[test]
 fn cp11_question_stays_when_it_is_settled_or_its_session_is_gone() {
     let [push, host, _] = questions();
     let gone = [
@@ -281,13 +326,6 @@ fn cp11_question_stays_when_it_is_settled_or_its_session_is_gone() {
         ..push.id.clone()
     })));
     assert!(ui.is_asking());
-
-    // Neither does one of the session that is being left.
-    ui.key(KeyCode::Esc, NONE);
-    ui.write("/새로");
-    ui.key(KeyCode::Enter, NONE);
-    assert!(matches!(ui.sent()[..], [Command::Open(_)]));
-    assert!(!ui.screen().contains("승인 대기"), "{}", ui.screen());
 
     let mut ui = Ui::new(80, 24);
     ui.asks(&push);

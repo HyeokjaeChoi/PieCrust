@@ -48,6 +48,7 @@
 mod asked;
 mod asking;
 mod desk;
+mod layout;
 #[cfg(target_os = "macos")]
 mod link;
 #[cfg(target_os = "macos")]
@@ -59,6 +60,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
+pub use layout::LayoutFile;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{Changes, SessionEntry, approval};
 use tokio::sync::mpsc;

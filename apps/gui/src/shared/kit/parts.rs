@@ -1,9 +1,13 @@
 //! Small pieces that more than one page draws.
 
 use std::f32::consts::FRAC_PI_2;
+use std::ops::Range;
 use std::rc::Rc;
 
-use rune::{El, GrowthSpec, Icon, ScrollSpec, Spring, TextStyle, Transition, col, icon, row, text};
+use rune::{
+    Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextStyle, Transition, col, el,
+    icon, row, text,
+};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit};
 
 use super::theme;
@@ -30,15 +34,36 @@ pub(crate) fn tag(words: impl Into<String>, font: TextStyle, color: rune::Color)
     text(words.into()).font(font).color(color)
 }
 
-/// Text that wraps, inside a word too, and that can be selected.
+/// Text that wraps, inside a long word too, and that can be selected.
 pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
-    text(words.into())
+    let words = words.into();
+    let whole = korean_words(&words);
+    text(words)
         .font(font)
         .color(color)
         .wrap_anywhere()
+        .no_wrap_ranges(whole)
         .selectable(true)
         .shrink()
         .min_w(0.0)
+}
+
+/// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
+/// would let them run over the edge, so the long ones are not here.
+fn korean_words(text: &str) -> Vec<Range<usize>> {
+    let mut next = 0;
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let start = next;
+            next += word.len();
+            (start, word.trim_end())
+        })
+        .filter(|(_, word)| {
+            word.chars().any(|letter| ('가'..='힣').contains(&letter))
+                && word.chars().count() <= theme::WHOLE_WORD
+        })
+        .map(|(start, word)| start..start + word.len())
+        .collect()
 }
 
 /// A sign beside words that say the same, so assistive technology does not hear of it.
@@ -46,13 +71,23 @@ pub(crate) fn mark(sign: &'static Icon, color: rune::Color) -> El {
     icon(sign, theme::ICON).color(color).a11y_hidden()
 }
 
-/// A button with words. It has an edge, so that nobody takes it for a title.
+/// A button with words. It has a ground, so that nobody takes it for a title, and an edge for
+/// whoever asks the system for more contrast.
 pub(crate) fn button(name: &str, k: &Kit) -> Button {
-    let edge = k.c.border_strong;
+    let ground = k.alpha(k.c.text_base, theme::BUTTON_INK);
+    let edge = k
+        .is_increased_contrast()
+        .then_some((1.0, k.c.border_strong));
     Button::new(name)
         .variant(ButtonVariant::Outline)
-        .skin_with(move |skin| skin.ring(Some((1.0, edge))))
+        .control_size(ControlSize::Large)
+        .skin_with(move |skin| skin.fill(ground).ring(edge).shadows(Vec::new()))
         .press_on_return(true)
+}
+
+/// A button that answers an approval: higher, and as wide as the others beside it.
+pub(crate) fn answer(name: &str, k: &Kit) -> Button {
+    button(name, k).control_size(ControlSize::ExtraLarge)
 }
 
 /// The keys of a shortcut, each on a cap of its own.
@@ -85,12 +120,115 @@ pub(crate) fn panel(key: &'static str, width: f32, content: Option<El>) -> El {
         .children(content.map(|content| content.w(width).key("content")))
 }
 
-pub(crate) fn icon_button(sign: &'static Icon, name: &str) -> IconButton {
+/// An icon by itself is as strong as the words beside others, not as a title.
+pub(crate) fn icon_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButton {
+    let ink = k.c.icon_base;
     IconButton::new(sign)
         .variant(IconButtonVariant::Ghost)
+        .skin_with(move |skin| skin.icon(ink))
         .control_size(ControlSize::Large)
         .label(name)
         .help(name)
+}
+
+/// What an icon says about what is behind it.
+pub(crate) struct Sign {
+    /// A dot if there is nothing to count.
+    pub count: Option<usize>,
+    /// It waits for the user, or is broken.
+    pub urgent: bool,
+    /// The same in words, for the tooltip and for assistive technology.
+    pub words: String,
+}
+
+/// An icon button with its sign in the corner, on a ground that keeps it apart from the icon.
+pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
+    let Some(sign) = sign else { return button };
+    let color = if sign.urgent {
+        k.c.warning.fg
+    } else {
+        k.c.text_muted
+    };
+    let mark = match sign.count {
+        Some(count) => {
+            let words = if count > 9 {
+                "9+".into()
+            } else {
+                count.to_string()
+            };
+            row()
+                .pin(None, Some(0.0), Some(0.0), None)
+                .h(theme::COUNT.line_height)
+                .min_w(theme::COUNT.line_height)
+                .px(3.0)
+                .center()
+                .radius(theme::COUNT.line_height / 2.0)
+                .fill(k.c.bg_base)
+                .child(tag(words, theme::COUNT, color))
+        }
+        None => el()
+            .pin(None, Some(theme::S1), Some(theme::S1), None)
+            .size(theme::DOT, theme::DOT)
+            .radius(theme::DOT / 2.0)
+            .fill(color),
+    };
+    button.child(mark.key("sign").a11y_hidden())
+}
+
+/// The edge of a panel, which the pointer moves, and the arrow keys once it has the keyboard. Two
+/// clicks bring back the width from the beginning. `leading` is a panel at the left of its edge.
+/// `set` gets the width, or none for that first one, and whether the user is done.
+pub(crate) fn grip<S: 'static>(
+    k: &Kit,
+    name: String,
+    width: f32,
+    (least, most): (f32, f32),
+    leading: bool,
+    set: impl Fn(&mut S, Option<f32>, bool) + Clone + 'static,
+) -> El {
+    let sign = if leading { 1.0 } else { -1.0 };
+    let (by_step, by_key) = (set.clone(), set.clone());
+    let step = move |steps: f32| Some((width + steps * theme::GRIP_STEP).clamp(least, most));
+    let edge = if leading {
+        el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+    } else {
+        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+    };
+    edge.key("grip")
+        .role("separator")
+        .label(name)
+        .range_value(width.into(), least.into(), most.into())
+        .range_step(theme::GRIP_STEP.into())
+        .w(theme::GRIP)
+        .cursor(Cursor::ResizeColumn)
+        .focusable(true)
+        .focus_ring(theme::RING, -theme::RING, k.c.border_focus)
+        .on_drag(move |state: &mut S, drag, tx| match drag.phase {
+            Phase::Down => {
+                drag.data = width;
+                if drag.clicks == 2 {
+                    set(state, None, true);
+                }
+            }
+            Phase::Up if drag.cancelled() => set(state, Some(drag.data), true),
+            Phase::Move | Phase::Up if drag.clicks < 2 && drag.dx != 0.0 => {
+                let to = (drag.data + sign * drag.dx).clamp(least, most);
+                set(state, Some(to), drag.phase == Phase::Up);
+                // The edge stays under the pointer.
+                tx.instant();
+            }
+            _ => {}
+        })
+        .on_step(move |state: &mut S, steps, _| by_step(state, step(steps as f32), true))
+        .on_key(move |state: &mut S, key, _| {
+            let steps = match key.key {
+                Key::Left => -sign,
+                Key::Right => sign,
+                _ => return false,
+            };
+            by_key(state, step(steps), true);
+            true
+        })
 }
 
 /// The one button of the input. Its sign changes with what it does, and it steps back while it
@@ -107,7 +245,7 @@ pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> 
             .transition(motion)
     })
     .variant(IconButtonVariant::Contrast)
-    .control_size(ControlSize::Large)
+    .control_size(ControlSize::ExtraLarge)
     // A flat ground, as everything else has.
     .skin_with(move |skin| {
         let skin = skin.sheen(None).disabled_opacity(1.0);
@@ -131,7 +269,21 @@ pub(crate) fn waits_for_another(content: El) -> El {
         .transition_motion(theme::SWAP.enter, Spring::NONE)
 }
 
-/// The line that shows and hides what belongs to it.
+/// What is new in the conversation. It comes up a little into its place, and leaves at once.
+pub(crate) fn arrives(content: El) -> El {
+    content
+        .transition(Transition::offset(0.0, theme::ARRIVE_FROM).combined(Transition::opacity()))
+        .transition_motion(theme::ARRIVE, Spring::NONE)
+}
+
+/// What floats over the page.
+pub(crate) fn floating(k: &Kit, content: El) -> El {
+    let (y, blur, ink) = theme::FLOATS;
+    content.shadow(y, blur, k.c.black.alpha(ink))
+}
+
+/// The line that shows and hides what belongs to it. Its words start where all text starts, and
+/// the ground under the pointer reaches out from there.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
     let sign = mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
         .rotate(if open { FRAC_PI_2 } else { 0.0 })
@@ -143,16 +295,31 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .focusable(true)
         .press_on_return()
         .h(theme::TOOL_ROW)
-        // The sign has empty space in it. This puts what is drawn on the edge of the text.
-        .ml(-theme::S2)
-        .pl(theme::S1)
-        .pr(theme::S2)
+        .max_w_full()
+        .mx(-theme::S2)
+        .px(theme::S2)
         .gap(theme::S1)
         .center_y()
         .radius(k.radius.md)
         .hover(k.c.hover)
-        .child(sign)
         .child(content.shrink().min_w(0.0))
+        .child(sign)
+}
+
+/// A line of the column at the side: what it opens, in one line.
+pub(crate) fn side_row(k: &Kit, name: impl Into<String>) -> El {
+    row()
+        .role("button")
+        .label(name)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .h(theme::SIDE_ROW)
+        .px(theme::S2)
+        .gap(theme::S2)
+        .center_y()
+        .radius(k.radius.md)
+        .hover(k.c.hover)
 }
 
 /// The ground of code and output.
@@ -161,7 +328,7 @@ pub(crate) fn boxed(k: &Kit, content: El) -> El {
         .w_full()
         .px(theme::S3)
         .py(theme::S2)
-        .radius(k.radius.lg)
+        .radius(k.radius.md)
         .fill(k.c.layer_01)
 }
 
@@ -213,4 +380,23 @@ pub(crate) fn lines<S: 'static>(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .child(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line that is broken inside a word reads badly, and one that cannot break runs over the
+    /// edge.
+    #[test]
+    fn cp12_gui_korean_word_breaks_at_the_end_of_a_line() {
+        let long = "가".repeat(theme::WHOLE_WORD + 1);
+        let text = format!("목록에서\u{3000}다시, cargo {long} 봐요\n끝");
+        let whole: Vec<_> = korean_words(&text)
+            .into_iter()
+            .filter_map(|word| text.get(word))
+            .collect();
+        assert_eq!(whole, ["목록에서", "다시,", "봐요", "끝"]);
+        assert!(korean_words("").is_empty());
+    }
 }

@@ -3,9 +3,10 @@ use std::rc::Rc;
 use piecrust_client::{Command, Open, SessionEntry};
 
 use super::model::{Line, Sessions, first_line};
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, GrowthSpec, Kit, ScrollSpec, Tx, col, el, label, paragraph, path, row, tag,
+    El, GrowthSpec, Kit, ScrollSpec, Tx, button, col, el, label, paragraph, path, row, side_row,
+    tag,
 };
 use crate::shared::{Port, Request};
 
@@ -34,10 +35,22 @@ pub(crate) fn view<S: 'static>(
         None if waited && sessions.waits => {
             Some(note("세션 목록을 불러오는 중입니다", k.c.text_muted))
         }
-        None if waited => Some(note(
-            "세션 목록이 아직 없습니다. 다시 읽기를 눌러 보세요.",
-            k.c.text_muted,
-        )),
+        None if waited => Some(
+            col()
+                .gap(S3)
+                .items_start()
+                .child(note(
+                    "세션 목록이 아직 없습니다. 다시 읽기를 눌러 보세요.",
+                    k.c.text_muted,
+                ))
+                .child(
+                    button("다시 읽기", k)
+                        .on_press(move |state: &mut S, tx: &mut Tx| {
+                            (port.ask)(state, Request::List, tx);
+                        })
+                        .build(k),
+                ),
+        ),
         None => return page,
         Some(entries) if entries.is_empty() => Some(
             col()
@@ -61,32 +74,23 @@ pub(crate) fn view<S: 'static>(
         .growth(GrowthSpec::default())
         .virtual_rows::<S>(
             sessions.lines.len(),
-            theme::LIST_ROW,
+            theme::SIDE_ROW,
             move |state, at| {
                 let sessions = (port.get)(state);
                 let id = |at: usize| sessions.entry(at).map_or("", |entry| entry.id.as_str());
                 match sessions.lines.get(at) {
                     Some(Line::Workspace(first)) => format!("workspace {}", id(*first)).into(),
-                    Some(Line::Entry(at) | Line::Single(at)) => {
-                        format!("session {}", id(*at)).into()
-                    }
+                    Some(Line::Entry(at)) => format!("session {}", id(*at)).into(),
                     None => "".into(),
                 }
             },
             move |state, at| {
                 let (k, sessions) = (&*of_row, (port.get)(state));
-                // A session of its own does not belong to the workspace above it.
-                let apart = at > 0 && matches!(sessions.lines.get(at - 1), Some(Line::Entry(_)));
                 match sessions.lines.get(at) {
                     Some(Line::Workspace(first)) => sessions
                         .entry(*first)
-                        .map_or_else(el, |entry| workspace(k, entry)),
-                    Some(Line::Entry(at)) => entry(k, sessions, *at, false, port),
-                    Some(Line::Single(at)) if apart => col()
-                        .w_full()
-                        .pt(S4)
-                        .child(entry(k, sessions, *at, true, port)),
-                    Some(Line::Single(at)) => entry(k, sessions, *at, true, port),
+                        .map_or_else(el, |entry| workspace(k, sessions, entry)),
+                    Some(Line::Entry(at)) => entry(k, sessions, *at, port),
                     None => el(),
                 }
             },
@@ -97,82 +101,46 @@ pub(crate) fn view<S: 'static>(
         .child(rows)
 }
 
-fn workspace(k: &Kit, entry: &SessionEntry) -> El {
-    row().w_full().px(S2).pt(S4).pb(S1).child(
-        path(
-            entry.workspace.as_str(),
-            theme::SMALL_STRONG,
-            k.c.text_muted,
-        )
-        .role("heading")
-        .level(2),
-    )
+fn workspace(k: &Kit, sessions: &Sessions, entry: &SessionEntry) -> El {
+    let whole = entry.workspace.as_str();
+    let name = path(sessions.workspace_name(whole), theme::SMALL, k.c.text_faint);
+    row()
+        .w_full()
+        .px(S2)
+        .pt(S4)
+        .pb(S1)
+        .child(name.help(whole).label(whole).role("heading").level(2))
 }
 
-fn entry<S: 'static>(
-    k: &Kit,
-    sessions: &Sessions,
-    at: usize,
-    names_workspace: bool,
-    port: Port<S, Sessions>,
-) -> El {
+fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sessions>) -> El {
     let Some(entry) = sessions.entry(at) else {
         return el();
     };
     let prompt = first_line(entry).unwrap_or("(빈 대화)");
     let age = sessions.age(entry);
     let open = sessions.open.as_deref() == Some(entry.id.as_str());
-    let workspace = entry.workspace.as_str();
-    let folder = names_workspace.then(|| workspace.rsplit(['/', '\\']).next().unwrap_or(workspace));
-    let state = match entry.approvals {
-        0 => "실행 중".to_owned(),
-        waiting => format!("승인 대기 {waiting}"),
+    let state = match (entry.running, entry.approvals) {
+        (false, _) => "끝남".to_owned(),
+        (true, 0) => "실행 중".to_owned(),
+        (true, waiting) => format!("승인 대기 {waiting}"),
     };
     let mut name = prompt.to_owned();
-    for part in [
-        names_workspace.then_some(workspace),
-        open.then_some("지금 열린 세션"),
-        Some(if entry.running { &*state } else { "끝남" }),
-        Some(&age),
-    ]
-    .into_iter()
-    .flatten()
+    for part in [open.then_some("지금 열린 세션"), Some(&state), Some(&age)]
+        .into_iter()
+        .flatten()
     {
         name = format!("{name}, {part}");
     }
-    let small = |words: &str| label(words, theme::SMALL, k.c.text_muted);
+    // What goes on matters more than when. Below a list of past times "ago" says nothing.
+    let (aside, color) = match (entry.running, entry.approvals) {
+        (false, _) => (age.trim_end_matches(" 전"), k.c.text_faint),
+        (true, 0) => (&*state, k.c.info.fg),
+        (true, _) => (&*state, k.c.warning.fg),
+    };
     let id = entry.id.as_str().to_owned();
-    let row = col()
-        .role("button")
-        .label(name)
-        .focusable(true)
-        .press_on_return()
-        .w_full()
-        .h(theme::LIST_ROW)
-        .px(S2)
-        .justify_center()
-        .items_start()
-        .radius(k.radius.md)
-        .hover(k.c.hover)
-        .child(if open {
-            label(prompt, theme::UI_STRONG, k.c.text_base)
-        } else {
-            label(prompt, theme::UI, k.c.text_base)
-        })
-        .child(
-            row()
-                .w_full()
-                .gap(S1)
-                .children(folder.map(|folder| small(folder).help(workspace)))
-                .children(folder.map(|_| tag("·", theme::SMALL, k.c.text_muted)))
-                .children(entry.running.then(|| running(k)))
-                .children(
-                    entry
-                        .running
-                        .then(|| tag(format!("{state} ·"), theme::SMALL, k.c.info.fg)),
-                )
-                .child(tag(age, theme::SMALL, k.c.text_muted)),
-        )
+    let row = side_row(k, name)
+        .child(label(prompt, theme::UI, k.c.text_base).grow(1.0))
+        .child(tag(aside, theme::SMALL, color))
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(
                 state,
@@ -185,12 +153,4 @@ fn entry<S: 'static>(
     } else {
         row
     }
-}
-
-fn running(k: &Kit) -> El {
-    row().center().h(theme::SMALL.line_height).child(
-        el().size(theme::DOT, theme::DOT)
-            .radius(theme::DOT / 2.0)
-            .fill(k.c.info.icon),
-    )
 }

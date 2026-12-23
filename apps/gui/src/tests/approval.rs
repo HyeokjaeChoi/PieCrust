@@ -6,7 +6,7 @@ use piecrust_testkit::fixtures;
 use super::*;
 
 const REFUSE: &str = "거부";
-const WHOLE: &str = "답하지 않고 내려 두기";
+const WHOLE: &str = "내리기";
 
 fn questions() -> [Question; 3] {
     fixtures::questions().map(|(question, _)| question)
@@ -53,6 +53,14 @@ impl Ui {
     fn quickly(&mut self, name: &str) {
         self.window.click_by_role("button", name);
         self.shortly();
+    }
+
+    fn rect(&self, button: &str) -> [f32; 4] {
+        let mut elements = self.window.elements().into_iter();
+        let found = elements.find(|element| {
+            element.role == "button" && element.accessible_name.as_deref() == Some(button)
+        });
+        found.unwrap().rect
     }
 
     fn may_approve(&self, name: &str) -> bool {
@@ -117,6 +125,13 @@ fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
     assert_eq!(ui.sent(), [answer(&host, Answer::Deny)]);
 
     ui.asks(&command);
+    for _ in 0..4 {
+        ui.window.key(KeyEvent {
+            key: Key::PageDown,
+            mods: Mods::NONE,
+        });
+        ui.window.frame(FRAME);
+    }
     ui.seconds(1);
     ui.quickly("밖에서 한 번 실행");
     assert_eq!(ui.sent(), [], "a command waits for longer");
@@ -248,6 +263,56 @@ fn cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question() {
 }
 
 #[test]
+fn cp11_gui_press_for_the_session_that_is_left_answers_its_question() {
+    let [push, host, _] = questions();
+    let mut ui = Ui::new(USUAL);
+    ui.update(Update::Sessions(sessions()));
+    ui.asks(&push);
+    ui.seconds(3);
+    let [x, y, w, h] = ui.rect("push 보내기");
+    let approve = (x + w / 2.0, y + h / 2.0);
+    let nothing_counts = |ui: &mut Ui| {
+        ui.seconds(3);
+        assert!(
+            !ui.is_asking() && !ui.shows("승인 대기"),
+            "{:#?}",
+            ui.texts()
+        );
+        ui.window.pointer_move(approve.0, approve.1);
+        ui.window.pointer_down(approve.0, approve.1);
+        ui.window.pointer_up(approve.0, approve.1);
+        ui.press(Key::Enter);
+        ui.press(Key::Escape);
+        assert_eq!(ui.sent(), []);
+    };
+    let leave = |ui: &mut Ui| {
+        ui.press(Key::Escape);
+        ui.click("button", "새 세션");
+        assert!(matches!(ui.sent()[..], [Command::Open(_)]));
+    };
+    leave(&mut ui);
+    nothing_counts(&mut ui);
+    // It was on its way while the other session was asked for.
+    ui.asks(&host);
+    nothing_counts(&mut ui);
+    // The other session is there, without a question.
+    ui.update(attached(2, "~/other", Session::default()));
+    ui.sent();
+    nothing_counts(&mut ui);
+
+    // Nothing comes of it, so the old one goes on, and can be answered.
+    ui.asks(&push);
+    leave(&mut ui);
+    ui.update(Update::Problem(Text::new("열지 못했습니다")));
+    ui.quickly("승인 보기");
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), []);
+    ui.seconds(1);
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
+}
+
+#[test]
 fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
     let [push, host, _] = questions();
     let gone = [
@@ -272,7 +337,7 @@ fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
         );
         assert_eq!(ui.window.window_title(), Some("PieCrust"));
     }
-    // Another request is no reason, and neither is a session that is being left.
+    // Another request is no reason.
     let mut ui = Ui::new(USUAL);
     ui.asks(&push);
     ui.update(Update::Approval(Approval::Approved(RequestId {
@@ -280,9 +345,6 @@ fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
         ..push.id.clone()
     })));
     assert!(ui.is_asking());
-    ui.press(Key::Escape);
-    ui.click("button", "새 세션");
-    assert!(!ui.shows("승인 대기"));
 
     let mut ui = Ui::new(USUAL);
     ui.asks(&push);

@@ -216,6 +216,7 @@ impl App {
 
     pub(crate) fn update(&mut self, update: Update) {
         self.desk.take(&update);
+        self.approval.leave(self.desk.is_opening());
         match update {
             Update::Attached {
                 workspace, session, ..
@@ -576,10 +577,7 @@ impl App {
         }
         // The header says what is under way.
         self.changed |= self.desk.is_opening();
-        // An answer to the session that is left would go nowhere. It asks again when it is back.
-        if self.desk.is_opening() {
-            self.approval.forget();
-        }
+        self.approval.leave(self.desk.is_opening());
         sent.is_ok()
     }
 
