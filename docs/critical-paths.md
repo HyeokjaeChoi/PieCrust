@@ -950,6 +950,8 @@ M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이�
 | CP-12 | `cp12_menu_picks_what_was_picked_for_other_letters` | all |
 | CP-14 | `cp14_empty_directory_lies_beside_the_policy` | macos |
 | CP-14 | `cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen` | macos |
+| CP-09 | `cp09_real_pi_has_a_command_that_the_menu_does_not_know` | macos |
+| CP-09 | `cp09_real_pi_has_a_command_that_the_menu_does_not_know` | linux |
 | CP-04 | `cp04_deleted_session_takes_more_along_than_the_user_was_told` | macos |
 | CP-04 | `cp04_deletion_follows_a_link_out_of_the_session` | macos |
 | CP-04 | `cp04_session_is_deleted_without_saying_what_is_lost` | all |
