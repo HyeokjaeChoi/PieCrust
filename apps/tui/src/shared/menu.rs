@@ -1,7 +1,7 @@
 //! What a slash command and a key open or do, and what an overlay is.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Found};
+use piecrust_client::{Ask, Command, Found};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -23,6 +23,7 @@ pub(crate) struct Entry {
 pub(crate) enum Does {
     Open(fn() -> Box<dyn Overlay>),
     Go(Place),
+    Send(fn() -> Command),
 }
 
 /// A page over the conversation. It is made anew each time that it opens. The app draws its

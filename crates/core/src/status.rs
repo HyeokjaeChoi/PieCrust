@@ -91,6 +91,27 @@ pub struct Context {
 }
 
 impl Usage {
+    /// For both UIs, one fact on each line.
+    pub fn lines(&self) -> Vec<String> {
+        let context = self.context.as_ref().map(|context| {
+            let window = tokens(context.window);
+            match (context.percent(), context.tokens) {
+                (Some(percent), Some(used)) => {
+                    format!("컨텍스트 {percent}%, {window} 토큰 중 {}", tokens(used))
+                }
+                _ => format!("컨텍스트 {window} 토큰, 쓴 양은 다음 답이 오면 압니다"),
+            }
+        });
+        let sent = format!("입력 {}, 출력 {}", tokens(self.input), tokens(self.output));
+        let cache = format!(
+            "캐시 읽기 {}, 쓰기 {}",
+            tokens(self.cache_read),
+            tokens(self.cache_write)
+        );
+        let cost = format!("비용 {}, pi가 셈한 값", self.dollars());
+        context.into_iter().chain([sent, cache, cost]).collect()
+    }
+
     /// `$1.50`, and more digits for what is less than a cent.
     pub fn dollars(&self) -> String {
         let digits = if self.cost < 10_000 { 4 } else { 2 };
@@ -200,6 +221,18 @@ impl Status {
 
     pub fn notes(&self) -> impl Iterator<Item = (&Text, &Text)> {
         self.notes.iter().map(|(key, text)| (key, text))
+    }
+
+    /// What it does beside answering, for the line that says what goes on.
+    pub fn work(&self) -> Option<String> {
+        if self.compacting.is_some() {
+            return Some("앞의 대화를 요약하는 중".into());
+        }
+        let retry = self.retry.as_ref()?;
+        Some(format!(
+            "모델에 다시 묻는 중 {}/{}",
+            retry.attempt, retry.most
+        ))
     }
 
     /// Whether the harness can be told this.

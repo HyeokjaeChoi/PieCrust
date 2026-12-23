@@ -3,10 +3,12 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_client::{Ask, Changes, Command, Environment, Found, Open, Update, approval};
+use piecrust_core::status::{Effort, Order, Report, Retry};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::{attached, entry, id};
 
+use super::chat::session_after;
 use super::{CTRL, NONE, Ui};
 
 fn changes(diff: &str, cut: Option<&str>) -> Update {
@@ -136,6 +138,79 @@ fn cp12_key_of_the_git_page_sends_or_loses_something() {
         assert_eq!(ui.sent(), [Command::Submit(draft)]);
         ui.write("쓰던 글");
     }
+}
+
+#[test]
+fn cp16_model_or_cost_cannot_be_seen_or_chosen() {
+    let run = |ui: &mut Ui, command: &str| {
+        ui.write(command);
+        ui.key(KeyCode::Enter, NONE);
+    };
+    let mut ui = Ui::new(80, 24);
+    run(&mut ui, "/모델");
+    assert!(ui.screen().contains("아직 모릅니다"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    ui.events(fixtures::status());
+    let screen = ui.screen();
+    let used = session_after(fixtures::status())
+        .status()
+        .usage
+        .clone()
+        .unwrap();
+    for shown in used.lines() {
+        assert!(screen.contains(&shown), "{shown}:\n{screen}");
+    }
+    for shown in [
+        "안에서 온 내용",
+        "Claude Sonnet 4.6  쓰는 중",
+        "중간  쓰는 중",
+    ] {
+        assert!(screen.contains(shown), "{shown}:\n{screen}");
+    }
+    assert_eq!(screen.matches("쓰는 중").count(), 2, "{screen}");
+    // It begins at the one in use.
+    ui.key(KeyCode::Down, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    let opus = Order::Model("claude-opus-5-5".into());
+    assert_eq!(ui.sent(), [Command::Order(opus)]);
+    // On a low screen, too, what is picked can be seen.
+    ui.resize(80, 8);
+    for _ in 0..9 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    assert!(ui.screen().contains("▌ 높음"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
+    ui.key(KeyCode::Esc, NONE);
+
+    ui.resize(80, 24);
+    run(&mut ui, "/압축");
+    assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
+    ui.events([Event::Ordered(Order::Compact)]);
+    assert!(ui.screen().contains("요약하는 중"), "{}", ui.screen());
+    // Nothing that is written now is lost, or taken for a part of the old conversation.
+    run(&mut ui, "다음 일");
+    assert_eq!(ui.sent(), []);
+    assert!(ui.screen().contains("다음 일"), "{}", ui.screen());
+    ui.key(KeyCode::Esc, NONE);
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+
+    let mut ui = Ui::after(80, 24, fixtures::prompt("시작"));
+    let retry = Retry {
+        attempt: 2,
+        most: 3,
+        reason: Text::new("529"),
+    };
+    ui.events([Event::Reported(Report::Retrying(retry))]);
+    assert!(ui.screen().contains("다시 묻는 중 2/3"), "{}", ui.screen());
+    run(&mut ui, "/compact");
+    assert_eq!(ui.sent(), []);
+    assert!(
+        ui.screen().contains("지금은 할 수 없습니다"),
+        "{}",
+        ui.screen()
+    );
 }
 
 #[test]

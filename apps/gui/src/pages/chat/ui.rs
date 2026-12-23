@@ -4,6 +4,7 @@ use piecrust_client::State;
 use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
 
 use super::call::about;
+use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
@@ -24,7 +25,13 @@ struct Row<S: 'static> {
 }
 
 /// `waited` is whether the start already took longer than anyone overlooks.
-pub(crate) fn view<S: 'static>(chat: &Chat, waited: bool, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
+pub(crate) fn view<S: 'static>(
+    chat: &Chat,
+    waited: bool,
+    k: &Rc<Kit>,
+    port: Port<S, Chat>,
+    layers: &mut Vec<El>,
+) -> El {
     let nothing = chat.items.is_empty();
     let session = col()
         .key(format!("session {}", chat.attached))
@@ -54,7 +61,7 @@ pub(crate) fn view<S: 'static>(chat: &Chat, waited: bool, k: &Rc<Kit>, port: Por
         .h_full()
         .min_h(0.0)
         .child(waits_for_another(session))
-        .child(composer(chat, k, port))
+        .child(composer(chat, k, port, layers))
         // The input is in the middle as long as there is nothing above it.
         .child(
             el().key("below")
@@ -472,7 +479,7 @@ fn first_line(text: &Text) -> &str {
     lines.find(|line| !line.trim().is_empty()).unwrap_or("")
 }
 
-fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
+fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Vec<El>) -> El {
     let submit = move |state: &mut S, tx: &mut Tx| {
         let seat = (port.get)(state).seat;
         let instead = match seat.state {
@@ -507,6 +514,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
             (_, Turn::Waiting | Turn::Running) => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
             (_, Turn::Stopping) => "멈추는 중입니다",
             (_, Turn::Ended) => "끝난 세션입니다",
+            (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
             (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
         })
         .width(None)
@@ -544,7 +552,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
         col()
             .children(above(chat, k, port))
             .child(input)
-            .child(status(chat, k)),
+            .child(status(chat, k, port, layers)),
     )
 }
 
@@ -659,31 +667,33 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
 }
 
 /// What is going on, always at the same place.
-fn status(chat: &Chat, k: &Kit) -> El {
+fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Vec<El>) -> El {
+    let with_time = |words: &str| match chat.seconds {
+        0 => words.to_owned(),
+        seconds @ 1..60 => format!("{words} {seconds}초"),
+        seconds => format!("{words} {}분 {}초", seconds / 60, seconds % 60),
+    };
     let turn = match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => "세션을 여는 중".into(),
         (State::Lost, _) if chat.seat.known => "연결 끊김".into(),
         (State::Lost, _) => "연결 안 됨".into(),
         (State::OtherBuild, _) => "다른 빌드의 세션".into(),
         (State::Opening | State::Choosing, _) => String::new(),
+        (_, Turn::Idle | Turn::Running) if let Some(work) = chat.session.status().work() => {
+            with_time(&work)
+        }
         (_, Turn::Idle) => String::new(),
         (_, Turn::Waiting) => "시작하는 중".into(),
-        (_, Turn::Running) if chat.seconds == 0 => "작업 중".into(),
-        (_, Turn::Running) if chat.seconds < 60 => format!("작업 중 {}초", chat.seconds),
-        (_, Turn::Running) => {
-            let (minutes, seconds) = (chat.seconds / 60, chat.seconds % 60);
-            format!("작업 중 {minutes}분 {seconds}초")
-        }
+        (_, Turn::Running) => with_time("작업 중"),
         (_, Turn::Stopping) => "멈추는 중".into(),
         (_, Turn::Ended) => "끝난 세션".into(),
     };
     let attached = chat.seat.state == State::Attached;
-    let busy = attached && !matches!(chat.session.turn(), Turn::Idle | Turn::Ended);
     let inside = attached && chat.session.turn() != Turn::Ended;
     let (words, color): (String, _) = match chat.note {
         Some(note) => (note.into(), k.c.warning.fg),
         None if chat.seat.state == State::Lost => (turn, k.c.danger.fg),
-        None if busy => (turn, k.c.info.fg),
+        None if chat.goes_on() => (turn, k.c.info.fg),
         None => (turn, k.c.text_muted),
     };
     // Where the agent works, while there is nothing else to say. It stays there without words, as
@@ -707,7 +717,8 @@ fn status(chat: &Chat, k: &Kit) -> El {
                 .min_w(0.0)
                 .child(label(words, theme::SMALL, color)),
         )
-        .child(place)
-        .child(el().grow(1.0).min_w(S2))
+        // It has only what the others leave.
+        .child(place.w(0.0).grow(1.0).min_w(S2))
+        .children((inside && chat.note.is_none()).then(|| harness::buttons(chat, k, port, layers)))
         .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted)))
 }
