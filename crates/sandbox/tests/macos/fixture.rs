@@ -200,6 +200,65 @@ impl Machine {
     }
 }
 
+/// What git needs to know from its environment, inside and on the fake host: who commits, and
+/// that the real machine's settings are none of its business.
+const GIT_ENVIRONMENT: [(&str, &str); 6] = [
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_AUTHOR_NAME", "t"),
+    ("GIT_AUTHOR_EMAIL", "t@example.com"),
+    ("GIT_COMMITTER_NAME", "t"),
+    ("GIT_COMMITTER_EMAIL", "t@example.com"),
+    ("GIT_EDITOR", "true"),
+];
+
+impl Machine {
+    /// A machine with the real git, and in the workspace a repository with two commits.
+    pub(crate) fn with_git() -> Tried<Option<Self>> {
+        let Some(mut machine) = Self::new()? else {
+            return Ok(None);
+        };
+        machine.inputs.developer_dir =
+            PathBuf::from(machine.outside("/usr/bin/xcode-select -p")?.trim_end());
+        fs::rename(machine.root.join("ws/.git"), machine.root.join("unused")).map_err(said)?;
+        machine.host(
+            "git init -q -b main . && echo .env > .git/info/exclude && git add . \
+                && git commit -q -m one && echo 2 >> plain && git commit -q -a -m two",
+        )?;
+        Ok(Some(machine))
+    }
+
+    /// Runs a script the way the user would, on the host and in the workspace, with the fake
+    /// home. Fails if the script does.
+    #[expect(clippy::disallowed_methods, reason = "the tests start real processes")]
+    pub(crate) fn host(&self, script: &str) -> Tried<String> {
+        let output = Command::new("/bin/sh")
+            .args(["-c", script])
+            .env_clear()
+            .envs(GIT_ENVIRONMENT)
+            .env("PATH", "/usr/bin:/bin")
+            .env("DEVELOPER_DIR", &self.inputs.developer_dir)
+            .env("HOME", self.root.join("home"))
+            .env("ROOT", &self.root)
+            .current_dir(&self.inputs.workspace)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(said)?;
+        let wrote = String::from_utf8_lossy(&output.stdout).into_owned();
+        if output.status.success() {
+            Ok(wrote)
+        } else {
+            let errors = String::from_utf8_lossy(&output.stderr);
+            Err(format!("{script}: {}: {wrote}{errors}", output.status))
+        }
+    }
+
+    /// Runs a script inside to its end, with git ready to commit.
+    pub(crate) fn run_git(&self, policy: &Policy, script: &str) -> Tried<Ran> {
+        let exports = GIT_ENVIRONMENT.map(|(name, value)| format!("export {name}={value}\n"));
+        self.run(policy, &format!("{}exec 2>&1\n{script}", exports.concat()))
+    }
+}
+
 impl Drop for Machine {
     fn drop(&mut self) {
         // Left behind at worst: a directory of markers in the temporary directory.

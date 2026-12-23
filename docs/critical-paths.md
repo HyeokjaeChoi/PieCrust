@@ -126,6 +126,14 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-04 | `cp04_environment_of_the_session_process_is_inherited` | macos |
 | CP-04 | `cp04_file_outside_the_workspace_is_written` | macos |
 | CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | macos |
+| CP-04 | `cp04_broken_git_directory_makes_the_workspace_a_repository_of_its_own` | macos |
+| CP-04 | `cp04_workspace_that_holds_a_repository_beside_its_git_directory_starts_a_session` | macos |
+| CP-04 | `cp04_repository_made_outside_the_workspace_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_host_git_writes_through_a_link_in_the_git_directory` | macos |
+| CP-04 | `cp04_objects_of_another_repository_are_named_in_the_git_directory` | macos |
+| CP-04 | `cp04_directory_above_the_workspace_is_moved` | macos |
+| CP-04 | `cp04_ordinary_git_work_inside_is_refused` | macos |
+| CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | macos |
 | CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | macos |
 | CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | macos |
 | CP-04 | `cp04_process_outside_is_signalled_or_read` | macos |

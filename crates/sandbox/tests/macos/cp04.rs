@@ -394,7 +394,8 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         .lines()
         .filter_map(|line| Some(line.split_once('=')?.0))
         .collect();
-    // The last three are the shell's own.
+    // The last three are the shell's own. Those of git keep it from making directories that the
+    // rules refuse.
     let expected = [
         "HOME",
         "TMPDIR",
@@ -402,6 +403,11 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         "DEVELOPER_DIR",
         "LANG",
         "SHELL",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "GIT_CONFIG_KEY_1",
+        "GIT_CONFIG_VALUE_1",
         "ROOT",
         "HELPER",
         "PWD",

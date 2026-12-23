@@ -170,6 +170,11 @@ fn cleared(
         probe_report: &[],
     };
     launch::check_places(policy, &observed).map_err(Refusal::Launch)?;
+    // The rules keep code inside from making or changing it, not from using one that is there.
+    let head = Path::new(&workspace).join("HEAD");
+    if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+        return Err(Refusal::RepositoryInWorkspace(head));
+    }
 
     // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
     // to make the first name that is missing on the way: the rules refuse that as well.
@@ -311,6 +316,13 @@ fn cleared(
             ("DEVELOPER_DIR", developer_dir),
             ("LANG", "en_US.UTF-8".to_owned()),
             ("SHELL", "/bin/bash".to_owned()),
+            // git would make directories for the reflog of a branch and for rerere, and the
+            // rules refuse them. The reflogs that exist go on.
+            ("GIT_CONFIG_COUNT", "2".to_owned()),
+            ("GIT_CONFIG_KEY_0", "core.logAllRefUpdates".to_owned()),
+            ("GIT_CONFIG_VALUE_0", "false".to_owned()),
+            ("GIT_CONFIG_KEY_1", "rerere.enabled".to_owned()),
+            ("GIT_CONFIG_VALUE_1", "false".to_owned()),
         ],
         workspace,
         _permit: permit,
@@ -370,7 +382,8 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
 impl Cleared {
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
-    /// `DEVELOPER_DIR`, `LANG`, `SHELL` and the pairs given here.
+    /// `DEVELOPER_DIR`, `LANG`, `SHELL`, two settings for git in `GIT_CONFIG_*`, and the pairs
+    /// given here. Ours win.
     pub fn spawn(
         self,
         program: &Path,
