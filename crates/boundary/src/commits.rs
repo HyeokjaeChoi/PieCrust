@@ -1,0 +1,152 @@
+//! What became of the commits of a session, and why a session has no git, in the words that the
+//! user gets.
+
+use std::fmt;
+use std::path::PathBuf;
+
+/// One branch of the session that has new commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Brought {
+    /// Its full name, or `HEAD` for commits on no branch.
+    pub branch: String,
+    /// The last commit.
+    pub commit: String,
+    pub landed: Landed,
+}
+
+/// Where the commits are now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landed {
+    /// On the user's own branch, which moved forward.
+    Moved,
+    /// Under this ref in the user's repository, and no branch moved.
+    Kept { reference: String, because: Kept },
+}
+
+/// Why the user's branch did not move.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// It is not the branch that the session started on.
+    AnotherBranch,
+    /// The user has another branch checked out now, or none.
+    CheckedOutAnother,
+    /// Another worktree has the branch checked out too, and its files would stay behind.
+    OtherWorktree,
+    /// The branch has commits that the session does not have.
+    MovedMeanwhile,
+    /// The session rewrote commits that the user has.
+    NotAhead,
+    /// Changes that the user has staged are in the way. Holds what git said.
+    Staged(String),
+}
+
+/// Why nothing was brought out. The commits are still in the session directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotBrought {
+    /// A commit adds a link to another repository or changes one. Holds git's line about it.
+    SubmoduleLink(String),
+    Failed(String),
+}
+
+/// Commits that are only in the session directory. It stays until a later start brings them out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub directory: PathBuf,
+    pub because: NotBrought,
+}
+
+impl fmt::Display for Left {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "New commits of the session are not in your repository: {}. They stay in {}, and \
+             PieCrust tries again at the next start.",
+            self.because,
+            self.directory.display()
+        )
+    }
+}
+
+impl fmt::Display for Brought {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let branch = self
+            .branch
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&self.branch);
+        let commit = self.commit.get(..12).unwrap_or(&self.commit);
+        match &self.landed {
+            Landed::Moved => write!(f, "Your branch {branch} is at {commit} of the session now."),
+            Landed::Kept { reference, because } => write!(
+                f,
+                "The commits of the session on {branch} are at {reference}, and your branches \
+                 stay as they are: {because}."
+            ),
+        }
+    }
+}
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AnotherBranch => f.write_str("the session did not start on this branch"),
+            Self::CheckedOutAnother => {
+                f.write_str("another branch is checked out than when the session started")
+            }
+            Self::OtherWorktree => f.write_str("another worktree has the branch checked out"),
+            Self::MovedMeanwhile => {
+                f.write_str("the branch has commits that the session does not have")
+            }
+            Self::NotAhead => f.write_str("the session rewrote commits that the branch has"),
+            Self::Staged(said) => write!(f, "staged changes are in the way ({said})"),
+        }
+    }
+}
+
+impl fmt::Display for NotBrought {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SubmoduleLink(line) => {
+                write!(f, "a commit adds or changes a submodule link: {line}")
+            }
+            Self::Failed(said) => f.write_str(said),
+        }
+    }
+}
+
+impl From<String> for NotBrought {
+    fn from(said: String) -> Self {
+        Self::Failed(said)
+    }
+}
+
+/// Why a session has no git, although it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WithoutGit {
+    /// The workspace has no `.git` of its own. A repository above it is not in the sandbox.
+    NotTheRoot,
+    /// Inside, every file that is left out would look deleted, and `commit -a` would delete
+    /// them for good.
+    Sparse,
+    /// The repository borrows objects from this place, which the policy does not let the
+    /// sandbox read. A repository that came from elsewhere may name any folder of the user.
+    Borrows(PathBuf),
+}
+
+impl fmt::Display for WithoutGit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("This session has no git: ")?;
+        match self {
+            Self::NotTheRoot => f.write_str(
+                "the folder is not the root of a git repository. Start in the root, or run \
+                 `git init` here first",
+            ),
+            Self::Sparse => f.write_str("the repository is a sparse checkout"),
+            Self::Borrows(store) => write!(
+                f,
+                "the repository borrows objects from {}. Add that folder to read_paths in the \
+                 policy if you trust the repository",
+                store.display()
+            ),
+        }
+    }
+}

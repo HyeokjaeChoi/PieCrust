@@ -65,7 +65,7 @@ pub enum Item {
     Tool(Tool),
     /// An extension's question. It was dismissed, because nothing can answer one yet.
     Dismissed(Text),
-    /// An extension's message to the user.
+    /// A message to the user, from an extension or from PieCrust.
     Notice(Text),
     Problem(Text),
 }

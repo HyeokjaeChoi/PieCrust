@@ -1,0 +1,655 @@
+//! The user's repository as the host's git describes it, and the git directory of a session
+//! that starts where the user's is.
+//!
+//! The session's git directory borrows the host's objects and starts at the host's HEAD. It
+//! holds none of the host's settings but how files lie on this disk, none of its hooks, staged
+//! changes or other refs. The program inside may do with it what it likes, so git runs on it
+//! outside a sandbox only here, before that program starts.
+//!
+//! Both systems use this. What differs is the path under which the host's objects are seen
+//! inside, so that comes from the caller.
+
+use std::fmt::Display;
+use std::fs::{self, DirBuilder, File};
+use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStderr, ChildStdout, Command, Stdio};
+use std::sync::mpsc::sync_channel;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use piecrust_policy::Policy;
+
+use crate::commits::WithoutGit;
+
+/// The longest file of a git directory that is read whole, in bytes: `shallow`, `alternates`.
+const SMALL: u64 = 16 << 20;
+/// How long asking about a repository and making the session's may take. Both take a second at
+/// most, also for large ones.
+const START_TIME: Duration = Duration::from_mins(1);
+/// The listing of an index with some millions of files.
+const ANSWER_LIMIT: u64 = 512 << 20;
+/// Object stores that borrow from one another. git follows five levels.
+const STORES: usize = 64;
+/// For every run. The command line wins over every file, so the repository's own settings, or
+/// a file in the workspace that they include, cannot name a program for these.
+const SETTINGS: [&str; 5] = [
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "gc.auto=0",
+    "maintenance.auto=false",
+    "fetch.fsckObjects=true",
+];
+
+/// The repository of a workspace.
+#[derive(Debug)]
+pub struct Host {
+    /// git itself, and not the program of that name that looks for it.
+    program: PathBuf,
+    /// The repository's own directory, or a linked worktree's.
+    git_dir: PathBuf,
+    /// Where objects and refs are.
+    common: PathBuf,
+    /// Tells this directory from one that takes its place.
+    inode: u64,
+    /// `sha1` or `sha256`.
+    format: String,
+    /// The full name of the checked-out branch.
+    pub(crate) branch: Option<String>,
+    /// The commit at HEAD, if there is one yet.
+    pub(crate) start: Option<String>,
+    /// When the step that is going on has to be over. Every git that runs then ends.
+    pub(crate) until: Instant,
+}
+
+/// Why a repository cannot be used as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unusable {
+    /// The session starts without git, and the user is told why.
+    Without(WithoutGit),
+    /// No session starts. Holds what is wrong with the repository.
+    Broken(String),
+}
+
+impl From<String> for Unusable {
+    fn from(problem: String) -> Self {
+        Self::Broken(problem)
+    }
+}
+
+/// What git answered.
+pub(crate) struct Answer {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    /// The beginning of what it wrote to stderr.
+    pub(crate) said: String,
+}
+
+impl Answer {
+    /// The one line that a command which succeeded has written.
+    pub(crate) fn line(self) -> Result<String, String> {
+        if self.code != Some(0) {
+            return Err(self.said);
+        }
+        let text = String::from_utf8(self.stdout).map_err(|error| error.to_string())?;
+        Ok(text.trim_end_matches('\n').to_owned())
+    }
+}
+
+/// For the sentence that tells the user what git said.
+pub(crate) fn problem(error: impl Display) -> String {
+    format!("git: {error}")
+}
+
+fn at(path: &Path) -> impl Fn(io::Error) -> String {
+    move |error| format!("{}: {error}", path.display())
+}
+
+/// Runs the host's git on this repository, in `directory`, without a hook, without a setting of
+/// the machine or the user, and without a way to reach a network or start a helper. The
+/// repository is named, never looked for: looking for one would find what has been planted.
+fn git(
+    program: &Path,
+    directory: &Path,
+    git_dir: &Path,
+    arguments: &[&str],
+    input: Stdio,
+    until: Instant,
+) -> io::Result<Answer> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "git is the only program that reads a repository as the user's git does"
+    )]
+    let mut command = Command::new(program);
+    command
+        .arg("--git-dir")
+        .arg(git_dir)
+        .args(SETTINGS.iter().flat_map(|setting| ["-c", setting]))
+        .args(arguments)
+        .env_clear()
+        .envs([
+            ("PATH", "/usr/bin:/bin"),
+            ("LC_ALL", "C"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_ATTR_NOSYSTEM", "1"),
+            // A bundle on disk counts as `file`. Every other protocol is closed, also to a
+            // repository that would fetch a missing object by itself.
+            ("GIT_ALLOW_PROTOCOL", "file"),
+            ("GIT_NO_LAZY_FETCH", "1"),
+            ("GIT_NO_REPLACE_OBJECTS", "1"),
+            ("GIT_OPTIONAL_LOCKS", "0"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            // For the reflog of a branch that is moved.
+            ("GIT_COMMITTER_NAME", "PieCrust"),
+            ("GIT_COMMITTER_EMAIL", "piecrust@localhost"),
+        ])
+        .current_dir(directory)
+        .stdin(input)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let read = read_all(
+        child.stdout.take(),
+        child.stderr.take(),
+        Vec::new(),
+        ANSWER_LIMIT,
+        until,
+    );
+    if read.is_err() {
+        // It may still be running, and nobody reads what it writes.
+        child.kill()?;
+    }
+    let status = child.wait()?;
+    let (stdout, said) = read?;
+    Ok(Answer {
+        code: status.code(),
+        stdout,
+        said: said.trim().to_owned(),
+    })
+}
+
+/// Reads both pipes of a process to their ends: stdout into `sink`, of stderr the start. Fails
+/// if stdout holds more than `limit` bytes or the ends do not come in time. The process may
+/// then still run, and the caller ends it.
+pub(crate) fn read_all<S: Write + Send + 'static>(
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+    mut sink: S,
+    limit: u64,
+    until: Instant,
+) -> io::Result<(S, String)> {
+    let (tell, told) = sync_channel(1);
+    let read = move || {
+        thread::scope(|scope| {
+            let listening = scope.spawn(move || {
+                let mut said = Vec::new();
+                if let Some(mut stderr) = stderr {
+                    stderr.by_ref().take(4096).read_to_end(&mut said)?;
+                    // The rest is thrown away, but a program that is not read would wait.
+                    io::copy(&mut stderr, &mut io::sink())?;
+                }
+                io::Result::Ok(String::from_utf8_lossy(&said).into_owned())
+            });
+            if let Some(stdout) = stdout
+                && io::copy(&mut stdout.take(limit + 1), &mut sink)? > limit
+            {
+                return Err(io::Error::other(format!(
+                    "it wrote more than {limit} bytes"
+                )));
+            }
+            let said = listening
+                .join()
+                .map_err(|_| io::Error::other("the reader of stderr is gone"))??;
+            Ok((sink, said))
+        })
+    };
+    // The receiver is gone if the time was up.
+    thread::Builder::new().spawn(move || drop(tell.send(read())))?;
+    told.recv_timeout(until.saturating_duration_since(Instant::now()))
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "it did not end in time"))?
+}
+
+/// Reads a file that has to be small. `None` if it is not there.
+pub(crate) fn small(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let file = match File::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        opened => opened.map_err(at(path))?,
+    };
+    let mut content = Vec::new();
+    file.take(SMALL + 1)
+        .read_to_end(&mut content)
+        .map_err(at(path))?;
+    if content.len() as u64 > SMALL {
+        return Err(format!("{} is too long", path.display()));
+    }
+    Ok(Some(content))
+}
+
+pub(crate) fn make(directory: &Path) -> Result<(), String> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+        .map_err(at(directory))
+}
+
+pub(crate) fn write(file: &Path, content: &[u8]) -> Result<(), String> {
+    File::create(file)
+        .and_then(|mut opened| opened.write_all(content))
+        .map_err(at(file))
+}
+
+impl Host {
+    /// Asks git about the repository of a workspace. Both directories are resolved, and the
+    /// caller has made sure that they are the workspace's. `developer_dir` holds `usr/bin/git`.
+    ///
+    /// The error says why the repository cannot be used.
+    pub fn ask(developer_dir: &Path, git_dir: &Path, common: &Path) -> Result<Self, String> {
+        let mut host = Self {
+            program: developer_dir.join("usr/bin/git"),
+            git_dir: git_dir.to_owned(),
+            common: common.to_owned(),
+            inode: fs::metadata(git_dir).map_err(at(git_dir))?.ino(),
+            format: String::new(),
+            branch: None,
+            start: None,
+            until: Instant::now() + START_TIME,
+        };
+        host.format = host
+            .run(&["rev-parse", "--show-object-format"])?
+            .line()
+            .map_err(problem)?;
+        // Without a branch or a commit these answer nothing, with exit code 1.
+        host.branch = host.run(&["symbolic-ref", "--quiet", "HEAD"])?.line().ok();
+        host.start = host.commit("HEAD")?;
+        match &host.branch {
+            Some(branch) if branch.starts_with("refs/heads/") => {}
+            None if host.start.is_some() => {}
+            _ => return Err("its HEAD names neither a branch nor a commit".to_owned()),
+        }
+        Ok(host)
+    }
+
+    /// Runs git on this repository, in no folder of the user's.
+    pub(crate) fn run(&self, arguments: &[&str]) -> Result<Answer, String> {
+        self.run_with(arguments, Stdio::null())
+    }
+
+    pub(crate) fn run_with(&self, arguments: &[&str], input: Stdio) -> Result<Answer, String> {
+        self.stays()?;
+        git(
+            &self.program,
+            Path::new("/"),
+            &self.git_dir,
+            arguments,
+            input,
+            self.until,
+        )
+        .map_err(problem)
+    }
+
+    /// The same git on another repository, in `directory`.
+    pub(crate) fn run_elsewhere(
+        &self,
+        directory: &Path,
+        git_dir: &Path,
+        arguments: &[&str],
+    ) -> Result<Answer, String> {
+        git(
+            &self.program,
+            directory,
+            git_dir,
+            arguments,
+            Stdio::null(),
+            self.until,
+        )
+        .map_err(problem)
+    }
+
+    /// The commit that a name leads to, if there is one.
+    pub(crate) fn commit(&self, name: &str) -> Result<Option<String>, String> {
+        let name = format!("{name}^{{commit}}");
+        let answer = self.run(&[
+            "rev-parse",
+            "--quiet",
+            "--verify",
+            "--end-of-options",
+            &name,
+        ])?;
+        Ok(answer.line().ok())
+    }
+
+    /// Fails if another repository has taken the place of this one since it was judged.
+    fn stays(&self) -> Result<(), String> {
+        let resolved = fs::canonicalize(&self.git_dir).map_err(at(&self.git_dir))?;
+        let inode = fs::metadata(&self.git_dir)
+            .map_err(at(&self.git_dir))?
+            .ino();
+        if resolved == self.git_dir && inode == self.inode {
+            Ok(())
+        } else {
+            Err(format!("{} was replaced", self.git_dir.display()))
+        }
+    }
+
+    /// The object stores that a session reads: the repository's own, and those it borrows from.
+    /// The policy has to list the latter.
+    pub fn stores(&self, policy: &Policy) -> Result<Vec<PathBuf>, Unusable> {
+        let own = self.common.join("objects");
+        let mut stores = vec![fs::canonicalize(&own).map_err(at(&own))?];
+        let listed = |store: &Path| {
+            let read = policy.read_paths().iter().map(ToString::to_string);
+            store == own || { read }.any(|root| store.starts_with(root))
+        };
+        let mut read = 0;
+        while let Some(store) = stores.get(read).cloned() {
+            read += 1;
+            if !listed(&store) {
+                return Err(Unusable::Without(WithoutGit::Borrows(store)));
+            }
+            let lines = small(&store.join("info/alternates"))?.unwrap_or_default();
+            for line in lines.split(|byte| *byte == b'\n') {
+                if line.is_empty() || line.starts_with(b"#") {
+                    continue;
+                }
+                let named = store.join(std::ffi::OsStr::from_bytes(line));
+                // git leaves out a store that is not there.
+                if let Ok(named) = fs::canonicalize(named)
+                    && !stores.contains(&named)
+                {
+                    stores.push(named);
+                }
+            }
+            if stores.len() > STORES {
+                return Err("it borrows objects from too many repositories"
+                    .to_owned()
+                    .into());
+            }
+        }
+        Ok(stores)
+    }
+
+    /// The `.git` files of the submodules that are checked out in this workspace.
+    pub fn submodules(&self, workspace: &Path) -> Result<Vec<PathBuf>, String> {
+        // Reading a large index takes a while, and most repositories have none.
+        if !self.common.join("modules").exists() {
+            return Ok(Vec::new());
+        }
+        let listed = self.run(&["ls-files", "--stage", "-z"])?;
+        if listed.code != Some(0) {
+            return Err(problem(listed.said));
+        }
+        Ok(listed
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|entry| entry.starts_with(b"160000 "))
+            .filter_map(|entry| entry.splitn(2, |byte| *byte == b'\t').nth(1))
+            .map(|path| workspace.join(std::ffi::OsStr::from_bytes(path)))
+            // A link on the way would lead to another place than the rules are for.
+            .filter(|path| fs::canonicalize(path).is_ok_and(|resolved| resolved == *path))
+            .map(|path| path.join(".git"))
+            .filter(|file| file.symlink_metadata().is_ok_and(|found| found.is_file()))
+            .collect())
+    }
+
+    /// Makes the git directory of a session, which starts where this one is. `alternates` are
+    /// the object stores as the sandbox names them, one path a line.
+    ///
+    /// `origin` is the repository of the policy that the host's `origin` names, or the only
+    /// one that the policy lists. The address is made from the policy's text: the host's own
+    /// may hold a token.
+    pub fn private(
+        &self,
+        directory: &Path,
+        alternates: &[u8],
+        policy: &Policy,
+    ) -> Result<(), Unusable> {
+        let settings = self.settings()?;
+        let told = |name: &str| {
+            let mut told = settings.iter().filter(|(key, _)| key == name);
+            told.next_back().map(|(_, value)| value.as_str())
+        };
+        if told("core.sparsecheckout").is_some_and(|value| value == "true") {
+            return Err(Unusable::Without(WithoutGit::Sparse));
+        }
+        let mut core = "\tbare = false\n\tlogallrefupdates = true\n".to_owned();
+        for (name, values) in ON_DISK {
+            if let Some(value) = told(&format!("core.{name}")).filter(|told| values.contains(told))
+            {
+                core.extend(["\t", name, " = ", value, "\n"]);
+            }
+        }
+        let short = self
+            .branch
+            .as_ref()
+            .and_then(|b| b.strip_prefix("refs/heads/"));
+        let mut refs = String::new();
+        let mut remote = String::new();
+        if let Some(origin) = origin(policy, told("remote.origin.url")) {
+            remote = format!(
+                "[remote \"origin\"]\n\turl = https://{origin}.git\n\
+                 \tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+            );
+            if let Some(short) = short {
+                let quoted = short.replace('\\', "\\\\").replace('"', "\\\"");
+                let follows = told(&format!("branch.{short}.remote")) == Some("origin");
+                let merge = told(&format!("branch.{short}.merge"))
+                    .filter(|merge| follows && merge.starts_with("refs/heads/"))
+                    .and_then(|merge| merge.strip_prefix("refs/heads/"))
+                    .unwrap_or(short);
+                let merge_quoted = merge.replace('\\', "\\\\").replace('"', "\\\"");
+                remote.push_str(&format!(
+                    "[branch \"{quoted}\"]\n\tremote = origin\n\tmerge = \"refs/heads/{merge_quoted}\"\n"
+                ));
+                // Without it `git status` calls the upstream gone.
+                let tracking = format!("refs/remotes/origin/{merge}");
+                if let Some(commit) = self.commit(&tracking)? {
+                    refs = format!("{commit} {tracking}\n");
+                }
+            }
+        }
+        self.layout(directory, &core, &remote)?;
+        // What the user keeps out of `git status`.
+        self.hand(directory, "info/exclude")?;
+        let head = match (&self.branch, &self.start) {
+            (Some(branch), _) => format!("ref: {branch}\n"),
+            (None, start) => format!("{}\n", start.as_deref().unwrap_or_default()),
+        };
+        write(&directory.join("HEAD"), head.as_bytes())?;
+        if let Some(start) = &self.start {
+            if let Some(branch) = &self.branch {
+                refs = format!("{start} {branch}\n{refs}");
+            }
+            write(&directory.join("packed-refs"), refs.as_bytes())?;
+            // For this one run the host's objects have the name that they have here.
+            self.borrow_objects(directory)?;
+            self.index(directory, start)?;
+        }
+        write(&directory.join("objects/info/alternates"), alternates)?;
+        Ok(())
+    }
+
+    /// Writes the index of the commit at HEAD, without what the user has staged. It begins as a
+    /// copy of the user's, so that git inside knows which files are unchanged and does not read
+    /// all of them the first time.
+    fn index(&self, directory: &Path, start: &str) -> Result<(), String> {
+        let ours = directory.join("index");
+        let read = |arguments: &[&str]| {
+            self.run_elsewhere(Path::new("/"), directory, arguments)?
+                .line()
+                .map(drop)
+                .map_err(problem)
+        };
+        if copy_with_time(&self.git_dir.join("index"), &ours).is_ok()
+            && read(&["read-tree", "-i", "--reset", start]).is_ok()
+        {
+            return Ok(());
+        }
+        // There is none, or its other half is elsewhere.
+        match fs::remove_file(&ours) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(at(&ours)(error)),
+            _ => {}
+        }
+        read(&["read-tree", start])
+    }
+
+    /// The settings that a session may know something of: names in lower case where git does
+    /// not tell cases apart, and values as they are.
+    fn settings(&self) -> Result<Vec<(String, String)>, String> {
+        let mut settings = Vec::new();
+        for (kind, names) in [
+            (
+                "--type=bool",
+                "^core\\.(filemode|symlinks|ignorecase|precomposeunicode|sparsecheckout)$",
+            ),
+            (
+                "--no-type",
+                "^(core\\.(autocrlf|eol)|remote\\.origin\\.url|branch\\..*\\.(remote|merge))$",
+            ),
+        ] {
+            let answer = self.run(&["config", "--null", kind, "--get-regexp", names])?;
+            match answer.code {
+                // 1: there is none.
+                Some(0 | 1) => {}
+                _ => return Err(problem(answer.said)),
+            }
+            let answer = String::from_utf8(answer.stdout).map_err(|error| error.to_string())?;
+            for setting in answer.split_terminator('\0') {
+                if let Some((name, value)) = setting.split_once('\n') {
+                    settings.push((name.to_owned(), value.to_owned()));
+                }
+            }
+        }
+        Ok(settings)
+    }
+
+    /// Makes a git directory without a ref, an index or an object, with these settings.
+    fn layout(&self, directory: &Path, core: &str, more: &str) -> Result<(), String> {
+        for part in ["objects/info", "objects/pack", "refs/heads", "info"] {
+            make(&directory.join(part))?;
+        }
+        let version = u8::from(self.format != "sha1");
+        let mut settings = format!("[core]\n\trepositoryformatversion = {version}\n{core}{more}");
+        if version == 1 {
+            settings.push_str("[extensions]\n\tobjectformat = ");
+            settings.push_str(&self.format);
+            settings.push('\n');
+        }
+        write(&directory.join("config"), settings.as_bytes())?;
+        self.hand(directory, "shallow")
+    }
+
+    /// Copies a small file of the repository, if it is there.
+    fn hand(&self, directory: &Path, name: &str) -> Result<(), String> {
+        match small(&self.common.join(name))? {
+            Some(content) => write(&directory.join(name), &content),
+            None => Ok(()),
+        }
+    }
+
+    /// Names the host's objects by the path that they have outside.
+    fn borrow_objects(&self, directory: &Path) -> Result<(), String> {
+        let mut here = self.common.join("objects").into_os_string();
+        here.push("\n");
+        write(&directory.join("objects/info/alternates"), here.as_bytes())
+    }
+
+    /// Makes an empty bare repository that knows this one's objects and the commit at HEAD.
+    pub(crate) fn empty(&self, directory: &Path) -> Result<(), String> {
+        self.layout(directory, "\tbare = true\n", "")?;
+        write(&directory.join("HEAD"), b"ref: refs/heads/none\n")?;
+        if let Some(start) = &self.start {
+            let refs = format!("{start} refs/start\n");
+            write(&directory.join("packed-refs"), refs.as_bytes())?;
+        }
+        self.borrow_objects(directory)
+    }
+
+    /// For the record that outlives this process.
+    pub(crate) fn fields(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let bytes = |path: &Path| path.as_os_str().as_bytes().to_vec();
+        let mut fields = vec![
+            ("git-dir", bytes(&self.git_dir)),
+            ("common", bytes(&self.common)),
+            ("inode", self.inode.to_string().into_bytes()),
+            ("format", self.format.clone().into_bytes()),
+        ];
+        fields.extend(self.branch.clone().map(|branch| ("branch", branch.into())));
+        fields.extend(self.start.clone().map(|start| ("start", start.into())));
+        fields
+    }
+
+    /// The way back from [`fields`](Self::fields). `None` if one is missing.
+    pub(crate) fn from_fields(
+        developer_dir: &Path,
+        field: impl Fn(&str) -> Option<Vec<u8>>,
+    ) -> Option<Self> {
+        let path = |name| Some(PathBuf::from(std::ffi::OsStr::from_bytes(&field(name)?)));
+        let text = |name| String::from_utf8(field(name)?).ok();
+        Some(Self {
+            program: developer_dir.join("usr/bin/git"),
+            git_dir: path("git-dir")?,
+            common: path("common")?,
+            inode: text("inode")?.parse().ok()?,
+            format: text("format")?,
+            branch: text("branch"),
+            start: text("start"),
+            until: Instant::now(),
+        })
+    }
+}
+
+/// What git found out about the disk when the repository was made, and how the user wants the
+/// ends of lines: without them files look changed inside that are not. With what each may say.
+const ON_DISK: [(&str, &[&str]); 6] = [
+    ("filemode", &["true", "false"]),
+    ("symlinks", &["true", "false"]),
+    ("ignorecase", &["true", "false"]),
+    ("precomposeunicode", &["true", "false"]),
+    ("autocrlf", &["true", "false", "input"]),
+    ("eol", &["lf", "crlf", "native"]),
+];
+
+/// git takes a file for unchanged only if the index is younger than the file.
+fn copy_with_time(from: &Path, to: &Path) -> io::Result<()> {
+    let time = fs::metadata(from)?.modified()?;
+    fs::copy(from, to)?;
+    File::options().write(true).open(to)?.set_modified(time)
+}
+
+/// The repository of the policy, as `github.com/owner/name`, that stands for `origin` inside.
+fn origin(policy: &Policy, url: Option<&str>) -> Option<String> {
+    let listed: Vec<String> = policy
+        .repositories()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let named = url.and_then(place).and_then(|place| {
+        listed
+            .iter()
+            .find(|listed| place.eq_ignore_ascii_case(listed))
+    });
+    match (named, listed.as_slice()) {
+        (Some(named), _) => Some(named.clone()),
+        (None, [only]) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+/// `host/path` of a remote's address, in the forms that git takes: a URL, or `host:path`.
+fn place(url: &str) -> Option<String> {
+    let (host, path) = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?,
+        None => url.split_once(':')?,
+    };
+    let host = host.rsplit('@').next()?;
+    let host = host.split(':').next()?;
+    let path = path.trim_matches('/');
+    Some(format!(
+        "{host}/{}",
+        path.strip_suffix(".git").unwrap_or(path)
+    ))
+}

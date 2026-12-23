@@ -7,7 +7,21 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use piecrust_sandbox::Ended;
 use secrecy::SecretString;
 
-use crate::{Refusal, Start};
+#[cfg(unix)]
+use crate::Commits;
+use crate::{Brought, Left, Refusal, Start, WithoutGit};
+
+/// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Commits(Infallible);
+
+#[cfg(not(unix))]
+impl Commits {
+    pub fn bring_out(&self) -> Result<Vec<Brought>, crate::NotBrought> {
+        match self.0 {}
+    }
+}
 
 /// Never made on this system.
 #[derive(Debug)]
@@ -46,7 +60,15 @@ impl Started {
         match self.never {}
     }
 
-    pub fn end(self) -> Ended {
+    pub fn without_git(&self) -> Option<&WithoutGit> {
+        match self.never {}
+    }
+
+    pub fn commits(&self) -> Option<Commits> {
+        match self.never {}
+    }
+
+    pub fn end(self) -> (Ended, Result<Vec<Brought>, Left>) {
         match self.never {}
     }
 }

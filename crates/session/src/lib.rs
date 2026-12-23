@@ -23,8 +23,12 @@
 //! that the stopped run started is left inside. What an earlier run left there on purpose, a
 //! server for example, stays.
 //!
+//! Then the commits that pi made go into the user's repository, beside the loop, and a notice says
+//! where they are.
+//!
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
-//! session: the proxy closes, everything inside is killed, the session directory goes.
+//! session: the proxy closes, everything inside is killed, the last commits come out, the session
+//! directory goes.
 //!
 //! # What pi says is not authority
 //!
@@ -41,7 +45,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
-use piecrust_boundary::{Ended, Started};
+use piecrust_boundary::{Brought, Ended, NotBrought, Started};
 use piecrust_core::{Event, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -132,6 +136,16 @@ enum Reason {
     Unwatched,
 }
 
+/// What came of bringing commits out.
+type Commits = Result<Vec<Brought>, NotBrought>;
+
+/// What the loop waits for.
+enum Next {
+    Command(Option<Command>),
+    Commits(Commits),
+    Records(Option<Records>),
+}
+
 struct Loop {
     session: watch::Sender<Session>,
     commands: mpsc::Receiver<Command>,
@@ -139,6 +153,10 @@ struct Loop {
     to_harness: mpsc::Sender<Vec<u8>>,
     /// Set when pi has come to rest, until the sandbox has settled. True if an abort did it.
     rested: Option<bool>,
+    /// Brings commits out since the last time that pi came to rest.
+    bringing: Option<JoinHandle<Commits>>,
+    /// Why that failed the last time. Said once, not after every turn.
+    not_brought: Option<NotBrought>,
     logged: usize,
 }
 
@@ -166,6 +184,8 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         records,
         to_harness,
         rested: None,
+        bringing: None,
+        not_brought: None,
         logged: 0,
     };
     let handle = Handle {
@@ -177,6 +197,9 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
 
 impl Loop {
     async fn run(mut self, started: Started, said: oneshot::Receiver<String>) -> Ended {
+        if let Some(why) = started.without_git() {
+            drop(self.step(Event::Notice(why.to_string())));
+        }
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
@@ -186,7 +209,19 @@ impl Loop {
         // The one end of a session. It blocks for as long as the killing takes.
         self.records.close();
         let ending = spawn_blocking(move || started.end());
-        let ended = ending.await.unwrap_or(Ended::SurvivorsPossible);
+        let (ended, brought) = match ending.await {
+            Ok((ended, brought)) => (ended, Some(brought)),
+            Err(_) => (Ended::SurvivorsPossible, None),
+        };
+        if self.bringing.is_some() {
+            let commits = finished(&mut self.bringing).await;
+            self.tell(commits);
+        }
+        match brought {
+            Some(Ok(brought)) => self.tell(Ok(brought)),
+            Some(Err(left)) => self.explain(left.to_string()),
+            None => {}
+        }
         match reason {
             Reason::Asked => {}
             Reason::HarnessGone => {
@@ -239,6 +274,26 @@ impl Loop {
         drop(self.step(Event::Problem(text)));
     }
 
+    /// Leaves a line about commits that came out, or did not.
+    fn tell(&mut self, commits: Commits) {
+        match commits {
+            Ok(brought) => {
+                self.not_brought = None;
+                for branch in brought {
+                    drop(self.step(Event::Notice(branch.to_string())));
+                }
+            }
+            Err(why) if self.not_brought.as_ref() != Some(&why) => {
+                self.explain(format!(
+                    "New commits of this session are not in your repository yet: {why}. PieCrust \
+                     tries again after every turn and when the session ends."
+                ));
+                self.not_brought = Some(why);
+            }
+            Err(_) => {}
+        }
+    }
+
     async fn until_over(&mut self, started: &Started) -> Reason {
         // Set when the session begins to stop, and never moved while it does.
         let mut deadline = None;
@@ -255,8 +310,9 @@ impl Loop {
                 tokio::select! {
                     // People first, so that no flood from inside delays them.
                     biased;
-                    command = self.commands.recv() => Ok(command),
-                    records = self.records.recv() => Err(records),
+                    command = self.commands.recv() => Next::Command(command),
+                    commits = finished(&mut self.bringing) => Next::Commits(commits),
+                    records = self.records.recv() => Next::Records(records),
                 }
             };
             let next = match deadline {
@@ -267,10 +323,14 @@ impl Loop {
                 None => next.await,
             };
             let told = match next {
-                Ok(None | Some(Command::End)) => return Reason::Asked,
-                Err(None) => return Reason::HarnessGone,
-                Ok(Some(Command::Abort)) => self.step(Event::Abort),
-                Ok(Some(Command::Submit(text, answer))) => {
+                Next::Command(None | Some(Command::End)) => return Reason::Asked,
+                Next::Records(None) => return Reason::HarnessGone,
+                Next::Commits(commits) => {
+                    self.tell(commits);
+                    continue;
+                }
+                Next::Command(Some(Command::Abort)) => self.step(Event::Abort),
+                Next::Command(Some(Command::Submit(text, answer))) => {
                     let takes =
                         !matches!(self.session.borrow().turn(), Turn::Stopping | Turn::Ended);
                     let (told, answered) = if takes {
@@ -281,16 +341,22 @@ impl Loop {
                     drop(answer.send(answered));
                     told
                 }
-                Err(Some(records)) => self.take(records),
+                Next::Records(Some(records)) => self.take(records),
             };
             if !told.is_empty() && self.to_harness.try_send(told).is_err() {
                 return Reason::DoesNotRead;
             }
             // Before the next command is taken, so that nothing of a run that was asked for is hit.
-            if let Some(stopped) = self.rested.take()
-                && started.settle(stopped).await.is_err()
-            {
-                return Reason::Unwatched;
+            if let Some(stopped) = self.rested.take() {
+                if started.settle(stopped).await.is_err() {
+                    return Reason::Unwatched;
+                }
+                // If the last time still goes on, the next one brings these too.
+                if self.bringing.is_none()
+                    && let Some(commits) = started.commits()
+                {
+                    self.bringing = Some(spawn_blocking(move || commits.bring_out()));
+                }
             }
         }
     }
@@ -323,6 +389,16 @@ impl Loop {
         });
         told
     }
+}
+
+/// Waits until the commits are out, and for ever if none are on their way.
+async fn finished(bringing: &mut Option<JoinHandle<Commits>>) -> Commits {
+    let Some(task) = bringing else {
+        return std::future::pending().await;
+    };
+    let commits = task.await;
+    *bringing = None;
+    commits.unwrap_or_else(|error| Err(NotBrought::Failed(error.to_string())))
 }
 
 /// Tells the log about a record that was skipped. Its text is safe to show: `Rejected` holds

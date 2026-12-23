@@ -20,12 +20,14 @@
 //! 1. [`harden`], by the caller, first in `main`.
 //! 2. The policy file `policy.toml` in [`Start::state_dir`] is read once and compared with the
 //!    disk. No file is the empty policy of ADR 0006. A file that is not understood refuses.
-//! 3. The common git directory of the workspace is found. A linked worktree counts only if the
-//!    repository it names lists this very worktree.
+//! 3. The git directory of the workspace is found and resolved, once. A linked worktree counts
+//!    only if the repository it names lists this very worktree. A workspace that is not the root
+//!    of its repository gets a session without git: [`Started::without_git`].
 //! 4. A new session directory is made in [`Start::run_dir`], for this user only.
 //! 5. The proxy listens, with a new port and a new token.
-//! 6. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
-//! 7. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
+//! 6. The session gets a git directory of its own ([`repository`]) and a `git` that uses it.
+//! 7. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
+//! 8. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
 //!
 //! A refusal at any step leaves no process, no listener and no session directory.
 //!
@@ -38,14 +40,26 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+#[cfg(unix)]
+pub mod bring_out;
+mod commits;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(unix)]
+pub mod repositories;
+#[cfg(unix)]
+pub mod repository;
+#[cfg(target_os = "macos")]
+mod shim;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
 
 use std::fmt;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+pub use bring_out::Commits;
+pub use commits::{Brought, Kept, Landed, Left, NotBrought, WithoutGit};
 use piecrust_policy::PolicyError;
 pub use piecrust_proxy::Outside;
 pub use piecrust_sandbox::Ended;
@@ -53,6 +67,8 @@ use secrecy::SecretString;
 
 #[cfg(target_os = "macos")]
 pub use macos::{Started, harden, llm_key, start};
+#[cfg(not(unix))]
+pub use unsupported::Commits;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{Started, harden, llm_key, start};
 
@@ -117,6 +133,11 @@ pub enum Refusal {
     /// `.git` in the workspace is neither a git directory nor the file of a worktree that the
     /// repository it names knows about.
     Git(PathBuf),
+    /// The repository of the workspace is there, and git cannot use it.
+    Repository {
+        git_dir: PathBuf,
+        problem: String,
+    },
     Proxy(String),
     Sandbox(piecrust_sandbox::Refusal),
     /// The sandbox was whole and pi did not start in it.
@@ -152,6 +173,11 @@ impl fmt::Display for Refusal {
                 "{} is a link, or the repository it names does not list this folder as its \
                  worktree. Start the session in the main checkout, or make the worktree with git",
                 link.display()
+            ),
+            Self::Repository { git_dir, problem } => write!(
+                f,
+                "the repository {} cannot be used: {problem}",
+                git_dir.display()
             ),
             Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
