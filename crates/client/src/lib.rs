@@ -2,6 +2,7 @@
 //!
 //! ```no_run
 //! use piecrust_client::{Command, Config, Link, Open, Update, connect};
+//! use piecrust_client::approval::{Answer, Event};
 //! use piecrust_core::{Session, step};
 //!
 //! let config = Config::beside_this_program()?;
@@ -10,8 +11,15 @@
 //! // A thread of the UI. `commands` may be used from any other.
 //! for update in updates {
 //!     match update {
+//!         // A question on the screen goes too. If it still waits, it comes again.
 //!         Update::Attached { session: whole, .. } => session = *whole,
 //!         Update::Event(event) => drop(step(&mut session, event)),
+//!         Update::Approval(Event::Asked(question)) => {
+//!             // Draw all of it, ask, then:
+//!             let (id, unknown, answer) = (question.id, question.unknown, Answer::Deny);
+//!             commands.try_send(Command::Answer { id, unknown, answer }).ok();
+//!         }
+//!         Update::Approval(other) => { /* see `piecrust_client::approval` */ }
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
