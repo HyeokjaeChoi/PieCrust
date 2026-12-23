@@ -9,6 +9,7 @@ use secrecy::SecretString;
 
 #[cfg(unix)]
 use crate::Commits;
+use crate::approvals::Approvals;
 use crate::{Left, NotStarted, Refusal, Start, WithoutGit};
 
 /// Never made on this system.
@@ -33,6 +34,7 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    pub approvals: Approvals,
     pub earlier: Vec<Left>,
     never: Infallible,
 }
@@ -49,6 +51,11 @@ pub fn harden() -> Result<(), Refusal> {
 /// Refuses: this system has no sandbox yet, so nothing needs the key.
 pub fn llm_key() -> Result<SecretString, Refusal> {
     Err(unsupported())
+}
+
+/// Refuses: this system has no sandbox yet, so nothing needs the token.
+pub fn git_token() -> Result<Option<SecretString>, String> {
+    Err(unsupported().to_string())
 }
 
 /// Refuses: this system has no sandbox yet.

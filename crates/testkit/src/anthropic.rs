@@ -9,14 +9,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
-use rustls::crypto::ring;
-use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
+use crate::tls;
+
 /// Longer than any test needs. Only a broken one waits this long.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 const MAX_HEAD: u64 = 64 << 10;
 const MAX_BODY: u64 = 64 << 20;
 
@@ -53,19 +52,18 @@ impl Block {
     }
 }
 
-/// A request as it arrived.
+/// A request as it arrived. The body of one to the model is JSON, or `Null` if it was not.
 #[derive(Debug, Clone)]
-pub struct Request {
+pub struct Request<Body = Value> {
     pub method: String,
     /// With the query.
     pub path: String,
     /// In order, names in lower case.
     pub headers: Vec<(String, String)>,
-    /// `Null` if it was not JSON.
-    pub body: Value,
+    pub body: Body,
 }
 
-impl Request {
+impl<Body> Request<Body> {
     /// The first header of this name, which must be in lower case.
     pub fn header(&self, name: &str) -> Option<&str> {
         let (_, value) = self.headers.iter().find(|(key, _)| key == name)?;
@@ -97,9 +95,9 @@ impl FakeAnthropic {
     }
 
     /// The same behind TLS, as the host `api.anthropic.com` under a certificate authority that
-    /// lives as long as this server: [`root`](Self::root) is what a client must trust.
+    /// lives as long as this process: [`root`](Self::root) is what a client must trust.
     pub fn start_tls(script: impl IntoIterator<Item = Reply>) -> io::Result<Self> {
-        let (root, tls) = authority().map_err(io::Error::other)?;
+        let (root, tls) = tls::server("api.anthropic.com")?;
         let mut model = Self::listen(script, Some(tls))?;
         model.root = root;
         Ok(model)
@@ -171,41 +169,26 @@ impl FakeAnthropic {
 }
 
 /// A test that panicked elsewhere must not hide behind a poisoned lock.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A certificate authority in DER, and a server that proves under it to be the LLM host.
-#[expect(
-    deprecated,
-    reason = "rustls prefers aws-lc-rs for its post-quantum key exchange; ring needs no C library build"
-)]
-fn authority() -> Result<(Vec<u8>, Arc<ServerConfig>), Box<dyn std::error::Error + Send + Sync>> {
-    let authority_key = KeyPair::generate()?;
-    let mut authority = CertificateParams::new(Vec::new())?;
-    authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    // Its own name: OpenSSL takes a certificate whose issuer has its name for self-signed.
-    authority
-        .distinguished_name
-        .push(DnType::CommonName, "authority of one fake model");
-    let root = authority.self_signed(&authority_key)?.der().to_vec();
-
-    let key = KeyPair::generate()?;
-    let certificate = CertificateParams::new(vec!["api.anthropic.com".to_owned()])?
-        .signed_by(&key, &Issuer::from_params(&authority, &authority_key))?;
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
-    let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.der().clone()], key)?;
-    Ok((root, Arc::new(config)))
 }
 
 impl Shared {
     /// `socket` is the connection below `client`, which is the same or TLS over it.
     fn serve(&self, mut client: impl Read + Write, socket: &TcpStream) -> io::Result<()> {
         socket.set_read_timeout(Some(PATIENCE))?;
-        let request = read_request(&mut client)?;
+        let Request {
+            method,
+            path,
+            headers,
+            body,
+        } = read_request(&mut client)?;
+        let request = Request {
+            method,
+            path,
+            headers,
+            body: serde_json::from_slice(&body).unwrap_or_default(),
+        };
         let messages = request.method == "POST" && request.path.starts_with("/v1/messages");
         let number = {
             let mut requests = lock(&self.requests);
@@ -246,7 +229,7 @@ impl Shared {
     }
 }
 
-fn read_request(client: &mut impl Read) -> io::Result<Request> {
+pub(crate) fn read_request(client: &mut impl Read) -> io::Result<Request<Vec<u8>>> {
     let mut head = BufReader::new(client).take(MAX_HEAD);
     let mut lines = Vec::new();
     loop {
@@ -270,15 +253,13 @@ fn read_request(client: &mut impl Read) -> io::Result<Request> {
                 Some((name.to_ascii_lowercase(), value.trim().to_owned()))
             })
             .collect(),
-        body: Value::Null,
+        body: Vec::new(),
     };
     let length = request
         .header("content-length")
         .and_then(|n| n.parse().ok());
-    let mut body = Vec::new();
     head.set_limit(length.unwrap_or(0).min(MAX_BODY));
-    head.read_to_end(&mut body)?;
-    request.body = serde_json::from_slice(&body).unwrap_or_default();
+    head.read_to_end(&mut request.body)?;
     Ok(request)
 }
 

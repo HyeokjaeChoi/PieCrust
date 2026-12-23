@@ -5,6 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::{io::Read, thread};
 
 use piecrust_core::{Event, Text};
+use piecrust_protocol::approval::{self, RequestId};
 use piecrust_protocol::{Attached, MAX_PROMPT, SessionEntry, ToSession, ToUi};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
@@ -32,6 +33,7 @@ pub(crate) fn start(
             updates,
             reach: Reach::new(config),
             seat: None,
+            stale: 0,
         };
         match runtime {
             Ok(runtime) => runtime.block_on(async {
@@ -64,6 +66,8 @@ struct Seat {
     sent: Vec<String>,
     /// An abort or an end that was sent and has not come back.
     asked: Option<ToSession>,
+    /// The question that came over this connection and waits.
+    question: Option<RequestId>,
     /// The end of the session was shown.
     over: bool,
 }
@@ -72,6 +76,8 @@ struct Link {
     updates: SyncSender<Update>,
     reach: Reach,
     seat: Option<Seat>,
+    /// The commands that are next to come and were sent before the link was made anew.
+    stale: usize,
 }
 
 impl Link {
@@ -102,8 +108,12 @@ impl Link {
                         Some(message) => self.message(message)?,
                         None => false,
                     };
-                    if !kept && !self.lost().await? {
-                        return Ok(());
+                    if !kept {
+                        if !self.lost().await? {
+                            return Ok(());
+                        }
+                        // The UI had not seen any question of the new connection yet.
+                        self.stale = commands.len();
                     }
                 }
             }
@@ -120,6 +130,8 @@ impl Link {
     }
 
     async fn command(&mut self, command: Command) -> Result<(), Gone> {
+        let stale = self.stale > 0;
+        self.stale = self.stale.saturating_sub(1);
         match command {
             Command::Submit(text) if text.len() > MAX_PROMPT => {
                 self.tell(Update::Returned(text))?;
@@ -137,6 +149,21 @@ impl Link {
             }
             Command::Abort(run) => {
                 self.ask(ToSession::Abort(run));
+                Ok(())
+            }
+            Command::Answer {
+                id,
+                unknown,
+                answer,
+            } => {
+                let asks = |seat: &&mut Seat| !stale && seat.question == Some(id);
+                if let Some(seat) = self.seat.as_mut().filter(asks) {
+                    seat.connection.send(&ToSession::Answer {
+                        id,
+                        unknown,
+                        answer,
+                    });
+                }
                 Ok(())
             }
             Command::End => {
@@ -195,6 +222,7 @@ impl Link {
             next: whole.as_ref().map(|whole| whole.next),
             sent: Vec::new(),
             asked: None,
+            question: None,
             over: false,
         });
         self.tell(match whole {
@@ -241,6 +269,19 @@ impl Link {
             ToUi::Returned(text) => {
                 seat.answered(&text);
                 self.tell(Update::Returned(text))?;
+                Ok(true)
+            }
+            ToUi::Approval(event) => {
+                match &event {
+                    approval::Event::Asked(question) => seat.question = Some(question.id),
+                    approval::Event::Approved(id) | approval::Event::Ended { id, .. }
+                        if seat.question == Some(*id) =>
+                    {
+                        seat.question = None;
+                    }
+                    _ => {}
+                }
+                self.tell(Update::Approval(event))?;
                 Ok(true)
             }
             ToUi::Hello(_) | ToUi::Attached(_) | ToUi::Refused(_) => Ok(false),

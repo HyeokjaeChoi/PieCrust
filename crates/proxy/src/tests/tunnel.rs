@@ -17,8 +17,8 @@ use tokio_rustls::rustls::version::{TLS12, TLS13};
 use tokio_rustls::rustls::{ALL_VERSIONS, ClientConfig, RootCertStore, SupportedProtocolVersion};
 
 use super::{
-    Authority, BODY, Fake, Limits, OK, Reply, TARGET, World, find, llm, outside, parsed, provider,
-    render,
+    Authority, BODY, Fake, Limits, OK, Reply, TARGET, World, approved, find, llm, outside, parsed,
+    provider, render,
 };
 
 /// Public addresses. Nothing is sent to them: the fake outside routes them to the test.
@@ -84,7 +84,7 @@ async fn read_record(stream: &mut TcpStream) -> Vec<u8> {
 }
 
 /// A host that answers one hello, says `banner`, and then says back what it is told.
-async fn host(banner: &'static str) -> SocketAddr {
+pub(super) async fn host(banner: &'static str) -> SocketAddr {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -103,7 +103,7 @@ async fn host(banner: &'static str) -> SocketAddr {
 }
 
 /// An outside where each name resolves to its addresses and every address is `at`.
-fn names(listed: &[(&str, &[IpAddr])], at: SocketAddr) -> Fake {
+pub(super) fn names(listed: &[(&str, &[IpAddr])], at: SocketAddr) -> Fake {
     let mut fake = Fake::default();
     for (name, addresses) in listed {
         fake.names.insert((*name).to_owned(), addresses.to_vec());
@@ -148,7 +148,7 @@ fn credential(world: &World) -> String {
 }
 
 /// A `CONNECT` as curl writes it.
-fn connect(world: &World, authority: &str) -> Vec<u8> {
+pub(super) fn connect(world: &World, authority: &str) -> Vec<u8> {
     let headers = [
         ("Host", authority.to_owned()),
         ("Proxy-Authorization", credential(world)),
@@ -159,7 +159,7 @@ fn connect(world: &World, authority: &str) -> Vec<u8> {
 }
 
 /// Sends `request` and reads the head of the answer. The connection stays open.
-async fn ask(world: &World, request: &[u8]) -> (u16, TcpStream) {
+pub(super) async fn ask(world: &World, request: &[u8]) -> (u16, TcpStream) {
     let mut stream = world.connect().await;
     stream.write_all(request).await.unwrap();
     let mut head = Vec::new();
@@ -418,7 +418,7 @@ async fn cp07_tunnel_to_a_host_that_the_policy_does_not_open_is_opened() {
 
     // The session's answers count from the moment they are given: this is where the
     // live question of M3 comes in, and the proxy does not need to change for it.
-    let unlisted = Host::parse("unlisted.example").unwrap();
+    let unlisted = approved("unlisted.example");
     world.policy.lock().unwrap().approve_host(unlisted);
     let asked = connect(&world, "unlisted.example:443");
     let mut stream = open(&world, &asked, "unlisted.example").await;
@@ -510,7 +510,7 @@ async fn cp07_llm_host_is_tunnelled_when_the_policy_or_the_user_opens_it() {
         names(&[("api.anthropic.com.", &[A])], host("open ").await),
     )
     .await;
-    let llm = Host::parse("api.anthropic.com").unwrap();
+    let llm = approved("api.anthropic.com");
     world.policy.lock().unwrap().approve_host(llm);
 
     for authority in [

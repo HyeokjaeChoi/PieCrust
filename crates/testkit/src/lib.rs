@@ -19,14 +19,25 @@
 mod allocations;
 mod anthropic;
 pub mod fixtures;
+mod github;
+#[cfg(unix)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a fixture that cannot be made is a failed test"
+)]
+mod place;
 #[cfg(target_os = "macos")]
 mod real;
 pub mod replay;
 #[cfg(unix)]
 mod shell;
+mod tls;
 
 pub use allocations::CountingAllocator;
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};
+pub use github::{FakeGitHub, Fate, GitRequest, feed, git_backend};
+#[cfg(unix)]
+pub use place::{GITHUB, Place, SERVER};
 #[cfg(target_os = "macos")]
 pub use real::RealHome;
 #[cfg(unix)]

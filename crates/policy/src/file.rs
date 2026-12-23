@@ -31,6 +31,7 @@ use std::num::NonZeroU16;
 
 use toml::de::{DeTable, DeValue};
 
+use crate::approval::Approved;
 use crate::domain::{Host, HostDenial, HostError, HostPattern, HostRules};
 use crate::path::{Access, PathDenial, PathError, PathFlavor, PathRules, ResolvedPath};
 
@@ -129,10 +130,9 @@ impl fmt::Display for PolicyError {
 /// A git repository the session may fetch from and push to. Shown as
 /// `github.com/owner/name` in lower case, which is how GitHub compares them.
 ///
-/// Nothing here decides yet whether a remote URL names one of these. That comes with
-/// the git proxy in M3. Until then do not compare a URL with the text shown here:
-/// `https://github.com/Owner/Name.git` and `git@github.com:owner/name` are the same
-/// repository and neither is that text.
+/// A value is a name and no permission. [`git::Request::read`](crate::git::Request::read)
+/// decides whether a request is for a listed one. Do not compare a URL with the text shown
+/// here: `https://github.com/Owner/Name.git` is the same repository and is not that text.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Repository {
     owner: String,
@@ -140,13 +140,26 @@ pub struct Repository {
 }
 
 impl Repository {
-    fn parse(text: &str) -> Option<Self> {
+    /// The one place that decides which hosts there are. Before a second one is added, check
+    /// for it what holds for GitHub: it compares repositories without case, as this type does,
+    /// and branches with case, as [`push::Branch`](crate::push::Branch) does. git's own server
+    /// on a disk that knows no case moved `main` after a push to `MAIN`.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split('/');
         let (Some(host), Some(owner), Some(name), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
             return None;
         };
+        let repository = Self::new(owner, name)?;
+        host.eq_ignore_ascii_case("github.com")
+            .then_some(repository)
+    }
+
+    /// `name` comes without the `.git` that a URL may add. GitHub compares owner and name
+    /// without case, takes `.git` off once and only in lower case (measured 2026-12-23 with
+    /// `git/git`). What still ends in it here, in any case, names nothing.
+    pub(crate) fn new(owner: &str, name: &str) -> Option<Self> {
         let is_name = |part: &str, longest: usize| {
             !matches!(part, "" | "." | "..")
                 && part.len() <= longest
@@ -156,11 +169,13 @@ impl Repository {
         };
         let (owner, name) = (owner.to_ascii_lowercase(), name.to_ascii_lowercase());
         // The lengths are GitHub's own limits.
-        let accepted = host.eq_ignore_ascii_case("github.com")
-            && is_name(&owner, 39)
-            && is_name(&name, 100)
-            && !name.ends_with(".git");
+        let accepted = is_name(&owner, 39) && is_name(&name, 100) && !name.ends_with(".git");
         accepted.then_some(Self { owner, name })
+    }
+
+    /// The path on github.com of something below this repository.
+    pub(crate) fn path(&self, below: &str) -> String {
+        format!("/{}/{}.git/{below}", self.owner, self.name)
     }
 }
 
@@ -257,13 +272,19 @@ impl Policy {
 
     /// Opens this one host for the rest of the session. A host that the policy denies
     /// or that was refused in this session stays closed.
-    pub fn approve_host(&mut self, host: Host) {
+    pub fn approve_host(&mut self, host: Approved<Host>) {
+        let (_, host) = host.into_parts();
         self.hosts.approve(host);
     }
 
     /// Closes this one host for the rest of the session, whatever allowed it.
     pub fn refuse_host(&mut self, host: Host) {
         self.hosts.refuse(host);
+    }
+
+    /// The approval state machine decides about hosts on a copy of its own.
+    pub(crate) fn host_rules(&self) -> HostRules {
+        self.hosts.clone()
     }
 
     pub(crate) fn flavor(&self) -> PathFlavor {
@@ -283,7 +304,8 @@ impl Policy {
         &self.paths.denied
     }
 
-    /// See [`Repository`]: there is no matcher for these before M3.
+    /// Whether a request is for one of these is decided by
+    /// [`git::Request::read`](crate::git::Request::read).
     pub fn repositories(&self) -> &BTreeSet<Repository> {
         &self.repositories
     }

@@ -7,7 +7,7 @@ mod terminal;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
-use piecrust_client::{Command, Desk, Open, SessionEntry, State, Update};
+use piecrust_client::{Command, Desk, Open, SessionEntry, State, Update, approval};
 use piecrust_core::{Session, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -225,6 +225,10 @@ impl App {
                 ));
             }
             Update::Sessions(entries) => self.listed(entries),
+            Update::Approval(approval::Event::Asked(_)) => self.tell(Told::Hint(
+                "승인을 기다리는 요청이 있습니다. 아직 이 화면에서 답할 수 없으니 Esc로 멈추세요",
+            )),
+            Update::Approval(_) => {}
             Update::OtherBuild => {
                 self.show(Text::default(), Session::default());
                 self.ask(Question::Restart);

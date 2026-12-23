@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Fails if a mutant of the policy lines changed since <base> survives. Usage: mutation-critical.sh <base>
+# Fails if a mutant of the policy lines changed since <base> survives.
+# Usage: mutation-critical.sh <base> <part, such as 0/10>
 # For CI. Mutants run changed code, so do not run it on your own machine once policy guards real files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/toolchain.sh
 base=$1
+part=$2
 src=crates/policy/src
 
 changed=$(git diff --name-only --no-renames "$base" HEAD -- \
@@ -39,4 +41,9 @@ if [ -n "$whole" ] || [ "$(count "$@")" -eq 0 ]; then
     exit 1
   fi
 fi
-cargo mutants --package piecrust-policy --jobs 2 --output target "$@"
+all=$(count "$@")
+# In turn and not in slices, so that a file with slow mutants is spread over the parts.
+set -- "$@" --shard "$part" --sharding round-robin
+echo "mutation: part $part has $(count "$@") of $all mutants"
+# One failing test decides, so the rest of the suite does not run.
+cargo mutants --package piecrust-policy --jobs 2 --output target "$@" -- --fail-fast

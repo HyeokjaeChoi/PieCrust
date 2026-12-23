@@ -2,22 +2,21 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_client::{Command, Config, Open, Update, connect};
-use piecrust_core::{Event, Item, Session, Text, Turn, step};
-use piecrust_protocol::{Attached, MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
+use piecrust_core::{Event, Item, Session, Turn, step};
+use piecrust_protocol::{MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
 use piecrust_testkit::{Block, Reply};
 
 use super::cp08::harness;
 use super::fixture::{
     NO_GIT, PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
 };
-use super::ui::{Home, Raw, Ui, hello, list, told, words};
+use super::ui::{Home, Played, Raw, Ui, hello, list, told, words};
 
 pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried {
     let root = Root::new()?;
@@ -531,39 +530,26 @@ pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
 pub(crate) fn cp11_ui_goes_on_after_a_gap_in_the_events() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
-    // The test plays the session process: it holds the lock, and a token lies beside its socket.
-    let id = SessionId::new(11);
-    let (lock, token) = (home.places.lock(&id), home.places.token(&id));
-    for file in [&lock, &token] {
-        fs::create_dir_all(file.parent().ok_or("no parent")?).map_err(said)?;
-    }
-    let lock = fs::File::create(lock).map_err(said)?;
-    lock.lock().map_err(said)?;
-    fs::write(token, Token::new([7; 32]).as_str()).map_err(said)?;
-    let listener = UnixListener::bind(home.places.socket(&id)).map_err(said)?;
-    let (hello, _) = hello(&home, id.as_str())?;
+    let played = Played::new(&home, SessionId::new(11))?;
     let whole = |next, notice: &str| {
         let mut session = Session::default();
         drop(step(&mut session, Event::Notice(notice.to_owned())));
-        ToUi::Attached(Box::new(Attached {
-            id: id.clone(),
-            workspace: Text::new("ws"),
-            next,
-            session,
-        }))
+        played.whole(next, session)
     };
     let notice = |first, text: &str| ToUi::Events {
         first,
         events: vec![Event::Notice(text.to_owned())],
     };
-    let link = connect(home.config.clone(), Some(Open::Existing(id.to_string())));
-    let greet = |messages: [ToUi; 3]| -> Tried<Raw> {
-        let mut raw = Raw::new(listener.accept().map_err(said)?.0)?;
-        for message in [ToUi::Hello(hello.clone())].into_iter().chain(messages) {
-            let bytes = piecrust_protocol::encode(&message).map_err(said)?;
-            raw.stream.write_all(&bytes).map_err(said)?;
-        }
-        Ok(raw)
+    let link = connect(
+        home.config.clone(),
+        Some(Open::Existing(SessionId::new(11).to_string())),
+    );
+    let greet = |messages: [ToUi; 3]| {
+        let mut client = played.accept()?;
+        messages
+            .iter()
+            .try_for_each(|message| client.send(message))?;
+        Tried::Ok(client)
     };
     // Number 6 is missing.
     let _first = greet([whole(5, "whole"), notice(5, "five"), notice(7, "seven")])?;

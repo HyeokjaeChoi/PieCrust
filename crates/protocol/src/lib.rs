@@ -33,15 +33,17 @@
 //! Any change to a message needs a new [`PROTOCOL`] and a new file in `messages/`. A test compares
 //! the messages with that file. The two `Hello` and `End` never change, whatever the number.
 //!
-//! # What will come here
+//! # Approvals
 //!
 //! Some messages are for one UI and no part of the numbered events, like [`ToUi::Returned`]. The
-//! requests for approval (M3) and the text of `git diff` belong to them. Every connection is one
-//! UI to the session process, so an answer needs no name for who sent it. A UI that attaches gets
-//! the requests that wait right after [`ToUi::Attached`].
+//! questions of [`approval`] belong to them. Every connection is one UI to the session process, so
+//! an answer needs no name for who sent it. A UI that attaches gets the question that waits right
+//! after [`ToUi::Attached`]. An answer is good for the connection that brought the question: it is
+//! never sent again on another one.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+pub mod approval;
 mod frame;
 mod places;
 
@@ -55,7 +57,7 @@ pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
 
 /// Raise it with every change to a message.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// Bytes of a message before the token was right.
 pub const MAX_HELLO: usize = 4 << 10;
@@ -91,9 +93,17 @@ pub enum ToSession {
     /// A prompt of at most [`MAX_PROMPT`] bytes. It comes back as an event, or as
     /// [`ToUi::Returned`].
     Submit(String),
-    /// Stops the run and everything queued. It names the run that the UI shows, by
-    /// [`Session::run`]: one that comes after that run is over does not reach the idle session.
+    /// Stops the run, everything queued and every request that waits for an approval. It names the
+    /// run that the UI shows, by [`Session::run`]: one that comes after that run is over does not
+    /// reach the idle session.
     Abort(u64),
+    /// To [`approval::Event::Asked`], with the values of its question. If it counts, or something
+    /// else came first, an event says so. An answer to a question that is gone changes nothing.
+    Answer {
+        id: approval::RequestId,
+        unknown: usize,
+        answer: approval::Answer,
+    },
 }
 
 /// From the session process to a UI.
@@ -110,6 +120,7 @@ pub enum ToUi {
     },
     /// A prompt that the session did not take. Only the UI that sent it gets it back.
     Returned(String),
+    Approval(approval::Event),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
 }
@@ -137,7 +148,7 @@ pub struct SessionEntry {
     pub last_used: u64,
     /// Its process lives, so opening it attaches. Otherwise opening it continues the conversation.
     pub running: bool,
-    /// Requests that wait for the user's approval. Always 0 before M3.
+    /// Requests that wait for the user's approval.
     pub approvals: u32,
 }
 

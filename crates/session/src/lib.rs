@@ -66,8 +66,10 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
+use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
-    Brought, Ended, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started, WithoutGit,
+    Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
+    WithoutGit,
 };
 use piecrust_core::{Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
@@ -108,6 +110,7 @@ struct Records {
 pub struct World {
     pub programs: Programs,
     pub llm_key: LlmKey,
+    pub git_token: GitToken,
     pub outside: Outside,
     /// How long a run goes on without any UI. [`UNATTENDED`].
     pub unattended: Duration,
@@ -132,6 +135,7 @@ enum Command {
 /// What a UI holds. Every clone may do the same. Dropping the last one ends the session.
 #[derive(Debug, Clone)]
 pub struct Handle {
+    approvals: Approvals,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -155,7 +159,13 @@ impl Handle {
         }
     }
 
-    /// Stops the run and everything queued. While the session is idle it stops what earlier runs
+    /// What waits for the user to approve it. A UI attaches to this, beside
+    /// [`session`](Self::session).
+    pub fn approvals(&self) -> &Approvals {
+        &self.approvals
+    }
+
+    /// Stops the run, everything queued and what waits for an approval. While the session is idle it stops what earlier runs
     /// left running, a server for example, so a UI should not send it by accident then. pi that
     /// does not confirm it in time is ended.
     pub async fn abort(&self) {
@@ -207,6 +217,7 @@ enum Next {
 }
 
 struct Loop {
+    approvals: Approvals,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -260,11 +271,14 @@ fn begin(
         // Nobody waits for it when the session was ended from outside.
         thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
     }
+    let approvals = started.approvals.clone();
     let handle = Handle {
+        approvals,
         commands: commands_in,
         session: seen,
     };
     let mut running = Loop {
+        approvals: started.approvals.clone(),
         served: served(handle.clone()),
         session,
         commands,
@@ -412,7 +426,7 @@ impl Loop {
                     Turn::Idle | Turn::Ended => return Reason::Asked,
                     Turn::Waiting | Turn::Running => {
                         self.explain("화면 없이 너무 오래 돌아 작업을 멈췄습니다.".to_owned());
-                        let told = self.step(Event::Abort);
+                        let told = self.abort().await;
                         if self.to_harness.try_send(told).is_err() {
                             return Reason::DoesNotRead;
                         }
@@ -483,7 +497,7 @@ impl Loop {
                         Turn::Waiting | Turn::Running => self.aborted = Settle::New,
                         Turn::Stopping | Turn::Ended => {}
                     }
-                    self.step(Event::Abort)
+                    self.abort().await
                 }
                 Next::Command(Some(Command::Submit(text, answer))) => {
                     // A UI that sends without end must not fill the queue: pi would look as if
@@ -516,6 +530,12 @@ impl Loop {
                 }
             }
         }
+    }
+
+    /// Stops the run. Before the screen says so, nothing that waits for an approval can start.
+    async fn abort(&mut self) -> Vec<u8> {
+        self.approvals.abort().await;
+        self.step(Event::Abort)
     }
 
     /// Changes the state by one event. Returns the bytes that pi must be told.
