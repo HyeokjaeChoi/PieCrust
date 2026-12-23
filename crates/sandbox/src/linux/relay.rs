@@ -2,17 +2,18 @@
 //! there is one Unix socket in the sandbox. Inside, `piecrust-inside` listens on the port and
 //! passes connections to the socket; outside, the session process passes them on to the port.
 
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, DirBuilder, File, Permissions};
 use std::io;
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::task::{Context, Poll, Waker};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::os;
 
@@ -22,6 +23,30 @@ pub(super) const SOCKETS: &str = "/run/piecrust";
 const CONNECTIONS: usize = 256;
 /// Pause after `accept` failed, as it does while the process has no descriptor left.
 const AFTER_FAILURE: Duration = Duration::from_millis(100);
+/// How long this may go on before the way out counts as lost. The proxy waits as long.
+const FAILURE: Duration = Duration::from_secs(5);
+
+/// Whether the way out is lost, and who wants to hear of it.
+#[derive(Debug)]
+struct Lost(Mutex<(bool, Waker)>);
+
+impl Lost {
+    fn tell(&self) {
+        let mut lost = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        lost.0 = true;
+        lost.1.wake_by_ref();
+    }
+
+    fn poll(&self, context: &Context<'_>) -> Poll<()> {
+        let mut lost = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        lost.1.clone_from(context.waker());
+        if lost.0 {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 struct Connections(Arc<Mutex<Live>>);
@@ -81,6 +106,7 @@ pub(super) struct Relay {
     directory: PathBuf,
     listeners: Vec<(Arc<UnixListener>, SyncSender<()>)>,
     connections: Connections,
+    lost: Arc<Lost>,
 }
 
 impl Relay {
@@ -100,22 +126,31 @@ impl Relay {
             directory,
             listeners: Vec::new(),
             connections: Connections::default(),
+            lost: Arc::new(Lost(Mutex::new((false, Waker::noop().clone())))),
         };
         for &port in ports {
-            let listener = Arc::new(UnixListener::bind(format!("{short}/{port}.sock"))?);
+            let socket = format!("{short}/{port}.sock");
+            let listener = Arc::new(UnixListener::bind(&socket)?);
+            fs::set_permissions(&socket, Permissions::from_mode(0o600))?;
             // Never used to send: `accept_all` sees that the other end is gone.
             let (stop, stopped) = sync_channel(0);
             relay.listeners.push((Arc::clone(&listener), stop));
             let connections = relay.connections.clone();
+            let lost = Arc::clone(&relay.lost);
             thread::Builder::new().spawn(move || {
                 accept_all(
                     || listener.accept().map(|(unix, _)| unix),
                     &stopped,
-                    |unix| {
-                        if let Ok(tcp) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)) {
+                    |unix| match TcpStream::connect((Ipv4Addr::LOCALHOST, port)) {
+                        Ok(tcp) => {
                             connections.join(tcp, unix);
+                            Ok(())
                         }
+                        Err(error) if os::out_of_descriptors(&error) => Err(error),
+                        // Whoever asked for a port of the policy sees that nobody is there.
+                        Err(_) => Ok(()),
                     },
+                    || lost.tell(),
                 );
             })?;
         }
@@ -126,6 +161,12 @@ impl Relay {
     pub(super) fn socket(&self, port: u16) -> (PathBuf, PathBuf) {
         let name = format!("{port}.sock");
         (self.directory.join(&name), Path::new(SOCKETS).join(name))
+    }
+
+    /// Ready once no connection could be taken for a while, as when this process has no
+    /// descriptor left. It wakes the last who asked.
+    pub(super) fn poll_lost(&self, context: &Context<'_>) -> Poll<()> {
+        self.lost.poll(context)
     }
 }
 
@@ -139,16 +180,25 @@ impl Drop for Relay {
     }
 }
 
-/// Serves connections until `stopped` has lost its sender.
-fn accept_all<C>(accept: impl Fn() -> io::Result<C>, stopped: &Receiver<()>, serve: impl Fn(C)) {
+/// Serves connections until `stopped` has lost its sender. Calls `lost` when it has failed at
+/// that for too long.
+fn accept_all<C>(
+    accept: impl Fn() -> io::Result<C>,
+    stopped: &Receiver<()>,
+    serve: impl Fn(C) -> io::Result<()>,
+    lost: impl Fn(),
+) {
+    let mut failing: Option<Instant> = None;
     loop {
-        match accept() {
-            Ok(connection) => serve(connection),
-            Err(_) => {
-                if stopped.recv_timeout(AFTER_FAILURE) != Err(RecvTimeoutError::Timeout) {
-                    return;
-                }
-            }
+        if accept().and_then(&serve).is_ok() {
+            failing = None;
+            continue;
+        }
+        if stopped.recv_timeout(AFTER_FAILURE) != Err(RecvTimeoutError::Timeout) {
+            return;
+        }
+        if failing.get_or_insert_with(Instant::now).elapsed() > FAILURE {
+            lost();
         }
     }
 }
@@ -174,7 +224,10 @@ pub(super) fn listen_inside(ports: &[u16]) -> io::Result<()> {
                     if let Ok(unix) = UnixStream::connect(&socket) {
                         connections.join(tcp, unix);
                     }
+                    Ok(())
                 },
+                // The session ends when the outer half says so.
+                || {},
             );
         })?;
     }

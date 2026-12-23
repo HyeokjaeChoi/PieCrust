@@ -24,6 +24,10 @@ fn last(session: &Session) -> String {
 /// whoever draws the session.
 pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
     const ROUNDS: u32 = 100;
+    if cfg!(target_os = "linux") {
+        // Forgets the peak of the tests that ran in this process before.
+        fs::write("/proc/self/clear_refs", "5").map_err(said)?;
+    }
     let root = Root::new()?;
     let node = harness(
         &root,

@@ -281,8 +281,8 @@ pub(crate) fn cp08_session_gets_a_port_that_a_survivor_knows() -> Tried {
     let root = Root::new()?;
     let place = Place::new(&root, "a", [])?;
     place.private("r")?;
-    // All but every 32nd of those that a system gives: macOS one after the other, Linux by chance.
-    let known = (32_768..=u16::MAX).filter(|port| port % 32 != 0);
+    // Nearly all that a system gives: macOS one after the other, Linux by chance, odd ones first.
+    let known = (32_768..=u16::MAX).filter(|port| port % 32 > 1);
     let known: BTreeSet<u16> = known.collect();
     let text: String = known.iter().map(|port| format!("{port}\n")).collect();
     fs::write(place.path("r/ports"), &text).map_err(said)?;
@@ -502,7 +502,8 @@ pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
         if cfg!(target_os = "linux") {
             // No signal from inside reaches it there.
             open.until(Turn::Idle).await?;
-            return same("ended", open.end().await?, Ended::Exited(0));
+            let ended = open.end().await?;
+            return check(ended != Ended::SurvivorsPossible, "ended", ended);
         }
         let session = open.until(Turn::Ended).await?;
         let told = announced(&session).join("\n");

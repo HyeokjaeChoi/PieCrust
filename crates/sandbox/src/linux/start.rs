@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::future::{pending, poll_fn};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, PipeReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener};
@@ -866,6 +867,15 @@ impl Running {
         move || {
             (&*lifeline).write_all(&[ends as u8])?;
             (&*lifeline).read_exact(&mut [0])
+        }
+    }
+
+    /// Returns when no connection from inside could be passed on for five seconds, as when this
+    /// process has no descriptor left. End the session then. One caller at a time hears of it.
+    pub async fn way_out_lost(&self) {
+        match &self.relay {
+            Some(relay) => poll_fn(|context| relay.poll_lost(context)).await,
+            None => pending().await,
         }
     }
 

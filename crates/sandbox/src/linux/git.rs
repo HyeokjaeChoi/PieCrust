@@ -6,9 +6,9 @@
 //! that place. The caller has made it, and it borrows the host's objects, read-only.
 
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder};
-use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use super::options::Options;
@@ -74,7 +74,7 @@ impl DotGit {
                 }
                 let file = session_dir.join("gitfile");
                 if there.is_file() {
-                    fs::write(&file, format!("gitdir: {SOCKETS}/{PRIVATE}\n"))
+                    write(&file, &format!("gitdir: {SOCKETS}/{PRIVATE}\n"))
                         .map_err(|_| Refusal::Unresolved(file.clone()))?;
                 }
                 Some(Own {
@@ -120,12 +120,21 @@ impl DotGit {
 /// repository, and otherwise it takes the files for the workspace's.
 pub(super) fn cover(session_dir: &Path) -> io::Result<PathBuf> {
     let cover = session_dir.join("cover");
+    let mut folder = DirBuilder::new();
+    folder.recursive(true).mode(0o700);
     for part in ["objects", "refs", "info"] {
-        fs::create_dir_all(cover.join(part))?;
+        folder.create(cover.join(part))?;
     }
-    fs::write(cover.join("HEAD"), "ref: refs/heads/closed\n")?;
-    fs::write(cover.join("info/exclude"), "*\n")?;
+    write(&cover.join("HEAD"), "ref: refs/heads/closed\n")?;
+    write(&cover.join("info/exclude"), "*\n")?;
     Ok(cover)
+}
+
+/// Writes a file that only this user can read.
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// Shows the store of the workspace's repository.

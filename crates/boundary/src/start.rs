@@ -541,10 +541,20 @@ impl Started {
         Some(&inside.directory.path)
     }
 
-    /// Returns when the proxy takes no more connections, so the sandbox has lost its way out.
-    /// End the session then.
+    /// Returns when the proxy, or on Linux what lies before it, takes no more connections, so the
+    /// sandbox has lost its way out. End the session then.
     pub async fn way_out_lost(&self) {
-        self.proxy.stalled().await;
+        let relay = async {
+            #[cfg(target_os = "linux")]
+            if let Some(inside) = &self.inside.0 {
+                return inside.running.way_out_lost().await;
+            }
+            std::future::pending().await
+        };
+        tokio::select! {
+            () = self.proxy.stalled() => {}
+            () = relay => {}
+        }
     }
 
     /// Call it whenever pi has come to rest, before pi gets anything new to do. `ends` says what

@@ -250,6 +250,11 @@ pub(crate) fn no_core_dumps() -> io::Result<()> {
     done(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const none) })
 }
 
+/// Whether this process, or the whole system, has no descriptor left.
+pub(crate) fn out_of_descriptors(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))
+}
+
 /// The limit on open descriptors that this process started with, once it has been raised.
 static EARLIER_DESCRIPTORS: OnceLock<libc::rlimit> = OnceLock::new();
 

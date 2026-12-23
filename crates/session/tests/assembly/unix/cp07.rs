@@ -65,9 +65,8 @@ pub(crate) fn cp07_host_outside_the_policy_file_is_reached_from_a_session() -> T
     let root = Root::new()?;
     let (listed, listed_port) = listener()?;
     let (other, other_port) = listener()?;
-    // curl finds the proxy and its token in the environment. 35 is a broken TLS handshake: the
-    // tunnel was open. 56 is a refused tunnel.
-    let script = "curl -s https://open.example; echo $?; curl -s https://closed.example; echo $?";
+    // curl finds the proxy and its token in the environment, and says what the proxy answered.
+    let script = "for name in open closed; do curl -s -w '%{http_connect}\n' https://$name.example; done; true";
     let place = Place::new(&root, "a", [bash(script), done()])?;
     place.policy("domains = ['open.example']\n")?;
     let mut world = place.world();
@@ -88,7 +87,7 @@ pub(crate) fn cp07_host_outside_the_policy_file_is_reached_from_a_session() -> T
         let mut inputs = place.inputs()?;
         inputs.outside = world.into();
         let open = place.open_with(inputs).await?;
-        same("curl", &*output(&open.turn().await?)?, "35\n56")?;
+        same("curl", &*output(&open.turn().await?)?, "200\n403")?;
         open.end().await.map(drop)
     })?;
     // The first byte of a TLS handshake.

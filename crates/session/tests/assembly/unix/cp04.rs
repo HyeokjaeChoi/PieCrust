@@ -9,7 +9,7 @@ use piecrust_protocol::{SessionId, ToSession, Token, encode};
 use super::cp08::harness;
 use super::fixture::{
     Place, REACH, Root, Tried, arrived, ask, bash, check, done, entries, listener, on_runtime,
-    output, outside, said, same,
+    output, outside, random, said, same,
 };
 use super::ui::{Home, hello, told};
 
@@ -229,16 +229,17 @@ pub(crate) fn cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home() ->
     // A harness that puts something else in place of its record and says when it has.
     let secret = secret.display();
     let replaced = |by: &str, looks: fn(&Path) -> bool| {
+        let word = random();
         home.node(&harness(
             &root,
             &format!(
                 r#"cd "$HOME/../sessions" && rm record.jsonl; {by}
-                echo '{{"type":"extension_ui_request","id":"1","method":"notify","message":"m"}}'
+                echo '{{"type":"extension_ui_request","id":"1","method":"notify","message":"{word}"}}'
                 exec sleep 1000"#
             ),
         )?)?;
         let mut ui = home.open(Open::Existing(id.clone()))?;
-        ui.next()?;
+        ui.until(|session| format!("{session:?}").contains(&word))?;
         let running = entries(home.places.running())?;
         let directory = running.iter().find(|entry| entry.is_dir());
         let sessions = directory.ok_or("no session directory")?.join("sessions");
