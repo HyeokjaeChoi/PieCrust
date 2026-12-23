@@ -23,6 +23,7 @@ use tokio::time::timeout;
 use crate::approvals::{self, Approvals, Driver};
 use crate::bring_out::{Commits, PRIVATE};
 use crate::commits::Left;
+use crate::host_command::Commands;
 use crate::repositories::{DotGit, remember};
 use crate::repository::{Host, Unusable};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
@@ -171,6 +172,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         private,
         record,
         programs,
+        environment,
         llm_key,
         git_token,
         outside,
@@ -207,11 +209,21 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     })
     .await?;
 
+    let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
+    let commands = Commands::new(
+        &policy,
+        environment,
+        inputs.helper.clone(),
+        inputs.workspace.clone(),
+        &writes.map(|path| &**path),
+        inputs.state_dir.clone(),
+    )
+    .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
     let (approvals, driver) = part(move || {
-        let approving = Approvals::start(&journal, shared, asked, approvals::WAIT);
+        let approving = Approvals::start(&journal, shared, asked, commands, approvals::WAIT);
         approving.map_err(|error| Refusal::Approvals {
             journal,
             problem: error.to_string(),
