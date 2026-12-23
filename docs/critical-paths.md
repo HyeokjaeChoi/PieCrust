@@ -269,6 +269,8 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-07 | `cp07_denied_path_is_read_under_another_name` | linux |
 | CP-07 | `cp07_moved_or_cloned_parent_exposes_a_denied_path` | linux |
 | CP-07 | `cp07_policy_path_under_another_name_than_on_disk_starts_a_session` | linux |
+| CP-08 | `cp08_code_inside_keeps_its_directory_from_being_removed` | linux |
+| CP-08 | `cp08_command_that_left_its_session_lives_on_after_an_abort` | linux |
 | CP-08 | `cp08_connection_accepted_just_before_the_end_passes_bytes_after_it` | linux |
 | CP-08 | `cp08_descendant_outlives_a_killed_session_process` | linux |
 | CP-08 | `cp08_descendant_outlives_an_ended_session` | linux |

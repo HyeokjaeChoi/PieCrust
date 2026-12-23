@@ -4,15 +4,17 @@
 //! No test waits for time. Every process inside holds one end of a named pipe; the read from
 //! outside ends when the last of them is gone, and a survivor makes the test hang and fail.
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
-use piecrust_sandbox::Ended;
+use piecrust_sandbox::{Ended, Settle};
 
 use crate::fixture::{Machine, REACH, Tried, greet, inputs, port, read_ready, ready, said};
 
@@ -275,5 +277,114 @@ except OSError as error: print(error.strerror)'"#;
         machine.run(&machine.policy("")?, script)?.stdout,
         "2147483648\n2147483648\n268435456\nRead-only file system\n"
     );
+    Ok(())
+}
+
+#[test]
+fn cp08_code_inside_keeps_its_directory_from_being_removed() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // The last one is five times as deep as a path can say.
+    let script = r#"
+        cd "$ROOT/ses/home"
+        mkdir closed; echo x > closed/f; chmod 500 closed
+        mkdir -p n/n/n full; echo x > n/n/n/f; mkfifo full/pipe; echo x > "$(printf 'full/a\nb')"
+        for d in n/n/n n/n n; do chmod 0 $d; done
+        ln -s "$ROOT/app" link; ln -s "$ROOT/app/session" file; ln -s "$ROOT/app" full/link
+        /usr/bin/python3 -c '
+import os
+for _ in range(4000): os.mkdir("deep"); os.chdir("deep")
+open("f", "w").close()'
+        ls -1"#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, "closed\ndeep\nfile\nfull\nlink\nn\n");
+    let directory = machine.root.join("ses");
+    let patience = Duration::from_secs(60);
+    // No time at all is too little, and says so.
+    assert!(piecrust_sandbox::remove(&directory, Duration::ZERO).is_err());
+    piecrust_sandbox::remove(&directory, patience).map_err(said)?;
+    assert!(!machine.exists("ses"));
+    // What the links lead to is as it was.
+    assert_eq!(machine.read("app/session")?, "");
+    // Nothing to remove is no failure, and a link is not what it leads to.
+    piecrust_sandbox::remove(&directory, patience).map_err(said)?;
+    std::os::unix::fs::symlink(machine.root.join("app"), &directory).map_err(said)?;
+    assert!(piecrust_sandbox::remove(&directory, patience).is_err());
+    assert!(machine.exists("app/session"));
+    Ok(())
+}
+
+/// Whether nobody holds the pipe any more.
+fn gone(mut pipe: &File) -> Tried<bool> {
+    match pipe.read(&mut [0]) {
+        Ok(0) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
+        other => Err(said(other)),
+    }
+}
+
+#[test]
+fn cp08_command_that_left_its_session_lives_on_after_an_abort() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let mut pipes = Vec::new();
+    for name in ["own", "before", "after"] {
+        pipes.push(named_pipe(&machine, &format!("ws/{name}"))?);
+    }
+    // One in the program's own session, one that was left on purpose, and then what a run that is
+    // stopped can leave: a process whose first thread has ended, one that is stopped, and a
+    // swarm that starts itself anew. All of it is there before the script says so.
+    let script = r#"
+        exec 9<> own; sleep 1000 &
+        exec 9<> before; setsid sh -c 'echo > left; exec sleep 1000' &
+        exec 9>&-; while [ ! -e left ]; do :; done; echo ready; read line
+        exec 9<> after; setsid /usr/bin/python3 -c '
+import ctypes, os, platform, signal, threading, time
+def leaderless():
+    while b") Z" not in open("/proc/%d/stat" % os.getpid(), "rb").read(): pass
+    os.write(there, b"x"); time.sleep(1000)
+heard, there = os.pipe()
+if os.fork() == 0:
+    os.setsid(); threading.Thread(target=leaderless).start()
+    ctypes.CDLL(None).syscall({"x86_64": 60}.get(platform.machine(), 93), 0)
+os.read(heard, 1)
+stopped = os.fork()
+if stopped == 0:
+    os.setsid(); os.kill(os.getpid(), signal.SIGSTOP)
+os.waitpid(stopped, os.WUNTRACED)
+print("ready", flush=True)
+while True:
+    if os.fork(): os._exit(0)
+    time.sleep(0.001)' &
+        exec 9>&-; read line; echo ready; read line"#;
+    let mut running = machine.start(&machine.policy("")?, script)?;
+    ready(&mut running)?;
+    let open = |pipe: &PathBuf| {
+        let mut options = OpenOptions::new();
+        let opened = options.read(true).custom_flags(libc::O_NONBLOCK).open(pipe);
+        opened.map_err(said)
+    };
+    let mut go = running.stdin.take().ok_or("no stdin")?;
+    running.settle(Settle::Nothing)().map_err(said)?;
+    go.write_all(b"go\n").map_err(said)?;
+    ready(&mut running)?;
+    let [own, before, after] = [0, 1, 2].map(|index| open(&pipes[index]));
+    let (own, before, after) = (own?, before?, after?);
+    assert_eq!([gone(&own)?, gone(&before)?, gone(&after)?], [false; 3]);
+
+    running.settle(Settle::New)().map_err(said)?;
+    assert_eq!(
+        [&own, &before, &after].map(gone),
+        [Ok(false), Ok(false), Ok(true)]
+    );
+    running.settle(Settle::All)().map_err(said)?;
+    assert_eq!([&own, &before].map(gone), [Ok(false), Ok(true)]);
+    // The program itself has noticed nothing.
+    go.write_all(b"go\n").map_err(said)?;
+    ready(&mut running)?;
+    assert_eq!(running.end().map_err(said)?, Ended::Exited(137));
+    assert!(gone(&own)?);
     Ok(())
 }

@@ -154,7 +154,7 @@ pub use inside::inside;
 #[cfg(target_os = "linux")]
 pub use linux::{
     Brought, Cleared, Commits, Kept, Landed, NotBrought, RuleGroup, Running, check, clear,
-    harden_process, inside, refusal_without,
+    harden_process, inside, refusal_without, remove,
 };
 #[cfg(target_os = "macos")]
 pub use remove::remove;

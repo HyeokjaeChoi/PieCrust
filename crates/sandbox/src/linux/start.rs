@@ -3,12 +3,14 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, PipeReader, PipeWriter, Read, Write};
-use std::net::{Ipv4Addr, TcpListener};
+use std::io::{self, PipeReader, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, TcpListener};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread;
 use std::time::Duration;
@@ -22,7 +24,7 @@ use super::relay::Relay;
 use super::repository::{Fixed, Repository};
 use super::scan::{Found, scan};
 use super::{RuleGroup, inside, mounts, read_all, seccomp};
-use crate::{Ended, Inputs, Refusal, os};
+use crate::{Ended, Inputs, Refusal, Settle, os};
 
 /// The one place that the AppArmor profile of Ubuntu allows it.
 const BWRAP: &str = "/usr/bin/bwrap";
@@ -30,6 +32,10 @@ const BWRAP: &str = "/usr/bin/bwrap";
 const PROBE_TIME: Duration = Duration::from_secs(30);
 /// How long the end of a session may take before `bwrap` itself is killed.
 const END_TIME: Duration = Duration::from_secs(10);
+
+/// How long the watcher gets to settle. It takes some milliseconds, and as long as it needs when
+/// code inside forks without end.
+const ANSWER_TIME: Duration = Duration::from_secs(5);
 
 /// Proof that the sandbox for these inputs is whole: it is there, was tried, and waits. Starts one
 /// program in it. Dropping it ends the sandbox.
@@ -53,7 +59,9 @@ pub struct Running {
     gone: Receiver<io::Result<ExitStatus>>,
     ended: Option<Ended>,
     /// The first process inside ends, and with it all others, once this closes.
-    lifeline: Option<PipeWriter>,
+    lifeline: Arc<UnixStream>,
+    /// Gets what `bwrap` says about the first process inside. `bwrap` dies if this closes before.
+    information: Option<PipeReader>,
     relay: Option<Relay>,
 }
 
@@ -121,7 +129,7 @@ fn text(path: &Path) -> Result<&str, Refusal> {
 }
 
 /// A name that code inside an earlier sandbox could not have guessed and taken.
-fn unguessable() -> String {
+pub(super) fn unguessable() -> String {
     format!("{:016x}", RandomState::new().hash_one(0_u8))
 }
 
@@ -396,7 +404,7 @@ fn cleared(
     let mut words = vec![OsStr::new("try"), OsStr::new(&tag)];
     words.extend(attempts.iter().map(OsString::as_os_str));
     let probe = inside::order(OsStr::new(helper), &words, &[]).map_err(no_sandbox)?;
-    let (mut running, information) = start(&options, &ports, helper).map_err(no_sandbox)?;
+    let mut running = start(&options, &ports, helper).map_err(no_sandbox)?;
     running.relay = Some(relay);
     let report = match running.report(probe) {
         Ok(report) => report,
@@ -407,7 +415,7 @@ fn cleared(
     let permit = located
         .judged(inputs, &report, |observed| launch::decide(policy, observed))
         .and_then(|permit| {
-            let first = first_process(information).map_err(no_sandbox)?;
+            let first = running.first_process().map_err(no_sandbox)?;
             let inside = fs::read(format!("/proc/{first}/mountinfo")).map_err(no_sandbox)?;
             let outside = fs::read("/proc/self/mountinfo").map_err(no_sandbox)?;
             mounts::check(&options.mounts, &inside, &outside).map_err(Refusal::Moved)?;
@@ -625,21 +633,6 @@ fn no_report(mut running: Running, error: &io::Error) -> Refusal {
     }
 }
 
-/// The number that the first process inside has outside. `bwrap` writes it before it mounts.
-fn first_process(information: PipeReader) -> io::Result<u32> {
-    let mut said = String::new();
-    information.take(4096).read_to_string(&mut said)?;
-    said.split_once("\"child-pid\":")
-        .and_then(|(_, number)| {
-            number
-                .trim_start()
-                .split(|c: char| !c.is_ascii_digit())
-                .next()
-        })
-        .and_then(|number| number.parse().ok())
-        .ok_or_else(|| io::Error::other("bwrap did not name the first process"))
-}
-
 /// Whether this system lets `bwrap` make the two namespaces that nothing here can do without.
 #[expect(
     clippy::disallowed_methods,
@@ -673,16 +666,16 @@ pub(super) fn launch(
     environment: &[(&str, &str)],
 ) -> io::Result<Running> {
     let order = inside::order(program, arguments, environment)?;
-    let (mut running, _) = start(options, ports, helper)?;
+    let mut running = start(options, ports, helper)?;
     running.tell(&0_u32.to_ne_bytes())?;
     running.tell(&order)?;
     Ok(running)
 }
 
-/// Makes a sandbox of these options. The watcher in it waits for the probe and the program. The
-/// pipe gets what `bwrap` says about the first process inside.
-fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<(Running, PipeReader)> {
-    let (reader, writer) = io::pipe()?;
+/// Makes a sandbox of these options. The watcher in it waits for the probe and the program.
+fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<Running> {
+    let (lifeline, theirs) = UnixStream::pair()?;
+    lifeline.set_read_timeout(Some(ANSWER_TIME))?;
     let (information, informing) = io::pipe()?;
     let words = os::in_memory(&options.words)?;
     let filter = os::in_memory(&seccomp::filter())?;
@@ -691,7 +684,7 @@ fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<(Running,
         reason = "this crate is the one that starts the sandbox"
     )]
     let mut command = Command::new(BWRAP);
-    let mut descriptors = vec![reader.as_raw_fd(), words.as_raw_fd(), informing.as_raw_fd()];
+    let mut descriptors = vec![theirs.as_raw_fd(), words.as_raw_fd(), informing.as_raw_fd()];
     if options.filtered {
         descriptors.push(filter.as_raw_fd());
         command.args(["--seccomp", &filter.as_raw_fd().to_string()]);
@@ -700,7 +693,7 @@ fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<(Running,
     command
         .args(["--info-fd", &informing.as_raw_fd().to_string()])
         .args(["--args", &words.as_raw_fd().to_string(), "--", helper])
-        .args(["watch", &reader.as_raw_fd().to_string(), &ports.join(",")])
+        .args(["watch", &theirs.as_raw_fd().to_string(), &ports.join(",")])
         .env_clear()
         .current_dir("/")
         .stdin(Stdio::piped())
@@ -720,7 +713,7 @@ fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<(Running,
                 Ok((child, handle))
             });
             // These are for `bwrap` alone.
-            drop((reader, words, filter, informing));
+            drop((theirs, words, filter, informing));
             match child {
                 Ok((mut child, handle)) => {
                     let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -734,17 +727,17 @@ fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<(Running,
     let (bwrap, (stdin, stdout, stderr)) = start
         .recv()
         .map_err(|_| io::Error::other("the thread of the sandbox is gone"))??;
-    let running = Running {
+    Ok(Running {
         stdin,
         stdout,
         stderr,
         bwrap,
         gone,
         ended: None,
-        lifeline: Some(writer),
+        lifeline: Arc::new(lifeline),
+        information: Some(information),
         relay: None,
-    };
-    Ok((running, information))
+    })
 }
 
 impl Cleared {
@@ -790,22 +783,36 @@ impl Cleared {
 
 impl Running {
     fn tell(&mut self, order: &[u8]) -> io::Result<()> {
-        let ended = || io::Error::from(io::ErrorKind::BrokenPipe);
-        self.lifeline.as_mut().ok_or_else(ended)?.write_all(order)
+        (&*self.lifeline).write_all(order)
+    }
+
+    /// The number that the first process inside has outside. `bwrap` writes it before it mounts.
+    fn first_process(&mut self) -> io::Result<u32> {
+        let mut said = String::new();
+        if let Some(information) = self.information.take() {
+            information.take(4096).read_to_string(&mut said)?;
+        }
+        said.split_once("\"child-pid\":")
+            .and_then(|(_, number)| {
+                number
+                    .trim_start()
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+            })
+            .and_then(|number| number.parse().ok())
+            .ok_or_else(|| io::Error::other("bwrap did not name the first process"))
     }
 
     /// Has the watcher run the probe, and returns what that reported, cut off just beyond the
     /// length that `launch` reads. Only PieCrust's own programs have run inside by then.
     fn report(&mut self, probe: Vec<u8>) -> io::Result<Vec<u8>> {
         let gone = || io::Error::from(io::ErrorKind::BrokenPipe);
-        let mut lifeline = self.lifeline.as_ref().ok_or_else(gone)?.try_clone()?;
+        let lifeline = Arc::clone(&self.lifeline);
         let mut stdout = self.stdout.take().ok_or_else(gone)?;
         let (tell, told) = sync_channel(1);
         // On a thread of its own, because a pipe has no time limit.
         thread::Builder::new().spawn(move || {
-            let sent = lifeline.write_all(&probe);
-            drop(lifeline);
-            let read = sent.and_then(|()| {
+            let read = (&*lifeline).write_all(&probe).and_then(|()| {
                 let mut report = Vec::new();
                 let mut part = [0; 4096];
                 // The watcher writes an empty line after it, and then nothing until it is told.
@@ -847,11 +854,27 @@ impl Running {
         Ok(ended)
     }
 
+    /// Call it whenever the program has come to rest, and run what it returns off the runtime
+    /// before the program gets anything new to do. First everything dies that `ends` names. What
+    /// is inside after that counts as left there on purpose. Processes that never left the
+    /// program's own session are the program's.
+    ///
+    /// Fails when the watcher does not answer in time, or could not kill it all and has ended the
+    /// session. End the session then.
+    pub fn settle(&self, ends: Settle) -> impl FnOnce() -> io::Result<()> + Send + use<> {
+        let lifeline = Arc::clone(&self.lifeline);
+        move || {
+            (&*lifeline).write_all(&[ends as u8])?;
+            (&*lifeline).read_exact(&mut [0])
+        }
+    }
+
     /// Ends the session now: every process inside is killed, then this returns.
     pub fn end(mut self) -> io::Result<Ended> {
         // First the way out, so that nothing uses it while the rest takes its time.
         self.relay = None;
-        self.lifeline = None;
+        // Closes it for a `settle` that still waits as well. It fails if the watcher is gone.
+        drop(self.lifeline.shutdown(Shutdown::Both));
         self.stdin = None;
         if self.ended.is_none()
             && let Err(_late) = self.gone.recv_timeout(END_TIME).map(|status| {
@@ -868,5 +891,12 @@ impl Running {
             self.ended = Some(Ended::SurvivorsPossible);
         }
         Ok(self.ended.unwrap_or(Ended::SurvivorsPossible))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // A `settle` that nobody has run yet holds the lifeline as well.
+        drop(self.lifeline.shutdown(Shutdown::Both));
     }
 }

@@ -63,6 +63,12 @@ pub(crate) fn kill(process: &OwnedFd) -> io::Result<()> {
     }
 }
 
+/// Sends a signal to a process of this PID namespace.
+pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
+    // SAFETY: kill takes two integers and touches no memory.
+    done(unsafe { libc::kill(pid, signal) })
+}
+
 /// Waits for any child of this process and returns its pid and exit code: 128 and the signal
 /// for one that a signal ended.
 pub(crate) fn wait_any() -> io::Result<(i32, i32)> {
@@ -116,14 +122,14 @@ pub(crate) fn hand_over(command: &mut Command, descriptors: Vec<RawFd>) {
 }
 
 /// Takes the descriptor that `hand_over` left under this number, as a copy that no child
-/// inherits. Only a pipe tells when its other end is gone.
+/// inherits. Only a socket tells when its other end is gone and takes an answer.
 pub(crate) fn inherited(descriptor: RawFd) -> io::Result<File> {
     // SAFETY: F_GETFD takes no argument and touches no memory.
     done(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
     // SAFETY: the descriptor is open, and the watcher does this first, once, with the number
     // that its launcher left for it, so nothing else in the process owns it.
     let inherited = unsafe { File::from_raw_fd(descriptor) };
-    if !inherited.metadata()?.file_type().is_fifo() {
+    if !inherited.metadata()?.file_type().is_socket() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     inherited.try_clone()

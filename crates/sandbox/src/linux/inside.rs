@@ -4,7 +4,8 @@
 //! tells it, and ends the session. First that is the probe, `try <tag> <attempt>...`, a program
 //! like any other in there: it tries each thing and writes one line `name=outcome` for `launch`
 //! to judge. Then the watcher writes an empty line and waits. The program of the session comes
-//! only if the host is satisfied, and so runs in the very sandbox that was tried.
+//! only if the host is satisfied, and so runs in the very sandbox that was tried. After that the
+//! lifeline carries what `Running::settle` asks for, and the answers.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -16,12 +17,12 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::sync_channel;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_policy::launch::Outcome;
 
 use super::relay;
-use crate::os;
+use crate::{Settle, os};
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
 const MISUSED: u8 = 78;
@@ -32,6 +33,10 @@ const KILLED: i32 = 128 + libc::SIGKILL;
 /// Processes and threads that a session has at once. `make` with a job for each of 128 cores
 /// and a linker with 16 threads in each stays below half of it.
 const PROCESSES: libc::rlim_t = 8192;
+
+/// How long the watcher kills what is to die before it ends the session instead. The host waits
+/// a little longer for its answer.
+const SETTLE_TIME: Duration = Duration::from_secs(3);
 
 #[doc(hidden)]
 pub fn inside() -> ExitCode {
@@ -178,12 +183,13 @@ fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
     }
     let (tell, orders) = sync_channel(1);
     let listening = thread::Builder::new().spawn(move || {
-        while let Ok(order) = receive(&mut lifeline) {
-            if tell.send(order).is_err() {
-                break;
-            }
+        // The probe and the program.
+        let told =
+            (0..2).all(|_| receive(&mut lifeline).is_ok_and(|order| tell.send(order).is_ok()));
+        if told {
+            settle(&mut lifeline);
         }
-        // Every writer is gone, or never made sense.
+        // The host has closed its end, is gone, or never made sense.
         #[expect(
             clippy::exit,
             clippy::disallowed_methods,
@@ -207,6 +213,71 @@ fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
         }
     }
     code
+}
+
+/// Does what `Running::settle` asks for, as long as it asks: each byte is a [`Settle`], and goes
+/// back when all is done.
+fn settle(lifeline: &mut File) {
+    // The program is in the session of this process. It starts each command in a session of its
+    // own, and all that comes of the command stays in that one, unless it opens another: then
+    // that one was not there before either.
+    let Some((_, own)) = state("self") else {
+        return;
+    };
+    let mut settled = Vec::new();
+    let mut ends = [0_u8];
+    while lifeline.read_exact(&mut ends).is_ok() {
+        let new_only = ends == [Settle::New as u8];
+        let ended = ends == [Settle::Nothing as u8]
+            || end_all(|session| session == own || new_only && settled.contains(&session));
+        settled = others().map(|(_, session)| session).collect();
+        // Something keeps coming back: then the session ends.
+        if !ended || lifeline.write_all(&ends).is_err() {
+            return;
+        }
+    }
+}
+
+/// Whether a process lives, and its session. A process whose first thread has ended counts as
+/// dead for `ps`, and its other threads run on.
+fn state(pid: &str) -> Option<(bool, i32)> {
+    let said = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    // The process chooses its name, which stands in brackets before all this.
+    let said = said.rsplit(|byte| *byte == b')').next()?;
+    let mut fields = str::from_utf8(said).ok()?.split_ascii_whitespace();
+    let dead = matches!(fields.next()?, "Z" | "X");
+    let session = fields.nth(2)?.parse().ok()?;
+    let threads: u32 = fields.nth(13)?.parse().ok()?;
+    Some((!dead || threads > 1, session))
+}
+
+/// Every living process inside but this one, with its session.
+fn others() -> impl Iterator<Item = (i32, i32)> {
+    let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+    entries.filter_map(|entry| {
+        let name = entry.file_name();
+        let pid: i32 = name.to_str()?.parse().ok()?;
+        let (lives, session) = state(name.to_str()?)?;
+        (pid != 1 && lives).then_some((pid, session))
+    })
+}
+
+/// Stops, then kills, every other process whose session need not be spared, until none is left. A
+/// stopped process cannot fork. One that forked just before is gone in the next round, and its
+/// child is seen in it.
+fn end_all(spare: impl Fn(i32) -> bool) -> bool {
+    let until = Instant::now() + SETTLE_TIME;
+    let signalled = |signal| {
+        others()
+            .filter(|(pid, session)| !spare(*session) && os::signal(*pid, signal).is_ok())
+            .count()
+    };
+    while signalled(libc::SIGSTOP) + signalled(libc::SIGKILL) > 0 {
+        if Instant::now() > until {
+            return false;
+        }
+    }
+    true
 }
 
 /// How the sandbox answers what it closes: not permitted, read-only, or not there at all.

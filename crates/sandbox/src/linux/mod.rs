@@ -13,6 +13,7 @@ mod inside;
 mod mounts;
 mod options;
 mod relay;
+mod remove;
 mod repository;
 mod scan;
 mod seccomp;
@@ -20,6 +21,7 @@ mod start;
 
 pub use bring_out::{Brought, Commits, Kept, Landed, NotBrought};
 pub use inside::inside;
+pub use remove::remove;
 pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
 
 /// One part of the sandbox. The probe must notice the loss of each.
