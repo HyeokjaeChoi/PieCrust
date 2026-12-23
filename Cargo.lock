@@ -447,6 +447,8 @@ version = "0.0.0"
 dependencies = [
  "piecrust-core",
  "piecrust-pi",
+ "rcgen",
+ "rustls",
  "serde_json",
 ]
 
