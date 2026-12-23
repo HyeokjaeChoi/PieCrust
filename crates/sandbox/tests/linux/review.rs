@@ -220,31 +220,35 @@ fn cp04_session_beside_this_one_has_another_place_mounted() -> Tried {
     machine.host("cp -a \"$ROOT/ses\" \"$ROOT/ses2\"")?;
     let policy = machine.policy("")?;
     let beside = r#"exec /usr/bin/python3 -c '
-import ctypes, os
+import ctypes, os, random, time
 libc = ctypes.CDLL(None)
 os.makedirs("x/.git"); os.symlink("../../home/.ssh", "x/other")
 print("ready", flush=True)
-while True: libc.renameat2(-100, b"x/.git", -100, b"x/other", 2)'"#;
+while True:
+    libc.renameat2(-100, b"x/.git", -100, b"x/other", 2)
+    time.sleep(random.uniform(0, 0.002))'"#;
     let mut first = machine.start(&policy, beside)?;
     ready(&mut first)?;
     machine.inputs = Inputs {
         session_dir: machine.root.join("ses2"),
         ..machine.inputs.clone()
     };
-    let (mut started, mut reached) = (0, 0);
-    for _ in 0..60 {
+    let (mut started, mut ended, mut reached) = (0, 0, 0);
+    for _ in 0..200 {
         let Ok(cleared) = machine.clear(&policy) else {
             continue;
         };
         started += 1;
         let script = "cat x/.git/key x/other/key; echo fine";
         if let Ok(ran) = finish(machine.begin(cleared, script)?, "") {
+            ended += usize::from(ran.stdout.contains("fine"));
             reached += usize::from(ran.stdout.contains(SECRET));
         }
     }
     first.end().map_err(said)?;
-    assert_eq!((reached, started > 0), (0, true), "of {started} sessions");
-    eprintln!("RACE {started} of 60 sessions were cleared");
+    let told = format!("RACE {started} cleared, {ended} ended well");
+    assert_eq!((reached, ended > 0), (0, true), "{told}");
+    eprintln!("{told}");
     // The twin: the host follows the link.
     let outside = machine.outside("cat x/.git/key x/other/key 2>/dev/null")?;
     assert_eq!(outside, SECRET);
