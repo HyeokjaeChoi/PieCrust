@@ -115,9 +115,14 @@ impl DotGit {
     }
 }
 
-/// Makes what covers the `.git` folder of another repository: one without commits, that finds
-/// nothing new around it. Where an index has a link to a folder, git ends at a `.git` that is no
-/// repository, and otherwise it takes the files for the workspace's.
+/// Where the sandbox finds the [`cover`].
+pub(super) const COVER: &str = "/run/piecrust/cover";
+/// In it, what covers a `.git` that is a file.
+pub(super) const COVER_FILE: &str = "gitfile";
+
+/// Makes what covers the `.git` of another repository: one without commits, that finds nothing new
+/// around it. Where an index has a link to a folder, git ends at a `.git` that is no repository,
+/// and otherwise it takes the files for the workspace's.
 pub(super) fn cover(session_dir: &Path) -> io::Result<PathBuf> {
     let cover = session_dir.join("cover");
     let mut folder = DirBuilder::new();
@@ -127,6 +132,7 @@ pub(super) fn cover(session_dir: &Path) -> io::Result<PathBuf> {
     }
     write(&cover.join("HEAD"), "ref: refs/heads/closed\n")?;
     write(&cover.join("info/exclude"), "*\n")?;
+    write(&cover.join(COVER_FILE), &format!("gitdir: {COVER}\n"))?;
     Ok(cover)
 }
 

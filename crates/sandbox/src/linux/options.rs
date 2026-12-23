@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use piecrust_policy::Policy;
 
 use super::RuleGroup;
-use super::git::DotGit;
+use super::git::{COVER, COVER_FILE, DotGit};
 use super::mounts::Mount;
 use super::relay::Relay;
 use super::scan::{Found, parents};
@@ -239,16 +239,15 @@ impl Options {
         if with(RuleGroup::Git) {
             dot_git.show(&mut options);
         }
+        options.bind_read_only(places.cover, COVER);
         if with(RuleGroup::NestedGit) {
             for path in &found.fixed {
                 options.bind_read_only(path, path);
             }
+            // The one of a submodule or a linked worktree is a file.
+            let file = places.cover.join(COVER_FILE);
             for path in &found.repositories {
-                if path.is_dir() {
-                    options.bind_read_only(places.cover, path);
-                } else {
-                    options.hide(path);
-                }
+                options.bind_read_only(if path.is_dir() { places.cover } else { &file }, path);
             }
         }
         // From here on nothing is bound that could uncover what these hide.

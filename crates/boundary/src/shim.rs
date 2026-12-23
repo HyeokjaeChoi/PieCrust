@@ -66,9 +66,9 @@ done
 case $folder in
   "$workspace") ;;
   "$workspace"/*)
-    # Linux covers the closed ones with a folder that cannot be written, or with a device. The
-    # session itself can make others there. On macOS all are closed.
-    if [ -n "$session" ] || [ -c "$folder/.git" ] || [ ! -w "$folder/.git" ]; then
+    # Linux covers the closed ones with what cannot be written. The session itself can make
+    # others there. On macOS all are closed.
+    if [ -n "$session" ] || [ ! -w "$folder/.git" ]; then
       closed repository
     fi
     exec "$real" "$@"

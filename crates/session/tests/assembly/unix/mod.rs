@@ -100,6 +100,7 @@ tests! {
         cp04_ordinary_git_work_inside_is_refused
         cp04_ordinary_git_work_in_a_linked_worktree_is_refused
         cp04_session_in_a_linked_worktree_moves_the_main_checkout
+        cp04_files_of_a_linked_worktree_are_committed_as_the_workspaces
         cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces
         cp04_workspace_with_quotes_in_its_name_runs_a_command
         cp04_session_without_git_shows_another_repository_or_is_not_explained

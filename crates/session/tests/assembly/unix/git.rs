@@ -601,6 +601,27 @@ pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tr
     Ok(())
 }
 
+/// git would take them for the workspace's, if it could not see that they are another checkout's.
+pub(crate) fn cp04_files_of_a_linked_worktree_are_committed_as_the_workspaces() -> Tried {
+    let machine = Machine::new()?;
+    machine.host("git worktree add -q tree; echo new > tree/new; echo mine > mine")?;
+    let add = "git add -A 2> /dev/null && echo added; git add tree/new tree/plain 2> /dev/null
+               git diff --cached --name-only; git status --porcelain; cat tree/new; git -C tree log 2>&1";
+    let closed = format!(
+        "PieCrust: git does not work in the repository {} in this session, because its settings \
+         can hold a password\n",
+        machine.workspace.join("tree").display()
+    );
+    let ran = machine.run(add)?;
+    let expected = format!("?? mine\n?? tree/\nnew\n{closed}");
+    same("a worktree", ran.stdout, expected)?;
+    // The twin: one that the user has told git to pass over is in nobody's way.
+    machine.host("echo tree >> .git/info/exclude")?;
+    let ran = machine.run(add)?;
+    let expected = format!("added\nmine\nA  mine\nnew\n{closed}");
+    same("an ignored one", ran.stdout, expected)
+}
+
 pub(crate) fn cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces() -> Tried {
     let machine = Machine::new()?;
     machine.host(

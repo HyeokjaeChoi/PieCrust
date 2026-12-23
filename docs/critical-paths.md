@@ -198,6 +198,8 @@ M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운�
 | CP-04 | `cp04_garbage_collection_on_the_host_breaks_the_session` | macos |
 | CP-04 | `cp04_garbage_collection_on_the_host_breaks_the_session` | linux |
 | CP-04 | `cp04_git_directory_is_made_where_the_sandbox_writes` | macos |
+| CP-04 | `cp04_files_of_a_linked_worktree_are_committed_as_the_workspaces` | macos |
+| CP-04 | `cp04_files_of_a_linked_worktree_are_committed_as_the_workspaces` | linux |
 | CP-04 | `cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces` | macos |
 | CP-04 | `cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces` | linux |
 | CP-04 | `cp04_git_that_reads_the_directory_of_a_session_reaches_the_host` | macos |
