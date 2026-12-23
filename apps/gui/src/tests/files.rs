@@ -65,7 +65,7 @@ fn cp12_gui_file_cannot_be_found_read_or_named_in_a_message() {
         ui.click("button", "expression.rs, 고침");
         assert!(ui.shows("파일을 읽는 중입니다"));
         let file = Ask::File(path("src/parser/expression.rs"));
-        assert_eq!(ui.answer(), [file.clone()]);
+        assert_eq!(ui.answer(), std::slice::from_ref(&file));
         assert!(ui.shows("use crate::lexer::{Lexer, Token};") && ui.shows(" 3"));
         assert!(!ui.shows("파일을 읽는 중입니다"));
         // What a run changed comes by itself, and only what is on the page is asked for.

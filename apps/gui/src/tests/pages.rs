@@ -1,4 +1,5 @@
 use piecrust_client::approval::{Ending, Event as Decision};
+use piecrust_core::status::{Effort, Order, Report, Retry};
 
 use super::*;
 
@@ -244,6 +245,55 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     // It is of one session.
     ui.update(attached(2, "~/work/site", Session::default()));
     assert!(!ui.shows("macOS Seatbelt"));
+}
+
+#[test]
+fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
+    const USAGE: &str = "토큰과 비용, 컨텍스트 24%";
+    let mut ui = Ui::new(USUAL);
+    assert!(!ui.shows("Claude"));
+    ui.events(fixtures::status());
+    ui.click("button", USAGE);
+    assert!(ui.shows("안에서 온 내용") && ui.shows("비용 $0.41"));
+    ui.press(Key::Escape);
+    assert!(!ui.shows("비용 $"));
+    ui.click("button", "모델, Claude Sonnet 4.6");
+    ui.click("menuitemradio", "Claude Opus 5.5");
+    let opus = Order::Model("claude-opus-5-5".into());
+    assert_eq!(ui.sent(), [Command::Order(opus)]);
+    assert!(!ui.shows("Opus"));
+    ui.click("button", "추론 강도, 추론 중간");
+    ui.click("menuitemradio", "높음");
+    let high = Order::Effort(Effort::High);
+    assert_eq!(ui.sent(), [Command::Order(high)]);
+
+    ui.click("button", USAGE);
+    ui.click("menuitem", "대화 압축");
+    assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
+    ui.events([Event::Ordered(Order::Compact)]);
+    assert!(ui.shows("요약하는 중"));
+    // Nothing that is written now is lost, or taken for a part of the old conversation.
+    ui.click("textbox", "메시지");
+    ui.write("다음 일");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert_eq!(ui.window.state.draft(), "다음 일");
+    ui.press(Key::Escape);
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+
+    let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
+    ui.events(fixtures::status());
+    let retry = Retry {
+        attempt: 2,
+        most: 3,
+        reason: Text::new("529"),
+    };
+    ui.events([Event::Reported(Report::Retrying(retry))]);
+    assert!(ui.shows("다시 묻는 중 2/3"));
+    // A compaction would end the run.
+    ui.click("button", USAGE);
+    ui.click("menuitem", "대화 압축");
+    assert_eq!(ui.sent(), []);
 }
 
 #[test]

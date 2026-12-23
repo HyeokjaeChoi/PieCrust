@@ -512,7 +512,11 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
     let compact = [Effect::Order(Order::Compact)];
     assert_eq!(order(&mut session, Order::Compact), compact);
     // Before the harness has said a word of it.
-    assert!(!session.takes_prompts());
+    assert!(!session.takes_prompts() && session.works());
+    assert_eq!(
+        session.status().work().as_deref(),
+        Some("앞의 대화를 요약하는 중")
+    );
     assert_eq!(step(&mut session, Event::Submit("p".into())), []);
     assert_eq!(order(&mut session, Order::Compact), []);
     report(&mut session, Report::Compacting(Compacting::Ordered));
@@ -529,7 +533,8 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
         lines(&session),
         ["notice 앞의 대화를 요약해 줄였습니다. 전 48.2k 토큰, 지금 약 6.1k"]
     );
-    assert!(session.takes_prompts());
+    assert!(session.takes_prompts() && !session.works());
+    assert_eq!(session.status().work(), None);
 
     let failed = Report::Compacted(Compacted::Failed("too small".into()));
     order(&mut session, Order::Compact);
@@ -542,6 +547,7 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
     // The harness never says that it is over.
     order(&mut session, Order::Compact);
     assert_eq!(step(&mut session, Event::Abort), [Effect::SendAbort]);
+    assert!(!session.works(), "it is being stopped");
     step(&mut session, Event::AbortConfirmed);
     assert_eq!(session.turn(), Turn::Idle);
     assert!(session.takes_prompts());
@@ -549,8 +555,9 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
     // One that the harness begins by itself belongs to a run, and prompts wait for that.
     step(&mut session, Event::RunStarted);
     report(&mut session, Report::Compacting(Compacting::Full));
-    assert!(session.takes_prompts());
+    assert!(session.takes_prompts() && session.works());
     step(&mut session, Event::HarnessExited);
+    assert!(!session.works());
     assert_eq!(session.status().compacting, None);
 }
 
@@ -569,6 +576,8 @@ fn cp16_status_stays_after_what_it_tells_of() {
     ] {
         report(&mut session, Report::Retrying(retry.clone()));
         assert_eq!(session.status().retry, Some(retry.clone()));
+        let work = session.status().work();
+        assert_eq!(work.as_deref(), Some("모델에 다시 묻는 중 1/3"));
         step(&mut session, ends);
         assert_eq!(session.status().retry, None);
     }
@@ -600,6 +609,34 @@ fn cp16_number_of_tokens_or_price_is_misread() {
     assert_eq!(percent(Some(50_100), 200_000), Some(25));
     assert_eq!(percent(Some(1), 0), None);
     assert_eq!(percent(None, 200_000), None);
+    let mut usage = Usage {
+        input: 1_000,
+        output: 2,
+        cache_read: 3,
+        cache_write: 4,
+        cost: 5_000_000,
+        context: Some(Context {
+            tokens: Some(50_100),
+            window: 200_000,
+        }),
+    };
+    assert_eq!(
+        usage.lines(),
+        [
+            "컨텍스트 25%, 200.0k 토큰 중 50.1k",
+            "입력 1.0k, 출력 2",
+            "캐시 읽기 3, 쓰기 4",
+            "비용 $5.00, pi가 셈한 값"
+        ]
+    );
+    // After a compaction.
+    let window = 200_000;
+    let tokens = None;
+    usage.context = Some(Context { tokens, window });
+    assert!(usage.lines()[0].contains("다음 답이 오면"));
+    assert!(!usage.lines()[0].contains('%'));
+    usage.context = None;
+    assert_eq!(usage.lines().len(), 3);
 }
 
 #[test]

@@ -199,6 +199,9 @@ impl Chat {
             return reply;
         }
         match session.turn() {
+            Turn::Idle if !session.takes_prompts() => {
+                Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
+            }
             Turn::Idle | Turn::Waiting | Turn::Running => {
                 Reply::Send(Command::Submit(self.draft.text().to_owned()))
             }

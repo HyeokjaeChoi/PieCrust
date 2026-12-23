@@ -296,7 +296,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
                 .child(more(app, k, layers))
                 .children(last.map(|last| opener(app, k, last))),
         )
-        .child(chat::view(&app.chat, app.waited, k, App::chat_port()).grow(1.0))
+        .child(chat::view(&app.chat, app.waited, k, App::chat_port(), layers).grow(1.0))
 }
 
 /// What is needed now and then, and what ends something, out of the way of what is needed often.

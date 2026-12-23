@@ -20,6 +20,12 @@ impl Scroll {
         self.top = self.top.min(self.last());
     }
 
+    /// Moves no further than it takes to have this row on the screen. After [`fit`](Self::fit).
+    pub(crate) fn show(&mut self, row: usize) {
+        let first = (row + 1).saturating_sub(self.height);
+        self.top = self.top.clamp(first, row.max(first));
+    }
+
     fn last(&self) -> usize {
         self.rows.saturating_sub(self.height)
     }

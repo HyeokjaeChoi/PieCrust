@@ -310,6 +310,21 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .child(chevron(k, open))
 }
 
+/// A button among small words, which it looks like until the pointer is on it.
+pub(crate) fn quiet(k: &Kit, name: String, words: String) -> El {
+    row()
+        .role("button")
+        .label(name)
+        .focusable(true)
+        .press_on_return()
+        .h(theme::QUIET)
+        .px(theme::S2)
+        .center_y()
+        .radius(k.radius.sm)
+        .hover(k.c.hover)
+        .child(label(words, theme::SMALL, k.c.text_muted))
+}
+
 /// A line of the column at the side: what it opens, in one line.
 pub(crate) fn side_row(k: &Kit, name: impl Into<String>) -> El {
     row()

@@ -207,8 +207,7 @@ impl App {
 
     /// Whether there is work that a key can stop.
     fn is_busy(&self) -> bool {
-        self.link() == State::Attached
-            && matches!(self.session.turn(), Turn::Waiting | Turn::Running)
+        self.link() == State::Attached && self.session.works()
     }
 
     fn has_ended(&self) -> bool {
@@ -534,6 +533,7 @@ impl App {
     fn run(&mut self, entry: &'static Entry) {
         match entry.does {
             Does::Go(place) => self.go(place),
+            Does::Send(command) => self.obey(Reply::Send(command())),
             Does::Open(overlay) => {
                 self.over = Some((entry, overlay()));
                 self.page = Page::Over;
@@ -583,6 +583,10 @@ impl App {
             Reply::Send(Command::Ask(ask)) => {
                 self.look_for(ask);
                 self.changed = true;
+            }
+            Reply::Send(Command::Order(order)) => {
+                let sent = self.desk.order(&self.session, order);
+                self.sent(sent);
             }
             Reply::Send(command) => {
                 let submits = matches!(command, Command::Submit(_));
