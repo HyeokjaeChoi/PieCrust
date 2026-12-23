@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const CRATES = {
   'piecrust-core': { deps: ['piecrust-policy'], dev: ['proptest'] },
   'piecrust-pi': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
-  'piecrust-testkit': { deps: ['serde_json'], dev: ['piecrust-core', 'piecrust-pi'] },
+  'piecrust-testkit': { deps: ['serde_json'], dev: ['piecrust-core', 'piecrust-pi', 'piecrust-policy'] },
   'piecrust-policy': { deps: ['toml', 'unicode-normalization'], dev: ['proptest', 'serde_json'] },
   'piecrust-proxy': {
     deps: ['piecrust-policy', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],

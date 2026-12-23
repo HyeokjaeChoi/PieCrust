@@ -12,6 +12,7 @@ serde_json = "1.0.157"
 [dev-dependencies]
 piecrust-core = { path = "../core", version = "0.0.0" }
 piecrust-pi = { path = "../pi", version = "0.0.0" }
+piecrust-policy = { path = "../policy", version = "0.0.0" }
 
 [lints]
 workspace = true
