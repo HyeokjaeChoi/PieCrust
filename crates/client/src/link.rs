@@ -135,8 +135,8 @@ impl Link {
                 seat.connection.send(&ToSession::Submit(text));
                 Ok(())
             }
-            Command::Abort => {
-                self.ask(ToSession::Abort);
+            Command::Abort(run) => {
+                self.ask(ToSession::Abort(run));
                 Ok(())
             }
             Command::End => {
@@ -226,7 +226,9 @@ impl Link {
                 for event in &events {
                     match event {
                         Event::Submit(text) => seat.answered(text),
-                        Event::Abort if seat.asked == Some(ToSession::Abort) => seat.asked = None,
+                        Event::Abort if matches!(seat.asked, Some(ToSession::Abort(_))) => {
+                            seat.asked = None;
+                        }
                         Event::HarnessExited => seat.over = true,
                         _ => {}
                     }
@@ -258,10 +260,14 @@ impl Link {
         let id = seat.connection.id().clone();
         drop(seat.connection);
         if let Some(reached) = self.reach.again(&id).await {
+            let run = reached.whole.as_ref().map(|whole| whole.session.run());
             self.sit(reached).await?;
-            // An abort may act twice so. It must not be lost because the session looks idle now:
-            // only pi says that it is.
-            if let Some(asked) = seat.asked {
+            // An abort whose run is over would hit the next one.
+            let stands = |asked: &ToSession| match asked {
+                ToSession::Abort(meant) => Some(*meant) == run,
+                _ => true,
+            };
+            if let Some(asked) = seat.asked.filter(stands) {
                 self.ask(asked);
             }
             return Ok(true);

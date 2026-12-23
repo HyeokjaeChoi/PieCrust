@@ -136,8 +136,8 @@ pub(crate) struct Place {
 }
 
 /// What the user is told first in every session here, because no [`Place`] is a repository.
-pub(crate) const NO_GIT: &str = "This session has no git: the folder is not the root of a git \
-    repository. Start in the root, or run `git init` here first";
+pub(crate) const NO_GIT: &str = "이 세션에서는 git을 쓸 수 없습니다: 폴더가 git 저장소의 뿌리가 아닙니다. \
+    뿌리에서 시작하거나 여기서 먼저 `git init`을 하세요";
 
 impl Place {
     pub(crate) fn new(

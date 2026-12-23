@@ -83,6 +83,7 @@ tests! {
         cp08_session_gets_a_port_that_a_survivor_knows
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
+        cp08_abort_that_comes_after_its_run_ends_a_server
         cp08_command_that_outran_the_kill_lives_on_after_an_abort
         cp08_abort_does_nothing_while_pi_claims_to_rest
         cp08_stopped_watcher_holds_an_abort

@@ -289,7 +289,7 @@ impl App {
         if !self.chat.is_busy() && self.chat.told.take().is_some() {
             return;
         }
-        let sent = self.desk.stop(self.chat.turn());
+        let sent = self.desk.stop(self.chat.session());
         if sent.is_err() && self.desk.state() == State::Attached && self.chat.turn() == Turn::Idle {
             self.chat
                 .say("멈출 작업이 없습니다. 띄워 둔 서버까지 끝내려면 세션을 종료하세요");

@@ -295,7 +295,7 @@ async fn converse(
                 // Only the first message may be one.
                 ToSession::Hello { .. } => return,
                 ToSession::End => handle.end().await,
-                ToSession::Abort => handle.abort().await,
+                ToSession::Abort(run) => handle.abort_run(run).await,
                 ToSession::Submit(text) => {
                     let taken = if text.len() > MAX_PROMPT {
                         Err(text)

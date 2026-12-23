@@ -101,7 +101,7 @@ impl Left {
         let brought = self.brought.iter().map(|brought| match &self.cut_short {
             Some(git_dir) => {
                 let git_dir = git_dir.display();
-                format!("An earlier session on {git_dir} was cut short. {brought}")
+                format!("{git_dir}에서 일하던 지난 세션이 갑자기 끝났습니다. {brought}")
             }
             None => brought.to_string(),
         });
@@ -121,27 +121,26 @@ impl Disarmed {
         let renamed = self.renamed.iter().map(|Renamed { from, to }| {
             let (from, to) = (quoted(from), quoted(to));
             format!(
-                "A session has made a git repository in your workspace, or changed one. git would \
-                 run what it names, so {from} is {to} now. Give it the old name back if you \
-                 trust the repository."
+                "세션이 워크스페이스에 git 저장소를 만들었거나 고쳤습니다. git은 거기 적힌 명령을 \
+                 돌리므로 {from}의 이름을 {to}로 바꿨습니다. 믿는 저장소라면 이름을 되돌리세요."
             )
         });
         let unchecked = self.unchecked.iter().map(|place| {
             let place = quoted(place);
             format!(
-                "PieCrust could not look for repositories that a session has left in {place}. \
-                 Look there before you run git in it."
+                "세션이 {place}에 저장소를 남겼는지 확인하지 못했습니다. 거기서 git을 쓰기 전에 \
+                 살펴보세요."
             )
         });
         let mut lines: Vec<String> = renamed.take(LINES).collect();
         if let Some(more @ 1..) = self.renamed.len().checked_sub(LINES) {
             lines.push(format!(
-                "The same was done for {more} more. Their new names have \".piecrust-\" in them."
+                "{more}개를 더 바꿨습니다. 새 이름에 \".piecrust-\"가 들어 있습니다."
             ));
         }
         lines.extend(unchecked.take(LINES));
         if let Some(more @ 1..) = self.unchecked.len().checked_sub(LINES) {
-            lines.push(format!("The same goes for {more} more places."));
+            lines.push(format!("확인하지 못한 곳이 {more}개 더 있습니다."));
         }
         lines
     }
@@ -171,18 +170,18 @@ impl fmt::Display for NotRemoved {
         match &self.because {
             Stays::Commits(why) => write!(
                 f,
-                "New commits of a session that is over are not in your repository: {why}. They \
-                 stay in {directory}, and PieCrust tries again when the next session starts."
+                "끝난 세션의 새 commit을 저장소로 옮기지 못했습니다: {why}. {directory}에 남아 \
+                 있고, 다음 세션을 시작할 때 다시 옮깁니다."
             ),
             Stays::Record(why) => write!(
                 f,
-                "The end of the conversation of a session that is over could not be saved: {why}. \
-                 It stays in {directory}, and PieCrust tries again when the next session starts."
+                "끝난 세션의 마지막 대화를 저장하지 못했습니다: {why}. {directory}에 남아 있고, \
+                 다음 세션을 시작할 때 다시 저장합니다."
             ),
             Stays::Files(why) => write!(
                 f,
-                "The files of a session that is over could not be removed from {directory}: \
-                 {why}. PieCrust tries again when the next session starts."
+                "끝난 세션의 파일을 {directory}에서 지우지 못했습니다: {why}. 다음 세션을 시작할 \
+                 때 다시 지웁니다."
             ),
         }
     }
@@ -203,15 +202,18 @@ impl fmt::Display for Brought {
                 because: because @ Kept::Stash,
             } => write!(
                 f,
-                "Changes that are not in a commit are at {reference}: {because}. To get them \
-                 back, run `git stash apply` with that name.",
+                "commit하지 않은 변경이 {reference}에 있습니다: {because}. 되살리려면 그 이름으로 \
+                 `git stash apply`를 하세요.",
                 reference = quoted(reference)
             ),
-            Landed::Moved => write!(f, "Your branch {branch} is at {commit} of the session now."),
+            Landed::Moved => write!(
+                f,
+                "branch {branch}를 세션의 commit {commit}으로 옮겼습니다."
+            ),
             Landed::Kept { reference, because } => write!(
                 f,
-                "The commits of the session on {branch} are at {reference}, and your branches \
-                 stay as they are: {because}.",
+                "세션이 {branch}에 만든 commit은 {reference}에 있습니다. 사용자의 branch는 그대로 \
+                 두었습니다: {because}.",
                 reference = quoted(reference)
             ),
         }
@@ -221,29 +223,27 @@ impl fmt::Display for Brought {
 impl fmt::Display for Kept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AnotherBranch => f.write_str("the session did not start on this branch"),
-            Self::Stash => f.write_str("the session has put them aside with `git stash`"),
+            Self::AnotherBranch => f.write_str("세션이 시작한 branch가 아닙니다"),
+            Self::Stash => f.write_str("세션이 `git stash`로 치워 두었습니다"),
             Self::CheckedOutAnother => {
-                f.write_str("another branch is checked out than when the session started")
+                f.write_str("세션을 시작할 때와 다른 branch가 checkout되어 있습니다")
             }
-            Self::OtherWorktree => f.write_str("another worktree has the branch checked out"),
-            Self::MovedMeanwhile => {
-                f.write_str("the branch has commits that the session does not have")
-            }
+            Self::OtherWorktree => f.write_str("다른 worktree가 이 branch를 checkout했습니다"),
+            Self::MovedMeanwhile => f.write_str("세션에 없는 commit이 branch에 있습니다"),
             Self::MovedBack => f.write_str(
-                "you have moved the branch back since, and these could bring back what you took \
-                 off. Merge that name if you want them",
+                "그사이 branch를 되돌렸으므로, 옮기면 버린 것이 돌아올 수 있습니다. 필요하면 그 \
+                 이름을 merge하세요",
             ),
-            Self::NotAhead => f.write_str("the session rewrote commits that the branch has"),
-            Self::Staged => f.write_str("changes that you have staged are in the way"),
+            Self::NotAhead => f.write_str("branch에 있는 commit을 세션이 고쳐 썼습니다"),
+            Self::Staged => f.write_str("stage해 둔 변경과 부딪칩니다"),
             Self::Locked => f.write_str(
-                "another git is at work in your repository, or one was killed and left index.lock \
-                 or the .lock file of the branch",
+                "저장소에서 다른 git이 일하고 있거나, 강제로 끝난 git이 index.lock이나 branch의 \
+                 .lock 파일을 남겼습니다",
             ),
             Self::ClosedFile(path) => write!(
                 f,
-                "they add or change {}, which is closed to the session. Look at that file in \
-                 them first: if you merge or apply them, git puts their version in place of yours",
+                "세션에 닫힌 파일 {}을 더하거나 바꿉니다. 거기 든 그 파일을 먼저 살펴보세요. \
+                 merge하거나 apply하면 사용자의 파일이 그것으로 바뀝니다",
                 quoted(path)
             ),
         }
@@ -254,7 +254,7 @@ impl fmt::Display for NotBrought {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SubmoduleLink(commit) => {
-                write!(f, "commit {commit} adds or changes a submodule link")
+                write!(f, "commit {commit}이 submodule link를 더하거나 바꿉니다")
             }
             Self::Failed(said) => f.write_str(said),
         }
@@ -284,23 +284,23 @@ pub enum WithoutGit {
 
 impl fmt::Display for WithoutGit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("This session has no git: ")?;
+        f.write_str("이 세션에서는 git을 쓸 수 없습니다: ")?;
         match self {
             Self::NotTheRoot => f.write_str(
-                "the folder is not the root of a git repository. Start in the root, or run \
-                 `git init` here first",
+                "폴더가 git 저장소의 뿌리가 아닙니다. 뿌리에서 시작하거나 여기서 먼저 `git init`을 \
+                 하세요",
             ),
-            Self::Sparse => f.write_str("the repository is a sparse checkout"),
+            Self::Sparse => f.write_str("저장소가 sparse checkout입니다"),
             Self::OldGit(version) => write!(
                 f,
-                "this git says {}, and PieCrust needs git 2.46 or later to check what a session has \
-                 committed. Update git, on macOS the Command Line Tools",
+                "이 git은 {}입니다. 세션의 commit을 확인하려면 git 2.46 이상이 필요합니다. git을, \
+                 macOS에서는 Command Line Tools를 업데이트하세요",
                 quoted(version)
             ),
             Self::Borrows(store) => write!(
                 f,
-                "the repository borrows objects from {}. Add that folder to read_paths in the \
-                 policy if you trust the repository",
+                "저장소가 {}에서 object를 빌립니다. 믿는 저장소라면 정책의 read_paths에 그 폴더를 \
+                 더하세요",
                 quoted(&store.to_string_lossy())
             ),
         }

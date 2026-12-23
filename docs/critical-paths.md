@@ -499,6 +499,7 @@ M5의 GUI가 더한 것은 연결 없이 볼 수 있는 CP-10과 CP-12의 부분
 | CP-06 | `cp06_session_runs_on_without_its_way_out` | macos |
 | CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
 | CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
+| CP-08 | `cp08_abort_that_comes_after_its_run_ends_a_server` | macos |
 | CP-08 | `cp08_abort_is_lost_when_the_ui_opens_another_session` | macos |
 | CP-08 | `cp08_abort_leaves_the_command_running` | macos |
 | CP-08 | `cp08_abort_does_nothing_while_pi_claims_to_rest` | macos |

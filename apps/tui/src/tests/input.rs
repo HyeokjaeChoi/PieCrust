@@ -117,7 +117,7 @@ fn cp08_stop_key_does_not_reach_the_session() {
             let mut ui = Ui::after(80, 24, start);
             ui.write("쓰던 글");
             ui.key(code, modifiers);
-            assert_eq!(ui.sent(), [Command::Abort]);
+            assert_eq!(ui.sent(), [Command::Abort(0)]);
             assert!(ui.screen().contains("쓰던 글"));
             assert!(!ui.app.is_done());
         }
@@ -126,7 +126,7 @@ fn cp08_stop_key_does_not_reach_the_session() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
     ui.ctrl('t');
     ui.ctrl('c');
-    assert_eq!(ui.sent(), [Command::Abort]);
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
 }
 
 #[test]

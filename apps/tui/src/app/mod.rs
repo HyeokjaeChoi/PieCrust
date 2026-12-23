@@ -386,7 +386,7 @@ impl App {
     /// Esc and Ctrl+C. An abort while the session is idle would end what earlier runs left
     /// running, so then a sentence comes in its place.
     fn stop(&mut self) {
-        let sent = self.desk.stop(self.session.turn());
+        let sent = self.desk.stop(&self.session);
         if sent.is_err() && self.link() == State::Attached && self.session.turn() == Turn::Idle {
             self.say("멈출 작업이 없습니다. 띄워 둔 서버까지 끝내려면 /종료를 쓰세요");
         } else {

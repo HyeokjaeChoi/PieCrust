@@ -196,7 +196,7 @@ pub(crate) fn cp04_killed_session_process_takes_the_commits_or_the_record_along(
         return Err(said(left));
     };
     for word in [
-        "end of the conversation",
+        "마지막 대화를 저장하지 못했습니다",
         commit.trim(),
         &left.display().to_string(),
     ] {

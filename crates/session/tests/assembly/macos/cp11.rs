@@ -327,7 +327,7 @@ pub(crate) fn cp11_prompts_that_come_back_hold_the_link() -> Tried {
     // much to write, and neither may wait for the other to read first.
     let mut ui = home.open(home.new_session())?;
     ui.submit("go on")?;
-    ui.send(Command::Abort)?;
+    ui.send(Command::Abort(ui.session.run()))?;
     send_all(&ui)?;
     come_back(&mut ui, PROMPTS)?;
     ui.end()?;

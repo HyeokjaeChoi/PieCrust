@@ -242,7 +242,7 @@ impl Process {
                     }
                     _ => self.submit(text)?,
                 },
-                Ok(Command::Abort) => self.abort()?,
+                Ok(Command::Abort(_)) => self.abort()?,
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;

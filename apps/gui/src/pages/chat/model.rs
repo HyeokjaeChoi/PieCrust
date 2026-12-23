@@ -68,6 +68,10 @@ impl Chat {
         self.follow();
     }
 
+    pub(crate) fn session(&self) -> &Session {
+        &self.session
+    }
+
     pub(crate) fn turn(&self) -> Turn {
         self.session.turn()
     }

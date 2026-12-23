@@ -5,9 +5,11 @@
 //! the policy's paths was settled when [`Policy::parse`] asked its resolver. What is missing, partial or
 //! not understood refuses, and nothing else can make a [`Permit`].
 
+use std::fmt;
 use std::num::NonZeroU16;
 
 use crate::Policy;
+use crate::display::quoted;
 use crate::path::{PathError, PathFlavor, ResolvedPath};
 
 /// The longest probe report that is read, in bytes.
@@ -79,6 +81,46 @@ pub enum Refusal {
     /// `loopback_ports` lists the port that the session process itself listens on.
     OwnPort(NonZeroU16),
     Probe(ReportError),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable { path, error } => {
+                write!(f, "{}은 쓸 수 없는 경로입니다 ({error:?})", quoted(path))
+            }
+            Self::NotOnDisk { listed } => write!(
+                f,
+                "정책에 적은 {}이 디스크에 없습니다. 만들거나 정책에서 빼세요",
+                quoted(listed)
+            ),
+            Self::WritableProgram { program, root } => write!(
+                f,
+                "세션이 쓰는 프로그램 {}이, 에이전트가 고칠 수 있는 {}과 겹칩니다",
+                quoted(program),
+                quoted(root)
+            ),
+            Self::ReachableState { root } => write!(
+                f,
+                "에이전트에게 열린 {}이 PieCrust의 파일과 겹칩니다",
+                quoted(root)
+            ),
+            Self::GitDirName { git_dir } => write!(
+                f,
+                "git 디렉터리 {}의 이름이 .git이 아닙니다",
+                quoted(git_dir)
+            ),
+            Self::SocketPathTooLong { bytes, limit } => write!(
+                f,
+                "소켓의 경로가 {bytes}바이트입니다. {limit}바이트까지만 됩니다"
+            ),
+            Self::OwnPort(port) => write!(
+                f,
+                "정책의 loopback_ports에 PieCrust가 쓰는 포트 {port}이 있습니다. 빼고 다시 시작하세요"
+            ),
+            Self::Probe(error) => write!(f, "샌드박스가 제대로 막지 못했습니다 ({error:?})"),
+        }
+    }
 }
 
 /// Why the probe's report does not show a whole sandbox.

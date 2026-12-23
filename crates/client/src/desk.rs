@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use piecrust_core::{Event, Text, Turn};
+use piecrust_core::{Session, Text, Turn};
 
 use crate::asked::here;
 use crate::{Command, Commands, Open, SessionEntry, Update};
@@ -44,9 +44,8 @@ pub struct Desk {
     folder: Option<PathBuf>,
     /// The session was made by this UI.
     new: bool,
-    /// An abort is on its way. A second one could arrive after the run and would then end what
-    /// earlier runs left running.
-    stopping: bool,
+    /// The run that was asked to stop.
+    stopping: Option<u64>,
 }
 
 type Sent = Result<(), &'static str>;
@@ -66,7 +65,7 @@ impl Desk {
             opening: open.clone(),
             again: open,
             new: false,
-            stopping: false,
+            stopping: None,
         }
     }
 
@@ -132,13 +131,12 @@ impl Desk {
                     self.state = State::Choosing;
                 }
             }
-            Update::Event(Event::Abort) => self.stopping = false,
             Update::Problem(_) | Update::Event(_) | Update::Returned(_) | Update::Sessions(_) => {}
         }
     }
 
     fn arrived(&mut self, state: State) {
-        (self.state, self.opening, self.stopping) = (state, None, false);
+        (self.state, self.opening, self.stopping) = (state, None, None);
     }
 
     /// Call it when the updates have ended.
@@ -166,7 +164,10 @@ impl Desk {
             Command::Restart => self.again.clone(),
             _ => None,
         };
-        let stops = command == Command::Abort;
+        let stops = match command {
+            Command::Abort(run) => Some(run),
+            _ => None,
+        };
         if self.commands.try_send(command).is_err() {
             return Err(if self.commands.is_closed() {
                 "세션 프로세스와 연결이 끊겼습니다"
@@ -174,16 +175,19 @@ impl Desk {
                 "세션 프로세스가 응답하지 않습니다. 다시 시도하세요"
             });
         }
-        self.stopping |= stops;
+        self.stopping = stops.or(self.stopping);
         self.opening = opening.or(self.opening.take());
         Ok(())
     }
 
     /// Stops the run. While the session is idle an abort would end what earlier runs left running,
     /// a server for example, so nothing is sent then.
-    pub fn stop(&mut self, turn: Turn) -> Sent {
-        match turn {
-            Turn::Waiting | Turn::Running if !self.stopping => self.send(Command::Abort),
+    pub fn stop(&mut self, session: &Session) -> Sent {
+        let run = session.run();
+        match session.turn() {
+            Turn::Waiting | Turn::Running if self.stopping != Some(run) => {
+                self.send(Command::Abort(run))
+            }
             Turn::Waiting | Turn::Running | Turn::Stopping => Err("멈추는 중입니다"),
             Turn::Idle => Err("멈출 작업이 없습니다"),
             Turn::Ended => Err("끝난 세션입니다"),
@@ -242,7 +246,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use piecrust_core::Session;
+    use piecrust_core::{Event, step};
     use tokio::sync::mpsc::{Receiver, channel};
 
     use super::*;
@@ -283,17 +287,27 @@ mod tests {
     fn cp08_abort_is_sent_for_a_run_that_is_over() {
         let (mut desk, dialled) = desk(Some(existing("a")));
         desk.take(&attached("a"));
-        for turn in [Turn::Idle, Turn::Stopping, Turn::Ended] {
-            assert!(desk.stop(turn).is_err());
+        let after = |events: &[Event]| {
+            let mut session = Session::default();
+            for event in events {
+                drop(step(&mut session, event.clone()));
+            }
+            session
+        };
+        let over = [Event::RunStarted, Event::RunSettled];
+        let aborted = [Event::RunStarted, Event::Abort];
+        for session in [&[][..], &over, &aborted, &[Event::HarnessExited]] {
+            assert!(desk.stop(&after(session)).is_err());
         }
         // The second press comes before the answer to the first.
-        assert!(desk.stop(Turn::Running).is_ok());
-        assert!(desk.stop(Turn::Running).is_err());
-        assert_eq!(sent(&dialled), [Command::Abort]);
-        // The next run can be stopped again.
-        desk.take(&Update::Event(Event::Abort));
-        assert!(desk.stop(Turn::Running).is_ok());
-        assert_eq!(sent(&dialled), [Command::Abort]);
+        let first = after(&over[..1]);
+        assert!(desk.stop(&first).is_ok());
+        assert!(desk.stop(&first).is_err());
+        assert_eq!(sent(&dialled), [Command::Abort(0)]);
+        // The next run can be stopped again, also if the first ended before the abort came.
+        let next = after(&[&over[..], &over[..1]].concat());
+        assert!(desk.stop(&next).is_ok());
+        assert_eq!(sent(&dialled), [Command::Abort(1)]);
     }
 
     #[test]
