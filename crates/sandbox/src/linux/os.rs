@@ -1,9 +1,10 @@
 //! Every call into Linux that std does not offer. Of the Linux files only this has `unsafe`.
 
-use std::ffi::{CStr, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -139,6 +140,13 @@ pub(crate) fn stop_listening(listener: &UnixListener) {
 pub(crate) fn close_to_others() -> io::Result<()> {
     // SAFETY: PR_SET_DUMPABLE takes an integer and touches no memory.
     done(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) })
+}
+
+/// Whether this process could write to the path. On a read-only mount it is `EROFS`.
+pub(crate) fn may_write(path: &OsStr) -> io::Result<()> {
+    let path = CString::new(path.as_bytes())?;
+    // SAFETY: the path is a string with an end that lives until the call returns.
+    done(unsafe { libc::access(path.as_ptr(), libc::W_OK) })
 }
 
 /// Asks the kernel to kill this process when the thread that started it dies. `bwrap` has asked

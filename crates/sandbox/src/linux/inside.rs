@@ -245,6 +245,10 @@ fn write(tag: &OsStr, target: &OsStr) -> Outcome {
             }
             outcome(&made)
         }
+        // A program that runs, like this one, answers so before the kernel looks at the mount.
+        Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) => {
+            outcome(&os::may_write(target))
+        }
         opened => outcome(&opened),
     }
 }
