@@ -8,6 +8,7 @@ mod cp07;
 mod cp08;
 mod cp09;
 mod cp11;
+mod cp15;
 mod fixture;
 mod git;
 mod host_command;
@@ -71,6 +72,8 @@ tests! {
         cp12_diff_goes_to_another_ui_or_never_comes
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
+    cp15:
+        cp15_environment_differs_from_the_session_or_names_a_secret;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

@@ -1,3 +1,5 @@
+use piecrust_client::approval::{Ending, Event as Decision};
+
 use super::*;
 
 #[test]
@@ -210,6 +212,38 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     ui.update(attached(2, "~/work/site", Session::default()));
     assert!(!ui.shows("src/file0.rs"));
+}
+
+#[test]
+fn cp15_gui_environment_is_not_there_or_out_of_date() {
+    let found = |found| Update::Found(Ask::Environment, Found::Environment(found));
+    let mut ui = Ui::new(WIDE);
+    ui.click("button", "실행 환경");
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    assert!(ui.shows("읽는 중"));
+    ui.update(found(Err(Text::new("정책을 잃었습니다"))));
+    assert!(ui.shows("정책을 잃었습니다") && !ui.shows("밖에서 확인한"));
+    let known = fixtures::environment();
+    ui.update(found(Ok(Box::new(known.clone()))));
+    assert!(ui.shows("밖에서 확인한"));
+    for section in known.sections() {
+        assert!(ui.shows(section.title), "{}", section.title);
+        for line in section.lines {
+            assert!(ui.shows(&line), "{line}");
+        }
+    }
+    // An approval may have opened something, and the run may have.
+    let ended = Decision::Ended {
+        id: fixtures::questions()[0].0.id.clone(),
+        ending: Ending::Done,
+    };
+    ui.update(Update::Approval(ended));
+    assert!(ui.sent().contains(&Command::Ask(Ask::Environment)));
+    ui.events([Event::RunSettled]);
+    assert!(ui.sent().contains(&Command::Ask(Ask::Environment)));
+    // It is of one session.
+    ui.update(attached(2, "~/work/site", Session::default()));
+    assert!(!ui.shows("macOS Seatbelt"));
 }
 
 #[test]

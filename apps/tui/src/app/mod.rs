@@ -9,6 +9,7 @@ mod terminal;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
+use piecrust_client::approval::Event as Decision;
 use piecrust_client::{Command, Desk, Found, Open, SessionEntry, State, Update};
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
@@ -272,6 +273,10 @@ impl App {
             }
             Update::Sessions(entries) => self.listed(entries),
             Update::Approval(event) => {
+                // What was approved may have changed what is on the page.
+                if matches!(event, Decision::Ended { .. }) {
+                    self.look();
+                }
                 if self.approval.take(event) {
                     // Whoever writes goes on writing, and opens it with Tab.
                     let writes = self.page == Page::Chat

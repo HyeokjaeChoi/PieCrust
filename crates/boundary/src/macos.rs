@@ -27,9 +27,10 @@ use crate::host_command::Commands;
 use crate::repositories::{DotGit, remember};
 use crate::repository::{Host, Unusable};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
+use crate::versions::versions;
 use crate::{
     GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal, Start,
-    WithoutGit, shim,
+    Surroundings, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -84,6 +85,7 @@ pub struct Started {
     pub uses_lfs: bool,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
+    surroundings: Surroundings,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -213,7 +215,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         journal: journal.clone(),
     };
     let pi_cli = programs.pi_cli.clone();
-    let node = programs.node.join("bin/node");
+    let node_dir = programs.node.clone();
+    let node = node_dir.join("bin/node");
     let (prepared, left) =
         part(move || prepare(&workspace, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
@@ -227,7 +230,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
     let kept = record.clone();
-    let (policy, mut inputs, commits, uses_lfs) = part(move || {
+    let cli = pi_cli.clone();
+    let (policy, mut inputs, commits, uses_lfs, programs) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
         }
@@ -236,7 +240,9 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             Some(own) => own_git(&own, &mut inputs, &policy)?,
         };
         let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
-        Ok((policy, inputs, commits, uses_lfs))
+        let git = commits.as_ref().ok().map(Commits::git_version);
+        let programs = versions(&node_dir, &cli, git);
+        Ok((policy, inputs, commits, uses_lfs, programs))
     })
     .await?;
 
@@ -251,6 +257,12 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let policy = Arc::new(Mutex::new(policy));
+    let surroundings = Surroundings {
+        sandbox: "macOS Seatbelt",
+        workspace: inputs.workspace.clone(),
+        policy: Arc::clone(&policy),
+        programs,
+    };
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
     let (tell, brought) = mpsc::channel(WAITING_NEWS);
@@ -424,6 +436,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         approvals,
         brought,
+        surroundings,
         proxy,
         driver,
         inside,
@@ -629,6 +642,11 @@ impl Started {
     /// Why the session has no git, if it has none. Tell the user when it starts.
     pub fn without_git(&self) -> Option<&WithoutGit> {
         self.inside.0.as_ref()?.commits.as_ref().err()
+    }
+
+    /// What the sandbox opens, for the user to see.
+    pub fn surroundings(&self) -> Surroundings {
+        self.surroundings.clone()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after

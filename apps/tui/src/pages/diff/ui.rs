@@ -26,7 +26,9 @@ impl Overlay for Diff {
     }
 
     fn arrived(&mut self, found: Found) {
-        let Found::Changes(found) = found;
+        let Found::Changes(found) = found else {
+            return;
+        };
         self.show(found);
     }
 

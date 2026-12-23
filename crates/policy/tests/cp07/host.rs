@@ -337,6 +337,32 @@ fn cp07_approval_does_not_open_the_host() -> Fixture {
 }
 
 #[test]
+fn cp15_shown_hosts_are_not_those_that_are_open() -> Fixture {
+    let text = "domains = ['*.b.example', 'a.example']\ndenied_domains = ['denied.example']";
+    let mut policy = hosts(text)?;
+    let shown = |policy: &Policy| -> [Vec<String>; 2] {
+        let domains = policy.domains().iter().map(ToString::to_string);
+        let approved = policy.approved_hosts().map(ToString::to_string);
+        [domains.collect(), approved.collect()]
+    };
+    let mut before = shown(&policy);
+    before[0].sort_unstable();
+    assert_eq!(
+        before,
+        [
+            vec!["*.b.example".to_owned(), "a.example".to_owned()],
+            vec![]
+        ]
+    );
+    for name in ["new.example", "denied.example", "refused.example"] {
+        policy.approve_host(approved(host(name)?)?);
+    }
+    policy.refuse_host(host("refused.example")?);
+    assert_eq!(shown(&policy)[1], ["new.example"]);
+    Ok(())
+}
+
+#[test]
 fn cp07_approval_opens_more_than_one_host() -> Fixture {
     let mut policy = hosts("")?;
     policy.approve_host(approved(host("crates.io")?)?);

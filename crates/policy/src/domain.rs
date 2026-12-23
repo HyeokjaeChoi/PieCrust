@@ -141,7 +141,7 @@ impl fmt::Display for Host {
 /// it closes that host and every name under it, so that denying a name is never undone
 /// by a longer one.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum HostPattern {
+pub enum HostPattern {
     Exact(Host),
     /// Written `*.host`: the names under the host, not the host itself.
     Under(Host),
@@ -220,6 +220,15 @@ impl HostRules {
         } else {
             Err(HostDenial::NotListed)
         }
+    }
+
+    pub(crate) fn allowed(&self) -> &BTreeSet<HostPattern> {
+        &self.allowed
+    }
+
+    /// Those of them that are still open.
+    pub(crate) fn approved(&self) -> impl Iterator<Item = &Host> {
+        self.approved.iter().filter(|host| self.check(host).is_ok())
     }
 
     pub(crate) fn approve(&mut self, host: Host) {

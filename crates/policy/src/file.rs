@@ -277,6 +277,17 @@ impl Policy {
         self.hosts.approve(host);
     }
 
+    /// What the policy file allows, for the user to read. [`check_host`](Self::check_host)
+    /// decides: a denied entry closes a part of what is here.
+    pub fn domains(&self) -> &BTreeSet<HostPattern> {
+        self.hosts.allowed()
+    }
+
+    /// The hosts that the user has opened for this session.
+    pub fn approved_hosts(&self) -> impl Iterator<Item = &Host> {
+        self.hosts.approved()
+    }
+
     /// Closes this one host for the rest of the session, whatever allowed it.
     pub fn refuse_host(&mut self, host: Host) {
         self.hosts.refuse(host);
