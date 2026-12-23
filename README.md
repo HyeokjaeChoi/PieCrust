@@ -45,7 +45,7 @@ scripts/gate.sh full
 - **`read_paths`와 `write_paths`에 적은 곳은 그대로 열린다.** 거기 있는 `.env`와 저장소 설정도 에이전트가 읽는다.
 - **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 거기서는 새 `.git`도 이름을 바꾸고 알린다.
 - **Linux에는 `bubblewrap`이 필요하다.** 없거나 배포판이 막으면 시작을 거부하고 할 일을 알린다. Windows에서는 WSL2 안에서 쓰고, 워크스페이스도 WSL 안에 둔다. `/mnt/c`의 폴더에서는 시작을 거부한다.
-- **Linux에서 Secret Service가 답하지 않으면 키를 파일에서 읽는다.** `~/.local/share/piecrust/anthropic-api-key`이고, 만드는 명령은 키가 없을 때 PieCrust가 알린다. 키가 평문으로 남아서 세션 밖의 사용자 프로그램이 읽을 수 있고 백업에도 들어간다. 다른 사용자가 닿을 수 있는 파일이면 시작을 거부한다.
+- **Linux에서 Secret Service가 답하지 않으면 키를 파일에서 읽는다.** LLM 키는 `~/.local/share/piecrust/anthropic-api-key`, GitHub token은 그 옆의 `github-token`이다. 만드는 명령은 LLM 키가 없을 때 PieCrust가 알리고, token도 이름만 바꿔 같은 명령으로 만든다. 평문으로 남아서 세션 밖의 사용자 프로그램이 읽을 수 있고 백업에도 들어간다. 다른 사용자가 닿을 수 있는 파일이면 쓰지 않는다. 키라면 세션이 시작하지 않고, token이라면 첫 fetch나 push가 실패한다.
 
 ## 호스트 명령
 
@@ -54,7 +54,7 @@ scripts/gate.sh full
 - **승인한 명령은 사용자가 할 수 있는 일을 다 한다.** 그 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 도는 동안에도 바뀐다. `make`나 `docker compose up`을 승인하기 전에는 그 파일을 본다.
 - **환경 변수는 `PATH`, `HOME`, `LANG`만 간다.** `DOCKER_HOST`, `DOCKER_CONFIG`, `DEVELOPER_DIR`로 설정을 바꿔 쓰면 명령은 그것을 모른다. Docker는 `docker context use`로, Xcode는 `sudo xcode-select -s`로 바꾸면 통한다.
 - **프로그램은 PieCrust를 시작한 셸의 `PATH`에서 찾는다.** 워크스페이스와 `write_paths` 안에 있는 것은 돌리지 않는다. `git`은 샌드박스 안에서만 돈다.
-- **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
+- **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. Linux에서는 Gradle daemon처럼 스스로 떨어져 나간 서버까지 끝나고, macOS에서는 그런 것은 남는다. Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
 - **출력은 모델이 읽는다.** 비밀을 찍는 명령은 승인하지 않는다.
 
 ## 저장소 설정 (소유자)
