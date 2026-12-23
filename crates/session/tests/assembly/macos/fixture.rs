@@ -240,7 +240,10 @@ impl Place {
 
     /// The ports that no session may get, as PieCrust has written them down.
     pub(crate) fn ports(&self) -> Tried<String> {
-        fs::read_to_string(self.path("r/ports")).map_err(said)
+        match fs::read_to_string(self.path("r/ports")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+            text => text.map_err(said),
+        }
     }
 
     /// Why this session does not start.

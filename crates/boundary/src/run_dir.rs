@@ -5,6 +5,10 @@
 //! system lets go of it however that process dies. So a directory whose lock is free was left
 //! behind, and the next start takes it away. The run directory itself is locked while directories
 //! are looked for and made, and while the list of ports changes.
+//!
+//! Code inside can read its session directory, and so take that lock once its session process is
+//! dead. What does so has killed its watcher before, and keeps its directory for as long as it
+//! lives.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -144,7 +148,8 @@ pub(crate) fn ports(run_dir: &Path) -> io::Result<BTreeSet<u16>> {
     }
 }
 
-/// Changes the list of ports. Whoever reads it finds the old one or the new.
+/// Changes the list of ports. Whoever reads it finds the old one or the new. An empty one is no
+/// file.
 pub(crate) fn change_ports(
     run_dir: &Path,
     change: impl FnOnce(&mut BTreeSet<u16>),
@@ -153,11 +158,19 @@ pub(crate) fn change_ports(
     let mut listed = ports(run_dir)?;
     change(&mut listed);
     let text: String = listed.iter().map(|port| format!("{port}\n")).collect();
-    let new = run_dir.join("ports.new");
-    match fs::remove_file(&new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+    let (now, new) = (run_dir.join(PORTS), run_dir.join("ports.new"));
+    remove_file(&new)?;
+    if text.is_empty() {
+        return remove_file(&now);
     }
     private_file(&new, &text)?;
-    fs::rename(new, run_dir.join(PORTS))
+    fs::rename(new, now)
+}
+
+/// Removes a file that need not be there.
+fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }

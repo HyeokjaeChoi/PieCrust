@@ -14,7 +14,7 @@ use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
 
 use super::fixture::{
-    Place, REACH, Root, Tried, ask, bash, check, done, hear, listen, listener, named_pipe,
+    Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, listener, named_pipe,
     on_runtime, output, outside, patiently, said, same,
 };
 
@@ -151,9 +151,7 @@ pub(crate) fn cp08_stopped_session_process_leaves_something_behind() -> Tried {
             let ended = patiently("the session process runs on", move || session.wait()).await?;
             check(ended.code().is_some(), signal, ended)?;
             same("alive", &*hear(alive).await?, "")?;
-            let place = Place::new(&root, "a", [])?;
-            same(signal, place.session_directories()?, vec![])?;
-            same("ports", &*place.ports()?, "")
+            same(signal, entries(&root.0.join("a/r"))?, vec![])
         })?;
     }
     Ok(())
