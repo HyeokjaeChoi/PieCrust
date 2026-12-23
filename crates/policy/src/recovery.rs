@@ -14,13 +14,13 @@
 //! ```text
 //! <checksum> start   <process>
 //! <checksum> intent  <process> <number> push    <repository> <branch> <old> <new> <bytes of the pack>
-//! <checksum> intent  <process> <number> command <in-workspace|in-empty> <program> <argument>...
+//! <checksum> intent  <process> <number> command <workspace|empty> <found path> <real path> <argument>...
 //! <checksum> intent  <process> <number> host    <host>
-//! <checksum> result  <process> <number> <succeeded|failed|aborted|abandoned>
+//! <checksum> result  <process> <number> <succeeded|failed|cut-aborted|cut-abandoned|aborted|abandoned>
 //! ```
 //!
-//! Fields are separated by a tab. In a field, a backslash, tab and line feed are written `\\`,
-//! `\t` and `\n`. The checksum finds damage, not forgery: the file lies where the sandbox cannot
+//! Fields are separated by a tab. In a field, a backslash and a line feed are written `\\` and
+//! `\n`, and nothing that is stored can hold a tab. The checksum finds damage, not forgery: the file lies where the sandbox cannot
 //! write. A line counts only if writing its record again gives the same bytes.
 //!
 //! # What is refused
@@ -216,9 +216,11 @@ impl Line {
     }
 }
 
-const CONCLUSIONS: [Conclusion; 4] = [
+const CONCLUSIONS: [Conclusion; 6] = [
     Conclusion::Ran(Outcome::Succeeded),
     Conclusion::Ran(Outcome::Failed),
+    Conclusion::Ran(Outcome::Cut(Stop::Aborted)),
+    Conclusion::Ran(Outcome::Cut(Stop::Abandoned)),
     Conclusion::DidNotRun(Stop::Aborted),
     Conclusion::DidNotRun(Stop::Abandoned),
 ];
@@ -227,14 +229,15 @@ fn word(conclusion: Conclusion) -> &'static str {
     match conclusion {
         Conclusion::Ran(Outcome::Succeeded) => "succeeded",
         Conclusion::Ran(Outcome::Failed) => "failed",
+        Conclusion::Ran(Outcome::Cut(Stop::Aborted)) => "cut-aborted",
+        Conclusion::Ran(Outcome::Cut(Stop::Abandoned)) => "cut-abandoned",
         Conclusion::DidNotRun(Stop::Aborted) => "aborted",
         Conclusion::DidNotRun(Stop::Abandoned) => "abandoned",
     }
 }
 
 fn escape(field: &str) -> String {
-    let field = field.replace('\\', "\\\\");
-    field.replace('\t', "\\t").replace('\n', "\\n")
+    field.replace('\\', "\\\\").replace('\n', "\\n")
 }
 
 /// Undoes `escape`. What `escape` never writes comes out as something else than what went in,
@@ -245,7 +248,6 @@ fn unescape(field: &str) -> String {
     while let Some(c) = chars.next() {
         text.extend(match c {
             '\\' => match chars.next() {
-                Some('t') => Some('\t'),
                 Some('n') => Some('\n'),
                 other => other,
             },

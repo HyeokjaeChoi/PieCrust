@@ -7,6 +7,7 @@ pub mod display;
 pub mod domain;
 mod file;
 pub mod git;
+pub mod host_command;
 pub mod launch;
 pub mod llm;
 pub mod path;
