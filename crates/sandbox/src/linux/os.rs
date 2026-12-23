@@ -1,4 +1,5 @@
-//! Every call into Linux that std does not offer. Of the Linux files only this has `unsafe`.
+//! Every call into Linux that std does not offer. Of the files for Linux only this one and
+//! `os/unix.rs` have `unsafe`.
 
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;
@@ -8,13 +9,17 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::ptr;
 use std::sync::OnceLock;
 
 use libc::{c_int, c_long};
+
+#[path = "../os/unix.rs"]
+mod unix;
+pub(crate) use unix::{lead_session, readable};
 
 fn done(result: c_int) -> io::Result<()> {
     if result == -1 {
@@ -39,7 +44,8 @@ fn descriptor(result: c_long) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(raw) })
 }
 
-/// A handle on a child of this process that is not reaped yet. It never means another process.
+/// A handle on the process that has this number now. It never comes to mean another one, and
+/// for a child that is not reaped yet it is the child.
 pub(crate) fn handle_on(pid: u32) -> io::Result<OwnedFd> {
     // SAFETY: pidfd_open takes two integers and touches no memory.
     descriptor(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) })
@@ -47,12 +53,17 @@ pub(crate) fn handle_on(pid: u32) -> io::Result<OwnedFd> {
 
 /// Kills the process, if it is still there.
 pub(crate) fn kill(process: &OwnedFd) -> io::Result<()> {
+    signal_to(process, libc::SIGKILL)
+}
+
+/// Sends a signal to the process, if it is still there. Signal 0 only asks whether that is allowed.
+pub(crate) fn signal_to(process: &OwnedFd, signal: c_int) -> io::Result<()> {
     // SAFETY: the null pointer asks the kernel to fill in the signal's details itself.
     let sent = unsafe {
         libc::syscall(
             libc::SYS_pidfd_send_signal,
             process.as_raw_fd(),
-            libc::SIGKILL,
+            signal,
             std::ptr::null::<libc::siginfo_t>(),
             0,
         )
@@ -69,26 +80,51 @@ pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
     done(unsafe { libc::kill(pid, signal) })
 }
 
-/// Waits for any child of this process and returns its pid and exit code: 128 and the signal
-/// for one that a signal ended.
-pub(crate) fn wait_any() -> io::Result<(i32, i32)> {
+/// Waits for any child of this process, and says which it was and how it ended.
+pub(crate) fn wait_any() -> io::Result<(i32, ExitStatus)> {
     let mut status = 0;
     loop {
         // SAFETY: `status` is writable for the one integer that waitpid stores.
         let pid = unsafe { libc::waitpid(-1, &raw mut status, 0) };
         if pid != -1 {
-            let code = if libc::WIFEXITED(status) {
-                libc::WEXITSTATUS(status)
-            } else {
-                128 + libc::WTERMSIG(status)
-            };
-            return Ok((pid, code));
+            return Ok((pid, ExitStatus::from_raw(status)));
         }
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {
             return Err(error);
         }
     }
+}
+
+/// Makes this process the parent of every descendant whose own parent dies.
+pub(crate) fn adopt_orphans() -> io::Result<()> {
+    // SAFETY: PR_SET_CHILD_SUBREAPER takes an integer and touches no memory.
+    done(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) })
+}
+
+/// Sets the soft limit on the memory for POSIX message queues, which every program that this
+/// process starts inherits and others can read. It fails if the hard limit is lower.
+pub(crate) fn limit_message_queues(bytes: libc::rlim_t) -> io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::getrlimit(libc::RLIMIT_MSGQUEUE, &raw mut limit) })?;
+    limit.rlim_cur = bytes;
+    // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::setrlimit(libc::RLIMIT_MSGQUEUE, &raw const limit) })
+}
+
+/// Does the same in the program that `command` starts, where it can be done.
+pub(crate) fn limit_message_queues_of(command: &mut Command, bytes: libc::rlim_t) {
+    let enter = move || {
+        drop(limit_message_queues(bytes));
+        Ok(())
+    };
+    // SAFETY: the closure runs in the forked child before exec. It makes two system calls that
+    // take no lock, and an error of the system neither allocates nor frees.
+    unsafe { command.pre_exec(enter) };
 }
 
 /// Lets the program that `command` starts inherit these descriptors under their numbers. The

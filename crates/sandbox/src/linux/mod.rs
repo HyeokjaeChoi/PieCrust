@@ -20,6 +20,7 @@ mod start;
 pub use crate::os::user_id;
 pub use git::{HOST_OBJECTS, read_repository};
 pub use inside::inside;
+pub(crate) use inside::{State, state};
 pub use remove::remove;
 pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
 

@@ -6,13 +6,18 @@
 //! to judge. Then the watcher writes an empty line and waits. The program of the session comes
 //! only if the host is satisfied, and so runs in the very sandbox that was tried. After that the
 //! lifeline carries what `Running::settle` asks for, and the answers.
+//!
+//! `host` is the one mode for outside, see [`process_tree`](crate::process_tree).
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::sync_channel;
@@ -22,6 +27,7 @@ use std::time::{Duration, Instant};
 use piecrust_policy::launch::Outcome;
 
 use super::relay;
+use crate::process_tree::system::host;
 use crate::{Settle, os};
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
@@ -45,7 +51,16 @@ pub fn inside() -> ExitCode {
     match words.as_slice() {
         [mode, tag, attempts @ ..] if *mode == "try" => try_all(tag, attempts),
         [mode, lifeline, ports] if *mode == "watch" => watch(lifeline, ports),
-        _ => complain("usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports>"),
+        [mode, lifeline, program, name, arguments @ ..] if *mode == "host" => {
+            let line = lifeline.to_str().and_then(|number| number.parse().ok());
+            let line = line.ok_or(io::ErrorKind::InvalidInput.into());
+            let line = line.and_then(os::inherited).map(OwnedFd::from);
+            host(line.map(UnixStream::from), program, name, arguments)
+        }
+        _ => complain(
+            "usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports> | \
+             host <lifeline> <program> <name> <argument>...",
+        ),
     }
 }
 
@@ -143,8 +158,10 @@ fn run(words: &[OsString], probe: bool) -> ExitCode {
     };
     loop {
         match os::wait_any() {
-            Ok((pid, code)) if pid == child => {
-                return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
+            Ok((pid, status)) if pid == child => {
+                let ended = status.signal().map(|signal| 128 + signal);
+                let code = status.code().or(ended).map(u8::try_from);
+                return ExitCode::from(code.and_then(Result::ok).unwrap_or(u8::MAX));
             }
             Ok(_) => {}
             Err(_) => return ExitCode::from(u8::MAX),
@@ -222,7 +239,7 @@ fn settle(lifeline: &mut File) -> io::Result<()> {
     // The program is in the session of this process. It starts each command in a session of its
     // own, and all that comes of the command stays in that one, unless it opens another: then
     // that one was not there before either.
-    let (_, own) = state("self")?;
+    let own = state("self")?.session;
     let mut settled = Vec::new();
     let mut ends = [0_u8];
     loop {
@@ -232,25 +249,38 @@ fn settle(lifeline: &mut File) -> io::Result<()> {
             end_all(|session| session == own || new_only && settled.contains(&session))?;
         }
         let left = others()?.into_iter().filter_map(|(_, state)| state);
-        settled = left.map(|(_, session)| session).collect();
+        settled = left.map(|state| state.session).collect();
         lifeline.write_all(&ends)?;
     }
 }
 
-/// Whether a process lives, and its session.
-type State = (bool, i32);
+/// What the kernel says of a process.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct State {
+    /// A process whose first thread has ended counts as dead for `ps`, and its other threads run on.
+    pub(crate) lives: bool,
+    pub(crate) parent: i32,
+    session: i32,
+    /// When it started, in ticks since the system did. With the number it means one process.
+    pub(crate) start: u64,
+}
 
-/// A process whose first thread has ended counts as dead for `ps`, and its other threads run on.
-fn state(pid: &str) -> io::Result<State> {
+pub(crate) fn state(pid: &str) -> io::Result<State> {
     let said = fs::read(format!("/proc/{pid}/stat"))?;
     let understood = || {
         // The process chooses its name, which stands in brackets before all this.
         let said = said.rsplit(|byte| *byte == b')').next()?;
         let mut fields = str::from_utf8(said).ok()?.split_ascii_whitespace();
         let dead = matches!(fields.next()?, "Z" | "X");
-        let session = fields.nth(2)?.parse().ok()?;
+        let parent = fields.next()?.parse().ok()?;
+        let session = fields.nth(1)?.parse().ok()?;
         let threads: u32 = fields.nth(13)?.parse().ok()?;
-        Some((!dead || threads > 1, session))
+        Some(State {
+            lives: !dead || threads > 1,
+            parent,
+            session,
+            start: fields.nth(1)?.parse().ok()?,
+        })
     };
     understood().ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
@@ -289,13 +319,13 @@ fn end_all(spare: impl Fn(i32) -> bool) -> io::Result<()> {
             let before = std::mem::take(&mut dead);
             for (pid, state) in others()? {
                 match state {
-                    Some((_, session)) if spare(session) => {}
-                    Some((true, _)) => {
+                    Some(state) if spare(state.session) => {}
+                    Some(State { lives: true, .. }) => {
                         none = false;
                         // It may have ended by itself. The next round looks again.
                         drop(os::signal(pid, signal));
                     }
-                    Some((false, _)) => {
+                    Some(_) => {
                         dead.push(pid);
                         // What dies between the list and the look can have left a child that is
                         // not in the list.

@@ -259,6 +259,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         own,
         mut directory,
     } = prepared;
+    // A command whose session process and watcher were killed may still work in the workspace.
+    #[cfg(target_os = "linux")]
+    part(|| {
+        piecrust_sandbox::process_tree::end_leftovers();
+        Ok(())
+    })
+    .await?;
     // First, because the session's git directory begins where the user's branch is then, and
     // because one of them may have held the record that goes in here.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());

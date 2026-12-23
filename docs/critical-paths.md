@@ -46,10 +46,13 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 
 M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운다. 같은 탈출 시험, 규칙 묶음을 하나씩 뺀 시작 거부, 세션이 끝난 뒤의 자손이다. WSL2는 `sandbox-wsl` job이 같은 시험을 WSL 안에서 돌린다. 거기서만 `cp04_secret_of_the_system_is_read_by_a_session_of_root`를 root로 돌리고, `cp04_name_in_another_spelling_reaches_what_is_covered`가 Windows 드라이브를 본다. 다른 곳에서 이 둘은 볼 것이 없어 통과한다. `cp05_session_starts_where_bwrap_is_missing_or_blocked`는 `sandbox-linux-restricted` job에서 `bwrap`이 없을 때와 AppArmor가 막을 때를 본다. 다른 곳에서는 그 두 경우가 아닌지만 본다. `boundary`와 `session`의 시험은 macOS와 Linux가 같은 코드를 쓰고 WSL 안에서도 돈다. commit 꺼내기는 `rust (ubuntu-26.04)` job이 지원하는 가장 오래된 git(2.34)으로 한 번 더 돌린다.
 
-M3의 `policy::git`과 `policy::push`가 더한 것은 git의 요청과 GitHub의 답에서 정해지는 부분이다. 화면의 값과 새로 쓴 요청의 일치(CP-01), 묻지 않고 거부하는 push(CP-02), 답에서 읽는 결과와 같은 push를 두 번 보냈을 때(CP-03), 자격 증명으로 읽을 수 있는 저장소와 object(CP-06)를 본다. `crates/policy/tests/push`는 순수 함수라 모든 OS에서 돌고, git 2.54.0의 client와 서버가 주고받은 것을 기록해 두고 비교한다. `crates/testkit/tests/real_git`은 설치된 git의 client와 `git http-backend`를 같은 판정에 물려 본다. GitHub에는 접속하지 않고, Windows는 M4에 더한다. 승인 상태기계와 proxy를 거친 전달은 여기 없다. 그 줄은 각각을 만드는 PR이 더한다.
+M3의 `policy::git`과 `policy::push`가 더한 것은 git의 요청과 GitHub의 답에서 정해지는 부분이다. 화면의 값과 새로 쓴 요청의 일치(CP-01), 묻지 않고 거부하는 push(CP-02), 답에서 읽는 결과와 같은 push를 두 번 보냈을 때(CP-03), 자격 증명으로 읽을 수 있는 저장소와 object(CP-06)를 본다. `crates/policy/tests/push`는 순수 함수라 모든 OS에서 돌고, git 2.54.0의 client와 서버가 주고받은 것을 기록해 두고 비교한다. `crates/testkit/tests/real_git`은 설치된 git의 client와 `git http-backend`를 같은 판정에 물려 본다. GitHub에는 접속하지 않는다. 승인 상태기계와 proxy를 거친 전달은 여기 없다. 그 줄은 각각을 만드는 PR이 더한다.
+
 M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `boundary::journal`이 정하는 부분이다. 저장된 `Action`과 수행하라고 내보낸 `Action`이 같은지(CP-01), 승인과 디스크의 의도 기록 없이 수행하라고 하지 않는지(CP-02), 죽은 뒤 다시 하지 않는지(CP-03), 중단과 승인의 경합(CP-08), 두 UI의 답과 재시작 전의 답(CP-11), 질문이 바뀌었을 때 화면에 적을 것과 승인을 받지 않는 시간의 값(CP-13)이다. 세션 프로세스를 실제로 죽이는 줄은 `cp03_action_runs_again_`과 `cp03_killed_process_`이고, 수행은 파일에 한 줄을 적는 가짜다. 실제 push와 호스트 명령, 화면에 그린 필드, 만료 시계, UI 연결, 그 시간 동안 누른 키를 버리는 일(CP-13)은 그것을 만드는 PR이 더한다. 기록 쓰기가 도중에 실패하는 줄은 파일 크기 제한을 쓰므로 Windows에는 없다.
-M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분이다. `proxy`의 테스트는 요청 하나하나를 본다. 기다리는 push가 LLM 요청을 막지 않는지, 저장한 pack의 상한과 수명, 침묵하거나 끝없이 말하는 상대, 물어보기 전에 열리는 host다. `boundary::approvals`의 테스트는 순서를 본다. 진짜 git client와 `git http-backend` 사이에 실제 proxy, 실제 승인 기록, 실제 상태기계를 두고, TLS와 host 이름만 가짜다. 의도 기록, 전송, 결과 기록, 알림의 순서(CP-02), 다섯 시점에서 죽인 세션 프로세스와 그다음 프로세스(CP-03), 승인 앞뒤에 떠난 client와 중단(CP-02, CP-03), 꽉 찬 디스크(CP-02), 표식 token(CP-06), host 질문(CP-07), 늦거나 읽지 않는 UI(CP-11)를 본다. git과 프로세스 그룹을 쓰므로 Windows는 M4에 더한다.
-M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS에만 있고 Linux와 Windows는 M4에 더한다.
+
+M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분이다. `proxy`의 테스트는 요청 하나하나를 본다. 기다리는 push가 LLM 요청을 막지 않는지, 저장한 pack의 상한과 수명, 침묵하거나 끝없이 말하는 상대, 물어보기 전에 열리는 host다. `boundary::approvals`의 테스트는 순서를 본다. 진짜 git client와 `git http-backend` 사이에 실제 proxy, 실제 승인 기록, 실제 상태기계를 두고, TLS와 host 이름만 가짜다. 의도 기록, 전송, 결과 기록, 알림의 순서(CP-02), 다섯 시점에서 죽인 세션 프로세스와 그다음 프로세스(CP-03), 승인 앞뒤에 떠난 client와 중단(CP-02, CP-03), 꽉 찬 디스크(CP-02), 표식 token(CP-06), host 질문(CP-07), 늦거나 읽지 않는 UI(CP-11)를 본다. git과 프로세스 그룹을 쓰므로 macOS와 Linux에서만 돈다.
+
+M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS와 Linux(WSL2 안 포함)에 있다. Linux에서는 스스로 `setsid`를 부른 프로세스도 명령과 함께 끝나야 하고, 감시 프로세스가 `kill -9`로 죽어 남은 것은 다음 세션이 시작할 때 끝나야 한다(`cp08_command_without_session_process_and_watcher_outlives_the_next_start`). 네이티브 Windows에는 세션이 없다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -195,6 +198,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_killed_session_process_takes_the_commits_or_the_record_along` | macos |
 | CP-04 | `cp04_killed_session_process_takes_the_commits_or_the_record_along` | linux |
 | CP-04 | `cp04_nobody_hears_about_large_files_or_again_and_again` | macos |
+| CP-04 | `cp04_nobody_hears_about_large_files_or_again_and_again` | linux |
 | CP-04 | `cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back` | macos |
 | CP-04 | `cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back` | linux |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | macos |
@@ -223,6 +227,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_session_without_git_shows_another_repository_or_is_not_explained` | macos |
 | CP-04 | `cp04_session_without_git_shows_another_repository_or_is_not_explained` | linux |
 | CP-04 | `cp04_large_files_change_in_a_way_that_the_user_is_not_told_of` | macos |
+| CP-04 | `cp04_large_files_change_in_a_way_that_the_user_is_not_told_of` | linux |
 | CP-04 | `cp04_setting_of_the_users_repository_is_read` | macos |
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | macos |
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | linux |
@@ -491,6 +496,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-06 | `cp06_key_file_counts_although_the_secret_service_answers` | linux |
 | CP-06 | `cp06_key_file_that_others_can_get_at_is_used` | linux |
 | CP-06 | `cp06_advice_for_the_key_file_leaves_one_that_is_refused` | linux |
+| CP-06 | `cp06_secret_that_nobody_could_read_counts_as_none` | linux |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | macos |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | linux |
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
@@ -767,9 +773,13 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-03 | `cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back` | macos |
 | CP-03 | `cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back` | linux |
 | CP-02 | `cp02_push_without_anybody_to_ask_is_sent_or_waits` | macos |
+| CP-02 | `cp02_push_without_anybody_to_ask_is_sent_or_waits` | linux |
 | CP-03 | `cp03_session_starts_without_knowing_what_was_done` | macos |
+| CP-03 | `cp03_session_starts_without_knowing_what_was_done` | linux |
 | CP-06 | `cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token` | macos |
+| CP-06 | `cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token` | linux |
 | CP-08 | `cp08_push_waits_on_after_an_abort` | macos |
+| CP-08 | `cp08_push_waits_on_after_an_abort` | linux |
 | CP-01 | `cp01_push_of_a_new_branch_is_shown_as_the_move_of_one` | macos |
 | CP-01 | `cp01_push_of_a_new_branch_is_shown_as_the_move_of_one` | linux |
 | CP-01 | `cp01_question_comes_before_the_commit_or_hides_that_it_is_missing` | macos |
@@ -781,6 +791,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_sandbox_without_the_socket_rule_gets_in_without_the_token` | macos |
 | CP-04 | `cp04_sandbox_without_the_socket_rule_gets_in_without_the_token` | linux |
 | CP-04 | `cp04_journal_lies_where_the_sandbox_reaches` | macos |
+| CP-04 | `cp04_journal_lies_where_the_sandbox_reaches` | linux |
 | CP-04 | `cp04_workspace_or_policy_opens_the_directories_of_piecrust` | macos |
 | CP-04 | `cp04_workspace_or_policy_opens_the_directories_of_piecrust` | linux |
 | CP-07 | `cp07_policy_of_one_workspace_lies_where_another_looks` | all |
@@ -792,6 +803,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | macos |
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | linux |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | macos |
+| CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | linux |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
 | CP-11 | `cp11_forged_bytes_stop_the_reader` | all |
 | CP-11 | `cp11_hello_or_end_changes_with_the_version` | all |
@@ -811,10 +823,15 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_list_shows_another_session_than_there_is` | macos |
 | CP-11 | `cp11_list_shows_another_session_than_there_is` | linux |
 | CP-11 | `cp11_answer_goes_over_a_link_that_did_not_bring_the_question` | macos |
+| CP-11 | `cp11_answer_goes_over_a_link_that_did_not_bring_the_question` | linux |
 | CP-11 | `cp11_question_or_its_answer_reaches_only_some_uis` | macos |
+| CP-11 | `cp11_question_or_its_answer_reaches_only_some_uis` | linux |
 | CP-01 | `cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice` | macos |
+| CP-01 | `cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice` | linux |
 | CP-01 | `cp01_yes_to_one_session_sends_the_push_of_another` | macos |
+| CP-01 | `cp01_yes_to_one_session_sends_the_push_of_another` | linux |
 | CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | macos |
+| CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | linux |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | linux |
 | CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |
@@ -838,7 +855,9 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_ui_that_was_cut_goes_on_with_an_old_state` | macos |
 | CP-11 | `cp11_ui_that_was_cut_goes_on_with_an_old_state` | linux |
 | CP-11 | `cp11_silent_uis_keep_the_user_out` | macos |
+| CP-11 | `cp11_silent_uis_keep_the_user_out` | linux |
 | CP-11 | `cp11_session_is_started_again_unasked` | macos |
+| CP-11 | `cp11_session_is_started_again_unasked` | linux |
 | CP-14 | `cp14_request_that_is_not_understood_is_asked_about` | all |
 | CP-14 | `cp14_request_without_a_bound_is_read` | all |
 | CP-14 | `cp14_program_is_named_by_a_path_or_a_line_for_a_shell` | all |
@@ -872,19 +891,38 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-02 | `cp02_command_is_asked_about_after_the_abort` | macos |
 | CP-02 | `cp02_command_is_asked_about_after_the_abort` | linux |
 | CP-03 | `cp03_command_without_a_known_end_is_told_as_done_or_failed` | macos |
+| CP-03 | `cp03_command_without_a_known_end_is_told_as_done_or_failed` | linux |
 | CP-14 | `cp14_argument_arrives_changed_at_the_program` | macos |
+| CP-14 | `cp14_argument_arrives_changed_at_the_program` | linux |
 | CP-01 | `cp01_program_runs_under_another_name_or_in_another_directory` | macos |
+| CP-01 | `cp01_program_runs_under_another_name_or_in_another_directory` | linux |
 | CP-14 | `cp14_environment_holds_more_than_what_was_given` | macos |
+| CP-14 | `cp14_environment_holds_more_than_what_was_given` | linux |
 | CP-14 | `cp14_program_has_input_or_a_terminal_or_a_file_of_the_session_process` | macos |
+| CP-14 | `cp14_program_has_input_or_a_terminal_or_a_file_of_the_session_process` | linux |
 | CP-14 | `cp14_output_has_no_end` | macos |
+| CP-14 | `cp14_output_has_no_end` | linux |
 | CP-14 | `cp14_way_a_program_ended_is_lost` | macos |
+| CP-14 | `cp14_way_a_program_ended_is_lost` | linux |
 | CP-08 | `cp08_stopped_command_leaves_a_process_behind` | macos |
+| CP-08 | `cp08_stopped_command_leaves_a_process_behind` | linux |
 | CP-08 | `cp08_program_that_is_done_leaves_a_process_behind` | macos |
+| CP-08 | `cp08_program_that_is_done_leaves_a_process_behind` | linux |
 | CP-08 | `cp08_command_outlives_a_killed_session_process` | macos |
+| CP-08 | `cp08_command_outlives_a_killed_session_process` | linux |
 | CP-03 | `cp03_command_without_its_watcher_counts_as_done` | macos |
+| CP-03 | `cp03_command_without_its_watcher_counts_as_done` | linux |
 | CP-08 | `cp08_detached_process_holds_up_the_report` | macos |
+| CP-08 | `cp08_detached_process_holds_up_the_report` | linux |
+| CP-08 | `cp08_command_outlives_its_killed_watcher` | linux |
+| CP-08 | `cp08_command_without_session_process_and_watcher_outlives_the_next_start` | linux |
 | CP-03 | `cp03_command_of_a_killed_session_process_runs_on_or_runs_again` | macos |
+| CP-03 | `cp03_command_of_a_killed_session_process_runs_on_or_runs_again` | linux |
 | CP-04 | `cp04_command_runs_code_from_the_workspace_through_git` | macos |
+| CP-04 | `cp04_command_runs_code_from_the_workspace_through_git` | linux |
 | CP-08 | `cp08_command_outlives_an_abort_or_whoever_asked_for_it` | macos |
+| CP-08 | `cp08_command_outlives_an_abort_or_whoever_asked_for_it` | linux |
 | CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | macos |
+| CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | linux |
 | CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | macos |
+| CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | linux |
