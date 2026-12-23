@@ -217,7 +217,13 @@ pub(crate) fn cp04_deletion_follows_a_link_out_of_the_session() -> Tried {
     )
     .map_err(said)?;
     symlink(&victim, home.folder(&id).join("folder")).map_err(said)?;
-    outside("/usr/bin/chflags", &["uchg", "tmp/file"], &left)?;
+    // Not even its owner removes these before something else is done.
+    fs::create_dir(left.join("tmp/closed")).map_err(said)?;
+    fs::write(left.join("tmp/closed/file"), "text").map_err(said)?;
+    outside("/bin/chmod", &["0", "tmp/closed"], &left)?;
+    if cfg!(target_os = "macos") {
+        outside("/usr/bin/chflags", &["uchg", "tmp/file"], &left)?;
+    }
     let linked = SessionId::new(5);
     let other = SessionId::new(6);
     fs::create_dir_all(home.folder(&other)).map_err(said)?;
