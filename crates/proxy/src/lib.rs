@@ -257,7 +257,11 @@ impl Proxy {
         let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let incoming = TcpListener::from_std(listener.try_clone()?)?;
+        let incoming = listener.try_clone()?;
+        // On Windows a copy does not take this over, and would block the whole thread.
+        incoming.set_nonblocking(true)?;
+        let incoming = TcpListener::from_std(incoming)?;
+        let spare = listener.try_clone()?;
 
         let provider = provider();
         let mut random = [0u8; 32];
@@ -292,7 +296,7 @@ impl Proxy {
         });
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
-        accepting.spawn(accept(listener, incoming, tell, shared));
+        accepting.spawn(accept(listener, incoming, spare, tell, shared));
         Ok(Self {
             port,
             token: token.into(),
@@ -341,17 +345,18 @@ impl Proxy {
     }
 }
 
-/// Accepts connections for as long as the proxy lives. `incoming` is a copy of `listener`.
-/// Without the listener another program could take the port, and would be sent the token.
+/// Accepts connections for as long as the proxy lives. Without `listener` another program
+/// could take the port, and would be sent the token. `incoming` and `spare` are copies of it.
 async fn accept(
     listener: net::TcpListener,
     incoming: TcpListener,
+    spare: net::TcpListener,
     stalled: watch::Sender<bool>,
     shared: Arc<Shared>,
 ) {
     let places = Arc::new(Semaphore::new(shared.limits.pending));
     let mut connections = JoinSet::new();
-    let mut spare = listener.try_clone().ok();
+    let mut spare = Some(spare);
     loop {
         // A place first: without one, a client waits in the system's queue and costs nothing.
         let Ok(place) = places.clone().acquire_owned().await else {
@@ -376,8 +381,10 @@ async fn accept(
 /// that showed it, if one did. The failure is nearly always that this process has no
 /// descriptor left. Nothing tells when one comes back, so it looks at intervals.
 ///
-/// What arrives meanwhile would wait in the system's queue for an answer that nobody writes.
-/// `spare` holds a descriptor for this moment: with it, each one is accepted and closed.
+/// What arrives meanwhile would wait in the system's queue for an answer that nobody writes,
+/// at least on Linux: macOS closes what it cannot accept. `spare` holds a descriptor for this
+/// moment. It is given up to accept each one and close it, and taken back at once, because
+/// the rest of the process wants it too.
 async fn shortage(
     listener: &net::TcpListener,
     spare: &mut Option<net::TcpListener>,
@@ -407,6 +414,7 @@ async fn shortage(
                 Err(_) => break,
             }
         }
+        *spare = spare.take().or_else(|| listener.try_clone().ok());
         if began.elapsed() >= limit {
             stalled.send_replace(true);
         }
