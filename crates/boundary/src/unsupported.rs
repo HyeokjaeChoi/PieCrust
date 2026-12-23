@@ -32,10 +32,6 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
 }
 
 /// Refuses: this system has no sandbox yet.
-#[expect(
-    clippy::unused_async,
-    reason = "the same signature as where sessions start"
-)]
 pub async fn start(_start: Start) -> Result<Started, Refusal> {
     Err(unsupported())
 }
