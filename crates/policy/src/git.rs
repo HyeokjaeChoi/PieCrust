@@ -59,12 +59,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::Policy;
+use crate::domain::Host;
 use crate::file::Repository;
 use crate::push::CommandReader;
 
 /// What a path of this module starts with. git in the sandbox is told to use
 /// `http://127.0.0.1:<port>/git/` instead of `https://github.com/`.
 pub const PREFIX: &str = "/git/";
+
+/// The only host whose repositories a policy can list.
+pub const HOST: &str = "github.com";
 
 /// Bytes of a fetch: about 160,000 lines. A clone writes one for each branch and tag.
 pub const MAX_FETCH: usize = 8 << 20;
@@ -159,6 +163,14 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+/// Whether code that reaches this host by itself could push there, with a token that it
+/// brought along. No approval of a push stands in its way then.
+pub fn takes_pushes(host: &Host) -> bool {
+    let host = host.to_string();
+    host.strip_suffix(HOST)
+        .is_some_and(|front| front.is_empty() || front.ends_with('.'))
+}
 
 /// A reason as one line that git can show.
 pub(crate) fn one_line(reason: &str) -> String {

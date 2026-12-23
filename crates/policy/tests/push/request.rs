@@ -131,7 +131,7 @@ fn cp01_push_is_sent_to_another_repository_than_shown() -> Fixture {
         let upload = commands.decide().map(crate::complete);
         let upload = upload.map_err(|refusal| refusal.to_string())?;
         assert_eq!(upload.push().repository().to_string(), shown);
-        let sending = upload.send();
+        let sending = crate::approved::send(upload)?;
         assert_eq!(sending.path, sent);
         assert_eq!(
             sending.content_length,

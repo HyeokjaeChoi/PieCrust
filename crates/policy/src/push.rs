@@ -52,9 +52,11 @@
 //! // What comes back from the journal can be shown and not sent.
 //! assert_eq!(Push::from_fields(push.fields().each_ref().map(String::as_str)).as_ref(), Some(push));
 //!
-//! // After a no, `answer.refuse("you declined this push")`. After a yes, one POST: this
-//! // body and then exactly the stored pack.
-//! let mut sending = upload.send();
+//! // After a no, `answer.refuse("you declined this push")`. A yes is an `Approved` of
+//! // `policy::approval`, which comes with the intent on the disk. It fits this push alone.
+//! # let approved = approve(push.into())?;
+//! let mut sending = upload.send(approved).ok_or("the approval of another push")?;
+//! // One POST: this body and then exactly the stored pack.
 //! assert_eq!(sending.path, "/owner/name.git/git-receive-pack");
 //! assert_eq!(sending.content_length, sending.section.len() as u64 + 32);
 //!
@@ -65,6 +67,21 @@
 //! let body = answer.write(&outcome, &messages);
 //! # assert_eq!(body, b"002d\x01000eunpack ok\n0016ok refs/heads/fix\n00000000");
 //! # Ok(())
+//! # }
+//! # use piecrust_policy::approval::{self, Action, Answer, Approved, Effect, Event, UiId, step};
+//! # fn approve(push: approval::Push) -> Result<Approved<approval::Push>, Box<dyn std::error::Error>> {
+//! #     let policy = Policy::parse("", PathFlavor::Linux, |_| None).map_err(|e| format!("{e:?}"))?;
+//! #     let past = piecrust_policy::recovery::read(b"").map_err(|e| format!("{e:?}"))?;
+//! #     let mut state = piecrust_policy::recovery::recover(past, &policy);
+//! #     let ui = UiId(1);
+//! #     let _ = step(&mut state, Event::UiAttached(ui));
+//! #     let mut shown = step(&mut state, Event::Submitted(Action::Push(push)));
+//! #     let Some(Effect::Show { id, .. }) = shown.pop() else { return Err("not shown".into()) };
+//! #     let _ = step(&mut state, Event::Answered { ui, id, answer: Answer::Approve });
+//! #     match step(&mut state, Event::IntentRecorded(id)).pop() {
+//! #         Some(Effect::StartPush(approved)) => Ok(approved),
+//! #         _ => Err("not approved".into()),
+//! #     }
 //! # }
 //! ```
 //!
@@ -77,20 +94,33 @@
 //! # }
 //! ```
 //!
-//! It is sent once:
+//! It is sent once, whatever it is sent with:
 //!
-//! ```compile_fail
-//! # fn f(upload: piecrust_policy::push::Upload) {
-//! upload.send();
-//! upload.send();
+//! ```compile_fail,E0382
+//! # use piecrust_policy::approval::{Approved, Push};
+//! # fn f(upload: piecrust_policy::push::Upload, one: Approved<Push>, two: Approved<Push>) {
+//! let _ = upload.send(one);
+//! let _ = upload.send(two);
+//! # }
+//! ```
+//!
+//! An approval is used up by it:
+//!
+//! ```compile_fail,E0382
+//! # use piecrust_policy::approval::{Approved, Push};
+//! # use piecrust_policy::push::Upload;
+//! # fn f(one: Upload, two: Upload, approved: Approved<Push>) {
+//! let _ = one.send(approved);
+//! let _ = two.send(approved);
 //! # }
 //! ```
 //!
 //! And what is only shown cannot be sent:
 //!
-//! ```compile_fail
-//! # fn f(restored: piecrust_policy::push::Push) {
-//! restored.send();
+//! ```compile_fail,E0599
+//! # use piecrust_policy::approval::Approved;
+//! # fn f(restored: piecrust_policy::push::Push, approved: Approved<piecrust_policy::approval::Push>) {
+//! let _ = restored.send(approved);
 //! # }
 //! ```
 //!
@@ -113,6 +143,7 @@ mod sha1;
 
 use std::collections::BTreeSet;
 
+use crate::approval::{self, Approved};
 use crate::file::Repository;
 use crate::git::{
     FLUSH, ObjectId, PUSH_CAPABILITIES, Packet, Packets, Progress, Refusal, chomp, is_known,
@@ -473,6 +504,20 @@ impl Push {
     }
 }
 
+/// The part that the approvals keep and compare. The size stays with the [`Upload`] that
+/// waits: a journal without it can call a push repeated that differs in size alone.
+impl From<&Push> for approval::Push {
+    fn from(push: &Push) -> Self {
+        let [repository, branch, old, new, _] = push.fields();
+        Self {
+            repository,
+            branch,
+            old,
+            new,
+        }
+    }
+}
+
 /// A push with a whole pack that can be sent, once.
 ///
 /// **Never send it again**, not even if GitHub's answer got lost. A server refuses the same
@@ -499,17 +544,22 @@ impl Upload {
         &self.0
     }
 
-    /// Call it only after an approval of [`push`](Self::push), with the intent on the disk.
+    /// What to send now that this very push was approved. `None` if the approval is one of
+    /// another push: nothing may be sent then.
     ///
     /// Nothing in it is the client's choice. GitHub is always asked in the same form.
-    pub fn send(self) -> Sending {
+    pub fn send(self, approved: Approved<approval::Push>) -> Option<Sending> {
+        let (_, approved) = approved.into_parts();
+        if approved != approval::Push::from(&self.0) {
+            return None;
+        }
         let [_, branch, old, new, _] = self.0.fields();
         let command = format!(
             "{old} {new} {BRANCHES}{branch}\0 report-status side-band-64k quiet \
              object-format=sha1 agent=git/piecrust"
         );
         let section = [&packet(command.as_bytes()), FLUSH].concat();
-        Sending {
+        Some(Sending {
             path: self.0.repository.path("git-receive-pack"),
             content_length: section.len() as u64 + self.0.pack_bytes,
             section,
@@ -520,7 +570,7 @@ impl Upload {
                 report: Vec::new(),
                 messages: Vec::new(),
             },
-        }
+        })
     }
 }
 
@@ -635,6 +685,13 @@ impl ReportReader {
     }
 }
 
+/// The body of the answer to a push whose ref updates could not be read, so that nobody
+/// knows which refs to reject. git prints `remote: <reason>` and fails.
+pub fn refuse(reason: &str) -> Vec<u8> {
+    let line = [&[3], one_line(reason).as_bytes()].concat();
+    [&packet(&line), FLUSH].concat()
+}
+
 /// Writes the body of every answer to a push, in the form that its client asked for. It goes
 /// with status 200 and the type `application/x-git-receive-pack-result`; git loses the reason
 /// of any other status.
@@ -650,6 +707,15 @@ impl Answer {
     /// `! [remote rejected] main -> main (<reason>)`.
     pub fn refuse(&self, reason: &str) -> Vec<u8> {
         self.write(&Outcome::Refused(reason.to_owned()), b"")
+    }
+
+    /// A line that git shows at once, to be sent before the answer. Empty if the client did
+    /// not ask for the side band.
+    pub fn message(&self, text: &str) -> Vec<u8> {
+        if !self.side_band {
+            return Vec::new();
+        }
+        packet(&[&[2], one_line(text).as_bytes(), b"\n"].concat())
     }
 
     /// Reports this outcome, and shows these messages if the client can take them.

@@ -284,7 +284,7 @@ fn cp01_bytes_behind_the_pack_are_sent() {
     let upload = reader.finish().unwrap();
     assert_eq!(upload.push().pack_bytes(), two.len() as u64);
     let expected = carried_out(&before, upload.push());
-    let mut sending = upload.send();
+    let mut sending = session::approve(upload);
     let body = [&sending.section[..], &two].concat();
     let (status, _, answer) = fresh.backend("POST", &sending.path, None, &body);
     sending.report.read(&answer);

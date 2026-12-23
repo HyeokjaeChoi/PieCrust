@@ -4,9 +4,11 @@
 use std::sync::{Arc, Mutex};
 
 use piecrust_policy::Policy;
+use piecrust_policy::approval::{self, Action, Effect, Event, UiId, step};
 use piecrust_policy::git::{self, Advertised, Fetch, Forward, Progress};
 use piecrust_policy::path::PathFlavor;
-use piecrust_policy::push::{CommandReader, Outcome, Push};
+use piecrust_policy::push::{CommandReader, Outcome, Push, Sending, Upload};
+use piecrust_policy::recovery::{read, recover};
 
 use crate::harness::{Answer, Place, Request, serve};
 use crate::recording::Scenario;
@@ -34,6 +36,24 @@ struct Session {
 pub(crate) fn policy(repositories: &str) -> Policy {
     let policy = format!("git_repositories = [{repositories}]");
     Policy::parse(&policy, PathFlavor::Linux, |_| None).unwrap()
+}
+
+/// The user says yes to it at once.
+pub(crate) fn approve(upload: Upload) -> Sending {
+    let mut approvals = recover(read(b"").unwrap(), &policy(""));
+    let ui = UiId(1);
+    drop(step(&mut approvals, Event::UiAttached(ui)));
+    let push = Action::Push(upload.push().into());
+    let id = match step(&mut approvals, Event::Submitted(push)).pop() {
+        Some(Effect::Show { id, .. }) => id,
+        other => panic!("{other:?}"),
+    };
+    let answer = approval::Answer::Approve;
+    drop(step(&mut approvals, Event::Answered { ui, id, answer }));
+    match step(&mut approvals, Event::IntentRecorded(id)).pop() {
+        Some(Effect::StartPush(approved)) => upload.send(approved).unwrap(),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Starts a session, and returns its URL and its journal.
@@ -135,7 +155,7 @@ impl Session {
         if !self.approve {
             return Ok(answer.refuse("you declined this push"));
         }
-        let mut sending = upload.send();
+        let mut sending = approve(upload);
         let body = [&sending.section, bytes].concat();
         assert_eq!(sending.content_length, body.len() as u64);
         journal.sent.push(body.clone());

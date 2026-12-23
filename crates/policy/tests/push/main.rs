@@ -7,6 +7,7 @@
 //! `crates/testkit/tests/real_git` holds the same module against the installed git.
 
 mod answer;
+mod approved;
 mod command;
 mod fetch;
 mod fixture;

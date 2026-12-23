@@ -173,7 +173,8 @@ fn cp01_written_and_read_push_disagree() -> Fixture {
         let fields = push.fields();
         let restored = Push::from_fields(fields.each_ref().map(String::as_str));
         prop_assert_eq!(restored.as_ref(), Some(&push));
-        let section = upload.send().section;
+        let sending = crate::approved::send(upload);
+        let section = sending.map_err(TestCaseError::fail)?.section;
         prop_assert_eq!(fate(&section), Fate::Asked(push, section.len()));
         Ok(())
     })

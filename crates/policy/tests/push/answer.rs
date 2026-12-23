@@ -26,7 +26,7 @@ fn cp01_new_request_differs_from_the_approved_push() -> Fixture {
         (OLD, "report-status report-status-v2 side-band-64k"),
     ] {
         let (_, upload) = pushed(&format!("{old} {NEW} {main}\0{capabilities}"))?;
-        let sending = upload.send();
+        let sending = crate::approved::send(upload)?;
         assert_eq!(String::from_utf8_lossy(&sending.section), sent(old));
         assert_eq!(sending.path, "/owner/name.git/git-receive-pack");
         // The section and the 32 bytes of the pack.

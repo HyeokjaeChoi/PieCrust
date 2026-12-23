@@ -2,6 +2,7 @@
 
 use piecrust_policy::push::{Answer, Outcome, Upload};
 
+use crate::approved::send;
 use crate::{CAPABILITIES, Fixture, NEW, OLD, packet, pushed};
 
 /// What git 2.54.0 with `git http-backend` answers to the request that [`Upload::send`] writes.
@@ -18,7 +19,7 @@ fn read<'a>(
     status: u16,
     pieces: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<(Outcome, String), String> {
-    let mut report = upload()?.1.send().report;
+    let mut report = send(upload()?.1)?.report;
     for piece in pieces {
         report.read(piece);
     }

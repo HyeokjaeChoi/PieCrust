@@ -341,6 +341,10 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-02 | `cp02_refusal_differs_from_the_one_git_writes` | all |
 | CP-02 | `cp02_test_before_a_large_push_is_asked_about` | all |
 | CP-02 | `cp02_unknown_or_repeated_capability_is_accepted` | all |
+| CP-02 | `cp02_upload_is_sent_with_the_approval_of_another_push` | all |
+| CP-02 | `cp02_reason_of_an_unreadable_push_is_lost_or_breaks_the_answer` | all |
+| CP-02 | `cp02_waiting_push_is_silent_or_breaks_the_answer` | all |
+| CP-02 | `cp02_host_that_takes_pushes_is_opened_without_a_warning` | all |
 | CP-03 | `cp03_answer_of_git_is_read_as_something_else` | all |
 | CP-03 | `cp03_client_is_told_another_outcome` | all |
 | CP-03 | `cp03_damaged_record_is_shown_as_a_push` | all |

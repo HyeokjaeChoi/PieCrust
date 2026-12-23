@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use hyper::StatusCode;
-use piecrust_policy::domain::{Host, HostDenial};
+use piecrust_policy::domain::Host;
 use piecrust_policy::tls::{self, Refusal};
 use piecrust_policy::tunnel::{Denial, is_public, target};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -64,22 +64,18 @@ pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, 
     let decision = match shared.policy.lock() {
         Ok(policy) => target(&policy, authority),
         // A thread died while it held the policy. Nothing is known, so nothing is open.
-        Err(_) => Err(Denial::Closed(HostDenial::NotListed)),
+        Err(_) => Err(Denial::DeniedByPolicy),
     };
     let name = decision.map_err(|denial| {
         let message = match denial {
             Denial::Port => "PieCrust refused this tunnel: only port 443 of a host is tunnelled",
             Denial::Host => "PieCrust refused this tunnel: the target is not a host name",
             Denial::LlmHost => "PieCrust refused this tunnel: the LLM API is not tunnelled",
-            Denial::Closed(HostDenial::DeniedByPolicy) => {
-                "PieCrust refused this host: the policy denies it"
-            }
-            Denial::Closed(HostDenial::RefusedThisSession) => {
+            Denial::DeniedByPolicy => "PieCrust refused this host: the policy denies it",
+            Denial::RefusedThisSession => {
                 "PieCrust refused this host: it was refused earlier in this session"
             }
-            Denial::Closed(HostDenial::NotListed) => {
-                "PieCrust refused this host: it is not in the policy's domains"
-            }
+            Denial::NotListed(_) => "PieCrust refused this host: it is not in the policy's domains",
         };
         refusal(StatusCode::FORBIDDEN, message)
     })?;
