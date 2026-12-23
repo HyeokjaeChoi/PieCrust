@@ -25,6 +25,11 @@ pub struct Running {
 }
 
 /// Refuses: this system has no sandbox yet.
+pub fn check(_inputs: &Inputs, _policy: &Policy) -> Result<(), Refusal> {
+    Err(Refusal::Unsupported)
+}
+
+/// Refuses: this system has no sandbox yet.
 pub fn clear(_inputs: &Inputs, _policy: &Policy) -> Result<Cleared, Refusal> {
     Err(Refusal::Unsupported)
 }

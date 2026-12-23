@@ -334,10 +334,10 @@ pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tr
     // makes of the repository, then what the last step before the probe makes.
     for moment in [
         "",
-        "agent/models.json",
         "git/HEAD",
         "ro/bin/git",
         "ro/commits",
+        "agent/models.json",
     ] {
         let machine = Machine::new()?;
         machine.host(

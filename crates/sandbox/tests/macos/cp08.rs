@@ -28,7 +28,7 @@ const DESCENDANTS: &str = r#"
 "#;
 
 #[expect(clippy::disallowed_methods, reason = "std cannot make a named pipe")]
-fn named_pipe(machine: &Machine, below: &str) -> Tried<PathBuf> {
+pub(crate) fn named_pipe(machine: &Machine, below: &str) -> Tried<PathBuf> {
     let path = machine.root.join(below);
     let made = Command::new("/usr/bin/mkfifo")
         .arg(&path)

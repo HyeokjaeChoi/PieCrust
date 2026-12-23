@@ -292,12 +292,15 @@ impl Outcome {
 /// Decides whether the session may start. `Ok` is the only answer that allows.
 pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusal> {
     check_places(policy, observed)?;
+    if policy.loopback_ports().contains(&observed.proxy_port) {
+        return Err(Refusal::OwnPort(observed.proxy_port));
+    }
     whole_sandbox(policy, observed.probe_report).map_err(Refusal::Probe)?;
     Ok(Permit(()))
 }
 
-/// The part of [`decide`] that needs no probe report. The caller asks it before it runs the
-/// probe: a probe that code inside an earlier sandbox could write must not run at all.
+/// The part of [`decide`] that needs neither a proxy nor a probe report. The caller asks it before
+/// it runs the probe: a probe that code inside an earlier sandbox could write must not run at all.
 pub fn check_places(policy: &Policy, observed: &Observed<'_>) -> Result<(), Refusal> {
     let flavor = policy.flavor();
     let resolved = |path: &str| {
@@ -361,9 +364,6 @@ pub fn check_places(policy: &Policy, observed: &Observed<'_>) -> Result<(), Refu
     let (bytes, limit) = (observed.socket.len(), socket_limit(flavor));
     if bytes > limit {
         return Err(Refusal::SocketPathTooLong { bytes, limit });
-    }
-    if policy.loopback_ports().contains(&observed.proxy_port) {
-        return Err(Refusal::OwnPort(observed.proxy_port));
     }
     Ok(())
 }
