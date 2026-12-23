@@ -243,7 +243,10 @@ fn cp05_probe_that_is_killed_refuses_without_a_reason() -> Tried {
     };
     let policy = machine.policy("")?;
     for (script, reason) in [
-        ("kill -9 $$", "the sandbox probe did not run: signal: 9 (SIGKILL)"),
+        (
+            "kill -9 $$",
+            "the sandbox probe did not run: signal: 9 (SIGKILL)",
+        ),
         (
             "echo no such file >&2; exit 3",
             "the sandbox probe did not run: exit status: 3: no such file",

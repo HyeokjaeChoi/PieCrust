@@ -135,7 +135,8 @@ pub struct Inputs {
     pub run_dir: PathBuf,
     /// The pi copy.
     pub pi: PathBuf,
-    /// The node installation; its `bin` goes on `PATH`.
+    /// The node installation; its `bin` goes on `PATH`. Its `bin`, `lib`, `include` and `share`
+    /// can be read.
     pub node: PathBuf,
     /// Xcode or the command line tools: git and the compilers.
     pub developer_dir: PathBuf,
