@@ -66,6 +66,8 @@ pub struct Started {
     /// What came of [`Commits::bring_out`] before each push that the user is asked about. Tell the
     /// user, like after a turn.
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    /// The repository uses git LFS, and git inside does not. Tell the user when it starts.
+    pub uses_lfs: bool,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     // In the order in which a drop lets them go: the way out first, then what is on its way
@@ -139,8 +141,9 @@ const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 pub fn git_token() -> Result<Option<SecretString>, String> {
     let unread = |problem: &str| {
         format!(
-            "the token for GitHub cannot be read: {problem}. Allow it and start the session \
-             again, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} from the Keychain"
+            "the token for GitHub cannot be read, and this session does not ask for it again. A \
+             new session does. Allow it there, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} \
+             from the Keychain: {problem}"
         )
     };
     match security_framework::passwords::get_generic_password(KEY_SERVICE, GIT_ACCOUNT) {
@@ -208,7 +211,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
     let kept = record.clone();
-    let (policy, mut inputs, commits) = part(move || {
+    let (policy, mut inputs, commits, uses_lfs) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
         }
@@ -216,7 +219,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             None => Err(WithoutGit::NotTheRoot),
             Some(own) => own_git(&own, &mut inputs, &policy)?,
         };
-        Ok((policy, inputs, commits))
+        let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
+        Ok((policy, inputs, commits, uses_lfs))
     })
     .await?;
 
@@ -386,6 +390,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         proxy,
         driver,
         inside,
+        uses_lfs,
         earlier: Vec::new(),
     })
 }

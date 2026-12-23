@@ -37,6 +37,7 @@ pub struct Started {
     pub stderr: Option<ChildStderr>,
     pub approvals: Approvals,
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    pub uses_lfs: bool,
     pub earlier: Vec<Left>,
     never: Infallible,
 }

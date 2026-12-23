@@ -366,6 +366,11 @@ impl Commits {
         })
     }
 
+    /// See [`Host::uses_lfs`]. Only for the start: it blocks while commits come out.
+    pub fn uses_lfs(&self) -> bool {
+        self.0.lock().is_ok_and(|session| session.host.uses_lfs())
+    }
+
     /// The git directory of the user that the commits belong to.
     pub fn repository(&self) -> PathBuf {
         let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);

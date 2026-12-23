@@ -131,6 +131,27 @@ pub(crate) fn cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them
     last.end()
 }
 
+pub(crate) fn cp04_nobody_hears_about_large_files_or_again_and_again() -> Tried {
+    let root = Root::new()?;
+    let home = Home::with_git(&root, [])?;
+    let about = |ui: &Ui| {
+        let told = announced(&ui.session);
+        told.iter().filter(|line| line.contains("git LFS")).count()
+    };
+    let mut plain = home.open(home.new_session())?;
+    same("without it", about(&plain), 0)?;
+    plain.end()?;
+    let attributes = home.place.path("ws/.gitattributes");
+    fs::write(attributes, "*.bin filter=lfs\n").map_err(said)?;
+    home.git("add .gitattributes")?;
+    let mut first = home.open(home.new_session())?;
+    same("at the start", about(&first), 1)?;
+    first.end()?;
+    let mut next = home.open(Open::Existing(first.id.clone()))?;
+    same("when it goes on", about(&next), 1)?;
+    next.end()
+}
+
 /// A session process that is killed in its second turn, which has made a commit.
 fn killed(home: &Home, id: &SessionId) -> Tried {
     let mut process = home.serve(id, true)?;

@@ -111,6 +111,7 @@ tests! {
         cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces
         cp04_workspace_with_quotes_in_its_name_runs_a_command
         cp04_session_without_git_shows_another_repository_or_is_not_explained
+        cp04_large_files_change_in_a_way_that_the_user_is_not_told_of
         cp04_repository_of_another_kind_loses_its_history_inside
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
@@ -122,6 +123,7 @@ tests! {
     served:
         cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them
         cp04_killed_session_process_takes_the_commits_or_the_record_along
+        cp04_nobody_hears_about_large_files_or_again_and_again
         cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back;
     cp11:
         cp11_ui_that_attaches_during_a_turn_shows_another_state
