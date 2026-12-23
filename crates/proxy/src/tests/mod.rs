@@ -5,6 +5,8 @@
 
 mod decisions;
 mod hostile;
+#[cfg(unix)]
+mod listener;
 mod llm;
 mod tunnel;
 

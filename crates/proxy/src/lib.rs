@@ -71,7 +71,7 @@ mod tunnel;
 use std::convert::Infallible;
 use std::future::poll_fn;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{self, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -88,9 +88,9 @@ use piecrust_policy::Policy;
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{Instant, interval, timeout};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
@@ -116,6 +116,7 @@ pub struct Config {
 pub struct Proxy {
     port: u16,
     token: SecretString,
+    stalled: watch::Receiver<bool>,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
     _accepting: JoinSet<()>,
@@ -149,6 +150,8 @@ struct Limits {
     /// How long a tunnel stays without a byte in either direction. A git server is silent
     /// while it packs, and tools keep connections for their next request.
     tunnel_idle: Duration,
+    /// How long accepting may fail before the owner of the proxy hears of it.
+    stall_time: Duration,
 }
 
 impl Limits {
@@ -167,6 +170,7 @@ impl Limits {
         dial_time: Duration::from_secs(10),
         tunnel_grace: Duration::from_secs(10),
         tunnel_idle: Duration::from_secs(600),
+        stall_time: Duration::from_secs(5),
     };
 }
 
@@ -212,8 +216,10 @@ impl Proxy {
                 "the LLM key is not a header value",
             ));
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
+        let incoming = TcpListener::from_std(listener.try_clone()?)?;
 
         let provider = provider();
         let mut random = [0u8; 32];
@@ -246,11 +252,13 @@ impl Proxy {
             requests: Arc::new(Semaphore::new(limits.requests)),
             bodies: Semaphore::new(limits.bodies_kib),
         });
+        let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
-        accepting.spawn(accept(listener, shared));
+        accepting.spawn(accept(listener, incoming, tell, shared));
         Ok(Self {
             port,
             token: token.into(),
+            stalled,
             _accepting: accepting,
         })
     }
@@ -263,6 +271,19 @@ impl Proxy {
     /// The session token: what pi is given as its API key.
     pub fn token(&self) -> &SecretString {
         &self.token
+    }
+
+    /// Waits until connections could not be accepted for five seconds, which means that this
+    /// process has run out of descriptors and the sandbox has lost its way out. Once that has
+    /// happened, every later call returns at once.
+    ///
+    /// The owner decides what follows, and ending the session is the safe answer. Until the
+    /// proxy is dropped it keeps its port, closes new connections at once instead of letting
+    /// them wait, and serves again if descriptors come back.
+    pub async fn stalled(&self) {
+        let mut stalled = self.stalled.clone();
+        // An error means that the task which accepts is gone. To the owner that is the same.
+        let _told = stalled.wait_for(|stalled| *stalled).await;
     }
 
     /// The base URL of the LLM API as pi must see it.
@@ -282,24 +303,74 @@ impl Proxy {
     }
 }
 
-async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+/// Accepts connections for as long as the proxy lives. `incoming` is a copy of `listener`.
+/// Without the listener another program could take the port, and would be sent the token.
+async fn accept(
+    listener: net::TcpListener,
+    incoming: TcpListener,
+    stalled: watch::Sender<bool>,
+    shared: Arc<Shared>,
+) {
     let places = Arc::new(Semaphore::new(shared.limits.pending));
     let mut connections = JoinSet::new();
+    let mut spare = listener.try_clone().ok();
     loop {
         // A place first: without one, a client waits in the system's queue and costs nothing.
         let Ok(place) = places.clone().acquire_owned().await else {
             return;
         };
         while connections.try_join_next().is_some() {}
-        match listener.accept().await {
-            Ok((stream, _)) => drop(connections.spawn(serve(shared.clone(), stream, place))),
-            // Out of file descriptors, most likely. One comes back when a connection ends;
-            // with none open, the listener itself is broken and the sandbox has no way out.
+        let stream = match incoming.accept().await {
+            Ok((stream, _)) => stream,
             Err(_) => {
-                if connections.join_next().await.is_none() {
-                    return;
+                let limit = shared.limits.stall_time;
+                match shortage(&listener, &mut spare, &stalled, limit).await {
+                    Some(stream) => stream,
+                    None => continue,
                 }
             }
+        };
+        drop(connections.spawn(serve(shared.clone(), stream, place)));
+    }
+}
+
+/// Runs from a failure to accept until accepting works again, and gives back the connection
+/// that showed it, if one did. The failure is nearly always that this process has no
+/// descriptor left. Nothing tells when one comes back, so it looks at intervals.
+///
+/// What arrives meanwhile would wait in the system's queue for an answer that nobody writes.
+/// `spare` holds a descriptor for this moment: with it, each one is accepted and closed.
+async fn shortage(
+    listener: &net::TcpListener,
+    spare: &mut Option<net::TcpListener>,
+    stalled: &watch::Sender<bool>,
+    limit: Duration,
+) -> Option<TcpStream> {
+    let began = Instant::now();
+    let mut look = interval(Duration::from_millis(50));
+    loop {
+        look.tick().await;
+        // Room for the spare is not enough: a connection needs a descriptor too.
+        *spare = spare.take().or_else(|| listener.try_clone().ok());
+        let room = spare.is_some() && listener.try_clone().is_ok();
+        if !room {
+            *spare = None;
+        }
+        // As many as the system's queue holds, and then another look. Nothing here waits:
+        // whether there is room must still be true for each connection.
+        for _ in 0..128 {
+            match listener.accept() {
+                Ok((stream, _)) if room => {
+                    stream.set_nonblocking(true).ok()?;
+                    return TcpStream::from_std(stream).ok();
+                }
+                Ok(closed) => drop(closed),
+                Err(error) if room && error.kind() == io::ErrorKind::WouldBlock => return None,
+                Err(_) => break,
+            }
+        }
+        if began.elapsed() >= limit {
+            stalled.send_replace(true);
         }
     }
 }
