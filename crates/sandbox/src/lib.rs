@@ -36,8 +36,10 @@
 //!
 //! - `session_dir` holds `ro/` (injected settings, read-only inside), `agent/`, `home/` (`HOME`)
 //!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`.
-//! - `state_dir` (policy file, approvals, locks, token) and every PieCrust executable lie
-//!   outside the workspace, the session directory, the git directory and the policy's paths.
+//! - `state_dir` (policy file, approvals, locks, token) lies outside the workspace, the session
+//!   directory, the git directory and the policy's paths.
+//! - No program (PieCrust's own, `pi`, `node`, `developer_dir`) lies in a place that the
+//!   sandbox writes, or around one.
 //! - The policy was read with [`on_disk`] as its resolver, so that every path in it is spelled
 //!   as the disk spells it, with no symlink in it. [`clear`] does not compare them again.
 //! - Every `read_paths` and `write_paths` entry is on disk; [`clear`] refuses and names the one
@@ -135,7 +137,8 @@ pub enum Refusal {
     Unsupported,
     /// A path of [`Inputs`] is not on disk or is not UTF-8.
     Unresolved(PathBuf),
-    /// The probe did not run to its end inside a sandbox. Holds what it wrote to stderr.
+    /// The probe did not run to its end inside a sandbox. Holds how it ended and what it wrote
+    /// to stderr.
     NoSandbox(String),
     Launch(piecrust_policy::launch::Refusal),
 }

@@ -138,10 +138,12 @@ fn cleared(
     let node = existing(&inputs.node)?;
     let developer_dir = existing(&inputs.developer_dir)?;
     let helper = existing(&inputs.helper)?;
-    let mut executables = vec![helper.clone()];
+    // node and the developer tools outlive the session, and the user runs them too.
+    let mut executables = vec![helper.clone(), node.clone(), developer_dir.clone()];
     for executable in &inputs.executables {
         executables.push(existing(executable)?);
     }
+    let executables: Vec<&str> = executables.iter().map(String::as_str).collect();
     let socket = text(&inputs.socket)?;
 
     let absent: Vec<String> = policy
@@ -151,6 +153,24 @@ fn cleared(
         .map(ToString::to_string)
         .filter(|path| first_missing(Path::new(path)).is_some())
         .collect();
+    let absent: Vec<&str> = absent.iter().map(String::as_str).collect();
+
+    // Where everything lies is judged before the probe runs, because the probe is one of the
+    // programs that may lie wrong.
+    let observed = Observed {
+        workspace: &workspace,
+        git_dir: &git_dir,
+        session_dir: &session_dir,
+        state_dir: &state_dir,
+        executables: &executables,
+        pi: &pi,
+        socket,
+        proxy_port: inputs.proxy_port,
+        absent: &absent,
+        probe_report: &[],
+    };
+    launch::check_places(policy, &observed).map_err(Refusal::Launch)?;
+
     // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
     // to make the first name that is missing on the way: the rules refuse that as well.
     let denied: Vec<(String, Option<PathBuf>)> = policy
@@ -273,16 +293,8 @@ fn cleared(
     drop(closed);
 
     let observed = Observed {
-        workspace: &workspace,
-        git_dir: &git_dir,
-        session_dir: &session_dir,
-        state_dir: &state_dir,
-        executables: &executables.iter().map(String::as_str).collect::<Vec<_>>(),
-        pi: &pi,
-        socket,
-        proxy_port: inputs.proxy_port,
-        absent: &absent.iter().map(String::as_str).collect::<Vec<_>>(),
         probe_report: &report?,
+        ..observed
     };
     let permit = launch::decide(policy, &observed).map_err(Refusal::Launch)?;
     Ok(Cleared {
@@ -345,12 +357,13 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
             .read_to_end(&mut said)
             .map_err(no_sandbox)?;
     }
-    if child.wait().map_err(no_sandbox)?.success() {
+    let status = child.wait().map_err(no_sandbox)?;
+    if status.success() {
         Ok(report)
     } else {
-        Err(Refusal::NoSandbox(
-            String::from_utf8_lossy(&said).trim().to_owned(),
-        ))
+        // A probe that is killed says nothing itself.
+        let said = String::from_utf8_lossy(&said);
+        Err(Refusal::NoSandbox(format!("{status}: {}", said.trim())))
     }
 }
 

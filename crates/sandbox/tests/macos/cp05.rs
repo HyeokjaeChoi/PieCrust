@@ -1,6 +1,7 @@
 //! CP-05: a sandbox that is not whole, or that holds PieCrust's own files, starts nothing.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use piecrust_policy::launch::{self, Check, Outcome, ReportError};
@@ -224,6 +225,70 @@ fn cp05_program_where_the_sandbox_writes_starts_a_session_on_disk() -> Tried {
         clear(&session, &policy).err(),
         writable("ws/piecrust-inside", "ws")
     );
+    Ok(())
+}
+
+#[test]
+fn cp05_program_where_the_sandbox_writes_is_run_by_the_probe() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("write_paths = ['ROOT/cache']")?;
+    // Stands for a helper that code inside an earlier sandbox wrote.
+    for (below, root) in [("ws/inside", "ws"), ("cache/inside", "cache")] {
+        let planted = machine.root.join(below);
+        fs::write(&planted, "#!/bin/sh\necho ran > \"$0.ran\"\n").map_err(said)?;
+        fs::set_permissions(&planted, fs::Permissions::from_mode(0o755)).map_err(said)?;
+        let inputs = Inputs {
+            helper: planted,
+            ..machine.inputs.clone()
+        };
+        assert_eq!(
+            clear(&inputs, &policy).err(),
+            Some(Refusal::Launch(launch::Refusal::WritableProgram {
+                program: machine.path(below),
+                root: machine.path(root),
+            }))
+        );
+        assert!(!machine.exists(&format!("{below}.ran")), "{below} was run");
+        // The twin: it does run and leave its mark.
+        machine.outside(&format!("\"$ROOT/{below}\""))?;
+        assert!(machine.exists(&format!("{below}.ran")));
+    }
+    Ok(())
+}
+
+#[test]
+fn cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("write_paths = ['ROOT/cache']")?;
+    clear(&machine.inputs, &policy).map_err(|refusal| format!("the twin: {refusal}"))?;
+    let at = |below: &str| machine.root.join(below);
+    for (place, root) in [
+        (at("ws/tools"), "ws"),
+        (at("ses/tmp/tools"), "ses"),
+        (at("cache/open"), "cache"),
+        // Around the writable places, the workspace first.
+        (machine.root.clone(), "ws"),
+    ] {
+        fs::create_dir_all(&place).map_err(said)?;
+        let refusal = Some(Refusal::Launch(launch::Refusal::WritableProgram {
+            program: place.display().to_string(),
+            root: machine.path(root),
+        }));
+        let node = Inputs {
+            node: place.clone(),
+            ..machine.inputs.clone()
+        };
+        assert_eq!(clear(&node, &policy).err(), refusal, "node");
+        let tools = Inputs {
+            developer_dir: place,
+            ..machine.inputs.clone()
+        };
+        assert_eq!(clear(&tools, &policy).err(), refusal, "developer tools");
+    }
     Ok(())
 }
 

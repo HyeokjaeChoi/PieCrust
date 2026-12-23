@@ -108,6 +108,8 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-05 | `cp05_absent_denied_path_stops_a_session` | all |
 | CP-05 | `cp05_probe_and_decision_name_a_check_differently` | all |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session` | all |
+| CP-05 | `cp05_program_around_a_place_the_sandbox_writes_starts_a_session` | all |
+| CP-05 | `cp05_places_are_judged_only_with_a_probe_report` | all |
 | CP-05 | `cp05_repeated_answer_is_accepted` | all |
 | CP-05 | `cp05_report_beyond_the_limit_is_read` | all |
 | CP-05 | `cp05_report_that_is_not_understood_starts_a_session` | all |
@@ -132,6 +134,8 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | macos |
 | CP-05 | `cp05_probe_leaves_something_in_the_workspace` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
+| CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | macos |
+| CP-05 | `cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_dotenv_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_file_event_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_git_rules_starts_a_session` | macos |
