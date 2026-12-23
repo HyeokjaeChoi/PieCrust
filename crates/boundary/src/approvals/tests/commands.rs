@@ -8,7 +8,7 @@ use piecrust_policy::host_command::Request;
 
 use super::*;
 
-const BODY: &str = r#"{"program":"tool","arguments":["one two","","a\nb"],"directory":"empty"}"#;
+pub(super) const BODY: &str = r#"{"program":"tool","arguments":["one two","","a\nb"],"directory":"empty"}"#;
 
 impl Outer {
     fn host(&self, path: &str) -> PathBuf {
@@ -16,7 +16,7 @@ impl Outer {
     }
 
     /// The arguments of the watcher, if it was started.
-    fn ran(&self) -> String {
+    pub(super) fn ran(&self) -> String {
         fs::read_to_string(self.host("state/ran")).unwrap_or_default()
     }
 
@@ -27,7 +27,7 @@ impl Outer {
 }
 
 /// A tool in the sandbox that wants a command. Its answer is the text for the model.
-fn wants(session: &Session, body: &str) -> JoinHandle<(bool, String)> {
+pub(super) fn wants(session: &Session, body: &str) -> JoinHandle<(bool, String)> {
     let port = session.proxy.port();
     let token = session.proxy.token().expose_secret().to_owned();
     let length = body.len();
@@ -46,7 +46,7 @@ fn wants(session: &Session, body: &str) -> JoinHandle<(bool, String)> {
     })
 }
 
-async fn told(tool: JoinHandle<(bool, String)>) -> (bool, String) {
+pub(super) async fn told(tool: JoinHandle<(bool, String)>) -> (bool, String) {
     timeout(PATIENCE, tool)
         .await
         .expect("nobody tells")
@@ -54,7 +54,7 @@ async fn told(tool: JoinHandle<(bool, String)>) -> (bool, String) {
 }
 
 /// `tool` on the host is a link to another file, as with every package manager.
-fn install(outer: &Outer) {
+pub(super) fn install(outer: &Outer) {
     commands(&outer.directory());
     program(&outer.host("bin/tool-1.2"), "exit 0");
     symlink("tool-1.2", outer.host("bin/tool")).unwrap();

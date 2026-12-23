@@ -18,6 +18,11 @@ const MAX_COMMANDS: usize = 128;
 const MAX_NOTES: usize = 16;
 const MAX_KEY: usize = 64;
 const MAX_NOTE: usize = 16 << 10;
+/// The notes of PieCrust's own extension: the plan that it proposes, and what is to do, a line for
+/// each step that begins with `- `, or with `> ` while it is worked on, or `x ` when it is done.
+pub(crate) const PLAN: &str = "plan";
+const TODO: &str = "todo";
+const MAX_STEPS: usize = 50;
 
 /// Nothing in it before the harness has said it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +171,14 @@ impl Command {
     }
 }
 
+/// How far a step of the list is that the model keeps of its task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Open,
+    Doing,
+    Done,
+}
+
 /// The model did not answer, and the harness asks again after a while.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retry {
@@ -221,6 +234,11 @@ pub enum Order {
     Effort(Effort),
     /// Replace the older part of what the model remembers by a summary.
     Compact,
+    /// Plan and change nothing, or no longer. The session process sees to it, and the harness is
+    /// told nothing.
+    Plan(bool),
+    /// Take away the plan that was proposed. The session goes on planning.
+    RefusePlan,
 }
 
 /// What the harness tells only when it is asked. The answer is a [`Report`].
@@ -244,6 +262,34 @@ impl Status {
         self.notes.iter().map(|(key, text)| (key, text))
     }
 
+    /// What the model says that is to do for its task.
+    pub fn todo(&self) -> Vec<(Step, &str)> {
+        let lines = self.note(TODO).map_or("", Text::as_str).lines();
+        let step = |line: &'_ str| {
+            let step = match line.get(..2)? {
+                "- " => Step::Open,
+                "> " => Step::Doing,
+                "x " => Step::Done,
+                _ => return None,
+            };
+            Some(step)
+        };
+        let steps = lines.filter_map(|line| Some((step(line)?, line.get(2..)?)));
+        steps.take(MAX_STEPS).collect()
+    }
+
+    /// The same in one line, while something of it is left.
+    pub fn todo_line(&self) -> Option<String> {
+        let steps = self.todo();
+        let done = steps.iter().filter(|(step, _)| *step == Step::Done).count();
+        if done == steps.len() {
+            return None;
+        }
+        let doing = steps.iter().find(|(step, _)| *step == Step::Doing);
+        let doing = doing.map_or_else(String::new, |(_, text)| format!(" · 지금: {text}"));
+        Some(format!("에이전트의 할 일 {done}/{}{doing}", steps.len()))
+    }
+
     /// What it does beside answering, for the line that says what goes on.
     pub fn work(&self) -> Option<String> {
         if self.compacting.is_some() {
@@ -262,6 +308,8 @@ impl Status {
             Order::Model(id) => self.models.iter().any(|model| model.id.as_str() == id),
             Order::Effort(effort) => self.efforts.contains(effort),
             Order::Compact => self.compacting.is_none(),
+            Order::Plan(_) => true,
+            Order::RefusePlan => self.note(PLAN).is_some(),
         }
     }
 
@@ -303,7 +351,7 @@ impl Status {
         }
     }
 
-    fn put(&mut self, key: &str, text: Option<&str>) {
+    pub(crate) fn put(&mut self, key: &str, text: Option<&str>) {
         if key.len() > MAX_KEY {
             return;
         }
