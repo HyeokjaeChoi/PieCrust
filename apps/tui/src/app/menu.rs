@@ -40,7 +40,3 @@ pub(super) fn by_key(key: &KeyEvent) -> Option<&'static Entry> {
     let is = |entry: &&Entry| entry.key.as_ref().is_some_and(|own| own.is(key));
     MENU.iter().find(is)
 }
-
-pub(super) fn by_name(name: &str) -> Option<&'static Entry> {
-    MENU.iter().find(|entry| entry.names.contains(&name))
-}

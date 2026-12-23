@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use piecrust_core::status::{
-    Compacted, Compacting, Context, Effort, Model, Order, Report, Retry, Usage,
+    Command, Compacted, Compacting, Context, Effort, Model, Order, Report, Retry, Usage,
 };
 use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
@@ -182,7 +182,11 @@ fn reports() -> Vec<Report> {
                 after: Some(8),
             }),
             Report::Compacted(Compacted::Done { .. }) => Report::Retried,
-            Report::Retried => note(None),
+            Report::Retried => Report::Commands(vec![Command {
+                name: Text::new("skill:s"),
+                about: Text::new("d"),
+            }]),
+            Report::Commands(_) => note(None),
             Report::Note { text: None, .. } => note(Some("1/3")),
             Report::Note { text: Some(_), .. } => Report::Compacting(Compacting::Ordered),
             Report::Compacting(Compacting::Ordered) => Report::Compacting(Compacting::Full),

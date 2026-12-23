@@ -1,7 +1,9 @@
 //! The records and answers in which pi says how it is doing: model, usage, compaction, retries.
 
 use piecrust_core::Text;
-use piecrust_core::status::{Compacted, Compacting, Context, Effort, Model, Report, Retry, Usage};
+use piecrust_core::status::{
+    Command, Compacted, Compacting, Context, Effort, Model, Report, Retry, Usage,
+};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -70,6 +72,14 @@ pub(crate) fn answer(command: &str, data: Option<&RawValue>) -> Result<Option<Re
         }
         "get_available_thinking_levels" => Report::Efforts(parse::<Levels>(data()?, KIND)?.levels),
         "set_model" => Report::Switched,
+        "get_commands" => {
+            let commands = parse::<Commands>(data()?, KIND)?.commands.into_iter();
+            let commands = commands.map(|command| Command {
+                name: Text::new(&command.name),
+                about: Text::new(&command.description),
+            });
+            Report::Commands(commands.collect())
+        }
         "get_session_stats" => {
             let Stats {
                 tokens,
@@ -163,6 +173,18 @@ impl PiModel {
             name: Text::new(&self.name),
         })
     }
+}
+
+#[derive(Deserialize)]
+struct Commands {
+    commands: Vec<PiCommand>,
+}
+
+#[derive(Deserialize)]
+struct PiCommand {
+    name: String,
+    #[serde(default)]
+    description: String,
 }
 
 #[derive(Deserialize)]

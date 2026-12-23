@@ -17,23 +17,26 @@
 //! let body = br#"{"program":"docker","arguments":["version"],"directory":"workspace"}"#;
 //! let request = Request::parse(body)?;
 //!
-//! let reach = Reach::new(&policy, &["/work/project"]).map_err(|e| format!("{e:?}"))?;
+//! let reach = Reach::new(&policy, "/work/project", &[]).map_err(|e| format!("{e:?}"))?;
 //! let own_place = |directory: &str| Some(vec![directory.to_owned()]);
 //! let entries = ["/work/project/bin", "", "bin", "/usr/local/bin"];
 //! let path = SearchPath::new(entries, &reach, own_place);
 //! assert_eq!(path.entries(), ["/usr/local/bin"]);
 //!
-//! let command = request.find(&path, &reach, |file| {
+//! let look = |file: &str| {
 //!     (file == "/usr/local/bin/docker").then(|| File {
 //!         places: vec![file.to_owned(), "/Applications/Docker.app/docker".to_owned()],
 //!         head: b"\xcf\xfa\xed\xfe".to_vec(),
 //!     })
-//! })?;
+//! };
+//! let no_link = |argument: &str| Some(vec![format!("/work/project/{argument}")]);
+//! let command = request.find(&path, &reach, look, no_link)?;
 //! // Every field goes on the screen.
 //! assert_eq!(command.program(), "/usr/local/bin/docker");
 //! assert_eq!(command.real(), "/Applications/Docker.app/docker");
 //! assert_eq!(command.arguments(), ["version"]);
 //! assert_eq!(command.directory(), Directory::Workspace);
+//! assert!(command.ways_out().is_empty());
 //! # Ok(()) }
 //! ```
 //!
@@ -41,6 +44,11 @@
 //!
 //! - **What it does.** It has every right of the user. The files it reads in the workspace may
 //!   be written by the agent, also while it runs, and a program may run what they say.
+//!   [`HostCommand::runs_code`] knows a few that do, and is no limit.
+//! - **Which files it opens.** A [`WayOut`] is an argument that leads out of the workspace
+//!   through a link. Not seen are paths in any other form (`-ofile`, `@file`, `a:b`, a line for
+//!   a shell), links below a directory that is named, links that code in the sandbox makes after
+//!   the last look, and whatever a program opens by itself.
 //! - **Which program a program chooses.** rustup, asdf and mise pick another one by what lies
 //!   in the working directory, and `sh`, `python` or `xcrun` run what their arguments name.
 //!   Refusing the names of such programs would only look like a limit.
@@ -62,6 +70,52 @@ pub const MAX_ARGUMENTS: usize = 256;
 pub const HEAD: usize = 512;
 /// A script whose interpreter is a script, and so on. More is refused.
 const MAX_PROGRAMS: usize = 4;
+
+/// Shells, interpreters and build tools: they run what they find in files, and the files are
+/// the agent's. There are more, so nothing is concluded about a name that is not here.
+const RUNNERS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "csh",
+    "tcsh",
+    "env",
+    "xcrun",
+    "python",
+    "node",
+    "deno",
+    "bun",
+    "ruby",
+    "perl",
+    "php",
+    "osascript",
+    "make",
+    "gmake",
+    "cmake",
+    "ninja",
+    "just",
+    "bazel",
+    "gradle",
+    "mvn",
+    "xcodebuild",
+    "swift",
+    "cargo",
+    "go",
+    "dotnet",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "pip",
+    "uv",
+    "poetry",
+    "rake",
+    "bundle",
+    "composer",
+];
 
 /// What code in the sandbox asked for. Nothing has been looked up yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,11 +143,23 @@ pub struct HostCommand {
     real: String,
     arguments: Vec<String>,
     directory: Directory,
+    ways_out: Vec<WayOut>,
+}
+
+/// An argument that names a file through a link which code in the sandbox can make, and the
+/// file is not in the workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WayOut {
+    /// Counted from 1.
+    pub argument: usize,
+    /// Where it leads, whether anything is there or not.
+    pub real: String,
 }
 
 /// Where code in the sandbox can write.
 #[derive(Debug, Clone)]
 pub struct Reach {
+    workspace: String,
     roots: Vec<ResolvedPath>,
     flavor: PathFlavor,
 }
@@ -131,10 +197,12 @@ pub enum Refusal {
     NotFound(String),
     /// Code in the sandbox can write the program, or a link or interpreter that leads to it.
     Reachable(String),
-    /// A script, and what would run it cannot be told.
+    /// A script or no program at all, and what would run it cannot be told.
     Interpreter(String),
     /// The path of the program would not look on a screen as it is.
     Unshowable(String),
+    /// Where the argument with this number leads cannot be told, or not be shown as it is.
+    WayOut(usize),
 }
 
 impl fmt::Display for Refusal {
@@ -183,12 +251,17 @@ impl fmt::Display for Refusal {
             ),
             Self::Interpreter(name) => write!(
                 f,
-                "{name} on the host is a script, and its first line does not say plainly which \
-                 program runs it",
+                "{name} on the host is a script or no program at all, and its first line does \
+                 not say plainly which program runs it",
             ),
             Self::Unshowable(name) => write!(
                 f,
                 "the path of {name} on the host cannot be shown to the user exactly as it is",
+            ),
+            Self::WayOut(number) => write!(
+                f,
+                "argument {number} names a path with links that cannot be followed to an end, or \
+                 the end cannot be shown to the user exactly as it is",
             ),
         }
     }
@@ -238,16 +311,25 @@ impl Request {
         })
     }
 
+    pub fn directory(&self) -> Directory {
+        self.directory
+    }
+
     /// Finds the program: the first of its name on `path`. `look` answers with the file under a
     /// path if it is one that this user can execute.
     ///
     /// If that one may not run, no other of its name is taken. Of a script, what runs it is
     /// found and judged in the same way.
+    ///
+    /// `follow` gets a path as an argument names it, which is relative to where the command will
+    /// run. It answers as [`File::places`] describes, also if nothing is there: then the last is
+    /// where it would be. `None` if that cannot be told.
     pub fn find(
         &self,
         path: &SearchPath,
         reach: &Reach,
         look: impl Fn(&str) -> Option<File>,
+        follow: impl Fn(&str) -> Option<Vec<String>>,
     ) -> Result<HostCommand, Refusal> {
         let name = &self.name;
         let (program, file) = path
@@ -256,25 +338,41 @@ impl Request {
         let real = file.places.last().cloned().unwrap_or_default();
 
         let mut file = file;
+        // Whether the kernel has to start this one to run a script. macOS does not start a script
+        // for that, and hands the first one to a shell instead. What `env` starts is new again.
+        let mut runs_a_script = false;
         for _ in 0..MAX_PROGRAMS {
             if !reach.spares_all(&file.places) {
                 return Err(Refusal::Reachable(name.clone()));
             }
-            let next = match Interpreter::of(&file.head) {
+            let interpreter = Interpreter::of(&file.head, reach.flavor);
+            let next = match interpreter {
                 Interpreter::None => {
-                    let arguments = self.arguments.clone();
-                    return HostCommand::new(program, real, arguments, self.directory)
-                        .ok_or_else(|| Refusal::Unshowable(name.clone()));
+                    let command = HostCommand {
+                        program,
+                        real,
+                        arguments: self.arguments.clone(),
+                        directory: self.directory,
+                        ways_out: self.ways_out(reach, follow)?,
+                    };
+                    let command = Some(command).filter(HostCommand::is_showable);
+                    return command.ok_or_else(|| Refusal::Unshowable(name.clone()));
                 }
-                Interpreter::At(interpreter) => look(interpreter),
+                _ if runs_a_script && reach.flavor == PathFlavor::MacOs => None,
+                Interpreter::At(interpreter) => {
+                    runs_a_script = true;
+                    look(interpreter)
+                }
                 Interpreter::OnPath(env, interpreter) => {
+                    runs_a_script = false;
                     // The file that looks for the interpreter runs as well.
                     let env = look(env).ok_or_else(|| Refusal::Interpreter(name.clone()))?;
                     if !reach.spares_all(&env.places) {
                         return Err(Refusal::Reachable(name.clone()));
                     }
+                    let native = Interpreter::of(&env.head, reach.flavor);
                     let found = path.find(interpreter, &look).map(|(_, file)| file);
-                    found.filter(|_| matches!(Interpreter::of(&env.head), Interpreter::None))
+                    found.filter(|_| matches!(native, Interpreter::None))
                 }
                 Interpreter::Unclear => None,
             };
@@ -282,11 +380,41 @@ impl Request {
         }
         Err(Refusal::Interpreter(name.clone()))
     }
+
+    /// Takes every argument for a path, and what comes after its first `=`.
+    fn ways_out(
+        &self,
+        reach: &Reach,
+        follow: impl Fn(&str) -> Option<Vec<String>>,
+    ) -> Result<Vec<WayOut>, Refusal> {
+        let mut ways_out = Vec::new();
+        for (before, text) in self.arguments.iter().enumerate() {
+            let argument = before + 1;
+            let value = text.split_once('=').map(|(_, value)| value);
+            for path in [text.as_str()].into_iter().chain(value) {
+                let places = follow(path).ok_or(Refusal::WayOut(argument))?;
+                let (real, links) = places.split_last().ok_or(Refusal::WayOut(argument))?;
+                if reach.is_in_workspace(real) || links.iter().all(|link| reach.fixes(link)) {
+                    continue;
+                }
+                if !is_line(real) {
+                    return Err(Refusal::WayOut(argument));
+                }
+                let real = real.clone();
+                let way = WayOut { argument, real };
+                // Both readings of an argument can lead to the same place.
+                if !ways_out.contains(&way) {
+                    ways_out.push(way);
+                }
+            }
+        }
+        Ok(ways_out)
+    }
 }
 
-/// What the first line of a file says about who runs it.
+/// What the beginning of a file says about who runs it.
 enum Interpreter<'a> {
-    /// Not a script.
+    /// The system runs it by itself.
     None,
     At(&'a str),
     /// `env`, the first, looks for the second on `PATH`.
@@ -295,12 +423,27 @@ enum Interpreter<'a> {
 }
 
 impl<'a> Interpreter<'a> {
-    fn of(head: &'a [u8]) -> Self {
-        let Some(line) = head.strip_prefix(b"#!") else {
+    fn of(head: &'a [u8], flavor: PathFlavor) -> Self {
+        // How a program begins, how much of a script the kernel reads, and whether a comment
+        // ends its line too.
+        let (programs, read, comments): (&[&[u8]], _, _) = match flavor {
+            // For one processor with 64 bits, and for several.
+            PathFlavor::MacOs => (&[b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"], HEAD, true),
+            PathFlavor::Linux => (&[b"\x7fELF"], 256, false),
+            // Nothing runs there yet.
+            PathFlavor::Windows => (&[], 0, false),
+        };
+        if programs.iter().any(|start| head.starts_with(start)) {
             return Self::None;
+        }
+        // Whatever else has no such line is run by a shell.
+        let head = head.get(..read).unwrap_or(head);
+        let Some(line) = head.strip_prefix(b"#!") else {
+            return Self::Unclear;
         };
         // A line that is cut off could go on with anything.
-        let Some(end) = line.iter().position(|&byte| byte == b'\n') else {
+        let ends = |&byte: &u8| byte == b'\n' || (comments && byte == b'#');
+        let Some(end) = line.iter().position(ends) else {
             return Self::Unclear;
         };
         let Some(Ok(line)) = line.get(..end).map(std::str::from_utf8) else {
@@ -330,20 +473,12 @@ impl<'a> Interpreter<'a> {
 }
 
 impl HostCommand {
-    /// Nothing that a screen would have to change.
-    fn new(
-        program: String,
-        real: String,
-        arguments: Vec<String>,
-        directory: Directory,
-    ) -> Option<Self> {
-        let shown = is_line(&program) && is_line(&real) && showable(&arguments).is_ok();
-        shown.then_some(Self {
-            program,
-            real,
-            arguments,
-            directory,
-        })
+    /// Whether no screen would have to change anything in it.
+    fn is_showable(&self) -> bool {
+        let mut lines = [&self.program, &self.real]
+            .into_iter()
+            .chain(self.ways_out.iter().map(|way| &way.real));
+        lines.all(|line| is_line(line)) && showable(&self.arguments).is_ok()
     }
 
     /// The path that was found on `PATH`: what the program is told its name is.
@@ -365,7 +500,29 @@ impl HostCommand {
         self.directory
     }
 
-    /// Every field, for the journal.
+    /// The arguments that lead out of the workspace without saying so. Show each. The module
+    /// says which are not found.
+    pub fn ways_out(&self) -> &[WayOut] {
+        &self.ways_out
+    }
+
+    /// Whether this is one of the well-known programs that run code out of files, whatever their
+    /// arguments say.
+    pub fn runs_code(&self) -> bool {
+        let is_runner = |path: &String| {
+            let name = path.rsplit('/').next().unwrap_or_default();
+            // `python3.12`
+            let version = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-');
+            let name = name.trim_end_matches(version);
+            RUNNERS
+                .iter()
+                .any(|runner| runner.eq_ignore_ascii_case(name))
+        };
+        is_runner(&self.program) || is_runner(&self.real)
+    }
+
+    /// Every field, for the journal. [`ways_out`](Self::ways_out) is not one: it is about the disk
+    /// when the user was asked, and nobody approves a command that an earlier process asked about.
     pub fn fields(&self) -> Vec<String> {
         let mut fields = vec![
             self.directory.word().to_owned(),
@@ -384,15 +541,14 @@ impl HostCommand {
         let [directory, program, real, ref arguments @ ..] = *fields else {
             return None;
         };
-        Self::new(
-            program.to_owned(),
-            real.to_owned(),
-            arguments
-                .iter()
-                .map(|&argument| argument.to_owned())
-                .collect(),
-            Directory::parse(directory)?,
-        )
+        let command = Self {
+            program: program.to_owned(),
+            real: real.to_owned(),
+            arguments: arguments.iter().map(|&text| text.to_owned()).collect(),
+            directory: Directory::parse(directory)?,
+            ways_out: Vec::new(),
+        };
+        Some(command).filter(Self::is_showable)
     }
 }
 
@@ -412,15 +568,20 @@ impl Directory {
 }
 
 impl Reach {
-    /// The write paths of the policy, and `own`: the workspace, its git directory and the
-    /// session directory, each resolved.
-    pub fn new(policy: &Policy, own: &[&str]) -> Result<Self, PathError> {
+    /// The workspace, the write paths of the policy, and `own`: the git directory and the session
+    /// directory. Each is resolved.
+    pub fn new(policy: &Policy, workspace: &str, own: &[&str]) -> Result<Self, PathError> {
         let flavor = policy.flavor();
         let mut roots: Vec<ResolvedPath> = policy.write_paths().iter().cloned().collect();
-        for path in own {
+        for path in own.iter().chain([&workspace]) {
             roots.push(ResolvedPath::parse(flavor, path)?);
         }
-        Ok(Self { roots, flavor })
+        let workspace = workspace.to_owned();
+        Ok(Self {
+            workspace,
+            roots,
+            flavor,
+        })
     }
 
     /// Whether it is certain that code in the sandbox can neither write to this resolved path
@@ -430,6 +591,20 @@ impl Reach {
             let apart = |root: &ResolvedPath| !place.is_under(root) && !root.is_under(&place);
             self.roots.iter().all(apart)
         })
+    }
+
+    /// Whether code in the sandbox can certainly not decide where this link leads.
+    fn fixes(&self, link: &str) -> bool {
+        // Of the names that `ResolvedPath` does not take, these are part of macOS.
+        let of_the_system = ["/etc", "/tmp", "/var"].contains(&link);
+        (of_the_system && self.flavor == PathFlavor::MacOs) || self.spares(link)
+    }
+
+    /// Whether this resolved path is spelled like one of the workspace. A path that is only
+    /// spelled differently is taken for one outside.
+    fn is_in_workspace(&self, place: &str) -> bool {
+        let below = place.strip_prefix(self.workspace.as_str());
+        below.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     }
 
     fn spares_all(&self, places: &[String]) -> bool {

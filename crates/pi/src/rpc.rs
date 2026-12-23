@@ -411,6 +411,7 @@ pub(crate) fn encode(effect: &Effect) -> Vec<u8> {
             lines
         }
         Effect::Ask(Question::Usage) => line(&Command::new("get_session_stats")),
+        Effect::Ask(Question::Commands) => line(&Command::new("get_commands")),
     }
 }
 

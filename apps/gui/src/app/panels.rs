@@ -101,7 +101,7 @@ struct Dock {
 
 /// Which panels are open and how wide. What of it is seen depends on the width of the window.
 pub(super) struct Layout {
-    panels: &'static [Panel],
+    pub panels: &'static [Panel],
     left: Dock,
     right: Dock,
     /// In a narrow window the left panel is a page of its own, and only while it is asked for.
@@ -142,10 +142,7 @@ impl Layout {
     fn remember(&mut self, text: &str) {
         for line in text.lines() {
             let mut words = line.split(' ');
-            let panel = words.next().and_then(|id| {
-                let mut panels = self.panels.iter();
-                panels.find(|panel| panel.id == id)
-            });
+            let panel = words.next().and_then(|id| self.of_id(id));
             let (Some(panel), Some(state)) = (panel, words.next()) else {
                 continue;
             };
@@ -199,6 +196,10 @@ impl Layout {
 
     pub(super) fn on(&self, side: Side) -> impl Iterator<Item = &'static Panel> + use<> {
         self.panels.iter().filter(move |panel| panel.side == side)
+    }
+
+    pub(super) fn of_id(&self, id: &str) -> Option<&'static Panel> {
+        self.panels.iter().find(|panel| panel.id == id)
     }
 
     /// The panel with this shortcut.

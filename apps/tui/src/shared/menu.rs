@@ -1,7 +1,7 @@
 //! What a slash command and a key open or do, and what an overlay is.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Command, Found};
+use piecrust_client::{Ask, Command, Found, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -18,6 +18,12 @@ pub(crate) struct Entry {
     /// For the help.
     pub(crate) about: &'static str,
     pub(crate) does: Does,
+}
+
+impl slash::Own for Entry {
+    fn names(&self) -> [&'static str; 2] {
+        self.names
+    }
 }
 
 pub(crate) enum Does {

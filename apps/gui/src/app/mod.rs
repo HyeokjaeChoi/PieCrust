@@ -1,5 +1,6 @@
 //! The window: which pages are in it, where a key goes, and what the session process hears.
 
+mod commands;
 mod inbox;
 mod panels;
 mod ui;
@@ -112,7 +113,7 @@ pub(crate) fn test_window(inbox: Inbox, desk: Desk) -> Window<App> {
 fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
     speak_korean();
     let mut app = App {
-        chat: Chat::default(),
+        chat: Chat::new(commands::all(layout.panels)),
         sessions: Sessions::default(),
         beside: Beside::default(),
         layout,
@@ -302,6 +303,7 @@ impl App {
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
+            Request::Run(name) => self.run(name, tx),
             Request::Stop => self.stop(),
             Request::New => {
                 let sent = self.desk.open_new();

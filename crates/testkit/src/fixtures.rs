@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
-use piecrust_core::status::{Context, Effort, Model, Report, Usage};
+use piecrust_core::status::{Command, Context, Effort, Model, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::{Environment, SessionId};
@@ -44,7 +44,14 @@ pub fn questions() -> [(Question, &'static [&'static str]); 3] {
         directory: Directory::Workspace,
     };
     let host = What::Host("new.example.net".into());
+    // More than most commands have, and a path of about a thousand characters.
+    let outside = format!(
+        "5번째 인수는 워크스페이스 밖으로 이어집니다: /{}끝까지.sh",
+        "아주-긴-폴더/".repeat(130)
+    );
     let warnings = [
+        "빌드 도구나 스크립트 실행기입니다.",
+        &outside,
         "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 \
          워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.",
         "명령이 끝나면 그 명령이 백그라운드에 남긴 프로세스도 함께 끝납니다.",
@@ -96,6 +103,9 @@ pub fn questions() -> [(Question, &'static [&'static str]); 3] {
                 "같은 인수의 다음 줄",
                 "인수 5/5",
                 "a b",
+                "빌드 도구나 스크립트 실행기입니다.",
+                "5번째 인수는 워크스페이스 밖으로 이어집니다",
+                "끝까지.sh",
                 "당신 계정의 모든 권한으로 실행됩니다.",
                 "실행 중에도 바뀔 수 있습니다.",
                 "백그라운드에 남긴 프로세스도 함께 끝납니다.",
@@ -251,6 +261,10 @@ pub fn status() -> Vec<Event> {
         id: Text::new(id),
         name: Text::new(name),
     };
+    let command = |name: &str, about: &str| Command {
+        name: Text::new(name),
+        about: Text::new(about),
+    };
     let models = vec![
         model("claude-haiku-4-5", "Claude Haiku 4.5"),
         model("claude-sonnet-4-6", "Claude Sonnet 4.6"),
@@ -274,6 +288,10 @@ pub fn status() -> Vec<Event> {
                 window: 200_000,
             }),
         }),
+        Report::Commands(vec![
+            command("review", "고친 내용을 살펴보기"),
+            command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
+        ]),
     ];
     reports.map(Event::Reported).to_vec()
 }

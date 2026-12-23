@@ -13,6 +13,7 @@ use crate::transcript::Text;
 const MAX_MODELS: usize = 64;
 const MAX_NAME: usize = 200;
 const MAX_EFFORTS: usize = 7;
+const MAX_COMMANDS: usize = 128;
 /// Notes that are kept at once, bytes of a key, and bytes of a note.
 const MAX_NOTES: usize = 16;
 const MAX_KEY: usize = 64;
@@ -30,6 +31,8 @@ pub struct Status {
     pub usage: Option<Usage>,
     pub compacting: Option<Compacting>,
     pub retry: Option<Retry>,
+    /// What a prompt can begin with, after a `/`.
+    pub commands: Vec<Command>,
     notes: Vec<(Text, Text)>,
 }
 
@@ -147,6 +150,22 @@ pub enum Compacting {
     Full,
 }
 
+/// A skill, a template of a prompt or a command of an extension.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub name: Text,
+    pub about: Text,
+}
+
+impl Command {
+    /// One word, so that it can be told from what follows it and from a path.
+    fn can_be_written(&self) -> bool {
+        let name = self.name.as_str();
+        let breaks = |c: char| c == '/' || c.is_whitespace();
+        (1..=MAX_NAME).contains(&name.len()) && !name.contains(breaks)
+    }
+}
+
 /// The model did not answer, and the harness asks again after a while.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retry {
@@ -172,6 +191,7 @@ pub enum Report {
     Retrying(Retry),
     /// It worked, or was given up.
     Retried,
+    Commands(Vec<Command>),
     /// What an extension wants to be seen as its state, by the name that it gave it. `None` takes
     /// it away. A line longer than 4,096 characters arrives broken, so an extension that writes
     /// JSON puts it on many lines.
@@ -210,6 +230,7 @@ pub enum Question {
     /// Which model and effort it uses, and what can be chosen with that model.
     Uses,
     Usage,
+    Commands,
 }
 
 impl Status {
@@ -270,6 +291,14 @@ impl Status {
                 self.retry = Some(Retry { reason, ..retry });
             }
             Report::Retried => self.retry = None,
+            Report::Commands(commands) => {
+                let commands = commands.into_iter().filter(Command::can_be_written);
+                let commands = commands.map(|command| Command {
+                    about: cut(command.about.as_str(), MAX_NAME),
+                    ..command
+                });
+                self.commands = commands.take(MAX_COMMANDS).collect();
+            }
             Report::Note { key, text } => self.put(&key, text.as_deref()),
         }
     }

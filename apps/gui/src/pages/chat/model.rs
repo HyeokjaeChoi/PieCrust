@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::{Command, State};
 use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
 
 use super::call::{Part, parts};
 use super::harness::Menus;
-use crate::shared::Seat;
 use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{TextEdit, Tx, starts};
+use crate::shared::{Own, Request, Seat};
 
 /// A prompt longer than this many bytes starts folded.
 pub(super) const LONG_PROMPT: usize = 8 * 1024;
@@ -67,9 +68,19 @@ pub(crate) struct Chat {
     since: Option<f64>,
     pub(super) seconds: u64,
     pub(crate) menus: Menus,
+    /// What the window does itself when it is written behind a `/`.
+    own: Rc<[Own]>,
+    slash: slash::Menu,
 }
 
 impl Chat {
+    pub(crate) fn new(own: Rc<[Own]>) -> Self {
+        Self {
+            own,
+            ..Self::default()
+        }
+    }
+
     /// Another session is shown. The input stays.
     pub(crate) fn attach(&mut self, workspace: Text, session: Session) {
         *self = Self {
@@ -78,6 +89,7 @@ impl Chat {
             session,
             attached: self.attached.wrapping_add(1),
             draft: std::mem::take(&mut self.draft),
+            own: self.own.clone(),
             ..Self::default()
         };
         self.follow();
@@ -338,6 +350,7 @@ impl Chat {
     /// Keeps the seconds of a turn. Returns whether they changed, and wakes the window only while
     /// a turn runs.
     pub(crate) fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.slash.follow(&self.draft.text);
         let before = self.seconds;
         if !self.goes_on() {
             self.since = None;
@@ -358,8 +371,68 @@ impl Chat {
         before != self.seconds
     }
 
+    /// As it is on the screen, with the syllable that is being composed.
+    fn written(&self) -> String {
+        self.draft.display().0
+    }
+
+    /// The commands that fit what is written, and the one that Enter takes. Nothing while there
+    /// are none, or after the user closed them.
+    pub(super) fn open_menu(&self) -> Option<(Vec<Offer<'_, '_, Own>>, usize)> {
+        if !self.draft.text.starts_with('/') {
+            return None;
+        }
+        let written = self.written();
+        let picked = self.slash.picked(&written)?;
+        let offers = offers(&written, &self.own, &self.session);
+        let last = offers.len().checked_sub(1)?;
+        Some((offers, picked.min(last)))
+    }
+
+    pub(super) fn pick(&mut self, at: usize) {
+        self.slash.pick(&self.written(), at);
+    }
+
+    pub(super) fn close_menu(&mut self) {
+        self.slash.close(&self.written());
+    }
+
+    /// Enter in the menu or a click on it. Nothing if what is written is all of a prompt, which
+    /// can be sent.
+    pub(super) fn take(&mut self, at: usize) -> Option<Taken> {
+        let (offers, _) = self.open_menu()?;
+        let prompt = match offers.get(at)? {
+            Offer::Own(own) => return Some(Taken::Own(own.names[1])),
+            Offer::Prompt(command) => format!("/{}", command.name.as_str()),
+        };
+        if self.draft.text == prompt {
+            return None;
+        }
+        // Something may have to follow it.
+        self.draft.clear();
+        self.draft.insert(&format!("{prompt} "));
+        Some(Taken::Written)
+    }
+
+    /// Nothing opens before the harness has said what there is.
+    pub(crate) fn choose_model(&mut self) {
+        if self.session.status().model.is_some() {
+            self.menus.model.open();
+        } else {
+            self.say("모델을 아직 모릅니다");
+        }
+    }
+
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
-    pub(super) fn submit(&mut self) -> Option<Command> {
+    pub(super) fn submit(&mut self) -> Option<Request> {
+        match meaning(&self.draft.text, &self.own, &self.session) {
+            Meaning::Prompt => {}
+            Meaning::Own(own) => return Some(Request::Run(own.names[1])),
+            Meaning::Unknown => {
+                self.note = Some("없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다");
+                return None;
+            }
+        }
         // Without a session the desk of the app knows better why it cannot be sent.
         self.note = match self.session.turn() {
             Turn::Stopping => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
@@ -370,7 +443,8 @@ impl Chat {
             Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
         let prompt = self.draft.text.as_str();
-        (self.note.is_none() && !prompt.trim().is_empty()).then(|| Command::Submit(prompt.into()))
+        (self.note.is_none() && !prompt.trim().is_empty())
+            .then(|| Request::Send(Command::Submit(prompt.into())))
     }
 
     pub(crate) fn sent(&mut self) {
@@ -381,6 +455,13 @@ impl Chat {
     pub(crate) fn say(&mut self, note: &'static str) {
         self.note = Some(note);
     }
+}
+
+/// What came of a choice in the menu of the commands.
+pub(super) enum Taken {
+    Own(&'static str),
+    /// It is in the input now.
+    Written,
 }
 
 /// How a step of work that is over is shown.
