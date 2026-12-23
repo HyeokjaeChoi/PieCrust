@@ -17,6 +17,8 @@ pub(crate) enum Line<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct Lines {
     /// The start of a line whose end has not come yet. After it grew too long, [`START`] bytes.
+    /// It keeps its memory from line to line: the system holds on to much of what is freed, and a
+    /// buffer that grows anew for each large line takes over a gigabyte in a flood of them.
     pending: Vec<u8>,
     skipping: bool,
 }
@@ -30,12 +32,14 @@ impl Lines {
             };
             self.add(piece);
             if ends {
-                let line = std::mem::take(&mut self.pending);
                 on_line(if std::mem::take(&mut self.skipping) {
-                    Line::TooLong { start: &line }
+                    Line::TooLong {
+                        start: &self.pending,
+                    }
                 } else {
-                    Line::Whole(&line)
+                    Line::Whole(&self.pending)
                 });
+                self.pending.clear();
             }
         }
     }

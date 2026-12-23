@@ -1,13 +1,15 @@
 //! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
 
 use std::fs::File;
+use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
 
 use super::cp08::harness;
-use super::fixture::{Place, Root, Tried, check, on_runtime, said, same};
+use super::fixture::{Place, Root, Tried, check, on_runtime, outside, said, same};
 
 /// The last of PieCrust's own words.
 fn last(session: &Session) -> String {
@@ -16,6 +18,65 @@ fn last(session: &Session) -> String {
         Some(Item::Announcement(text)) => text.as_str().to_owned(),
         other => format!("{other:?}"),
     }
+}
+
+/// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
+/// whoever draws the session.
+pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
+    const ROUNDS: u32 = 100;
+    let root = Root::new()?;
+    let node = harness(
+        &root,
+        r#"read -r prompt
+        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        exec perl -e '
+            my $part = q({"type":"text","text":") . "x" x 1000000 . q("});
+            my $message = q({"role":"assistant","stopReason":"stop","content":[) . join(",", ($part) x 15) . "]}";
+            print qq({"type":"message_end","message":$message}\n) while 1'"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("go on").await?;
+        let mut session = open.handle.session();
+        let flooded = |session: &Session| session.transcript().iter().next().is_some();
+        session.wait_for(flooded).await.map_err(said)?;
+
+        let begin = Instant::now();
+        let mut beat = tokio::time::interval(Duration::from_millis(5));
+        for _ in 0..ROUNDS {
+            beat.tick().await;
+            drop(open.handle.session().borrow().clone());
+        }
+        let round = begin.elapsed() / ROUNDS;
+        check(
+            round < Duration::from_millis(100),
+            "a look at the session takes",
+            round,
+        )?;
+
+        let id = std::process::id().to_string();
+        let memory = move || {
+            outside(
+                "/usr/bin/footprint",
+                &["-f", "bytes", "-p", &id],
+                Path::new("/"),
+            )
+        };
+        let memory = tokio::task::spawn_blocking(memory).await.map_err(said)??;
+        let peak = memory
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("phys_footprint_peak: "));
+        let peak = peak.and_then(|peak| peak.strip_suffix(" B")?.parse::<u64>().ok());
+        check(
+            peak.is_some_and(|peak| peak < 300_000_000),
+            "the most memory of this process",
+            memory,
+        )?;
+        open.end().await.map(drop)
+    })
 }
 
 pub(crate) fn cp09_harness_that_does_not_read_holds_the_session() -> Tried {
