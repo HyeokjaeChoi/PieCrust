@@ -1,3 +1,4 @@
+use piecrust_client::Changes;
 use piecrust_core::Text;
 
 use crate::shared::kit::{DiffMode, DiffState, FileDiff, LineKind, PreparedDiff, Side, parse};
@@ -8,15 +9,12 @@ const PIECE: usize = 4096;
 
 #[derive(Default)]
 pub(crate) struct Diff {
-    pub(super) arrived: bool,
+    /// Nothing until it arrives. Then the diff, or why there is none.
+    pub(super) found: Option<Result<Changes, Text>>,
     pub(super) state: DiffState,
     pub(super) files: usize,
     pub(super) added: usize,
     pub(super) removed: usize,
-    /// Bytes that did not fit.
-    pub(super) dropped: usize,
-    /// What arrived, to tell whether the next one is any different.
-    text: Text,
     /// The numbers of the changed lines of each file, in order.
     changed: Vec<Changed>,
 }
@@ -32,20 +30,19 @@ impl Diff {
         *self = Self::default();
     }
 
-    pub(crate) fn arrived(&mut self, text: Text) {
-        if self.arrived && text == self.text {
+    pub(crate) fn arrived(&mut self, found: Result<Changes, Text>) {
+        if self.found.as_ref() == Some(&found) {
             // Where the reader is, and what is unfolded, stays.
             return;
         }
-        let files = parse(&whole_lines(text.as_str()));
+        let diff = found.as_ref().map_or("", |changes| changes.diff.as_str());
+        let files = parse(&whole_lines(diff));
         *self = Self {
-            arrived: true,
             files: files.len(),
             added: count(&files, LineKind::Added),
             removed: count(&files, LineKind::Removed),
-            dropped: text.dropped(),
             changed: files.iter().map(changed).collect(),
-            text,
+            found: Some(found),
             // Long lines wrap.
             state: PreparedDiff::with_options(files, self.state.mode(), true, None).into_state(),
         };

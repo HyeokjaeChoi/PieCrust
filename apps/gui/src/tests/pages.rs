@@ -58,9 +58,8 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
 fn cp12_gui_diff_shows_other_lines_than_git() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");
-    // Until the protocol has them, the page says so and asks nobody.
-    assert_eq!(ui.sent(), []);
-    assert!(ui.shows("바뀐 내용은 아직 여기서 볼 수 없습니다"));
+    assert_eq!(ui.sent(), [Command::Changes]);
+    assert!(ui.shows("바뀐 내용을 읽는 중입니다"));
     ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
     assert!(ui.shows("샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다."));
@@ -81,6 +80,26 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
 
     ui.changes("");
     assert!(ui.shows("바뀐 것이 없습니다"));
+}
+
+#[test]
+fn cp12_gui_diff_hides_that_something_is_missing() {
+    let mut ui = Ui::new(WIDE);
+    ui.click("button", "바뀐 내용");
+    ui.update(Update::Changes(Ok(Changes {
+        diff: Text::new(&fixtures::large_diff(1, 3)),
+        cut: Some(Text::new("너무 깁니다. 여기까지만")),
+    })));
+    assert!(ui.shows("너무 깁니다. 여기까지만") && ui.shows(Changes::LEFT_OUT));
+    // There is none, and that does not look like a workspace without a change.
+    ui.update(Update::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))));
+    assert!(ui.shows("git이␛[2J 없습니다"));
+    assert!(!ui.shows("바뀐 것이 없습니다") && !ui.shows("너무 깁니다. 여기까지만"));
+    // Nobody can be asked.
+    ui.lose_link();
+    ui.click("button", "바뀐 내용");
+    ui.click("button", "바뀐 내용");
+    assert!(ui.shows("연결이 끊겼습니다. 다시 연결하면 보낼 수 있습니다"));
 }
 
 #[test]
@@ -125,6 +144,7 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     // The run may have changed the files again.
     ui.events([Event::RunSettled]);
+    assert_eq!(ui.sent(), [Command::Changes]);
     assert!(!ui.shows("src/file0.rs"));
     ui.changes(&fixtures::large_diff(1, 3));
     ui.update(attached(2, "~/work/site", Session::default()));

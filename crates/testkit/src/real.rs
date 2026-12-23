@@ -94,7 +94,10 @@ impl RealHome {
     /// The program of a UI, beside the programs that it looks for. `name` as cargo builds it.
     pub fn product(&self, name: &str) -> io::Result<PathBuf> {
         let copy = self.home.join("bin").join(name);
-        fs::copy(built(name)?, &copy)?;
+        // Once: macOS kills a program at its start if its file was written again since it last ran.
+        if !copy.exists() {
+            fs::copy(built(name)?, &copy)?;
+        }
         Ok(copy)
     }
 

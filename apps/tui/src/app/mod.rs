@@ -7,8 +7,8 @@ mod terminal;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
-use piecrust_client::{Command, Desk, Open, SessionEntry, State, Update, approval};
-use piecrust_core::{Session, Text, Turn, step};
+use piecrust_client::{Changes, Command, Desk, Open, SessionEntry, State, Update, approval};
+use piecrust_core::{Event, Session, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -123,13 +123,14 @@ impl App {
         }
     }
 
-    /// The one place where the changes will arrive, once the session process sends them.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the protocol has no message for it yet")
-    )]
-    pub(crate) fn changes_arrived(&mut self, text: Text) {
-        self.diff.arrived(text);
+    fn read_changes(&mut self) {
+        if let Err(why) = self.desk.send(Command::Changes) {
+            self.changes_arrived(Err(Text::new(why)));
+        }
+    }
+
+    pub(crate) fn changes_arrived(&mut self, found: Result<Changes, Text>) {
+        self.diff.arrived(found);
         self.changed |= self.page == Page::Diff;
     }
 
@@ -200,7 +201,12 @@ impl App {
                     self.looks_around = true;
                 }
             }
+            Update::Changes(found) => self.changes_arrived(found),
             Update::Event(event) => {
+                // The run may have changed what is on the page.
+                if event == Event::RunSettled && self.page == Page::Diff {
+                    self.read_changes();
+                }
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 // Only the session process carries out effects.
@@ -416,6 +422,7 @@ impl App {
             }
             Place::Diff => {
                 self.diff.opened();
+                self.read_changes();
                 Page::Diff
             }
             Place::Help => {

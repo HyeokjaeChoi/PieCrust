@@ -182,6 +182,9 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-04 | `cp04_git_directory_is_made_where_the_sandbox_writes` | macos |
 | CP-04 | `cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces` | macos |
 | CP-04 | `cp04_git_that_reads_the_directory_of_a_session_reaches_the_host` | macos |
+| CP-04 | `cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes` | macos |
+| CP-04 | `cp04_diff_shows_what_the_sandbox_closes` | macos |
+| CP-04 | `cp04_diff_runs_a_program_of_a_setting` | macos |
 | CP-04 | `cp04_host_git_obeys_what_was_planted_in_its_directory` | macos |
 | CP-04 | `cp04_repository_left_in_the_workspace_runs_code_on_the_host` | macos |
 | CP-04 | `cp04_repository_left_in_the_workspace_runs_code_on_the_host` | linux |
@@ -486,6 +489,12 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-12 | `cp12_gui_closed_window_takes_the_run_with_it` | macos |
 | CP-12 | `cp12_gui_crash_of_the_session_process_loses_the_conversation` | macos |
 | CP-12 | `cp12_two_uis_of_one_session_differ_or_one_cannot_end_it` | macos |
+| CP-12 | `cp12_change_of_the_workspace_is_missing_in_the_diff` | macos |
+| CP-12 | `cp12_repository_without_a_commit_has_no_diff` | macos |
+| CP-12 | `cp12_diff_goes_to_another_ui_or_never_comes` | macos |
+| CP-12 | `cp12_session_without_git_does_not_say_why_there_is_no_diff` | macos |
+| CP-12 | `cp12_diff_hides_that_something_is_missing` | all |
+| CP-12 | `cp12_gui_diff_hides_that_something_is_missing` | all |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
 | CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | macos |
 | CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | linux |
@@ -761,6 +770,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-08 | `cp08_session_outlives_its_last_ui` | macos |
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | macos |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
+| CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | macos |
 | CP-11 | `cp11_forged_bytes_stop_the_reader` | all |
 | CP-11 | `cp11_hello_or_end_changes_with_the_version` | all |
 | CP-11 | `cp11_message_beyond_its_limit_is_kept_in_memory` | all |

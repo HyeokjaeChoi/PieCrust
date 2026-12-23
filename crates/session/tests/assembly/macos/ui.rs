@@ -59,7 +59,7 @@ impl Home {
         self.write("world.unattended", &time.as_millis().to_string())
     }
 
-    fn write(&self, name: &str, text: &str) -> Tried {
+    pub(crate) fn write(&self, name: &str, text: &str) -> Tried {
         fs::write(self.place.path(name), text).map_err(said)
     }
 

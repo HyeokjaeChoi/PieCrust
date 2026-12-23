@@ -20,6 +20,7 @@ type Tried = Result<(), Box<dyn Error>>;
 const ESC: &str = "\u{1b}";
 const CTRL_D: &str = "\u{4}";
 const CTRL_S: &str = "\u{13}";
+const CTRL_T: &str = "\u{14}";
 const DOWN: &str = "\u{1b}[B";
 
 fn bash(command: &str) -> Reply {
@@ -85,6 +86,12 @@ fn cp12_user_cannot_work_with_the_agent_in_the_terminal() -> Tried {
     assert!(shell.text().contains("out-of-the-tool"), "{}", shell.text());
     let made = fs::read_to_string(home.workspace().join("made.txt"))?;
     assert_eq!(made, "made\n");
+    // A new file that git has never seen, compared by the real git in its sandbox.
+    shell.write(CTRL_T);
+    shell.until_shows("made.txt b/made.txt");
+    shell.until_shows("+ made");
+    shell.write(ESC);
+    shell.until_shows("파일을 만들었습니다");
 
     shell.write("오래 걸리는 일\r");
     shell.until_shows("busy");

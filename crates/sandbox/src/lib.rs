@@ -171,11 +171,22 @@ pub struct Inputs {
 pub struct Reading<'a> {
     /// The session's git directory. Code inside may have changed anything in it.
     pub git_dir: &'a Path,
+    /// The files that git compares, if it is to see any.
+    pub work: Option<Work<'a>>,
     /// The object stores of the host that it borrows from.
     pub stores: &'a [PathBuf],
     /// As in [`Inputs`].
     pub developer_dir: &'a Path,
     pub helper: &'a Path,
+}
+
+/// A workspace that git may read, without its `.env` files and the settings of the repositories in
+/// it.
+#[derive(Debug)]
+pub struct Work<'a> {
+    pub root: &'a Path,
+    /// What the policy denies in it, relative to it.
+    pub denied: &'a [String],
 }
 
 /// Why no session starts.

@@ -68,6 +68,8 @@ struct Seat {
     asked: Option<ToSession>,
     /// The question that came over this connection and waits.
     question: Option<RequestId>,
+    /// They were asked for and have not come.
+    wants_changes: bool,
     /// The end of the session was shown.
     over: bool,
 }
@@ -151,6 +153,14 @@ impl Link {
                 self.ask(ToSession::Abort(run));
                 Ok(())
             }
+            Command::Changes => {
+                let Some(seat) = &mut self.seat else {
+                    return self.no_changes();
+                };
+                seat.connection.send(&ToSession::Changes);
+                seat.wants_changes = true;
+                Ok(())
+            }
             Command::Answer {
                 id,
                 unknown,
@@ -223,6 +233,7 @@ impl Link {
             sent: Vec::new(),
             asked: None,
             question: None,
+            wants_changes: false,
             over: false,
         });
         self.tell(match whole {
@@ -284,6 +295,11 @@ impl Link {
                 self.tell(Update::Approval(event))?;
                 Ok(true)
             }
+            ToUi::Changes(changes) => {
+                seat.wants_changes = false;
+                self.tell(Update::Changes(changes))?;
+                Ok(true)
+            }
             ToUi::Hello(_) | ToUi::Attached(_) | ToUi::Refused(_) => Ok(false),
         }
     }
@@ -294,6 +310,9 @@ impl Link {
             return Ok(true);
         };
         self.give_back(seat.sent)?;
+        if seat.wants_changes {
+            self.no_changes()?;
+        }
         if seat.over {
             return Ok(true);
         }
@@ -319,6 +338,11 @@ impl Link {
         }
         self.problem("세션 프로세스가 끝났습니다. 세션을 다시 열면 이어집니다")?;
         Ok(false)
+    }
+
+    fn no_changes(&self) -> Result<(), Gone> {
+        let why = "세션이 끝나서 바뀐 내용을 읽을 수 없습니다. 세션을 다시 열면 볼 수 있습니다";
+        self.tell(Update::Changes(Err(Text::new(why))))
     }
 
     /// Nobody can tell whether the session process has read these. The user can, on the screen.

@@ -127,6 +127,14 @@ fn cp12_gui_user_cannot_work_with_the_agent_in_the_window() -> Tried {
     ui.until_shows("파일을 만들었습니다");
     let made = fs::read_to_string(home.workspace().join("made.txt"))?;
     assert_eq!(made, "made\n");
+    // A new file that git has never seen, compared by the real git in its sandbox.
+    ui.click("button", "바뀐 내용");
+    ui.until_shows("파일 1개 · 추가 1줄 · 삭제 0줄");
+    assert!(
+        ui.names("listitem")
+            .contains(&"1번째 줄, 추가: made".into())
+    );
+    ui.press(Key::Escape);
 
     ui.say("오래 걸리는 일");
     ui.until_shows("sleep 600");

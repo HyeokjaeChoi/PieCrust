@@ -12,7 +12,7 @@ mod untrusted;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Duration;
 
-use piecrust_client::{Command, Open, SessionEntry, Update};
+use piecrust_client::{Changes, Command, Open, SessionEntry, Update};
 use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
 use piecrust_testkit::replay::{Links, attached, desk, entry, id};
 use piecrust_testkit::{CountingAllocator, fixtures};
@@ -99,9 +99,10 @@ impl Ui {
     }
 
     fn changes(&mut self, diff: &str) {
-        self.window.state.changes_arrived(Text::new(diff));
-        self.window.invalidate();
-        self.settle();
+        self.update(Update::Changes(Ok(Changes {
+            diff: Text::new(diff),
+            cut: None,
+        })));
     }
 
     fn lose_link(&mut self) {

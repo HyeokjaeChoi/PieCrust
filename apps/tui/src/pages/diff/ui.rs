@@ -1,5 +1,6 @@
 //! How the diff looks.
 
+use piecrust_client::Changes;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use unicode_segmentation::UnicodeSegmentation;
@@ -27,12 +28,12 @@ impl Diff {
 
     /// Which file the screen starts in, and how much changed.
     pub(crate) fn about(&self) -> String {
-        let Some(text) = self.text.as_ref().filter(|_| !self.lines.is_empty()) else {
+        let Some(changes) = self.changes().filter(|_| !self.lines.is_empty()) else {
             return String::new();
         };
         // First, because a narrow screen cuts the end off.
-        let part = if text.dropped() > 0 {
-            "너무 길어서 앞부분만 · "
+        let part = if changes.cut.is_some() {
+            "앞부분만 · "
         } else {
             ""
         };
@@ -46,21 +47,35 @@ impl Diff {
     }
 
     pub(crate) fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        self.height = area.height.into();
         let buffer = frame.buffer_mut();
-        if self.lines.is_empty() {
-            let notes: &[&str] = if self.text.is_some() {
-                &["바뀐 것이 없습니다"]
-            } else {
-                &[
-                    "바뀐 내용은 아직 여기서 볼 수 없습니다",
-                    "지금은 대화에서 에이전트에게 git diff를 보여 달라고 하세요.",
-                ]
-            };
-            let mut at = 1;
-            for note in notes {
-                at = paint_wrapped(buffer, indent(area, theme::INDENT), at, note, theme::QUIET);
+        let mut below = 0;
+        let mut note = |note: &str, style| {
+            below = paint_wrapped(buffer, indent(area, theme::INDENT), below, note, style);
+        };
+        match &self.found {
+            None => note("바뀐 내용을 읽는 중입니다", theme::QUIET),
+            Some(Err(why)) => note(why.as_str(), theme::PLAIN),
+            Some(Ok(changes)) => {
+                if let Some(cut) = &changes.cut {
+                    note(cut.as_str(), theme::STRONG);
+                }
+                if self.lines.is_empty() {
+                    note("바뀐 것이 없습니다", theme::PLAIN);
+                }
+                if self.lines.is_empty() || area.height >= theme::HEADER_FROM {
+                    note(Changes::LEFT_OUT, theme::QUIET);
+                }
             }
+        }
+        // The notes stay while the lines scroll.
+        let below = u16::try_from(below).unwrap_or(area.height).min(area.height);
+        let area = Rect {
+            y: area.y + below,
+            height: area.height - below,
+            ..area
+        };
+        self.height = area.height.into();
+        if self.lines.is_empty() {
             return;
         }
         let shown = || self.lines.iter().skip(self.top).take(self.height);

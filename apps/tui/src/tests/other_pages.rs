@@ -1,12 +1,17 @@
 //! The list of sessions and the diff.
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use piecrust_client::{Command, Open, Update};
+use piecrust_client::{Changes, Command, Open, Update};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::{attached, entry, id};
 
 use super::{CTRL, NONE, Ui};
+
+fn changes(diff: &str, cut: Option<&str>) -> Update {
+    let (diff, cut) = (Text::new(diff), cut.map(Text::new));
+    Update::Changes(Ok(Changes { diff, cut }))
+}
 
 #[test]
 fn cp12_session_cannot_be_found_or_another_one_opens() {
@@ -65,11 +70,9 @@ fn cp12_diff_shows_other_lines_than_git() {
                 \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
-    // Until the protocol has them, the page says so and asks nobody.
-    assert_eq!(ui.sent(), []);
-    assert!(ui.screen().contains("아직 여기서 볼 수 없습니다"));
-    ui.app.changes_arrived(Text::new(diff));
-    ui.draw();
+    assert_eq!(ui.sent(), [Command::Changes]);
+    assert!(ui.screen().contains("바뀐 내용을 읽는 중입니다"));
+    ui.update(changes(diff, None));
     let rows = ui.rows();
     let start = rows.iter().position(|row| row.contains("a/가.rs b/가.rs"));
     let shown: Vec<&str> = rows[start.unwrap()..][..13]
@@ -101,18 +104,49 @@ fn cp12_diff_shows_other_lines_than_git() {
         ui.screen()
     );
 
-    ui.app.changes_arrived(Text::new(""));
-    ui.draw();
+    // What a run changed comes by itself, and in no other place.
+    ui.update(Update::Event(Event::RunStarted));
+    assert_eq!(ui.sent(), []);
+    ui.update(Update::Event(Event::RunSettled));
+    assert_eq!(ui.sent(), [Command::Changes]);
+    ui.update(changes("", None));
     assert!(ui.screen().contains("바뀐 것이 없습니다"));
+    ui.key(KeyCode::Esc, NONE);
+    ui.update(Update::Event(Event::RunStarted));
+    ui.update(Update::Event(Event::RunSettled));
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp12_diff_hides_that_something_is_missing() {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('t');
+    let diff = fixtures::large_diff(1, 100);
+    ui.update(changes(&diff, Some("바뀐 것이 많습니다. 여기까지만")));
+    // Also at the end of the diff.
+    for _ in 0..2 {
+        assert!(ui.screen().contains("바뀐 것이 많습니다. 여기까지만"));
+        assert!(ui.screen().contains("앞부분만 · 파일 1/1"));
+        assert!(ui.screen().contains(Changes::LEFT_OUT));
+        ui.key(KeyCode::End, NONE);
+    }
+    assert!(ui.screen().contains("+ 긴 줄 긴 줄"), "{}", ui.screen());
+    // There is none, and that does not look like a workspace without a change.
+    ui.update(Update::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))));
+    assert!(ui.screen().contains("git이␛[2J 없습니다"));
+    assert!(!ui.screen().contains("바뀐 것이 없습니다"));
+    // Nobody can be asked.
+    ui.app.link_lost();
+    ui.key(KeyCode::Esc, NONE);
+    ui.ctrl('t');
+    assert!(ui.screen().contains("연결이 끊겼습니다"));
 }
 
 #[test]
 fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
-    ui.app
-        .changes_arrived(Text::new(&fixtures::large_diff(5, 100)));
-    ui.draw();
+    ui.update(changes(&fixtures::large_diff(5, 100), None));
     assert!(
         ui.screen().contains("파일 1/5 · 추가 510줄 · 삭제 510줄"),
         "{}",
@@ -120,10 +154,10 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
     );
     for file in 1..5 {
         ui.key(KeyCode::Tab, NONE);
-        assert!(ui.rows()[1].contains(&format!("a/src/file{file}.rs")));
+        assert!(ui.rows()[2].contains(&format!("a/src/file{file}.rs")));
     }
     ui.key(KeyCode::BackTab, KeyModifiers::SHIFT);
-    assert!(ui.rows()[1].contains("a/src/file3.rs"));
+    assert!(ui.rows()[2].contains("a/src/file3.rs"));
     ui.key(KeyCode::End, CTRL);
     assert!(ui.screen().contains("짧은 끝 4"), "{}", ui.screen());
     // A line of 8,000 characters comes in two pieces, and both are part of the added line.
@@ -134,7 +168,7 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
         assert!(presses < 2000, "{}", ui.screen());
     }
     ui.key(KeyCode::Home, CTRL);
-    assert!(ui.rows()[1].contains("a/src/file0.rs"));
+    assert!(ui.rows()[2].contains("a/src/file0.rs"));
     ui.write("]]");
     assert_eq!(ui.rows()[1].trim_start().find("@@ -"), Some(0));
     ui.write("[");

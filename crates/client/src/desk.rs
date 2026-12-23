@@ -131,8 +131,12 @@ impl Desk {
                     self.state = State::Choosing;
                 }
             }
-            Update::Approval(_) => {}
-            Update::Problem(_) | Update::Event(_) | Update::Returned(_) | Update::Sessions(_) => {}
+            Update::Problem(_)
+            | Update::Event(_)
+            | Update::Returned(_)
+            | Update::Approval(_)
+            | Update::Changes(_)
+            | Update::Sessions(_) => {}
         }
     }
 

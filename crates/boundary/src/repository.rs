@@ -59,7 +59,7 @@ pub struct Host {
     /// Tells this directory from one that takes its place.
     inode: u64,
     /// `sha1` or `sha256`.
-    format: String,
+    pub(crate) format: String,
     /// The full name of the checked-out branch.
     pub(crate) branch: Option<String>,
     /// The commit at HEAD, if there is one yet.
@@ -298,7 +298,7 @@ pub(crate) fn make(directory: &Path) -> Result<(), String> {
         .map_err(at(directory))
 }
 
-fn write(file: &Path, content: &[u8]) -> Result<(), String> {
+pub(crate) fn write(file: &Path, content: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true).mode(0o600);
     options
@@ -409,8 +409,18 @@ impl Host {
         git_dir: &Path,
         arguments: &[&str],
     ) -> Result<Answer, String> {
+        self.run_elsewhere_with(directory, git_dir, arguments, Stdio::null())
+    }
+
+    pub(crate) fn run_elsewhere_with(
+        &self,
+        directory: &Path,
+        git_dir: &Path,
+        arguments: &[&str],
+        input: Stdio,
+    ) -> Result<Answer, String> {
         let command = command(&self.program, directory, git_dir, arguments);
-        answer(command, Stdio::null(), self.until).map_err(problem)
+        answer(command, input, self.until).map_err(problem)
     }
 
     /// The commit that a name leads to, if there is one.
@@ -514,13 +524,6 @@ impl Host {
         if told("core.sparsecheckout").is_some_and(|value| value == "true") {
             return Err(Unusable::Without(WithoutGit::Sparse));
         }
-        let mut core = "\tbare = false\n\tlogallrefupdates = true\n".to_owned();
-        for (name, values) in ON_DISK {
-            if let Some(value) = told(&format!("core.{name}")).filter(|told| values.contains(told))
-            {
-                core.extend(["\t", name, " = ", value, "\n"]);
-            }
-        }
         let short = self
             .branch
             .as_ref()
@@ -550,7 +553,7 @@ impl Host {
                 }
             }
         }
-        self.layout(directory, &core, &remote)?;
+        self.layout(directory, &core(&settings), &remote)?;
         // What the user keeps out of `git status`.
         self.hand(directory, "info/exclude")?;
         let head = match (&self.branch, &self.start) {
@@ -571,6 +574,18 @@ impl Host {
         }
         write(&directory.join("objects/info/alternates"), alternates)?;
         Ok(())
+    }
+
+    /// Makes a git directory of our own that compares the workspace with the commit at HEAD.
+    pub(crate) fn for_a_look(&self, directory: &Path) -> Result<(), String> {
+        self.layout(directory, &core(&self.settings()?), "")?;
+        self.hand(directory, "info/exclude")?;
+        write(&directory.join("HEAD"), b"ref: refs/heads/none\n")?;
+        self.borrow_objects(directory)?;
+        match &self.start {
+            Some(start) => self.index(directory, start),
+            None => Ok(()),
+        }
     }
 
     /// Writes the index of the commit at HEAD, without what the user has staged. It begins as a
@@ -726,6 +741,19 @@ const ON_DISK: [(&str, &[&str]); 6] = [
     ("autocrlf", &["true", "false", "input"]),
     ("eol", &["lf", "crlf", "native"]),
 ];
+
+/// The settings of a git directory that works in the workspace.
+fn core(settings: &[(String, String)]) -> String {
+    let mut core = "\tbare = false\n\tlogallrefupdates = true\n".to_owned();
+    for (name, values) in ON_DISK {
+        let key = format!("core.{name}");
+        let told = settings.iter().rfind(|(told, _)| *told == key);
+        if let Some((_, value)) = told.filter(|(_, value)| values.contains(&&**value)) {
+            core.extend(["\t", name, " = ", value, "\n"]);
+        }
+    }
+    core
+}
 
 /// git takes a file for unchanged only if the index is younger than the file.
 fn copy_with_time(from: &Path, to: &Path) -> io::Result<()> {

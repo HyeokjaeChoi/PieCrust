@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use piecrust_client::{Command, Desk, Link, Open, SessionEntry, Update};
+use piecrust_client::{Changes, Command, Desk, Link, Open, SessionEntry, Update};
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Text, step};
 
 use crate::fixtures;
@@ -251,6 +251,10 @@ impl Process {
                 },
                 Ok(Command::Abort(_)) => self.abort()?,
                 Ok(Command::Answer { .. }) => {}
+                Ok(Command::Changes) => self.tell(Update::Changes(Ok(Changes {
+                    diff: Text::new(&fixtures::large_diff(2, 3)),
+                    cut: None,
+                })))?,
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;

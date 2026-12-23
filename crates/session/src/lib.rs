@@ -71,8 +71,9 @@ use piecrust_boundary::{
     Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
     WithoutGit,
 };
-use piecrust_core::{Event, Item, Session, Turn, step};
+use piecrust_core::{Event, Item, Session, Text, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
+use piecrust_protocol::Changes;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -93,6 +94,9 @@ const WAITING_READS: usize = 1;
 const WAITING_WRITES: usize = 64;
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the user waits for the diff of a workspace, before it is cut. Bringing out commits
+/// waits for it too.
+const CHANGES_TIME: Duration = Duration::from_secs(10);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
 const SHOWN_STDERR: usize = 4 << 10;
 /// Records of pi's that are logged as not understood. Hostile code can write any number.
@@ -136,6 +140,8 @@ enum Command {
 #[derive(Debug, Clone)]
 pub struct Handle {
     approvals: Approvals,
+    /// Or why the session has none.
+    commits: Result<piecrust_boundary::Commits, String>,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -163,6 +169,17 @@ impl Handle {
     /// [`session`](Self::session).
     pub fn approvals(&self) -> &Approvals {
         &self.approvals
+    }
+
+    /// How the workspace differs from the commit at which the session was opened. `Err` is a
+    /// sentence for the user.
+    pub async fn changes(&self) -> Result<Changes, Text> {
+        let commits = self.commits.clone();
+        let changes = spawn_blocking(move || commits?.changes(CHANGES_TIME));
+        let changes = changes
+            .await
+            .map_err(|error| Text::new(&error.to_string()))?;
+        changes.map_err(|why| Text::new(&why))
     }
 
     /// Stops the run, everything queued and what waits for an approval. While the session is idle it stops what earlier runs
@@ -271,9 +288,12 @@ fn begin(
         // Nobody waits for it when the session was ended from outside.
         thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
     }
-    let approvals = started.approvals.clone();
+    let none = started
+        .without_git()
+        .map_or_else(String::new, WithoutGit::to_string);
     let handle = Handle {
-        approvals,
+        approvals: started.approvals.clone(),
+        commits: started.commits().ok_or(none),
         commands: commands_in,
         session: seen,
     };

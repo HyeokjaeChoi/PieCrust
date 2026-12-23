@@ -188,7 +188,7 @@ impl App {
                     self.list();
                 }
                 // The run may have changed what is on the page.
-                if settled && self.layout.diff {
+                if settled {
                     self.read_changes();
                 }
             }
@@ -198,6 +198,7 @@ impl App {
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
+            Update::Changes(found) => self.diff.arrived(found),
             Update::Sessions(entries) => self.listed(entries),
             Update::Approval(approval::Event::Asked(_)) => self.chat.tell(Text::new(
                 "승인을 기다리는 요청이 있습니다. 아직 이 창에서 답할 수 없으니 작업을 중단하세요.",
@@ -326,19 +327,14 @@ impl App {
         chat::focus(tx);
     }
 
-    /// The one place where the changes of the workspace will be asked for. The protocol has no
-    /// message for them yet, so there is only one thing to do: not to show old ones.
+    /// Forgets the changes on the page, and asks for new ones if the user sees it.
     fn read_changes(&mut self) {
         self.diff.forget();
-    }
-
-    /// The one place where they will arrive.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the protocol has no message for it yet")
-    )]
-    pub(crate) fn changes_arrived(&mut self, text: Text) {
-        self.diff.arrived(text);
+        if self.layout.diff
+            && let Err(why) = self.desk.send(Command::Changes)
+        {
+            self.diff.arrived(Err(Text::new(why)));
+        }
     }
 
     fn show_diff(&mut self, show: bool, tx: &mut Tx) {

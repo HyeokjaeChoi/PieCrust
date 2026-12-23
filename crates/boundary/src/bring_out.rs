@@ -15,6 +15,8 @@
 //! Both systems use this. They differ only in the sandbox around
 //! `piecrust_sandbox::read_repository`.
 
+mod changes;
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant};
 use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
 use piecrust_policy::path::commit_touches_closed;
-use piecrust_sandbox::{Ended, Reading, read_repository};
+use piecrust_sandbox::{Ended, Reading, Work, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
 use crate::repository::{Answer, Host, make, problem, read_all, write_whole};
@@ -66,6 +68,8 @@ pub struct Commits(Arc<Mutex<Session>>);
 struct Session {
     host: Host,
     session_dir: PathBuf,
+    /// `None` for a session whose process is gone.
+    workspace: Option<PathBuf>,
     /// The object stores of the host that the session's git directory borrows from.
     stores: Vec<PathBuf>,
     developer_dir: PathBuf,
@@ -210,14 +214,11 @@ impl Commits {
             }
         }
         write_whole(&session_dir.join(RECORD), &record)?;
-        Ok(Self::with(
-            host,
-            session_dir,
-            stores,
-            denied,
-            developer_dir,
-            helper,
-        ))
+        let commits = Self::with(host, session_dir, stores, denied, developer_dir, helper);
+        if let Ok(mut session) = commits.0.lock() {
+            session.workspace = Some(workspace.to_owned());
+        }
+        Ok(commits)
     }
 
     fn with(
@@ -239,6 +240,7 @@ impl Commits {
             last: host.start.clone(),
             host,
             session_dir: session_dir.to_owned(),
+            workspace: None,
             stores,
             developer_dir: developer_dir.to_owned(),
             helper: helper.to_owned(),
@@ -399,7 +401,13 @@ impl Session {
     fn list(&self) -> Result<Vec<(String, String)>, NotBrought> {
         no_pipe_in(&self.session_dir.join(PRIVATE))?;
         let asked = ["show-ref", "--head", "--branches"];
-        let (code, listed) = self.confined(&asked, Vec::new(), LISTING_LIMIT)?;
+        let (code, listed) = self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &asked,
+            Vec::new(),
+            LISTING_LIMIT,
+        )?;
         // 1: there is no commit yet.
         if code > 1 {
             return Err(problem("세션의 ref를 읽을 수 없습니다").into());
@@ -411,11 +419,23 @@ impl Session {
     fn stash(&self) -> Result<Vec<(String, String)>, NotBrought> {
         let there = ["for-each-ref", "--format=%(objectname)", STASH];
         let entries = ["rev-list", "--walk-reflogs", STASH, "--"];
-        let (found, newest) = self.confined(&there, Vec::new(), LISTING_LIMIT)?;
+        let (found, newest) = self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &there,
+            Vec::new(),
+            LISTING_LIMIT,
+        )?;
         if found == 0 && newest.is_empty() {
             return Ok(Vec::new());
         }
-        let (read, listed) = self.confined(&entries, Vec::new(), LISTING_LIMIT)?;
+        let (read, listed) = self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &entries,
+            Vec::new(),
+            LISTING_LIMIT,
+        )?;
         let listed = String::from_utf8_lossy(&listed);
         let is_id = |line: &str| line.bytes().all(|byte| byte.is_ascii_hexdigit());
         // The directory is removed after this, so what cannot be read may not count as nothing.
@@ -485,7 +505,13 @@ impl Session {
 
         let mut first = vec!["rev-list", "--max-count=1"];
         first.extend(&which);
-        let (code, first) = self.confined(&first, Vec::new(), LISTING_LIMIT)?;
+        let (code, first) = self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &first,
+            Vec::new(),
+            LISTING_LIMIT,
+        )?;
         if code != 0 {
             return Err(problem("세션의 commit을 읽을 수 없습니다").into());
         }
@@ -495,23 +521,36 @@ impl Session {
         let mut all = vec!["bundle", "create", "--quiet", "-"];
         all.extend(&which);
         let sink = File::create_new(file).map_err(|error| error.to_string())?;
-        match self.confined(&all, sink, BUNDLE_LIMIT)? {
+        match self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &all,
+            sink,
+            BUNDLE_LIMIT,
+        )? {
             (0, _) => Ok(true),
             _ => Err(problem("세션의 commit을 묶을 수 없습니다").into()),
         }
     }
 
-    /// Runs git on the session's git directory, in a sandbox that holds nothing else, and
-    /// collects its exit code and its answer. What it says about a problem is not repeated:
-    /// the program inside can choose the words.
+    /// Runs git on a git directory, in a sandbox that holds nothing else but the workspace if it
+    /// is to see that, and collects its exit code and its answer. What it says about a problem is
+    /// not repeated: the program inside can choose the words.
     fn confined<S: io::Write + Send + 'static>(
         &self,
+        git_dir: &Path,
+        with_workspace: bool,
         arguments: &[&str],
         sink: S,
         limit: u64,
     ) -> Result<(i32, S), String> {
+        let work = self.workspace.as_deref().filter(|_| with_workspace);
         let reading = Reading {
-            git_dir: &self.session_dir.join(PRIVATE),
+            git_dir,
+            work: work.map(|root| Work {
+                root,
+                denied: &self.denied,
+            }),
             stores: &self.stores,
             developer_dir: &self.developer_dir,
             helper: &self.helper,

@@ -64,7 +64,7 @@ fn cp12_conversation_in_a_real_terminal_breaks() {
     shell.write(&format!("{ESC}[B\r"));
     shell.until_shows("답 499.11");
     shell.write("\u{14}");
-    shell.until_shows("아직 여기서 볼");
+    shell.until_shows("++ 더한 주석 0");
     shell.write(ESC);
     shell.until_shows("답 499.11");
     shell.write("\u{4}");

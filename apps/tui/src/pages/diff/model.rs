@@ -1,6 +1,7 @@
 //! The lines of a unified diff, and where the reader is.
 
 use crossterm::event::KeyEvent;
+use piecrust_client::Changes;
 use piecrust_core::Text;
 
 use crate::shared::text::width;
@@ -38,8 +39,8 @@ pub(super) struct Line {
 
 #[derive(Default)]
 pub(crate) struct Diff {
-    /// Nothing until it arrives.
-    pub(super) text: Option<Text>,
+    /// Nothing until it arrives. Then the diff, or why there is none.
+    pub(super) found: Option<Result<Changes, Text>>,
     pub(super) lines: Vec<Line>,
     /// Positions in `lines`.
     pub(super) files: Vec<usize>,
@@ -61,9 +62,10 @@ impl Diff {
     }
 
     /// Keeps the place if the page is already read.
-    pub(crate) fn arrived(&mut self, text: Text) {
+    pub(crate) fn arrived(&mut self, found: Result<Changes, Text>) {
         let (top, left) = (self.top, self.left);
-        self.lines = lines(text.as_str());
+        let diff = found.as_ref().map_or("", |changes| changes.diff.as_str());
+        self.lines = lines(diff);
         let count = |kind| {
             let of_kind = |line: &&Line| line.kind == kind && !line.continued;
             self.lines.iter().filter(of_kind).count()
@@ -74,9 +76,13 @@ impl Diff {
             .filter(|(_, line)| line.kind == Kind::File)
             .map(|(at, _)| at)
             .collect();
-        self.text = Some(text);
+        self.found = Some(found);
         self.top = top.min(self.last_top());
         self.left = left;
+    }
+
+    pub(super) fn changes(&self) -> Option<&Changes> {
+        self.found.as_ref()?.as_ref().ok()
     }
 
     /// The file at the top of the screen, counted from 0.
@@ -156,7 +162,8 @@ impl Diff {
 
     /// Without the sign that a changed or unchanged line begins with.
     pub(super) fn line_text(&self, line: &Line) -> &str {
-        let text = self.text.as_ref().map_or("", Text::as_str);
+        let changes = self.changes().map(|changes| changes.diff.as_str());
+        let text = changes.unwrap_or_default();
         let text = text.get(line.start..line.end).unwrap_or_default();
         let sign = match line.kind {
             Kind::Added => "+",

@@ -7,8 +7,8 @@ use std::time::Duration;
 use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
 use piecrust_protocol::approval::{self, Answer, Ending, Question, RequestId, What};
 use piecrust_protocol::{
-    Attached, Broken, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI, PROTOCOL, Places,
-    SessionId, ToSession, ToUi, Token, encode,
+    Attached, Broken, Changes, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI, PROTOCOL,
+    Places, SessionId, ToSession, ToUi, Token, encode,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -249,9 +249,14 @@ fn cp11_message_changes_without_a_new_version() {
     let to_session = [
         ToSession::Submit("가\n\"\u{1b}".into()),
         ToSession::Abort(2),
+        ToSession::Changes,
         answer(1, Answer::Approve),
         answer(0, Answer::Deny),
     ];
+    let changes = |cut| {
+        let diff = Text::new("+가\n");
+        ToUi::Changes(Ok(Changes { diff, cut }))
+    };
     let mut to_ui = vec![
         ToUi::Attached(Box::new(Attached {
             id: id(),
@@ -264,6 +269,9 @@ fn cp11_message_changes_without_a_new_version() {
             events: events(),
         },
         ToUi::Returned("later".into()),
+        changes(Some(Text::new("long"))),
+        changes(None),
+        ToUi::Changes(Err(Text::new("no git"))),
     ];
     to_ui.extend(approvals().into_iter().map(ToUi::Approval));
     to_ui.push(ToUi::Refused(Text::new("no key")));
@@ -271,7 +279,7 @@ fn cp11_message_changes_without_a_new_version() {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
-            ToSession::Submit(_) | ToSession::Abort(_) => {}
+            ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Changes => {}
             ToSession::Answer { .. } => {}
         }
     }
@@ -279,7 +287,7 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
-            ToUi::Approval(_) => {}
+            ToUi::Approval(_) | ToUi::Changes(_) => {}
         }
     }
     assert_eq!(PROTOCOL, VERSION, "commit the messages of the new version");

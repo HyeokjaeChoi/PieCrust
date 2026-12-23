@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use piecrust_client::Changes;
+
 use super::model::Diff;
 use crate::shared::kit::theme::{self, S2, S3};
 use crate::shared::kit::{
@@ -25,6 +27,10 @@ pub(crate) fn view<S: 'static>(
     covers: Option<f32>,
 ) -> El {
     let diff = (port.get)(state);
+    let cut = match &diff.found {
+        Some(Ok(changes)) => changes.cut.as_ref(),
+        _ => None,
+    };
     let page = col()
         .key(PAGE)
         .role("region")
@@ -44,22 +50,16 @@ pub(crate) fn view<S: 'static>(
                     theme::SMALL,
                     k.c.text_muted,
                 ))
-                .children((diff.dropped > 0).then(|| {
-                    let words = format!("너무 길어서 뒤의 {}바이트를 버렸습니다", diff.dropped);
-                    paragraph(words, theme::SMALL, k.c.warning.fg)
-                })),
+                .child(paragraph(Changes::LEFT_OUT, theme::SMALL, k.c.text_muted))
+                .children(cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.warning.fg))),
         );
     if diff.files == 0 {
-        let note = |words: &str| label(words, theme::UI, k.c.text_muted);
-        let note = if diff.arrived {
-            note("바뀐 것이 없습니다")
-        } else {
-            col()
-                .items_center()
-                .gap(S2)
-                .child(note("바뀐 내용은 아직 여기서 볼 수 없습니다"))
-                .child(note("에이전트에게 git diff를 보여 달라고 하세요"))
+        let words = match &diff.found {
+            None => "바뀐 내용을 읽는 중입니다",
+            Some(Ok(_)) => "바뀐 것이 없습니다",
+            Some(Err(why)) => why.as_str(),
         };
+        let note = paragraph(words, theme::UI, k.c.text_muted);
         return page.child(col().w_full().grow(1.0).center().px(S3).child(note));
     }
     let lines = signed(rows(port), k, port, width)

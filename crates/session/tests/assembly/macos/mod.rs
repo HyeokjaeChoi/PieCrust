@@ -1,5 +1,6 @@
 mod approvals;
 mod bring_out;
+mod changes;
 mod cp04;
 mod cp05;
 mod cp06;
@@ -55,6 +56,14 @@ tests! {
         cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start
         cp04_session_whose_files_go_late_is_taken_for_one_with_commits
         cp04_commit_that_the_user_threw_away_comes_back_after_a_crash;
+    changes:
+        cp04_diff_runs_a_program_of_a_setting
+        cp04_diff_shows_what_the_sandbox_closes
+        cp09_diff_without_an_end_holds_up_the_session
+        cp12_change_of_the_workspace_is_missing_in_the_diff
+        cp12_diff_goes_to_another_ui_or_never_comes
+        cp12_repository_without_a_commit_has_no_diff
+        cp12_session_without_git_does_not_say_why_there_is_no_diff;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
