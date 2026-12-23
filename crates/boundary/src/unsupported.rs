@@ -37,6 +37,10 @@ pub async fn start(_start: Start) -> Result<Started, Refusal> {
 }
 
 impl Started {
+    pub async fn way_out_lost(&self) {
+        match self.never {}
+    }
+
     pub fn end(self) -> Ended {
         match self.never {}
     }

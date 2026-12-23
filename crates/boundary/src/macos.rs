@@ -179,6 +179,12 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
 }
 
 impl Started {
+    /// Returns when the proxy takes no more connections, so the sandbox has lost its way out.
+    /// End the session then.
+    pub async fn way_out_lost(&self) {
+        self.proxy.stalled().await;
+    }
+
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every
     /// process inside is killed, and the session directory is removed. It blocks for as long
     /// as the killing takes, so call it off the runtime.

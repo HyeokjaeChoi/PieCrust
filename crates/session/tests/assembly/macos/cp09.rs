@@ -1,5 +1,7 @@
 //! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
 
+use std::fs::File;
+
 use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
 
@@ -52,5 +54,37 @@ pub(crate) fn cp09_harness_that_is_gone_leaves_the_session_open() -> Tried {
             told,
         )?;
         same("ended", open.over().await?, Ended::Exited(3))
+    })
+}
+
+pub(crate) fn cp06_session_runs_on_without_its_way_out() -> Tried {
+    let root = Root::new()?;
+    let node = harness(
+        &root,
+        r#"while sleep 0.1; do /usr/bin/curl -s "$HTTPS_PROXY" >&2; done"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        // This process has no descriptor left from here on, also while the session ends.
+        let mut taken = Vec::new();
+        while let Ok(file) = File::open("/dev/null") {
+            taken.push(file);
+        }
+        let session = open.until(Turn::Ended).await?;
+        same(
+            "what the user is told",
+            &*last(&session),
+            "PieCrust could take no more connections from the sandbox, so it ended the session.",
+        )?;
+        let ended = open.over().await?;
+        drop(taken);
+        check(
+            ended != Ended::SurvivorsPossible,
+            "ended",
+            format!("{ended:?}"),
+        )
     })
 }

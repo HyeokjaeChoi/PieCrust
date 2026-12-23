@@ -110,10 +110,6 @@ impl Handle {
 }
 
 /// Why the loop is over.
-///
-/// The proxy will report when its listener is gone. That is one more reason here, and one more
-/// queue beside `commands` and `records` in [`Loop::until_over`]: the sandbox has no way out
-/// then, and whatever takes the port next must not be sent the token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reason {
     /// Someone asked for it, or nobody is left who could.
@@ -125,6 +121,8 @@ enum Reason {
     /// pi does not read what it is told. Waiting for it would stop the reading, and then both
     /// sides wait for ever.
     DoesNotRead,
+    /// The proxy takes no more connections, so pi can reach neither the model nor anything else.
+    WayOutLost,
 }
 
 struct Loop {
@@ -169,7 +167,11 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
 
 impl Loop {
     async fn run(mut self, started: Started, said: oneshot::Receiver<String>) -> Ended {
-        let reason = self.until_over().await;
+        let reason = tokio::select! {
+            biased;
+            () = started.way_out_lost() => Reason::WayOutLost,
+            reason = self.until_over() => reason,
+        };
 
         // The one end of a session. It blocks for as long as the killing takes.
         self.records.close();
@@ -188,6 +190,13 @@ impl Loop {
             }
             Reason::DoesNotRead => {
                 self.explain("pi took no more input, so PieCrust ended the session.".to_owned());
+            }
+            Reason::WayOutLost => {
+                self.explain(
+                    "PieCrust could take no more connections from the sandbox, so it ended the \
+                     session."
+                        .to_owned(),
+                );
             }
         }
         if ended == Ended::SurvivorsPossible {
