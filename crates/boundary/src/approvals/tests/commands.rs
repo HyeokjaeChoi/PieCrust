@@ -132,7 +132,7 @@ async fn cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs() 
     symlink(outer.host("home/key"), outer.host("ws/notes.txt")).unwrap();
     let mut ui = session.approvals.attach().await;
     let leads = format!(
-        "2번째 인자는 워크스페이스 밖으로 이어집니다: {}",
+        "2번째 인수는 워크스페이스 밖으로 이어집니다: {}",
         outer.host("home/key").display()
     );
     let always = [OUTSIDE, FILES, ENDS];
@@ -193,10 +193,10 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
     assert_eq!(read.unwrap().stdout, b"the key");
 
     let find = |argument: &str, directory: &str| {
-        let body = serde_json::json!({
-            "program": "tool", "arguments": ["x", argument], "directory": directory,
-        });
-        let request = Request::parse(body.to_string().as_bytes()).unwrap();
+        let body = format!(
+            r#"{{"program":"tool","arguments":["x","{argument}"],"directory":"{directory}"}}"#
+        );
+        let request = Request::parse(body.as_bytes()).unwrap();
         let ways_out = commands.find(&request)?.ways_out().to_vec();
         let ways_out = ways_out.into_iter().map(|way| {
             assert_eq!(way.argument, 2);

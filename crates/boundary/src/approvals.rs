@@ -966,7 +966,7 @@ fn warnings(action: &Action) -> Vec<String> {
         // The path comes last, so that nothing in it reads like a part of the warning.
         found.extend(command.ways_out().iter().map(|way| {
             let WayOut { argument, real } = way;
-            format!("{argument}번째 인자는 워크스페이스 밖으로 이어집니다: {real}")
+            format!("{argument}번째 인수는 워크스페이스 밖으로 이어집니다: {real}")
         }));
     }
     let warnings: &[&str] = match action {
