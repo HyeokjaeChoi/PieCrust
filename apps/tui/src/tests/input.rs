@@ -237,7 +237,7 @@ fn cp12_slash_menu_hides_a_command_or_runs_another() {
     assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
     ui.write("/");
     ui.key(KeyCode::Up, NONE);
-    for _ in 0..3 {
+    for _ in 0..4 {
         ui.key(KeyCode::Down, NONE);
     }
     ui.key(KeyCode::Up, NONE);

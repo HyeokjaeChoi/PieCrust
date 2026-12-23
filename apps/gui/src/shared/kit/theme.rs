@@ -31,6 +31,9 @@ pub(crate) const SPLIT_DIFF: f32 = 800.0;
 /// The list of changed files, and the least width of the lines beside it.
 pub(crate) const FILES: f32 = 200.0;
 pub(crate) const DIFF: f32 = 400.0;
+/// The tree of the workspace beside an open file, and the most that a name in it moves in.
+pub(crate) const TREE: f32 = 240.0;
+pub(crate) const TREE_INSET: f32 = 96.0;
 /// With as many files or fewer the list is not worth its room.
 pub(crate) const FEW_FILES: usize = 8;
 pub(crate) const DIALOG: f32 = 440.0;

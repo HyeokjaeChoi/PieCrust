@@ -8,6 +8,7 @@
 
 mod changes;
 mod environment;
+mod files;
 mod sessions;
 
 use std::cell::Cell;
@@ -60,20 +61,34 @@ pub(super) struct Place {
 }
 
 /// In the order of their icons.
-pub(super) static PANELS: &[Panel] = &[sessions::PANEL, changes::PANEL, environment::PANEL];
+pub(super) static PANELS: &[Panel] = &[
+    sessions::PANEL,
+    changes::PANEL,
+    environment::PANEL,
+    files::PANEL,
+];
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
     changes: Diff,
     environment: environment::Page,
+    files: files::Page,
 }
 
 impl Beside {
+    /// Runs before each frame. Returns whether a panel shows something else now.
+    pub(super) fn follow(&mut self) -> bool {
+        self.files.search()
+    }
+
     pub(super) fn arrived(&mut self, found: Found) {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
             Found::Environment(found) => self.environment.0 = Some(found),
+            found @ (Found::Files(_) | Found::Folders(_) | Found::File(..)) => {
+                self.files.arrived(found);
+            }
         }
     }
 }
@@ -286,9 +301,9 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, sessions};
+    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, sessions};
     use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, BRANCH, FOLDERS, PLUG, TERMINAL};
+    use crate::shared::kit::planned::{BOOK, BRANCH, PLUG, TERMINAL};
 
     const fn panel(
         id: &'static str,
@@ -312,7 +327,7 @@ pub(super) mod planned {
 
     pub(crate) static PLANNED: [Panel; 8] = [
         sessions::PANEL,
-        panel("files", "파일", &FOLDERS, "E"),
+        files::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
             ..changes::PANEL

@@ -15,7 +15,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
 use crate::profile::{self, Places};
-use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, os};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, Work, os};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
@@ -570,48 +570,68 @@ fn watched(mut command: Command) -> io::Result<Running> {
     })
 }
 
-/// Runs git on the session's git directory in a sandbox that holds that directory, the host's
-/// objects, the files of [`Reading::work`] and nothing else: it writes no file and reaches no
-/// network. Whatever the settings in there make git do, it can only answer wrongly. Read its pipes to their ends, then
-/// [`Running::wait`]; if they do not end, [`Running::end`] it.
-pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
+/// The watcher in a sandbox that holds this git directory, if there is one, the objects of these
+/// stores, the files of `work` and nothing else: what it runs writes no file and reaches no
+/// network. Returns the developer tools as the disk spells them, and the helper.
+fn only_reading(
+    git_dir: Option<&str>,
+    work: Option<&Work<'_>>,
+    stores: &[PathBuf],
+    developer_dir: &Path,
+    helper: &Path,
+) -> io::Result<(Command, String, String)> {
     let on_disk = |path: &Path| {
         existing(path).map_err(|_| {
             let problem = format!("{} is not on disk or is not UTF-8", path.display());
             io::Error::new(io::ErrorKind::NotFound, problem)
         })
     };
+    let mut resolved = Vec::new();
+    for store in stores {
+        resolved.push(on_disk(store)?);
+    }
+    let developer_dir = on_disk(developer_dir)?;
+    let helper = on_disk(helper)?;
+    let mut denied = Vec::new();
+    let mut workspace = None;
+    if let Some(work) = work {
+        let root = on_disk(work.root)?;
+        denied.extend(work.denied.iter().map(|path| format!("{root}/{path}")));
+        workspace = Some((root, work.repositories));
+    }
+    let workspace = workspace.as_ref().map(|(root, seen)| (&**root, *seen));
+    let mut command = sandbox_exec(
+        &profile::for_reading(
+            git_dir,
+            workspace.map(|(root, repositories)| (root, &*denied, repositories)),
+            &resolved,
+            &developer_dir,
+            &helper,
+        ),
+        workspace.map_or("/", |(root, _)| root),
+    );
+    command.args([&*helper, "watch"]);
+    Ok((command, developer_dir, helper))
+}
+
+/// Runs git on the session's git directory in a sandbox that holds that directory, the host's
+/// objects, the files of [`Reading::work`] and nothing else: it writes no file and reaches no
+/// network. Whatever the settings in there make git do, it can only answer wrongly. Read its pipes to their ends, then
+/// [`Running::wait`]; if they do not end, [`Running::end`] it.
+pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
     // Not resolved: code inside may have put a link there, and the rules are for this path.
     let git_dir = reading
         .git_dir
         .to_str()
         .ok_or_else(|| io::Error::other("the git directory is not UTF-8"))?;
-    let mut stores = Vec::new();
-    for store in reading.stores {
-        stores.push(on_disk(store)?);
-    }
-    let developer_dir = on_disk(reading.developer_dir)?;
-    let helper = on_disk(reading.helper)?;
-    let mut denied = Vec::new();
-    let mut workspace = None;
-    if let Some(work) = &reading.work {
-        let root = on_disk(work.root)?;
-        denied.extend(work.denied.iter().map(|path| format!("{root}/{path}")));
-        workspace = Some(root);
-    }
-    let workspace = workspace.as_deref();
-    let mut command = sandbox_exec(
-        &profile::for_reading(
-            git_dir,
-            workspace.map(|root| (root, &*denied)),
-            &stores,
-            &developer_dir,
-            &helper,
-        ),
-        workspace.unwrap_or("/"),
-    );
+    let (mut command, developer_dir, _) = only_reading(
+        Some(git_dir),
+        reading.work.as_ref(),
+        reading.stores,
+        reading.developer_dir,
+        reading.helper,
+    )?;
     command
-        .args([&*helper, "watch"])
         .arg(format!("{developer_dir}/usr/bin/git"))
         .args(["--git-dir", git_dir])
         .args(arguments)
@@ -626,6 +646,19 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
             ("GIT_NO_REPLACE_OBJECTS", "1"),
             ("GIT_OPTIONAL_LOCKS", "0"),
         ]);
+    watched(command)
+}
+
+/// Reads folders or one file of a workspace, in a sandbox that holds [`Work`] and nothing else. `arguments` and what it writes are described in `reader.rs`.
+/// Handle it as [`read_repository`].
+pub fn read_files(
+    work: &Work<'_>,
+    developer_dir: &Path,
+    helper: &Path,
+    arguments: &[&str],
+) -> io::Result<Running> {
+    let (mut command, _, helper) = only_reading(None, Some(work), &[], developer_dir, helper)?;
+    command.arg(helper).arg("read").args(arguments);
     watched(command)
 }
 

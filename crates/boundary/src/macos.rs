@@ -21,7 +21,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use crate::approvals::{self, Approvals, BringOut, Driver};
-use crate::bring_out::{Commits, PRIVATE};
+use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
 use crate::repositories::{DotGit, remember};
@@ -29,8 +29,8 @@ use crate::repository::{Host, Unusable};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::versions::versions;
 use crate::{
-    GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal, Start,
-    Surroundings, WithoutGit, shim,
+    Files, GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal,
+    Start, Surroundings, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -87,6 +87,7 @@ pub struct Started {
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
+    files: Files,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -257,6 +258,14 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         inputs.state_dir.clone(),
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
+    let files = Files {
+        commits: commits.as_ref().ok().cloned(),
+        workspace: inputs.workspace.clone(),
+        session_dir: inputs.session_dir.clone(),
+        denied: denied_in(&inputs.workspace, &policy),
+        developer_dir: inputs.developer_dir.clone(),
+        helper: inputs.helper.clone(),
+    };
     let policy = Arc::new(Mutex::new(policy));
     let surroundings = Surroundings {
         sandbox: "macOS Seatbelt",
@@ -434,6 +443,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         approvals,
         brought,
         surroundings,
+        files,
         proxy,
         driver,
         inside,
@@ -644,6 +654,11 @@ impl Started {
     /// What the sandbox opens, for the user to see.
     pub fn surroundings(&self) -> Surroundings {
         self.surroundings.clone()
+    }
+
+    /// Reads the workspace for the user.
+    pub fn files(&self) -> Files {
+        self.files.clone()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after

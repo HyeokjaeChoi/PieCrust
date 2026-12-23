@@ -15,13 +15,13 @@ pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 #[cfg(feature = "tooling")]
 pub(crate) use icons::planned;
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, BOX, COLUMNS, FILE_DIFF, MORE, SHIELD, SIDEBAR, STOP,
-    WARNING, WRITE,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOX, COLUMNS, FILE_DIFF, FOLDERS, MORE, SHIELD,
+    SIDEBAR, STOP, WARNING, WRITE,
 };
 pub(crate) use parts::{
-    Sign, answer, arrives, boxed, button, disclosure, floating, grip, icon_button, keycaps, label,
-    lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping, tag, unfolding,
-    waits_for_another,
+    Sign, answer, arrives, boxed, button, chevron, disclosure, floating, grip, icon_button,
+    keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
+    tag, unfolding, waits_for_another,
 };
 pub(crate) use prose::prose;
 pub(crate) use theme::kit;
@@ -37,7 +37,7 @@ pub(crate) use rune_kit::diff::{
 };
 pub(crate) use rune_kit::{
     ButtonVariant, Dialog, Kit, Menu, MenuItem, MenuState, Placement, PopupItem, PopupList,
-    StateColors, TextArea, glyphs,
+    StateColors, TextArea, TextInput, glyphs,
 };
 
 #[cfg(test)]

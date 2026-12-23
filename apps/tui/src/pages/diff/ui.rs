@@ -6,13 +6,12 @@ use piecrust_core::{Session, Source, Sourced};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::model::{Diff, Kind};
 use crate::shared::keys::Key;
 use crate::shared::menu::Overlay;
 use crate::shared::text::{
-    from, indent, paint, paint_clipped, paint_path, paint_wrapped, row, width,
+    indent, paint, paint_clipped, paint_path, paint_wrapped, row, skip_columns, width,
 };
 use crate::shared::{Reply, keys, theme};
 
@@ -182,16 +181,4 @@ impl Diff {
             paint_path(buffer, indent(place, theme::INDENT), self.name(file), style);
         }
     }
-}
-
-/// What is left of a text that is scrolled out by some columns.
-fn skip_columns(text: &str, columns: usize) -> &str {
-    let mut left = columns;
-    for (at, grapheme) in text.grapheme_indices(true) {
-        if left == 0 {
-            return from(text, at);
-        }
-        left = left.saturating_sub(width(grapheme));
-    }
-    if left == 0 && columns == 0 { text } else { "" }
 }

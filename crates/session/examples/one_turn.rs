@@ -33,7 +33,10 @@ true"#;
 fn main() -> ExitCode {
     // The sandbox starts this program again as its helper: cargo does not build the binary
     // `piecrust-inside` of another package for an example.
-    if matches!(env::args().nth(1).as_deref(), Some("try" | "watch")) {
+    if matches!(
+        env::args().nth(1).as_deref(),
+        Some("try" | "watch" | "read")
+    ) {
         return piecrust_sandbox::inside();
     }
     // Before any thread exists.

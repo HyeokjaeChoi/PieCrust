@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
-use piecrust_client::{Command, Desk, Found, Open, SessionEntry, State, Update};
+use piecrust_client::{Ask as Asked, Command, Desk, Found, Open, SessionEntry, State, Update};
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -138,9 +138,13 @@ impl App {
 
     /// Asks for what the overlay shows, or tells it why nobody can be asked.
     fn look(&mut self) {
-        let Some(ask) = self.over().and_then(|over| over.ask()) else {
-            return;
-        };
+        let asks = self.over().map(|over| over.asks());
+        for ask in asks.unwrap_or_default() {
+            self.look_for(ask);
+        }
+    }
+
+    fn look_for(&mut self, ask: Asked) {
         if let Err(why) = self.desk.send(Command::Ask(ask.clone())) {
             self.found(Found::failed(&ask, Text::new(why)));
         }
@@ -576,6 +580,10 @@ impl App {
                 let sent = self.desk.open(open);
                 self.sent(sent);
             }
+            Reply::Send(Command::Ask(ask)) => {
+                self.look_for(ask);
+                self.changed = true;
+            }
             Reply::Send(Command::Order(order)) => {
                 let sent = self.desk.order(&self.session, order);
                 self.sent(sent);
@@ -598,6 +606,11 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Mention(file) => {
+                self.page = Page::Chat;
+                self.chat.mention(&file);
+                self.changed = true;
+            }
             Reply::Leave => {
                 self.page = Page::Chat;
                 self.changed = true;

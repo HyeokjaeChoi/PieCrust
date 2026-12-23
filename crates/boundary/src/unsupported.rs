@@ -6,14 +6,18 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 #[cfg(not(unix))]
 use std::time::Duration;
 
+#[cfg(not(unix))]
+use piecrust_core::FilePath;
+#[cfg(not(unix))]
+use piecrust_protocol::files;
 use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use tokio::sync::mpsc;
 
-#[cfg(unix)]
-use crate::Commits;
 use crate::approvals::Approvals;
 use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit};
+#[cfg(unix)]
+use crate::{Commits, Files};
 
 /// Never made on this system.
 #[cfg(not(unix))]
@@ -31,6 +35,30 @@ impl Commits {
     }
 
     pub fn bring_all_out(&self) -> Result<Vec<Brought>, NotBrought> {
+        match self.0 {}
+    }
+}
+
+/// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Files(Infallible);
+
+#[cfg(not(unix))]
+impl Files {
+    pub fn names(&self, _patience: Duration) -> Result<files::Files, String> {
+        match self.0 {}
+    }
+
+    pub fn folders(
+        &self,
+        _paths: &[FilePath],
+        _patience: Duration,
+    ) -> Result<files::Folders, String> {
+        match self.0 {}
+    }
+
+    pub fn file(&self, _path: &FilePath, _patience: Duration) -> Result<files::File, String> {
         match self.0 {}
     }
 }
@@ -86,6 +114,10 @@ impl Started {
     }
 
     pub fn surroundings(&self) -> Surroundings {
+        match self.never {}
+    }
+
+    pub fn files(&self) -> Files {
         match self.never {}
     }
 

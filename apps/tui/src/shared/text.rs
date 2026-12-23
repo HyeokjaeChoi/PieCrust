@@ -206,3 +206,15 @@ pub(crate) fn indent(area: Rect, columns: u16) -> Rect {
         ..area
     }
 }
+
+/// What is left of a text that is scrolled out by some columns.
+pub(crate) fn skip_columns(text: &str, columns: usize) -> &str {
+    let mut left = columns;
+    for (at, grapheme) in text.grapheme_indices(true) {
+        if left == 0 {
+            return from(text, at);
+        }
+        left = left.saturating_sub(width(grapheme));
+    }
+    if left == 0 && columns == 0 { text } else { "" }
+}

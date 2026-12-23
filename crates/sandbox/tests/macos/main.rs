@@ -10,5 +10,6 @@ mod cp04;
 mod cp05;
 mod cp07;
 mod cp08;
+mod files;
 mod fixture;
 mod git;

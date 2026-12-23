@@ -101,6 +101,12 @@ impl Chat {
         Reply::Redraw
     }
 
+    /// The words for a file, at the cursor and apart from the words around it.
+    pub(crate) fn mention(&mut self, file: &str) {
+        let apart = if self.draft.ends_word() { " " } else { "" };
+        self.paste(&format!("{apart}{file} "));
+    }
+
     /// The submitted prompt is on its way.
     pub(crate) fn sent(&mut self) {
         self.clear_draft();

@@ -32,6 +32,8 @@ pub(crate) enum Reply {
     Copy(String),
     /// Something to say to the user until the next key.
     Say(&'static str),
+    /// Puts the words for a file into the message that is being written, and goes there.
+    Mention(String),
     /// Back to the chat.
     Leave,
 }

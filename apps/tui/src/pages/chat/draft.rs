@@ -151,6 +151,11 @@ impl Draft {
         }
     }
 
+    /// Whether the cursor is right behind a word.
+    pub(super) fn ends_word(&self) -> bool {
+        self.before().ends_with(|c: char| !c.is_whitespace())
+    }
+
     fn before(&self) -> &str {
         self.text.get(..self.cursor).unwrap_or_default()
     }

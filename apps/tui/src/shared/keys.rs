@@ -64,6 +64,8 @@ pub(crate) const LEAVE: Key = key("Ctrl+D", "나가기", &[(KeyCode::Char('d'), 
 pub(crate) const SESSIONS: Key = key("Ctrl+S", "세션", &[(KeyCode::Char('s'), CTRL)]);
 pub(crate) const DIFF: Key = key("Ctrl+T", "변경", &[(KeyCode::Char('t'), CTRL)]);
 pub(crate) const ENVIRONMENT: Key = key("Ctrl+G", "환경", &[(KeyCode::Char('g'), CTRL)]);
+pub(crate) const FILES: Key = key("Ctrl+F", "파일", &[(KeyCode::Char('f'), CTRL)]);
+pub(crate) const MENTION: Key = key("Tab", "대화에 넣기", &[(KeyCode::Tab, NONE)]);
 pub(crate) const HELP: Key = key(
     "?",
     "도움말",

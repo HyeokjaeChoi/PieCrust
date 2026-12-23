@@ -106,21 +106,22 @@ pub(crate) fn arguments(
     arguments
 }
 
-/// The same for a git that only reads one git directory and, if it is to compare files, the
-/// workspace without these paths: nothing else of the session is there, nothing can be written and
-/// nothing can be reached.
+/// The same for a program that only reads: git with one git directory and, if it is to compare
+/// files, the workspace without what is closed in it. Nothing else of the session is there, nothing can be written
+/// and nothing can be reached.
 pub(crate) fn for_reading(
-    git_dir: &str,
-    work: Option<(&str, &[String])>,
+    git_dir: Option<&str>,
+    work: Option<(&str, &[String], bool)>,
     stores: &[String],
     developer_dir: &str,
     helper: &str,
 ) -> Vec<String> {
     let mut text = [HEAD, PROCESS, PROCESS_ARGUMENTS, SYSTEM].concat();
+    let root = work.map(|(root, ..)| root).or(git_dir).unwrap_or("/");
     // Of these, `SYSTEM` shows the way to the first two and the content of the others.
     let mut parameters = vec![
-        format!("-DWS={}", work.map_or(git_dir, |(root, _)| root)),
-        format!("-DSES={git_dir}"),
+        format!("-DWS={root}"),
+        format!("-DSES={}", git_dir.unwrap_or(root)),
         format!("-DPI={developer_dir}"),
         format!("-DNODE={developer_dir}"),
         format!("-DDEV={developer_dir}"),
@@ -132,10 +133,16 @@ pub(crate) fn for_reading(
             text.push_str(&rules.replace('@', &format!("{key}_{index}")));
         }
     };
-    let stores = stores.iter().map(String::as_str);
-    each("SHOWN", &mut std::iter::once(git_dir).chain(stores), SHOWN);
-    if let Some((root, denied)) = work {
+    each("GITDIR", &mut git_dir.into_iter(), SHOWN);
+    if let Some((root, _, repositories)) = work {
         each("WORK", &mut std::iter::once(root), WORK);
+        if !repositories {
+            each("BARE", &mut std::iter::once(root), NO_GIT);
+        }
+    }
+    // One of them can lie in the `.git` of the workspace.
+    each("STORE", &mut stores.iter().map(String::as_str), SHOWN);
+    if let Some((_, denied, _)) = work {
         each(
             "DENY",
             &mut denied.iter().map(String::as_str),
@@ -155,6 +162,10 @@ const WORK: &str = r###"(allow file-read* file-test-existence (subpath (param "@
   (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.[wW][oO][rR][kK][tT][rR][eE][eE])?$")))
 (deny file-read-data (require-all (subpath (param "@"))
   (regex #"/\.[eE][nN][vV](\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
+"###;
+
+/// The same without any `.git`, as in [`GIT`].
+const NO_GIT: &str = r###"(deny file-read* (require-all (subpath (param "@")) (regex #"/\.[gG][iI][tT](/|$)")))
 "###;
 
 /// One directory that git may read: `@` stands for it.

@@ -2,11 +2,12 @@
 //!
 //! Each name says what is broken when the test fails.
 
-use piecrust_policy::display::{DisplayText, MAX_LINE, MAX_MARKS};
+use piecrust_policy::display::{DisplayText, MAX_LINE, MAX_MARKS, composed};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::test_runner::Config;
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, proptest};
+use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 fn shown(untrusted: &str) -> String {
@@ -244,5 +245,15 @@ proptest! {
         }
         prop_assert_eq!(&pushed, &DisplayText::new(&pieces.concat()));
         prop_assert_eq!(&attached, &pushed);
+    }
+}
+
+/// macOS hands out the parts of a letter, and git the letter.
+#[test]
+fn cp12_one_name_of_a_file_is_two() {
+    for whole in ["가각.md", "é", "plain"] {
+        let parts: String = whole.nfd().collect();
+        assert_eq!(composed(&parts), whole);
+        assert_eq!(composed(whole), whole);
     }
 }

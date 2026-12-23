@@ -52,6 +52,7 @@
 pub mod approval;
 mod ask;
 mod environment;
+pub mod files;
 mod frame;
 mod places;
 

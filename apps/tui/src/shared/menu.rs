@@ -44,7 +44,12 @@ pub(crate) trait Overlay {
         None
     }
 
-    /// An answer to [`ask`](Self::ask), or to what it had sent after a key.
+    /// All of it, for a page that shows more than one thing.
+    fn asks(&self) -> Vec<Ask> {
+        self.ask().into_iter().collect()
+    }
+
+    /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the

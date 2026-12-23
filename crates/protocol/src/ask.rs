@@ -5,10 +5,11 @@
 //! own, one arm in [`Found::failed`], and one in `find` of the session process. The way there and
 //! back needs nothing else.
 
-use piecrust_core::{Source, Sourced, Text};
+use piecrust_core::{FilePath, Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
 use crate::Environment;
+use crate::files::{File, Files, Folders};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -18,6 +19,12 @@ use crate::Environment;
 pub enum Ask {
     Changes,
     Environment,
+    /// The names of all files, and which of them changed.
+    Files,
+    /// What is in these folders, at most [`MAX_FOLDERS`](crate::files::MAX_FOLDERS).
+    Folders(Vec<FilePath>),
+    /// The content of one file.
+    File(FilePath),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -26,6 +33,9 @@ pub enum Ask {
 pub enum Found {
     Changes(Result<Changes, Text>),
     Environment(Result<Box<Environment>, Text>),
+    Files(Result<Files, Text>),
+    Folders(Folders),
+    File(FilePath, Result<File, Text>),
 }
 
 impl Found {
@@ -33,6 +43,12 @@ impl Found {
         match ask {
             Ask::Changes => Self::Changes(Err(why)),
             Ask::Environment => Self::Environment(Err(why)),
+            Ask::Files => Self::Files(Err(why)),
+            Ask::Folders(paths) => {
+                let each = |path: &FilePath| (path.clone(), Err(why.clone()));
+                Self::Folders(paths.iter().map(each).collect())
+            }
+            Ask::File(path) => Self::File(path.clone(), Err(why)),
         }
     }
 }

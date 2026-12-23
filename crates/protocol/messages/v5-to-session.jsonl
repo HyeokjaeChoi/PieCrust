@@ -3,6 +3,9 @@
 {"Order":{"Model":"m"}}
 {"Ask":"Changes"}
 {"Ask":"Environment"}
+{"Ask":"Files"}
+{"Ask":{"Folders":["","d"]}}
+{"Ask":{"File":"d/가"}}
 {"Answer":{"id":{"session":"0123456789abcdef","process":18446744073709551615,"number":2},"unknown":1,"answer":"Approve"}}
 {"Answer":{"id":{"session":"0123456789abcdef","process":18446744073709551615,"number":2},"unknown":0,"answer":"Deny"}}
 "Pong"

@@ -5,6 +5,7 @@ mod approval;
 mod budget;
 mod chat;
 mod connection;
+mod files;
 mod pages;
 #[cfg(target_os = "macos")]
 mod real;

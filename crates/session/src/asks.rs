@@ -13,6 +13,9 @@ use crate::Handle;
 /// waits for it too.
 const CHANGES_TIME: Duration = Duration::from_secs(10);
 
+/// The same for some folders or one file. A disk that takes longer does not answer.
+const READ_TIME: Duration = Duration::from_secs(5);
+
 impl Handle {
     /// One arm for each question.
     pub async fn find(&self, ask: &Ask) -> Found {
@@ -24,6 +27,20 @@ impl Handle {
             Ask::Environment => {
                 let surroundings = self.surroundings.clone();
                 Found::Environment(beside(move || surroundings.environment().map(Box::new)).await)
+            }
+            Ask::Files => {
+                let files = self.files.clone();
+                Found::Files(beside(move || files.names(CHANGES_TIME)).await)
+            }
+            Ask::Folders(paths) => {
+                let (files, paths) = (self.files.clone(), paths.clone());
+                let read = beside(move || files.folders(&paths, READ_TIME)).await;
+                read.map_or_else(|why| Found::failed(ask, why), Found::Folders)
+            }
+            Ask::File(path) => {
+                let (files, wanted) = (self.files.clone(), path.clone());
+                let read = beside(move || files.file(&wanted, READ_TIME)).await;
+                Found::File(path.clone(), read)
             }
         }
     }

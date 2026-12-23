@@ -561,6 +561,7 @@ fn cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes() -> Tried
             work: Some(Work {
                 root: &machine.root.join("ws"),
                 denied: &["keys".to_owned()],
+                repositories: true,
             }),
             stores: &[],
             developer_dir: &machine.inputs.developer_dir,
