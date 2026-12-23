@@ -181,7 +181,7 @@ async fn start(
     };
     let config = Config {
         llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
-        git_token: Some(TOKEN.into()),
+        git_token: Arc::new(|| Ok(Some(TOKEN.into()))),
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,

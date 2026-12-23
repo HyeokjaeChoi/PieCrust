@@ -54,8 +54,8 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
 }
 
 /// Refuses: this system has no sandbox yet, so nothing needs the token.
-pub fn git_token() -> Result<Option<SecretString>, Refusal> {
-    Err(unsupported())
+pub fn git_token() -> Result<Option<SecretString>, String> {
+    Err(unsupported().to_string())
 }
 
 /// Refuses: this system has no sandbox yet.

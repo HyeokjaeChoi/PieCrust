@@ -24,7 +24,7 @@ use piecrust_policy::domain::Host;
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::recovery::{read, recover};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -34,7 +34,7 @@ use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
-use crate::{Config, Fake, Limits, Proxy, Question, provider};
+use crate::{Config, Fake, GitToken, Limits, Proxy, Question, provider};
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
 const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
@@ -156,22 +156,22 @@ impl World {
 
     async fn asking(policy: &str, fake: Fake, limits: Limits) -> (Self, mpsc::Receiver<Question>) {
         let (ask, questions) = mpsc::channel(4);
-        let token = Some(git::TOKEN.into());
+        let token: GitToken = Arc::new(|| Ok(Some(git::TOKEN.into())));
         (
             Self::start(policy, fake, limits, token, ask).await,
             questions,
         )
     }
 
-    async fn without_git_token(policy: &str, fake: Fake) -> Self {
-        Self::start(policy, fake, Limits::PRODUCT, None, mpsc::channel(1).0).await
+    async fn with_git_token(policy: &str, fake: Fake, token: GitToken) -> Self {
+        Self::start(policy, fake, Limits::PRODUCT, token, mpsc::channel(1).0).await
     }
 
     async fn start(
         policy: &str,
         fake: Fake,
         limits: Limits,
-        git_token: Option<SecretString>,
+        git_token: GitToken,
         questions: mpsc::Sender<Question>,
     ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());

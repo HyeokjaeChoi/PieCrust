@@ -444,6 +444,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-06 | `cp06_git_credential_goes_to_a_server_that_does_not_prove_to_be_github` | all |
 | CP-06 | `cp06_git_credential_shows_in_an_answer_or_in_debug_output` | all |
 | CP-06 | `cp06_git_is_served_without_a_credential` | all |
+| CP-06 | `cp06_git_token_is_read_too_early_or_again` | all |
 | CP-06 | `cp06_git_request_without_the_session_token_gets_the_credential` | all |
 | CP-06 | `cp06_refused_git_request_is_sent_or_says_no_reason` | all |
 | CP-06 | `cp06_request_to_github_carries_something_of_the_client` | all |
@@ -614,6 +615,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-04 | `cp04_command_reaches_the_ui_socket_or_its_token` | macos |
 | CP-04 | `cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home` | macos |
 | CP-04 | `cp04_sandbox_without_the_socket_rule_gets_in_without_the_token` | macos |
+| CP-04 | `cp04_journal_lies_where_the_sandbox_reaches` | macos |
 | CP-04 | `cp04_workspace_or_policy_opens_the_directories_of_piecrust` | macos |
 | CP-07 | `cp07_policy_of_one_workspace_lies_where_another_looks` | all |
 | CP-07 | `cp07_refused_policy_file_does_not_say_what_to_correct` | all |

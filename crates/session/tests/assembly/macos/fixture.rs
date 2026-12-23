@@ -7,6 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use piecrust_boundary::{Ended, Refusal, Start};
@@ -197,7 +198,7 @@ impl Place {
             record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
             llm_key: Box::new(|| Ok(key.into())),
-            git_token: Box::new(|| Ok(Some(git_token.into()))),
+            git_token: Arc::new(move || Ok(Some(git_token.clone().into()))),
             outside: self.world().into(),
         })
     }

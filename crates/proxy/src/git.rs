@@ -27,11 +27,12 @@ use hyper::header::{
 use hyper::{Request, Response, StatusCode};
 use piecrust_policy::git::{self, AnswerReader, Fetch, Forward, MAX_FETCH, PREFIX, Refusal};
 use secrecy::{ExposeSecret, SecretString};
-use tokio::task::JoinSet;
+use tokio::sync::watch;
+use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
 pub use self::held::{Client, HeldPush};
-use crate::{Answer, Shared, sole, tunnel};
+use crate::{Answer, Shared, base64, sole, tunnel};
 use body::{BROKEN, Body};
 
 const LATE: &str = "the request did not come in time";
@@ -131,14 +132,42 @@ fn result(service: &str, content: impl Into<Bytes>) -> Answer {
     answer(StatusCode::OK, &kind, whole(content))
 }
 
+/// The value of the header, or why there is none.
+pub(crate) type Authorization = Result<SecretString, String>;
+
+/// Returns once the user's token is known. The first caller asks for it and everybody waits for
+/// that one answer, whatever it is. If each asked, code in the sandbox could put the question of
+/// the system before the user until they say yes.
+async fn authorize(shared: &Arc<Shared>) -> Result<(), String> {
+    let asked = shared.git_authorization.get_or_init(|| {
+        let (tell, told) = watch::channel(None);
+        let ask = Arc::clone(&shared.git_token);
+        // A client that leaves meanwhile does not take the answer along.
+        spawn_blocking(move || {
+            let token = ask().and_then(|token| {
+                token.ok_or_else(|| "this session has no token for GitHub".to_owned())
+            });
+            // GitHub takes a token of any kind as the password of any user.
+            let basic = |token: SecretString| {
+                let pair = SecretString::from(format!("x-access-token:{}", token.expose_secret()));
+                format!("Basic {}", base64(pair.expose_secret().as_bytes())).into()
+            };
+            tell.send_replace(Some(token.map(basic)));
+        });
+        told
+    });
+    let mut asked = asked.clone();
+    match asked.wait_for(Option::is_some).await.as_deref() {
+        Ok(Some(Ok(_))) => Ok(()),
+        Ok(Some(Err(reason))) => Err(reason.clone()),
+        Ok(None) | Err(_) => Err("the token for GitHub could not be read".to_owned()),
+    }
+}
+
 pub(crate) async fn forward(
     shared: &Arc<Shared>,
     request: Request<Incoming>,
 ) -> Result<Answer, Answer> {
-    if shared.git_authorization.is_none() {
-        let reason = "this session has no token for GitHub";
-        return Err(text(StatusCode::FORBIDDEN, reason));
-    }
     let (head, body) = request.into_parts();
     let unread = |refusal: Refusal| text(StatusCode::FORBIDDEN, &refusal.to_string());
     let target = head.uri.path_and_query().map_or("", |to| to.as_str());
@@ -156,6 +185,8 @@ pub(crate) async fn forward(
     };
     let body = Body::new(&head.headers, body);
     let body = body.map_err(|problem| text(StatusCode::BAD_REQUEST, problem))?;
+    let authorized = authorize(shared).await;
+    authorized.map_err(|reason| text(StatusCode::FORBIDDEN, &reason))?;
     match request {
         git::Request::Refs(refs) => {
             let service = refs.path.rsplit_once("service=git-");
@@ -242,9 +273,14 @@ fn request<Content>(
     path: &str,
     content: Content,
 ) -> Result<Request<Content>, &'static str> {
-    let authorization = shared.git_authorization.as_ref();
-    let authorization = authorization.map_or("", |value| value.expose_secret());
-    let mut authorization = HeaderValue::from_str(authorization).map_err(|_| UNREACHABLE)?;
+    let mut authorization = match shared.git_authorization.get().map(watch::Receiver::borrow) {
+        Some(known) => match &*known {
+            Some(Ok(value)) => HeaderValue::from_str(value.expose_secret()),
+            _ => return Err(UNREACHABLE),
+        },
+        None => return Err(UNREACHABLE),
+    }
+    .map_err(|_| UNREACHABLE)?;
     authorization.set_sensitive(true);
     let mut request = Request::new(content);
     *request.uri_mut() = path.parse().map_err(|_| UNREACHABLE)?;
