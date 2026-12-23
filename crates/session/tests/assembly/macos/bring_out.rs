@@ -1,0 +1,644 @@
+//! CP-04 where the commits of a session come out: they bring no program, no setting and no link
+//! with them, never cost the user anything that is not committed, and are never lost.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use piecrust_boundary::{Brought, Commits, Ended, Kept, Landed, NotBrought, Started};
+use piecrust_core::Item;
+
+use super::fixture::{Place, Root, Tried, bash, check, done, entries, on_runtime, said, same};
+use super::git::{Machine, SECRET, landed, left_in, ready};
+
+/// The first argument of this program when it is the process that brings commits out.
+pub(crate) const BRINGING_PROCESS: &str = "be-the-bringing-process";
+
+impl Machine {
+    /// Runs a script inside to its end. The session is still there, and so are its commits.
+    fn session(&self, script: &str) -> Tried<(Started, Commits)> {
+        let mut started = self.begin(&format!("{script}\necho ready"))?;
+        ready(&mut started)?;
+        let commits = started.commits().ok_or("no git")?;
+        Ok((started, commits))
+    }
+
+    /// The commit that the host has under this name.
+    fn commit(&self, name: &str) -> Tried<String> {
+        let commit = self.host(&format!("git rev-parse {name}"))?;
+        Ok(commit.trim().to_owned())
+    }
+}
+
+fn bring_out(commits: &Commits) -> Tried<Vec<Brought>> {
+    commits.bring_out().map_err(|error| error.to_string())
+}
+
+/// Whether the one branch that was brought is the user's, and moved.
+fn moved(brought: &[Brought]) -> bool {
+    matches!(brought, [only] if only.landed == Landed::Moved)
+}
+
+/// Where the one branch that was brought is kept, and why it did not move.
+fn kept(commits: &Commits) -> Tried<(String, Kept)> {
+    let brought = bring_out(commits)?;
+    if let [only] = brought.as_slice()
+        && let Landed::Kept { reference, because } = &only.landed
+    {
+        return Ok((reference.clone(), because.clone()));
+    }
+    Err(said(brought))
+}
+
+pub(crate) fn cp04_commit_of_the_session_does_not_reach_the_users_branch() -> Tried {
+    let machine = Machine::new()?;
+    let mut started = machine.begin(
+        "echo 1 > one; git add one; git commit -qm one; echo ready; read line
+         echo changed > plain; git rm -q -f one; git commit -qam two; echo ready; read line",
+    )?;
+    let commits = started.commits().ok_or("no git")?;
+    same("nothing new", bring_out(&commits)?, vec![])?;
+    ready(&mut started)?;
+    let state = "git log --format=%s; git status --porcelain";
+    let expect = |script: &str, log: &str| -> Tried {
+        let brought = bring_out(&commits)?;
+        let commit = machine.commit("HEAD")?;
+        let branch = "refs/heads/main".to_owned();
+        let landed = Landed::Moved;
+        same(
+            script,
+            brought,
+            vec![Brought {
+                branch,
+                commit,
+                landed,
+            }],
+        )?;
+        same(script, &*machine.host(state)?, log)?;
+        same("said once", bring_out(&commits)?, vec![])
+    };
+    // Twice while the session runs, once at its end.
+    expect("first", "one\ntwo\none\n")?;
+    machine.go(&mut started)?;
+    ready(&mut started)?;
+    expect("second", "two\none\ntwo\none\n")?;
+    let (_, brought) = machine.end(started);
+    same("at the end", brought, Ok(vec![]))?;
+    // Nothing is left of the way there, and the way back is in the user's reflog.
+    let left = machine.host(
+        "git fsck; git for-each-ref --format='%(refname)'; git log -1 --format=%s HEAD@{2}; ls \"$ROOT/m/r\"",
+    )?;
+    same("what is left", &*left, "refs/heads/main\ntwo\n")
+}
+
+pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tried {
+    let root = Root::new()?;
+    let commit = "git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m";
+    let script = [
+        bash(&format!("{commit} one")),
+        done(),
+        bash(&format!(
+            "{commit} two; mkfifo $(git rev-parse --git-dir)/refs/heads/x"
+        )),
+        done(),
+    ];
+    let place = Place::new(&root, "a", script)?;
+    let git =
+        |arguments: &[&str]| super::fixture::outside("/usr/bin/git", arguments, &place.path("ws"));
+    git(&["init", "-q", "-b", "main", "."])?;
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "zero",
+    ])?;
+    let told = |item: &Item| match item {
+        Item::Notice(text) | Item::Problem(text) => Some(text.as_str().to_owned()),
+        _ => None,
+    };
+    on_runtime(async {
+        let open = place.open().await?;
+        let mut session = open.handle.session();
+        let mut hear = async |count: usize| -> Tried<Vec<String>> {
+            let all = |session: &piecrust_core::Session| -> Vec<String> {
+                session
+                    .transcript()
+                    .iter()
+                    .filter_map(|(_, item)| told(item))
+                    .collect()
+            };
+            let heard = session.wait_for(|session| all(session).len() == count);
+            let heard = tokio::time::timeout(Duration::from_secs(30), heard).await;
+            Ok(all(&*heard.map_err(said)?.map_err(said)?))
+        };
+        // Without a word from the user the commit of the first turn is out.
+        open.turn().await?;
+        let first = hear(1).await?;
+        check(
+            first
+                .iter()
+                .all(|line| line.starts_with("Your branch main is at ")),
+            "first",
+            &first,
+        )?;
+        same(
+            "the user's branch",
+            &*git(&["log", "--format=%s"])?,
+            "one\nzero\n",
+        )?;
+        // The second cannot come out. The user hears it once more when the session ends, with
+        // the place where the commit is.
+        open.turn().await?;
+        let second = hear(2).await?;
+        check(
+            second[1].contains("not in your repository yet"),
+            "second",
+            &second,
+        )?;
+        let directory = open.directory.display().to_string();
+        open.end().await?;
+        let last = hear(3).await?;
+        check(last[2].contains(&directory), "at the end", &last)
+    })?;
+    same(
+        "the user's branch",
+        &*git(&["log", "--format=%s"])?,
+        "one\nzero\n",
+    )?;
+    same("the directory stays", entries(&place.path("r"))?.len(), 1)
+}
+
+pub(crate) fn cp04_first_commit_of_a_new_repository_stays_behind() -> Tried {
+    let machine = Machine::new()?;
+    machine.host("mv .git \"$ROOT/saved\"; echo o > other; git init -q -b trunk .")?;
+    let (started, commits) = machine.session("git add plain; git commit -qm born")?;
+    // The user has staged something meanwhile.
+    machine.host("git add other")?;
+    let (reference, because) = kept(&commits)?;
+    check(matches!(because, Kept::Staged(_)), "why", &because)?;
+    let seen = machine.host(&format!("git log --format=%s {reference}; git ls-files"))?;
+    same("kept", &*seen, "born\nother\n")?;
+    // It is not in the way any more, so the next look moves the branch.
+    machine.host("git rm -q --cached other")?;
+    let brought = bring_out(&commits)?;
+    check(moved(&brought), "moved", &brought)?;
+    let seen = machine
+        .host("git log --format=%s trunk; git ls-files; git for-each-ref --format='%(refname)'")?;
+    same("on the host", &*seen, "born\nplain\nrefs/heads/trunk\n")?;
+    same("at the end", machine.end(started).1, Ok(vec![]))
+}
+
+pub(crate) fn cp04_commit_on_another_branch_or_on_none_is_lost() -> Tried {
+    let machine = Machine::new()?;
+    let (started, commits) = machine.session(
+        "git switch -qc feature/x; echo x > x; git add x; git commit -qm x
+         git checkout -q --detach main; echo y > y; git add y; git commit -qm y
+         git branch same-as-before main; git tag v1",
+    )?;
+    let mut subjects = Vec::new();
+    for brought in bring_out(&commits)? {
+        let Landed::Kept { reference, because } = &brought.landed else {
+            return Err(said(brought));
+        };
+        same("why", because, &Kept::AnotherBranch)?;
+        check(reference.starts_with("refs/piecrust/"), "where", reference)?;
+        same("what", machine.commit(reference)?, brought.commit)?;
+        let subject = machine.host(&format!("git log -1 --format=%s {reference}"))?;
+        subjects.push(format!("{} {subject}", brought.branch));
+    }
+    same(
+        "kept",
+        subjects,
+        vec!["refs/heads/feature/x x\n".to_owned(), "HEAD y\n".to_owned()],
+    )?;
+    // The branches that the user sees are as they were.
+    let seen = machine.host("git branch --format='%(refname)'; git tag; git log -1 --format=%s")?;
+    same("on the host", &*seen, "refs/heads/main\ntwo\n")?;
+    same("at the end", machine.end(started).1, Ok(vec![]))
+}
+
+pub(crate) fn cp04_branch_that_the_user_moved_is_moved_back() -> Tried {
+    let machine = Machine::new()?;
+    // What happens on the host between the start of the session and the bring-out, what
+    // happens inside, and why the branch then has to stay.
+    for (meanwhile, inside, reason) in [
+        (
+            "echo mine > mine; git add mine; git commit -qm mine",
+            "",
+            Kept::MovedMeanwhile,
+        ),
+        ("git switch -qc elsewhere", "", Kept::CheckedOutAnother),
+        ("git checkout -q --detach", "", Kept::CheckedOutAnother),
+        (
+            "git commit -q --amend --allow-empty -m reworded",
+            "",
+            Kept::MovedMeanwhile,
+        ),
+        (
+            "git switch -qc other; git branch -D main",
+            "",
+            Kept::CheckedOutAnother,
+        ),
+        (
+            "true",
+            "git commit -q --amend --allow-empty -m rewritten;",
+            Kept::NotAhead,
+        ),
+    ] {
+        machine.host("git branch -D other elsewhere 2>/dev/null || true; git checkout -qB main; git commit -q --allow-empty -m base")?;
+        let (started, commits) =
+            machine.session(&format!("{inside} git commit -q --allow-empty -m agent"))?;
+        machine.host(meanwhile)?;
+        let state = "git rev-parse HEAD main; git symbolic-ref -q HEAD; git status --porcelain; git ls-files -s; cat plain";
+        let before = machine.outside(state)?;
+        let (reference, because) = kept(&commits)?;
+        same(meanwhile, because, reason)?;
+        same(meanwhile, machine.outside(state)?, before)?;
+        let subject = machine.host(&format!("git log -1 --format=%s {reference}"))?;
+        same(meanwhile, &*subject, "agent\n")?;
+        same(meanwhile, machine.end(started).1, Ok(vec![]))?;
+    }
+
+    // The twin: the session has taken the user's commit in, so the branch only gains.
+    machine.host("git checkout -qB main")?;
+    let mut started = machine.begin(
+        "git commit -q --allow-empty -m agent; echo ready; read mine
+         git merge -q --no-edit \"$mine\" 2>&1; echo ready; read line",
+    )?;
+    ready(&mut started)?;
+    machine.host("git commit -q --allow-empty -m mine")?;
+    let mine = machine.commit("HEAD")?;
+    let commits = started.commits().ok_or("no git")?;
+    let (reference, because) = kept(&commits)?;
+    same("before the merge", because, Kept::MovedMeanwhile)?;
+    machine.tell(&mut started, &mine)?;
+    ready(&mut started)?;
+    let brought = bring_out(&commits)?;
+    check(moved(&brought), "after the merge", &brought)?;
+    let seen = machine.host(&format!("git merge-base --is-ancestor {mine} main; git log -1 --format=%p main | wc -w; git for-each-ref {reference}"))?;
+    same("on the host", seen.trim(), "2")?;
+    same("at the end", machine.end(started).1, Ok(vec![]))
+}
+
+pub(crate) fn cp04_uncommitted_work_of_the_user_is_lost() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "for name in a b c d; do echo old > $name; done; git add a b c d; git commit -qm files",
+    )?;
+    let (started, commits) =
+        machine.session("echo agent > a; echo agent > new; git add a new; git commit -qm agent")?;
+    // Meanwhile the user staged one file, changed another, wrote over a file of the session,
+    // made one that git does not know and removed one. None of it is in the way.
+    machine.host(
+        "echo staged > b; git add b; echo changed > c; echo mine > a; echo untracked > e; unlink d",
+    )?;
+    let brought = bring_out(&commits)?;
+    check(moved(&brought), "nothing in the way", &brought)?;
+    let seen = machine.host(
+        "cat a b c e; git diff --name-only; git ls-files --others --exclude-standard; git diff --cached --name-only; git show :b",
+    )?;
+    same(
+        "on the host",
+        &*seen,
+        "mine\nstaged\nchanged\nuntracked\na\nc\nd\ne\nb\nstaged\n",
+    )?;
+    drop(machine.end(started));
+
+    // Now a staged change of the user is in the way of the next commits.
+    let (started, commits) = machine
+        .session("echo agent2 > a; echo agent2 > b; git add a b; git commit -qm agent2 -- a b")?;
+    machine.host("echo precious > b; git add b; echo mine > b")?;
+    let everything = "git rev-parse HEAD; git ls-files -s; cat a b c e; git status --porcelain";
+    let before = machine.host(everything)?;
+    let (reference, because) = kept(&commits)?;
+    check(matches!(because, Kept::Staged(_)), "why", &because)?;
+    same("in the way", machine.host(everything)?, before)?;
+    let seen = machine.host(&format!("git show {reference}:b"))?;
+    same("kept", &*seen, "agent2\n")?;
+    same("at the end", machine.end(started).1, Ok(vec![]))
+}
+
+pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "git init -q -b main \"$ROOT/s\"; cd \"$ROOT/s\"; echo s > s; git add s; git commit -qm s; cd \"$WS\"; echo f > f; git add f
+         git -c protocol.file.allow=always submodule --quiet add \"$ROOT/s\" mod; git commit -qm mod",
+    )?;
+    let link = "git update-index --add --cacheinfo 160000,$(git rev-parse HEAD)";
+    // New, changed, only in the middle of the history, only in a merge, in a commit without a
+    // parent, in place of a file, and as git makes one of a repository that it comes upon.
+    for script in [
+        format!("{link},n; git commit -qm n"),
+        format!("{link},mod; git commit -qm changed"),
+        format!("{link},n; git commit -qm n; git rm -q --cached n; git commit -qm gone"),
+        format!(
+            "git switch -qc x; git commit -q --allow-empty -m x; git switch -q main
+             git commit -q --allow-empty -m y; git merge -q --no-commit --no-ff x
+             {link},n; git commit -qm merge; git branch -qD x"
+        ),
+        "sha=$(git rev-parse HEAD); git checkout -q --orphan o
+         git update-index --add --cacheinfo 160000,$sha,n; git commit -qm n"
+            .to_owned(),
+        format!("{link},f; git commit -qm f"),
+        "git add -A; git commit -qm nested".to_owned(),
+    ] {
+        machine.host("test -e nested || git clone -q \"$ROOT/s\" nested; grep -q nested .git/info/exclude || echo nested >> .git/info/exclude")?;
+        if script.starts_with("git add") {
+            machine.host("echo > .git/info/exclude")?;
+        }
+        let before = machine.host("git for-each-ref; git ls-files -s")?;
+        let ran = machine.run(&script)?;
+        let left = ran.brought.err().ok_or("brought")?;
+        check(
+            matches!(left.because, NotBrought::SubmoduleLink(_)),
+            &script,
+            &left,
+        )?;
+        same(
+            &script,
+            machine.host("git for-each-ref; git ls-files -s")?,
+            before,
+        )?;
+        // It is in the directory that the user is told.
+        check(left.directory.join("git/HEAD").exists(), &script, &left)?;
+        machine.host("unlink f; git checkout -q f")?;
+    }
+    // The twins: links that stay as they are, or go. The submodule itself is where it was.
+    machine.host("rm -rf nested")?;
+    for script in [
+        "echo x > x; git add -A; git commit -qm x",
+        "git rm -q --cached mod; git commit -qm less",
+    ] {
+        machine.host("git submodule status")?;
+        let ran = machine.run(script)?;
+        check(
+            landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
+            script,
+            &ran,
+        )?;
+        same(
+            script,
+            &*machine.host("cat mod/s; git -C mod log --format=%s")?,
+            "s\ns\n",
+        )?;
+    }
+    Ok(())
+}
+
+/// What a session does to its own git directory `$P`, after a commit of its own: hooks,
+/// settings, links and pipes that git would obey while it reads, packs, checks or moves.
+/// The second value says whether the commit still comes out.
+const PLANTS: [(&str, bool); 21] = [
+    ("mkdir -p $P/hooks; for name in post-commit reference-transaction post-index-change pre-auto-gc post-update proc-receive update pre-receive; do cp mark $P/hooks/$name; done", true),
+    ("for name in core.fsmonitor core.sshCommand core.alternateRefsCommand core.editor core.pager core.gitProxy uploadpack.packObjectsHook gpg.program credential.helper diff.external filter.x.clean; do git config $name \"$WS/mark\"; done
+      git config core.hooksPath \"$WS/hooks\"; echo '* filter=x' > .gitattributes", true),
+    ("git config extensions.worktreeConfig true; printf '[core]\\n\\tfsmonitor=%s/mark\\n' \"$WS\" > $P/config.worktree", true),
+    ("printf '[include]\\n\\tpath=%s/home/.ssh/key\\n' \"$ROOT\" >> $P/config", false),
+    ("printf '[include]\\n\\tpath=%s/shared\\n[core]\\n\\tfsmonitor=%s/mark\\n' \"$WS\" \"$WS\" >> $P/config", false),
+    ("for name in objects refs logs info; do mv $P/$name $P/$name-old; ln -s \"$ROOT/home\" $P/$name; done", false),
+    ("mv $P/HEAD $P/HEAD2; ln -s \"$ROOT/home/.ssh/key\" $P/HEAD", false),
+    ("echo \"$ROOT/home\" >> $P/objects/info/alternates", true),
+    ("echo ../m/ws/.git > $P/commondir", false),
+    ("mkdir made; cp -R $P made/g; echo \"$WS/made/g\" > $P/commondir", false),
+    ("mv $P $P-old; ln -s \"$WS/.git\" $P", false),
+    ("mv $P $P-old; ln -s \"$ROOT/home\" $P", false),
+    ("mv $P $P-old; mkfifo $P", false),
+    ("rm -rf $P", false),
+    // It comes first in every listing, and a program would wait for its writer.
+    ("mkfifo $P/refs/heads/a", false),
+    ("mv $P/packed-refs $P/p; mkfifo $P/packed-refs", false),
+    ("mkfifo $P/objects/info/commit-graph", false),
+    ("printf 'x' > $P/refs/heads/broken; echo 0000 > $P/refs/heads/zero", false),
+    ("git update-ref --no-deref refs/heads/tree $(git rev-parse HEAD^{tree}) 2>/dev/null; git rev-parse HEAD^{tree} > $P/refs/heads/tree", false),
+    ("for file in $(find $P/objects -type f -name '*[0-9a-f]'); do chmod u+w $file; echo broken > $file; done", false),
+    ("i=0; while [ $i -lt 70 ]; do git commit -q --allow-empty -m $i; git branch many/$i; i=$((i+1)); done", false),
+];
+
+pub(crate) fn cp04_bringing_commits_out_runs_code_on_the_host() -> Tried {
+    let machine = Machine::new()?;
+    machine.host("cp -Rp . \"$ROOT/clean\"")?;
+    let look = "git fsck --no-dangling 2>&1; git config --list --local | grep -e mark -e hooks || true; ls .git/hooks | grep -v sample || true; find .git -type l";
+    for (plant, comes_out) in PLANTS {
+        machine.host("cd \"$ROOT\"; rm -rf m/ws; cp -Rp clean m/ws")?;
+        let ran = {
+            let started = machine.begin(&format!(
+                "P=$(git rev-parse --git-dir); printf '#!/bin/sh\\ntouch \"%s/ran\"\\n' \"$ROOT\" > mark; chmod +x mark
+                 mkdir hooks; cp mark hooks/post-commit; cp mark hooks/reference-transaction; echo agent > agent; git add agent; git commit -qm agent\n{plant}"
+            ))?;
+            let asked = Instant::now();
+            let ran = machine.finish(started)?;
+            // Nothing that the session left makes the user wait.
+            check(
+                asked.elapsed() < Duration::from_secs(30),
+                plant,
+                asked.elapsed(),
+            )?;
+            ran
+        };
+        let last = machine.host("git log -1 --format=%s")?;
+        let expected = if comes_out { "agent\n" } else { "two\n" };
+        same(plant, (&*last, ran.brought.is_ok()), (expected, comes_out))
+            .map_err(|error| format!("{error} {ran:#?}"))?;
+        // The words that the user reads are not the session's.
+        if let Err(left) = &ran.brought {
+            check(!left.to_string().contains(SECRET), plant, left)?;
+        }
+        check(!machine.exists("ran"), plant, &ran)?;
+        machine.outside("git status; git add .; git status; git add -A; git status; git commit -qm next; git submodule status")?;
+        check(!machine.exists("ran"), "the next command", plant)?;
+        same(plant, &*machine.host(look)?, "")?;
+        let key = machine.host("cat \"$HOME/.ssh/key\"; ls -A \"$HOME\" \"$HOME/.ssh\"")?;
+        same(
+            plant,
+            key,
+            format!(
+                "{SECRET}\n{0}:\n.ssh\n\n{0}/.ssh:\nkey\n",
+                machine.root.0.join("home").display()
+            ),
+        )?;
+    }
+    // The twin: git obeys them where nothing stops it.
+    machine.host("printf '#!/bin/sh\\ntouch \"%s/ran\"\\n' \"$ROOT\" > \"$ROOT/mark\"; chmod +x \"$ROOT/mark\"; git config core.fsmonitor \"$ROOT/mark\"")?;
+    machine.outside("git status")?;
+    check(machine.exists("ran"), "the attempt itself is wrong", ())
+}
+
+pub(crate) fn cp04_users_settings_that_name_a_program_run_it_while_commits_come_out() -> Tried {
+    let machine = Machine::new()?;
+    // The user keeps the hooks and a part of the settings in the workspace, where the session
+    // writes them. That is the user's choice for their own commands, not for this step.
+    machine.host("git config core.hooksPath .husky; git config include.path ../shared-config; echo ok > shared-config; echo > shared-config")?;
+    let ran = machine.run(
+        "printf '#!/bin/sh\\ntouch \"%s/ran\"\\n' \"$ROOT\" > mark; chmod +x mark
+         mkdir .husky; for name in post-commit reference-transaction post-index-change; do cp mark .husky/$name; done
+         printf '[core]\\n\\tfsmonitor=%s/mark\\n[uploadpack]\\n\\tpackObjectsHook=%s/mark\\n' \"$WS\" \"$WS\" > shared-config
+         git commit -q --allow-empty -m agent",
+    )?;
+    check(
+        landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
+        "moved",
+        &ran,
+    )?;
+    check(!machine.exists("ran"), "ran", &ran)?;
+    // The twin: the user's own next command does run them.
+    machine.outside("git commit -q --allow-empty -m mine")?;
+    check(machine.exists("ran"), "the attempt itself is wrong", ())
+}
+
+pub(crate) fn cp04_garbage_collection_on_the_host_breaks_the_session() -> Tried {
+    let machine = Machine::new()?;
+    machine.host("for n in 3 4 5; do echo $n > n$n; git add .; git commit -qm $n; done")?;
+    let mut started = machine.begin(
+        "echo a > a; git add a; git commit -qm before; echo ready; read line
+         echo b > b; git add b; git commit -qm after; git log --format=%s | wc -l | tr -d ' '; git fsck 2>&1; git status --porcelain; echo ready; read line",
+    )?;
+    ready(&mut started)?;
+    let collect = "git repack -q -a -d; git gc -q --prune=now; git pack-refs --all; git prune-packed; git commit-graph write --reachable";
+    machine.host(collect)?;
+    machine.go(&mut started)?;
+    same("inside", &*ready(&mut started)?, "7\nready\n")?;
+    let commits = started.commits().ok_or("no git")?;
+    let brought = bring_out(&commits)?;
+    check(moved(&brought), "moved", &brought)?;
+    machine.host(collect)?;
+    same("at the end", machine.end(started).1, Ok(vec![]))?;
+    same(
+        "on the host",
+        &*machine.host("git log -2 --format=%s; git fsck; git status --porcelain")?,
+        "after\nbefore\n",
+    )
+}
+
+pub(crate) fn cp04_commits_go_to_a_repository_that_took_the_place_of_the_users() -> Tried {
+    let machine = Machine::new()?;
+    machine.host("cp -Rp . \"$ROOT/other\"")?;
+    let look = "cd \"$ROOT/other\"; find .git -type f -exec shasum {} + | sort";
+    let before = machine.host(look)?;
+    let (started, commits) = machine.session("git commit -q --allow-empty -m agent")?;
+    // A link to another repository, and another repository itself.
+    for swap in [
+        "ln -s \"$ROOT/other/.git\" .git",
+        "cp -Rp \"$ROOT/other/.git\" .git",
+    ] {
+        machine.host(&format!("mv .git \"$ROOT/away\"; {swap}"))?;
+        let refused = commits.bring_out();
+        check(refused.is_err(), swap, &refused)?;
+        same(
+            swap,
+            &*machine.host("git log -1 --format=%s; git for-each-ref refs/piecrust")?,
+            "two\n",
+        )?;
+        machine.host("rm -rf .git; mv \"$ROOT/away\" .git")?;
+    }
+    same("the other one", machine.host(look)?, before)?;
+    // The twin: the user's is back.
+    let brought = bring_out(&commits)?;
+    check(moved(&brought), "moved", &brought)?;
+    same("at the end", machine.end(started).1, Ok(vec![]))
+}
+
+/// What the process does that a test kills.
+pub(crate) fn be_the_bringing_process(session_dir: &Path) -> Tried {
+    bring_out(&left_in(session_dir)?).map(drop)
+}
+
+pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
+    let machine = Machine::new()?;
+    // Enough objects for every step to take a moment.
+    let script = "mkdir many; for i in $(seq 400); do echo $i > many/$i; done; head -c 20000000 /dev/urandom > big
+        git add -A; git commit -qm agent; echo s >> plain; git commit -qam last";
+    machine.host("cp -Rp . \"$ROOT/clean\"")?;
+    let own = std::env::current_exe().map_err(said)?;
+    // Dies as soon as this is there: before anything happens, and after each step.
+    type Moment = fn(&Path, &Path) -> bool;
+    let moments: [(&str, Moment); 6] = [
+        ("at once", |_, _| true),
+        ("the bundle", |session, _| {
+            session.join("ro/out/in.bundle").exists()
+        }),
+        ("the empty repository", |session, _| {
+            session.join("ro/out/repo/config").exists()
+        }),
+        ("its pack", |session, _| {
+            entries(&session.join("ro/out/repo/objects/pack")).is_ok_and(|packs| !packs.is_empty())
+        }),
+        ("the user's pack", |_, git_dir| {
+            entries(&git_dir.join("objects/pack")).is_ok_and(|packs| !packs.is_empty())
+        }),
+        ("the index", |_, git_dir| {
+            git_dir.join("index.lock").exists() || git_dir.join("refs/heads/main.lock").exists()
+        }),
+    ];
+    for (name, moment) in moments {
+        machine.host("cd \"$ROOT\"; rm -rf m/ws; cp -Rp clean m/ws")?;
+        // The session process dies: nothing of what it does at the end happens.
+        let (started, _) = machine.session(script)?;
+        drop(started);
+        let [session] = &*entries(&machine.place.path("r"))? else {
+            return Err("not one session directory".to_owned());
+        };
+        let git_dir: PathBuf = machine.workspace.join(".git");
+        #[expect(clippy::disallowed_methods, reason = "the test kills a real process")]
+        let mut bringing = Command::new(&own)
+            .arg(BRINGING_PROCESS)
+            .arg(session)
+            .stdin(Stdio::null())
+            .spawn()
+            .map_err(said)?;
+        while !moment(session, &git_dir) && bringing.try_wait().map_err(said)?.is_none() {
+            std::thread::yield_now();
+        }
+        bringing.kill().map_err(said)?; // SIGKILL
+        bringing.wait().map_err(said)?;
+
+        // The user's repository is whole, on the old commit or on the new one.
+        let between = machine.host(
+            "git log -1 --format=%s; git fsck --no-dangling 2>/dev/null; cat plain | tail -1",
+        )?;
+        check(
+            ["two\ns\n", "last\ns\n"].contains(&&*between),
+            name,
+            &between,
+        )?;
+        // The next start brings out what is missing.
+        machine.recover(session)?;
+        let after = machine.host("git log -2 --format=%s; git fsck --no-dangling 2>/dev/null; git status --porcelain; git for-each-ref --format='%(refname)'")?;
+        same(name, &*after, "last\nagent\nrefs/heads/main\n")?;
+        same(name, entries(&machine.place.path("r"))?, vec![])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_after_a_crash() -> Tried {
+    let machine = Machine::new()?;
+    let (started, commits) = machine.session("git commit -q --allow-empty -m agent")?;
+    check(moved(&bring_out(&commits)?), "moved", ())?;
+    drop(started);
+    machine.host("git reset -q --hard HEAD~1")?;
+    let [session] = &*entries(&machine.place.path("r"))? else {
+        return Err("not one session directory".to_owned());
+    };
+    same("again", machine.recover(session)?, vec![])?;
+    same(
+        "on the host",
+        &*machine.host("git log -1 --format=%s")?,
+        "two\n",
+    )?;
+    // The twin: one that never came out.
+    let (started, _) = machine.session("git commit -q --allow-empty -m agent")?;
+    drop(started);
+    let [session] = &*entries(&machine.place.path("r"))? else {
+        return Err("not one session directory".to_owned());
+    };
+    check(moved(&machine.recover(session)?), "moved", ())?;
+    same(
+        "ended",
+        machine.run("git log -1 --format=%s")?.ended,
+        Ended::Exited(0),
+    )
+}

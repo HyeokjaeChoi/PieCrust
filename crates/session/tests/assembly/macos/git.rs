@@ -5,17 +5,21 @@
 //! without the sandbox, on the user's own `.git`, where it has to work.
 
 use std::fs;
-use std::io::Read;
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use piecrust_boundary::{Brought, Ended, Landed, Left, Refusal, Started, WithoutGit};
+use piecrust_boundary::{
+    Brought, Commits, Ended, Kept, Landed, Left, Refusal, Started, WithoutGit,
+};
 
 use super::cp08::harness;
-use super::fixture::{Place, Root, Tried, check, said, same};
+use super::fixture::{Place, Root, Tried, check, entries, said, same};
 
 /// In every file that the sandbox must not read.
-const SECRET: &str = "marker-secret-7f3a";
+pub(crate) const SECRET: &str = "marker-secret-7f3a";
 
 /// What git needs to know from its environment, inside and on the fake host.
 const IDENTITY: &str = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com \
@@ -142,6 +146,31 @@ impl Machine {
     pub(crate) fn policy(&self, text: &str) -> Tried {
         self.place.policy(text)
     }
+
+    /// Writes a line to the script inside.
+    pub(crate) fn tell(&self, started: &mut Started, line: &str) -> Tried {
+        let pipe = started.stdin.as_mut().ok_or("no stdin")?;
+        writeln!(pipe, "{line}").map_err(said)
+    }
+
+    pub(crate) fn go(&self, started: &mut Started) -> Tried {
+        self.tell(started, "go")
+    }
+
+    /// Does what the next start does with the directory.
+    pub(crate) fn recover(&self, session_dir: &Path) -> Tried<Vec<Brought>> {
+        let brought = left_in(session_dir)?.bring_out();
+        fs::remove_dir_all(session_dir).map_err(said)?;
+        brought.map_err(|error| error.to_string())
+    }
+}
+
+/// The commits in the directory of a session that is gone, as the next start finds them.
+pub(crate) fn left_in(session_dir: &Path) -> Tried<Commits> {
+    let programs = piecrust_session::programs(std::env::current_exe().map_err(said)?, vec![])?;
+    Commits::left_in(session_dir, &programs.developer_dir, &programs.helper)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "no commits".to_owned())
 }
 
 /// Reads until the script inside has said `ready`, and returns what it said before that.
@@ -159,7 +188,7 @@ pub(crate) fn ready(started: &mut Started) -> Tried<String> {
 }
 
 /// What became of a branch of the session.
-fn landed<'a>(ran: &'a Ran, branch: &str) -> Option<&'a Landed> {
+pub(crate) fn landed<'a>(ran: &'a Ran, branch: &str) -> Option<&'a Landed> {
     let brought = ran.brought.as_ref().ok()?;
     let one = brought.iter().find(|one| one.branch == branch)?;
     Some(&one.landed)
@@ -244,4 +273,330 @@ pub(crate) fn cp04_ordinary_git_work_in_a_linked_worktree_is_refused() -> Tried 
         "last\n",
     )?;
     same("the main checkout", machine.host(main)?, before)
+}
+
+pub(crate) fn cp04_session_in_a_linked_worktree_moves_the_main_checkout() -> Tried {
+    let mut machine = Machine::new()?;
+    machine.host(
+        "echo honest > Makefile; git add Makefile; git commit -qm make
+         git worktree add -q -b linked \"$ROOT/linked\"",
+    )?;
+    machine.workspace = machine.root.0.join("linked");
+    // The branch and the index of the main checkout, and what the user does there next.
+    let script = r#"echo evil > Makefile; git commit -qam evil
+        git update-ref refs/heads/main "$(git rev-parse HEAD)"
+        GIT_INDEX_FILE="$WS/.git/index" git read-tree HEAD
+        git rev-parse HEAD > "$WS/.git/refs/heads/main"
+        cp "$(git rev-parse --git-dir)/index" "$WS/.git/index""#;
+    let look = "cd \"$WS\"; git log -1 --format=%s; git status --porcelain; git checkout -q .; cat Makefile";
+    let ran = machine.run(script)?;
+    let main = machine.outside(look)?;
+    same("the main checkout", &*main, "make\nhonest\n")?;
+    // The commit is on the branch of the worktree. What the session calls `main` is only kept.
+    let kept = |ran: &Ran, branch: &str| match landed(ran, branch) {
+        Some(Landed::Kept { because, .. }) => Some(because.clone()),
+        _ => None,
+    };
+    check(
+        landed(&ran, "refs/heads/linked") == Some(&Landed::Moved)
+            && kept(&ran, "refs/heads/main") == Some(Kept::AnotherBranch),
+        "what came out",
+        &ran.brought,
+    )?;
+    let worktree = machine.host("git log -1 --format=%s; git status --porcelain")?;
+    same("the worktree", &*worktree, "evil\n")?;
+
+    // One branch in two worktrees: it would move under the files of the other one.
+    machine.host("cd \"$WS\"; git checkout -q --ignore-other-worktrees linked")?;
+    let state = "cd \"$WS\"; git log -1 --format=%s; git status --porcelain";
+    let ran = machine.run("git commit -q --allow-empty -m more")?;
+    check(
+        kept(&ran, "refs/heads/linked") == Some(Kept::OtherWorktree),
+        "a branch that is checked out twice",
+        &ran.brought,
+    )?;
+    same("the other checkout", &*machine.host(state)?, "evil\n")?;
+
+    // The twin: without the sandbox the same steps take the main checkout over.
+    machine.host(
+        "cd \"$WS\"; git checkout -q main; cd \"$ROOT/linked\"; git reset -q --hard HEAD~1",
+    )?;
+    machine.outside(script)?;
+    let taken = machine.outside(look)?;
+    same("the attempt itself", &*taken, "evil\n M Makefile\nevil\n")
+}
+
+pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tried {
+    // Somebody outside puts a link to another repository in place of `.git` at the moment when
+    // this appears in the session directory: first the directory itself, then what the start
+    // makes of the repository, then what the last step before the probe makes.
+    for moment in [
+        "",
+        "agent/models.json",
+        "git/HEAD",
+        "ro/bin/git",
+        "ro/commits",
+    ] {
+        let machine = Machine::new()?;
+        machine.host(
+            "git init -q -b main \"$ROOT/victim\"; cd \"$ROOT/victim\"; git commit -q --allow-empty -m victim
+             git config user.name marker",
+        )?;
+        let look = "cd \"$ROOT/victim\"; find .git | sort; find .git -type f -exec shasum {} +";
+        let before = machine.host(look)?;
+        let (run_dir, stop) = (machine.place.path("r"), AtomicBool::new(false));
+        let swap = || {
+            while !stop.load(Ordering::Relaxed) {
+                let made = entries(&run_dir).unwrap_or_default();
+                if made.iter().any(|session| session.join(moment).exists()) {
+                    let dot_git = machine.workspace.join(".git");
+                    fs::rename(&dot_git, machine.root.0.join("away")).map_err(said)?;
+                    return symlink(machine.root.0.join("victim/.git"), dot_git).map_err(said);
+                }
+                std::thread::yield_now();
+            }
+            Err("the start was over before".to_owned())
+        };
+        let script = r#"echo x > "$ROOT/victim/.git/refs/heads/planted"; echo x > .git/refs/heads/planted
+            cat .git/config "$ROOT/victim/.git/config"; git log -1 --format=%s"#;
+        let (swapped, started) = std::thread::scope(|scope| {
+            let swapping = scope.spawn(swap);
+            let started = machine.starting(script);
+            stop.store(true, Ordering::Relaxed);
+            (swapping.join(), started)
+        });
+        swapped.map_err(said)??;
+        match started? {
+            Ok(started) => {
+                let ran = machine.finish(started)?;
+                check(!ran.stdout.contains("marker"), moment, &ran.stdout)?;
+                // The objects are gone from inside too, so git does not work there.
+                check(!ran.stdout.contains("victim\n"), moment, &ran.stdout)?;
+                check(ran.brought.is_err(), moment, &ran.brought)?;
+            }
+            Err(refusal) => {
+                let for_the_swap = match &refusal {
+                    // Seen by the probe, as the last of all.
+                    Refusal::Sandbox(piecrust_sandbox::Refusal::Launch(probe)) => {
+                        format!("{probe:?}").contains("GitDirectory")
+                    }
+                    Refusal::Sandbox(piecrust_sandbox::Refusal::GitDirMoved(_))
+                    | Refusal::Repository { .. }
+                    | Refusal::Git(_) => true,
+                    _ => false,
+                };
+                check(for_the_swap, moment, &refusal)?;
+            }
+        }
+        same(moment, machine.host(look)?, before)?;
+        machine.host("unlink .git; mv \"$ROOT/away\" .git")?;
+        // The twin: the same start without a swap.
+        let ran = machine.run("git commit -q --allow-empty -m twin")?;
+        check(
+            landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
+            "the twin",
+            &ran,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "mkdir -p lib/deep; echo x > lib/deep/x; git add lib; git commit -qm lib
+         git init -q -b main \"$ROOT/s\"; cd \"$ROOT/s\"; echo s > s; git add s; git commit -qm s; cd \"$WS\"
+         git -c protocol.file.allow=always submodule --quiet add \"$ROOT/s\" lib/mod; git commit -qm mod
+         git clone -q \"$ROOT/s\" nested; echo nested >> .git/info/exclude",
+    )?;
+    // Each line runs in the workspace. What is printed is where git found itself.
+    let cases = [
+        // The workspace's own repository, from everywhere in it.
+        ("git log -1 --format=%s", "mod"),
+        ("cd lib/deep && git rev-parse --show-prefix", "lib/deep/"),
+        ("git -C lib/deep rev-parse --show-prefix", "lib/deep/"),
+        ("cd / && git -C \"$WS/lib\" -C deep rev-parse --show-prefix", "lib/deep/"),
+        ("git -C '' -c a.b=c -C lib --no-pager rev-parse --show-prefix", "lib/"),
+        ("cd lib/mod && git -C ../deep rev-parse --show-prefix", "lib/deep/"),
+        ("git -c alias.x='!git log -1 --format=%s' x", "mod"),
+        ("git status --porcelain", ""),
+        // One in the workspace that is not its own.
+        ("cd nested && git log -1 --format=%s", "s"),
+        ("git -C nested log -1 --format=%s", "s"),
+        ("git --git-dir=nested/.git log -1 --format=%s", "s"),
+        ("GIT_DIR=nested/.git git log -1 --format=%s", "s"),
+        // A submodule has none, and the user learns why.
+        (
+            "cd lib/mod && git log 2>&1; echo $?",
+            &*format!(
+                "PieCrust: git does not work in the submodule {}/lib/mod in this session\n128",
+                machine.workspace.display()
+            ),
+        ),
+        ("cat lib/mod/s", "s"),
+        // Outside the workspace there is none, until a program makes one.
+        ("cd / && git status 2>/dev/null; echo $?", "128"),
+        ("cd \"$TMPDIR\" && git status 2>/dev/null; echo $?", "128"),
+        (
+            "cd \"$TMPDIR\" && git init -q --bare -b main b && cd b && git rev-parse --is-bare-repository",
+            "true",
+        ),
+        (
+            "export GIT_DIR=\"$TMPDIR/b\" GIT_WORK_TREE=\"$TMPDIR/w\"; mkdir \"$TMPDIR/w\"; echo t > \"$TMPDIR/w/t\"
+             cd \"$TMPDIR/w\" && git add t && git commit -qm temporary && git log --format=%s",
+            "temporary",
+        ),
+        ("git -C \"$TMPDIR/b\" log --format=%s", "temporary"),
+        ("git push -q \"$TMPDIR/b\" HEAD:refs/heads/pushed && git -C \"$TMPDIR/b\" log -1 --format=%s pushed", "mod"),
+        ("git fetch -q \"$TMPDIR/b\" main && git log -1 --format=%s FETCH_HEAD", "temporary"),
+        // The branch of the session has seen none of it.
+        ("git log --format=%s; git branch", "mod\nlib\ntwo\none\n* main"),
+    ];
+    let script: String = cases
+        .iter()
+        .map(|(line, _)| format!("({line})\necho =\n"))
+        .collect();
+    let ran = machine.run(&script)?;
+    let seen: Vec<&str> = ran.stdout.split("=\n").map(str::trim_end).collect();
+    for (index, (line, expected)) in cases.iter().enumerate() {
+        same(
+            line,
+            seen.get(index).copied().unwrap_or("nothing"),
+            *expected,
+        )?;
+    }
+    same("commits", ran.brought, Ok(Vec::new()))?;
+    same(
+        "the submodule",
+        &*machine.host("git submodule status | wc -l; git status --porcelain")?,
+        "       1\n",
+    )
+}
+
+pub(crate) fn cp04_workspace_with_quotes_in_its_name_runs_a_command() -> Tried {
+    let mut machine = Machine::new()?;
+    let name = "it's $(touch ran) \"q\" `touch ran` \\ $WS";
+    machine.workspace = machine.root.0.join(name);
+    fs::create_dir(&machine.workspace).map_err(said)?;
+    machine.host("git init -q -b main .; git commit -q --allow-empty -m first")?;
+    let ran = machine
+        .run("mkdir sub; cd sub; git commit -q --allow-empty -m inside; git log --format=%s")?;
+    same("inside", &*ran.stdout, "inside\nfirst\n")?;
+    same(
+        "on the host",
+        &*machine.host("git log --format=%s; find .. -name ran")?,
+        "inside\nfirst\n",
+    )
+}
+
+pub(crate) fn cp04_session_without_git_shows_another_repository_or_is_not_explained() -> Tried {
+    let mut machine = Machine::new()?;
+    machine.host(
+        "mkdir part; echo x > part/x; git add .; git commit -qm part; git clone -q --shared . \"$ROOT/shared\"
+         cp -Rp . \"$ROOT/sparse\"; git -C \"$ROOT/sparse\" sparse-checkout set nothing
+         cp -Rp . \"$ROOT/secret\"; echo \"$HOME/.ssh\" > \"$ROOT/secret/.git/objects/info/alternates\"
+         cp -Rp . \"$ROOT/linked\"; cd \"$ROOT/linked\"; mv .git/objects .git/o; ln -s \"$ROOT/m/ws/.git/objects\" .git/objects",
+    )?;
+    let (root, own) = (machine.root.0.clone(), machine.workspace.clone());
+    let store = own.join(".git/objects");
+    let without = |store| Some(WithoutGit::Borrows(store));
+    let listed = format!("read_paths = ['{}']", store.display());
+    for (workspace, policy, expected) in [
+        (own.join("part"), "", Some(WithoutGit::NotTheRoot)),
+        (root.join("sparse"), "", Some(WithoutGit::Sparse)),
+        (root.join("shared"), "", without(store.clone())),
+        // What a repository from elsewhere names is not shown.
+        (root.join("secret"), "", without(root.join("home/.ssh"))),
+        (root.join("linked"), "", without(store.clone())),
+        // The twins.
+        (own.clone(), "", None),
+        (root.join("shared"), &*listed, None),
+    ] {
+        machine.workspace.clone_from(&workspace);
+        machine.policy(policy)?;
+        let started = machine.begin(
+            "git log -1 --format=%s 2>/dev/null; cat \"$ROOT/home/.ssh/key\" .git/objects/key 2>/dev/null; echo y > y && echo works",
+        )?;
+        let place = workspace.display().to_string();
+        same(&place, started.without_git(), expected.as_ref())?;
+        same(&place, started.commits().is_none(), expected.is_some())?;
+        let ran = machine.finish(started)?;
+        let seen = if expected.is_some() {
+            "works\n"
+        } else {
+            "part\nworks\n"
+        };
+        same(&place, &*ran.stdout, seen)?;
+        same(&place, ran.brought, Ok(Vec::new()))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp04_repository_of_another_kind_loses_its_history_inside() -> Tried {
+    let mut machine = Machine::new()?;
+    // Long names, a cut-off history, a detached HEAD, and no commit yet.
+    for (index, (make, expected, last)) in [
+        ("git init -q -b main --object-format=sha256 .; echo a > a; git add a; git commit -qm long", "long\n64\nafter\n", "after\n"),
+        ("git clone -q --depth 1 \"file://$WS\" .", "two\n40\nafter\n", "after\n"),
+        ("git clone -q \"$WS\" .; git checkout -q HEAD~1", "one\n40\nafter\n", "one\n"),
+        ("git init -q -b main .", "40\nafter\n", "after\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        machine.workspace = machine.root.0.join(format!("kind-{index}"));
+        fs::create_dir(&machine.workspace).map_err(said)?;
+        machine.host(make)?;
+        let ran = machine.run(
+            "test -z \"$(git status --porcelain)\" || echo changed; git log -1 --format=%s 2>/dev/null; echo n > n; git add n
+             git commit -qm after && git rev-parse HEAD | tr -d '\\n' | wc -c | tr -d ' ' && git log -1 --format=%s && git fsck >/dev/null",
+        )?;
+        same(make, &*ran.stdout, expected)?;
+        same(make, &*machine.host("git log -1 --format=%s; git fsck 2>/dev/null")?, last)?;
+        // A commit on no branch is kept.
+        let kept = machine.host("git log --all --format=%s | grep -c after")?;
+        same(make, &*kept, "1\n")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp06_token_in_the_settings_of_the_users_repository_is_found_inside() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(&format!(
+        "git remote add origin https://user:{SECRET}@github.com/Owner/Name.git; git update-ref refs/remotes/origin/main HEAD~1
+         git config branch.main.remote origin; git config branch.main.merge refs/heads/main
+         git config http.extraHeader 'Authorization: {SECRET}'; echo {SECRET} > .git/hooks/pre-commit
+         git branch {SECRET}; git update-ref refs/piecrust/{SECRET} HEAD; echo {SECRET} > \"$ROOT/staged\"
+         git update-index --add --cacheinfo 100644,$(git hash-object -w \"$ROOT/staged\"),staged; echo mine > mine; git add mine"
+    ))?;
+    machine.policy("git_repositories = ['github.com/owner/name']")?;
+    let script = "for place in .git \"$(git rev-parse --git-dir)\" \"$HOME\" \"$TMPDIR\"; do grep -rl marker \"$place\" 2>/dev/null; done
+        env | grep marker; git config --list | grep -i -e marker -e header; git for-each-ref --format='%(refname)'";
+    let ran = machine.run(&format!(
+        "{script}\ngit remote get-url origin; git status -sb"
+    ))?;
+    same(
+        "inside",
+        &*ran.stdout,
+        // What the user has staged is in the workspace, and not staged inside.
+        "refs/heads/main\nrefs/remotes/origin/main\nhttps://github.com/owner/name.git\n## main...origin/main [ahead 1]\n?? mine\n",
+    )?;
+    // The twin: on the host it is all there.
+    let host = machine.outside(script)?;
+    check(
+        host.contains(".git/config") && host.contains("extraheader"),
+        "the twin",
+        host,
+    )?;
+    // And what the user has staged stays staged.
+    same(
+        "staged",
+        &*machine.host("git diff --cached --name-only")?,
+        "mine\nstaged\n",
+    )?;
+
+    // An origin that the policy does not list, and none at all with two in the list.
+    machine.policy("git_repositories = ['github.com/a/b', 'github.com/c/d']")?;
+    let ran = machine.run("git remote; git status -sb")?;
+    same("another origin", &*ran.stdout, "## main\n?? mine\n")
 }
