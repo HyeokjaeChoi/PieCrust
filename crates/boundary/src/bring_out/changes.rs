@@ -10,8 +10,9 @@
 use std::fs::DirBuilder;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
+use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
@@ -62,6 +63,15 @@ impl io::Write for Kept {
     }
 }
 
+/// How a git ended that reads for a screen.
+pub(super) enum End {
+    /// With this code.
+    Code(i32),
+    /// Its answer is cut.
+    TooLong,
+    TooLate,
+}
+
 /// The beginning of an answer, and why it is not all.
 type Part = (Vec<u8>, Option<String>);
 
@@ -73,6 +83,11 @@ impl Commits {
     /// What the sandbox closes is left out, and so are the files of submodules:
     /// [`Changes::LEFT_OUT`] says so.
     pub fn changes(&self, patience: Duration) -> Result<Changes, String> {
+        self.looking(patience)?.changes()
+    }
+
+    /// The session, for a look that may take this long.
+    pub(super) fn looking(&self, patience: Duration) -> Result<MutexGuard<'_, Session>, String> {
         let broken = |_| "앞선 시도가 도중에 끊겼습니다".to_owned();
         let mut session = self.0.lock().map_err(broken)?;
         // It goes when everything is out, and the session directory goes next.
@@ -80,7 +95,7 @@ impl Commits {
             return Err("세션이 끝났습니다".to_owned());
         }
         session.host.until = Instant::now() + patience;
-        session.changes()
+        Ok(session)
     }
 }
 
@@ -169,25 +184,40 @@ impl Session {
 
     /// Runs git on the workspace. An answer that is too long or takes too long ends early.
     fn look(&self, look: &Staging, arguments: &[&str], limit: u64) -> Result<Part, String> {
+        let (kept, end) = self.read(&look.0, true, arguments, limit)?;
+        let why = match end {
+            End::Code(0) => return Ok((kept, None)),
+            End::TooLong => too_long(),
+            End::TooLate => "바뀐 내용을 제때 다 읽지 못했습니다".to_owned(),
+            // It does not know an option.
+            End::Code(129) => "이 git으로는 볼 수 없습니다. git 2.41 이상이 필요합니다".to_owned(),
+            // What it says about it may hold words from inside.
+            End::Code(_) => "git이 바뀐 파일을 다 읽지 못했습니다".to_owned(),
+        };
+        Ok((kept, Some(why)))
+    }
+
+    /// Like [`Session::confined`], and gives what has come also when it ends early.
+    pub(super) fn read(
+        &self,
+        git_dir: &Path,
+        with_workspace: bool,
+        arguments: &[&str],
+        limit: u64,
+    ) -> Result<(Vec<u8>, End), String> {
         let kept = Kept::default();
-        let answer = self.confined(&look.0, true, arguments, kept.clone(), limit);
+        let answer = self.confined(git_dir, with_workspace, arguments, kept.clone(), limit);
         let mut kept = std::mem::take(&mut *kept.0.lock().unwrap_or_else(PoisonError::into_inner));
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        let why = if kept.len() > limit {
-            too_long()
+        let end = if kept.len() > limit {
+            End::TooLong
         } else if Instant::now() >= self.host.until {
-            "바뀐 내용을 제때 다 읽지 못했습니다".to_owned()
+            End::TooLate
         } else {
-            match answer? {
-                (0, _) => return Ok((kept, None)),
-                // It does not know an option.
-                (129, _) => "이 git으로는 볼 수 없습니다. git 2.41 이상이 필요합니다".to_owned(),
-                // What it says about it may hold words from inside.
-                _ => "git이 바뀐 파일을 다 읽지 못했습니다".to_owned(),
-            }
+            End::Code(answer?.0)
         };
         kept.truncate(limit);
-        Ok((kept, Some(why)))
+        Ok((kept, end))
     }
 
     /// Puts new files into the index as empty ones, so that git compares them too.

@@ -9,9 +9,9 @@ use tokio::task::spawn_blocking;
 
 use crate::Handle;
 
-/// How long the user waits for the diff of a workspace, before it is cut. Bringing out commits
-/// waits for it too.
-const CHANGES_TIME: Duration = Duration::from_secs(10);
+/// How long the user waits for a look at the workspace or the repository, before it is cut.
+/// Bringing out commits waits for it too.
+const LOOK_TIME: Duration = Duration::from_secs(10);
 
 impl Handle {
     /// One arm for each question.
@@ -19,7 +19,13 @@ impl Handle {
         match ask {
             Ask::Changes => {
                 let commits = self.commits.clone();
-                Found::Changes(beside(move || commits?.changes(CHANGES_TIME)).await)
+                Found::Changes(beside(move || commits?.changes(LOOK_TIME)).await)
+            }
+            Ask::Git => {
+                let commits = self.commits.clone();
+                // Not from inside: only the journal says what was pushed.
+                let pushes = self.approvals.pushes().await;
+                Found::Git(beside(move || commits?.git(pushes?, LOOK_TIME)).await)
             }
         }
     }

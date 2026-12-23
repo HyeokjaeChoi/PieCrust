@@ -9,6 +9,7 @@ use piecrust_core::status::{
 };
 use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI,
     PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -306,6 +307,69 @@ fn failed(ask: Ask) -> ToUi {
     found(ask, why)
 }
 
+/// Every place of a commit and every end of a push. The matches have no wildcard, as above.
+fn git() -> Git {
+    let text = Text::new;
+    let wrote = |subject| Wrote {
+        subject: text(subject),
+        time: 1_766_500_000,
+        files: vec![text("a b")],
+        more_files: 2,
+    };
+    let (mut commits, mut place) = (Vec::new(), Some(Place::Branch));
+    while let Some(now) = place {
+        place = match &now {
+            Place::Branch => Some(Place::Kept(Some(text("가")))),
+            Place::Kept(Some(_)) => Some(Place::Kept(None)),
+            Place::Kept(None) => Some(Place::Loose),
+            Place::Loose => Some(Place::Session),
+            Place::Session => None,
+        };
+        commits.push(Commit {
+            id: text("0a"),
+            pushed: now == Place::Branch,
+            place: now,
+            wrote: wrote("가\n\u{1b}"),
+        });
+    }
+    let (mut pushes, mut ended) = (Vec::new(), Some(Pushed::Running));
+    while let Some(now) = ended {
+        ended = match now {
+            Pushed::Running => Some(Pushed::Done),
+            Pushed::Done => Some(Pushed::Refused),
+            Pushed::Refused => Some(Pushed::NotSent),
+            Pushed::NotSent => Some(Pushed::Unknown),
+            Pushed::Unknown => None,
+        };
+        pushes.push(Push {
+            repository: text("github.com/owner/name"),
+            branch: text("main"),
+            id: text("0b"),
+            ended: now,
+        });
+    }
+    Git {
+        branch: Some(text("main")),
+        head: Some(text("0a")),
+        upstream: Some(Upstream {
+            name: text("origin/main"),
+            apart: Some((1, 2)),
+        }),
+        commits,
+        cut: Some(text("more")),
+        stuck: Some(text("no")),
+        kept: vec![Kept {
+            reference: text("refs/piecrust/s/stash/0"),
+            id: text("0c"),
+            ours: false,
+            stash: true,
+            wrote: wrote("k"),
+        }],
+        more_kept: 1,
+        pushes,
+    }
+}
+
 fn hello() -> Hello {
     Hello {
         protocol: 7,
@@ -346,6 +410,7 @@ fn cp11_message_changes_without_a_new_version() {
         answer(1, Answer::Approve),
         answer(0, Answer::Deny),
         ToSession::Pong,
+        ToSession::Ask(Ask::Git),
     ];
     let changes = |cut| {
         let diff = Text::new("+가\n");
@@ -375,12 +440,16 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.extend(approvals().into_iter().map(ToUi::Approval));
     to_ui.push(ToUi::Refused(Text::new("no key")));
     to_ui.push(ToUi::Ping);
+    to_ui.push(found(Ask::Git, Found::Git(Ok(git()))));
+    to_ui.push(found(Ask::Git, Found::Git(Ok(Git::default()))));
+    to_ui.push(failed(Ask::Git));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Ask(Ask::Changes) => {}
+            ToSession::Ask(Ask::Git) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -391,6 +460,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Changes(_) => {}
+                Found::Git(_) => {}
             },
         }
     }
@@ -730,4 +800,52 @@ fn cp07_policy_of_one_workspace_lies_where_another_looks() {
         assert!(!policies_of[..at].contains(policy), "{policy:?} twice");
     }
     assert_eq!(policies_of[1], policies.join("%2Fw%2Fsub"));
+}
+
+/// What a user pastes into a shell. The session chose the name of the ref.
+#[test]
+fn cp04_command_for_a_kept_commit_holds_a_name_from_inside() {
+    let kept = |stash| Kept {
+        reference: Text::new("refs/piecrust/s/heads/$(touch x)"),
+        id: Text::new("0c"),
+        ours: false,
+        stash,
+        wrote: Wrote::default(),
+    };
+    assert_eq!(kept(false).look(), "git log -p HEAD..0c");
+    assert_eq!(kept(false).take(), "git merge 0c");
+    assert_eq!(
+        kept(true).look(),
+        "git stash show -p --include-untracked 0c"
+    );
+    assert_eq!(kept(true).take(), "git stash apply 0c");
+}
+
+#[test]
+fn cp12_git_panel_tells_another_time_or_place_than_there_is() {
+    let wrote = Wrote {
+        time: 1_000_000,
+        ..Wrote::default()
+    };
+    for (later, expected) in [
+        (0, "방금"),
+        (59, "방금"),
+        (60, "1분 전"),
+        (3599, "59분 전"),
+        (3600, "1시간 전"),
+        (86_399, "23시간 전"),
+        (86_400, "1일 전"),
+    ] {
+        assert_eq!(wrote.age(1_000_000 + later), expected, "{later}");
+    }
+    // Whoever made the commit chose its time.
+    assert_eq!(wrote.age(0), "방금");
+    // No two of them read alike.
+    let mut words: Vec<String> = Vec::new();
+    let git = git();
+    words.extend(git.commits.iter().map(|commit| commit.place.to_string()));
+    words.extend(git.pushes.iter().map(|push| push.ended.to_string()));
+    words.sort();
+    words.dedup();
+    assert_eq!(words.len(), 4 + 5, "{words:?}");
 }

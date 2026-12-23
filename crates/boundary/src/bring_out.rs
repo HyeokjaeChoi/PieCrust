@@ -16,6 +16,7 @@
 //! `piecrust_sandbox::read_repository`.
 
 mod changes;
+mod git;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -91,6 +92,8 @@ struct Session {
     /// has had. If the branch is behind it, the user took it off.
     last: Option<String>,
     told: BTreeMap<String, Brought>,
+    /// Why the last call brought nothing out.
+    stuck: Option<String>,
 }
 
 /// The empty repository, removed when it is no longer needed.
@@ -272,6 +275,7 @@ impl Commits {
             waiting: Vec::new(),
             closed: BTreeMap::new(),
             told: BTreeMap::new(),
+            stuck: None,
         })))
     }
 
@@ -384,6 +388,7 @@ impl Commits {
         let mut session = self.0.lock().map_err(broken)?;
         session.host.until = Instant::now() + patience;
         let brought = session.bring_out(all);
+        session.stuck = brought.as_ref().err().map(ToString::to_string);
         if brought.is_err() {
             // The next look takes these again: what came in may be gone from the user's
             // repository by then. What is out stays out, also if the user did not want it.

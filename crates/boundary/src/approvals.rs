@@ -31,7 +31,7 @@
 //! - A push that a client gave up in the last moment before its start still goes out. A push has
 //!   to begin at some moment.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Display;
 use std::io;
 use std::path::Path;
@@ -39,13 +39,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use piecrust_core::Text;
 use piecrust_policy::Policy;
-use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement, Stop, UiId};
+use piecrust_policy::approval::{
+    self as rules, Action, Conclusion, Effect, Reply, Settlement, Stop, UiId,
+};
 use piecrust_policy::display::DisplayText;
 use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
 use piecrust_policy::host_command::{self, HostCommand, Refusal};
 use piecrust_policy::push::Outcome;
+use piecrust_policy::recovery;
 use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request, Requester};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
@@ -62,6 +66,7 @@ use piecrust_protocol::SessionId;
 pub use piecrust_protocol::approval::{
     Answer, Directory, Ending, Event, Question, RequestId, What,
 };
+use piecrust_protocol::git::{Push, Pushed};
 
 /// Brings the commits of the session into the user's repository, and says whether this one is there
 /// then. It is called before each push is asked about, on a thread of its own: the user can look
@@ -137,6 +142,7 @@ enum Command {
         answer: rules::Answer,
     },
     Abort(oneshot::Sender<()>),
+    Pushes(oneshot::Sender<Result<Vec<Push>, String>>),
 }
 
 impl Approvals {
@@ -195,6 +201,16 @@ impl Approvals {
         // Without a driver nothing starts either.
         drop(self.commands.send(Command::Abort(done)).await);
         drop(is_done.await);
+    }
+
+    /// The pushes that the user approved in this session, by earlier processes of it too, the
+    /// newest first. The journal alone says so, and nothing inside can write in it. `Err` is a
+    /// sentence for the user.
+    pub async fn pushes(&self) -> Result<Vec<Push>, String> {
+        let (tell, told) = oneshot::channel();
+        drop(self.commands.send(Command::Pushes(tell)).await);
+        let over = |_| "세션이 끝났습니다".to_owned();
+        told.await.map_err(over)?
     }
 }
 
@@ -382,6 +398,14 @@ async fn run(
                     }
                     // Nobody may wait for it any more.
                     done.send(()).ok();
+                    continue;
+                }
+                Command::Pushes(tell) => {
+                    // Taken before the journal is read: what is unknown by then and not yet
+                    // here counts as on its way.
+                    let unknown = state.unknown().keys().copied().collect();
+                    let journal = Arc::clone(&hands.journal);
+                    spawn_blocking(move || tell.send(pushes(&journal, &unknown)));
                     continue;
                 }
             },
@@ -906,6 +930,42 @@ impl Hands {
 /// A write that died left the journal broken, which the journal itself knows.
 fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
     journal.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the journal says about every push. The caller holds up no other work: this waits for the
+/// disk.
+fn pushes(
+    journal: &Mutex<Journal>,
+    unknown: &BTreeSet<rules::RequestId>,
+) -> Result<Vec<Push>, String> {
+    let text = lock(journal).text().map_err(|error| error.to_string())?;
+    let found = recovery::pushes(&text);
+    let mut found = found.map_err(|at| OpenError::Unreadable(at).to_string())?;
+    found.reverse();
+    let ended = |id, conclusion| match conclusion {
+        Some(Conclusion::Ran(rules::Outcome::Succeeded)) => Pushed::Done,
+        Some(Conclusion::Ran(rules::Outcome::Failed)) => Pushed::Refused,
+        Some(Conclusion::DidNotRun(_)) => Pushed::NotSent,
+        // Only a command is cut, so that is as good as no word.
+        Some(Conclusion::Ran(rules::Outcome::Cut(_))) => Pushed::Unknown,
+        None if unknown.contains(&id) => Pushed::Unknown,
+        None => Pushed::Running,
+    };
+    Ok(found
+        .into_iter()
+        .map(
+            |recovery::Pushed {
+                 id,
+                 push,
+                 conclusion,
+             }| Push {
+                repository: Text::new(&push.repository().to_string()),
+                branch: Text::new(push.branch().as_str()),
+                id: Text::new(&push.new_id().to_string()),
+                ended: ended(id, conclusion),
+            },
+        )
+        .collect())
 }
 
 /// Nobody is asked. git hears the reason, or the tool that wanted the host.

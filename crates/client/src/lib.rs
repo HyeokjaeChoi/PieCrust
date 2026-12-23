@@ -63,7 +63,7 @@ pub use desk::{Desk, Dial, State};
 pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
-pub use piecrust_protocol::{Ask, Changes, Found, SessionEntry, approval};
+pub use piecrust_protocol::{Ask, Changes, Found, SessionEntry, approval, git};
 use tokio::sync::mpsc;
 
 /// Updates and commands that wait for the other side. A UI that does not take its updates is cut

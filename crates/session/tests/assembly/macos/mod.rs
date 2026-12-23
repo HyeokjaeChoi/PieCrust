@@ -10,6 +10,7 @@ mod cp09;
 mod cp11;
 mod fixture;
 mod git;
+mod git_panel;
 mod host_command;
 mod program;
 mod push;
@@ -130,6 +131,13 @@ tests! {
         cp04_repository_of_another_kind_loses_its_history_inside
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
+    git_panel:
+        cp03_git_panel_shows_a_push_that_the_user_refused_as_pushed
+        cp04_command_for_a_kept_commit_runs_something_else_or_does_not_work
+        cp09_commit_without_an_end_holds_up_the_git_panel
+        cp10_session_says_itself_what_was_pushed_or_brought_out
+        cp12_commit_is_shown_in_another_place_than_it_is
+        cp12_repository_of_some_kind_has_no_git_panel;
     host_command:
         cp03_command_of_a_killed_session_process_runs_on_or_runs_again
         cp04_command_runs_code_from_the_workspace_through_git

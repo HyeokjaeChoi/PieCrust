@@ -208,6 +208,14 @@ impl Journal {
         Ok(Event::RecordingRepaired(number))
     }
 
+    /// What is certainly on the disk, for whoever shows it. [`recovery::pushes`] reads it.
+    pub fn text(&mut self) -> io::Result<Vec<u8>> {
+        self.file.rewind()?;
+        let mut text = Vec::new();
+        (&self.file).take(self.certain).read_to_end(&mut text)?;
+        Ok(text)
+    }
+
     fn append(&mut self, record: &Record) -> io::Result<()> {
         if self.broken {
             return Err(io::Error::other("the last write to the journal failed"));

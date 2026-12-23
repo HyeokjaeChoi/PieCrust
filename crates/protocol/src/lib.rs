@@ -52,6 +52,7 @@
 pub mod approval;
 mod ask;
 mod frame;
+pub mod git;
 mod places;
 
 use std::fmt;
