@@ -11,7 +11,7 @@ pub(super) const PANEL: Panel = Panel {
     name: files::NAME,
     icon: &FOLDERS,
     key: ("F", true),
-    width: (240.0, 360.0, 1600.0),
+    width: (240.0, 400.0, 1600.0),
     sign: None,
     read: |app| {
         for ask in app.beside.files.asks() {

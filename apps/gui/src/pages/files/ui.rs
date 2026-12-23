@@ -7,7 +7,7 @@ use piecrust_core::Sourced;
 use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ARROW_LEFT, AT_SIGN, Color, El, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
+    AT_SIGN, Color, El, FOLDERS, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
     chevron, col, el, icon_button, label, paragraph, path, row, side_row, tag,
 };
 use crate::shared::panel::{Top, panel};
@@ -86,7 +86,9 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
             }
             clears
         })
-        .build(k);
+        .build(k)
+        .border(theme::HAIR, k.c.border_strong)
+        .fill(k.c.bg_base);
     let of_row = k.clone();
     let rows = col()
         .w_full()
@@ -214,7 +216,7 @@ fn content<S: 'static>(
 ) -> El {
     let shown = file.path.shown();
     let back = (!both).then(|| {
-        icon_button(k, &ARROW_LEFT, "파일 목록으로")
+        icon_button(k, &FOLDERS, "파일 목록으로")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 (port.get_mut)(state).close();
