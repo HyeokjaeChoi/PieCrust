@@ -279,7 +279,6 @@ impl Tree {
             entry: None,
         };
         self.found = match &self.files {
-            _ if self.typed.trim().is_empty() => Vec::new(),
             None => vec![note("파일 이름을 읽는 중입니다")],
             Some(Err(why)) => vec![note(why.as_str())],
             Some(Ok(files)) => {
@@ -351,6 +350,7 @@ mod tests {
     fn cp12_tree_shows_a_folder_that_is_closed_gone_or_not_read() {
         let mut tree = Tree::default();
         assert_eq!(lines(&tree), ["폴더를 읽는 중입니다"]);
+        assert!(!tree.is_read());
         assert_eq!(tree.asks(), [Ask::Files, Ask::Folders(vec![path("")])]);
         let root = [("d", Kind::Folder), ("a", Kind::File), ("l", Kind::Link)];
         tree.arrived(Found::Folders(vec![(path(""), folder(&root, 3))]));
@@ -389,7 +389,13 @@ mod tests {
         let mut tree = Tree::default();
         tree.search("f");
         assert_eq!(lines(&tree), ["파일 이름을 읽는 중입니다"]);
-        let names: Vec<_> = (0..MOST + 1).map(|n| path(&format!("d/f{n:04}"))).collect();
+        let mut names: Vec<_> = (0..MOST).map(|n| path(&format!("d/f{n:04}"))).collect();
+        tree.arrived(Found::Files(Ok(Files {
+            names: names.clone(),
+            ..Files::default()
+        })));
+        assert_eq!(lines(&tree).len(), MOST + 1);
+        names.push(path("d/f0200"));
         let changed = vec![(names[0].clone(), piecrust_protocol::files::Change::Modified)];
         tree.arrived(Found::Files(Ok(Files {
             names,
@@ -432,6 +438,7 @@ mod tests {
             let file = tree.file().unwrap();
             let lines: Vec<&str> = (0..file.count()).map(|at| file.line(at)).collect();
             assert_eq!(lines, seen, "{whole:?}");
+            assert!(file.is_read());
             assert_eq!(file.note().is_some(), seen.is_empty());
             assert_eq!(file.line(9), "");
         }

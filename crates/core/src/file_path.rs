@@ -109,6 +109,7 @@ mod tests {
             &long,
         ] {
             assert_eq!(FilePath::new(out), None, "{out}");
+            assert!(FilePath::try_from(out.to_owned()).is_err(), "{out}");
         }
         for inside in ["", "a", "..a/.b/c..", &longest] {
             assert_eq!(path(inside).as_str(), inside);

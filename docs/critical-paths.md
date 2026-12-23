@@ -963,3 +963,4 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-12 | `cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one` | macos |
 | CP-12 | `cp12_workspace_without_git_has_no_files_to_find` | macos |
 | CP-09 | `cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files` | macos |
+| CP-12 | `cp12_one_name_of_a_file_is_two` | all |
