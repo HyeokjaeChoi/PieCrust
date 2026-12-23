@@ -496,11 +496,8 @@ impl Hands {
     fn take(&mut self, report: Report) -> Option<rules::Event> {
         match report {
             Report::Event(event) => {
-                match event {
-                    rules::Event::UiDetached(ui) => drop(self.uis.remove(&ui)),
-                    // The state machine only knows that it runs.
-                    rules::Event::RequesterGone(id) => self.end_command(id, Stop::Abandoned),
-                    _ => {}
+                if let rules::Event::UiDetached(ui) = event {
+                    self.uis.remove(&ui);
                 }
                 Some(event)
             }
@@ -671,12 +668,8 @@ impl Hands {
             }
             Effect::Announce { id, settlement } => self.settle(id, settlement),
             Effect::CannotApprove { ui, id } => self.tell(ui, Event::NotCounted(sent(id))),
-            Effect::AbortTooLate(id) => match self.waiting(id) {
-                Some(Waiting::Command { .. }) => self.end_command(id, Stop::Aborted),
-                Some(Waiting::Push { .. } | Waiting::Host(..)) | None => {
-                    self.tell_all(&Event::TooLate(sent(id)));
-                }
-            },
+            Effect::EndCommand { id, why } => self.end_command(id, why),
+            Effect::AbortTooLate(id) => self.tell_all(&Event::TooLate(sent(id))),
             Effect::RepairRecording(number) => self.repair(number, Duration::ZERO),
         }
         // A UI whose queue is full now has heard its last.
@@ -821,7 +814,7 @@ impl Hands {
         });
     }
 
-    /// Ends a host command if it runs, for this reason, and tells the UIs.
+    /// Ends a host command, unless that is under way, and tells the UIs.
     fn end_command(&mut self, id: rules::RequestId, why: Stop) {
         if let Some(Waiting::Command { running, .. }) = self.waiting(id)
             && let Some(running) = running.take()

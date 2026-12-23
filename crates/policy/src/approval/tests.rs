@@ -127,6 +127,7 @@ fn carried_out(effect: Effect) -> Option<(RequestId, Action)> {
         | Effect::Record(_)
         | Effect::Announce { .. }
         | Effect::CannotApprove { .. }
+        | Effect::EndCommand { .. }
         | Effect::AbortTooLate(_)
         | Effect::RepairRecording(_) => None,
     }
@@ -665,11 +666,21 @@ fn cp08_action_starts_after_its_abort_was_confirmed() {
 #[test]
 fn cp08_abort_of_a_running_action_is_confirmed() {
     for action in [push("main"), command("test")] {
+        let end = |id, why| vec![Effect::EndCommand { id, why }];
+        let is_push = matches!(action, Action::Push(_));
         let (mut state, id) = running(action);
         let too_late = vec![Effect::AbortTooLate(id)];
-        assert_eq!(step(&mut state, Event::AbortRequested(id)), too_late);
+        let (aborted, left) = if is_push {
+            (vec![Effect::AbortTooLate(id)], vec![])
+        } else {
+            (end(id, Stop::Aborted), end(id, Stop::Abandoned))
+        };
+        assert_eq!(step(&mut state, Event::AbortRequested(id)), aborted);
+        assert_eq!(step(&mut state, Event::RequesterGone(id)), left);
+        // It was done before it heard of that.
         assert_ne!(step(&mut state, finished(id, Outcome::Failed)), vec![]);
         assert_eq!(step(&mut state, Event::AbortRequested(id)), too_late);
+        assert_eq!(step(&mut state, Event::RequesterGone(id)), vec![]);
         assert_eq!(
             step(&mut state, Event::ResultRecorded(id)),
             vec![announce(id, Settlement::Completed(Outcome::Failed))]

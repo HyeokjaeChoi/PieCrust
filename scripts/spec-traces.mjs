@@ -74,7 +74,7 @@ function arms(states) {
     const isNow = event.tag === 'RecordingRepaired' ? same(event.value, failures)
       : same(event.value?.unknown, { '#bigint': `${request?.act.tag === 'OpenHost' ? 0 : unknown['#map'].length}` });
     const said = effects['#set'].map((e) =>
-      [e.tag, e.value.tag, e.value.settlement, e.value.conclusion, e.value.question?.unknown['#bigint'],
+      [e.tag, e.value.tag, e.value.settlement, e.value.conclusion, e.value.why, e.value.question?.unknown['#bigint'],
         e.value.question?.unanswered['#set'][0]]
         .map((part) => (typeof part === 'string' ? part : tag(part))).filter(Boolean).join(' '));
     return [[input.tag, tag(event), event.value?.answer?.tag, tag(event.value?.outcome), request?.act.tag,

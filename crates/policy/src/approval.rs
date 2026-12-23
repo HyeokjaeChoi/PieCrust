@@ -65,9 +65,8 @@
 //!   another event in between. What the harness asks after that is a new question to the user.
 //! - A UI gets each question once, and once more whenever the number of unknown results on it
 //!   changes. Give every connection its own [`UiId`].
-//! - A push or host command whose requester is gone ends here only if it has not started. One
-//!   that runs is the caller's: a push cannot be taken back, a host command is
-//!   [ended](Outcome::Cut).
+//! - A push whose requester is gone goes on if it has started: it cannot be taken back. A host
+//!   command that runs is [ended](Effect::EndCommand).
 //! - Limit how fast one session submits. A request that is submitted and left at once costs
 //!   every UI a [`Show`](Effect::Show) and an [`Announce`](Effect::Announce), as often as the
 //!   sandbox likes.
@@ -135,7 +134,8 @@ pub enum Answer {
 pub enum Outcome {
     Succeeded,
     Failed,
-    /// A host command that was ended before it was done, and nothing of it is left.
+    /// A host command that was [ended](Effect::EndCommand) before it was done, and nothing of
+    /// it is left.
     Cut(Stop),
 }
 
@@ -259,8 +259,15 @@ pub enum Effect {
         ui: UiId,
         id: RequestId,
     },
-    /// The action of this request has started. Whoever gets this ends a command that still runs.
-    /// The request goes on until its [`Event::ActionFinished`].
+    /// End this host command, which runs, with everything that it started. This can come twice,
+    /// and the first reason counts. The request goes on until its [`Event::ActionFinished`]: with
+    /// [`Outcome::Cut`], with another outcome if the command was done before, or with none.
+    EndCommand {
+        id: RequestId,
+        why: Stop,
+    },
+    /// The action of this request has started and cannot be taken back, or is done already. The
+    /// request goes on until its end is announced.
     AbortTooLate(RequestId),
     /// Each has a higher number than the one before. Only the report about the highest counts.
     RepairRecording(u64),
@@ -394,10 +401,12 @@ impl Approvals {
                 | None => vec![],
             },
             Event::AbortRequested(id) => match self.phase(id) {
-                Some(Phase::Running | Phase::RecordingResult(_)) => vec![Effect::AbortTooLate(id)],
-                Some(Phase::Pending | Phase::RecordingIntent(_) | Phase::Closing(_)) | None => {
-                    self.stop(id, Stop::Aborted)
-                }
+                Some(Phase::Running) if !self.is_command(id) => vec![Effect::AbortTooLate(id)],
+                Some(Phase::RecordingResult(_)) => vec![Effect::AbortTooLate(id)],
+                Some(
+                    Phase::Pending | Phase::RecordingIntent(_) | Phase::Closing(_) | Phase::Running,
+                )
+                | None => self.stop(id, Stop::Aborted),
             },
             Event::IntentRecorded(id) => self.intent_recorded(id),
             Event::IntentFailed(id) => {
@@ -576,15 +585,23 @@ impl Approvals {
         }
     }
 
-    /// Ends a request that has not started. Does nothing to any other.
+    fn is_command(&self, id: RequestId) -> bool {
+        let action = self.requests.get(&id).map(|r| &r.action);
+        matches!(action, Some(Action::HostCommand(_)))
+    }
+
+    /// Ends a request that has not started, or has the command ended that runs. A push that runs
+    /// is on its way.
     fn stop(&mut self, id: RequestId, stop: Stop) -> Vec<Effect> {
         let settlement = Settlement::Stopped(stop);
+        let is_command = self.is_command(id);
         match self.requests.get_mut(&id).map(|r| &mut r.phase) {
             Some(Phase::Pending) => self.settle(id, settlement),
             Some(phase @ Phase::RecordingIntent(_)) => {
                 *phase = Phase::Closing(stop);
                 vec![Effect::Announce { id, settlement }]
             }
+            Some(Phase::Running) if is_command => vec![Effect::EndCommand { id, why: stop }],
             Some(Phase::Closing(_) | Phase::Running | Phase::RecordingResult(_)) | None => vec![],
         }
     }
