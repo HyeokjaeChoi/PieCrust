@@ -3,7 +3,7 @@
 
 use piecrust_sandbox::{Brought, Commits, Kept, Landed, NotBrought};
 
-use crate::fixture::{Machine, Tried, finish, read_ready, said};
+use crate::fixture::{Machine, Tried, finish, ready, said};
 use crate::git::{NEXT, PLANT, REPOSITORY, TRICKS};
 
 impl Machine {
@@ -55,7 +55,7 @@ fn cp04_commit_of_the_session_does_not_reach_the_users_branch() -> Tried {
         "echo 1 > one; git add one; git commit -qm one; echo ready; read line
          echo changed > plain; git rm -q -f .env.example; git commit -qam two",
     )?;
-    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    ready(&mut running)?;
     // Once while the session runs, once after it.
     let first = bring_out(&mut commits)?;
     let state = "git log --format=%s; git status --porcelain";
@@ -152,13 +152,13 @@ fn cp04_branch_that_the_user_moved_is_moved_back() -> Tried {
         ("git switch -qc elsewhere", "", Kept::CheckedOutAnother),
         ("git checkout -q --detach", "", Kept::CheckedOutAnother),
         (
-            "git commit -q --amend -m reworded",
+            "git commit -q --amend --allow-empty -m reworded",
             "",
             Kept::MovedMeanwhile,
         ),
         (
             "true",
-            "git commit -q --amend -m rewritten;",
+            "git commit -q --amend --allow-empty -m rewritten;",
             Kept::NotAhead,
         ),
     ] {
@@ -316,7 +316,7 @@ fn cp04_bringing_commits_out_runs_code_on_the_host() -> Tried {
         machine.outside(NEXT)?;
         assert!(!machine.exists("ran"), "{name}, next command: {brought:?}");
         assert_eq!(
-            machine.host("git fsck 2>&1 | grep -v dangling; git config --list --local | grep e/run; find .git -type l; ls .git/hooks | grep -v sample; true")?,
+            machine.host("git fsck 2>&1 | grep -v dangling; git config --list --local | grep ws/e/; find .git -type l; ls .git/hooks | grep -v sample; true")?,
             "",
             "{name}"
         );

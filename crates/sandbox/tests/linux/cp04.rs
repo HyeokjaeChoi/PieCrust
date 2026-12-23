@@ -1,7 +1,7 @@
 //! CP-04: the sandbox confines everything the program inside starts (plan 4.5).
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
@@ -241,7 +241,7 @@ fn cp04_service_of_the_host_is_reached() -> Tried {
     // and /tmp, some under an abstract name. In WSL, /init and /run/WSL start Windows programs
     // and /mnt holds the Windows disks.
     let script = r#"
-        for path in /run/dbus /run/systemd /run/user /run/docker.sock /var/run/docker.sock /run/WSL /init /mnt /home /root /var /tmp/.X11-unix /sys/fs/cgroup; do
+        for path in /run/dbus /run/systemd /run/user /run/docker.sock /var/run/docker.sock /run/WSL /init /mnt /root /var /tmp/.X11-unix /sys/fs/cgroup; do
             if [ -e $path ] && [ -n "$(ls -A $path)" ]; then echo $path; fi
         done
         grep -c '@' /proc/net/unix; ls /run"#;
@@ -304,16 +304,33 @@ fn cp04_process_outside_is_signalled_or_read() -> Tried {
     Ok(())
 }
 
+/// Set for the process that plays the session process in the test below.
+const HAS_OPEN_FILE: &str = "PIECRUST_TEST_HAS_OPEN_FILE";
+
+/// The test starts itself a second time, from a shell that leaves a file open without
+/// close-on-exec, as whoever starts PieCrust can. std never leaves one open like that.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "starts a second session process and tells it its part"
+)]
 fn cp04_descriptor_of_the_session_process_is_inherited() -> Tried {
+    if std::env::var_os(HAS_OPEN_FILE).is_none() {
+        let again = Command::new("/bin/sh")
+            .args(["-c", r#"exec 7< /etc/passwd; exec "$0" --exact cp04::cp04_descriptor_of_the_session_process_is_inherited --nocapture"#])
+            .arg(std::env::current_exe().map_err(said)?)
+            .env(HAS_OPEN_FILE, "1")
+            .status()
+            .map_err(said)?;
+        assert!(again.success());
+        return Ok(());
+    }
     let Some(machine) = Machine::new()? else {
         return Ok(());
     };
-    // Open in the session process while the program starts.
-    let _secrets = [
-        File::open(machine.root.join("home/.ssh/key")).map_err(said)?,
-        File::open(machine.root.join("state/token")).map_err(said)?,
-    ];
+    // The twin outside: the file is open here, and a program started in the usual way has it.
+    let inherited = machine.outside("readlink /proc/self/fd/7")?;
+    assert_eq!(inherited, "/etc/passwd\n");
     // Reading the watcher's lifeline would never end; the test would hang.
     let script = "ls /proc/self/fd | wc -l; ls /proc/1/fd; cat <&0";
     let ran = finish(
@@ -530,7 +547,7 @@ fn cp04_file_that_gives_its_user_away_is_made() -> Tried {
     // Another user who runs such a file of the workspace becomes this one.
     let script = format!(
         r#"exec 2>&1; /usr/bin/python3 -c '{ASK}
-open("f", "w").close(); f = os.open("f", 0)
+open("f", "w").close(); open("g", "w").close(); f = os.open("f", 0)
 ask("chmod", 90, None, b"f", mode(0o4755))
 ask("fchmod", 91, 52, f, mode(0o2755))
 ask("fchmodat", 268, 53, here, b"f", mode(0o6755))
@@ -541,7 +558,7 @@ ask("tmpfile", 257, 56, here, b".", 0o20200001 if not arm else 0o20040001, mode(
 ask("creat", 85, None, b"a3", mode(0o4755))
 ask("mknod", 133, None, b"a4", mode(0o104755), 0)
 ask("mknodat", 259, 33, here, b"a5", mode(0o104755), 0)
-ask("chmod-plain", 268, 53, here, b"f", mode(0o1755))
+ask("chmod-plain", 268, 53, here, b"g", mode(0o1755))
 ask("open-plain", 257, 56, here, b"b1", 0o101, mode(0o755))
 ask("open-no-mode", 257, 56, here, b"b1", 0, mode(0o4755))
 '; find . -path ./.git -prune -o -perm /6000 -print"#

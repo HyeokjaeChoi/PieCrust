@@ -35,6 +35,8 @@ jobs:
           fallback: none
       - run: uname -a; ls -l /usr/bin/bwrap; bwrap --version; git --version; ls /etc/apparmor.d | grep -i bwrap || true
       - run: cargo nextest run --locked -p piecrust-sandbox --success-output never
+      - if: ${{ !cancelled() }}
+        run: cargo nextest run --locked -p piecrust-sandbox --stress-count 40 --status-level fail --success-output never -E 'test(cp08_)'
 
   sandbox-linux-restricted:
     runs-on: ubuntu-24.04
@@ -84,5 +86,5 @@ jobs:
           uname -a
           bwrap --version
           # One at a time: a test that stops everything it has started may not meet another.
-          CI=1 cargo test --locked -p piecrust-sandbox -- --test-threads=1 </dev/null
+          CI=1 timeout 600 cargo test --locked -p piecrust-sandbox -- --test-threads=1 </dev/null
           EOF

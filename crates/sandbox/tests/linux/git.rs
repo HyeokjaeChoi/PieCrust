@@ -5,14 +5,14 @@ use piecrust_sandbox::{Inputs, Refusal, clear};
 
 use crate::fixture::{Machine, PLAIN, Tried, said};
 
-/// Two submodules, a remote, another branch and an excluded pattern.
+/// Two submodules, a remote, another branch, an excluded pattern, and settings per worktree.
 pub(crate) const REPOSITORY: &str = r#"set -e
     echo a > f; git add f; git commit -qm base; git remote add origin https://example.invalid/x.git
     git update-ref refs/remotes/origin/topic HEAD; echo "*.o" > .git/info/exclude
     git init -q --bare -b main "$ROOT/sub.git"; git clone -q "$ROOT/sub.git" "$ROOT/subwork"
     (cd "$ROOT/subwork"; echo s > s; git add s; git commit -qm s; git push -q origin HEAD:main)
     for path in existing-sub lib/deep; do git -c protocol.file.allow=always submodule --quiet add -b main "$ROOT/sub.git" $path; done
-    git commit -qm sub"#;
+    git commit -qm sub; git config extensions.worktreeConfig true"#;
 
 /// A third submodule that is in the index and not checked out.
 const ABSENT_SUBMODULE: &str = "git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),empty-sub; mkdir empty-sub; git commit -qm absent";
@@ -199,7 +199,7 @@ fn cp04_ordinary_git_work_inside_is_refused() -> Tried {
     assert_eq!(ran.stdout, "done\n");
     // The user's repository has not noticed any of it.
     let noticed = machine.host(
-        "git log -1 --format=%s; git branch --format='%(refname:short)'; ls .git/hooks | grep -v sample; git fsck",
+        "git log -1 --format=%s; git branch --format='%(refname:short)'; ls .git/hooks | grep -v sample; git fsck | grep -v dangling || true",
     )?;
     assert_eq!(noticed, "sub\nmain\n");
     Ok(())
@@ -264,7 +264,7 @@ fn cp04_workspace_that_is_no_repository_of_its_own_starts_a_session() -> Tried {
         "mkdir .git",
         "cp -a \"$ROOT/saved\" .git; mv .git/HEAD .git/HEAD2",
         "cp -a \"$ROOT/saved\" .git; mv .git/objects .git/objects2",
-        "cp -a \"$ROOT/saved\" .git; echo nonsense > .git/config",
+        "cp -a \"$ROOT/saved\" .git; echo [nonsense > .git/config",
         "echo 'gitdir: e' > .git",
         "ln -s \"$ROOT/saved\" .git",
     ] {

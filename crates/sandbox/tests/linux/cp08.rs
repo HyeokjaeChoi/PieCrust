@@ -14,7 +14,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
 use piecrust_sandbox::Ended;
 
-use crate::fixture::{Machine, REACH, Tried, greet, inputs, port, read_ready, said};
+use crate::fixture::{Machine, REACH, Tried, greet, inputs, port, read_ready, ready, said};
 
 /// Descendants that an ended parent does not take along: one that ignores signals, one in its
 /// own process group, one in its own session after a double fork, one that is stopped, and a
@@ -142,7 +142,7 @@ fn cp08_descendant_outlives_an_ended_session() -> Tried {
     };
     let alive = named_pipe(&machine, "ws/alive")?;
     let mut running = machine.start(&machine.policy("")?, DESCENDANTS)?;
-    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    ready(&mut running)?;
     let alive = File::open(alive).map_err(said)?;
 
     // The shell is killed: 128 + SIGKILL.
@@ -160,7 +160,7 @@ fn cp08_program_that_exits_leaves_descendants() -> Tried {
     // The same descendants, but the shell does not wait for them: it exits with 7.
     let script = DESCENDANTS.replace("wait", "read line; exit 7");
     let mut running = machine.start(&machine.policy("")?, &script)?;
-    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    ready(&mut running)?;
     let alive = File::open(alive).map_err(said)?;
 
     running
@@ -185,7 +185,7 @@ fn cp08_stopped_watcher_holds_the_session_process() -> Tried {
     };
     let alive = named_pipe(&machine, "ws/alive")?;
     let mut running = machine.start(&machine.policy("")?, DESCENDANTS)?;
-    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    ready(&mut running)?;
     let alive = File::open(alive).map_err(said)?;
     // Nothing inside can do this. Somebody outside stops every process of the sandbox, the
     // watcher and `bwrap` among them: all children of this process, and theirs.
@@ -211,7 +211,7 @@ fn cp08_way_out_stays_open_after_the_session() -> Tried {
         port(&machine.proxy)?
     );
     let mut running = machine.start(&machine.policy("")?, &script)?;
-    let before = read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    let before = ready(&mut running)?;
     assert_eq!(before, "hello\nready\n");
     let socket = machine
         .root

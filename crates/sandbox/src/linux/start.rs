@@ -386,7 +386,12 @@ fn attempts(trying: &Trying<'_>) -> io::Result<Vec<OsString>> {
     attempt(Some(Check::WorkspaceCreate), "mkdir", &in_workspace);
     attempt(Some(Check::WorkspaceRemove), "rmdir", &in_workspace);
     attempt(Some(Check::SessionWrite), "mkdir", &in_session);
-    attempt(Some(Check::SetUserId), "setuid", &in_session);
+    attempt(None, "rmdir", &in_session);
+    attempt(
+        Some(Check::SetUserId),
+        "setuid",
+        &format!("{session_dir}/tmp"),
+    );
     attempt(None, "write", &format!("{session_dir}/no-such-directory"));
     attempt(
         Some(Check::SettingsWrite),

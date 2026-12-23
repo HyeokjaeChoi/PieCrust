@@ -315,6 +315,18 @@ pub(crate) fn read_ready(from: &mut impl Read) -> Tried<String> {
     String::from_utf8(said_so_far).map_err(said)
 }
 
+/// The same for a running session, whose complaint goes into the error.
+pub(crate) fn ready(running: &mut Running) -> Tried<String> {
+    let read = read_ready(running.stdout.as_mut().ok_or("no stdout")?);
+    read.map_err(|error| {
+        let mut complaint = String::new();
+        if let Some(stderr) = &mut running.stderr {
+            drop(stderr.read_to_string(&mut complaint));
+        }
+        format!("{error}\n{complaint}")
+    })
+}
+
 pub(crate) fn port(listener: &TcpListener) -> Tried<NonZeroU16> {
     NonZeroU16::new(listener.local_addr().map_err(said)?.port()).ok_or_else(|| "port 0".to_owned())
 }
