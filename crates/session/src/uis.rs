@@ -68,8 +68,11 @@ pub(crate) struct Served {
     next: u64,
     /// When the last UI left, or when the session began.
     alone_since: Instant,
-    /// A UI is about to come: the one that started this process, or one that was cut.
+    /// Nobody has come yet, not even the UI that started this process.
     awaited: bool,
+    /// A UI was cut, and may come back late. Nobody can tell which of those that come it is, so
+    /// this stays.
+    cut: bool,
     /// How long a run goes on without any UI.
     unattended: Duration,
     /// Nobody comes in any more, and the last events are on their way.
@@ -99,6 +102,7 @@ impl Served {
             next: 0,
             alone_since: Instant::now(),
             awaited: true,
+            cut: false,
             unattended,
             ending: false,
             held: Arc::new(held),
@@ -165,7 +169,7 @@ impl Served {
         }
         let patience = match turn {
             Turn::Waiting | Turn::Running | Turn::Stopping => self.unattended,
-            Turn::Idle | Turn::Ended if self.awaited => COMING_UI,
+            Turn::Idle | Turn::Ended if self.awaited || self.cut => COMING_UI,
             Turn::Idle | Turn::Ended => Duration::ZERO,
         };
         Some(self.alone_since + patience)
@@ -200,7 +204,7 @@ impl Served {
             let takes = room && bytes.as_ref().is_some_and(|bytes| ui.takes(bytes));
             if !takes {
                 ui.task.abort();
-                self.awaited = true;
+                self.cut = true;
             }
             takes
         });
