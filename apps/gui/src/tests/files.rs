@@ -7,6 +7,8 @@ use piecrust_testkit::replay::found;
 
 use super::*;
 
+const FROM_INSIDE: &str = "샌드박스 안에서 온 내용입니다";
+
 fn path(path: &str) -> FilePath {
     FilePath::new(path).unwrap()
 }
@@ -48,7 +50,7 @@ fn cp12_gui_file_cannot_be_found_read_or_named_in_a_message() {
     // Room for the tree and the file, and for one of them.
     for size in [(2400.0, 900.0), WIDE, SMALL] {
         let mut ui = Ui::with_files(size);
-        assert!(ui.shows("폴더를 읽는 중입니다") && !ui.shows("안에서 알려 온"));
+        assert!(ui.shows("폴더를 읽는 중입니다") && !ui.shows(FROM_INSIDE));
         assert_eq!(ui.answer(), [Ask::Files, Ask::Folders(vec![path("")])]);
         for name in [
             "docs, 변경 있음",
@@ -66,7 +68,7 @@ fn cp12_gui_file_cannot_be_found_read_or_named_in_a_message() {
         assert!(ui.shows("파일을 읽는 중입니다"));
         let file = Ask::File(path("src/parser/expression.rs"));
         assert_eq!(ui.answer(), std::slice::from_ref(&file));
-        assert!(ui.shows("use crate::lexer::{Lexer, Token};") && ui.shows(" 3"));
+        assert!(ui.shows("//! 토큰을 식으로 읽는다") && ui.shows(" 1") && ui.shows(FROM_INSIDE));
         assert!(!ui.shows("파일을 읽는 중입니다"));
         // What a run changed comes by itself, and only what is on the page is asked for.
         ui.events([Event::RunStarted, Event::RunSettled]);
@@ -98,6 +100,11 @@ fn cp12_gui_search_misses_what_is_being_typed() {
     ui.press(Key::Escape);
     assert!(ui.names("button").contains(&"docs, 변경 있음".into()));
     ui.write("노트");
+    // Escape takes back only the letter that is being composed.
+    ui.window.ime(Ime::Preedit("가".into(), None, Vec::new()));
+    ui.press(Key::Escape);
+    ui.window.ime(Ime::Preedit(String::new(), None, Vec::new()));
+    ui.settle();
     ui.press(Key::Enter);
     assert_eq!(ui.answer(), [Ask::File(path("docs/설계 노트.md"))]);
     ui.click("button", "대화에 넣기");

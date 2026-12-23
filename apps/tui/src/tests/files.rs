@@ -53,11 +53,12 @@ fn cp12_file_cannot_be_found_read_or_named_in_a_message() {
         "{}",
         ui.screen()
     );
-    assert!(!ui.screen().contains("안에서 알려 온"), "{}", ui.screen());
+    assert!(!ui.screen().contains("안에서 온 내용"), "{}", ui.screen());
     let all = [Ask::Files, Ask::Folders(vec![path("")])];
     assert_eq!(ui.answer(), all);
     assert_eq!(ui.picked(), "▸ .github");
     let screen = ui.screen();
+    assert!(screen.contains("안에서 온 내용"), "{screen}");
     for line in ["▸ src  변경 있음", ".env  git 무시", "latest  link"] {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }
@@ -70,6 +71,9 @@ fn cp12_file_cannot_be_found_read_or_named_in_a_message() {
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Right, NONE);
     assert_eq!(ui.answer(), [Ask::Folders(vec![path("src/parser")])]);
+    // Once more does not close it.
+    ui.key(KeyCode::Right, NONE);
+    assert_eq!(ui.picked(), "▾ parser  변경 있음");
     ui.key(KeyCode::Down, NONE);
     assert_eq!(ui.picked(), "expression.rs  고침");
     ui.open();
@@ -205,6 +209,16 @@ fn cp12_long_tree_file_or_line_cannot_be_read_to_its_end() {
     ui.key(KeyCode::Up, NONE);
     ui.key(KeyCode::Home, NONE);
     assert!(ui.screen().contains("  1  "), "{}", ui.screen());
+    // The next file begins at its beginning.
+    ui.key(KeyCode::End, NONE);
+    ui.key(KeyCode::Right, NONE);
+    ui.key(KeyCode::Esc, NONE);
+    ui.key(KeyCode::Up, NONE);
+    ui.open();
+    let text = Text::new(&lines);
+    let file = Found::File(path("f298"), Ok(File::Text { text, cut: None }));
+    ui.update(Update::Found(Ask::File(path("f298")), file));
+    assert!(ui.screen().contains("  1  줄 1"), "{}", ui.screen());
 }
 
 #[test]
