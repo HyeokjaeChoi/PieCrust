@@ -432,7 +432,9 @@ pub(crate) fn cp04_commit_fails_where_nothing_tells_git_who_makes_it() -> Tried 
          git config user.name x; git config user.email x@example.com
          git commit -q --allow-empty -m told; git log -1 --format='%s %an %ae %cn'",
     )?;
-    same("inside", &*ran.stdout, "nobody\ntold x x@example.com x\n")?;
+    // On macOS git says first that it cannot read a file in `/etc`.
+    let committed = ran.stdout.ends_with("nobody\ntold x x@example.com x\n");
+    check(committed, "inside", &ran.stdout)?;
     check(
         landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
         "what came out",
