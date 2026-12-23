@@ -32,6 +32,7 @@ const SMALL: (f32, f32) = (480.0, 520.0);
 const FRAME: f64 = 1.0 / 60.0;
 
 struct Ui {
+    size: (f32, f32),
     window: Runtime<App>,
     updates: SyncSender<Option<Update>>,
     commands: Receiver<Command>,
@@ -48,6 +49,7 @@ impl Ui {
         let (sender, commands) = sync_channel(4);
         let window = window(Inbox::Open(inbox), sender).headless_runtime(size, Env::new(dark, 1.0));
         let mut ui = Self {
+            size,
             window,
             updates,
             commands,
@@ -137,6 +139,8 @@ impl Ui {
                     .clone()
                     .or_else(|| element.accessible_name.clone())
             })
+            // rune puts these around paths and numbers. It does not copy them.
+            .map(|text| text.replace(['\u{2066}', '\u{2069}'], ""))
             .collect()
     }
 

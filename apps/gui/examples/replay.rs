@@ -85,6 +85,7 @@ impl Fake {
         Ok(effects)
     }
 
+    #[expect(clippy::print_stdout, reason = "scripts/open-window.mjs waits for it")]
     fn serve(&mut self, from_ui: &Receiver<Command>) -> Result<(), SendError<Update>> {
         loop {
             let command = if self.answer.is_empty() {

@@ -52,6 +52,10 @@ disallowed-methods = [
   { path = "std::path::Path::symlink_metadata", reason = "a UI opens no files" },
   { path = "std::path::Path::try_exists", reason = "a UI opens no files" },
   { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "a UI opens no connection" },
+  # The model writes the addresses.
+  { path = "rune::El::href", reason = "opens without asking" },
+  { path = "rune::Tx::open_url", reason = "only the dialog that shows the address opens it" },
+  { path = "rune::Tx::open_url_same_tab", reason = "only the dialog that shows the address opens it" },
 ]
 await-holding-invalid-types = [
   { path = "tokio::sync::MutexGuard", reason = "do not hold a lock across .await" },

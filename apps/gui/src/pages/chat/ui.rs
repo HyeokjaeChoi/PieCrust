@@ -5,9 +5,9 @@ use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
 use super::model::{Chat, Connection, LONG_PROMPT};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_UP, Button, ButtonVariant, Color, El, GrowthSpec, Icon, IconButtonVariant, Kit,
-    LiveRegion, STOP, ScrollSpec, TextArea, Tx, col, disclosure, el, glyphs, icon_button, label,
-    lines, mark, paragraph, prose, row, tag,
+    ARROW_UP, Button, ButtonVariant, Color, El, GrowthSpec, Icon, IconButtonVariant, Key, KeyEvent,
+    Kit, LiveRegion, STOP, ScrollSpec, TextArea, Tx, col, disclosure, el, glyphs, icon_button,
+    label, lines, mark, paragraph, prose, row, tag,
 };
 use crate::shared::link::Command;
 use crate::shared::{Port, Request};
@@ -62,9 +62,9 @@ fn measured(content: El) -> El {
 
 fn empty(chat: &Chat, k: &Kit) -> El {
     let (title, below) = match chat.connection {
-        Connection::Starting => ("세션 프로세스에 붙는 중", ""),
+        Connection::Starting => ("연결하는 중", ""),
         Connection::Lost => ("세션 프로세스와 연결이 끊겼습니다", chat.workspace()),
-        Connection::Up => ("무엇을 만들까요?", chat.workspace()),
+        Connection::Up => ("새 대화입니다", chat.workspace()),
     };
     col()
         .w_full()
@@ -88,6 +88,8 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         .gap(S2)
         .selection_group(true)
         .caret_browsing(true)
+        .role("log")
+        .label("대화 기록")
         .growth(GrowthSpec::default())
         .virtual_rows::<S>(
             chat.items.len(),
@@ -109,9 +111,6 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
     });
     col()
         .key(TRANSCRIPT)
-        .role("log")
-        .label("대화 기록")
-        .focusable(true)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -307,18 +306,30 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
         .label("메시지")
         .placeholder(match chat.session.turn() {
             Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
-            _ => "메시지를 입력하고 Enter로 보내세요",
+            Turn::Stopping => "멈추는 중입니다",
+            Turn::Ended => "끝난 세션입니다. 다른 세션을 고르세요",
+            Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
         })
         .width(None)
         .auto_grow(theme::INPUT_ROWS.0, theme::INPUT_ROWS.1)
         .on_edit(move |state: &mut S| &mut get_mut(state).draft)
         .on_submit(submit)
+        // The input would only give up the keyboard.
+        .on_key_preview(move |state: &mut S, key: &KeyEvent, tx: &mut Tx| {
+            let chat = (port.get)(state);
+            let stops = key.key == Key::Escape && chat.is_busy();
+            // While the input method composes, Esc is for it.
+            if stops && !chat.draft.is_composing() {
+                (port.ask)(state, Request::Send(Command::Abort), tx);
+            }
+            stops
+        })
         .build(k)
         // The edge that rune gives it can hardly be seen.
         .border(1.0, k.c.border_strong)
         .key(PROMPT);
     let button = if chat.is_busy() && chat.draft.text.trim().is_empty() {
-        icon_button(&STOP, "작업 멈추기").on_press(move |state: &mut S, tx: &mut Tx| {
+        icon_button(&STOP, "작업 중단").on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::Send(Command::Abort), tx);
         })
     } else {
@@ -346,11 +357,15 @@ fn status(chat: &Chat, k: &Kit) -> El {
         (Connection::Lost, _) => "연결 끊김".into(),
         (Connection::Starting, _) => "연결하는 중".into(),
         (_, Turn::Idle) => String::new(),
-        (_, Turn::Waiting) => "모델의 답을 기다리는 중".into(),
+        (_, Turn::Waiting) => "시작하는 중".into(),
         (_, Turn::Running) if chat.seconds == 0 => "작업 중".into(),
-        (_, Turn::Running) => format!("작업 중 {}초", chat.seconds),
+        (_, Turn::Running) if chat.seconds < 60 => format!("작업 중 {}초", chat.seconds),
+        (_, Turn::Running) => {
+            let (minutes, seconds) = (chat.seconds / 60, chat.seconds % 60);
+            format!("작업 중 {minutes}분 {seconds}초")
+        }
         (_, Turn::Stopping) => "멈추는 중".into(),
-        (_, Turn::Ended) => "끝난 세션입니다. 다른 세션을 고르세요".into(),
+        (_, Turn::Ended) => "끝난 세션".into(),
     };
     let busy = !matches!(chat.session.turn(), Turn::Idle | Turn::Ended);
     let (words, color) = match chat.note {

@@ -12,12 +12,12 @@ fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
     assert_eq!(
         entries,
         [
-            "파서를 고쳐 줘, 실행 중, 5분 전, 붙기",
-            "(빈 대화), 끝남, 2일 전, 다시 열기",
-            "문구를 다듬어 줘, 끝남, 3시간 전, 다시 열기",
+            "파서를 고쳐 줘, 실행 중, 5분 전",
+            "(빈 대화), 끝남, 2일 전",
+            "문구를 다듬어 줘, 끝남, 3시간 전",
         ]
     );
-    ui.click("button", "문구를 다듬어 줘, 끝남, 3시간 전, 다시 열기");
+    ui.click("button", "문구를 다듬어 줘, 끝남, 3시간 전");
     assert_eq!(ui.sent(), [Command::OpenSession("b".into())]);
 }
 
@@ -37,7 +37,7 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
         workspace: Text::new("~/work/parser"),
         session: Box::default(),
     });
-    assert_eq!(ui.names("textbox"), ["메시지"]);
+    assert_eq!(inputs(&ui), ["메시지"]);
 }
 
 #[test]
@@ -74,12 +74,12 @@ fn cp12_gui_window_of_some_size_hides_the_way_back() {
         let mut ui = Ui::after((width, 520.0), fixtures::short_session());
         ui.open_all();
         assert!(ui.shows("src/file0.rs"), "{width}");
-        let covered = ui.names("textbox").is_empty();
+        let covered = inputs(&ui).is_empty();
         assert_eq!(covered, width < 1200.0, "{width}");
         if covered {
-            ui.click("button", "대화로");
+            ui.click("button", "돌아가기");
         }
-        assert_eq!(ui.names("textbox"), ["메시지"], "{width}");
+        assert_eq!(inputs(&ui), ["메시지"], "{width}");
         // Nothing leaves the window.
         for element in ui.window.elements() {
             let [x, _, w, _] = element.rect;
@@ -104,8 +104,8 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
     }
     for name in [
         "세션 목록",
-        "파서를 고쳐 줘, 실행 중, 5분 전, 붙기",
-        "단축키",
+        "파서를 고쳐 줘, 실행 중, 5분 전",
+        "도움말",
         "바뀐 내용",
         "대화 기록",
         "생각",
@@ -138,23 +138,55 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         let mut ui = Ui::with(WIDE, dark, session);
         ui.open_all();
         let elements = ui.window.elements();
+        // Everything below, from the window up. Its tints are translucent.
         let ground = |path: &str| {
-            let below = elements.iter().filter(|other| {
-                other.fill.a > 0.99
-                    && (path == other.path || path.starts_with(&format!("{}/", other.path)))
-            });
-            below.max_by_key(|other| other.path.len()).unwrap().fill
+            let mut below: Vec<_> = elements
+                .iter()
+                .filter(|other| path == other.path || path.starts_with(&format!("{}/", other.path)))
+                .collect();
+            below.sort_by_key(|other| other.path.len());
+            below
+                .into_iter()
+                .map(|other| other.fill)
+                .reduce(over)
+                .unwrap()
         };
-        let mut checked = 0;
+        let (mut checked, mut faint) = (0, Vec::new());
         for element in elements.iter().filter(|element| element.text.is_some()) {
             let ratio = contrast(element.text_color.unwrap(), ground(&element.path));
-            assert!(ratio >= 4.5, "{ratio} dark {dark}: {element:#?}");
+            if ratio < 4.5 {
+                faint.push((ratio, &element.path, &element.text));
+            }
             checked += 1;
         }
         assert!(checked > 40);
-        let input = ui.window.find_by_role("textbox", "메시지").unwrap();
-        let edge = input.border_color.unwrap();
-        assert!(contrast(edge, ground("")) >= 3.0, "{input:#?}");
+        assert!(faint.is_empty(), "dark {dark}: {faint:#?}");
+        // The frame of the input has its role too, and the border.
+        let edges: Vec<f32> = elements
+            .iter()
+            .filter(|element| element.role == "textbox")
+            .filter_map(|element| Some(contrast(element.border_color?, ground(&element.path))))
+            .collect();
+        assert!(
+            !edges.is_empty() && edges.iter().all(|edge| *edge >= 3.0),
+            "{edges:?}"
+        );
+    }
+}
+
+/// The input is the only one with this name. Its frame has the role too.
+fn inputs(ui: &Ui) -> Vec<String> {
+    let names = ui.names("textbox");
+    names.into_iter().filter(|name| !name.is_empty()).collect()
+}
+
+fn over(below: Color, top: Color) -> Color {
+    let mix = |below: f32, top_lane: f32| below + (top_lane - below) * top.a;
+    Color {
+        r: mix(below.r, top.r),
+        g: mix(below.g, top.g),
+        b: mix(below.b, top.b),
+        a: 1.0,
     }
 }
 

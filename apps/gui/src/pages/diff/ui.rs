@@ -1,11 +1,18 @@
 use super::model::Diff;
 use crate::shared::kit::theme::{self, S2, S3};
 use crate::shared::kit::{
-    Button, ButtonVariant, DiffLabel, DiffMode, DiffView, El, FileStatus, Kit, LineKind, Tx, col,
-    label, paragraph, row, tag,
+    Button, ButtonVariant, DiffLabel, DiffLook, DiffMode, DiffView, El, FileStatus, Kit, LineKind,
+    Tx, col, label, paragraph, row, tag,
 };
 use crate::shared::link::Command;
 use crate::shared::{Port, Request};
+
+const PAGE: &str = "diff-page";
+
+/// Gives the keyboard to the first control of the page.
+pub(crate) fn focus(tx: &mut Tx) {
+    tx.focus_next_in(PAGE, true);
+}
 
 /// `state` holds the diff. `width` is what the page has. With `covers` it hides the
 /// conversation: it needs a way back, and its bar starts that far from the edge.
@@ -18,7 +25,7 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let diff = (port.get)(state);
     let page = col()
-        .key("diff-page")
+        .key(PAGE)
         .role("region")
         .label("바뀐 내용")
         .w_full()
@@ -59,7 +66,14 @@ pub(crate) fn view<S: 'static>(
     .focusable(true)
     .header_height(theme::BAR)
     .labels(|label| korean(&label))
-    .build(state, k);
+    // rune mixes in the hue of the line and gets to 4.45:1.
+    .look(
+        DiffLook::from_kit(k)
+            .added_number(k.c.text_muted)
+            .removed_number(k.c.text_muted),
+    )
+    .build(state, k)
+    .label("바뀐 줄");
     page.child(col().w_full().grow(1.0).min_h(0.0).child(lines))
 }
 
@@ -75,7 +89,7 @@ fn head<S: 'static>(
             .variant(ButtonVariant::Ghost)
             .press_on_return(true)
     };
-    let back = quiet("대화로")
+    let back = quiet("돌아가기")
         .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Leave, tx));
     let split = diff.state.mode() == DiffMode::Split;
     let columns = quiet(if split {

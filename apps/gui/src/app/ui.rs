@@ -19,7 +19,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.focus_ring(theme::RING, theme::RING, k.c.border_focus);
     let (width, _) = cx.window_size();
     let narrow = width < theme::TWO_COLUMNS;
-    app.narrow.set(narrow);
+    app.width.set(width);
     // macOS draws the buttons of the window over the bar.
     let inset = cx.titlebar_inset().max(theme::S1) + S2;
 
@@ -84,7 +84,7 @@ fn bar(inset: f32) -> El {
 }
 
 fn sidebar_button(app: &App, k: &Kit) -> El {
-    let narrow = app.narrow.get();
+    let narrow = app.width.get() < theme::TWO_COLUMNS;
     icon_button(&SIDEBAR, "세션 목록")
         .shortcut(KEYS[0])
         .expanded(if narrow {
@@ -93,13 +93,13 @@ fn sidebar_button(app: &App, k: &Kit) -> El {
             app.layout.sidebar
         })
         .press_on_return(true)
-        .on_press(move |app: &mut App, tx: &mut Tx| app.show_sessions(narrow, tx))
+        .on_press(App::show_sessions)
         .build(k)
 }
 
 fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
     let title = tag("세션", theme::UI_STRONG, k.c.text_base);
-    let help = quiet("단축키")
+    let help = quiet("도움말")
         .variant(ButtonVariant::Ghost)
         .shortcut(KEYS[2])
         .on_press(|app: &mut App| app.dialog = Some(Dialog::Shortcuts));
@@ -130,6 +130,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, button: bool) -> El {
         .press_on_return(true)
         .on_press(move |app: &mut App, tx: &mut Tx| app.show_diff(!shown, tx));
     col()
+        .key("conversation")
         .h_full()
         .min_h(0.0)
         .fill(k.c.bg_base)
@@ -145,6 +146,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, button: bool) -> El {
 
 fn changes(app: &App, k: &Rc<Kit>, width: f32, covers: Option<f32>) -> El {
     col()
+        .key("changes")
         .h_full()
         .min_h(0.0)
         .w(width)
@@ -161,6 +163,7 @@ fn close(app: &mut App, tx: &mut Tx) {
 }
 
 /// The model chose the address and its words, so the whole address is shown before it is opened.
+#[expect(clippy::disallowed_methods, reason = "this is the dialog that asks")]
 fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
     let target = address.to_owned();
     let buttons = row()
@@ -211,11 +214,11 @@ fn shortcuts(k: &Kit, layers: &mut Vec<El>) {
     let rows = [
         ("Enter", "보내기"),
         ("Shift+Enter", "줄바꿈"),
-        ("Esc", "작업 멈추기"),
+        ("Esc", "작업 중단"),
         ("Page Up, Page Down", "대화 넘기기"),
         (KEYS[0], "세션 목록"),
         (KEYS[1], "바뀐 내용"),
-        (KEYS[2], "단축키"),
+        (KEYS[2], "도움말"),
     ];
     let rows = rows.map(|(keys, does)| {
         row()
@@ -224,7 +227,7 @@ fn shortcuts(k: &Kit, layers: &mut Vec<El>) {
             .child(tag(keys, theme::UI, k.c.text_muted).w(theme::KEYS))
             .child(label(does, theme::UI, k.c.text_base))
     });
-    Card::new("shortcuts", "단축키")
+    Card::new("shortcuts", "도움말")
         .open(true)
         .fit()
         .body_padded(true)

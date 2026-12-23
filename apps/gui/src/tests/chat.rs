@@ -40,10 +40,10 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
 fn cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read() {
     let mut ui = Ui::after(USUAL, fixtures::long_session(40));
     assert!(ui.shows("답 39.11"));
-    assert!(!ui.shows("질문 0"), "rows out of sight are not built");
+    assert!(!ui.shows("답 0.0 "), "rows out of sight are not built");
     let mut seen: Vec<String> = ui.texts();
     for _ in 0..200 {
-        if ui.shows("질문 0") {
+        if ui.shows("답 0.0 ") {
             break;
         }
         ui.press(Key::PageUp);
@@ -115,7 +115,7 @@ fn cp12_gui_korean_input_is_changed_or_sent_too_early() {
 
 #[test]
 fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
-    let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    let mut ui = Ui::after(WIDE, fixtures::stream_without_breaks(1));
     ui.write("하나");
     ui.press(Key::Enter);
     // It waits for its turn.
@@ -147,8 +147,6 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     }
     ui.press(Key::Enter);
     drop(ui.sent());
-    ui.window.click_by_role("textbox", "메시지");
-    ui.settle();
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("셋".into())]);
 
@@ -166,16 +164,16 @@ fn cp12_gui_work_cannot_be_stopped() {
     let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(3));
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), [Command::Abort]);
-    ui.click("button", "작업 멈추기");
-    assert_eq!(ui.sent(), [Command::Abort]);
     // Esc ends the composition first.
     ui.window
         .ime(Ime::Preedit("하".into(), Some((3, 3)), Vec::new()));
     ui.settle();
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
-    // Nothing runs, so there is nothing to stop.
     ui.window.ime(Ime::Preedit(String::new(), None, Vec::new()));
+    ui.click("button", "작업 중단");
+    assert_eq!(ui.sent(), [Command::Abort]);
+    // Nothing runs, so there is nothing to stop.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
@@ -184,10 +182,10 @@ fn cp12_gui_work_cannot_be_stopped() {
 #[test]
 fn cp12_gui_state_of_the_work_goes_unnoticed() {
     let mut ui = Ui::new(USUAL);
-    let status = |ui: &Ui| ui.names("status").concat() + &ui.texts().join("\n");
+    let status = |ui: &Ui| ui.texts().join("\n");
     let mut prompt = fixtures::prompt("시작").into_iter();
-    ui.events(prompt.by_ref().take(2));
-    assert!(status(&ui).contains("모델의 답을 기다리는 중"));
+    ui.events(prompt.by_ref().take(1));
+    assert!(status(&ui).contains("시작하는 중"));
     ui.events(prompt);
     for _ in 0..180 {
         ui.window.frame(FRAME);
@@ -219,11 +217,11 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
     ui.settle();
     ui.chord(Key::Command('a'), COMMAND);
     ui.chord(Key::Command('c'), COMMAND);
-    let copied = clipboard.text().unwrap().to_string();
-    for expected in [
-        "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.",
-        r"원인은 split('\n')이 Windows",
-    ] {
-        assert!(copied.contains(expected), "{copied}");
-    }
+    // Neither what is folded nor anything that cannot be seen.
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.\n\n\
+         원인은 split('\\n')이 Windows 줄바꿈의 \\r을 남긴 것입니다.\n\n\
+         src/parser.rs에서 lines()로 바꿨고, 이제 테스트 셋이 모두 통과합니다."
+    );
 }

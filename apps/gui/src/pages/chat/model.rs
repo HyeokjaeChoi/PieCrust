@@ -174,7 +174,7 @@ impl Chat {
     }
 
     pub(crate) fn sent(&mut self) {
-        self.draft = TextEdit::default();
+        self.draft.clear();
         self.note = None;
     }
 

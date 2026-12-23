@@ -4,4 +4,4 @@ mod model;
 mod ui;
 
 pub(crate) use model::Diff;
-pub(crate) use ui::view;
+pub(crate) use ui::{focus, view};

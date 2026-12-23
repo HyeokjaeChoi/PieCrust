@@ -84,15 +84,15 @@ fn entry<S: 'static>(k: &Kit, entry: &SessionEntry, age: &str, port: Port<S, Ses
     let prompt = entry.first_prompt.as_str();
     let prompt = prompt.lines().find(|line| !line.trim().is_empty());
     let prompt = prompt.unwrap_or("(빈 대화)");
-    let (state, color, does) = if entry.running {
-        ("실행 중", k.c.info.fg, "붙기")
+    let (state, color) = if entry.running {
+        ("실행 중", k.c.info.fg)
     } else {
-        ("끝남", k.c.text_muted, "다시 열기")
+        ("끝남", k.c.text_muted)
     };
     let id = entry.id.clone();
     col()
         .role("button")
-        .label(format!("{prompt}, {state}, {age}, {does}"))
+        .label(format!("{prompt}, {state}, {age}"))
         .focusable(true)
         .press_on_return()
         .w_full()

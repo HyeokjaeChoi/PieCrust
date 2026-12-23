@@ -28,5 +28,7 @@ pub(crate) fn prose<S: 'static>(
         .on_link_tx(link)
         .on_link_key(())
         .build(k)
+        // A part of the whole conversation, so that a selection goes on into the next message.
+        .selection_group(false)
         .w_full()
 }

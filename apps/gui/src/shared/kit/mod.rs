@@ -23,7 +23,8 @@ pub(crate) use rune::{
     TextEdit, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
-    DiffLabel, DiffMode, DiffState, DiffView, FileDiff, FileStatus, LineKind, PreparedDiff, parse,
+    DiffLabel, DiffLook, DiffMode, DiffState, DiffView, FileDiff, FileStatus, LineKind,
+    PreparedDiff, parse,
 };
 pub(crate) use rune_kit::{
     Button, ButtonVariant, Dialog, IconButtonVariant, Kit, TextArea, glyphs,

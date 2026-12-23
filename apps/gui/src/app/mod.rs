@@ -10,9 +10,9 @@ use std::time::SystemTime;
 pub(crate) use inbox::Inbox;
 
 use crate::pages::chat::{self, Chat};
-use crate::pages::diff::Diff;
+use crate::pages::diff::{self, Diff};
 use crate::pages::sessions::{self, Sessions};
-use crate::shared::kit::theme::{SMALLEST, WINDOW};
+use crate::shared::kit::theme::{SMALLEST, THREE_COLUMNS, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{AppSpec, FAMILIES, FONTS, Key, KeyEvent, Tx, Window, speak_korean};
 use crate::shared::link::{Command, Link, Update};
 use crate::shared::{Port, Request};
@@ -25,8 +25,8 @@ pub(crate) struct App {
     sessions: Sessions,
     diff: Diff,
     layout: Layout,
-    /// The window has room for one column. The last frame says so.
-    narrow: Cell<bool>,
+    /// How wide the last frame was. What a key does depends on what it covers.
+    width: Cell<f32>,
     dialog: Option<Dialog>,
     inbox: Inbox,
     commands: SyncSender<Command>,
@@ -62,7 +62,7 @@ pub(crate) fn window(inbox: Inbox, commands: SyncSender<Command>) -> Window<App>
             list: false,
             diff: false,
         },
-        narrow: Cell::new(false),
+        width: Cell::new(WINDOW.0),
         dialog: None,
         inbox,
         commands,
@@ -127,6 +127,8 @@ impl App {
         match self.commands.try_send(command) {
             Ok(()) if prompt => {
                 self.chat.sent();
+                // The button may have it.
+                chat::focus(tx);
                 chat::scroll_to_end(tx);
             }
             Ok(()) if diff => self.diff.requested(),
@@ -144,14 +146,17 @@ impl App {
         self.layout.list = false;
         if show {
             self.send(Command::ShowDiff, tx);
+        }
+        if show && self.width.get() < THREE_COLUMNS {
+            diff::focus(tx);
         } else {
             chat::focus(tx);
         }
     }
 
-    /// In a narrow window the list is a page, in a wide one a column.
-    fn show_sessions(&mut self, narrow: bool, tx: &mut Tx) {
-        let shown = if narrow {
+    /// The list is a page in a narrow window and a column in a wide one.
+    fn show_sessions(&mut self, tx: &mut Tx) {
+        let shown = if self.width.get() < TWO_COLUMNS {
             &mut self.layout.list
         } else {
             &mut self.layout.sidebar
@@ -175,7 +180,7 @@ impl App {
             Key::Escape if self.chat.is_busy() => self.send(Command::Abort, tx),
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
-            Key::Command('b') => self.show_sessions(self.narrow.get(), tx),
+            Key::Command('b') => self.show_sessions(tx),
             Key::Command('d') if key.mods.shift => self.show_diff(!self.layout.diff, tx),
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
             _ => return false,

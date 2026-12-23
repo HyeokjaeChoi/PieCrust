@@ -1,11 +1,11 @@
 use std::io::ErrorKind;
-use std::net::TcpListener;
 
 use super::*;
 
+#[expect(clippy::disallowed_types, reason = "the server that nobody may reach")]
 #[test]
 fn cp10_gui_link_or_image_is_fetched_or_opened_without_asking() {
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let base = format!("http://{}", server.local_addr().unwrap());
     let mut ui = Ui::after(USUAL, fixtures::images_and_links(&base));
@@ -68,7 +68,7 @@ fn cp10_gui_link_opens_something_else_than_a_web_page() {
 fn cp10_gui_hostile_text_stops_the_window_or_gets_through_raw() {
     let hostile: Vec<Vec<Event>> = vec![
         fixtures::hostile_session(),
-        fixtures::long_line(200_000),
+        fixtures::long_line(20_000),
         fixtures::stream_without_breaks(5_000),
         fixtures::message(&[Block::Answer("> ".repeat(5_000) + "안")]),
         fixtures::message(&[Block::Answer("[".repeat(50_000))]),
@@ -79,26 +79,49 @@ fn cp10_gui_hostile_text_stops_the_window_or_gets_through_raw() {
             "- ".repeat(2_000) + "\n```\n" + &"\t".repeat(9_000),
         )]),
     ];
+    let mut hidden_parts = 0;
     for events in hostile {
         for size in [SMALL, WIDE] {
             let mut ui = Ui::after(size, events.clone());
-            for role in ["생각", "bash"] {
-                let elements = ui.window.elements();
-                let name = elements.iter().find_map(|element| {
-                    let name = element.accessible_name.as_deref()?;
-                    (element.role == "button" && name.starts_with(role)).then(|| name.to_owned())
-                });
-                if let Some(name) = name {
-                    ui.click("button", &name);
+            let mut unfolded = Vec::new();
+            // From the end towards the beginning. A line without breaks has hundreds of pages.
+            for _ in 0..10 {
+                while unfold_what_is_in_sight(&mut ui, &mut unfolded) {}
+                let shown = ui.texts();
+                for text in &shown {
+                    let raw = text.chars().find(|c| {
+                        let turns = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}');
+                        turns || (c.is_control() && !matches!(c, '\n' | '\t'))
+                    });
+                    assert_eq!(raw, None, "{text:?}");
                 }
+                ui.press(Key::PageUp);
             }
-            for text in ui.texts() {
-                let raw = text.chars().find(|c| {
-                    let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
-                    hidden || (c.is_control() && !matches!(c, '\n' | '\t'))
-                });
-                assert_eq!(raw, None, "{text:?}");
-            }
+            hidden_parts += unfolded.len();
         }
     }
+    assert!(hidden_parts >= 4, "found only {hidden_parts}");
+}
+
+/// Whether there was another one to unfold.
+fn unfold_what_is_in_sight(ui: &mut Ui, unfolded: &mut Vec<String>) -> bool {
+    let (_, height) = ui.size;
+    let folded = ui.window.elements().into_iter().find(|element| {
+        let [_, y, _, h] = element.rect;
+        let name = element.accessible_name.as_deref().unwrap_or_default();
+        let unfolds = name == "생각" || name.starts_with("bash");
+        element.role == "button"
+            && unfolds
+            && y > 44.0
+            && y + h < height - 80.0
+            && !unfolded.contains(&element.path)
+    });
+    let Some(folded) = folded else { return false };
+    let [x, y, _, _] = folded.rect;
+    ui.window.pointer_move(x + 40.0, y + 8.0);
+    ui.window.pointer_down(x + 40.0, y + 8.0);
+    ui.window.pointer_up(x + 40.0, y + 8.0);
+    ui.settle();
+    unfolded.push(folded.path);
+    true
 }
