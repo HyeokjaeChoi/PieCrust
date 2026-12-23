@@ -25,8 +25,14 @@ fn said(error: impl std::fmt::Debug) -> String {
     reason = "reads the environment that harden_process changed, and a child's limits"
 )]
 fn tell(label: &str) -> Result<(), String> {
+    // `ulimit -c` counts blocks, and one byte is none of them.
+    let core = if cfg!(target_os = "linux") {
+        "awk '/^Max core/ { print $5; print $6 }' /proc/self/limits"
+    } else {
+        "ulimit -Sc; ulimit -Hc"
+    };
     let limits = Command::new("/bin/sh")
-        .args(["-c", "ulimit -Sc; ulimit -Hc; ulimit -Sn; ulimit -Hn"])
+        .args(["-c", &format!("{core}; ulimit -Sn; ulimit -Hn")])
         .stdin(Stdio::null())
         .output()
         .map_err(said)?;

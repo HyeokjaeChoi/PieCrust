@@ -232,7 +232,7 @@ jobs:
           wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
           cd ~/piecrust
           # One at a time: a test that stops everything it has started may not meet another.
-          CI=1 cargo test --locked -p piecrust-sandbox -- --test-threads=1 </dev/null
+          CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -- --test-threads=1 </dev/null
           EOF
       - name: Start a session as root
         if: always()
