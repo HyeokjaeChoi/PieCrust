@@ -83,7 +83,8 @@ tests! {
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
     cp16:
-        cp16_chosen_model_or_effort_is_not_used_or_forgotten;
+        cp16_chosen_model_or_effort_is_not_used_or_forgotten
+        cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use piecrust_boundary::index::{self, About, Held};
-use piecrust_boundary::{Left, Refusal, Start, Started, kept};
+use piecrust_boundary::{Choice, Left, Refusal, Start, Started, kept};
 use piecrust_core::{Event, Session, Text, step};
 use piecrust_protocol::{
     Hello, Kept, KeptAnswer, MAX_KEPT, MAX_SOCKET_PATH, PROTOCOL, Places, SessionId, TAKEN, build,
@@ -115,6 +115,7 @@ fn serve(
             first_prompt: String::new(),
             last_used: now(),
             directory: None,
+            choice: Choice::default(),
             approvals: 0,
         },
         (None, None) => return Err(unknown()),
@@ -211,6 +212,7 @@ async fn start(
         run_dir: places.running().to_owned(),
         private: vec![places.kept().to_owned()],
         record: Some(held.record()),
+        choice: about.choice.clone(),
         programs,
         environment,
         llm_key,

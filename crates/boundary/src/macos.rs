@@ -16,6 +16,7 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -64,9 +65,8 @@ const EXTENSION: &str = "ro/extension";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
 /// the other, and seldom.
 const WAITING_NEWS: usize = 16;
-/// The model of a new session. As a default and not as an argument, so that pi goes on with the
-/// one that the conversation has. Without a default pi takes a dearer one.
-const SETTINGS: &str = r#"{"defaultProvider":"anthropic","defaultModel":"claude-sonnet-4-6"}"#;
+/// The model of a new session. Without one pi takes a dearer one.
+const MODEL: &str = "claude-sonnet-4-6";
 
 /// A running session. Dropping it ends the session like [`end`](Self::end), without waiting, and
 /// nobody hears where the last commits are. If the process exits meanwhile, the session directory
@@ -205,6 +205,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         run_dir,
         private,
         record,
+        choice,
         programs,
         environment,
         llm_key,
@@ -348,7 +349,15 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
-    settings_file("agent/settings.json", SETTINGS).map_err(settings)?;
+    // Defaults and not arguments, so that pi goes on with what the conversation has.
+    let mut defaults = json!({
+        "defaultProvider": "anthropic",
+        "defaultModel": choice.model.as_deref().unwrap_or(MODEL),
+    });
+    if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
+        defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
+    }
+    settings_file("agent/settings.json", &defaults.to_string()).map_err(settings)?;
     let git_config = proxy.git_config().expose_secret();
     settings_file("home/.gitconfig", git_config).map_err(settings)?;
 

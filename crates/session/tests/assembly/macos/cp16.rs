@@ -90,3 +90,32 @@ pub(crate) fn cp16_chosen_model_or_effort_is_not_used_or_forgotten() -> Tried {
     same("what the model is asked later", asked()?, chosen)?;
     again.end()
 }
+
+/// pi writes nothing down before its first answer.
+pub(crate) fn cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    let chosen = |session: &Session| {
+        model(session) == "claude-haiku-4-5" && session.status().effort == Some(Effort::High)
+    };
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| !session.status().models.is_empty() && !model(session).is_empty())?;
+    ui.send(Command::Order(Order::Model("claude-haiku-4-5".into())))?;
+    ui.until(|session| model(session) == "claude-haiku-4-5")?;
+    ui.until(|session| session.status().efforts.contains(&Effort::High))?;
+    ui.send(Command::Order(Order::Effort(Effort::High)))?;
+    ui.until(chosen)?;
+    ui.end()?;
+
+    let mut again = home.open(Open::Existing(ui.id))?;
+    again.until(|session| !model(session).is_empty() && session.status().effort.is_some())?;
+    check(chosen(&again.session), "the model later", &again.session)?;
+    again.turn()?;
+    let asked = home.place.model.requests().pop().ok_or("no request")?.body;
+    same(
+        "what the model is asked",
+        &asked["model"],
+        &"claude-haiku-4-5".into(),
+    )?;
+    again.end()
+}

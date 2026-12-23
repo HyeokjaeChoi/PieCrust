@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::macos::{directory_problem, own_directory, replace, small_text, sweep};
 use crate::run_dir::Directory;
-use crate::{Left, Programs, Refusal, Stays};
+use crate::{Choice, Left, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
@@ -52,6 +52,9 @@ pub struct About {
     /// The name of the session directory while a process runs the session. It is still there after
     /// a process that was killed.
     pub directory: Option<SessionId>,
+    /// The last one. pi keeps it too, but only from its first answer on.
+    #[serde(default)]
+    pub choice: Choice,
     /// How many requests wait for the user, as long as a process runs the session.
     #[serde(default)]
     pub approvals: u32,

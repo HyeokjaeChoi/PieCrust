@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use piecrust_boundary::Choice;
 use piecrust_boundary::index::{About, Held};
 use piecrust_core::{Event, Session, Text, Turn};
 use piecrust_protocol::approval;
@@ -237,6 +238,19 @@ impl Served {
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
     /// what the last run showed.
     pub(crate) fn keep(&mut self, session: &Session) {
+        let status = session.status();
+        let choice = Choice {
+            model: status
+                .model
+                .as_ref()
+                .map(|model| model.id.as_str().to_owned()),
+            effort: status.effort,
+        };
+        // pi says one after the other.
+        if choice.model.is_some() && choice.effort.is_some() && choice != self.about.choice {
+            self.about.choice = choice;
+            drop(self.held.write_about(&self.about));
+        }
         // One that is skipped here is made up for by the next one, or by the end.
         let saving = self.saving.as_ref().is_some_and(|save| !save.is_finished());
         if self.unsaved && session.turn() == Turn::Idle && !saving {

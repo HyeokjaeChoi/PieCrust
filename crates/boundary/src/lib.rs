@@ -105,11 +105,13 @@ pub use environment::Surroundings;
 #[cfg(unix)]
 pub use files::Files;
 pub use host_command::UserEnvironment;
+use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
 pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "macos")]
 pub use macos::{Started, git_token, harden, llm_key, start};
@@ -146,6 +148,8 @@ pub struct Start {
     /// file is there, pi continues it. Code inside the sandbox writes the record, so nothing
     /// outside may read more into it than bytes. `None` keeps nothing.
     pub record: Option<PathBuf>,
+    /// What pi begins with if the record does not say it.
+    pub choice: Choice,
     pub programs: Programs,
     /// What approved host commands get of the user's environment.
     pub environment: UserEnvironment,
@@ -156,6 +160,14 @@ pub struct Start {
     pub git_token: GitToken,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,
+}
+
+/// The model of a conversation and how much it thinks. Without them the one that `PieCrust` begins
+/// with, and as much as pi thinks right for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
 }
 
 /// The programs that take part. None may lie where the sandbox writes.

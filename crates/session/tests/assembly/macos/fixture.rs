@@ -198,6 +198,7 @@ impl Place {
             run_dir: self.path("r"),
             private: Vec::new(),
             record: None,
+            choice: Default::default(),
             programs: piecrust_session::programs(own, Vec::new())?,
             environment: self.environment(),
             llm_key: Box::new(|| Ok(key.into())),
