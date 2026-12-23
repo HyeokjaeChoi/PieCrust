@@ -275,6 +275,8 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-06 | `cp06_open_tunnels_shut_the_way_to_the_llm` | all |
 | CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | macos |
 | CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | linux |
+| CP-06 | `cp06_new_connection_hangs_when_others_want_the_last_descriptor` | macos |
+| CP-06 | `cp06_new_connection_hangs_when_others_want_the_last_descriptor` | linux |
 | CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | macos |
 | CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | linux |
 | CP-06 | `cp06_second_request_on_a_connection_is_served` | all |

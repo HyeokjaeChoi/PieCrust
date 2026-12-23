@@ -4,7 +4,7 @@
 //! `launch` to judge. `watch <program> <argument>...` runs the program and ends the session.
 
 use std::ffi::{CString, OsString};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -205,19 +205,14 @@ fn watch(program: &OsString, arguments: &[OsString]) -> ExitCode {
     let (exited, events) = sync_channel(2);
     let closed = exited.clone();
     std::thread::spawn(move || {
-        let mut byte = [0_u8];
-        // Nothing is ever written: this returns when every writer is gone.
-        while match lifeline.read(&mut byte) {
-            Ok(0) => false,
-            Ok(_) => true,
-            Err(error) => error.kind() == io::ErrorKind::Interrupted,
-        } {}
+        // Returns when the session process has closed its end, or is gone.
+        settle(&mut lifeline);
         drop(closed.send(None));
     });
     std::thread::spawn(move || drop(exited.send(Some(program.wait()))));
 
     let mut status = events.recv().ok().flatten();
-    if !end_all() {
+    if !end_all(|_| false) {
         // Something keeps coming back. Dying by a signal tells the session process.
         std::process::abort();
     }
@@ -239,18 +234,51 @@ fn watch(program: &OsString, arguments: &[OsString]) -> ExitCode {
     }
 }
 
-/// Stops, then kills, every process this one may signal, until none is left. A stopped process
-/// cannot fork, so nothing outruns the killing.
-// ponytail: asks every pid, about 15 ms a pass. No public call lists the members of a sandbox.
-fn end_all() -> bool {
+/// Does what `Running::settle` asks for, as long as it asks: each byte says whether the user
+/// stopped the program, and goes back when all is done.
+fn settle(lifeline: &mut File) {
+    // This process leads the session that the program is in. The program starts each command in
+    // a session of its own, and all that comes of the command stays in that one, unless it
+    // opens another: then that one was not there before either.
+    let own = os::session_of(0);
+    let mut settled = Vec::new();
+    let mut stopped = [0_u8];
+    loop {
+        match lifeline.read(&mut stopped) {
+            Ok(1..) => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Ok(0) | Err(_) => return,
+        }
+        let ended = stopped == [0]
+            || end_all(|pid| {
+                let session = os::session_of(pid);
+                session == own || settled.contains(&session)
+            });
+        settled = others().map(os::session_of).collect();
+        settled.sort_unstable();
+        settled.dedup();
+        // Something keeps coming back: then the session ends.
+        if !ended || lifeline.write_all(&stopped).is_err() {
+            return;
+        }
+    }
+}
+
+/// Every process that this one may signal.
+// ponytail: asks every pid, about 15 ms. No public call lists the members of a sandbox.
+fn others() -> impl Iterator<Item = i32> {
     let own = std::process::id().cast_signed();
+    (2..PIDS).filter(move |&pid| pid != own && os::signal(pid, 0).is_ok() && os::alive(pid))
+}
+
+/// Stops, then kills, every process this one may signal and need not `spare`, until none is
+/// left. A stopped process cannot fork. One that forks while it is stopped is still there in
+/// the next round, and its child too.
+fn end_all(spare: impl Fn(i32) -> bool) -> bool {
     let signalled = |signal| {
-        (2..PIDS)
-            .filter(|&pid| pid != own && os::signal(pid, signal).is_ok() && os::alive(pid))
+        others()
+            .filter(|&pid| !spare(pid) && os::signal(pid, signal).is_ok())
             .count()
     };
-    (0..ROUNDS).any(|_| {
-        signalled(libc::SIGSTOP);
-        signalled(libc::SIGKILL) == 0
-    })
+    (0..ROUNDS).any(|_| signalled(libc::SIGSTOP) + signalled(libc::SIGKILL) == 0)
 }

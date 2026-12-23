@@ -342,22 +342,26 @@ pub(crate) fn named_pipe(path: &Path) -> Tried {
 /// Opens a named pipe for reading, once somebody inside holds it for writing. Off the runtime,
 /// which the proxy and the session need meanwhile.
 pub(crate) async fn listen(pipe: PathBuf) -> Tried<File> {
-    patiently(move || File::open(pipe)).await
+    patiently("nobody inside holds the pipe", move || File::open(pipe)).await
 }
 
 /// What comes out of a named pipe until nobody holds it any more.
 pub(crate) async fn hear(mut pipe: File) -> Tried<String> {
     let mut heard = String::new();
-    patiently(move || pipe.read_to_string(&mut heard).map(|_| heard)).await
+    patiently("a process still holds the pipe", move || {
+        pipe.read_to_string(&mut heard).map(|_| heard)
+    })
+    .await
 }
 
 /// Runs what waits for another process on a thread of its own, and not for ever.
 async fn patiently<T: Send + 'static>(
+    otherwise: &str,
     waits: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Tried<T> {
     match timeout(PATIENCE, tokio::task::spawn_blocking(waits)).await {
         Ok(done) => done.map_err(said)?.map_err(said),
-        Err(_) => Err("a process holds the pipe, or none ever did".to_owned()),
+        Err(_) => Err(otherwise.to_owned()),
     }
 }
 
@@ -370,7 +374,7 @@ pub(crate) async fn ask(port: u16, token: &str) -> Tried<String> {
          x-api-key: {token}\r\ncontent-length: {}\r\n\r\n{body}",
         body.len()
     );
-    let answer = patiently(move || {
+    let answer = patiently("the proxy does not answer", move || {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
         stream.write_all(request.as_bytes())?;
         let mut answer = String::new();

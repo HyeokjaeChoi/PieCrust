@@ -19,6 +19,10 @@
 //! be told to a third. A thread per pipe does the blocking reading and writing, so pi can never
 //! hold up the loop, and a pi that is not read never stops for longer than the loop takes.
 //!
+//! When pi comes to rest, the loop waits until the sandbox has settled: after an abort nothing
+//! that the stopped run started is left inside. What an earlier run left there on purpose, a
+//! server for example, stays.
+//!
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the session directory goes.
 //!
@@ -163,6 +167,9 @@ enum Reason {
     DoesNotRead,
     /// The proxy takes no more connections, so pi can reach neither the model nor anything else.
     WayOutLost,
+    /// What watches the sandbox did not answer when pi came to rest, so nobody knows what a
+    /// stopped run left behind.
+    Unwatched,
 }
 
 struct Loop {
@@ -222,7 +229,7 @@ impl Loop {
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
-            reason = self.until_over() => reason,
+            reason = self.until_over(&started) => reason,
         };
 
         if let Some(served) = &mut self.served {
@@ -245,6 +252,12 @@ impl Loop {
             }
             Reason::DoesNotRead => {
                 self.explain("pi took no more input, so PieCrust ended the session.".to_owned());
+            }
+            Reason::Unwatched => {
+                self.explain(
+                    "What watches the sandbox did not answer, so PieCrust ended the session."
+                        .to_owned(),
+                );
             }
             Reason::WayOutLost => {
                 self.explain(
@@ -282,7 +295,7 @@ impl Loop {
         drop(self.step(Event::Problem(text)));
     }
 
-    async fn until_over(&mut self) -> Reason {
+    async fn until_over(&mut self, started: &Started) -> Reason {
         // Set when the session begins to stop, and never moved while it does.
         let mut stopping = None;
         loop {
@@ -315,17 +328,25 @@ impl Loop {
                 records,
                 ..
             } = self;
+            let came_or_left = async {
+                match served {
+                    Some(served) => served.change(session).await,
+                    None => pending().await,
+                }
+            };
             let next = async {
-                // No order: neither a flood from inside nor one from a UI may hold up the other.
                 tokio::select! {
-                    command = commands.recv() => Some(Ok(command)),
-                    records = records.recv() => Some(Err(records)),
-                    () = async {
-                        match served {
-                            Some(served) => served.change(session).await,
-                            None => pending().await,
+                    // First, so that no flood keeps a UI out. A UI comes once and leaves once.
+                    biased;
+                    () = came_or_left => None,
+                    // No order: neither a flood from inside nor one from a UI may hold up the
+                    // other.
+                    next = async {
+                        tokio::select! {
+                            command = commands.recv() => Ok(command),
+                            records = records.recv() => Err(records),
                         }
-                    } => None,
+                    } => Some(next),
                 }
             };
             let next = match deadline {
@@ -357,6 +378,11 @@ impl Loop {
             };
             if !told.is_empty() && self.to_harness.try_send(told).is_err() {
                 return Reason::DoesNotRead;
+            }
+            // Before the next command is taken, so that nothing of a new run is hit.
+            let rests = turn != Turn::Idle && self.session.borrow().turn() == Turn::Idle;
+            if rests && started.settle(turn == Turn::Stopping).await.is_err() {
+                return Reason::Unwatched;
             }
         }
     }
