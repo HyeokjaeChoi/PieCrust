@@ -506,8 +506,8 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
 /// As many as there may be, and none of them reads or says anything any more.
 pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     let root = Root::new()?;
-    // More than a socket holds.
-    let long = Block::Text(Box::leak("long ".repeat(10_000).into_boxed_str()));
+    // More than a socket holds, which is some 200 KiB on Linux.
+    let long = Block::Text(Box::leak("long ".repeat(100_000).into_boxed_str()));
     let home = Home::new(&root, [Reply::Message(vec![long])])?;
     home.silence(Duration::from_secs(3))?;
     let id = SessionId::new(8);

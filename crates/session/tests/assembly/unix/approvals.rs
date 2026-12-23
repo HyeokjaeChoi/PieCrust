@@ -115,7 +115,7 @@ pub(crate) fn cp11_answer_goes_over_a_link_that_did_not_bring_the_question() -> 
 
 pub(crate) fn cp11_question_or_its_answer_reaches_only_some_uis() -> Tried {
     let root = Root::new()?;
-    let script = "curl -s https://new.example; echo $?";
+    let script = "curl -s -w '%{http_connect}' https://new.example; true";
     let home = Home::new(&root, [bash(script), done()])?;
     let mut first = home.open(home.new_session())?;
     let id = first.id.clone();
@@ -139,7 +139,7 @@ pub(crate) fn cp11_question_or_its_answer_reaches_only_some_uis() -> Tried {
     second.until_listed(&id, 0)?;
     second.until_turn(Turn::Idle)?;
     // The tunnel was refused.
-    same("curl", &*output(&second.session)?, "56")?;
+    same("curl", &*output(&second.session)?, "403")?;
     second.send(Command::End)?;
     same("at the end", third.approval()?, Event::Over)?;
     third.until_turn(Turn::Ended)
