@@ -722,7 +722,7 @@ fn refuse(request: Request, reason: &'static str) {
 
 /// What ran or may have run and nobody knows how it went, if the journal did not open and says
 /// so.
-pub(crate) fn unknown(error: &OpenError) -> Vec<(RequestId, What)> {
+pub fn unknown(error: &OpenError) -> Vec<(RequestId, What)> {
     match error {
         OpenError::Full { unknown } => list(unknown),
         _ => Vec::new(),

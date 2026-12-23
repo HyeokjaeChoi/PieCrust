@@ -80,19 +80,26 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
     let journal = Arc::new(Mutex::new(journal));
     let hold = hold(&journal);
     let mut hands = Hands::new(Arc::clone(&journal), Arc::new(Mutex::new(policy)), WAIT);
-    let (fail, failed) = oneshot::channel();
-    hands.tasks.spawn(async {
-        failed.await.unwrap();
-        Report::Repair {
-            number: 0,
-            pause: Duration::ZERO,
-            result: Err(io::Error::other("no space\u{202e} left")),
-        }
+    // One of a repair that nobody waits for any more, and the same one twice.
+    let full = "no space\u{202e} left";
+    let fail = [(9, "old news"), (0, full), (0, full)].map(|(number, reason)| {
+        let (fail, failed) = oneshot::channel();
+        hands.tasks.spawn(async move {
+            failed.await.unwrap();
+            Report::Repair {
+                number,
+                pause: Duration::ZERO,
+                result: Err(io::Error::other(reason)),
+            }
+        });
+        fail
     });
     let (_questions, asked) = mpsc::channel(1);
     let (approvals, _driver) = drive(state, hands, asked);
     let mut ui = approvals.attach().await;
-    fail.send(()).unwrap();
+    for fail in fail {
+        fail.send(()).unwrap();
+    }
     let Event::CannotRecord(reason) = next(&mut ui).await else {
         panic!("it did not say so");
     };

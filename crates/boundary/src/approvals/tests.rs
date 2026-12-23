@@ -431,6 +431,26 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
     assert_eq!((sent.body.len() - pack.unwrap()) as u64, bytes);
 }
 
+/// Nothing can be lost by it, and the question must not say that something can.
+#[tokio::test]
+async fn cp01_push_of_a_new_branch_is_shown_as_the_move_of_one() {
+    let outer = Outer::new("new-branch", at_once);
+    let session = outer.session().await;
+    let mut ui = session.approvals.attach().await;
+    let git = outer.git(&["push", "origin", "main:topic/new"]);
+    let question = asked(&mut ui).await;
+    assert_eq!(question.warnings, [NOT_CHECKED, UNRELATED]);
+    let What::Push { branch, old, .. } = question.what else {
+        panic!("{:?}", question.what);
+    };
+    assert_eq!((&*branch, old), ("topic/new", None));
+    ui.answer(question.id, 0, Answer::Approve).await;
+    assert_eq!(ended(&mut ui).await, Ending::Done);
+    assert!(git.end().await.0);
+    let new = format!("{} refs/heads/topic/new", outer.head());
+    assert!(outer.place.refs().contains(&new));
+}
+
 /// Each way to end before the start. git hears why, and nothing is left.
 #[tokio::test]
 async fn cp02_push_that_was_not_approved_is_sent_or_leaves_its_pack_or_says_no_reason() {
@@ -568,7 +588,9 @@ async fn cp03_push_with_a_lost_answer_is_called_failed_or_forgotten() {
 async fn cp03_refusal_of_github_is_called_done_or_unknown() {
     let outer = Outer::new("declined", at_once);
     let hook = "server/owner/name.git/hooks/pre-receive";
-    outer.place.program(hook, "#!/bin/sh\nexit 1\n");
+    outer
+        .place
+        .program(hook, "#!/bin/sh\necho not on a friday >&2\nexit 1\n");
     let session = outer.session().await;
     let mut ui = session.approvals.attach().await;
     let git = outer.git(&PUSH);
@@ -578,7 +600,9 @@ async fn cp03_refusal_of_github_is_called_done_or_unknown() {
     let failed = Ending::Failed(reason.to_owned());
     assert_eq!(ended(&mut ui).await, failed);
     let (succeeded, said) = git.end().await;
-    assert!(!succeeded && said.contains(reason), "{said}");
+    for words in [reason, "remote: not on a friday"] {
+        assert!(!succeeded && said.contains(words), "{said}");
+    }
     assert!(outer.journal().trim_end().ends_with("failed"));
 }
 

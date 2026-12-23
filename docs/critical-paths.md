@@ -525,3 +525,5 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-03 | `cp03_session_starts_without_knowing_what_was_done` | macos |
 | CP-06 | `cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token` | macos |
 | CP-08 | `cp08_push_waits_on_after_an_abort` | macos |
+| CP-01 | `cp01_push_of_a_new_branch_is_shown_as_the_move_of_one` | macos |
+| CP-01 | `cp01_push_of_a_new_branch_is_shown_as_the_move_of_one` | linux |
