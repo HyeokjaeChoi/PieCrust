@@ -120,10 +120,12 @@ fn unfold_what_is_in_sight(ui: &mut Ui, unfolded: &mut Vec<String>) -> bool {
     let folded = ui.window.elements().into_iter().find(|element| {
         let [_, y, _, h] = element.rect;
         let name = element.accessible_name.as_deref().unwrap_or_default();
-        let unfolds = name == "생각" || name.starts_with("bash");
+        let unfolds = ["생각", "bash", "작업"]
+            .iter()
+            .any(|word| name.starts_with(word));
         element.role == "button"
             && unfolds
-            && y > 44.0
+            && y > crate::shared::kit::theme::BAR
             && y + h < height - 80.0
             && !unfolded.contains(&element.path)
     });

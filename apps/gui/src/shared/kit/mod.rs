@@ -12,25 +12,26 @@ pub(crate) mod theme;
 mod words;
 
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
-pub(crate) use icons::{ARROW_DOWN, ARROW_UP, SHIELD, SIDEBAR, STOP};
+pub(crate) use icons::{ARROW_DOWN, ARROW_UP, MORE, PANEL, SHIELD, SIDEBAR, STOP, WRITE};
 pub(crate) use parts::{
-    arrives, boxed, button, disclosure, floating, grouped, icon_button, keycaps, label, lines,
-    mark, panel, paragraph, path, sheet, starts, swapping, switched_on, tag, unfolding,
-    waits_for_another,
+    arrives, boxed, button, disclosure, floating, icon_button, keycaps, label, lines, mark, panel,
+    paragraph, path, side_row, starts, swapping, tag, unfolding, waits_for_another,
 };
 pub(crate) use prose::prose;
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
-    Align, Anim, App as Window, AppSpec, Color, Cx, El, GrowthSpec, Icon, Key, KeyEvent,
-    LiveRegion, ScrollSpec, TextEdit, Tx, Waker, col, el, row,
+    Align, App as Window, AppSpec, Color, Cx, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion,
+    ScrollSpec, TextEdit, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
     DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff, FileStatus,
     LineKind, PreparedDiff, Side, parse,
 };
-pub(crate) use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextArea, glyphs};
+pub(crate) use rune_kit::{
+    ButtonVariant, Dialog, Kit, Menu, MenuItem, MenuState, Placement, TextArea, glyphs,
+};
 
 #[cfg(test)]
 pub(crate) use rune::{Env, Ime, Mods, Runtime, clipboard};

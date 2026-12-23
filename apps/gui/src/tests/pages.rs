@@ -14,10 +14,10 @@ fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
         [
             "파서를 고쳐 줘, 실행 중, 5분 전",
             "(빈 대화), 끝남, 2일 전",
-            "문구를 다듬어 줘, ~/work/site, 끝남, 3시간 전",
+            "문구를 다듬어 줘, 끝남, 3시간 전",
         ]
     );
-    ui.click("button", "문구를 다듬어 줘, ~/work/site, 끝남, 3시간 전");
+    ui.click("button", "문구를 다듬어 줘, 끝남, 3시간 전");
     assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(2)))]);
 }
 
@@ -195,6 +195,7 @@ fn cp12_gui_window_of_some_size_hides_the_way_back() {
 fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
     let mut ui = Ui::after(WIDE, fixtures::short_session());
     ui.open_all();
+    ui.click("button", "작업 3단계, 실패 1");
     let mut reached = Vec::new();
     for _ in 0..100 {
         ui.press(Key::Tab);
@@ -207,15 +208,14 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
     for name in [
         "세션 목록",
         "파서를 고쳐 줘, 실행 중, 5분 전",
-        "도움말",
+        "더 보기",
         "바뀐 내용",
         "대화 기록",
         "생각",
         "메시지",
         "보내기",
-        "다시 읽기",
+        "작업 3단계, 실패 1",
         "새 세션",
-        "세션 종료",
         "바뀐 줄",
     ] {
         assert!(reached.contains(&name.into()), "{name}: {reached:#?}");
@@ -245,6 +245,8 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         ui.update(attached(1, "~/work/parser", session));
         ui.open_all();
         assert!(ui.shows("지금 열린 세션"));
+        ui.click("button", "작업 3단계, 실패 1");
+        ui.click("button", "더 보기");
         let elements = ui.window.elements();
         // Everything below, from the window up. Its tints are translucent.
         let ground = |path: &str| {

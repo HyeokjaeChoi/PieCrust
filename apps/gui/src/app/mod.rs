@@ -15,7 +15,9 @@ use crate::pages::chat::{self, Chat};
 use crate::pages::diff::{self, Diff};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, THREE_COLUMNS, TWO_COLUMNS, WINDOW};
-use crate::shared::kit::{AppSpec, FAMILIES, FONTS, Key, KeyEvent, Tx, Window, speak_korean};
+use crate::shared::kit::{
+    AppSpec, FAMILIES, FONTS, Key, KeyEvent, MenuState, Tx, Window, speak_korean,
+};
 use crate::shared::{Port, Request, Seat};
 
 /// Updates that one frame takes in. The rest waits for the next.
@@ -33,6 +35,8 @@ pub(crate) struct App {
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
     dialog: Option<Dialog>,
+    /// The menu of what is needed now and then is open.
+    menu: MenuState,
     inbox: Inbox,
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
@@ -95,6 +99,7 @@ pub(crate) fn window(inbox: Inbox, desk: Desk) -> Window<App> {
         width: Cell::new(WINDOW.0),
         waited: false,
         dialog: None,
+        menu: MenuState::default(),
         inbox,
         desk,
         looks_around: false,
@@ -224,6 +229,7 @@ impl App {
         tx.animated();
         self.read_changes();
         self.dialog = None;
+        self.menu.close();
         self.layout.list = false;
         self.looks_around = false;
         chat::focus(tx);
@@ -300,7 +306,7 @@ impl App {
         let sent = self.desk.stop(self.chat.session());
         if sent.is_err() && self.desk.state() == State::Attached && self.chat.turn() == Turn::Idle {
             self.chat
-                .say("멈출 작업이 없습니다. 띄워 둔 서버까지 끝내려면 세션을 종료하세요");
+                .say("멈출 작업이 없습니다. 띄워 둔 서버까지 끝내려면 더 보기에서 세션을 끝내세요");
         } else if let Err(why) = sent {
             self.chat.say(why);
         }
@@ -387,6 +393,18 @@ impl App {
         true
     }
 
+    /// Whether the session still runs, so that it can be ended.
+    fn lives(&self) -> bool {
+        self.desk.state() == State::Attached && self.chat.turn() != Turn::Ended
+    }
+
+    /// Asks first. Nothing in the window ends a session at once.
+    fn ask_to_end(&mut self) {
+        if self.lives() {
+            self.dialog = Some(Dialog::Ask(Question::End));
+        }
+    }
+
     /// Keys that the focused control does not take.
     fn key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         // M3: while an approval is open it takes every key before anything else does.
@@ -405,6 +423,7 @@ impl App {
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
             _ => return false,
         }
+        self.menu.close();
         true
     }
 

@@ -5,7 +5,23 @@ use super::Icon;
 pub(crate) static SIDEBAR: Icon = Icon {
     name: "sidebar",
     view: 16.0,
-    body: r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke="currentColor"/><path d="M6.5 3V13" stroke="currentColor"/>"#,
+    body: r#"<rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor"/><path d="M6.5 3V13" stroke="currentColor"/>"#,
+};
+/// What lies beside the conversation.
+pub(crate) static PANEL: Icon = Icon {
+    name: "panel",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor"/><path d="M9.5 3V13" stroke="currentColor"/>"#,
+};
+pub(crate) static WRITE: Icon = Icon {
+    name: "write",
+    view: 16.0,
+    body: r#"<path d="M8 3H4.5A1.5 1.5 0 0 0 3 4.5V11.5A1.5 1.5 0 0 0 4.5 13H11.5A1.5 1.5 0 0 0 13 11.5V8" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 9L7.4 7.2L12 2.6L13.4 4L8.8 8.6L7 9Z" stroke="currentColor" stroke-linejoin="round"/>"#,
+};
+pub(crate) static MORE: Icon = Icon {
+    name: "more",
+    view: 16.0,
+    body: r#"<circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/>"#,
 };
 pub(crate) static ARROW_UP: Icon = Icon {
     name: "arrow-up",

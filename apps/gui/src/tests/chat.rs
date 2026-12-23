@@ -2,7 +2,25 @@ use super::*;
 
 #[test]
 fn cp12_gui_part_of_the_conversation_is_missing() {
-    let mut ui = Ui::after(USUAL, fixtures::short_session());
+    let events = fixtures::short_session();
+    let answer = events
+        .iter()
+        .rposition(|event| matches!(event, Event::MessageStarted));
+    let (work, answer) = events.split_at(answer.unwrap());
+    // While it works each step has a line.
+    let mut ui = Ui::after(USUAL, work.to_vec());
+    let failed = "bash cargo test -p parser, 실패";
+    assert!(ui.names("button").contains(&failed.into()));
+    // What somebody reads stays open when the answer comes.
+    let mut reads = Ui::after(USUAL, work.to_vec());
+    reads.click("button", failed);
+    reads.events(answer.to_vec());
+    assert!(reads.shows("running 3 tests"));
+    // Then they share one line, which does not hide that one has failed.
+    ui.events(answer.to_vec());
+    assert!(!ui.shows("먼저 실패하는 테스트를 본다."));
+    assert!(ui.shows("이제 테스트 셋이 모두 통과합니다."));
+    ui.click("button", "작업 3단계, 실패 1");
     // Folded: what happened, in this order.
     let texts = ui.texts();
     let mut from = 0;
@@ -25,7 +43,7 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     assert!(!ui.shows("running 3 tests"));
     // Unfolded: everything.
     ui.click("button", "생각");
-    ui.click("button", "bash cargo test -p parser, 실패");
+    ui.click("button", failed);
     for expected in [
         "그다음 파서의 줄 나누기를 확인한다.",
         "running 3 tests",
@@ -43,7 +61,7 @@ fn cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read() {
     assert!(!ui.shows("답 0.0 "), "rows out of sight are not built");
     let mut seen: Vec<String> = ui.texts();
     for _ in 0..200 {
-        if ui.shows("답 0.0 ") {
+        if ui.shows("질문 0") {
             break;
         }
         ui.press(Key::PageUp);
@@ -138,7 +156,7 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     while !ui.shows("세션 프로세스가 응답하지 않습니다. 다시 시도하세요") {
         assert!(full < 10);
         full += 1;
-        ui.click("button", "다시 읽기");
+        ui.choose("세션 목록 새로 고침");
     }
     ui.click("button", "보내기");
     assert_eq!(ui.window.state.draft(), "셋");

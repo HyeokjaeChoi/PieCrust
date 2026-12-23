@@ -9,8 +9,6 @@ pub(super) enum Line {
     Workspace(usize),
     /// Below its workspace.
     Entry(usize),
-    /// The only one of its workspace, so it names the workspace itself.
-    Single(usize),
 }
 
 #[derive(Default)]
@@ -58,6 +56,18 @@ impl Sessions {
         self.entries.as_ref()?.get(at)
     }
 
+    /// The folder of a workspace, or all of its path where another one has a folder of that name.
+    pub(super) fn workspace_name<'a>(&self, workspace: &'a str) -> &'a str {
+        let folder = |path: &'a str| path.rsplit(['/', '\\']).next().filter(|it| !it.is_empty());
+        let name = folder(workspace).unwrap_or(workspace);
+        let mut entries = self.entries.iter().flatten();
+        let alike = entries.any(|entry| {
+            let other = entry.workspace.as_str();
+            other != workspace && other.rsplit(['/', '\\']).next() == Some(name)
+        });
+        if alike { workspace } else { name }
+    }
+
     pub(super) fn age(&self, entry: &SessionEntry) -> String {
         let now = self.arrived.unwrap_or(SystemTime::UNIX_EPOCH);
         let now = now.duration_since(SystemTime::UNIX_EPOCH);
@@ -78,11 +88,8 @@ fn by_workspace(entries: &[SessionEntry]) -> Vec<Line> {
         }
     }
     let lines = groups.into_iter().flat_map(|(_, members)| {
-        let (head, line): (_, fn(usize) -> Line) = match members[..] {
-            [_] => (None, Line::Single),
-            _ => (members.first().copied().map(Line::Workspace), Line::Entry),
-        };
-        head.into_iter().chain(members.into_iter().map(line))
+        let head = members.first().copied().map(Line::Workspace);
+        head.into_iter().chain(members.into_iter().map(Line::Entry))
     });
     lines.collect()
 }

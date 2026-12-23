@@ -145,6 +145,12 @@ impl Ui {
         self.settle();
     }
 
+    /// Picks something from the menu of the window.
+    fn choose(&mut self, name: &str) {
+        self.click("button", "더 보기");
+        self.click("menuitem", name);
+    }
+
     fn sent(&self) -> Vec<Command> {
         let mut links = self.links.borrow_mut();
         links.last_mut().unwrap().1.sent()

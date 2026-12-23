@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use piecrust_client::{Command, State};
@@ -6,6 +6,7 @@ use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step
 
 use super::call::{Part, parts};
 use crate::shared::Seat;
+use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{TextEdit, Tx, starts};
 
 /// A prompt longer than this many bytes starts folded.
@@ -19,6 +20,14 @@ pub(super) struct Unfolded {
     /// The lines of a tool's output.
     pub(super) starts: Rc<[usize]>,
     changes: bool,
+}
+
+/// Steps of work without anything else between them.
+struct Work {
+    first: ItemId,
+    steps: usize,
+    /// Something came after it, and none of its steps goes on. It never changes again.
+    done: bool,
 }
 
 /// A prompt that the harness has not repeated yet.
@@ -42,6 +51,10 @@ pub(crate) struct Chat {
     /// Counts the sessions shown so far, so that no row is taken for one of another session.
     pub(super) attached: u32,
     pub(super) unfolded: BTreeMap<ItemId, Unfolded>,
+    /// Oldest first.
+    works: VecDeque<Work>,
+    /// Work that is over and still shows its steps, by its first one.
+    shown: BTreeSet<ItemId>,
     /// Oldest first.
     sent: VecDeque<Sent>,
     /// The end of the conversation is out of sight.
@@ -170,23 +183,103 @@ impl Chat {
 
     /// Costs what is new, not what is there.
     fn follow(&mut self) {
-        let transcript = self.session.transcript();
-        while self.forgotten < transcript.forgotten() {
+        while self.forgotten < self.session.transcript().forgotten() {
             self.forgotten += 1;
             if let Some(gone) = self.items.pop_front() {
                 self.unfolded.remove(&gone);
+                self.shorten_work(gone);
             }
         }
+        let transcript = self.session.transcript();
         let last = self.items.back().copied();
         let new = transcript.iter().rev().map(|(id, _)| id);
         let new: Vec<ItemId> = new.take_while(|id| Some(*id) > last).collect();
-        self.items.extend(new.into_iter().rev());
+        self.items.extend(new.iter().rev());
+        self.follow_work(&new);
+        let transcript = self.session.transcript();
         for (id, unfolded) in &mut self.unfolded {
             if unfolded.changes
                 && let Some(item) = transcript.get(*id)
             {
                 *unfolded = unfold(item);
             }
+        }
+    }
+
+    /// `new` has the newest first. Work that is done is not looked at again.
+    fn follow_work(&mut self, new: &[ItemId]) {
+        let transcript = self.session.transcript();
+        let is_work = |id| transcript.get(id).is_some_and(is_work);
+        for &id in new.iter().rev() {
+            let before = self.items.binary_search(&id).ok();
+            let before = before.and_then(|at| self.items.get(at.checked_sub(1)?));
+            match self.works.back_mut() {
+                _ if !is_work(id) => {}
+                Some(work) if before.is_some_and(|before| is_work(*before)) => work.steps += 1,
+                _ => self.works.push_back(Work {
+                    first: id,
+                    steps: 1,
+                    done: false,
+                }),
+            }
+        }
+        for work in self.works.iter_mut().rev().take_while(|work| !work.done) {
+            let from = self.items.partition_point(|id| *id < work.first);
+            let mut steps = self.items.range(from..).take(work.steps);
+            let goes_on = |id: &ItemId| transcript.get(*id).is_some_and(Item::is_open);
+            let more = self.items.len() > from + work.steps;
+            work.done = more && !steps.any(goes_on);
+            // The user reads one of its steps, so all of them stay.
+            let reads = |id| self.unfolded.contains_key(id);
+            if work.done && self.items.range(from..).take(work.steps).any(reads) {
+                self.shown.insert(work.first);
+            }
+        }
+    }
+
+    /// The oldest item is gone. The work that began with it begins with the next one.
+    fn shorten_work(&mut self, gone: ItemId) {
+        let Some(work) = self.works.front_mut().filter(|work| work.first == gone) else {
+            return;
+        };
+        work.steps -= 1;
+        let shown = self.shown.remove(&gone);
+        match self.items.front() {
+            Some(next) if work.steps > 0 => {
+                work.first = *next;
+                if shown {
+                    self.shown.insert(*next);
+                }
+            }
+            _ => {
+                self.works.pop_front();
+            }
+        }
+    }
+
+    /// Whether this step is one of many that are over, which take one line together.
+    pub(super) fn folds(&self, id: ItemId) -> Option<Fold> {
+        if !self.session.transcript().get(id).is_some_and(is_work) {
+            return None;
+        }
+        let at = self.works.partition_point(|work| work.first <= id);
+        let work = self.works.get(at.checked_sub(1)?)?;
+        (work.done && work.steps > FEW_STEPS).then(|| Fold {
+            work: work.first,
+            open: self.shown.contains(&work.first),
+            starts: id == work.first,
+        })
+    }
+
+    /// The steps from the one at `row` on.
+    pub(super) fn steps(&self, row: usize) -> impl Iterator<Item = &Item> {
+        let items = (row..).map_while(|row| self.item(row));
+        items.map(|(_, item)| item).take_while(|item| is_work(item))
+    }
+
+    pub(super) fn toggle_work(&mut self, work: ItemId) {
+        if !self.shown.remove(&work) {
+            self.shown.insert(work);
         }
     }
 
@@ -263,6 +356,20 @@ impl Chat {
     pub(crate) fn say(&mut self, note: &'static str) {
         self.note = Some(note);
     }
+}
+
+/// How a step of work that is over is shown.
+pub(super) struct Fold {
+    /// The first step, which stands for all of them.
+    pub(super) work: ItemId,
+    pub(super) open: bool,
+    /// The line for all of them comes before this one.
+    pub(super) starts: bool,
+}
+
+/// What the agent does on the way to an answer.
+fn is_work(item: &Item) -> bool {
+    matches!(item, Item::Tool(_) | Item::Thinking(..))
 }
 
 fn unfold(item: &Item) -> Unfolded {

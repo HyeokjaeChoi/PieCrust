@@ -89,7 +89,7 @@ impl Real {
     }
 
     fn end(&mut self) {
-        self.click("button", "세션 종료");
+        self.choose("세션 끝내기…");
         self.click("button", "끝내기");
         self.until_shows("끝난 세션입니다");
     }
