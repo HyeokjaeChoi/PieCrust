@@ -10,7 +10,7 @@ use crate::shared::{Reply, keys};
 /// sign. (`MAX_LINE` of `piecrust_policy::display`.)
 const PIECE: usize = 4096;
 /// Columns that one key press moves sideways.
-const STEP: usize = 8;
+const STEP: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -29,6 +29,9 @@ pub(super) struct Line {
     pub(super) kind: Kind,
     /// The rest of a line that was too long.
     pub(super) continued: bool,
+    /// Where it stands in the old and in the new file. 0 where it does not.
+    pub(super) old: usize,
+    pub(super) new: usize,
     pub(super) start: usize,
     pub(super) end: usize,
 }
@@ -46,6 +49,9 @@ pub(crate) struct Diff {
     /// Columns that are scrolled out on the left.
     pub(super) left: usize,
     pub(super) height: usize,
+    /// Columns for the text of a changed line, and for a line about the changes.
+    pub(super) columns: usize,
+    pub(super) wide_columns: usize,
 }
 
 impl Diff {
@@ -105,10 +111,16 @@ impl Diff {
         } else if keys::PREVIOUS_FILE.is(key) {
             let previous = self.files.iter().rev().find(|at| **at < top);
             top = previous.copied().unwrap_or(0);
+        } else if keys::NEXT_HUNK.is(key) {
+            let mut below = self.hunks().filter(|at| *at > top);
+            top = below.next().unwrap_or(top);
+        } else if keys::PREVIOUS_HUNK.is(key) {
+            let above = self.hunks().filter(|at| *at < top);
+            top = above.last().unwrap_or(0);
         } else if keys::LEFT.is(key) {
             left = left.saturating_sub(STEP);
         } else if keys::RIGHT.is(key) {
-            left = (left + STEP).min(self.widest_shown().saturating_sub(STEP));
+            left = (left + STEP).min(self.hidden().max(left));
         } else if keys::ESCAPE.is(key) || keys::DIFF.is(key) {
             return Reply::Leave;
         } else {
@@ -122,12 +134,24 @@ impl Diff {
         Reply::redraw_if(moved)
     }
 
-    fn widest_shown(&self) -> usize {
+    fn hunks(&self) -> impl Iterator<Item = usize> {
+        let lines = self.lines.iter().enumerate();
+        lines
+            .filter(|(_, line)| line.kind == Kind::Hunk && !line.continued)
+            .map(|(at, _)| at)
+    }
+
+    /// How far to move sideways to see the end of every line on the screen.
+    pub(super) fn hidden(&self) -> usize {
         let shown = self.lines.iter().skip(self.top).take(self.height);
-        shown
-            .map(|line| width(self.line_text(line)))
-            .max()
-            .unwrap_or(0)
+        let hidden = shown.map(|line| {
+            let columns = match line.kind {
+                Kind::File | Kind::About | Kind::Hunk => self.wide_columns,
+                Kind::Added | Kind::Removed | Kind::Same => self.columns,
+            };
+            width(self.line_text(line)).saturating_sub(columns)
+        });
+        hidden.max().unwrap_or(0)
     }
 
     /// Without the sign that a changed or unchanged line begins with.
@@ -152,8 +176,9 @@ impl Diff {
 fn lines(diff: &str) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let mut start = 0;
-    // Lines of the old and the new file that the current hunk still has.
+    // Lines of the old and the new file that the current hunk still has, and the next of each.
     let (mut old, mut new) = (0_usize, 0_usize);
+    let (mut next_old, mut next_new) = (0_usize, 0_usize);
     let mut full = false;
     for text in diff.trim_end_matches('\n').split('\n') {
         let continued = full;
@@ -177,19 +202,26 @@ fn lines(diff: &str) -> Vec<Line> {
             },
             _ if text.starts_with("diff ") => Kind::File,
             _ => match hunk(text) {
-                Some(counts) => {
-                    (old, new) = counts;
+                Some([(old_at, old_lines), (new_at, new_lines)]) => {
+                    (old, new) = (old_lines, new_lines);
+                    (next_old, next_new) = (old_at, new_at);
                     Kind::Hunk
                 }
                 None => Kind::About,
             },
         };
+        let in_old = !continued && matches!(kind, Kind::Same | Kind::Removed);
+        let in_new = !continued && matches!(kind, Kind::Same | Kind::Added);
         lines.push(Line {
             kind,
             continued,
+            old: if in_old { next_old } else { 0 },
+            new: if in_new { next_new } else { 0 },
             start,
             end: start + text.len(),
         });
+        next_old = next_old.saturating_add(in_old.into());
+        next_new = next_new.saturating_add(in_new.into());
         start += text.len() + 1;
     }
     if diff.is_empty() {
@@ -198,14 +230,15 @@ fn lines(diff: &str) -> Vec<Line> {
     lines
 }
 
-/// `@@ -3,7 +3,9 @@ fn main()`: seven old lines, nine new ones. A missing count means one.
-fn hunk(line: &str) -> Option<(usize, usize)> {
+/// `@@ -3,7 +4,9 @@ fn main()`: seven old lines from line 3 on, nine new ones from line 4 on. A
+/// missing count means one.
+fn hunk(line: &str) -> Option<[(usize, usize); 2]> {
     let mut ranges = line.strip_prefix("@@ -")?.splitn(3, ' ');
-    let count = |range: &str| {
-        let count = range.split_once(',').map_or("1", |(_, count)| count);
-        count.parse().ok()
+    let range = |range: &str| {
+        let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+        Some((start.parse().ok()?, count.parse().ok()?))
     };
-    let old = count(ranges.next()?)?;
-    let new = count(ranges.next()?.strip_prefix('+')?)?;
-    ranges.next()?.starts_with("@@").then_some((old, new))
+    let old = range(ranges.next()?)?;
+    let new = range(ranges.next()?.strip_prefix('+')?)?;
+    ranges.next()?.starts_with("@@").then_some([old, new])
 }

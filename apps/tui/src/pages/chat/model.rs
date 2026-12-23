@@ -6,7 +6,7 @@ use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 use super::draft::Draft;
 use super::layout::{Row, Shelf, can_unfold};
 use crate::shared::link::Command;
-use crate::shared::{Reply, keys, theme};
+use crate::shared::{Place as Page, Reply, keys, theme};
 
 /// A row of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,11 @@ pub(crate) struct Chat {
     /// The picked item, while the keys go to the transcript and not to the input.
     pub(super) picked: Option<ItemId>,
     pub(super) shown: Vec<Shown>,
-    height: usize,
+    /// An earlier prompt is in the input, and this was there before.
+    recalled: Option<(ItemId, String)>,
+    pub(super) height: usize,
+    /// Columns of the whole page. The transcript may have fewer.
+    pub(super) width: usize,
 }
 
 impl Chat {
@@ -41,6 +45,7 @@ impl Chat {
         *self = Self {
             draft: std::mem::take(&mut self.draft),
             height: self.height,
+            width: self.width,
             ..Self::default()
         };
     }
@@ -79,7 +84,7 @@ impl Chat {
 
     /// The submitted prompt is on its way.
     pub(crate) fn sent(&mut self) {
-        self.draft.clear();
+        self.clear_draft();
         self.anchor = None;
     }
 
@@ -88,6 +93,7 @@ impl Chat {
     }
 
     pub(crate) fn clear_draft(&mut self) {
+        self.recalled = None;
         self.draft.clear();
     }
 
@@ -111,6 +117,12 @@ impl Chat {
         if keys::ENTER.is(key) {
             return self.submit(session);
         }
+        if keys::HELP.is(key) && !self.has_draft() {
+            return Reply::Open(Page::Help);
+        }
+        if keys::OLDER.is(key) || keys::NEWER.is(key) {
+            return Reply::redraw_if(self.recall(session, keys::OLDER.is(key)));
+        }
         // An arrow that has nowhere to go in the input scrolls. Terminals also send arrows for
         // the wheel on the alternate screen, so the wheel works without taking the mouse, and
         // the terminal's own selection still does.
@@ -123,9 +135,67 @@ impl Chat {
         Reply::redraw_if(self.draft.key(key))
     }
 
-    fn submit(&self, session: &Session) -> Reply {
+    /// Puts the prompt before or after the recalled one into the input. After the last one comes
+    /// what was being written.
+    // ponytail: takes the prompts from the transcript, so they are there after coming back to a
+    // session. A line of more than 4,096 characters returns broken in pieces, as it is shown.
+    fn recall(&mut self, session: &Session, older: bool) -> bool {
+        let at = self.recalled.as_ref().map(|(id, _)| *id);
+        let mut prompts = session
+            .transcript()
+            .iter()
+            .filter_map(|(id, item)| match item {
+                Item::User(text) => Some((id, text)),
+                _ => None,
+            });
+        let next = if older {
+            prompts.rfind(|(id, _)| at.is_none_or(|at| *id < at))
+        } else {
+            prompts.find(|(id, _)| at.is_some_and(|at| *id > at))
+        };
+        if older && next.is_none() {
+            return false;
+        }
+        let written = self.recalled.take().map(|(_, written)| written);
+        match (next, written) {
+            (Some((id, text)), written) => {
+                let written = written.unwrap_or_else(|| self.draft.text().to_owned());
+                self.recalled = Some((id, written));
+                self.draft.replace(text.as_str());
+            }
+            (None, Some(written)) => self.draft.replace(&written),
+            (None, None) => return false,
+        }
+        true
+    }
+
+    /// What a `/` at the start asks for. pi would look for a command of an extension in it, and
+    /// send the model what is none, so nothing that looks like a command gets there. A path is
+    /// not one: it has a second `/`.
+    fn command(&mut self) -> Option<Reply> {
+        let text = self.draft.text().trim_end();
+        let name = text.strip_prefix('/')?;
+        let page = match name {
+            "변경" | "diff" => Page::Diff,
+            "세션" | "sessions" => Page::Sessions,
+            "도움말" | "help" => Page::Help,
+            _ if name.split(char::is_whitespace).next()?.contains('/') => return None,
+            _ => {
+                return Some(Reply::Say(
+                    "없는 명령이라 보내지 않았습니다. /변경 /세션 /도움말이 있습니다",
+                ));
+            }
+        };
+        self.clear_draft();
+        Some(Reply::Open(page))
+    }
+
+    fn submit(&mut self, session: &Session) -> Reply {
         if self.draft.text().trim().is_empty() {
             return Reply::Nothing;
+        }
+        if let Some(reply) = self.command() {
+            return reply;
         }
         match session.turn() {
             Turn::Idle | Turn::Waiting | Turn::Running => {
@@ -312,7 +382,7 @@ impl Chat {
     }
 
     fn draft_width(&self) -> usize {
-        draft_width(self.shelf.width())
+        draft_width(self.width)
     }
 }
 

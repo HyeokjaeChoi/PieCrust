@@ -7,12 +7,21 @@ pub(crate) mod theme;
 
 use crate::shared::link::Command;
 
+/// A page to open over the conversation.
+#[derive(Clone, Copy)]
+pub(crate) enum Place {
+    Sessions,
+    Diff,
+    Help,
+}
+
 /// What a page asks of the app after a key.
 pub(crate) enum Reply {
     /// The key means nothing here, or changed nothing.
     Nothing,
     Redraw,
     Send(Command),
+    Open(Place),
     /// Text for the clipboard.
     Copy(String),
     /// Something to say to the user until the next key.

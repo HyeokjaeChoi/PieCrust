@@ -40,7 +40,7 @@ impl Ui {
     fn with(width: u16, height: u16, session: Session) -> Self {
         let (sender, commands) = sync_channel(4);
         let mut ui = Self {
-            app: App::new(sender),
+            app: App::new(sender, true),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             commands,
         };
@@ -86,7 +86,8 @@ impl Ui {
 
     fn write(&mut self, text: &str) {
         for c in text.chars() {
-            self.app.input(Input::Key(KeyEvent::new(KeyCode::Char(c), NONE)));
+            self.app
+                .input(Input::Key(KeyEvent::new(KeyCode::Char(c), NONE)));
         }
         self.draw();
     }

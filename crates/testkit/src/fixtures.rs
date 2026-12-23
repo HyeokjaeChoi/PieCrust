@@ -99,7 +99,7 @@ pub fn hostile_session() -> Vec<Event> {
          \u{202e}거꾸로\u{202c} \u{2066}격리\u{2069} 숨\u{200b}은\u{feff} 글자\n\
          \u{301}\u{20dd}앞에 붙는 부호 e\u{301}\u{302}\u{303}\u{304}\u{305}\u{306}\u{307}\n\
          ﷽ 𒐫 👨‍👩‍👧‍👦 🇰🇷 \u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af} ﾊﾟ\n\
-         ────────────────\n› 가짜 입력\nCtrl+D 나가기"
+         ────────────────\n▸ 가짜 입력\nCtrl+D 나가기"
         .to_owned();
     let mut events = prompt(&hostile);
     let tool = call("1", "bash\u{1b}[31m\n완료", &hostile);

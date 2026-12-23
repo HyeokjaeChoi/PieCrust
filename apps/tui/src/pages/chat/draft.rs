@@ -6,6 +6,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::shared::{keys, text};
 
+/// Added by the conversion before a mark that has no letter.
+const CIRCLE: char = '◌';
+
 /// The cursor is a byte position between two characters as a person sees them.
 #[derive(Default)]
 pub(super) struct Draft {
@@ -29,6 +32,11 @@ impl Draft {
         *self = Self::default();
     }
 
+    pub(super) fn replace(&mut self, text: &str) {
+        self.clear();
+        self.insert(text);
+    }
+
     /// What is typed or pasted is shown and sent the same, so what cannot be shown becomes
     /// visible here: an escape character turns into its picture, a tab into spaces.
     ///
@@ -36,10 +44,16 @@ impl Draft {
     /// at its length limit, which would change a long line that was pasted.
     pub(super) fn insert(&mut self, typed: &str) {
         let typed = typed.replace("\r\n", "\n").replace('\r', "\n");
-        let clean: String = typed
+        let mut clean: String = typed
             .graphemes(true)
             .map(|grapheme| Text::new(grapheme).as_str().to_owned())
             .collect();
+        // A mark alone gets a circle to stand on. Typed after a letter it stands on that: some
+        // input methods send a Korean syllable as its parts.
+        let on_letter = self.cursor > self.line_start();
+        if on_letter && !typed.starts_with(CIRCLE) && clean.starts_with(CIRCLE) {
+            clean.remove(0);
+        }
         self.text.insert_str(self.cursor, &clean);
         self.cursor += clean.len();
         // A mark joins the character before it, so the cursor may now be inside of one.
@@ -66,6 +80,8 @@ impl Draft {
             self.delete(self.word_left(), cursor);
         } else if keys::DELETE_LINE.is(key) {
             self.delete(self.line_start(), cursor);
+        } else if keys::DELETE_REST.is(key) {
+            self.delete(cursor, self.line_end());
         } else if keys::LEFT.is(key) {
             self.cursor = self.left();
         } else if keys::RIGHT.is(key) {
@@ -77,7 +93,7 @@ impl Draft {
         } else if keys::HOME.is(key) {
             self.cursor = self.line_start();
         } else if keys::END.is(key) {
-            self.cursor += self.after().find('\n').unwrap_or(self.after().len());
+            self.cursor = self.line_end();
         } else {
             return false;
         }
@@ -164,6 +180,11 @@ impl Draft {
 
     fn line_start(&self) -> usize {
         self.before().rfind('\n').map_or(0, |at| at + 1)
+    }
+
+    fn line_end(&self) -> usize {
+        let after = self.after();
+        self.cursor + after.find('\n').unwrap_or(after.len())
     }
 
     fn delete(&mut self, start: usize, end: usize) {

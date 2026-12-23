@@ -19,8 +19,10 @@ deny = [
 [licenses]
 allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
 unused-allowed-license = "allow"
-# TLS for the proxy: rustls with ring, and the web's certificate authorities.
+# TLS for the proxy: rustls with ring, and the web's certificate authorities. foldhash comes with
+# ratatui.
 exceptions = [
+  { crate = "foldhash", allow = ["Zlib"] },
   { crate = "ring", allow = ["ISC"] },
   { crate = "rustls-webpki", allow = ["ISC"] },
   { crate = "untrusted", allow = ["ISC"] },

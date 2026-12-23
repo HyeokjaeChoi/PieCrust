@@ -36,6 +36,7 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
 M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
+M2b의 TUI가 더한 것은 CP-10의 그린 화면과 시험 서버의 접속 수, 연결 없이 볼 수 있는 CP-12의 부분, CP-08의 중단 키다. `macos`와 `linux` 줄은 실제 터미널(PTY)에서 돌린다. 띄우는 것은 가짜 세션을 붙인 `replay` 예제다. 제품 바이너리가 세션 프로세스와 끝까지 도는지는 M2a가 연결을 만든 뒤에 더한다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -226,3 +227,46 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-06 | `cp06_second_request_on_a_connection_is_served` | all |
 | CP-06 | `cp06_answer_is_held_back_until_upstream_has_finished` | all |
 | CP-06 | `cp06_upstream_stays_open_after_the_client_has_left_a_stream` | all |
+| CP-08 | `cp08_stop_key_waits_for_a_terminal_that_takes_no_output` | all |
+| CP-12 | `cp12_part_of_the_conversation_is_missing_from_the_screen` | all |
+| CP-12 | `cp12_long_output_or_thought_cannot_be_unfolded` | all |
+| CP-12 | `cp12_earlier_part_of_a_long_conversation_cannot_be_read` | all |
+| CP-12 | `cp12_new_text_pulls_the_reader_away_or_goes_unnoticed` | all |
+| CP-12 | `cp12_resize_loses_the_place_in_the_text` | all |
+| CP-10 | `cp10_hostile_text_leaves_its_place_on_the_screen` | all |
+| CP-10 | `cp10_copy_puts_something_else_than_the_shown_text_on_the_clipboard` | all |
+| CP-12 | `cp12_row_is_too_wide_or_loses_text` | all |
+| CP-12 | `cp12_streamed_text_looks_different_from_the_same_text_at_once` | all |
+| CP-12 | `cp12_window_of_some_size_breaks_the_screen` | all |
+| CP-12 | `cp12_text_runs_across_the_whole_of_a_wide_screen` | all |
+| CP-12 | `cp12_low_screen_hides_that_the_connection_is_lost` | all |
+| CP-10 | `cp10_escape_hidden_in_json_reaches_the_screen` | all |
+| CP-12 | `cp12_waiting_prompt_or_refusal_goes_unnoticed` | all |
+| CP-12 | `cp12_korean_input_is_changed_or_the_cursor_is_beside_it` | all |
+| CP-12 | `cp12_line_break_in_the_input_sends_it_or_is_lost` | all |
+| CP-12 | `cp12_pasted_text_is_sent_line_by_line_or_changed_unseen` | all |
+| CP-12 | `cp12_input_wider_than_the_screen_cannot_be_seen` | all |
+| CP-12 | `cp12_prompt_is_lost_when_it_cannot_be_sent` | all |
+| CP-08 | `cp08_stop_key_does_not_reach_the_session` | all |
+| CP-12 | `cp12_one_key_press_closes_the_app_and_loses_the_input` | all |
+| CP-12 | `cp12_command_reaches_the_model_or_a_message_is_taken_for_one` | all |
+| CP-12 | `cp12_earlier_prompt_does_not_come_back_or_replaces_what_was_written` | all |
+| CP-12 | `cp12_key_that_help_names_does_something_else` | all |
+| CP-12 | `cp12_session_cannot_be_found_or_another_one_opens` | all |
+| CP-12 | `cp12_diff_shows_other_lines_than_git` | all |
+| CP-12 | `cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line` | all |
+| CP-12 | `cp12_wide_character_leaves_something_behind` | all |
+| CP-12 | `cp12_conversation_in_a_real_terminal_breaks` | macos |
+| CP-12 | `cp12_conversation_in_a_real_terminal_breaks` | linux |
+| CP-12 | `cp12_signal_or_panic_leaves_the_terminal_broken` | macos |
+| CP-12 | `cp12_signal_or_panic_leaves_the_terminal_broken` | linux |
+| CP-12 | `cp12_lost_session_process_goes_unnoticed_or_takes_the_text_with_it` | macos |
+| CP-12 | `cp12_lost_session_process_goes_unnoticed_or_takes_the_text_with_it` | linux |
+| CP-10 | `cp10_link_or_image_is_fetched_or_becomes_an_escape_sequence` | macos |
+| CP-10 | `cp10_link_or_image_is_fetched_or_becomes_an_escape_sequence` | linux |
+| CP-10 | `cp10_hostile_text_reaches_the_terminal_as_an_escape_sequence` | macos |
+| CP-10 | `cp10_hostile_text_reaches_the_terminal_as_an_escape_sequence` | linux |
+| CP-12 | `cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal` | macos |
+| CP-12 | `cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal` | linux |
+| CP-12 | `cp12_no_color_is_ignored_or_takes_bold_with_it` | macos |
+| CP-12 | `cp12_no_color_is_ignored_or_takes_bold_with_it` | linux |

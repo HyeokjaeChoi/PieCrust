@@ -144,8 +144,9 @@ impl Fake {
             self.event(Event::BlockGrew { block: 0, text })?;
         }
         if self.answer.is_empty() {
+            let said = std::mem::take(&mut self.said);
             self.event(Event::MessageFinished {
-                blocks: vec![Block::Answer(std::mem::take(&mut self.said))],
+                blocks: vec![Block::Answer(said)],
                 end: MessageEnd::Complete,
             })?;
             self.event(Event::RunSettled)?;
