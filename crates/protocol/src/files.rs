@@ -45,8 +45,8 @@ impl Mark {
         match self {
             Self::Added => "새 파일",
             Self::Modified => "고침",
-            Self::Within => "안에 바뀐 파일",
-            Self::Ignored => "git이 무시함",
+            Self::Within => "변경 있음",
+            Self::Ignored => "git 무시",
         }
     }
 }

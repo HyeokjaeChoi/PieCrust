@@ -109,6 +109,18 @@ impl Chat {
         self.draft.insert(prompt);
     }
 
+    /// The words for a file, at the caret and apart from the words around it. What is selected
+    /// stays.
+    pub(crate) fn mention(&mut self, file: &str) {
+        self.draft.finish_composition();
+        let caret = self.draft.anchor.max(self.draft.focus);
+        self.draft.set_caret(caret);
+        let before = self.draft.text.get(..caret).unwrap_or_default();
+        let ends_word = before.ends_with(|c: char| !c.is_whitespace());
+        let apart = if ends_word { " " } else { "" };
+        self.draft.insert(&format!("{apart}{file} "));
+    }
+
     pub(crate) fn workspace(&self) -> &str {
         self.workspace.as_str()
     }

@@ -171,6 +171,7 @@ impl App {
                 "PieCrust"
             });
         }
+        changed |= self.beside.follow();
         self.chat.tick(now, tx) || changed
     }
 
@@ -313,6 +314,15 @@ impl App {
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
             Request::List => self.list(),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
+            Request::Look(ask) => drop(self.look(ask)),
+            Request::Mention(file) => {
+                self.chat.mention(&file);
+                // Where the panel is beside the conversation, it stays.
+                if self.layout.covers() {
+                    self.go_back(tx);
+                }
+                chat::focus(tx);
+            }
             Request::Leave => drop(self.go_back(tx)),
             Request::Answer(answer) => {
                 self.decide(answer);

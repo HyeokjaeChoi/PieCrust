@@ -1,0 +1,304 @@
+use std::rc::Rc;
+
+use piecrust_client::files::{Files, Kind, Mark};
+use piecrust_client::{Opened, Row, RowEntry};
+use piecrust_core::Sourced;
+
+use super::model::Page;
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::{
+    ARROW_LEFT, AT_SIGN, Color, El, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
+    chevron, col, el, icon_button, label, paragraph, path, row, side_row, tag,
+};
+use crate::shared::panel::{Top, panel};
+use crate::shared::{Port, Request};
+
+pub(crate) const NAME: &str = "파일";
+const SEARCH: &str = "파일 이름 찾기";
+
+/// Gives the keyboard to the first control of the page.
+pub(crate) fn focus(tx: &mut Tx) {
+    tx.focus_next_in(NAME, true);
+}
+
+/// `state` holds the page and `width` is what it has: enough for the tree and a file, or for one
+/// of them. With `covers` it hides the conversation.
+pub(crate) fn view<S: 'static>(
+    state: &S,
+    k: &Rc<Kit>,
+    port: Port<S, Page>,
+    width: f32,
+    covers: Option<f32>,
+) -> El {
+    let page = (port.get)(state);
+    let top = Top {
+        name: NAME,
+        summary: String::new(),
+        source: page.tree.is_read().then_some(Files::SOURCE),
+        covers,
+    };
+    let panel = panel(top, k, port.ask, None);
+    let both = width >= theme::TREE + theme::DIFF;
+    let file = page.tree.file();
+    let shown = file.map(|file| content(page, file, both, k, port));
+    let tree = (both || shown.is_none()).then(|| {
+        let tree = tree(page, k, port);
+        if shown.is_some() {
+            tree.w(theme::TREE)
+        } else {
+            tree.w_full()
+        }
+    });
+    panel.child(
+        row()
+            .key("tree and file")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .children(tree)
+            .children(shown),
+    )
+}
+
+fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
+    let get_mut = port.get_mut;
+    let search = TextInput::new(&page.typed)
+        .label(SEARCH)
+        .placeholder(SEARCH)
+        .width(None)
+        .large()
+        .on_edit(move |state: &mut S| &mut get_mut(state).typed)
+        .on_submit(move |state: &mut S, tx: &mut Tx| {
+            get_mut(state).search();
+            let mut rows = (port.get)(state).tree.rows().iter();
+            let first = rows.find_map(|row| row.entry.clone());
+            let typed = !(port.get)(state).tree.typed().trim().is_empty();
+            if let Some(first) = first.filter(|_| typed) {
+                press(state, &first, port, tx);
+            }
+        })
+        .on_key_preview(move |state: &mut S, key: &KeyEvent, _: &mut Tx| {
+            let page = get_mut(state);
+            let clears =
+                key.key == Key::Escape && !page.typed.text.is_empty() && !page.typed.is_composing();
+            if clears {
+                page.typed.replace_text("");
+            }
+            clears
+        })
+        .build(k);
+    let of_row = k.clone();
+    let rows = col()
+        .w_full()
+        .px(S2)
+        .focus_group()
+        .growth(GrowthSpec::default())
+        .virtual_rows::<S>(
+            page.tree.rows().len(),
+            theme::SIDE_ROW,
+            move |state, at| {
+                let rows = (port.get)(state).tree.rows();
+                let entry = rows.get(at).and_then(|row| row.entry.as_ref());
+                entry.map_or_else(
+                    || format!("note {at}").into(),
+                    |entry| format!("/{}", entry.path.as_str()).into(),
+                )
+            },
+            move |state, at| {
+                let page = (port.get)(state);
+                let line = page.tree.rows().get(at);
+                line.map_or_else(el, |line| of_tree(page, line, &of_row, port))
+            },
+        )
+        .virtual_rows_version(page.version);
+    let note = page.tree.note();
+    let note = note.map(|note| paragraph(note, theme::SMALL, k.c.text_muted));
+    col()
+        .key("tree")
+        .role("navigation")
+        .label("파일 목록")
+        .h_full()
+        .min_h(0.0)
+        .child(
+            col()
+                .w_full()
+                .px(S4)
+                .py(S2)
+                .gap(S2)
+                .child(search)
+                .children(note),
+        )
+        .child(
+            col()
+                .key("rows")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(theme::FADE)
+                .child(rows),
+        )
+}
+
+fn press<S: 'static>(state: &mut S, entry: &RowEntry, port: Port<S, Page>, tx: &mut Tx) {
+    if let Some(ask) = (port.get_mut)(state).press(entry) {
+        (port.ask)(state, Request::Look(ask), tx);
+    }
+}
+
+fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) -> El {
+    let inset = (line.depth as f32 * S4).min(theme::TREE_INSET);
+    let words = line.words.as_str();
+    let Some(entry) = line.entry.clone() else {
+        let note = paragraph(words, theme::SMALL, k.c.text_muted);
+        return col().w_full().px(S2).py(S1).pl(S2 + inset).child(note);
+    };
+    let about = entry.about();
+    let is_open = page.tree.file().is_some_and(|file| file.path == entry.path);
+    let mut name = words.to_owned();
+    for part in [about, is_open.then_some("지금 보는 파일")]
+        .into_iter()
+        .flatten()
+    {
+        name = format!("{name}, {part}");
+    }
+    let ink = match entry.mark {
+        Some(Mark::Ignored) => k.c.text_faint,
+        _ => k.c.text_base,
+    };
+    let found = !page.tree.typed().trim().is_empty();
+    let words = if found {
+        path(words, theme::UI, ink)
+    } else {
+        label(words, theme::UI, ink)
+    };
+    let sign = if entry.kind == Kind::Folder {
+        Some(chevron(k, entry.open))
+    } else {
+        // The names of files and folders start at one edge.
+        (!found).then(|| el().w(theme::ICON))
+    };
+    let line = side_row(k, name)
+        .pl(S2 + inset)
+        .children(sign)
+        .child(words.grow(1.0))
+        .children(about.map(|about| tag(about, theme::SMALL, ink_of(entry.mark, k))));
+    let line = if entry.kind == Kind::Folder {
+        line.expanded(entry.open)
+    } else {
+        line
+    };
+    let line = if is_open {
+        line.fill(k.alpha(k.c.text_base, theme::OPEN))
+    } else {
+        line
+    };
+    line.on_press(move |state: &mut S, tx: &mut Tx| press(state, &entry, port, tx))
+}
+
+fn ink_of(mark: Option<Mark>, k: &Kit) -> Color {
+    match mark {
+        Some(Mark::Added) => k.c.success.fg,
+        Some(Mark::Modified | Mark::Within) => k.c.info.fg,
+        Some(Mark::Ignored) | None => k.c.text_faint,
+    }
+}
+
+/// An open file, with the way back to the tree if that is not beside it.
+fn content<S: 'static>(
+    page: &Page,
+    file: &Opened,
+    both: bool,
+    k: &Rc<Kit>,
+    port: Port<S, Page>,
+) -> El {
+    let shown = file.path.shown();
+    let back = (!both).then(|| {
+        icon_button(k, &ARROW_LEFT, "파일 목록으로")
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                (port.get_mut)(state).close();
+                focus(tx);
+            })
+            .build(k)
+    });
+    let mark = page.tree.mark(&file.path);
+    let words = file.path.mention();
+    let head = row()
+        .w_full()
+        .h(theme::BAR)
+        .pl(if both { S4 } else { S2 })
+        .pr(S2)
+        .gap(S2)
+        .center_y()
+        .children(back)
+        .child(
+            path(shown.as_str(), theme::UI_STRONG, k.c.text_base)
+                .role("heading")
+                .level(2)
+                .grow(1.0),
+        )
+        .children(mark.map(|mark| tag(mark.words(), theme::SMALL, ink_of(Some(mark), k))))
+        .child(
+            icon_button(k, &AT_SIGN, "대화에 넣기")
+                .press_on_return(true)
+                .on_press(move |state: &mut S, tx: &mut Tx| {
+                    (port.ask)(state, Request::Mention(words.clone()), tx);
+                })
+                .build(k),
+        );
+    let note = file.note().map(|note| {
+        let note = paragraph(note, theme::SMALL, k.c.text_muted);
+        col().w_full().px(S4).pb(S2).child(note)
+    });
+    col()
+        .key("file")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(head)
+        .children(note)
+        .children((file.count() > 0).then(|| lines(page, file, k, port)))
+}
+
+/// The lines with their numbers. Only those in sight are built.
+fn lines<S: 'static>(page: &Page, file: &Opened, k: &Rc<Kit>, port: Port<S, Page>) -> El {
+    let digits = file.count().to_string().len();
+    let k = k.clone();
+    let rows = col()
+        .w_full()
+        .selection_group(true)
+        .growth(GrowthSpec::default())
+        .virtual_rows::<S>(
+            file.count(),
+            theme::CODE.line_height,
+            |_, at| at.to_string().into(),
+            move |state, at| {
+                let file = (port.get)(state).tree.file();
+                let line = file.map_or("", |file| file.line(at));
+                let number = format!("{:>digits$}", at + 1);
+                row()
+                    .w_full()
+                    .gap(S3)
+                    .items_start()
+                    .child(tag(number, theme::CODE, k.c.text_faint).a11y_hidden())
+                    .child(paragraph(line, theme::CODE, k.c.text_base).grow(1.0))
+            },
+        )
+        .virtual_rows_version(page.version);
+    col()
+        .key(format!("lines of {}", file.path.as_str()))
+        .role("group")
+        .label("파일 내용")
+        .focusable(true)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(S4)
+        .pb(S4)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .child(rows)
+}

@@ -58,11 +58,7 @@ fn cp12_file_cannot_be_found_read_or_named_in_a_message() {
     assert_eq!(ui.answer(), all);
     assert_eq!(ui.picked(), "▸ .github");
     let screen = ui.screen();
-    for line in [
-        "▸ src  안에 바뀐 파일",
-        ".env  git이 무시함",
-        "latest  link",
-    ] {
+    for line in ["▸ src  변경 있음", ".env  git 무시", "latest  link"] {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }
     // Down to `src/parser/expression.rs`, a folder at a time.
@@ -92,9 +88,9 @@ fn cp12_file_cannot_be_found_read_or_named_in_a_message() {
     ui.key(KeyCode::Esc, NONE);
     assert_eq!(ui.picked(), "expression.rs  고침");
     ui.key(KeyCode::Left, NONE);
-    assert_eq!(ui.picked(), "▾ parser  안에 바뀐 파일");
+    assert_eq!(ui.picked(), "▾ parser  변경 있음");
     ui.key(KeyCode::Left, NONE);
-    assert_eq!(ui.picked(), "▸ parser  안에 바뀐 파일");
+    assert_eq!(ui.picked(), "▸ parser  변경 있음");
 
     ui.write("노트x");
     ui.key(KeyCode::Backspace, NONE);

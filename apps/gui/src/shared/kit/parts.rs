@@ -282,12 +282,16 @@ pub(crate) fn floating(k: &Kit, content: El) -> El {
     content.shadow(y, blur, k.c.black.alpha(ink))
 }
 
+/// Points down when what belongs to it is shown.
+pub(crate) fn chevron(k: &Kit, open: bool) -> El {
+    mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
+        .rotate(if open { FRAC_PI_2 } else { 0.0 })
+        .rotate_motion(theme::spring(theme::UNFOLD, open))
+}
+
 /// The line that shows and hides what belongs to it. Its words start where all text starts, and
 /// the ground under the pointer reaches out from there.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
-    let sign = mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
-        .rotate(if open { FRAC_PI_2 } else { 0.0 })
-        .rotate_motion(theme::spring(theme::UNFOLD, open));
     row()
         .role("button")
         .label(name)
@@ -303,7 +307,7 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .radius(k.radius.md)
         .hover(k.c.hover)
         .child(content.shrink().min_w(0.0))
-        .child(sign)
+        .child(chevron(k, open))
 }
 
 /// A line of the column at the side: what it opens, in one line.
