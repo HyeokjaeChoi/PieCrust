@@ -28,6 +28,8 @@ macro_rules! tests {
 
 tests! {
     approvals:
+        cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
+        cp03_killed_session_process_hides_a_push_or_repeats_it
         cp11_answer_goes_over_a_link_that_did_not_bring_the_question
         cp11_question_or_its_answer_reaches_only_some_uis;
     bring_out:

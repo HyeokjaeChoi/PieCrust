@@ -11,9 +11,8 @@ use piecrust_testkit::{FakeGitHub, Fate, Place as Repositories, SERVER};
 use super::cp06::everything;
 use super::fixture::{
     Open, Place, Root, Tried, bash, check, done, entries, on_runtime, output, outside, said, same,
+    with_github,
 };
-
-const GITHUB_ADDRESS: [u8; 4] = [140, 82, 121, 3];
 
 /// A session in a clone of a repository that its policy lists, with a commit that GitHub does
 /// not have.
@@ -37,15 +36,9 @@ impl Clone {
     }
 
     async fn open(&self) -> Tried<Open> {
-        let mut world = self.place.world();
-        world
-            .names
-            .insert("github.com.".to_owned(), vec![GITHUB_ADDRESS.into()]);
-        let github = (GITHUB_ADDRESS, 443).into();
-        world.routes.insert(github, self.github.address());
         let mut inputs = self.place.inputs()?;
         inputs.workspace = self.repositories.path("work");
-        inputs.outside = world.into();
+        inputs.outside = with_github(self.place.world(), self.github.address()).into();
         self.place.open_with(inputs).await
     }
 

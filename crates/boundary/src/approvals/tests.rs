@@ -1,6 +1,7 @@
 //! A real git client and git's own server, and between them the real proxy, the real journal and
 //! this driver. Only TLS and the names of the hosts are fakes.
 
+mod brought;
 mod crash;
 mod hosts;
 mod uis;
@@ -50,6 +51,11 @@ fn at_once(_: &GitRequest) -> Fate {
     Fate::Answered
 }
 
+/// The user has every commit.
+fn there() -> BringOut {
+    Arc::new(|_| true)
+}
+
 impl Outer {
     /// `decide` is asked about the pushes that arrive.
     fn new(name: &str, decide: impl Fn(&GitRequest) -> Fate + Send + Sync + 'static) -> Self {
@@ -79,7 +85,14 @@ impl Outer {
     async fn expiring(&self, wait: Duration) -> Session {
         let (questions, asked) = mpsc::channel(4);
         let github = (self.github.address(), self.github.root());
-        start(&self.directory(), github, questions, asked, wait).await
+        start(&self.directory(), github, questions, asked, there(), wait).await
+    }
+
+    /// `bring_out` is asked before the user is.
+    async fn bringing(&self, bring_out: BringOut) -> Session {
+        let (questions, asked) = mpsc::channel(4);
+        let github = (self.github.address(), self.github.root());
+        start(&self.directory(), github, questions, asked, bring_out, WAIT).await
     }
 
     /// git as it runs in the sandbox, in a process group of its own.
@@ -128,7 +141,7 @@ impl Relay {
         let (questions, from) = mpsc::channel(4);
         let (to, asked) = mpsc::channel(1);
         let github = (outer.github.address(), outer.github.root());
-        let session = start(&outer.directory(), github, questions, asked, WAIT).await;
+        let session = start(&outer.directory(), github, questions, asked, there(), WAIT).await;
         (session, Self { from, to })
     }
 
@@ -156,6 +169,7 @@ async fn start(
     (github, root): (SocketAddr, &[u8]),
     questions: mpsc::Sender<Request>,
     asked: mpsc::Receiver<Request>,
+    bring_out: BringOut,
     wait: Duration,
 ) -> Session {
     let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
@@ -190,7 +204,7 @@ async fn start(
     let proxy = Proxy::start(config).await.unwrap();
     let git_config = proxy.git_config().expose_secret();
     fs::write(directory.join("gitconfig"), git_config).unwrap();
-    let hands = Hands::new(Arc::clone(&journal), policy, wait);
+    let hands = Hands::new(Arc::clone(&journal), policy, bring_out, wait);
     let (approvals, driver) = drive(state, hands, asked);
     Session {
         proxy,

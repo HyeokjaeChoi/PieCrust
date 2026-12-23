@@ -26,7 +26,7 @@
 //! that it can mean then.
 //!
 //! Then the commits that pi made go into the user's repository, beside the loop, and a notice says
-//! where they are.
+//! where they are. The same happens before the user is asked about a push.
 //!
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the last commits come out, the session
@@ -222,6 +222,8 @@ struct Loop {
     rested: Option<Settle>,
     /// Brings commits out since the last time that pi came to rest.
     bringing: Option<JoinHandle<Commits>>,
+    /// What came of the same before a push.
+    before_push: mpsc::Receiver<Commits>,
     /// Why that failed the last time. Said once, not after every turn.
     not_brought: Option<NotBrought>,
     logged: usize,
@@ -271,6 +273,8 @@ fn begin(
     };
     let mut running = Loop {
         approvals: started.approvals.clone(),
+        // The other one is closed.
+        before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         served: served(handle.clone()),
         session,
         commands,
@@ -308,6 +312,9 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
+        while let Ok(commits) = self.before_push.try_recv() {
+            self.tell(commits);
+        }
         let (ended, left) = ended.unwrap_or((Ended::SurvivorsPossible, Left::default()));
         self.explain_all(left.lines());
         match reason {
@@ -434,6 +441,7 @@ impl Loop {
                 commands,
                 records,
                 bringing,
+                before_push,
                 ..
             } = self;
             let came_or_left = async {
@@ -454,6 +462,7 @@ impl Loop {
                             command = commands.recv() => Next::Command(command),
                             records = records.recv() => Next::Records(records),
                             commits = finished(bringing) => Next::Commits(commits),
+                            Some(commits) = before_push.recv() => Next::Commits(commits),
                         }
                     } => Some(next),
                 }

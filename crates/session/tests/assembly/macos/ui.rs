@@ -17,10 +17,10 @@ use piecrust_protocol::{
     ToUi, Token, build, encode,
 };
 use piecrust_session::World;
-use piecrust_testkit::Reply;
+use piecrust_testkit::{FakeGitHub, Reply};
 use tokio::sync::mpsc::Sender;
 
-use super::fixture::{PATIENCE, Place, Root, Tried, said, same, world};
+use super::fixture::{PATIENCE, Place, Root, Tried, said, same, with_github, world};
 
 /// The first argument of a UI that a test kills.
 pub(crate) const UI_PROCESS: &str = "be-a-ui";
@@ -58,6 +58,11 @@ impl Home {
 
     pub(crate) fn unattended(&self, time: Duration) -> Tried {
         self.write("world.unattended", &time.as_millis().to_string())
+    }
+
+    /// And this server is GitHub. The session processes have a token for it.
+    pub(crate) fn github(&self, github: &FakeGitHub) -> Tried {
+        self.write("world.github", &github.address().to_string())
     }
 
     fn write(&self, name: &str, text: &str) -> Tried {
@@ -103,6 +108,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
     let own = std::env::current_exe().map_err(said)?;
     let read = |name: &str| fs::read_to_string(home.join(name));
     let (node, unattended) = (read("world.node"), read("world.unattended"));
+    let github = read("world.github").ok();
     let model = read("world").map_err(said)?;
     let world = move || {
         let (address, root) = model.split_once(' ').ok_or("no world")?;
@@ -111,15 +117,19 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
         if let Ok(node) = node {
             programs.node = node.into();
         }
+        let mut outside = world(
+            address.parse().map_err(said)?,
+            (0..root.len()).step_by(2).filter_map(byte).collect(),
+        );
+        if let Some(github) = &github {
+            outside = with_github(outside, github.parse().map_err(said)?);
+        }
+        let token = github.map(|_| "github_pat_MARKER".to_owned());
         Ok(World {
             programs,
             llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
-            git_token: std::sync::Arc::new(|| Ok(None)),
-            outside: world(
-                address.parse().map_err(said)?,
-                (0..root.len()).step_by(2).filter_map(byte).collect(),
-            )
-            .into(),
+            git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
+            outside: outside.into(),
             unattended: match unattended {
                 Ok(millis) => Duration::from_millis(millis.parse().map_err(said)?),
                 Err(_) => piecrust_session::UNATTENDED,

@@ -53,6 +53,11 @@ use crate::journal::{Journal, OpenError};
 
 pub use piecrust_protocol::approval::{Answer, Ending, Event, Question, RequestId, What};
 
+/// Brings the commits of the session into the user's repository, and says whether this one is there
+/// then. It is called before each push is asked about, on a thread of its own: the user can look
+/// at a commit with their own git before they approve it.
+pub type BringOut = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// How long a question waits for an answer. git waits as long, and connections to a host give
 /// up earlier, but the answer still serves the next one.
 pub const WAIT: Duration = Duration::from_secs(30 * 60);
@@ -73,6 +78,8 @@ const NOT_CHECKED: &str = "PieCrust는 이 commit의 내용을 확인하지 않�
 const UNRELATED: &str =
     "이 commit과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다.";
 const MAY_DROP: &str = "기존 commit이 사라질 수 있습니다.";
+const NOT_BROUGHT: &str =
+    "이 commit은 사용자의 저장소에 없어서, 승인하기 전에 `git log`나 `git diff`로 볼 수 없습니다.";
 const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
 
 /// The approvals of one session. Every clone may do the same.
@@ -124,13 +131,14 @@ impl Approvals {
         journal: &Path,
         policy: Arc<Mutex<Policy>>,
         questions: mpsc::Receiver<Request>,
+        bring_out: BringOut,
         wait: Duration,
     ) -> Result<(Self, Driver), OpenError> {
         let (journal, state) = match policy.lock() {
             Ok(policy) => Journal::open(journal, &policy)?,
             Err(_) => return Err(io::Error::other("the policy is lost").into()),
         };
-        let hands = Hands::new(Arc::new(Mutex::new(journal)), policy, wait);
+        let hands = Hands::new(Arc::new(Mutex::new(journal)), policy, bring_out, wait);
         Ok(drive(state, hands, questions))
     }
 
@@ -218,6 +226,11 @@ fn sent(id: rules::RequestId) -> RequestId {
 /// What a task reports when it is over.
 enum Report {
     Event(rules::Event),
+    /// The commits are out, and the user has the one of this push or not.
+    Brought {
+        number: u64,
+        has_it: bool,
+    },
     Sent {
         id: rules::RequestId,
         outcome: Outcome,
@@ -244,6 +257,8 @@ enum Waiting {
 
 struct Open {
     waiting: Waiting,
+    /// The user can look at it. Always true for a host.
+    has_it: bool,
     approved: bool,
     /// The timer, and the wait for the client to leave.
     watches: Vec<AbortHandle>,
@@ -253,9 +268,15 @@ struct Open {
 struct Hands {
     journal: Arc<Mutex<Journal>>,
     policy: Arc<Mutex<Policy>>,
+    bring_out: BringOut,
     wait: Duration,
-    /// The request that is being submitted in this very step.
-    asking: Option<Request>,
+    /// Pushes that nobody is asked about yet, because their commits are on the way out. The proxy
+    /// lets a few in at a time.
+    bringing: BTreeMap<u64, Box<HeldPush>>,
+    /// The number of the last one.
+    brought: u64,
+    /// The request that is being submitted in this very step, and whether the user can look at it.
+    asking: Option<(Request, bool)>,
     open: BTreeMap<rules::RequestId, Open>,
     /// With the wait for the UI to leave.
     uis: BTreeMap<UiId, (mpsc::Sender<Event>, AbortHandle)>,
@@ -301,6 +322,9 @@ async fn run(
                     while let Ok(question) = questions.try_recv() {
                         refuse(question, STOPPED);
                     }
+                    for (_, held) in std::mem::take(&mut hands.bringing) {
+                        refuse(Request::Push(held), STOPPED);
+                    }
                     let ids: Vec<rules::RequestId> = hands.open.keys().copied().collect();
                     for id in ids {
                         handle(&mut state, &mut hands, rules::Event::AbortRequested(id));
@@ -310,7 +334,13 @@ async fn run(
                     continue;
                 }
             },
-            Some(question) = questions.recv() => hands.submit(question),
+            Some(question) = questions.recv() => match question {
+                Request::Push(held) => {
+                    hands.bring(held);
+                    continue;
+                }
+                Request::Host(_) => hands.submit(question, true),
+            },
             Some(report) = hands.tasks.join_next() => match report {
                 Ok(report) => match hands.take(report) {
                     Some(event) => event,
@@ -346,11 +376,19 @@ fn handle(state: &mut rules::Approvals, hands: &mut Hands, event: rules::Event) 
 }
 
 impl Hands {
-    fn new(journal: Arc<Mutex<Journal>>, policy: Arc<Mutex<Policy>>, wait: Duration) -> Self {
+    fn new(
+        journal: Arc<Mutex<Journal>>,
+        policy: Arc<Mutex<Policy>>,
+        bring_out: BringOut,
+        wait: Duration,
+    ) -> Self {
         Self {
             journal,
             policy,
+            bring_out,
             wait,
+            bringing: BTreeMap::new(),
+            brought: 0,
             asking: None,
             open: BTreeMap::new(),
             uis: BTreeMap::new(),
@@ -383,12 +421,30 @@ impl Hands {
         rules::Event::UiAttached(ui)
     }
 
-    fn submit(&mut self, question: Request) -> rules::Event {
+    /// Brings the commits out first. The push is submitted when that has been tried.
+    fn bring(&mut self, held: Box<HeldPush>) {
+        self.brought += 1;
+        let number = self.brought;
+        let (bring_out, commit) = (
+            Arc::clone(&self.bring_out),
+            held.push().new_id().to_string(),
+        );
+        self.bringing.insert(number, held);
+        self.tasks.spawn(async move {
+            let has_it = spawn_blocking(move || bring_out(&commit)).await;
+            Report::Brought {
+                number,
+                has_it: has_it.unwrap_or_default(),
+            }
+        });
+    }
+
+    fn submit(&mut self, question: Request, has_it: bool) -> rules::Event {
         let action = match &question {
             Request::Push(held) => Action::Push(held.push().clone()),
             Request::Host(question) => Action::OpenHost(question.host().clone()),
         };
-        self.asking = Some(question);
+        self.asking = Some((question, has_it));
         rules::Event::Submitted(action)
     }
 
@@ -400,6 +456,11 @@ impl Hands {
                     self.uis.remove(&ui);
                 }
                 Some(event)
+            }
+            // `None` after an abort.
+            Report::Brought { number, has_it } => {
+                let held = self.bringing.remove(&number)?;
+                Some(self.submit(Request::Push(held), has_it))
             }
             Report::Sent {
                 id,
@@ -460,10 +521,12 @@ impl Hands {
                 unknown,
                 unanswered,
             } => {
+                let has_it = self.open.get(&id).is_none_or(|open| open.has_it);
+                let unseen = (!has_it).then(|| NOT_BROUGHT.to_owned());
                 let question = Question {
                     id: sent(id),
                     what: what(&action),
-                    warnings: warnings(&action),
+                    warnings: unseen.into_iter().chain(warnings(&action)).collect(),
                     unknown,
                     unanswered: unanswered.map(|settlement| ending(settlement, String::new())),
                     hold: action.hold(),
@@ -533,7 +596,7 @@ impl Hands {
     }
 
     fn respond(&mut self, reply: Reply) {
-        let Some(request) = self.asking.take() else {
+        let Some((request, has_it)) = self.asking.take() else {
             return;
         };
         match (reply, request) {
@@ -546,6 +609,7 @@ impl Hands {
                 };
                 let open = Open {
                     waiting,
+                    has_it,
                     approved: false,
                     watches: Vec::new(),
                 };
@@ -560,6 +624,7 @@ impl Hands {
                 let host = question.host().clone();
                 let open = self.open.entry(id).or_insert_with(|| Open {
                     waiting: Waiting::Host(host, Vec::new()),
+                    has_it,
                     approved: false,
                     watches: Vec::new(),
                 });
