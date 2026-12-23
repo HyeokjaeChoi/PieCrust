@@ -171,8 +171,8 @@ fn kill(git: &mut Child) -> io::Result<()> {
     git.kill()
 }
 
-/// Runs the git of a [`command`] to its end.
-fn answer(mut command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
+/// Runs a program to its end, which has a group of its own: the git of a [`command`].
+pub(crate) fn answer(mut command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
     let mut child = command.stdin(input).stderr(Stdio::piped()).spawn()?;
     let read = read_all(
         child.stdout.take(),

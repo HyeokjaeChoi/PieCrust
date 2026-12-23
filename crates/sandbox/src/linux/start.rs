@@ -207,7 +207,7 @@ impl Located {
 
 /// Finds everything and refuses if something lies wrong.
 fn locate(inputs: &Inputs, policy: &Policy) -> Result<Located, Refusal> {
-    if os::is_root() {
+    if os::user_id() == 0 {
         return Err(Refusal::Root);
     }
     if !Path::new(BWRAP).exists() {

@@ -34,17 +34,19 @@ fn run() -> Result<ExitCode, String> {
     let arguments =
         arguments.map_err(|argument| format!("{}: UTF-8이 아닙니다", argument.display()))?;
     let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
+    let places = Places::new(&home);
+    let kept = places.kept().to_owned();
     let world = || {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let helper = own.with_file_name("piecrust-inside");
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
-            llm_key: Box::new(piecrust_boundary::llm_key),
+            llm_key: Box::new(move || piecrust_boundary::llm_key(&kept)),
             outside: Outside::real(),
             unattended: UNATTENDED,
         })
     };
-    piecrust_session::run(&Places::new(&home), &arguments, world)
+    piecrust_session::run(&places, &arguments, world)
 }
 
 /// Refuses: this system has no sandbox yet.

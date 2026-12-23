@@ -5,10 +5,13 @@ LLM 키와 git token을 macOS Keychain, Windows Credential Manager, Linux Secret
 ## Considered Options
 
 - **환경 변수**: 같은 사용자의 다른 프로세스가 읽을 수 있다. macOS에서는 샌드박스 규칙 두 개가 함께 있어야만 막혔다.
-- **설정 파일**: 평문으로 남고 백업과 동기화에 딸려 간다.
+- **설정 파일**: 평문으로 남고 백업과 동기화에 딸려 간다. Secret Service가 답하지 않는 Linux에서만 쓴다.
 - **`gh auth token`**: 편하지만 보통 모든 저장소와 workflow를 바꿀 수 있는 넓은 권한이다. 기본으로 쓰지 않는다.
 
 ## Consequences
 
 - 사용자는 저장소를 좁히고 Workflows 권한을 뺀 fine-grained token을 따로 만들어야 한다. 그런 push를 GitHub가 거부하는지는 문서로만 확인했다.
-- Secret Service가 없는 Linux에서는 키를 저장할 수 없다. 그때의 대안은 M4에서 정한다.
+- Linux에서는 `secret-tool`에 먼저 묻고 30초까지 기다린다. "없다"도 답이다. `secret-tool`이 없거나, 오류를 내거나, 시간 안에 끝나지 않을 때만 파일을 읽는다. 지운 키가 옛 파일에서 되살아나지 않게 하려는 것이다.
+- 그 파일은 `~/.local/share/piecrust/`에 자격 증명의 이름으로 있다. LLM 키는 `anthropic-api-key`다. 정책 파일과 같은 PieCrust의 디렉터리라서 샌드박스에 열리지 않고, 워크스페이스나 정책이 그곳을 열면 시작을 거부한다. PieCrust는 이 파일을 만들지 않는다. 사용자가 만들고, 안내문이 키가 평문으로 남는다고 알린다.
+- 파일은 사용자의 것이고 mode가 0600이어야 하며, 디렉터리도 사용자의 것이고 0700이어야 한다. 둘 중 하나라도 symlink이거나 조건에 맞지 않으면 시작을 거부한다. 연 파일로 판단하므로 확인한 뒤에 바뀌지 않는다.
+- git token도 Linux에서는 같은 함수로 같은 순서를 따른다. 호스트 명령과 push를 Linux에 붙일 때 쓴다.

@@ -45,7 +45,7 @@
 //! A refusal at any step leaves no process, no listener and no session directory. A start that
 //! gets no answer is refused as well, after 10 seconds for the probe and 30 for everything else,
 //! and what it holds then goes as soon as the answer comes. Only the question for the key waits
-//! for as long as the user does.
+//! for as long as the user does, and on Linux for 30 seconds.
 //!
 //! # What still gets through
 //!
@@ -59,6 +59,8 @@
 //! - Such a folder works from when the session makes it until the session ends, and for good where
 //!   only a policy write path leads to it: nobody looks there. On Linux so does a folder with a
 //!   `.git`.
+//! - Linux without a Secret Service: the user's key lies in a file as plain text, for every program
+//!   of the user outside a sandbox.
 //! - Everything `piecrust_sandbox` lists.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
@@ -74,6 +76,8 @@ pub mod repositories;
 pub mod repository;
 #[cfg(unix)]
 mod run_dir;
+#[cfg(target_os = "linux")]
+mod secret;
 #[cfg(unix)]
 mod shim;
 #[cfg(unix)]
@@ -123,7 +127,8 @@ pub struct Start {
     /// outside may read more into it than bytes. `None` keeps nothing.
     pub record: Option<PathBuf>,
     pub programs: Programs,
-    /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it.
+    /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it. The directory
+    /// that a file with the key lies in belongs in `private`.
     pub llm_key: LlmKey,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,
@@ -208,7 +213,13 @@ impl fmt::Display for Refusal {
                 "no LLM key: {problem}. Store one with: secret-tool store --label={KEY_SERVICE} \
                  service {KEY_SERVICE} account {KEY_ACCOUNT}\nIt asks for the key and gives it to \
                  the Secret Service of this system. If one of the two is missing, on Ubuntu run: \
-                 sudo apt install libsecret-tools gnome-keyring"
+                 sudo apt install libsecret-tools gnome-keyring\n\
+                 If this system can have no Secret Service, put the key in a file. This waits for \
+                 it and shows nothing:\n\
+                 (umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; \
+                 echo \"$key\" > ~/.local/share/piecrust/{KEY_ACCOUNT})\n\
+                 The key then lies there as plain text. Every program that you run outside a session can read it, and \
+                 backups take it along. The file counts only while no Secret Service answers"
             ),
             Self::Policy { file, error } => write!(
                 f,

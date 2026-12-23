@@ -226,10 +226,10 @@ pub(crate) fn type_of_disk(path: &Path) -> io::Result<u64> {
     u64::try_from(disk.f_type).map_err(io::Error::other)
 }
 
-/// Whether this process runs as root.
-pub(crate) fn is_root() -> bool {
+/// The user that this process runs as.
+pub fn user_id() -> u32 {
     // SAFETY: geteuid takes no argument, touches no memory and cannot fail.
-    unsafe { libc::geteuid() == 0 }
+    unsafe { libc::geteuid() }
 }
 
 /// Whether the leader of this process's session is in this PID namespace.

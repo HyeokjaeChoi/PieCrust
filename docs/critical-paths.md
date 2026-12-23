@@ -481,6 +481,9 @@ M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운�
 | CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | linux |
 | CP-06 | `cp06_advice_for_the_key_lets_every_program_read_it` | macos |
+| CP-06 | `cp06_key_file_counts_although_the_secret_service_answers` | linux |
+| CP-06 | `cp06_key_file_that_others_can_get_at_is_used` | linux |
+| CP-06 | `cp06_advice_for_the_key_file_leaves_one_that_is_refused` | linux |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | macos |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | linux |
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |

@@ -44,6 +44,7 @@ scripts/gate.sh full
 - **`read_paths`와 `write_paths`에 적은 곳은 그대로 열린다.** 거기 있는 `.env`와 저장소 설정도 에이전트가 읽는다.
 - **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 거기서는 새 `.git`도 이름을 바꾸고 알린다.
 - **Linux에는 `bubblewrap`이 필요하다.** 없거나 배포판이 막으면 시작을 거부하고 할 일을 알린다. Windows에서는 WSL2 안에서 쓰고, 워크스페이스도 WSL 안에 둔다. `/mnt/c`의 폴더에서는 시작을 거부한다.
+- **Linux에서 Secret Service가 답하지 않으면 키를 파일에서 읽는다.** `~/.local/share/piecrust/anthropic-api-key`이고, 만드는 명령은 키가 없을 때 PieCrust가 알린다. 키가 평문으로 남아서 세션 밖의 사용자 프로그램이 읽을 수 있고 백업에도 들어간다. 다른 사용자가 닿을 수 있는 파일이면 시작을 거부한다.
 
 ## 저장소 설정 (소유자)
 

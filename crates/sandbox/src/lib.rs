@@ -161,7 +161,7 @@ pub use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
 #[cfg(target_os = "linux")]
 pub use linux::{
     Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside,
-    read_repository, refusal_without, remove,
+    read_repository, refusal_without, remove, user_id,
 };
 #[cfg(target_os = "macos")]
 pub use remove::remove;

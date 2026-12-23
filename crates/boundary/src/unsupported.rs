@@ -43,7 +43,7 @@ pub fn harden() -> Result<(), Refusal> {
 }
 
 /// Refuses: this system has no sandbox yet, so nothing needs the key.
-pub fn llm_key() -> Result<SecretString, Refusal> {
+pub fn llm_key(_kept: &std::path::Path) -> Result<SecretString, Refusal> {
     Err(unsupported())
 }
 

@@ -19,6 +19,8 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
+#[cfg(target_os = "macos")]
+use crate::KEY_SERVICE;
 use crate::bring_out::{Commits, PRIVATE};
 use crate::commits::Left;
 use crate::repositories::{DotGit, remember};
@@ -26,9 +28,7 @@ use crate::repositories::{DotGit, remember};
 use crate::repository::make as make_directory;
 use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
-use crate::{
-    KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim,
-};
+use crate::{KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
@@ -118,36 +118,19 @@ pub fn harden() -> Result<(), Refusal> {
 /// The user's key for the LLM API, from the Keychain (ADR 0007). The system may ask the user
 /// to allow it. Only the session process calls this, once, when it starts.
 #[cfg(target_os = "macos")]
-pub fn llm_key() -> Result<SecretString, Refusal> {
+pub fn llm_key(_kept: &Path) -> Result<SecretString, Refusal> {
     let key = security_framework::passwords::get_generic_password(KEY_SERVICE, KEY_ACCOUNT)
         .map_err(|error| Refusal::Key(error.to_string()))?;
     let key = String::from_utf8(key).map_err(|_| Refusal::Key("it is not text".to_owned()))?;
     Ok(key.into())
 }
 
-/// The user's key for the LLM API, from the Secret Service (ADR 0007). The system may ask the user
-/// to unlock it. Only the session process calls this, once, when it starts.
+/// The user's key for the LLM API, from the Secret Service, or from a file in `kept` where none
+/// answers (ADR 0007). The system may ask the user to unlock it. Only the session process calls
+/// this, once, when it starts.
 #[cfg(target_os = "linux")]
-pub fn llm_key() -> Result<SecretString, Refusal> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "libsecret's own program, instead of a client for D-Bus in this process"
-    )]
-    let mut lookup = std::process::Command::new("/usr/bin/secret-tool");
-    let answer = lookup
-        .args(["lookup", "service", KEY_SERVICE, "account", KEY_ACCOUNT])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| Refusal::Key(format!("/usr/bin/secret-tool: {error}")))?;
-    let said = String::from_utf8_lossy(&answer.stderr);
-    match said.trim() {
-        _ if answer.status.success() && !answer.stdout.is_empty() => {}
-        "" => return Err(Refusal::Key("none is stored".to_owned())),
-        said => return Err(Refusal::Key(said.to_owned())),
-    }
-    let key = String::from_utf8(answer.stdout);
-    let key = key.map_err(|_| Refusal::Key("it is not text".to_owned()))?;
-    Ok(key.into())
+pub fn llm_key(kept: &Path) -> Result<SecretString, Refusal> {
+    crate::secret::secret(kept, KEY_ACCOUNT).map_err(Refusal::Key)
 }
 
 /// Runs a part of the start that waits for the disk or for a process, off the runtime and not for
@@ -218,7 +201,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     })
     .await?;
 
-    // Without a limit: a person may have to answer.
+    // Without a limit here: a person may have to answer.
     let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;

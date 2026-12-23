@@ -17,6 +17,7 @@ mod scan;
 mod seccomp;
 mod start;
 
+pub use crate::os::user_id;
 pub use git::{HOST_OBJECTS, read_repository};
 pub use inside::inside;
 pub use remove::remove;
