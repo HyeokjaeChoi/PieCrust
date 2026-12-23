@@ -1,0 +1,20 @@
+{
+  "//": "What host_command sends and hears, byte for byte. crates/policy/tests/cp14.rs reads this file too.",
+  "requests": [
+    "{\"program\":\"docker\",\"arguments\":[\"ps\",\"--format\",\"{{.Names}}\"],\"directory\":\"workspace\"}",
+    "{\"program\":\"gh\",\"arguments\":[\"pr\",\"create\",\"--repo\",\"o/n\",\"--head\",\"b\",\"--title\",\"가 \\\"x\\\" \\\\\",\"--body\",\"a\\n\\nb\"],\"directory\":\"empty\"}",
+    "{\"program\":\"true\",\"arguments\":[\"\"],\"directory\":\"empty\"}"
+  ],
+  "answers": [
+    {
+      "failed": false,
+      "text": "exit status 0\n가 \"x\" \\ \u001b[1m",
+      "body": "{\"failed\":false,\"text\":\"exit status 0\\n가 \\\"x\\\" \\\\ \\u001b[1m\"}"
+    },
+    {
+      "failed": true,
+      "text": "the user refused it",
+      "body": "{\"failed\":true,\"text\":\"the user refused it\"}"
+    }
+  ]
+}

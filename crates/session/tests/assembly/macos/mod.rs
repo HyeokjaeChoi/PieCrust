@@ -9,6 +9,7 @@ mod cp09;
 mod cp11;
 mod fixture;
 mod git;
+mod host_command;
 mod push;
 mod served;
 mod ui;
@@ -110,6 +111,11 @@ tests! {
         cp04_repository_of_another_kind_loses_its_history_inside
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
+    host_command:
+        cp03_command_of_a_killed_session_process_runs_on_or_runs_again
+        cp04_command_runs_code_from_the_workspace_through_git
+        cp08_command_outlives_an_abort_or_whoever_asked_for_it
+        cp14_command_runs_without_a_yes_or_with_more_than_was_shown;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done
@@ -142,7 +148,7 @@ pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
-        ["try" | "watch", ..] => return piecrust_sandbox::inside(),
+        ["try" | "watch" | "host", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
         ["serve", ..] | ["--list"] => ui::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
@@ -171,6 +177,9 @@ fn run(arguments: &[&str]) -> Tried {
             .map_err(fixture::said);
     }
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
+    if let [host_command::SESSION_PROCESS, root] = *arguments {
+        return host_command::be_the_session_process(root.as_ref());
+    }
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
     }

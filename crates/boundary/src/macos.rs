@@ -47,6 +47,19 @@ const END_PATIENCE: Duration = Duration::from_mins(2);
 /// ponytail: about 1 GB of commits at most, or else the directory stays and the user hears of it
 /// each time.
 pub(crate) const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
+/// What PieCrust adds to pi, below [`EXTENSION`] in the session directory. It is a part of this
+/// program, so what runs is what was built, and nothing inside writes there.
+const EXTENSION_FILES: [(&str, &str); 2] = [
+    (
+        "index.ts",
+        include_str!("../../../packages/pi-extension/src/index.ts"),
+    ),
+    (
+        "features/host-command/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
+    ),
+];
+const EXTENSION: &str = "ro/extension";
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
@@ -298,7 +311,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "rpc".to_owned(),
         "--offline".to_owned(),
         "--no-approve".to_owned(),
+        // Those that pi finds by itself. The next one is ours.
         "--no-extensions".to_owned(),
+        "--extension".to_owned(),
+        text(session_dir.join(EXTENSION).join("index.ts"))?,
         "--provider".to_owned(),
         "anthropic".to_owned(),
         "--model".to_owned(),
@@ -703,6 +719,14 @@ fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusa
         DirBuilder::new()
             .mode(0o700)
             .create(directory.join(part))
+            .map_err(problem)?;
+    }
+    for (name, content) in EXTENSION_FILES {
+        let path = directory.join(EXTENSION).join(name);
+        let above = path.parent().unwrap_or(directory);
+        let mut private = DirBuilder::new();
+        let made = private.recursive(true).mode(0o700).create(above);
+        made.and_then(|()| private_file(&path)?.write_all(content.as_bytes()))
             .map_err(problem)?;
     }
     // What this process makes is its user's. A directory of someone else's is not ours to use.

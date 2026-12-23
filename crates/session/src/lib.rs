@@ -69,7 +69,7 @@ use std::time::Duration;
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
     Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
-    WithoutGit,
+    UserEnvironment, WithoutGit,
 };
 use piecrust_core::{Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
@@ -77,7 +77,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
 
-pub use programs::programs;
+pub use programs::{environment, programs};
 #[cfg(target_os = "macos")]
 pub use serve::run;
 pub use stop::told_to_stop;
@@ -109,6 +109,7 @@ struct Records {
 /// own.
 pub struct World {
     pub programs: Programs,
+    pub environment: UserEnvironment,
     pub llm_key: LlmKey,
     pub git_token: GitToken,
     pub outside: Outside,

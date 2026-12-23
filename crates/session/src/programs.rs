@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use piecrust_boundary::Programs;
+use piecrust_boundary::{Programs, UserEnvironment};
 
 /// Where `pnpm install` puts what `packages/pi-extension` asks for.
 const MODULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../node_modules");
@@ -36,6 +36,22 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
         developer_dir: on_disk(DEVELOPER_DIR, "Run: xcode-select --install")?,
         helper,
         executables,
+    })
+}
+
+/// What a host command gets of the environment that this process was started with.
+///
+/// A UI that was started from Finder or the Dock has only the system's short `PATH`, and passes
+/// that on.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place that reads what is passed on to host commands"
+)]
+pub fn environment() -> Result<UserEnvironment, String> {
+    Ok(UserEnvironment {
+        path: std::env::var_os("PATH").unwrap_or_default(),
+        home: std::env::home_dir().ok_or("this user has no home directory")?,
+        language: std::env::var_os("LANG"),
     })
 }
 

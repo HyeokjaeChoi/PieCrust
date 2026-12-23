@@ -419,6 +419,25 @@ fn cp14_output_is_taken_for_a_part_of_the_answer() {
     }
 }
 
+/// The other half of this is `packages/pi-extension/test/host-command.test.ts`.
+#[test]
+fn cp14_tool_and_policy_speak_differently() {
+    let examples = include_str!("../../../packages/pi-extension/examples/host-command.json");
+    let examples: serde_json::Value = serde_json::from_str(examples).unwrap();
+    let requests = examples["requests"].as_array().unwrap();
+    for request in requests {
+        let request = request.as_str().unwrap();
+        assert!(Request::parse(request.as_bytes()).is_ok(), "{request}");
+    }
+    let answers = examples["answers"].as_array().unwrap();
+    for example in answers {
+        let failed = example["failed"].as_bool().unwrap();
+        let text = example["text"].as_str().unwrap();
+        assert_eq!(answer(failed, text), example["body"].as_str().unwrap());
+    }
+    assert!(requests.len() > 2 && answers.len() > 1);
+}
+
 // ------------------------------------------------------------------ the fields
 
 #[test]
