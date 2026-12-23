@@ -919,6 +919,9 @@ M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 
 | CP-16 | `cp16_number_of_tokens_or_price_is_misread` | all |
 | CP-10 | `cp10_what_comes_from_inside_looks_checked` | all |
 | CP-16 | `cp16_two_efforts_have_the_same_name` | all |
+| CP-16 | `cp16_chosen_model_or_effort_is_not_used_or_forgotten` | macos |
+| CP-16 | `cp16_model_or_cost_cannot_be_seen_or_chosen` | all |
+| CP-16 | `cp16_gui_model_or_cost_cannot_be_seen_or_chosen` | all |
 | CP-15 | `cp15_shown_hosts_are_not_those_that_are_open` | all |
 | CP-15 | `cp15_ui_hides_something_that_is_open` | all |
 | CP-15 | `cp15_version_is_made_up_from_a_file_that_says_none` | macos |

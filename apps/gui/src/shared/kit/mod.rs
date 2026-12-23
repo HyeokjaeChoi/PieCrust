@@ -20,7 +20,7 @@ pub(crate) use icons::{
 };
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, disclosure, floating, grip, icon_button, keycaps, label,
-    lines, mark, panel, paragraph, path, side_row, signed, starts, swapping, tag, unfolding,
+    lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping, tag, unfolding,
     waits_for_another,
 };
 pub(crate) use prose::prose;

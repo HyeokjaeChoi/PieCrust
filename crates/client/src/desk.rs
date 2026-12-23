@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use piecrust_core::status::Order;
 use piecrust_core::{Session, Text, Turn};
 
 use crate::asked::here;
@@ -185,21 +186,28 @@ impl Desk {
         Ok(())
     }
 
-    /// Stops the run, or the compaction that the user ordered. While nothing goes on an abort would end what earlier runs left running,
-    /// a server for example, so nothing is sent then.
+    /// Stops what goes on. While nothing does an abort would end what earlier runs left running, a
+    /// server for example, so nothing is sent then.
     pub fn stop(&mut self, session: &Session) -> Sent {
         let run = session.run();
         match session.turn() {
-            Turn::Waiting | Turn::Running if self.stopping != Some(run) => {
-                self.send(Command::Abort(run))
-            }
-            Turn::Waiting | Turn::Running | Turn::Stopping => Err("멈추는 중입니다"),
-            Turn::Idle if session.status().compacting.is_some() && self.stopping != Some(run) => {
-                self.send(Command::Abort(run))
-            }
-            Turn::Idle => Err("멈출 작업이 없습니다"),
+            _ if session.works() && self.stopping != Some(run) => self.send(Command::Abort(run)),
+            Turn::Idle if !session.works() => Err("멈출 작업이 없습니다"),
             Turn::Ended => Err("끝난 세션입니다"),
+            Turn::Idle | Turn::Waiting | Turn::Running | Turn::Stopping => Err("멈추는 중입니다"),
         }
+    }
+
+    /// Tells the harness something beside a prompt. The session would drop without a word what does
+    /// not fit now.
+    pub fn order(&mut self, session: &Session, order: Order) -> Sent {
+        if self.state == State::Attached && !session.takes(&order) {
+            return Err(match session.turn() {
+                Turn::Ended => "끝난 세션입니다",
+                _ => "지금은 할 수 없습니다. 작업이 끝난 뒤에 다시 하세요",
+            });
+        }
+        self.send(Command::Order(order))
     }
 
     /// Asks for the list, over a new link if there is none.
@@ -254,6 +262,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use piecrust_core::status::Effort;
     use piecrust_core::{Event, step};
     use tokio::sync::mpsc::{Receiver, channel};
 
@@ -316,6 +325,17 @@ mod tests {
         let next = after(&[&over[..], &over[..1]].concat());
         assert!(desk.stop(&next).is_ok());
         assert_eq!(sent(&dialled), [Command::Abort(1)]);
+        // So can a compaction, which is no run. It is ordered only when nothing goes on.
+        assert!(desk.order(&next, Order::Compact).is_err());
+        let mut rests = after(&[&over[..], &over].concat());
+        assert!(desk.order(&rests, Order::Effort(Effort::Max)).is_err());
+        assert!(desk.order(&rests, Order::Compact).is_ok());
+        drop(step(&mut rests, Event::Ordered(Order::Compact)));
+        assert!(desk.stop(&rests).is_ok());
+        assert_eq!(
+            sent(&dialled),
+            [Command::Order(Order::Compact), Command::Abort(2)]
+        );
     }
 
     #[test]

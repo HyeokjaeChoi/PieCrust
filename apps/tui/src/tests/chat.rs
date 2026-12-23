@@ -15,7 +15,7 @@ fn answer(text: &str) -> Block {
     Block::Answer(text.into())
 }
 
-fn session_after(events: impl IntoIterator<Item = Event>) -> Session {
+pub(super) fn session_after(events: impl IntoIterator<Item = Event>) -> Session {
     let mut session = Session::default();
     for event in events {
         step(&mut session, event);

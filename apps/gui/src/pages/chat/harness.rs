@@ -1,0 +1,105 @@
+//! The buttons below the input that say which model answers and how full its memory is, and what
+//! opens above them.
+
+use piecrust_client::Command;
+use piecrust_core::Sourced;
+use piecrust_core::status::{Effort, Order, Status};
+
+use super::model::Chat;
+use crate::shared::kit::theme::{self, S1, S3};
+use crate::shared::kit::{El, Kit, Menu, MenuItem, MenuState, Placement, Tx, col, quiet, row, tag};
+use crate::shared::{Port, Request};
+
+/// The menus of these buttons.
+#[derive(Default)]
+pub(crate) struct Menus {
+    model: MenuState,
+    effort: MenuState,
+    usage: MenuState,
+}
+
+impl Menus {
+    pub(crate) fn close(&mut self) {
+        self.model.close();
+        self.effort.close();
+        self.usage.close();
+    }
+}
+
+/// Only what the harness has said so far.
+pub(super) fn buttons<S: 'static>(
+    chat: &Chat,
+    k: &Kit,
+    port: Port<S, Chat>,
+    layers: &mut Vec<El>,
+) -> El {
+    let status = chat.session.status();
+    let menu = |name: &'static str, words: String, of: fn(&mut Menus) -> &mut MenuState, open| {
+        Menu::new(name)
+            .label(name)
+            .trigger(quiet(k, format!("{name}, {words}"), words))
+            .placement(Placement::TopEnd)
+            .min_width(theme::MENU)
+            .open_state(open, move |state: &mut S| {
+                of(&mut (port.get_mut)(state).menus)
+            })
+    };
+    let orders = |item: MenuItem, order: Order| {
+        item.on_select_tx(move |state: &mut S, tx: &mut Tx| {
+            (port.ask)(state, Request::Send(Command::Order(order.clone())), tx);
+        })
+    };
+    let model = status.model.as_ref().map(|model| {
+        let name = model.name.as_str().to_owned();
+        let offered = status.models.iter().map(|offered| {
+            let item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
+            orders(item, Order::Model(offered.id.as_str().to_owned()))
+        });
+        let menu = menu("모델", name, |menus| &mut menus.model, &chat.menus.model);
+        // Its name is all that can be long.
+        let button = offered.fold(menu, Menu::item).build(k, layers);
+        button.shrink().min_w(0.0)
+    });
+    let effort = status.effort.map(|effort| {
+        let words = format!("추론 {}", effort.words());
+        let offered = status.efforts.iter().map(|offered: &Effort| {
+            let item = MenuItem::new(offered.words()).radio(*offered == effort);
+            orders(item, Order::Effort(*offered))
+        });
+        let menu = menu(
+            "추론 강도",
+            words,
+            |menus| &mut menus.effort,
+            &chat.menus.effort,
+        );
+        offered.fold(menu, Menu::item).build(k, layers)
+    });
+    let usage = status.usage.as_ref().map(|usage| {
+        let percent = usage.context.as_ref().and_then(|context| context.percent());
+        let words = percent.map_or("컨텍스트".into(), |percent| {
+            format!("컨텍스트 {percent}%")
+        });
+        let source = Status::SOURCE.label().to_owned();
+        let lines = usage.lines().into_iter().chain([source]);
+        let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
+        let compact = MenuItem::new("대화 압축")
+            .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
+            .aria_disabled(!chat.session.takes(&Order::Compact));
+        menu(
+            "토큰과 비용",
+            words,
+            |menus| &mut menus.usage,
+            &chat.menus.usage,
+        )
+        .custom(col().px(S3).py(S1).children(lines))
+        .separator()
+        .item(orders(compact, Order::Compact))
+        .build(k, layers)
+    });
+    row()
+        .shrink()
+        .min_w(0.0)
+        .children(model)
+        .children(effort)
+        .children(usage)
+}
