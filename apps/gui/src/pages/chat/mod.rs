@@ -2,6 +2,7 @@
 
 mod call;
 mod find;
+mod harness;
 mod model;
 mod ui;
 

@@ -265,8 +265,7 @@ impl App {
                 }
                 if self.approval.is_open() {
                     self.dialog = None;
-                    self.menu.close();
-                    self.sessions.close_menu();
+                    self.close_menus();
                 } else if was_open {
                     chat::focus(tx);
                 }
@@ -292,8 +291,7 @@ impl App {
             (panel.read)(self);
         }
         self.dialog = None;
-        self.menu.close();
-        self.sessions.close_menu();
+        self.close_menus();
         self.layout.page = false;
         self.looks_around = false;
         chat::focus(tx);
@@ -430,6 +428,7 @@ impl App {
                 }
                 return;
             }
+            Command::Order(order) => self.desk.order(self.chat.session(), order),
             command => self.desk.send(command),
         };
         if self.sent(sent) && prompt {
@@ -603,8 +602,14 @@ impl App {
             }
             _ => return false,
         }
-        self.menu.close();
+        self.close_menus();
         true
+    }
+
+    fn close_menus(&mut self) {
+        self.menu.close();
+        self.chat.menus.close();
+        self.sessions.close_menu();
     }
 
     fn approval_port() -> Port<Self, Approval> {

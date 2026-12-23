@@ -6,6 +6,7 @@ use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step
 
 use super::call::{Part, parts};
 use super::find::Find;
+use super::harness::Menus;
 use crate::shared::Seat;
 use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{TextEdit, Tx, starts};
@@ -67,6 +68,7 @@ pub(crate) struct Chat {
     /// When the turn began, on the clock of the window, and the whole seconds since.
     since: Option<f64>,
     pub(super) seconds: u64,
+    pub(crate) menus: Menus,
 }
 
 impl Chat {
@@ -137,8 +139,13 @@ impl Chat {
 
     /// Whether there is work that can be stopped.
     pub(crate) fn is_busy(&self) -> bool {
-        self.seat.state == State::Attached
-            && matches!(self.session.turn(), Turn::Waiting | Turn::Running)
+        self.seat.state == State::Attached && self.session.works()
+    }
+
+    /// Whether something goes on, even if it is being stopped.
+    pub(super) fn goes_on(&self) -> bool {
+        self.is_busy()
+            || self.seat.state == State::Attached && self.session.turn() == Turn::Stopping
     }
 
     /// The effects belong to the session process, which carried them out.
@@ -322,9 +329,7 @@ impl Chat {
     /// a turn runs.
     pub(crate) fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         let before = self.seconds;
-        if matches!(self.session.turn(), Turn::Idle | Turn::Ended)
-            || self.seat.state != State::Attached
-        {
+        if !self.goes_on() {
             self.since = None;
             self.seconds = 0;
         } else {
@@ -349,6 +354,9 @@ impl Chat {
         self.note = match self.session.turn() {
             Turn::Stopping => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
             Turn::Ended => Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다"),
+            Turn::Idle if !self.session.takes_prompts() => {
+                Some("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
+            }
             Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
         let prompt = self.draft.text.as_str();

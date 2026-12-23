@@ -64,8 +64,9 @@ const EXTENSION: &str = "ro/extension";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
 /// the other, and seldom.
 const WAITING_NEWS: usize = 16;
-/// What pi asks the LLM API for until the user can choose.
-const MODEL: &str = "claude-sonnet-4-6";
+/// The model of a new session. As a default and not as an argument, so that pi goes on with the
+/// one that the conversation has. Without a default pi takes a dearer one.
+const SETTINGS: &str = r#"{"defaultProvider":"anthropic","defaultModel":"claude-sonnet-4-6"}"#;
 
 /// A running session. Dropping it ends the session like [`end`](Self::end), without waiting, and
 /// nobody hears where the last commits are. If the process exits meanwhile, the session directory
@@ -338,7 +339,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
-    settings_file("agent/settings.json", "{}").map_err(settings)?;
+    settings_file("agent/settings.json", SETTINGS).map_err(settings)?;
     let git_config = proxy.git_config().expose_secret();
     settings_file("home/.gitconfig", git_config).map_err(settings)?;
 
@@ -356,10 +357,6 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "--no-extensions".to_owned(),
         "--extension".to_owned(),
         text(session_dir.join(EXTENSION).join("index.ts"))?,
-        "--provider".to_owned(),
-        "anthropic".to_owned(),
-        "--model".to_owned(),
-        MODEL.to_owned(),
         "--agent-dir".to_owned(),
         text(session_dir.join("agent"))?,
         "--session-dir".to_owned(),

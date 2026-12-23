@@ -5,9 +5,10 @@ use piecrust_core::{Block, Event, MessageEnd, Session, step};
 use proptest::prelude::*;
 
 fn found(typed: &str, text: &str) -> Vec<String> {
-    let words = Words::new(typed).unwrap();
-    let found = words.find(text);
-    found.map(|range| text[range].to_owned()).collect()
+    let words = Words::new(typed);
+    let found = words.iter().flat_map(|words| words.find(text));
+    let texts = found.filter_map(|range| text.get(range));
+    texts.map(str::to_owned).collect()
 }
 
 #[test]
@@ -100,7 +101,7 @@ proptest! {
             for range in words.find(&text) {
                 prop_assert!(range.start >= end);
                 end = range.end;
-                prop_assert_eq!(lower(&text[range]), lower(&typed));
+                prop_assert_eq!(text.get(range).map(lower), Some(lower(&typed)));
             }
             prop_assert!(end > 0, "{:?} in {:?}", typed, text);
         }

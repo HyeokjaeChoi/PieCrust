@@ -48,7 +48,7 @@ impl Chat {
             ];
         }
         let mut hints = Vec::new();
-        if matches!(session.turn(), Turn::Waiting | Turn::Running) {
+        if session.works() {
             hints.push(keys::ESCAPE);
         }
         if self.has_draft() {
@@ -95,6 +95,7 @@ impl Chat {
         }
         if !self.has_draft() {
             let hint = about.input.unwrap_or(match session.turn() {
+                Turn::Idle if !session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
                 Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
                 Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
                 Turn::Stopping => "멈추는 중입니다",
@@ -124,7 +125,9 @@ impl Chat {
         seconds: Option<u64>,
     ) {
         paint_rule(buffer, area);
+        let work = session.status().work();
         let (state, style) = match session.turn() {
+            Turn::Idle | Turn::Running if let Some(work) = &work => (work.as_str(), theme::BUSY),
             Turn::Idle => ("", theme::PLAIN),
             Turn::Waiting => ("시작하는 중", theme::BUSY),
             Turn::Running => ("작업 중", theme::BUSY),

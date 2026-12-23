@@ -9,6 +9,7 @@ mod cp08;
 mod cp09;
 mod cp11;
 mod cp15;
+mod cp16;
 mod fixture;
 mod git;
 mod host_command;
@@ -74,6 +75,8 @@ tests! {
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
     cp15:
         cp15_environment_differs_from_the_session_or_names_a_secret;
+    cp16:
+        cp16_chosen_model_or_effort_is_not_used_or_forgotten;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

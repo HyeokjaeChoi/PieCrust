@@ -181,6 +181,16 @@ impl Session {
         &self.status
     }
 
+    /// Whether something goes on that an abort stops: a run, or a compaction that the user
+    /// ordered.
+    pub fn works(&self) -> bool {
+        match self.turn {
+            Turn::Waiting | Turn::Running => true,
+            Turn::Idle => self.status.compacting.is_some(),
+            Turn::Stopping | Turn::Ended => false,
+        }
+    }
+
     /// Whether [`Event::Submit`] does anything now.
     pub fn takes_prompts(&self) -> bool {
         let compacts = self.status.compacting == Some(Compacting::Ordered);
