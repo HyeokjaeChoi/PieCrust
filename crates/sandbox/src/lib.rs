@@ -96,6 +96,8 @@ pub mod process_tree;
 #[cfg(target_os = "macos")]
 mod profile;
 #[cfg(target_os = "macos")]
+mod reader;
+#[cfg(target_os = "macos")]
 mod remove;
 #[cfg(target_os = "macos")]
 mod start;
@@ -107,11 +109,13 @@ pub use inside::inside;
 #[cfg(target_os = "macos")]
 pub use remove::remove;
 #[cfg(target_os = "macos")]
-pub use start::{Cleared, Running, check, clear, harden_process, read_repository, refusal_without};
+pub use start::{
+    Cleared, Running, check, clear, harden_process, read_files, read_repository, refusal_without,
+};
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
-    Cleared, Running, check, clear, harden_process, inside, read_repository, refusal_without,
-    remove,
+    Cleared, Running, check, clear, harden_process, inside, read_files, read_repository,
+    refusal_without, remove,
 };
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
@@ -190,6 +194,11 @@ pub struct Work<'a> {
     /// What the policy denies in it, relative to it.
     pub denied: &'a [String],
 }
+
+/// How much of a file [`read_files`] hands out, in bytes.
+pub const MAX_FILE: usize = 1024 * 1024;
+/// How many entries of one folder it names.
+pub const MAX_ENTRIES: usize = 2000;
 
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]

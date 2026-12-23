@@ -3,6 +3,8 @@
 //! `try <attempt>...` is the probe: it tries each thing and writes one line `name=outcome` for
 //! `launch` to judge. `watch <program> <argument>...` runs the program and ends the session.
 //!
+//! `folders` and `file` show the user what is in the workspace, see [`reader`].
+//!
 //! `host` is the one mode for outside, see [`process_tree`](crate::process_tree).
 
 use std::ffi::{CString, OsString};
@@ -19,7 +21,7 @@ use piecrust_policy::launch::Outcome;
 
 use crate::process_tree::system::host;
 use crate::start::unguessable;
-use crate::{Settle, os};
+use crate::{Settle, os, reader};
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
 const MISUSED: u8 = 78;
@@ -43,6 +45,8 @@ pub fn inside() -> ExitCode {
     ) {
         (Some("try"), _) => attempts(&rest),
         (Some("watch"), Some((program, arguments))) => watch(program, arguments),
+        (Some("folders"), Some(_)) => told(reader::folders(&rest)),
+        (Some("file"), Some((path, []))) => told(reader::file(path)),
         (Some("host"), Some((program, rest))) => match rest.split_first() {
             Some((name, arguments)) => host(program, name, arguments),
             None => complain(USAGE),
@@ -52,12 +56,18 @@ pub fn inside() -> ExitCode {
 }
 
 const USAGE: &str = "usage: piecrust-inside try <attempt>... | watch <program> <argument>... | \
+                     folders <path>... | file <path> | \
                      host <program> <name> <argument>...";
 
 fn complain(message: &str) -> ExitCode {
     // Nothing more can be done if stderr is gone too.
     drop(writeln!(io::stderr(), "piecrust-inside: {message}"));
     ExitCode::from(MISUSED)
+}
+
+/// Nobody reads on if writing failed.
+fn told(result: io::Result<()>) -> ExitCode {
+    result.map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS)
 }
 
 /// The sandbox answers what it refuses with EPERM. Any other failure says nothing about it.
