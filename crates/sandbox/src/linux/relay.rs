@@ -23,9 +23,16 @@ const CONNECTIONS: usize = 256;
 /// Pause after `accept` failed, as it does while the process has no descriptor left.
 const AFTER_FAILURE: Duration = Duration::from_millis(100);
 
-/// The TCP ends of the connections that are being served.
 #[derive(Debug, Clone, Default)]
-struct Connections(Arc<Mutex<Vec<Weak<TcpStream>>>>);
+struct Connections(Arc<Mutex<Live>>);
+
+#[derive(Debug, Default)]
+struct Live {
+    /// The TCP ends of the connections that are being served.
+    served: Vec<Weak<TcpStream>>,
+    /// Set for good at the end. One that was accepted just before finds it.
+    closed: bool,
+}
 
 impl Connections {
     /// Passes bytes both ways until both ends are done, on threads of its own.
@@ -33,11 +40,12 @@ impl Connections {
         let tcp = Arc::new(tcp);
         {
             let mut live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            live.retain(|connection| connection.strong_count() > 0);
-            if live.len() >= CONNECTIONS {
+            live.served
+                .retain(|connection| connection.strong_count() > 0);
+            if live.closed || live.served.len() >= CONNECTIONS {
                 return;
             }
-            live.push(Arc::downgrade(&tcp));
+            live.served.push(Arc::downgrade(&tcp));
         }
         // After an error nothing more passes that way, so the receiver is closed whole. The
         // other direction then reads its end. A receiver that is gone already is no matter.
@@ -58,8 +66,9 @@ impl Connections {
     }
 
     fn close(&self) {
-        let live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for connection in live.iter().filter_map(Weak::upgrade) {
+        let mut live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        live.closed = true;
+        for connection in live.served.iter().filter_map(Weak::upgrade) {
             drop(connection.shutdown(Shutdown::Both));
         }
     }
@@ -170,4 +179,37 @@ pub(super) fn listen_inside(ports: &[u16]) -> io::Result<()> {
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Read, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::os::unix::net::UnixStream;
+
+    use super::Connections;
+
+    /// What comes out of the other end, after `late` was sent into this one.
+    fn passes(connections: &Connections) -> io::Result<String> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let mut client = TcpStream::connect(listener.local_addr()?)?;
+        let (outside, mut inside) = UnixStream::pair()?;
+        connections.join(listener.accept()?.0, outside);
+        // The other end may be closed already, and that is an answer too.
+        drop(client.write_all(b"late"));
+        drop(client);
+        let mut came = String::new();
+        inside.read_to_string(&mut came)?;
+        Ok(came)
+    }
+
+    #[test]
+    fn cp08_connection_accepted_just_before_the_end_passes_bytes_after_it() -> io::Result<()> {
+        let connections = Connections::default();
+        // The twin comes first: until the end, bytes pass.
+        assert_eq!(passes(&connections)?, "late");
+        connections.close();
+        assert_eq!(passes(&connections)?, "");
+        Ok(())
+    }
 }
