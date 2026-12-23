@@ -137,6 +137,7 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         helper: programs.helper,
         executables: programs.executables,
         socket: run_dir.join(format!("{name}.sock")),
+        run_dir,
         proxy_port,
     };
 

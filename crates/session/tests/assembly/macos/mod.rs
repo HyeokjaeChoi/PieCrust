@@ -26,6 +26,7 @@ tests! {
     cp05:
         cp05_linked_worktree_starts_without_its_repository
         cp05_forged_git_link_opens_another_repository
+        cp05_directory_of_all_sessions_is_open_to_one_of_them
         cp05_refused_start_leaves_something_behind;
     cp06:
         cp06_llm_key_is_found_inside_the_sandbox

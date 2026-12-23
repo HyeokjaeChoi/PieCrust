@@ -122,6 +122,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-05 | `cp05_session_starts_without_a_probe_report` | all |
 | CP-05 | `cp05_socket_path_beyond_the_limit_starts_a_session` | all |
 | CP-05 | `cp05_state_where_the_sandbox_reads_starts_a_session` | all |
+| CP-05 | `cp05_directory_of_all_sessions_where_the_sandbox_reads_starts_a_session` | all |
 | CP-05 | `cp05_unresolved_path_starts_a_session` | all |
 | CP-05 | `cp05_whole_sandbox_is_refused` | all |
 | CP-04 | `cp04_controlling_terminal_is_opened` | macos |
@@ -289,6 +290,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_session_uses_the_proxy_files_or_processes_of_another` | macos |
 | CP-05 | `cp05_forged_git_link_opens_another_repository` | macos |
 | CP-05 | `cp05_linked_worktree_starts_without_its_repository` | macos |
+| CP-05 | `cp05_directory_of_all_sessions_is_open_to_one_of_them` | macos |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
 | CP-06 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` | macos |

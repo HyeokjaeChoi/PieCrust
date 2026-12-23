@@ -140,6 +140,7 @@ fn cleared(
     };
     let session_dir = existing(&inputs.session_dir)?;
     let state_dir = existing(&inputs.state_dir)?;
+    let run_dir = existing(&inputs.run_dir)?;
     let pi = existing(&inputs.pi)?;
     let node = existing(&inputs.node)?;
     let developer_dir = existing(&inputs.developer_dir)?;
@@ -168,6 +169,7 @@ fn cleared(
         git_dir: &git_dir,
         session_dir: &session_dir,
         state_dir: &state_dir,
+        run_dir: &run_dir,
         executables: &executables,
         pi: &pi,
         socket,

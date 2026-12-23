@@ -24,6 +24,8 @@ pub struct Observed<'a> {
     pub session_dir: &'a str,
     /// Where the policy file, the approval records and the locks lie.
     pub state_dir: &'a str,
+    /// Where the directories of all sessions and the sockets of the UIs lie.
+    pub run_dir: &'a str,
     /// Every PieCrust executable that takes part, the one that runs inside the sandbox
     /// among them, and the directories of the other programs a session is given: node and
     /// the developer tools.
@@ -62,7 +64,7 @@ pub enum Refusal {
         program: String,
         root: String,
     },
-    /// PieCrust's own files lie where the sandbox reads.
+    /// PieCrust's own files lie where the sandbox reads, or around such a place.
     ReachableState {
         root: String,
     },
@@ -302,6 +304,7 @@ pub fn check_places(policy: &Policy, observed: &Observed<'_>) -> Result<(), Refu
     let git_dir = resolved(observed.git_dir)?;
     let session_dir = resolved(observed.session_dir)?;
     let state_dir = resolved(observed.state_dir)?;
+    let run_dir = resolved(observed.run_dir)?;
     let mut programs = vec![resolved(observed.pi)?];
     for executable in observed.executables {
         programs.push(resolved(executable)?);
@@ -333,11 +336,20 @@ pub fn check_places(policy: &Policy, observed: &Observed<'_>) -> Result<(), Refu
         }
     }
     // The read paths hold the write paths.
-    let mut readable = own.into_iter().chain(policy.read_paths());
-    if let Some(root) = readable.find(|root| state_dir.is_under(root)) {
-        return Err(Refusal::ReachableState {
-            root: root.to_string(),
-        });
+    for private in [&state_dir, &run_dir] {
+        let mut around = own.into_iter().chain(policy.read_paths());
+        // The session's own directory may lie there. It opens nothing beside it.
+        let mut within = [&workspace, &git_dir]
+            .into_iter()
+            .chain(policy.read_paths());
+        if let Some(root) = around
+            .find(|root| private.is_under(root))
+            .or_else(|| within.find(|root| root.is_under(private)))
+        {
+            return Err(Refusal::ReachableState {
+                root: root.to_string(),
+            });
+        }
     }
 
     let (bytes, limit) = (observed.socket.len(), socket_limit(flavor));

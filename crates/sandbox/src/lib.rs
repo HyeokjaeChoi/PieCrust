@@ -36,8 +36,9 @@
 //!
 //! - `session_dir` holds `ro/` (injected settings, read-only inside), `agent/`, `home/` (`HOME`)
 //!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`.
-//! - `state_dir` (policy file, approvals, locks, token) lies outside the workspace, the session
-//!   directory, the git directory and the policy's paths.
+//! - `state_dir` (policy file, approvals, locks, token) and `run_dir` (the directories of all
+//!   sessions) lie outside the workspace, the session directory, the git directory and the
+//!   policy's paths, and hold none of them but the session directory.
 //! - No program (PieCrust's own, `pi`, `node`, `developer_dir`) lies in a place that the
 //!   sandbox writes, or around one.
 //! - The policy was read with [`on_disk`] as its resolver, so that every path in it is spelled
@@ -130,6 +131,8 @@ pub struct Inputs {
     pub git_dir: PathBuf,
     pub session_dir: PathBuf,
     pub state_dir: PathBuf,
+    /// Where the directories of all sessions and the sockets of the UIs lie.
+    pub run_dir: PathBuf,
     /// The pi copy.
     pub pi: PathBuf,
     /// The node installation; its `bin` goes on `PATH`.
