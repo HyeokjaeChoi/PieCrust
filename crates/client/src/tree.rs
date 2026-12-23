@@ -355,6 +355,7 @@ mod tests {
         let root = [("d", Kind::Folder), ("a", Kind::File), ("l", Kind::Link)];
         tree.arrived(Found::Folders(vec![(path(""), folder(&root, 3))]));
         assert!(lines(&tree)[3].starts_with("3개가 더 있습니다"));
+        assert!(tree.is_read());
         assert_eq!(tree.toggle(&path("d")), Some(Ask::Folders(vec![path("d")])));
         assert_eq!(lines(&tree)[..2], ["d", " 폴더를 읽는 중입니다"]);
         let below = [("d/e", Kind::Folder), ("d/p", Kind::Other)];

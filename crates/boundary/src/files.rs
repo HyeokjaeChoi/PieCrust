@@ -178,9 +178,8 @@ fn listed(names: &Names, has_git: bool) -> Listed {
             continue;
         };
         if tag == b"? " {
-            // One that ends in `/` is another repository.
-            let new = path(rest).filter(|_| !rest.ends_with(b"/"));
-            let Some(new) = new.filter(|new| fits(new)) else {
+            // One that ends in `/` is another repository, and no path.
+            let Some(new) = path(rest).filter(|new| fits(new)) else {
                 continue;
             };
             if has_git && fits(&new) {
