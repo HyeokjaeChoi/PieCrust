@@ -154,11 +154,7 @@ fn entry<S: 'static>(
         .items_start()
         .radius(k.radius.md)
         .hover(k.c.hover)
-        .child(if open {
-            label(prompt, theme::UI_STRONG, k.c.text_base)
-        } else {
-            label(prompt, theme::UI, k.c.text_base)
-        })
+        .child(label(prompt, theme::UI, k.c.text_base))
         .child(
             row()
                 .w_full()

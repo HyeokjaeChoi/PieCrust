@@ -177,6 +177,10 @@ impl App {
             Update::Event(event) => {
                 let settled = event == Event::RunSettled;
                 let named = matches!(event, Event::UserMessage(_)) && self.chat.title().is_none();
+                // Something new came or changed its state. Text that grows does not move.
+                if !matches!(event, Event::BlockGrew { .. } | Event::ToolOutput { .. }) {
+                    tx.animated();
+                }
                 self.chat.apply(event);
                 let ended = self.chat.turn() == Turn::Ended;
                 // Another window has ended it.

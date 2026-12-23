@@ -8,8 +8,9 @@ use super::model::{Chat, LONG_PROMPT, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, Color, El, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion,
-    SHIELD, STOP, ScrollSpec, TextArea, Tx, boxed, button, col, disclosure, el, glyphs, label,
-    lines, mark, paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
+    SHIELD, STOP, ScrollSpec, TextArea, Tx, arrives, boxed, button, col, disclosure, el, floating,
+    glyphs, grouped, label, lines, mark, paragraph, path, prose, row, swapping, tag, unfolding,
+    waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -29,11 +30,20 @@ pub(crate) fn view<S: 'static>(chat: &Chat, waited: bool, k: &Rc<Kit>, port: Por
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(if chat.items.is_empty() {
-            empty(chat, waited, k)
-        } else {
-            transcript(chat, k, port)
-        })
+        // What a session brings along is there. Only what comes later arrives.
+        .child(
+            col()
+                .key("content")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .mount_whole()
+                .child(if chat.items.is_empty() {
+                    waits_for_another(empty(chat, waited, k)).key("empty")
+                } else {
+                    transcript(chat, k, port)
+                }),
+        )
         .children(chat.behind.then(|| to_the_end(k, port)));
     col()
         .key("chat")
@@ -42,7 +52,6 @@ pub(crate) fn view<S: 'static>(chat: &Chat, waited: bool, k: &Rc<Kit>, port: Por
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
         .child(waits_for_another(session))
         .child(composer(chat, k, port))
 }
@@ -112,12 +121,18 @@ fn to_the_end<S: 'static>(k: &Kit, port: Port<S, Chat>) -> El {
     col()
         .key("to the end")
         .w_full()
-        .h(theme::TOOL_ROW)
-        .mt(-(theme::TOOL_ROW + S3))
+        .h(theme::BUTTON)
+        .mt(-(theme::BUTTON + S3))
         .mb(S3)
         .center()
         // Text goes on under it.
-        .child(button.build(k).fill(k.c.bg_base))
+        .child(floating(
+            k,
+            row()
+                .fill(k.c.layer_01)
+                .radius(k.radius.lg)
+                .child(button.build(k)),
+        ))
 }
 
 fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
@@ -136,7 +151,20 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
             move |state, at| {
                 let chat = (port.get)(state);
                 match chat.item(at) {
-                    Some((id, item)) => measured(of_row.item(chat, id, item)),
+                    Some((id, item)) => {
+                        let content = of_row.item(chat, id, item);
+                        let works = |at: Option<usize>| {
+                            at.and_then(|at| chat.item(at))
+                                .is_some_and(|(_, item)| is_work(item))
+                        };
+                        measured(arrives(if is_work(item) {
+                            let (first, last) =
+                                (!works(at.checked_sub(1)), !works(at.checked_add(1)));
+                            grouped(&of_row.k, first, last, content)
+                        } else {
+                            content
+                        }))
+                    }
                     None => el(),
                 }
             },
@@ -160,6 +188,11 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         })
         .children(forgotten)
         .child(rows)
+}
+
+/// What the agent does on the way to an answer.
+fn is_work(item: &Item) -> bool {
+    matches!(item, Item::Tool(_) | Item::Thinking(..))
 }
 
 impl<S: 'static> Row<S> {
@@ -237,9 +270,9 @@ impl<S: 'static> Row<S> {
                 .max_w(theme::PROMPT)
                 .items_start()
                 .gap(S2)
-                .px(S3)
+                .px(S4)
                 .py(S2)
-                .radius(k.radius.xl)
+                .radius(theme::PROMPT_ROUND)
                 .fill(k.c.layer_01)
                 .child(paragraph(shown, theme::BODY, k.c.text_base))
                 .children(button)
@@ -253,7 +286,7 @@ impl<S: 'static> Row<S> {
         let line = row()
             .gap(S2)
             .center_y()
-            .child(tag("생각", theme::UI, k.c.text_muted))
+            .child(tag("생각", theme::UI, k.c.text_muted).min_w(theme::TOOL_NAME.0))
             .children((!open).then(|| label(first_line(text), theme::UI, k.c.text_faint)));
         let words = open.then(|| {
             let words = self.prose("thinking", text, progress == Progress::Streaming);
@@ -291,10 +324,11 @@ impl<S: 'static> Row<S> {
                 tag(name, theme::UI, k.c.text_muted)
                     .help_when_truncated(name)
                     .truncate()
-                    .max_w(theme::TOOL_NAME),
+                    .min_w(theme::TOOL_NAME.0)
+                    .max_w(theme::TOOL_NAME.1),
             )
-            .children((!about.is_empty()).then(|| label(about, theme::CODE, k.c.text_base)))
-            .children(sign.map(|sign| mark(sign, color)))
+            .child(label(about, theme::CODE, k.c.text_base).grow(1.0))
+            .children(sign.map(|sign| waits_for_another(mark(sign, color)).key("sign")))
             // Most of them go well. The sign says so without a word on each line.
             .children(
                 (tool.state != ToolState::Succeeded).then(|| tag(state, theme::SMALL, color)),
@@ -352,7 +386,8 @@ impl<S: 'static> Row<S> {
 
 /// What belongs to the line above it.
 fn inside(content: El) -> El {
-    content.w_full().pl(S4).pt(S1).pb(S3)
+    let below_the_words = S2 + theme::ICON + S2;
+    content.w_full().pl(below_the_words).pr(S2).pt(S1).pb(S2)
 }
 
 fn event(k: &Kit, sign: Option<(&'static Icon, Color)>, name: &'static str, text: &Text) -> El {
@@ -457,16 +492,23 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
             (port.ask)(state, Request::Stop, tx);
             true
         })
-        .trailing(button.build(k).my(-theme::BUTTON_REACH))
+        .trailing(
+            button
+                .build(k)
+                .radius(theme::SEND_ROUND)
+                .my(-theme::BUTTON_REACH)
+                .mr(-theme::BUTTON_REACH),
+        )
         .build(k)
         // The edge that rune gives it can hardly be seen.
         .border(1.0, k.c.border_strong)
-        .radius(k.radius.xl)
+        .fill(k.c.bg_base)
+        .radius(theme::INPUT_ROUND)
         .key(PROMPT);
     measured(
         col()
             .children(above(chat, k, port))
-            .child(input)
+            .child(floating(k, input))
             .child(status(chat, k)),
     )
 }
@@ -539,7 +581,7 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .label("다음 차례")
             .w_full()
             .gap(S2)
-            .px(S3)
+            .px(S4)
             .pb(S1)
             .center_y()
             .child(tag("다음 차례", theme::SMALL, k.c.text_muted))
@@ -570,7 +612,12 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
         .label(title)
         .w_full()
         .gap(S3)
-        .py(S2)
+        .pl(S4)
+        .pr(S3)
+        .py(S3)
+        .mb(S2)
+        .radius(k.radius.xl)
+        .fill(k.c.layer_01)
         .items_start()
         .child(words)
         .children(button)
@@ -609,6 +656,7 @@ fn status(chat: &Chat, k: &Kit) -> El {
         .live_region(LiveRegion::Polite)
         .w_full()
         .h(theme::STATUS_ROW)
+        .px(S4)
         .center_y()
         .gap(S2)
         .child(label(words, theme::SMALL, color).grow(1.0))

@@ -46,13 +46,23 @@ pub(crate) fn mark(sign: &'static Icon, color: rune::Color) -> El {
     icon(sign, theme::ICON).color(color).a11y_hidden()
 }
 
-/// A button with words. It has an edge, so that nobody takes it for a title.
+/// A button with words. It has a ground, so that nobody takes it for a title, and an edge for
+/// whoever asks the system for more contrast.
 pub(crate) fn button(name: &str, k: &Kit) -> Button {
-    let edge = k.c.border_strong;
+    let ground = k.alpha(k.c.text_base, theme::BUTTON_INK.0);
+    let edge = k
+        .is_increased_contrast()
+        .then_some((1.0, k.c.border_strong));
     Button::new(name)
         .variant(ButtonVariant::Outline)
-        .skin_with(move |skin| skin.ring(Some((1.0, edge))))
+        .control_size(ControlSize::Large)
+        .skin_with(move |skin| skin.fill(ground).ring(edge).shadows(Vec::new()))
         .press_on_return(true)
+}
+
+/// The ground of a button that is switched on.
+pub(crate) fn switched_on(k: &Kit) -> rune::Color {
+    k.alpha(k.c.text_base, theme::BUTTON_INK.1)
 }
 
 /// The keys of a shortcut, each on a cap of its own.
@@ -107,7 +117,7 @@ pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> 
             .transition(motion)
     })
     .variant(IconButtonVariant::Contrast)
-    .control_size(ControlSize::Large)
+    .control_size(ControlSize::ExtraLarge)
     // A flat ground, as everything else has.
     .skin_with(move |skin| {
         let skin = skin.sheen(None).disabled_opacity(1.0);
@@ -131,6 +141,64 @@ pub(crate) fn waits_for_another(content: El) -> El {
         .transition_motion(theme::SWAP.enter, Spring::NONE)
 }
 
+/// What is new in the conversation. It comes up a little into its place, and leaves at once.
+pub(crate) fn arrives(content: El) -> El {
+    content
+        .transition(Transition::offset(0.0, theme::ARRIVE_FROM).combined(Transition::opacity()))
+        .transition_motion(theme::ARRIVE, Spring::NONE)
+}
+
+/// A line of the conversation on the ground that it shares with the lines of the same work above
+/// and below. Each is drawn on its own, so each draws its part of the ground.
+pub(crate) fn grouped(k: &Kit, first: bool, last: bool, content: El) -> El {
+    let round = |ends: bool| if ends { k.radius.xl } else { 0.0 };
+    let room = |ends: bool, room: f32| if ends { room } else { 0.0 };
+    let (top, bottom) = (round(first), round(last));
+    let part = col()
+        .w_full()
+        .px(theme::S1)
+        .pt(room(first, theme::S1))
+        .pb(room(last, theme::S1))
+        .corners([top, top, bottom, bottom])
+        .fill(k.c.layer_01)
+        .child(content);
+    col()
+        .pt(room(first, theme::S2))
+        .pb(room(last, theme::S2))
+        .child(part)
+}
+
+/// A page that lies on the ground of the window as a sheet, with `gap` above and below. Without a
+/// gap it fills the window. What is on it stays at the same height either way.
+pub(crate) fn sheet(k: &Kit, gap: f32, content: El) -> El {
+    let round = if gap > 0.0 { k.radius.xl } else { 0.0 };
+    let sheet = col()
+        .key("sheet")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .pt(theme::GAP - gap)
+        .fill(k.c.bg_base)
+        .radius(round)
+        .clip_rounded(round)
+        .child(content.grow(1.0));
+    col()
+        .h_full()
+        .min_h(0.0)
+        .py(gap)
+        .motion(theme::PANEL.enter)
+        .child(sheet)
+}
+
+/// What floats over the page.
+pub(crate) fn floating(k: &Kit, content: El) -> El {
+    theme::FLOATS
+        .into_iter()
+        .fold(content, |content, (y, blur, ink)| {
+            content.shadow(y, blur, k.c.black.alpha(ink))
+        })
+}
+
 /// The line that shows and hides what belongs to it.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
     let sign = mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
@@ -142,27 +210,25 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .expanded(open)
         .focusable(true)
         .press_on_return()
+        .w_full()
         .h(theme::TOOL_ROW)
-        // The sign has empty space in it. This puts what is drawn on the edge of the text.
-        .ml(-theme::S2)
-        .pl(theme::S1)
-        .pr(theme::S2)
-        .gap(theme::S1)
+        .px(theme::S2)
+        .gap(theme::S2)
         .center_y()
-        .radius(k.radius.md)
+        .radius(k.radius.lg)
         .hover(k.c.hover)
         .child(sign)
-        .child(content.shrink().min_w(0.0))
+        .child(content.grow(1.0).min_w(0.0))
 }
 
-/// The ground of code and output.
+/// The ground of code and output, inside a group.
 pub(crate) fn boxed(k: &Kit, content: El) -> El {
     content
         .w_full()
         .px(theme::S3)
         .py(theme::S2)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
+        .radius(k.radius.md)
+        .fill(k.c.bg_base)
 }
 
 /// Where each line of `output` starts, and its end. A last line break starts no line.

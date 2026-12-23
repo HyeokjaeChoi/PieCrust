@@ -6,10 +6,11 @@ use piecrust_core::Turn;
 use super::{App, Dialog, Question};
 use crate::pages::{chat, diff, sessions};
 use crate::shared::Request;
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, GAP, S1, S2, S3, S4};
 use crate::shared::kit::{
     Anim, Button, ButtonVariant, Cx, Dialog as Card, El, Kit, SIDEBAR, Tx, button, col, el,
-    icon_button, keycaps, kit, label, panel, paragraph, path, row, tag, waits_for_another,
+    icon_button, keycaps, kit, label, panel, paragraph, path, row, sheet, switched_on, tag,
+    waits_for_another,
 };
 
 #[cfg(target_os = "macos")]
@@ -34,6 +35,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let (width, _) = cx.window_size();
     let narrow = width < theme::TWO_COLUMNS;
     app.width.set(width);
+    cx.titlebar_height(theme::BAR + 2.0 * GAP);
     // macOS draws the buttons of the window over the bar.
     let inset = cx.titlebar_inset().max(theme::S1) + S2;
 
@@ -45,8 +47,28 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     } else {
         width
     };
+    // The only page in the window fills it. Otherwise each lies on the ground as a sheet.
+    let alone = !sidebar && !both;
     // The first column keeps clear of the window's own buttons.
-    let first = if sidebar { theme::S3 } else { inset };
+    let first = match (sidebar, alone) {
+        (true, _) => S4,
+        (_, true) => inset,
+        _ => inset - GAP,
+    };
+    let gap = if alone { 0.0 } else { GAP };
+    let left = if sidebar { 0.0 } else { gap };
+    let page = rest - left - gap;
+    // The same sheet whatever lies beside it and on it, so that only its edges move.
+    let page_on_ground = |page: El| {
+        sheet(k, gap, page)
+            .key("page")
+            .pl(left)
+            .pr(gap)
+            .grow(1.0)
+            .min_w(0.0)
+            // It wraps once, not on every frame of a panel beside it.
+            .hold_landing_width()
+    };
 
     let mut columns = Vec::new();
     if !narrow {
@@ -56,16 +78,20 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     if narrow && app.layout.list {
         columns.push(waits_for_another(list(app, k, inset).w_full()));
     } else if diff && !both {
-        columns.push(waits_for_another(changes(app, k, rest, Some(first))));
+        columns.push(page_on_ground(waits_for_another(changes(
+            app,
+            k,
+            page,
+            Some(first),
+        ))));
     } else {
-        let conversation = conversation(app, k, first, !sidebar)
-            .grow(1.0)
-            .min_w(0.0)
-            // It wraps once, not on every frame of a panel beside it.
-            .hold_landing_width();
-        columns.push(waits_for_another(conversation));
+        let conversation = conversation(app, k, first, !sidebar);
+        columns.push(page_on_ground(waits_for_another(conversation)));
         let width = (rest * theme::DIFF_SHARE).floor();
-        let changes = both.then(|| changes(app, k, width, None));
+        let changes = both.then(|| {
+            let page = sheet(k, gap, changes(app, k, width - GAP, None));
+            page.pr(GAP)
+        });
         columns.push(panel("diff", width, changes));
     }
     let mut layers = Vec::new();
@@ -128,6 +154,7 @@ fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
         .key("sidebar")
         .h_full()
         .min_h(0.0)
+        .pt(GAP)
         .child(
             bar(inset)
                 .child(sidebar_button(app, k))
@@ -171,7 +198,11 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
         .pressed(shown)
         .on_press(move |app: &mut App, tx: &mut Tx| app.show_diff(!shown, tx))
         .build(k);
-    let diff = if shown { diff.fill(k.c.pressed) } else { diff };
+    let diff = if shown {
+        diff.fill(switched_on(k))
+    } else {
+        diff
+    };
     let lives = app.desk.state() == State::Attached && app.chat.turn() != Turn::Ended;
     let end = lives.then(|| {
         button("세션 종료", k)
@@ -181,9 +212,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
     });
     col()
         .key("conversation")
-        .h_full()
+        .w_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
         .child(
             bar(inset)
                 .children(alone.then(|| sidebar_button(app, k)))
@@ -204,12 +234,13 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
 }
 
 fn changes(app: &App, k: &Rc<Kit>, width: f32, covers: Option<f32>) -> El {
-    col()
-        .key("changes")
-        .h_full()
-        .min_h(0.0)
-        .w(width)
-        .child(diff::view(app, k, App::diff_port(), width, covers))
+    col().key("changes").min_h(0.0).w(width).child(diff::view(
+        app,
+        k,
+        App::diff_port(),
+        width,
+        covers,
+    ))
 }
 
 fn close(app: &mut App, tx: &mut Tx) {
@@ -241,8 +272,8 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .w_full()
         .px(S3)
         .py(S2)
-        .radius(k.radius.lg)
-        .fill(k.c.bg_base);
+        .radius(k.radius.md)
+        .fill(k.c.layer_01);
     Card::alert("link", "이 주소를 열까요?")
         .open(true)
         .fit()

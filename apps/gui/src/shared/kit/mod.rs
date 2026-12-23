@@ -14,8 +14,9 @@ mod words;
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::{ARROW_DOWN, ARROW_UP, SHIELD, SIDEBAR, STOP};
 pub(crate) use parts::{
-    boxed, button, disclosure, icon_button, keycaps, label, lines, mark, panel, paragraph, path,
-    starts, swapping, tag, unfolding, waits_for_another,
+    arrives, boxed, button, disclosure, floating, grouped, icon_button, keycaps, label, lines,
+    mark, panel, paragraph, path, sheet, starts, swapping, switched_on, tag, unfolding,
+    waits_for_another,
 };
 pub(crate) use prose::prose;
 pub(crate) use theme::kit;
