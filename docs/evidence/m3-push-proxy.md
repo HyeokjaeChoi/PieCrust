@@ -81,7 +81,7 @@ token은 proxy의 `SecretString`에만 있고, 저장소 목록에 든 저장소
 
 안쪽의 git은 홈의 `.gitconfig`에서 proxy의 주소와 세션 token을 읽는다. 저장소의 `origin`은 `https://github.com/...` 그대로다. 다만 안에서 `git remote -v`는 바뀐 주소를 보인다.
 
-샌드박스로 들어가는 descriptor는 0, 1, 2와 감시자의 3뿐이다. std가 연 것에는 상속하지 않는다는 표시가 있지만 라이브러리가 표시 없이 열 수 있다. 그래서 프로그램을 띄우기 직전에 4번부터 전부에 표시한다(`cp04_descriptor_without_a_mark_is_inherited`). 다른 thread가 막 열어 아직 표시하지 않은 것도 이렇게 막힌다. 안쪽이 아니라 바깥에서 돌리는 git에는 하지 않는다.
+샌드박스로 들어가는 descriptor는 0, 1, 2와 감시자의 3뿐이다. std가 연 것에는 상속하지 않는다는 표시가 있지만 라이브러리가 표시 없이 열 수 있다. 그래서 프로그램을 띄우기 직전에 4번부터 한도까지 표시한다(`cp04_descriptor_that_a_library_opened_is_inherited`). 세션 프로세스를 띄운 쪽이 열어 둔 것은 한도보다 큰 번호일 수 있어서, 시작하자마자 번호와 상관없이 표시한다(`cp04_descriptor_without_a_mark_is_inherited`). 다른 thread가 막 열어 아직 표시하지 않은 것도 이렇게 막힌다. 안쪽이 아니라 바깥에서 돌리는 git에는 하지 않는다.
 
 표식 token을 심고 기다리는 동안과 끝난 뒤에 찾은 곳: 세션, 워크스페이스, 상태 디렉터리의 모든 파일, 모든 프로세스의 인수와 환경, 안쪽의 `env`와 git의 출력, 질문과 사건의 글. 없다. 부호화한 값도 없다. proxy와 boundary는 log를 쓰지 않는다. 같은 검색이 세션 token은 찾고, 서버에는 요청마다 표식이 도착했다.
 

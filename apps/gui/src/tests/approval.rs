@@ -174,7 +174,7 @@ fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
     ui.quickly("밖에서 한 번 실행");
     assert_eq!(ui.sent(), []);
     assert!(ui.shows("끝까지 읽으면 승인할 수 있습니다"));
-    for _ in 0..4 {
+    for _ in 0..20 {
         ui.press(Key::PageDown);
     }
     ui.quickly("밖에서 한 번 실행");

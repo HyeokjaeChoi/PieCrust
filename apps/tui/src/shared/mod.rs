@@ -7,6 +7,7 @@ pub(crate) mod scroll;
 pub(crate) mod text;
 pub(crate) mod theme;
 
+use menu::Entry;
 use piecrust_client::Command;
 
 /// Where only the app can go.
@@ -28,8 +29,8 @@ pub(crate) enum Reply {
     Redraw,
     Send(Command),
     Go(Place),
-    /// A slash command, without the slash. Nobody has checked that there is one.
-    Run(String),
+    /// A slash command.
+    Run(&'static Entry),
     /// Text for the clipboard.
     Copy(String),
     /// Something to say to the user until the next key.

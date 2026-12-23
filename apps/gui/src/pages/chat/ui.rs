@@ -1,18 +1,19 @@
 use std::rc::Rc;
 
 use piecrust_client::State;
+use piecrust_client::slash::Offer;
 use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
 
 use super::call::about;
 use super::find::{self, Part, To, marks};
 use super::harness;
-use super::model::{Chat, Fold, LONG_PROMPT, Unfolded};
+use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit,
-    LiveRegion, SHIELD, STOP, ScrollSpec, TextArea, Tx, arrives, boxed, button, col, disclosure,
-    el, floating, glyphs, icon_button, label, lines, mark, paragraph, path, prose, row, swapping,
-    tag, unfolding, waits_for_another,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent,
+    Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx,
+    arrives, boxed, button, col, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
+    paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -572,10 +573,11 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
         // What was typed stays until there is a session to read it.
         if let Some(request) = instead {
             (port.ask)(state, request, tx);
-        } else if let Some(command) = (port.get_mut)(state).submit() {
-            (port.ask)(state, Request::Send(command), tx);
+        } else if let Some(request) = (port.get_mut)(state).submit() {
+            (port.ask)(state, request, tx);
         }
     };
+    let active = commands(chat, k, port, layers);
     let get_mut = port.get_mut;
     let nothing = chat.draft.text.trim().is_empty();
     let button = if chat.is_busy() && nothing {
@@ -602,8 +604,13 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
         .auto_grow(theme::INPUT_ROWS.0, theme::INPUT_ROWS.1)
         .on_edit(move |state: &mut S| &mut get_mut(state).draft)
         .on_submit(submit)
+        .auto_complete(AutoComplete::List)
+        .active_descendant(active)
         // The input would only give up the keyboard.
         .on_key_preview(move |state: &mut S, key: &KeyEvent, tx: &mut Tx| {
+            if menu_key(state, port, key, tx) {
+                return true;
+            }
             let chat = (port.get)(state);
             if key.key != Key::Escape {
                 return false;
@@ -635,6 +642,79 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             .child(input)
             .child(status(chat, k, port, layers)),
     )
+}
+
+/// The menu of the commands above the input, which keeps the keyboard. Returns the key of the row
+/// that Enter takes.
+fn commands<S: 'static>(
+    chat: &Chat,
+    k: &Kit,
+    port: Port<S, Chat>,
+    layers: &mut Vec<El>,
+) -> Option<String> {
+    const COMMANDS: &str = "commands";
+    let (offers, picked) = chat.open_menu()?;
+    let items = offers.iter().enumerate().map(|(at, offer)| match offer {
+        Offer::Own(own) => {
+            let item = PopupItem::new(at.to_string(), own.names[0]);
+            match &own.key {
+                Some(key) => item.trailing(tag(key.as_str(), theme::SMALL, k.c.text_muted)),
+                None => item,
+            }
+        }
+        Offer::Prompt(command) => {
+            PopupItem::new(at.to_string(), format!("/{}", command.name.as_str()))
+                .description(format!("pi의 명령. {}", first_line(&command.about)))
+        }
+    });
+    let get_mut = port.get_mut;
+    PopupList::new(COMMANDS, PROMPT)
+        .placement(Placement::TopStart)
+        .width(theme::COMMANDS.0)
+        .max_height(theme::COMMANDS.1)
+        .label("명령")
+        .items(items)
+        .active(Some(picked))
+        .on_active(move |state: &mut S, at| get_mut(state).pick(at))
+        .on_choose(move |state: &mut S, at, tx| {
+            if let Ok(at) = at.parse() {
+                take(state, port, at, tx);
+            }
+        })
+        .non_blocking_dismiss(true)
+        .exclude_anchor_press(true)
+        .on_close(move |state: &mut S| get_mut(state).close_menu())
+        .build(k, layers);
+    Some(format!("{COMMANDS}-option-{picked}"))
+}
+
+/// Returns whether there was something to take.
+fn take<S: 'static>(state: &mut S, port: Port<S, Chat>, at: usize, tx: &mut Tx) -> bool {
+    match (port.get_mut)(state).take(at) {
+        Some(Taken::Own(name)) => (port.ask)(state, Request::Run(name), tx),
+        Some(Taken::Written) => {}
+        None => return false,
+    }
+    true
+}
+
+/// While the menu of the commands is open, some keys of the input are for it.
+fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) -> bool {
+    let chat = (port.get_mut)(state);
+    let Some((offers, picked)) = chat.open_menu() else {
+        return false;
+    };
+    let last = offers.len() - 1;
+    match key.key {
+        Key::Up => chat.pick(picked.saturating_sub(1)),
+        Key::Down => chat.pick((picked + 1).min(last)),
+        // The input method needs them first.
+        _ if chat.draft.is_composing() => return false,
+        Key::Escape => chat.close_menu(),
+        Key::Enter if !key.mods.shift => return take(state, port, picked, tx),
+        _ => return false,
+    }
+    true
 }
 
 /// What the user has to know before the next message.

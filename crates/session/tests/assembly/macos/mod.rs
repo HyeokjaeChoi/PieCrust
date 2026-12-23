@@ -142,7 +142,9 @@ tests! {
         cp04_command_runs_code_from_the_workspace_through_git
         cp08_command_outlives_an_abort_or_whoever_asked_for_it
         cp08_silent_ui_ends_a_command_or_keeps_it_running
-        cp14_command_runs_without_a_yes_or_with_more_than_was_shown;
+        cp14_command_runs_without_a_yes_or_with_more_than_was_shown
+        cp14_empty_directory_lies_beside_the_policy
+        cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen;
     kept:
         cp04_deleted_session_takes_more_along_than_the_user_was_told
         cp04_deletion_follows_a_link_out_of_the_session

@@ -17,7 +17,8 @@
 //!
 //! # The end of a session
 //!
-//! [`Approvals::abort`] for "stop": when it returns, nothing that waited can start any more.
+//! [`Approvals::abort`] for "stop": when it returns, nothing that waited can start any more, and
+//! an approved host command that has not started yet does not start.
 //! Dropping the [`Driver`] ends everything at once, also a push that is on its way and a host
 //! command that runs. Those are unknown to the next session process. So does a panic in the work
 //! for a request.
@@ -44,7 +45,7 @@ use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement
 use piecrust_policy::display::DisplayText;
 use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
-use piecrust_policy::host_command::{self, HostCommand, Refusal};
+use piecrust_policy::host_command::{self, HostCommand, Refusal, WayOut};
 use piecrust_policy::push::Outcome;
 use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request, Requester};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -92,9 +93,11 @@ const NOT_BROUGHT: &str =
     "이 commit은 사용자의 저장소에 없어서, 승인하기 전에 `git log`나 `git diff`로 볼 수 없습니다.";
 const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
 
-const OUTSIDE: &str = "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.";
-const ENDS_ALL: &str = "명령이 끝나면 그 명령이 백그라운드에 남긴 프로세스도 함께 끝납니다.";
-const NO_LIMIT: &str = "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.";
+/// The first for a program that runs what it finds in files. The others are for every command.
+const RUNS_CODE: &str = "빌드 도구나 스크립트 실행기입니다. 에이전트가 쓴 워크스페이스의 코드가 당신 계정의 모든 권한으로 실행될 수 있습니다.";
+const OUTSIDE: &str = "샌드박스 밖에서 당신 계정의 모든 권한으로 실행되고, 출력은 에이전트와 LLM 제공자에게 전달됩니다.";
+const FILES: &str = "워크스페이스의 파일은 에이전트가 썼을 수 있고, 파일 이름이 워크스페이스 밖의 파일로 이어질 수도 있습니다.";
+const ENDS: &str = "시간 제한은 없고, 작업을 중지하면 멈춥니다. 끝나면 남은 프로세스도 끝내지만, 스스로 분리된 프로세스는 남을 수 있습니다.";
 
 /// The approvals of one session. Every clone may do the same.
 #[derive(Debug, Clone)]
@@ -967,17 +970,24 @@ fn what(action: &Action) -> What {
 }
 
 fn warnings(action: &Action) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Action::HostCommand(command) = action {
+        found.extend(command.runs_code().then(|| RUNS_CODE.to_owned()));
+        // The path comes last, so that nothing in it reads like a part of the warning.
+        found.extend(command.ways_out().iter().map(|way| {
+            let WayOut { argument, real } = way;
+            format!("{argument}번째 인수는 워크스페이스 밖으로 이어집니다: {real}")
+        }));
+    }
     let warnings: &[&str] = match action {
         Action::Push(push) if push.may_drop_commits() => &[NOT_CHECKED, UNRELATED, MAY_DROP],
         Action::Push(_) => &[NOT_CHECKED, UNRELATED],
         Action::OpenHost(host) if takes_pushes(host) => &[TAKES_PUSHES],
         Action::OpenHost(_) => &[],
-        Action::HostCommand(_) => &[OUTSIDE, ENDS_ALL, NO_LIMIT],
+        Action::HostCommand(_) => &[OUTSIDE, FILES, ENDS],
     };
-    warnings
-        .iter()
-        .map(|warning| (*warning).to_owned())
-        .collect()
+    found.extend(warnings.iter().map(|warning| (*warning).to_owned()));
+    found
 }
 
 fn ending(settlement: Settlement, failure: String) -> Ending {

@@ -69,6 +69,9 @@ pub(crate) const FOLDED_OUTPUT: usize = 5;
 pub(crate) const FOLDED_THOUGHT: usize = 3;
 /// The input takes at most one row in this many.
 pub(crate) const INPUT_SHARE: u16 = 3;
+/// Slash commands on the screen at once, and columns for their names.
+pub(crate) const COMMANDS: usize = 8;
+pub(crate) const COMMAND: u16 = 16;
 
 /// For `NO_COLOR`. Bold, dim and reversed stay. crossterm has a switch of its own, but that one
 /// also ends those three whenever a colour changes.

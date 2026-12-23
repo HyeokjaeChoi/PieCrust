@@ -28,17 +28,17 @@ pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
-    Align, App as Window, AppSpec, Color, Cx, El, FocusGroupAxis, GrowthSpec, Icon, InputMode, Key,
-    KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, TextEdit,
-    TextHighlight, Tx, Waker, col, el, row,
+    Align, App as Window, AppSpec, AutoComplete, Color, Cx, El, FocusGroupAxis, GrowthSpec, Icon,
+    InputMode, Key, KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec,
+    Side as HelpSide, TextEdit, TextHighlight, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
     DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff, FileStatus,
     LineKind, PreparedDiff, Side, parse,
 };
 pub(crate) use rune_kit::{
-    ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, StateColors,
-    TextArea, TextInput, context_menu, glyphs,
+    ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
+    PopupList, StateColors, TextArea, TextInput, context_menu, glyphs,
 };
 
 #[cfg(test)]

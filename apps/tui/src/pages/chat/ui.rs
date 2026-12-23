@@ -1,11 +1,13 @@
 //! How the conversation looks.
 
+use piecrust_client::slash::Offer;
 use piecrust_core::find::Words;
 use piecrust_core::{Item, Session, ToolState, Turn};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
+use ratatui::widgets::{Clear, Widget};
 
 use super::find::Find;
 use super::layout::{Part, Row};
@@ -47,6 +49,14 @@ impl Chat {
                 keys::ESCAPE.to("입력으로"),
             ];
         }
+        if self.open_menu(session).is_some() {
+            return vec![
+                keys::ENTER.to("고르기"),
+                keys::UP.to("위로"),
+                keys::DOWN.to("아래로"),
+                keys::ESCAPE.to("닫기"),
+            ];
+        }
         let mut hints = Vec::new();
         if session.works() {
             hints.push(keys::ESCAPE);
@@ -56,7 +66,7 @@ impl Chat {
         }
         hints.extend([keys::DIFF, keys::SESSIONS, keys::PICK, keys::PAGE_UP]);
         if !self.has_draft() {
-            hints.push(keys::HELP);
+            hints.extend([keys::SLASH, keys::HELP]);
         }
         hints
     }
@@ -81,6 +91,11 @@ impl Chat {
         let buffer = frame.buffer_mut();
         self.draw_transcript(buffer, transcript, session, about);
         self.draw_divider(buffer, row(area, above), session, about.seconds);
+        let space = Rect {
+            height: u16::try_from(above).unwrap_or(area.height),
+            ..area
+        };
+        self.draw_menu(buffer, space, session);
 
         let input = |at| row(area, above + 1 + at);
         if let Some(find) = &self.find {
@@ -113,6 +128,52 @@ impl Chat {
                 x: place.x.saturating_add(column).min(last),
                 y: place.y,
             });
+        }
+    }
+
+    /// The slash commands, over the end of the transcript.
+    fn draw_menu(&mut self, buffer: &mut Buffer, space: Rect, session: &Session) {
+        let Some((offers, picked)) = self.open_menu(session) else {
+            return;
+        };
+        let rows = offers.len().min(theme::COMMANDS);
+        let height = u16::try_from(rows + 1)
+            .unwrap_or(u16::MAX)
+            .min(space.height);
+        let area = Rect {
+            y: space.bottom() - height,
+            height,
+            ..space
+        };
+        Clear.render(area, buffer);
+        paint_rule(buffer, row(area, 0));
+        self.menu_scroll
+            .fit(offers.len(), usize::from(height).saturating_sub(1));
+        self.menu_scroll.show(picked);
+        for (at, (index, offer)) in self
+            .menu_scroll
+            .shown(&offers.iter().enumerate().collect::<Vec<_>>())
+        {
+            let place = row(area, at + 1);
+            if *index == picked {
+                paint(buffer, place, theme::PICKED, theme::ACCENT);
+            }
+            let (name, about) = match offer {
+                Offer::Own(entry) => (entry.names[0], entry.about.to_owned()),
+                Offer::Prompt(command) => {
+                    let about = first_line(command.about.as_str());
+                    (command.name.as_str(), format!("pi의 명령. {about}"))
+                }
+            };
+            let place = indent(place, theme::INDENT);
+            // A long name must not hide whose it is.
+            let half = Rect {
+                width: place.width / 2,
+                ..place
+            };
+            let end = paint_clipped(buffer, half, &format!("/{name}"), theme::PLAIN);
+            let about_from = (end - place.x + theme::HINT_GAP).max(theme::COMMAND);
+            paint_clipped(buffer, indent(place, about_from), &about, theme::QUIET);
         }
     }
 

@@ -356,6 +356,7 @@ impl Session {
             | Report::Compacted(Compacted::Stopped)
             | Report::Retrying(_)
             | Report::Retried
+            | Report::Commands(_)
             | Report::Note { .. } => {}
         }
         self.status.take(report);

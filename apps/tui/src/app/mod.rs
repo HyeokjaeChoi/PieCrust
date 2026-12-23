@@ -88,7 +88,7 @@ impl App {
     pub(crate) fn new(desk: Desk, colour: bool) -> Self {
         let mut app = Self {
             page: Page::Chat,
-            chat: Chat::default(),
+            chat: Chat::new(menu::MENU),
             sessions: Sessions::default(),
             over: None,
             ask: Ask::new(Question::End),
@@ -457,7 +457,7 @@ impl App {
         }
         if self.page == Page::Chat && !self.chat.is_picking() {
             if keys::ESCAPE.is(key) {
-                if busy || self.told.take().is_none() {
+                if !self.chat.close_menu(&self.session) && (busy || self.told.take().is_none()) {
                     self.stop();
                 }
                 self.changed = true;
@@ -682,13 +682,10 @@ impl App {
                 }
             }
             Reply::Go(place) => self.go(place),
-            Reply::Run(name) => match menu::by_name(&name) {
-                Some(entry) => {
-                    self.chat.clear_draft();
-                    self.run(entry);
-                }
-                None => self.say("없는 명령이라 보내지 않았습니다. /도움말에 목록이 있습니다"),
-            },
+            Reply::Run(entry) => {
+                self.chat.clear_draft();
+                self.run(entry);
+            }
             Reply::Copy(text) => {
                 self.copied = Some(text);
                 // The terminal does not answer, so this cannot promise more.
