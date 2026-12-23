@@ -686,9 +686,14 @@ fn status(chat: &Chat, k: &Kit) -> El {
         None if busy => (turn, k.c.info.fg),
         None => (turn, k.c.text_muted),
     };
-    // Where the agent works, while there is nothing else to say.
-    let place = (words.is_empty() && attached)
-        .then(|| path(chat.workspace(), theme::SMALL, k.c.text_muted));
+    // Where the agent works, while there is nothing else to say. It stays there without words, as
+    // what leaves would fade out below the state.
+    let place = if words.is_empty() && attached {
+        chat.workspace()
+    } else {
+        ""
+    };
+    let place = path(place, theme::SMALL, k.c.text_muted);
     row()
         .w_full()
         .h(theme::STATUS_ROW)
@@ -702,7 +707,7 @@ fn status(chat: &Chat, k: &Kit) -> El {
                 .min_w(0.0)
                 .child(label(words, theme::SMALL, color)),
         )
-        .children(place)
+        .child(place)
         .child(el().grow(1.0).min_w(S2))
         .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted)))
 }
