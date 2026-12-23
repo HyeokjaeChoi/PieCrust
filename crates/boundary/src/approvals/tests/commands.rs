@@ -2,6 +2,8 @@
 //! `piecrust-sandbox` and `piecrust-session`: here a program stands in the watcher's place that
 //! only leaves a mark.
 
+use std::os::unix::fs::symlink;
+
 use piecrust_policy::host_command::Request;
 
 use super::*;
@@ -18,13 +20,9 @@ impl Outer {
         fs::read_to_string(self.host("state/ran")).unwrap_or_default()
     }
 
-    /// What `state` holds beside the watcher and its mark.
+    /// How many empty directories are left.
     fn left(&self) -> usize {
-        let entries = fs::read_dir(self.host("state")).unwrap();
-        let entries = entries.map(|entry| entry.unwrap().file_name());
-        entries
-            .filter(|name| name != "ran" && name != "helper")
-            .count()
+        fs::read_dir(self.host("state/commands")).map_or(0, Iterator::count)
     }
 }
 
@@ -59,7 +57,32 @@ async fn told(tool: JoinHandle<(bool, String)>) -> (bool, String) {
 fn install(outer: &Outer) {
     commands(&outer.directory());
     program(&outer.host("bin/tool-1.2"), "exit 0");
-    std::os::unix::fs::symlink("tool-1.2", outer.host("bin/tool")).unwrap();
+    symlink("tool-1.2", outer.host("bin/tool")).unwrap();
+}
+
+/// Asked, shown, approved and recorded: there is no other way to a value that may run.
+fn granted(command: HostCommand) -> rules::Approved<HostCommand> {
+    let policy = Policy::parse("", HERE, |_| None).unwrap();
+    let past = piecrust_policy::recovery::read(b"").unwrap();
+    let mut state = piecrust_policy::recovery::recover(past, &policy);
+    let ui = UiId(1);
+    rules::step(&mut state, rules::Event::UiAttached(ui)).for_each(drop);
+    let submitted = rules::Event::Submitted(Action::HostCommand(command));
+    let Some(Effect::Show { id, unknown, .. }) = rules::step(&mut state, submitted).last() else {
+        panic!("it is not shown");
+    };
+    let answer = rules::Answer::Approve;
+    let answered = rules::Event::Answered {
+        ui,
+        id,
+        unknown,
+        answer,
+    };
+    rules::step(&mut state, answered).for_each(drop);
+    match rules::step(&mut state, rules::Event::IntentRecorded(id)).last() {
+        Some(Effect::StartHostCommand(approved)) => approved,
+        other => panic!("it does not start: {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -78,7 +101,7 @@ async fn cp14_question_does_not_show_what_would_run() {
         arguments: ["one two", "", "a\nb"].map(str::to_owned).to_vec(),
         directory: Directory::Empty,
     };
-    let warnings = [OUTSIDE, ENDS_ALL, NO_LIMIT].map(str::to_owned).to_vec();
+    let warnings = [OUTSIDE, FILES, ENDS].map(str::to_owned).to_vec();
     assert_eq!((&question.what, &question.warnings), (&what, &warnings));
     ui.answer(question.id, 0, Answer::Deny).await;
     assert_eq!(ended(&mut ui).await, Ending::Refused);
@@ -96,6 +119,140 @@ async fn cp14_question_does_not_show_what_would_run() {
     assert_eq!(ended(&mut ui).await, Ending::Aborted);
     assert!(told(second).await.1.contains(STOPPED));
     assert_eq!((outer.ran(), outer.left()), (String::new(), 0));
+}
+
+/// `cat notes.txt` looks harmless, and so does `make`.
+#[tokio::test]
+async fn cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs() {
+    let outer = Outer::new("command-leads", at_once);
+    let session = outer.session().await;
+    for name in ["cat", "make"] {
+        program(&outer.host(&format!("bin/{name}")), "exit 0");
+    }
+    symlink(outer.host("home/key"), outer.host("ws/notes.txt")).unwrap();
+    let mut ui = session.approvals.attach().await;
+    let leads = format!(
+        "2번째 인수는 워크스페이스 밖으로 이어집니다: {}",
+        outer.host("home/key").display()
+    );
+    let always = [OUTSIDE, FILES, ENDS];
+    let cases = [
+        ("cat", [&[&*leads][..], &always].concat()),
+        ("make", [&[RUNS_CODE, &*leads][..], &always].concat()),
+    ];
+    for (name, expected) in cases {
+        let body = format!(
+            r#"{{"program":"{name}","arguments":["-n","notes.txt"],"directory":"workspace"}}"#
+        );
+        let tool = wants(&session, &body);
+        let question = asked(&mut ui).await;
+        assert_eq!(question.warnings, expected);
+        ui.answer(question.id, 0, Answer::Deny).await;
+        assert_eq!(ended(&mut ui).await, Ending::Refused);
+        told(tool).await;
+    }
+}
+
+/// A command follows links as the system does, from the directory in which it runs.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a program lays the long path, and shows that it can read it"
+)]
+fn cp14_link_in_an_argument_is_followed_to_another_end() {
+    let outer = Outer::new("command-followed", at_once);
+    install(&outer);
+    let commands = commands(&outer.directory());
+    let (ws, home) = (outer.host("ws"), outer.host("home"));
+    fs::create_dir_all(home.join("dir")).unwrap();
+    fs::write(home.join("key"), "the key").unwrap();
+    fs::write(ws.join("plain"), "").unwrap();
+    for (to, name) in [
+        (&*home.join("key"), "notes.txt"),
+        ("../home/dir".as_ref(), "dir"),
+        ("notes.txt".as_ref(), "chain"),
+        // Nothing is there yet.
+        (&home.join("new"), "new"),
+        ("plain".as_ref(), "inside"),
+        ("../ws/bin".as_ref(), "back"),
+        ("circle".as_ref(), "circle"),
+    ] {
+        symlink(to, ws.join(name)).unwrap();
+    }
+    // Shorter than the longest path, but not with the path of the workspace before it.
+    let longest = if cfg!(target_os = "macos") {
+        1022
+    } else {
+        4094
+    };
+    let steep = format!("{}/", "d".repeat(199)).repeat(longest / 200) + &"l".repeat(longest % 200);
+    let (above, last) = steep.rsplit_once('/').unwrap();
+    // Without `-P` some shells go there by the whole path.
+    let script = format!(
+        "(for step in {}; do mkdir $step && cd -P $step || exit; done; ln -s '{}' {last}); cat {steep}",
+        above.replace('/', " "),
+        home.join("key").display(),
+    );
+    let mut shell = Program::new("/bin/sh");
+    let read = shell.args(["-c", &script]).current_dir(&ws).output();
+    assert_eq!(read.unwrap().stdout, b"the key");
+
+    let find = |argument: &str, directory: &str| {
+        let body = format!(
+            r#"{{"program":"tool","arguments":["x","{argument}"],"directory":"{directory}"}}"#
+        );
+        let request = Request::parse(body.as_bytes()).unwrap();
+        let ways_out = commands.find(&request)?.ways_out().to_vec();
+        let ways_out = ways_out.into_iter().map(|way| {
+            assert_eq!(way.argument, 2);
+            PathBuf::from(way.real)
+        });
+        Ok(ways_out.collect::<Vec<_>>())
+    };
+    let absolute = |name: &str| ws.join(name).to_str().unwrap().to_owned();
+    for (argument, end) in [
+        ("notes.txt", "key"),
+        ("./notes.txt", "key"),
+        ("chain", "key"),
+        ("dir/", "dir"),
+        // Up from where the link leads.
+        ("dir/../key", "key"),
+        ("back/../notes.txt", "key"),
+        ("new", "new"),
+        ("dir/new/new", "dir/new/new"),
+        // Many programs tidy a path up before they use it.
+        ("missing/../notes.txt", "key"),
+    ] {
+        let end = Ok(vec![home.join(end)]);
+        assert_eq!(find(argument, "workspace"), end, "{argument}");
+        assert_eq!(find(&absolute(argument), "empty"), end, "{argument}");
+        assert_eq!(find(&format!("-f={argument}"), "workspace"), end);
+        // Nothing of that name lies there.
+        assert_eq!(find(argument, "empty"), Ok(vec![]), "{argument}");
+        // Two names above an empty directory lies the directory in which all are made.
+        let up = format!("../../../../ws/{argument}");
+        assert_eq!(find(&up, "empty"), end, "{argument}");
+    }
+    let text = "x".repeat(4096);
+    let path = "x/".repeat(2048);
+    for argument in [
+        "",
+        ".",
+        "/",
+        "plain",
+        "missing",
+        "inside",
+        "back/tool",
+        "/etc/hosts",
+        &text,
+        &path,
+    ] {
+        assert_eq!(find(argument, "workspace"), Ok(vec![]), "{argument}");
+    }
+    for argument in ["circle", &steep] {
+        let refused = Err(Refusal::WayOut(2));
+        assert_eq!(find(argument, "workspace"), refused, "{argument}");
+    }
 }
 
 #[tokio::test]
@@ -118,7 +275,7 @@ fn cp14_program_that_a_shell_would_not_run_is_found() {
     let commands = commands(&outer.directory());
     let request = |name: &str| Request::parse(BODY.replace("tool", name).as_bytes()).unwrap();
     let link = |to: &str, name: &str| {
-        std::os::unix::fs::symlink(to, outer.host(&format!("bin/{name}"))).unwrap();
+        symlink(to, outer.host(&format!("bin/{name}"))).unwrap();
     };
     let mode = |name: &str, mode| {
         fs::set_permissions(outer.host(name), fs::Permissions::from_mode(mode)).unwrap();
@@ -130,7 +287,7 @@ fn cp14_program_that_a_shell_would_not_run_is_found() {
     mode("bin/script", 0o755);
     link("../ws/bin/tool", "into");
     // It leads out again, but the sandbox decides where to.
-    std::os::unix::fs::symlink("/bin/echo", outer.host("ws/bin/out")).unwrap();
+    symlink("/bin/echo", outer.host("ws/bin/out")).unwrap();
     link("../ws/bin/out", "through");
     link("circle", "circle");
     link("nothing", "dangling");
@@ -153,8 +310,8 @@ fn cp14_program_that_a_shell_would_not_run_is_found() {
     // Three links, one of them to a directory, and a way up from where that leads.
     fs::create_dir_all(outer.host("cellar/tool/bin")).unwrap();
     program(&outer.host("cellar/tool/real"), "exit 0");
-    std::os::unix::fs::symlink("cellar/tool/bin", outer.host("opt")).unwrap();
-    std::os::unix::fs::symlink(outer.host("opt/../real"), outer.host("absolute")).unwrap();
+    symlink("cellar/tool/bin", outer.host("opt")).unwrap();
+    symlink(outer.host("opt/../real"), outer.host("absolute")).unwrap();
     link("../absolute", "good");
     let found = commands.find(&request("good")).unwrap();
     let paths = ["bin/good", "cellar/tool/real"].map(|path| outer.host(path));
@@ -174,7 +331,7 @@ async fn cp01_command_that_changed_after_the_question_runs() {
     let exchange_link = || {
         fs::remove_file(&link).unwrap();
         program(&outer.host("bin/other"), "exit 0");
-        std::os::unix::fs::symlink("other", &link).unwrap();
+        symlink("other", &link).unwrap();
     };
     let workspace = outer.host("ws");
     let exchange_workspace = || {
@@ -183,7 +340,7 @@ async fn cp01_command_that_changed_after_the_question_runs() {
     };
     let link_workspace = || {
         fs::remove_dir_all(&workspace).unwrap();
-        std::os::unix::fs::symlink("moved", &workspace).unwrap();
+        symlink("moved", &workspace).unwrap();
     };
     let changes: [(&str, &str, &dyn Fn()); 4] = [
         (BODY, "no longer what the user approved", &exchange_link),
@@ -220,6 +377,54 @@ async fn cp01_command_that_changed_after_the_question_runs() {
         );
         assert_eq!((outer.ran(), outer.left()), (String::new(), 0));
     }
+}
+
+/// What the user read about `one two` is no longer so.
+#[tokio::test]
+async fn cp01_argument_that_leads_elsewhere_than_the_question_said_is_used() {
+    let outer = Outer::new("command-led", at_once);
+    install(&outer);
+    let commands = Arc::new(commands(&outer.directory()));
+    let body = BODY.replace("empty", "workspace");
+    let request = Request::parse(body.as_bytes()).unwrap();
+    let argument = outer.host("ws/one two");
+    for to in [Some("home/a"), Some("home/b"), None] {
+        let approved = granted(commands.find(&request).unwrap());
+        drop(fs::remove_file(&argument));
+        if let Some(to) = to {
+            symlink(outer.host(to), &argument).unwrap();
+        }
+        let (_stop, stopped) = oneshot::channel();
+        let run = Arc::clone(&commands).carry_out(approved, request.clone(), stopped);
+        let ended = run.await;
+        assert_eq!(ended.outcome, Some(rules::Outcome::Failed));
+        let reason = "no longer what the user approved";
+        assert!(ended.report.contains(reason), "{to:?}: {}", ended.report);
+    }
+    assert_eq!((outer.ran(), outer.left()), (String::new(), 0));
+}
+
+/// Whoever stops the work hears at once that nothing starts any more.
+#[tokio::test]
+async fn cp08_command_starts_after_it_was_stopped() {
+    let outer = Outer::new("command-stopped", at_once);
+    let commands = Arc::new(commands(&outer.directory()));
+    program(&outer.host("bin/tool"), "exit 0");
+    let request = Request::parse(BODY.as_bytes()).unwrap();
+    let approved = granted(commands.find(&request).unwrap());
+    let (stop, stopped) = oneshot::channel();
+    stop.send(Stop::Aborted).unwrap();
+    let first = Arc::clone(&commands).carry_out(approved, request.clone(), stopped);
+    let ended = first.await;
+    assert_eq!(ended.outcome, Some(rules::Outcome::Failed));
+    assert!(ended.report.contains("was not run"), "{}", ended.report);
+    // Nobody is there any more who could stop it.
+    let approved = granted(commands.find(&request).unwrap());
+    let (stop, stopped) = oneshot::channel();
+    drop(stop);
+    let ended = commands.carry_out(approved, request, stopped).await;
+    assert_eq!(ended.outcome, Some(rules::Outcome::Failed));
+    assert_eq!((outer.ran(), outer.left()), (String::new(), 0));
 }
 
 /// The watcher in this test ends without a word, like one that was killed.

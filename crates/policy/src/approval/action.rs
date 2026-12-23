@@ -29,9 +29,14 @@ impl Action {
         }
     }
 
-    /// What [`SIZE_LIMIT`](super::SIZE_LIMIT) limits. Empty fields take room too.
+    /// What [`SIZE_LIMIT`](super::SIZE_LIMIT) limits: every field, and what else the question
+    /// shows of the action. Empty fields take room too.
     pub(super) fn size(&self) -> usize {
-        self.fields().iter().map(|field| field.len() + 1).sum()
+        let mut shown = self.fields();
+        if let Self::HostCommand(command) = self {
+            shown.extend(command.ways_out().iter().map(|way| way.real.clone()));
+        }
+        shown.iter().map(|text| text.len() + 1).sum()
     }
 
     /// Every field, in an order that [`from_fields`](Self::from_fields) reads back.
