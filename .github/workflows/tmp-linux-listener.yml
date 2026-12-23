@@ -6,12 +6,15 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 25
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       CARGO_TARGET_DIR: target/gate
-      FILE: crates/proxy/src/lib.rs
     defaults:
       run:
         shell: bash
@@ -24,38 +27,20 @@ jobs:
         with:
           tool: cargo-nextest@0.9.154
           fallback: none
-      - name: Does a copied listener keep the non-blocking mode
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: runner.os != 'Windows'
+        with:
+          node-version: 24.22.1
+      - name: Install pi
+        if: runner.os != 'Windows'
         run: |
-          mkdir -p "$RUNNER_TEMP/probe"
-          cat >"$RUNNER_TEMP/probe/p.rs" <<'RS'
-          use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
-          fn accept(name: &str, listener: TcpListener) {
-              let (tell, told) = mpsc::channel();
-              thread::spawn(move || tell.send(listener.accept().map(|_| ()).map_err(|e| e.kind())));
-              match told.recv_timeout(Duration::from_secs(3)) {
-                  Ok(answer) => println!("{name}: {answer:?}"),
-                  Err(_) => println!("{name}: BLOCKS"),
-              }
-          }
-          fn main() {
-              let original = TcpListener::bind("127.0.0.1:0").unwrap();
-              original.set_nonblocking(true).unwrap();
-              let copy = original.try_clone().unwrap();
-              let copy_set = original.try_clone().unwrap();
-              copy_set.set_nonblocking(true).unwrap();
-              accept("the original, set          ", original);
-              accept("a copy made after that     ", copy);
-              accept("a copy that is set as well ", copy_set);
-          }
-          RS
-          rustc -o "$RUNNER_TEMP/probe/p.exe" "$RUNNER_TEMP/probe/p.rs"
-          "$RUNNER_TEMP/probe/p.exe"
-      - name: The proxy as it is
+          corepack enable
+          pnpm install --frozen-lockfile --prod
+      - name: The proxy, twenty times
         run: |
-          timeout 100 cargo nextest run -p piecrust-proxy --locked -E 'test(cp06_second_request_on_a_connection_is_served)' 2>&1 | grep -E 'PASS|FAIL|SLOW|Summary|error' || true
-      - name: The proxy with the copy set as well
-        run: |
-          sed -i 's/^        let incoming = TcpListener::from_std(listener.try_clone()?)?;$/        let incoming = listener.try_clone()?;\n        incoming.set_nonblocking(true)?;\n        let incoming = TcpListener::from_std(incoming)?;/' "$FILE"
-          git diff
-          git diff --quiet && exit 1
-          cargo nextest run -p piecrust-proxy --locked 2>&1 | grep -E 'FAIL|TIMEOUT|SLOW|Summary|error'
+          for _ in $(seq 20); do
+            cargo nextest run -p piecrust-proxy --locked >"$RUNNER_TEMP/once" 2>&1 || { cat "$RUNNER_TEMP/once"; exit 1; }
+            grep Summary "$RUNNER_TEMP/once"
+          done
+      - name: The whole gate
+        run: scripts/gate.sh full
