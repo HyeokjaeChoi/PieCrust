@@ -65,9 +65,9 @@ pub(super) struct Place {
 pub(super) static PANELS: &[Panel] = &[
     sessions::PANEL,
     changes::PANEL,
-    environment::PANEL,
     files::PANEL,
     git::PANEL,
+    environment::PANEL,
 ];
 
 /// What the panels on the right hold of the open session. With another session it begins anew.

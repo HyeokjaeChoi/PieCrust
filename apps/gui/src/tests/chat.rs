@@ -146,9 +146,9 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     let all = [
         "세션",
         "바뀐 내용",
-        "실행 환경",
         "파일",
         "브랜치",
+        "실행 환경",
         "모델",
         "대화 압축",
         "새 세션",
@@ -189,8 +189,9 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
     ui.write("/");
-    ui.press(Key::Down);
-    ui.press(Key::Down);
+    for _ in 0..4 {
+        ui.press(Key::Down);
+    }
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
     assert_eq!(ui.window.state.draft(), "");

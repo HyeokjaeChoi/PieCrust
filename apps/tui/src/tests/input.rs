@@ -232,7 +232,7 @@ fn cp12_slash_menu_hides_a_command_or_runs_another() {
 
     // What is written picks one, and Enter runs what is picked.
     ui.write("/압");
-    assert!(!ui.screen().contains("/변경"), "{}", ui.screen());
+    assert!(!ui.screen().contains("/바뀐 내용"), "{}", ui.screen());
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
     ui.write("/");

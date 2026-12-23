@@ -11,9 +11,9 @@ use crate::shared::{Place, keys};
 /// `pages`.
 pub(crate) const MENU: &[Entry] = &[
     diff::ENTRY,
-    environment::ENTRY,
     files::ENTRY,
     git::ENTRY,
+    environment::ENTRY,
     model::ENTRY,
     model::COMPACT,
     Entry {
