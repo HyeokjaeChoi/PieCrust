@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use piecrust_core::status::{
-    Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage, tokens,
+    Command, Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage,
+    tokens,
 };
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Source, Text, Turn, step,
@@ -721,6 +722,18 @@ fn cp09_status_from_inside_grows_without_end() {
     report(&mut session, Report::Retrying(retry));
     let retry = session.status().retry.as_ref().unwrap();
     assert!(retry.reason.as_str().len() < 17_000);
+
+    let command = |name: &str| Command {
+        name: Text::new(name),
+        about: Text::new(&"a".repeat(1_000)),
+    };
+    // It could not be told from a path or from what follows it.
+    let mut commands = ["", "a/b", "a b", &long].map(command).to_vec();
+    commands.extend((0..1000).map(|n| command(&n.to_string())));
+    report(&mut session, Report::Commands(commands));
+    let commands = &session.status().commands;
+    assert_eq!((commands.len(), commands[0].name.as_str()), (128, "0"));
+    assert!(commands[0].about.as_str().len() <= 200);
 }
 
 fn any_block() -> impl Strategy<Value = Block> {

@@ -5,7 +5,7 @@
 //! Each name says what is broken when it fails.
 
 use piecrust_core::status::{
-    Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage,
+    Command, Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage,
 };
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
@@ -321,6 +321,10 @@ fn cp09_status_of_the_harness_is_misread() {
         name: Text::new("Claude Sonnet 4.6"),
     };
     let models = r#"{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"claude-sonnet-4-6","name":"Claude Sonnet 4.6","provider":"anthropic","cost":{}},{"id":"gpt","name":"G","provider":"openai"}]}}"#;
+    let command = |name: &str, about: &str| Command {
+        name: Text::new(name),
+        about: Text::new(about),
+    };
     let retry = || {
         Report::Retrying(Retry {
             attempt: 1,
@@ -403,6 +407,10 @@ fn cp09_status_of_the_harness_is_misread() {
             Report::Switched,
         ),
         (
+            r#"{"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"c","source":"extension","sourceInfo":{}},{"name":"skill:s","description":"a","source":"skill"}]}}"#,
+            Report::Commands(vec![command("c", ""), command("skill:s", "a")]),
+        ),
+        (
             r#"{"type":"response","command":"get_session_stats","success":true,"data":{"userMessages":1,"tokens":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"total":10},"cost":0.0123456,"contextUsage":{"tokens":null,"contextWindow":200000,"percent":null}}}"#,
             Report::Usage(Usage {
                 input: 1,
@@ -481,6 +489,10 @@ fn cp16_order_or_question_is_said_to_pi_in_other_words() {
         (
             Effect::Ask(Question::Usage),
             r#"{"type":"get_session_stats"}"#,
+        ),
+        (
+            Effect::Ask(Question::Commands),
+            r#"{"type":"get_commands"}"#,
         ),
     ] {
         assert_eq!(sent(effect), format!("{line}\n"));

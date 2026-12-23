@@ -311,7 +311,12 @@ fn begin(
         .without_git()
         .map_or_else(String::new, WithoutGit::to_string);
     // The queue is empty, so there is room.
-    let questions = [Question::Models, Question::Uses, Question::Usage];
+    let questions = [
+        Question::Models,
+        Question::Uses,
+        Question::Usage,
+        Question::Commands,
+    ];
     let questions = questions.map(|question| encode(&Effect::Ask(question)));
     drop(to_harness.try_send(questions.concat()));
     let handle = Handle {

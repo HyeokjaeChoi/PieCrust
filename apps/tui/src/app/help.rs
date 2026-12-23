@@ -24,6 +24,7 @@ type Line = (&'static [&'static Key], &'static str);
 
 const KEYS: &[Line] = &[
     (&[&keys::ENTER], "보내기. 작업 중이면 끝난 뒤에 이어집니다"),
+    (&[&keys::SLASH], "맨 앞에 쓰면 명령 고르기"),
     (
         &[&keys::NEWLINE],
         "줄바꿈. 터미널에 따라 Shift+Enter도 됩니다",

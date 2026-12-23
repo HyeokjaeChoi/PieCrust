@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
-use piecrust_core::status::{Context, Effort, Model, Report, Usage};
+use piecrust_core::status::{Command, Context, Effort, Model, Report, Usage};
 use piecrust_core::{Block, Event, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::{Environment, SessionId};
 
@@ -250,6 +250,10 @@ pub fn status() -> Vec<Event> {
         id: Text::new(id),
         name: Text::new(name),
     };
+    let command = |name: &str, about: &str| Command {
+        name: Text::new(name),
+        about: Text::new(about),
+    };
     let models = vec![
         model("claude-haiku-4-5", "Claude Haiku 4.5"),
         model("claude-sonnet-4-6", "Claude Sonnet 4.6"),
@@ -273,6 +277,10 @@ pub fn status() -> Vec<Event> {
                 window: 200_000,
             }),
         }),
+        Report::Commands(vec![
+            command("review", "고친 내용을 살펴보기"),
+            command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
+        ]),
     ];
     reports.map(Event::Reported).to_vec()
 }
