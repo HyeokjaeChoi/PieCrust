@@ -34,6 +34,7 @@ tests! {
         cp04_commit_that_the_user_threw_away_comes_back_with_the_next
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
+        cp04_commit_takes_over_a_file_that_the_sandbox_closes
         cp04_submodule_link_is_brought_out
         cp04_bringing_commits_out_runs_code_on_the_host
         cp04_users_settings_that_name_a_program_run_it_while_commits_come_out

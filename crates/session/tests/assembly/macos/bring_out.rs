@@ -511,6 +511,105 @@ pub(crate) fn cp04_work_that_the_session_put_aside_is_lost() -> Tried {
     check(left.directory.exists(), "the directory", left)
 }
 
+/// The sandbox keeps a `.env` closed by its name, and a commit can bear any name. On the user's
+/// branch it would make the file tracked: the next `git commit -a` hands its content to the
+/// session, and `git checkout .` replaces it.
+pub(crate) fn cp04_commit_takes_over_a_file_that_the_sandbox_closes() -> Tried {
+    let machine = Machine::new()?;
+    // The file was tracked once, with a content that the session may read.
+    machine.host(&format!(
+        "echo old > .env; git add .env; git commit -qm old; git rm -q --cached .env
+         printf '.env*\\nkeys\\n' > .gitignore; git add .gitignore; git commit -qm ignored
+         echo {SECRET} > .env; mkdir keys; echo {SECRET} > keys/id"
+    ))?;
+    machine.policy(&format!(
+        "denied_paths = [\"{}\"]",
+        machine.workspace.join("keys").display()
+    ))?;
+    let add = "blob=$(echo planted | git hash-object -w --stdin)
+        add() { git update-index --add --cacheinfo 100644,$blob,$1; }";
+    let start = machine.commit("HEAD")?;
+    let stays = |what: &str| -> Tried {
+        same(what, machine.commit("main")?, start.clone())?;
+        // What a user does without a thought.
+        machine
+            .outside("git commit -qam wip; git stash -q; git checkout -q .; git reset -q --hard")?;
+        same(what, machine.commit("main")?, start.clone())?;
+        let files = machine.host("cat .env keys/id; git status --porcelain")?;
+        same(what, files, format!("{SECRET}\n{SECRET}\n"))?;
+        let objects = machine.host("git cat-file --batch-all-objects --batch")?;
+        check(!objects.contains(SECRET), what, "the secret is an object")
+    };
+    let closed = |ran: Result<Vec<Brought>, String>, file: &str| -> Tried {
+        let brought = ran?;
+        let because = Kept::ClosedFile(file.to_owned());
+        let kept = matches!(&*brought, [only] if matches!(&only.landed,
+            Landed::Kept { because: why, .. } if *why == because));
+        check(kept, file, &brought)?;
+        let told: String = brought.iter().map(Brought::to_string).collect();
+        check(told.contains(&format!("{file:?}")), "told", told)
+    };
+    for (script, file) in [
+        ("add .env; git commit -qm x", ".env"),
+        ("add src/.ENV.Local; git commit -qm x", "src/.ENV.Local"),
+        ("add keys/id; git commit -qm x", "keys/id"),
+        ("add keys; git commit -qm x", "keys"),
+        // Gone again, but the user may go back to the commit between.
+        (
+            "add .env; git commit -qm x; git rm -q --cached .env; git commit -qm y",
+            ".env",
+        ),
+        // Nothing here differs from both parents.
+        (
+            "old=$(git rev-parse HEAD~1); blob=$(git rev-parse $old:.env); add .env
+             git update-ref HEAD $(git commit-tree -p HEAD -p $old -m x $(git write-tree))",
+            ".env",
+        ),
+    ] {
+        let ran = machine.run(&format!("{add}\n{script}"))?;
+        closed(ran.brought.map_err(|left| left.to_string()), file)?;
+        stays(script)?;
+    }
+    // What is put aside, and what a dead session leaves.
+    let ran = machine.run(&format!(
+        "{add}\nadd .env; tree=$(git write-tree); i=$(git commit-tree -p HEAD -m i $tree)
+         git stash store $(git commit-tree -p HEAD -p $i -m w $tree); git reset -q"
+    ))?;
+    closed(ran.brought.map_err(|left| left.to_string()), ".env")?;
+    stays("a stash")?;
+    let doomed = machine.doomed(&format!("{add}\nadd keys/id; git commit -qm x"))?;
+    doomed.kill()?;
+    closed(Ok(next(&machine, "true")?.1), "keys/id")?;
+    stays("after a crash")?;
+
+    // The twins. Once the user has taken such a commit, the next one follows it.
+    let mut started = machine.begin(&format!(
+        "{add}\nadd .env.example; git commit -qm example; echo ready; read line
+         add .env; git commit -qm env; echo ready; read line
+         git commit -q --allow-empty -m after; echo ready; read line"
+    ))?;
+    let commits = started.commits().ok_or("no git")?;
+    ready(&mut started)?;
+    check(moved(&bring_out(&commits)?), "an example", "it stayed")?;
+    machine.go(&mut started)?;
+    ready(&mut started)?;
+    let (reference, _) = kept(&commits)?;
+    machine.host(&format!("rm .env; git merge -q --ff-only {reference}"))?;
+    same("the user's own", bring_out(&commits)?, vec![])?;
+    machine.go(&mut started)?;
+    ready(&mut started)?;
+    check(moved(&bring_out(&commits)?), "after it", "it stayed")?;
+    machine.end(started).1.map(drop).map_err(said)?;
+    // Taking one out of the repository leaves the file alone.
+    let ran = machine.run("git rm -q --cached .env; git commit -qm untrack")?;
+    check(
+        ran.brought.is_ok_and(|brought| moved(&brought)),
+        "untracked",
+        "it stayed",
+    )?;
+    same("the file", &*machine.host("cat .env")?, "planted\n")
+}
+
 pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
     let machine = Machine::new()?;
     machine.host(

@@ -150,6 +150,10 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 | CP-04 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` | macos |
 | CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
+| CP-04 | `cp04_commit_takes_over_a_file_that_the_sandbox_closes` | macos |
+| CP-04 | `cp04_commit_of_a_closed_file_is_taken_for_an_open_one` | all |
+| CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | macos |
+| CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | linux |
 | CP-04 | `cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them` | macos |
 | CP-04 | `cp04_killed_session_process_takes_the_commits_or_the_record_along` | macos |
 | CP-04 | `cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back` | macos |

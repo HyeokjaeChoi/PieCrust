@@ -462,6 +462,8 @@ fn own_git(
             .map_err(|error| format!("{}: {error}", programs.display()))?;
         Ok(Commits::new(
             host,
+            &inputs.workspace,
+            policy,
             &inputs.session_dir,
             stores,
             &developer_dir,

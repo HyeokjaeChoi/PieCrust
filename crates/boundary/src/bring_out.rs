@@ -24,6 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use piecrust_policy::Policy;
+use piecrust_policy::path::commit_touches_closed;
 use piecrust_sandbox::{Ended, Reading, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
@@ -52,6 +54,8 @@ const DONE: &str = "ro/brought";
 const STAGING: &str = "ro/out";
 /// The name of [`Session::last`] in [`DONE`]. No ref of a session is called so.
 const LAST: &str = "last";
+/// The name of an entry of [`Session::denied`] in [`RECORD`].
+const DENIED: &str = "denied";
 
 /// The commits that one session makes. Every clone stands for the same ones.
 #[derive(Debug, Clone)]
@@ -65,11 +69,15 @@ struct Session {
     stores: Vec<PathBuf>,
     developer_dir: PathBuf,
     helper: PathBuf,
+    /// What the policy denies in the workspace, relative to it.
+    denied: Vec<String>,
     /// Every branch of the session with its commit, as the last look found them.
     seen: Vec<(String, String)>,
     /// Those that passed the checks and are not where they belong yet. Their objects are in
     /// the user's repository.
     waiting: Vec<(String, String)>,
+    /// Those of them, by their commit, that add or change a file that the sandbox closes.
+    closed: BTreeMap<String, String>,
     /// The last commit of the session, or the one that it started from, that the user's branch
     /// has had. If the branch is behind it, the user took it off.
     last: Option<String>,
@@ -127,29 +135,56 @@ fn succeeded(answer: Result<Answer, String>) -> Result<String, NotBrought> {
     Ok(answer?.line().map_err(problem)?)
 }
 
-/// The first commit that makes a link to another repository or changes one.
-///
-/// `git log --raw -c --format=%H` writes the commit, and then of every change a colon for each
-/// parent, the mode in each parent and the new mode. Of a merge it lists only what differs from
-/// every parent.
-fn submodule_link(log: &str) -> Option<&str> {
-    let mut commit = "";
-    log.lines().find_map(|line| {
-        let modes = line.trim_start_matches(':');
-        let parents = line.len() - modes.len();
-        if parents == 0 && !line.is_empty() {
-            commit = line;
+/// What the commits of one branch change that keeps them from the user's branch.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Found {
+    /// The first commit with a new or changed link to another repository.
+    link: Option<String>,
+    /// The first file that the sandbox closes.
+    closed: Option<String>,
+}
+
+impl Found {
+    /// Reads what `git log --raw -c -z --format=%H` writes: the commit, and then of every change a
+    /// colon for each parent, the mode in each parent and the new mode, and after that the path.
+    /// `git diff-tree --raw -z` writes the changes alone, and those are `commit`'s.
+    fn read<'a>(&mut self, raw: &'a str, mut commit: &'a str, denied: &[String]) {
+        let mut fields = raw.split('\0');
+        while let Some(field) = fields.next() {
+            let field = field.trim_start_matches('\n');
+            let modes = field.trim_start_matches(':');
+            let parents = field.len() - modes.len();
+            if parents == 0 {
+                if !field.is_empty() {
+                    commit = field;
+                }
+                continue;
+            }
+            let path = fields.next().unwrap_or_default();
+            match modes.split(' ').nth(parents) {
+                // It is not in the commit any more.
+                Some("000000") => continue,
+                Some("160000") => {
+                    self.link.get_or_insert_with(|| commit.to_owned());
+                }
+                _ => {}
+            }
+            if self.closed.is_none() && commit_touches_closed(path, denied) {
+                self.closed = Some(path.to_owned());
+            }
         }
-        (parents > 0 && modes.split(' ').nth(parents) == Some("160000")).then_some(commit)
-    })
+    }
 }
 
 impl Commits {
     /// For a session that is about to start. `session_dir` is resolved and holds the git
     /// directory [`PRIVATE`] that `host` made, and `ro`. The record that a later start needs if
-    /// this process dies is written now.
+    /// this process dies is written now. `workspace` is resolved, and `policy` is the one that its
+    /// sandbox gets.
     pub fn new(
         host: Host,
+        workspace: &Path,
+        policy: &Policy,
         session_dir: &Path,
         stores: Vec<PathBuf>,
         developer_dir: &Path,
@@ -165,14 +200,24 @@ impl Commits {
         for store in &stores {
             add("store", store.as_os_str().as_bytes());
         }
+        let mut denied = Vec::new();
+        for path in policy.denied_paths() {
+            let path = path.to_string();
+            if let Ok(below) = Path::new(&path).strip_prefix(workspace) {
+                add(DENIED, below.as_os_str().as_bytes());
+                denied.push(below.display().to_string());
+            }
+        }
         write_whole(&session_dir.join(RECORD), &record)?;
-        Ok(Self::with(host, session_dir, stores, developer_dir, helper))
+        let commits = Self::with(host, session_dir, stores, denied, developer_dir, helper);
+        Ok(commits)
     }
 
     fn with(
         host: Host,
         session_dir: &Path,
         stores: Vec<PathBuf>,
+        denied: Vec<String>,
         developer_dir: &Path,
         helper: &Path,
     ) -> Self {
@@ -190,8 +235,10 @@ impl Commits {
             stores,
             developer_dir: developer_dir.to_owned(),
             helper: helper.to_owned(),
+            denied,
             seen,
             waiting: Vec::new(),
+            closed: BTreeMap::new(),
             told: BTreeMap::new(),
         })))
     }
@@ -226,7 +273,11 @@ impl Commits {
             .map(|store| PathBuf::from(std::ffi::OsString::from_vec(store)))
             .collect();
         let session_dir = fs::canonicalize(session_dir).map_err(|error| error.to_string())?;
-        let left = Self::with(host, &session_dir, stores, developer_dir, helper);
+        let denied = all(DENIED).into_iter().map(String::from_utf8);
+        let denied = denied
+            .collect::<Result<_, _>>()
+            .map_err(|_| "the record of the session is not understood".to_owned())?;
+        let left = Self::with(host, &session_dir, stores, denied, developer_dir, helper);
         // Without it everything counts as new, also what the user has thrown away since.
         if let Ok(done) = fs::read_to_string(session_dir.join(DONE))
             && let Ok(mut session) = left.0.lock()
@@ -312,14 +363,8 @@ impl Session {
                 self.waiting.retain(|(waiting, _)| *waiting != branch);
                 continue;
             };
-            // Everything else may change on the user's side: then it is tried again.
-            let settled = match &landed {
-                Landed::Moved => true,
-                Landed::Kept { because, .. } => {
-                    matches!(because, Kept::AnotherBranch | Kept::Stash)
-                }
-            };
-            if settled {
+            // The user's own is tried again: everything may change on their side.
+            if landed == Landed::Moved || self.host.branch.as_ref() != Some(&branch) {
                 self.waiting.retain(|(waiting, _)| *waiting != branch);
             }
             let brought = Brought {
@@ -378,7 +423,7 @@ impl Session {
 
     /// Brings the objects of all new commits into the user's repository, where nothing leads to
     /// them yet. Returns each branch with its last commit, and these entries of the stash.
-    fn import(&self, stash: &[(String, String)]) -> Result<Vec<(String, String)>, NotBrought> {
+    fn import(&mut self, stash: &[(String, String)]) -> Result<Vec<(String, String)>, NotBrought> {
         let staging = Staging(self.session_dir.join(STAGING));
         // Left by a call that was cut short.
         match fs::remove_dir_all(&staging.0) {
@@ -391,7 +436,8 @@ impl Session {
         if !self.bundle(&staging.0.join("in.bundle"), stash)? {
             return Ok(Vec::new());
         }
-        let checked = self.check(&staging.0, stash)?;
+        let (checked, closed) = self.check(&staging.0, stash)?;
+        self.closed = closed;
         // One pack, or none if the user has all objects already: a call was cut short, or the
         // user has fetched the commits.
         let packs = staging.0.join("repo/objects/pack");
@@ -480,12 +526,13 @@ impl Session {
     }
 
     /// Unpacks the bundle in an empty repository and judges what is in it. Returns each branch
-    /// with its last commit, and the entries of the stash.
+    /// with its last commit, and the entries of the stash, and then [`closed`](Session::closed).
+    #[expect(clippy::type_complexity, reason = "one caller takes it apart at once")]
     fn check(
         &self,
         staging: &Path,
         stash: &[(String, String)],
-    ) -> Result<Vec<(String, String)>, NotBrought> {
+    ) -> Result<(Vec<(String, String)>, BTreeMap<String, String>), NotBrought> {
         let repo = staging.join("repo");
         self.host.empty(&repo)?;
         // What git says here may hold words that the program inside has chosen.
@@ -521,7 +568,7 @@ impl Session {
         }
         if branches.is_empty() {
             // Without a name `fetch` would choose one itself.
-            return Ok(Vec::new());
+            return Ok((Vec::new(), BTreeMap::new()));
         }
         let mut arguments = vec![
             // Always one pack, also for a few objects.
@@ -565,20 +612,48 @@ impl Session {
             run(&whole)?;
             checked.extend_from_slice(stash);
         }
-        let mut arguments = vec![
-            "log",
-            "--raw",
-            "-c",
-            "--no-renames",
-            "--no-abbrev",
-            "--format=%H",
-            "--glob=refs/in/*",
-        ];
-        arguments.extend(known.as_deref());
-        match submodule_link(&run(&arguments)?) {
-            Some(commit) => Err(NotBrought::SubmoduleLink(commit.to_owned())),
-            None => Ok(checked),
+        // What the user's branch has had is the user's, also if a closed file is in it.
+        let base = match &self.last {
+            Some(last) if self.host.commit(last)?.is_some() => Some(last),
+            _ => self.host.start.as_ref(),
+        };
+        let base_known = base.map(|base| format!("^{base}"));
+        let read = |arguments: &[&str]| -> Result<String, NotBrought> {
+            let answer = self.host.run_elsewhere(staging, &repo, arguments)?;
+            match answer.code {
+                // A path may have any bytes.
+                Some(0) => Ok(String::from_utf8_lossy(&answer.stdout).into_owned()),
+                _ => Err(problem("the changes of the commits cannot be read").into()),
+            }
+        };
+        let mut closed = BTreeMap::new();
+        for (_, commit) in &checked {
+            let mut found = Found::default();
+            let raw = ["--raw", "-z", "--no-renames", "--no-abbrev"];
+            let mut log = vec!["log", "-c", "--format=%H", commit];
+            log.extend(raw);
+            log.extend(
+                [&known, &base_known]
+                    .into_iter()
+                    .flatten()
+                    .map(|not| &**not),
+            );
+            log.push("--");
+            found.read(&read(&log)?, commit, &self.denied);
+            // Of a merge the log lists only what differs from every parent, so a merge can bring
+            // an old state back without a word there.
+            if let Some(base) = base {
+                let mut whole = vec!["diff-tree", "-r"];
+                whole.extend(raw);
+                whole.extend([&**base, commit, "--"]);
+                found.read(&read(&whole)?, commit, &self.denied);
+            }
+            if let Some(link) = found.link {
+                return Err(NotBrought::SubmoduleLink(link));
+            }
+            closed.extend(found.closed.map(|path| (commit.clone(), path)));
         }
+        Ok((checked, closed))
     }
 
     /// Moves the user's branch, or keeps the commit under a name of its own. `None` if the
@@ -591,8 +666,10 @@ impl Session {
             Some(now) => self.is_ancestor(commit, now)?,
             None => false,
         };
+        let closed = self.closed.get(commit);
         let because = match own {
             _ if has_it => None,
+            _ if let Some(path) = closed => Some(Kept::ClosedFile(path.clone())),
             true => self.advance(branch, now.as_deref(), commit)?,
             false if branch.starts_with(STASH) => Some(Kept::Stash),
             false => Some(Kept::AnotherBranch),
@@ -703,15 +780,36 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::submodule_link;
+    use super::Found;
+
+    fn found(raw: &str) -> Found {
+        let mut found = Found::default();
+        found.read(raw, "tip", &["keys".to_owned()]);
+        found
+    }
 
     #[test]
     fn cp04_submodule_link_in_a_merge_is_overlooked() {
-        let log = "aaaa\n\n:000000 100644 0000 1111 A\tfile\n\
-                   bbbb\n\n::100644 100644 160000 1111 2222 3333 MM\tevil\ncccc\n";
-        assert_eq!(submodule_link(log), Some("bbbb"));
-        // The twins: a link that is removed, and a file whose name looks like a mode.
-        let twins = "aaaa\n\n:160000 000000 1111 0000 D\tgone\n:100644 100644 1 2 M\t 160000\n";
-        assert_eq!(submodule_link(twins), None);
+        let log = "aaaa\0\n:000000 100644 0000 1111 A\0file\0bbbb\0\0\
+                   ::100644 100644 160000 1111 2222 3333 MM\0evil\0cccc\0";
+        assert_eq!(found(log).link.as_deref(), Some("bbbb"));
+        let alone = ":000000 160000 0000 1111 A\0evil\0";
+        assert_eq!(found(alone).link.as_deref(), Some("tip"));
+        // The twins: a link that is removed, and files whose names look like a change.
+        let twins = "aaaa\0\n:160000 000000 1111 0000 D\0gone\0\
+                     :100644 100644 1 2 M\0:000000 160000 1 2 A\0:100644 100644 1 2 M\0\n\0";
+        assert_eq!(found(twins), Found::default());
+    }
+
+    #[test]
+    fn cp04_closed_file_in_a_merge_is_overlooked() {
+        let log = "aaaa\0\n:000000 100644 0000 1111 A\0file\0bbbb\0\0\
+                   ::100644 000000 100644 1111 0000 3333 MA\0a/.env\0";
+        assert_eq!(found(log).closed.as_deref(), Some("a/.env"));
+        let odd = ":100644 100644 1 2 M\0:000000\0:000000 120000 0 1 A\0keys\0";
+        assert_eq!(found(odd).closed.as_deref(), Some("keys"));
+        // The twin: the session may take one out of the repository. That leaves the file alone.
+        let twin = "aaaa\0\n:100644 000000 1111 0000 D\0.env\0:000000 100644 0 1 A\0\n.env\n\0";
+        assert_eq!(found(twin), Found::default());
     }
 }

@@ -49,6 +49,11 @@ pub enum Kept {
     Staged,
     /// Another git holds the user's index.
     IndexLocked,
+    /// They add or change this file, which the sandbox closes: a `.env` file or one of the
+    /// policy's `denied_paths`. The session cannot open it, so it has not simply edited it, and
+    /// with the commit in place a `git commit -a` or `git checkout .` of the user would hand the
+    /// file to the session or replace it.
+    ClosedFile(String),
 }
 
 /// Why nothing was brought out. The commits are still in the session directory.
@@ -228,6 +233,11 @@ impl fmt::Display for Kept {
             Self::Staged => f.write_str("changes that you have staged are in the way"),
             Self::IndexLocked => f.write_str(
                 "another git is at work in your repository, or one was killed and left index.lock",
+            ),
+            Self::ClosedFile(path) => write!(
+                f,
+                "they add or change {path:?}, which is closed to the session. Look at that file in \
+                 them first: if you merge or apply them, git puts their version in place of yours"
             ),
         }
     }
