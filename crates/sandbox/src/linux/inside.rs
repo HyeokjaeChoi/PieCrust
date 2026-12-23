@@ -187,9 +187,9 @@ fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
         let told =
             (0..2).all(|_| receive(&mut lifeline).is_ok_and(|order| tell.send(order).is_ok()));
         if told {
-            settle(&mut lifeline);
+            drop(settle(&mut lifeline));
         }
-        // The host has closed its end, is gone, or never made sense.
+        // The host has closed its end, is gone, or never made sense, or this could not settle.
         #[expect(
             clippy::exit,
             clippy::disallowed_methods,
@@ -216,68 +216,102 @@ fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
 }
 
 /// Does what `Running::settle` asks for, as long as it asks: each byte is a [`Settle`], and goes
-/// back when all is done.
-fn settle(lifeline: &mut File) {
+/// back when all is done. Fails when something keeps coming back or cannot be seen: then the
+/// session ends.
+fn settle(lifeline: &mut File) -> io::Result<()> {
     // The program is in the session of this process. It starts each command in a session of its
     // own, and all that comes of the command stays in that one, unless it opens another: then
     // that one was not there before either.
-    let Some((_, own)) = state("self") else {
-        return;
-    };
+    let (_, own) = state("self")?;
     let mut settled = Vec::new();
     let mut ends = [0_u8];
-    while lifeline.read_exact(&mut ends).is_ok() {
+    loop {
+        lifeline.read_exact(&mut ends)?;
         let new_only = ends == [Settle::New as u8];
-        let ended = ends == [Settle::Nothing as u8]
-            || end_all(|session| session == own || new_only && settled.contains(&session));
-        settled = others().map(|(_, session)| session).collect();
-        // Something keeps coming back: then the session ends.
-        if !ended || lifeline.write_all(&ends).is_err() {
-            return;
+        if ends != [Settle::Nothing as u8] {
+            end_all(|session| session == own || new_only && settled.contains(&session))?;
         }
+        let left = others()?.into_iter().filter_map(|(_, state)| state);
+        settled = left.map(|(_, session)| session).collect();
+        lifeline.write_all(&ends)?;
     }
 }
 
-/// Whether a process lives, and its session. A process whose first thread has ended counts as
-/// dead for `ps`, and its other threads run on.
-fn state(pid: &str) -> Option<(bool, i32)> {
-    let said = fs::read(format!("/proc/{pid}/stat")).ok()?;
-    // The process chooses its name, which stands in brackets before all this.
-    let said = said.rsplit(|byte| *byte == b')').next()?;
-    let mut fields = str::from_utf8(said).ok()?.split_ascii_whitespace();
-    let dead = matches!(fields.next()?, "Z" | "X");
-    let session = fields.nth(2)?.parse().ok()?;
-    let threads: u32 = fields.nth(13)?.parse().ok()?;
-    Some((!dead || threads > 1, session))
+/// Whether a process lives, and its session.
+type State = (bool, i32);
+
+/// A process whose first thread has ended counts as dead for `ps`, and its other threads run on.
+fn state(pid: &str) -> io::Result<State> {
+    let said = fs::read(format!("/proc/{pid}/stat"))?;
+    let understood = || {
+        // The process chooses its name, which stands in brackets before all this.
+        let said = said.rsplit(|byte| *byte == b')').next()?;
+        let mut fields = str::from_utf8(said).ok()?.split_ascii_whitespace();
+        let dead = matches!(fields.next()?, "Z" | "X");
+        let session = fields.nth(2)?.parse().ok()?;
+        let threads: u32 = fields.nth(13)?.parse().ok()?;
+        Some((!dead || threads > 1, session))
+    };
+    understood().ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
-/// Every living process inside but this one, with its session.
-fn others() -> impl Iterator<Item = (i32, i32)> {
-    let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
-    entries.filter_map(|entry| {
-        let name = entry.file_name();
-        let pid: i32 = name.to_str()?.parse().ok()?;
-        let (lives, session) = state(name.to_str()?)?;
-        (pid != 1 && lives).then_some((pid, session))
-    })
+/// Every process inside but this one, with its [`state`]: none if it has gone since it was listed.
+fn others() -> io::Result<Vec<(i32, Option<State>)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/proc")? {
+        let name = entry?.file_name();
+        let name = name.to_str().unwrap_or_default();
+        match name.parse() {
+            Err(_) | Ok(1) => {}
+            Ok(pid) => match state(name) {
+                Ok(state) => found.push((pid, Some(state))),
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        || error.raw_os_error() == Some(libc::ESRCH) =>
+                {
+                    found.push((pid, None));
+                }
+                Err(error) => return Err(error),
+            },
+        }
+    }
+    Ok(found)
 }
 
 /// Stops, then kills, every other process whose session need not be spared, until none is left. A
-/// stopped process cannot fork. One that forked just before is gone in the next round, and its
-/// child is seen in it.
-fn end_all(spare: impl Fn(i32) -> bool) -> bool {
+/// stopped process cannot fork.
+fn end_all(spare: impl Fn(i32) -> bool) -> io::Result<()> {
     let until = Instant::now() + SETTLE_TIME;
-    let signalled = |signal| {
-        others()
-            .filter(|(pid, session)| !spare(*session) && os::signal(*pid, signal).is_ok())
-            .count()
-    };
-    while signalled(libc::SIGSTOP) + signalled(libc::SIGKILL) > 0 {
+    let mut dead = Vec::new();
+    loop {
+        let mut none = true;
+        for signal in [libc::SIGSTOP, libc::SIGKILL] {
+            let before = std::mem::take(&mut dead);
+            for (pid, state) in others()? {
+                match state {
+                    Some((_, session)) if spare(session) => {}
+                    Some((true, _)) => {
+                        none = false;
+                        // It may have ended by itself. The next round looks again.
+                        drop(os::signal(pid, signal));
+                    }
+                    Some((false, _)) => {
+                        dead.push(pid);
+                        // What dies between the list and the look can have left a child that is
+                        // not in the list.
+                        none &= before.contains(&pid);
+                    }
+                    None => none = false,
+                }
+            }
+        }
+        if none {
+            return Ok(());
+        }
         if Instant::now() > until {
-            return false;
+            return Err(io::ErrorKind::TimedOut.into());
         }
     }
-    true
 }
 
 /// How the sandbox answers what it closes: not permitted, read-only, or not there at all.

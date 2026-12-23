@@ -342,9 +342,15 @@ fn cp05_state_where_the_sandbox_reads_starts_a_session_on_disk() -> Tried {
         ("tools/state", "tools"),
         ("cache/open", "cache"),
     ] {
-        fs::create_dir_all(machine.root.join(state)).map_err(said)?;
+        let place = machine.root.join(state);
+        fs::create_dir_all(&place).map_err(said)?;
         let inputs = Inputs {
-            state_dir: machine.root.join(state),
+            state_dir: place.clone(),
+            ..machine.inputs.clone()
+        };
+        assert_eq!(clear(&inputs, &policy).err(), reachable(root), "{state}");
+        let inputs = Inputs {
+            run_dir: place,
             ..machine.inputs.clone()
         };
         assert_eq!(clear(&inputs, &policy).err(), reachable(root), "{state}");

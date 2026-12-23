@@ -356,8 +356,7 @@ if stopped == 0:
 os.waitpid(stopped, os.WUNTRACED)
 print("ready", flush=True)
 while True:
-    if os.fork(): os._exit(0)
-    time.sleep(0.001)' &
+    if os.fork(): os._exit(0)' &
         exec 9>&-; read line; echo ready; read line"#;
     let mut running = machine.start(&machine.policy("")?, script)?;
     ready(&mut running)?;
