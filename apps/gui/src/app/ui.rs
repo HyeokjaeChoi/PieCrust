@@ -10,8 +10,8 @@ use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
-    TextEdit, TextInput, Tx, WRITE, button, col, el, grip, icon_button, keycaps, kit, label, mark,
-    panel, paragraph, row, side_row, signed, waits_for_another,
+    TextEdit, TextInput, Tx, WRITE, button, col, el, field, grip, icon_button, keycaps, kit, label,
+    mark, panel, paragraph, row, side_row, signed, waits_for_another,
 };
 
 const HELP: (&str, bool) = ("/", false);
@@ -461,19 +461,16 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
 
 /// Asks for the name of a session.
 fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
-    let field = TextInput::new(name)
+    let input = TextInput::new(name)
         .label("세션 이름")
         .placeholder("첫 메시지가 이름이 됩니다")
         .max_len(MAX_NAME)
-        .large()
-        .width(None)
         .on_edit_opt(|app: &mut App| match &mut app.dialog {
             Some(Dialog::Name(_, name)) => Some(name),
             _ => None,
         })
         .on_submit(App::rename)
-        .autofocus()
-        .build(k);
+        .autofocus();
     let buttons = row()
         .w_full()
         .gap(S2)
@@ -491,11 +488,17 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
             col()
                 .w_full()
                 .gap(S4)
-                .child(col().w_full().gap(S2).child(field).child(paragraph(
-                    "비워 두면 첫 메시지가 이름이 됩니다.",
-                    theme::UI,
-                    k.c.text_muted,
-                )))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(S2)
+                        .child(field(input, k))
+                        .child(paragraph(
+                            "비워 두면 첫 메시지가 이름이 됩니다.",
+                            theme::UI,
+                            k.c.text_muted,
+                        )),
+                )
                 .child(buttons),
         )
         .build(k, layers);

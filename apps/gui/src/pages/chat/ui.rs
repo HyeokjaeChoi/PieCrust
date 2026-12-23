@@ -54,8 +54,8 @@ pub(crate) fn view<S: 'static>(chat: &Chat, waited: bool, k: &Rc<Kit>, port: Por
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(waits_for_another(session))
         .children(chat.find.as_ref().map(|find| find_bar(find, k, port)))
+        .child(waits_for_another(session))
         .child(composer(chat, k, port))
         // The input is in the middle as long as there is nothing above it.
         .child(
@@ -149,7 +149,7 @@ fn to_the_end<S: 'static>(k: &Kit, port: Port<S, Chat>) -> El {
         .child(floating(k, ground.child(button.build(k).radius(round))))
 }
 
-/// It floats over the beginning of the conversation, so that nothing moves when it opens.
+/// Above the conversation, so that it hides none of it.
 fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
     let get_mut = port.get_mut;
     let step = move |state: &mut S, newer: bool, tx: &mut Tx| {
@@ -178,10 +178,14 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
             get_mut(state).close_find();
             focus(tx);
         })
-        .build(k);
+        .build(k)
+        .fill(k.c.bg_base);
     row()
         .key("find")
-        .pin(None, Some(0.0), Some(S4), None)
+        .w_full()
+        .justify_end()
+        .px(S4)
+        .pb(S2)
         .child(bar)
 }
 

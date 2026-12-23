@@ -8,7 +8,9 @@ use rune::{
     Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextHighlight, TextStyle,
     Transition, col, el, icon, row, text,
 };
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit, TextInput,
+};
 
 use super::theme;
 
@@ -83,6 +85,24 @@ pub(crate) fn button(name: &str, k: &Kit) -> Button {
         .control_size(ControlSize::Large)
         .skin_with(move |skin| skin.fill(ground).ring(edge).shadows(Vec::new()))
         .press_on_return(true)
+}
+
+/// A field for one line. Like a button it lies flat on a ground of its own.
+pub(crate) fn field(input: TextInput, k: &Kit) -> El {
+    let edge = if k.is_increased_contrast() {
+        theme::HAIR
+    } else {
+        0.0
+    };
+    input
+        .plain()
+        .width(None)
+        .height(theme::BUTTON)
+        .build(k)
+        .fill(k.alpha(k.c.text_base, theme::BUTTON_INK))
+        .border(edge, k.c.border_strong)
+        .radius(k.radius.md)
+        .focus_within_ring(theme::RING, 0.0, k.c.border_focus)
 }
 
 /// A button that answers an approval: higher, and as wide as the others beside it.

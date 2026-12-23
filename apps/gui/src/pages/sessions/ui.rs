@@ -8,8 +8,8 @@ use super::model::{Line, Sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, FocusGroupAxis, GrowthSpec, InputMode, Key, Kit, LiveRegion, MORE, MenuItem, PointerPress,
-    ScrollSpec, TextInput, Tx, button, col, context_menu, el, icon_button, label, paragraph, path,
-    row, side_row, tag,
+    ScrollSpec, TextInput, Tx, button, col, context_menu, el, field, icon_button, label, paragraph,
+    path, row, side_row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -43,12 +43,11 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
         sessions.field.clear();
         sessions.typed();
     };
-    let mut field = TextInput::new(&sessions.field)
+    let mut input = TextInput::new(&sessions.field)
         .label("모든 세션에서 찾기")
         .placeholder("모든 세션에서 찾기")
         .input_mode(InputMode::Search)
         .leading_icon(k.glyph.search)
-        .width(None)
         .on_edit(move |state: &mut S| &mut get_mut(state).field)
         .on_change(move |state: &mut S, _| get_mut(state).typed())
         .on_submit(move |state: &mut S, tx| {
@@ -73,7 +72,7 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
             true
         });
     if !sessions.field.text.is_empty() {
-        field = field
+        input = input
             .clear_button()
             .clear_button_label("모두 보기")
             .on_action(move |state: &mut S, tx| {
@@ -92,7 +91,7 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
         .w_full()
         .px(S2)
         .pt(S1)
-        .child(field.build(k).key(FIELD))
+        .child(field(input, k).key(FIELD))
         .child(
             col()
                 .role("status")
@@ -334,10 +333,10 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
             }
             opens
         });
-    let line = if open {
-        line.fill(k.alpha(k.c.text_base, theme::OPEN))
-    } else {
-        line
+    let line = match (open, has_menu) {
+        (true, _) => line.fill(k.alpha(k.c.text_base, theme::OPEN)),
+        (false, true) => line.fill(k.c.hover),
+        (false, false) => line,
     };
     let id = entry.id.clone();
     let (rest, hovered) = if has_menu { (1.0, 1.0) } else { (0.0, 1.0) };

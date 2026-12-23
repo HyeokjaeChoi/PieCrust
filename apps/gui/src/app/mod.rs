@@ -56,7 +56,7 @@ enum Dialog {
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
-    Name(SessionId, TextEdit),
+    Name(SessionId, Box<TextEdit>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -365,7 +365,7 @@ impl App {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
                 let mut name = TextEdit::new(title);
                 name.set_selection(0, title.len());
-                self.dialog = Some(Dialog::Name(id, name));
+                self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Leave => {
