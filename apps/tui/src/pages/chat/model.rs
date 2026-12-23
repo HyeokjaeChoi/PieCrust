@@ -221,7 +221,7 @@ impl Chat {
         let picked = self
             .menu
             .picked(written)
-            .filter(|_| self.picked.is_none())?;
+            .filter(|_| self.picked.is_none() && self.find.is_none())?;
         let offers = offers(written, self.commands, session);
         let last = offers.len().checked_sub(1)?;
         Some((offers, picked.min(last)))
