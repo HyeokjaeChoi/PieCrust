@@ -514,6 +514,7 @@ M5의 GUI가 더한 것은 연결 없이 볼 수 있는 CP-10과 CP-12의 부분
 | CP-08 | `cp08_stopped_watcher_holds_an_abort` | macos |
 | CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
 | CP-09 | `cp09_code_inside_speaks_as_piecrust` | macos |
+| CP-09 | `cp09_flood_of_large_records_goes_before_a_command` | macos |
 | CP-09 | `cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory` | macos |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |

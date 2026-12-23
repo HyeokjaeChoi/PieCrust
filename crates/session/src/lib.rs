@@ -391,6 +391,9 @@ impl Loop {
     async fn until_over(&mut self, started: &Started) -> Reason {
         // Set when the session begins to stop, and never moved while it does.
         let mut stopping = None;
+        // Working through one large record can take seconds. A command that has waited for that goes
+        // before the next one, or an end could wait for any number of them.
+        let mut after_records = false;
         loop {
             let turn = self.session.borrow().turn();
             stopping = match turn {
@@ -428,7 +431,15 @@ impl Loop {
                     None => pending().await,
                 }
             };
+            let waiting = if after_records {
+                commands.try_recv().ok()
+            } else {
+                None
+            };
             let next = async {
+                if let Some(command) = waiting {
+                    return Some(Next::Command(Some(command)));
+                }
                 tokio::select! {
                     // First, so that no flood keeps a UI out. A UI comes once and leaves once.
                     biased;
@@ -452,6 +463,7 @@ impl Loop {
             let Some(next) = next else {
                 continue;
             };
+            after_records = matches!(next, Next::Records(_));
             let told = match next {
                 Next::Command(None | Some(Command::End)) => return Reason::Asked,
                 Next::Records(None) => return Reason::HarnessGone,

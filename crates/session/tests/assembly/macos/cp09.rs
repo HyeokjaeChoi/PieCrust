@@ -20,6 +20,11 @@ fn last(session: &Session) -> String {
     }
 }
 
+fn flooded(session: &Session) -> bool {
+    let mut items = session.transcript().iter();
+    items.any(|(_, item)| matches!(item, Item::Answer(..)))
+}
+
 /// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
 /// whoever draws the session.
 pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
@@ -41,7 +46,6 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
         let open = place.open_with(inputs).await?;
         open.submit("go on").await?;
         let mut session = open.handle.session();
-        let flooded = |session: &Session| session.transcript().iter().next().is_some();
         session.wait_for(flooded).await.map_err(said)?;
 
         let begin = Instant::now();
@@ -75,6 +79,46 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
             "the most memory of this process",
             memory,
         )?;
+        open.end().await.map(drop)
+    })
+}
+
+/// Commands and records take turns, so an end waits for the record in work and one more at most.
+pub(crate) fn cp09_flood_of_large_records_goes_before_a_command() -> Tried {
+    let root = Root::new()?;
+    // Each is longer than one read, so that no two come at once, and takes longer to work through
+    // than to read, so that one always waits.
+    let node = harness(
+        &root,
+        r#"read -r prompt
+        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        exec perl -e '
+            my $part = q({"type":"text","text":") . "x" x 300000 . q("});
+            my $message = qq({"role":"assistant","stopReason":"stop","content":[$part]});
+            print qq({"type":"message_end","message":$message}\n) while 1'"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("go on").await?;
+        let mut session = open.handle.session();
+        session.wait_for(flooded).await.map_err(said)?;
+        let shown = || {
+            let session = session.borrow();
+            let transcript = session.transcript();
+            transcript.forgotten() + transcript.iter().count() as u64
+        };
+        let mut most = 0;
+        for _ in 0..25 {
+            let before = shown();
+            // Taken or not: pi does not read, and the loop answers either way.
+            _ = open.handle.submit("and on".to_owned()).await;
+            most = most.max(shown() - before);
+        }
+        // The record in work, and one that came in while the command was on its way.
+        check(most <= 2, "what goes before a command", most)?;
         open.end().await.map(drop)
     })
 }
