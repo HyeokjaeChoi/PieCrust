@@ -28,6 +28,11 @@ pub(crate) const GRIP_STEP: f32 = 16.0;
 pub(crate) const MEASURE: f32 = 720.0;
 /// Room for two columns of code.
 pub(crate) const SPLIT_DIFF: f32 = 800.0;
+/// The list of changed files, and the least width of the lines beside it.
+pub(crate) const FILES: f32 = 200.0;
+pub(crate) const DIFF: f32 = 400.0;
+/// With as many files or fewer the list is not worth its room.
+pub(crate) const FEW_FILES: usize = 8;
 pub(crate) const DIALOG: f32 = 440.0;
 pub(crate) const APPROVAL: f32 = 600.0;
 /// The space around the card of an approval, and the least width of its buttons.

@@ -48,6 +48,12 @@ pub(crate) const HEADER_FROM: u16 = 16;
 /// A narrower screen shows a diff without line numbers, and puts a value below its name.
 pub(crate) const NUMBERS_FROM: u16 = 60;
 
+/// A screen this wide shows the changed files beside the lines, in so many columns, if there are
+/// more than a few.
+pub(crate) const FILES_FROM: u16 = 120;
+pub(crate) const FILES: u16 = 30;
+pub(crate) const FEW_FILES: usize = 8;
+
 /// Columns left of the text of an item, and of a quote.
 pub(crate) const INDENT: u16 = 2;
 pub(crate) const QUOTE_INDENT: u16 = 4;

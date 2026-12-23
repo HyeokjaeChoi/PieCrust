@@ -103,6 +103,49 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
 }
 
 #[test]
+fn cp12_gui_changed_file_cannot_be_picked_from_the_list() {
+    let files = |ui: &Ui| -> Vec<String> {
+        let names = ui.names("button").into_iter();
+        names.filter(|name| name.starts_with("src/file")).collect()
+    };
+    let mut ui = Ui::new(WIDE);
+    ui.click("button", "바뀐 내용");
+    ui.changes(&fixtures::large_diff(8, 30));
+    let few = files(&ui).len();
+    ui.changes(&fixtures::large_diff(9, 30));
+    assert_eq!(files(&ui).len(), few + 9, "{:#?}", ui.names("button"));
+    assert!(files(&ui).contains(&"src/file0.rs, 지금 보는 파일".into()));
+    assert!(!ui.shows("짧은 끝 5"));
+
+    ui.click("button", "src/file6.rs");
+    assert!(files(&ui).contains(&"src/file6.rs, 지금 보는 파일".into()));
+    assert!(
+        ui.names("listitem")
+            .iter()
+            .any(|line| line.contains("그대로 6"))
+    );
+    // No name of a file runs into the lines beside it.
+    let elements = ui.window.elements();
+    let of = |role: &str, name: &str| {
+        let mut found = elements.iter().filter(|element| {
+            element.role == role && element.accessible_name.as_deref() == Some(name)
+        });
+        found.next().unwrap().rect
+    };
+    let ([x, _, w, _], [lines, ..]) = (of("navigation", "바뀐 파일"), of("list", "바뀐 줄"));
+    assert!((w - 200.0).abs() < 0.5 && (x + w - lines).abs() < 0.5);
+
+    // The same count of other files.
+    ui.changes(&fixtures::large_diff(9, 30).replace("src/file", "src/other"));
+    assert!(files(&ui).is_empty(), "{:#?}", files(&ui));
+    // Too narrow for both.
+    let mut ui = Ui::new(SMALL);
+    ui.open_all();
+    ui.changes(&fixtures::large_diff(9, 3));
+    assert!(!ui.names("navigation").contains(&"바뀐 파일".into()));
+}
+
+#[test]
 fn cp12_gui_diff_tells_added_from_removed_only_by_color() {
     // One column, then two.
     for two_columns in [false, true] {

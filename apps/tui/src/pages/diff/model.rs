@@ -92,6 +92,25 @@ impl Diff {
             .checked_sub(1)
     }
 
+    /// The path of a file after the changes. `diff --git a/x b/x` holds it twice; with two paths
+    /// a line below gives the new one.
+    pub(super) fn name(&self, file: usize) -> &str {
+        let mut lines = self.files.get(file).map(|at| &self.lines[*at..]);
+        let lines = lines.get_or_insert_default().iter();
+        let mut lines = lines.filter(|line| !line.continued);
+        let head = lines.next().map_or("", |line| self.line_text(line));
+        let about = lines.take_while(|line| line.kind == Kind::About);
+        let moved = about.map(|line| self.line_text(line)).find_map(|line| {
+            line.strip_prefix("rename to ")
+                .or_else(|| line.strip_prefix("copy to "))
+        });
+        moved.unwrap_or_else(|| {
+            let both = head.strip_prefix("diff --git ").unwrap_or(head);
+            let second = both.get(both.len() / 2 + 1..).unwrap_or(both);
+            second.strip_prefix("b/").unwrap_or(second)
+        })
+    }
+
     fn last_top(&self) -> usize {
         self.lines.len().saturating_sub(self.height.max(1))
     }

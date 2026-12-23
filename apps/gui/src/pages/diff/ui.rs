@@ -5,8 +5,9 @@ use piecrust_client::Changes;
 use super::model::Diff;
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    ARROW_LEFT, COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, Kit,
-    LineKind, Side, Tx, col, icon_button, label, paragraph, row, tag,
+    ARROW_LEFT, COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus,
+    GrowthSpec, Kit, LineKind, ScrollSpec, Side, Tx, col, el, icon_button, label, paragraph, path,
+    row, side_row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -31,6 +32,8 @@ pub(crate) fn view<S: 'static>(
         Some(Ok(changes)) => changes.cut.as_ref(),
         _ => None,
     };
+    let list = diff.files > theme::FEW_FILES && width >= theme::FILES + theme::DIFF;
+    let lines_width = if list { width - theme::FILES } else { width };
     let page = col()
         .key(PAGE)
         .role("region")
@@ -39,7 +42,7 @@ pub(crate) fn view<S: 'static>(
         .h_full()
         .min_h(0.0)
         .fill(k.c.bg_base)
-        .child(head(diff, k, port, width, covers))
+        .child(head(diff, k, port, lines_width, covers))
         .child(
             col()
                 .w_full()
@@ -62,15 +65,72 @@ pub(crate) fn view<S: 'static>(
         let note = paragraph(words, theme::UI, k.c.text_muted);
         return page.child(col().w_full().grow(1.0).center().px(S4).child(note));
     }
-    let lines = signed(rows(port), k, port, width)
+    let lines = signed(rows(port), k, port, lines_width)
         .key("diff")
         .focusable(true)
         .header_height(theme::BAR)
         .labels(|label| korean(&label))
         .look(look(k))
+        // The list marks it.
+        .on_visible_file(|_, _| ())
         .build(state, k)
         .label("바뀐 줄");
-    page.child(col().w_full().grow(1.0).min_h(0.0).child(lines))
+    page.child(
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .children(list.then(|| files(diff, k, port)))
+            .child(col().w(lines_width).h_full().min_h(0.0).child(lines)),
+    )
+}
+
+/// The changed files. One that is pressed goes to the top of the lines.
+///
+/// ponytail: the list does not follow the lines. The head of the file above them names it.
+fn files<S: 'static>(diff: &Diff, k: &Rc<Kit>, port: Port<S, Diff>) -> El {
+    let of_row = k.clone();
+    let rows = col()
+        .w_full()
+        .px(S2)
+        .focus_group()
+        .growth(GrowthSpec::default())
+        .virtual_rows::<S>(
+            diff.files,
+            theme::SIDE_ROW,
+            |_, at| format!("file {at}").into(),
+            move |state, at| {
+                let (k, diff) = (&*of_row, (port.get)(state));
+                let Some(file) = diff.state.files().get(at) else {
+                    return el();
+                };
+                let name = file.path();
+                let seen = diff.state.visible_file() == at;
+                let words = if seen { ", 지금 보는 파일" } else { "" };
+                let row = side_row(k, format!("{name}{words}"))
+                    .help(name)
+                    .child(path(name, theme::SMALL, k.c.text_base).grow(1.0))
+                    .on_press(move |state: &mut S, tx: &mut Tx| {
+                        (port.get_mut)(state).state.scroll_to_file(at, tx);
+                    });
+                if seen {
+                    row.fill(k.alpha(k.c.text_base, theme::OPEN))
+                } else {
+                    row
+                }
+            },
+        )
+        .virtual_rows_version(diff.files);
+    col()
+        .key("changed files")
+        .role("navigation")
+        .label("바뀐 파일")
+        .w(theme::FILES)
+        .h_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .child(rows)
 }
 
 fn rows<S: 'static>(port: Port<S, Diff>) -> DiffView<S> {

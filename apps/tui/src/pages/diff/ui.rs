@@ -2,12 +2,15 @@
 
 use piecrust_client::Changes;
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::model::{Diff, Kind};
 use crate::shared::keys::Key;
-use crate::shared::text::{from, indent, paint, paint_clipped, paint_wrapped, row, width};
+use crate::shared::text::{
+    from, indent, paint, paint_clipped, paint_path, paint_wrapped, row, width,
+};
 use crate::shared::{keys, theme};
 
 impl Diff {
@@ -78,6 +81,12 @@ impl Diff {
         if self.lines.is_empty() {
             return;
         }
+        let area = if self.files.len() > theme::FEW_FILES && area.width >= theme::FILES_FROM {
+            self.draw_files(buffer, area);
+            indent(area, theme::FILES)
+        } else {
+            area
+        };
         let shown = || self.lines.iter().skip(self.top).take(self.height);
         // As wide as the longest number here, but still while small ones scroll by.
         let digits = shown().map(|line| line.old.max(line.new)).max();
@@ -124,6 +133,27 @@ impl Diff {
         }
         self.wide_columns = wide_columns;
         self.columns = wide_columns.saturating_sub(gutter);
+    }
+
+    /// The changed files, with a mark on the one at the top of the screen.
+    fn draw_files(&self, buffer: &mut Buffer, area: Rect) {
+        let area = Rect {
+            width: theme::FILES,
+            ..area
+        };
+        let seen = self.file().unwrap_or(0);
+        // Whole screens of files, so that the list stands still while the mark moves.
+        let first = seen / self.height.max(1) * self.height;
+        for (at, file) in (first..self.files.len()).take(self.height).enumerate() {
+            let place = row(area, at);
+            let style = if first + at == seen {
+                paint(buffer, place, theme::PICKED, theme::ACCENT);
+                theme::STRONG
+            } else {
+                theme::PLAIN
+            };
+            paint_path(buffer, indent(place, theme::INDENT), self.name(file), style);
+        }
     }
 }
 

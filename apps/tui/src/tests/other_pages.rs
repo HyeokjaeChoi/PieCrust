@@ -118,6 +118,61 @@ fn cp12_diff_shows_other_lines_than_git() {
 }
 
 #[test]
+fn cp12_list_of_changed_files_names_another_file() {
+    let screen = |files: usize, columns: u16| {
+        let mut ui = Ui::new(columns, 24);
+        ui.ctrl('t');
+        let long = format!("src/{}/끝.rs", "아주 긴 이름".repeat(9));
+        let more = format!(
+            "diff --git a/옛 이름 b/새 이름\nsimilarity index 100%\nrename from 옛 이름\nrename to 새 이름\n\
+             diff --git a/a b/c b/a b/c\nnew file mode 100644\nindex 1..2\n\
+             diff --git a/{long} b/{long}\nold mode 100644\nnew mode 100755\n"
+        );
+        ui.update(changes(&(fixtures::large_diff(files, 30) + &more), None));
+        ui
+    };
+    let listed = |ui: &Ui| -> Vec<String> {
+        let rows = ui.rows().into_iter().skip(2).take(21);
+        rows.map(|row| {
+            row.chars()
+                .take(24)
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .filter(|row| !row.is_empty())
+        .collect()
+    };
+    let mut ui = screen(6, 120);
+    let mut expected: Vec<String> = (0..6).map(|file| format!("  src/file{file}.rs")).collect();
+    expected[0] = "▌ src/file0.rs".into();
+    expected.extend(["  새 이름".into(), "  a b/c".into()]);
+    assert_eq!(listed(&ui)[..8], expected, "{}", ui.screen());
+    assert!(listed(&ui)[8].starts_with("  …"), "{}", ui.screen());
+    assert!(ui.rows()[10].contains("이름/끝.rs  "), "{}", ui.screen());
+    assert!(ui.rows()[2].ends_with("  diff --git a/src/file0.rs b/src/file0.rs"));
+    // The mark goes with the lines.
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(listed(&ui)[1], "▌ src/file1.rs");
+    ui.key(KeyCode::Down, NONE);
+    assert_eq!(listed(&ui)[1], "▌ src/file1.rs");
+    // Too few files, or too few columns.
+    for (files, columns) in [(5, 120), (6, 119)] {
+        assert!(screen(files, columns).rows()[2].starts_with("  diff --git"));
+    }
+    // More files than rows.
+    let mut ui = screen(60, 120);
+    for _ in 0..40 {
+        ui.key(KeyCode::Tab, NONE);
+    }
+    assert!(
+        listed(&ui).contains(&"▌ src/file40.rs".to_owned()),
+        "{}",
+        ui.screen()
+    );
+}
+
+#[test]
 fn cp12_diff_hides_that_something_is_missing() {
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
