@@ -5,7 +5,7 @@ use std::time::Duration;
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_core::status::{Context, Effort, Model, Report, Usage};
 use piecrust_core::{Block, Event, MessageEnd, PromptAnswer, Text};
-use piecrust_protocol::SessionId;
+use piecrust_protocol::{Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 3] {
@@ -275,6 +275,24 @@ pub fn status() -> Vec<Event> {
         }),
     ];
     reports.map(Event::Reported).to_vec()
+}
+
+/// What a session may do with a policy that opens something of every kind.
+pub fn environment() -> Environment {
+    let texts = |texts: &[&str]| texts.iter().map(|text| Text::new(text)).collect();
+    Environment {
+        sandbox: Text::new("macOS Seatbelt"),
+        workspace: Text::new("/Users/me/work/parser"),
+        write: texts(&["/Users/me/Library/Caches/ms-playwright"]),
+        read: texts(&["/Users/me/work/shared-fixtures"]),
+        domains: texts(&["crates.io", "*.crates.io"]),
+        approved: texts(&["docs.rs"]),
+        repositories: texts(&["github.com/me/parser"]),
+        ports: vec![5432],
+        programs: [("node", "24.22.1"), ("pi", "1.10.0"), ("git", "2.54.0")]
+            .map(|(name, version)| (Text::new(name), Text::new(version)))
+            .to_vec(),
+    }
 }
 
 /// A run that has begun with this prompt.

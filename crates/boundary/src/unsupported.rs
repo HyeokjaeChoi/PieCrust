@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 #[cfg(unix)]
 use crate::Commits;
 use crate::approvals::Approvals;
-use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, WithoutGit};
+use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit};
 
 /// Never made on this system.
 #[cfg(not(unix))]
@@ -82,6 +82,10 @@ impl Started {
     }
 
     pub fn without_git(&self) -> Option<&WithoutGit> {
+        match self.never {}
+    }
+
+    pub fn surroundings(&self) -> Surroundings {
         match self.never {}
     }
 

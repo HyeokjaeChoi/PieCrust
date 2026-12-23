@@ -1,7 +1,7 @@
 //! The list of sessions and the diff.
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use piecrust_client::{Ask, Changes, Command, Found, Open, Update};
+use piecrust_client::{Ask, Changes, Command, Environment, Found, Open, Update, approval};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::{attached, entry, id};
@@ -11,6 +11,47 @@ use super::{CTRL, NONE, Ui};
 fn changes(diff: &str, cut: Option<&str>) -> Update {
     let (diff, cut) = (Text::new(diff), cut.map(Text::new));
     Update::Found(Ask::Changes, Found::Changes(Ok(Changes { diff, cut })))
+}
+
+fn environment(found: Result<Box<Environment>, Text>) -> Update {
+    Update::Found(Ask::Environment, Found::Environment(found))
+}
+
+#[test]
+fn cp15_environment_is_not_there_or_out_of_date() {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('g');
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+    ui.update(environment(Err(Text::new("정책을 잃었습니다"))));
+    assert!(ui.screen().contains("정책을 잃었습니다"), "{}", ui.screen());
+    let known = fixtures::environment();
+    ui.update(environment(Ok(Box::new(known.clone()))));
+    assert!(ui.screen().contains("밖에서 확인한"), "{}", ui.screen());
+    // All of it, from the top to the end.
+    let mut seen = ui.screen();
+    while ui.screen().contains("아래로") {
+        ui.key(KeyCode::PageDown, NONE);
+        seen.push_str(&ui.screen());
+    }
+    for section in known.sections() {
+        assert!(seen.contains(section.title), "{}:\n{seen}", section.title);
+        for line in section.lines {
+            assert!(seen.contains(&line), "{line}:\n{seen}");
+        }
+    }
+    assert_eq!(ui.sent(), []);
+    // An approval may have opened something, and the run may have.
+    let ended = approval::Event::Ended {
+        id: fixtures::questions()[0].0.id.clone(),
+        ending: approval::Ending::Done,
+    };
+    ui.update(Update::Approval(ended));
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    ui.events([Event::RunSettled]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    ui.ctrl('g');
+    assert!(ui.screen().contains("새 대화입니다"), "{}", ui.screen());
 }
 
 #[test]

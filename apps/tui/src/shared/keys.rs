@@ -63,6 +63,7 @@ pub(crate) const INTERRUPT: Key = key("Ctrl+C", "나가기", &[(KeyCode::Char('c
 pub(crate) const LEAVE: Key = key("Ctrl+D", "나가기", &[(KeyCode::Char('d'), CTRL)]);
 pub(crate) const SESSIONS: Key = key("Ctrl+S", "세션", &[(KeyCode::Char('s'), CTRL)]);
 pub(crate) const DIFF: Key = key("Ctrl+T", "변경", &[(KeyCode::Char('t'), CTRL)]);
+pub(crate) const ENVIRONMENT: Key = key("Ctrl+G", "환경", &[(KeyCode::Char('g'), CTRL)]);
 pub(crate) const HELP: Key = key(
     "?",
     "도움말",

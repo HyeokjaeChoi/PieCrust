@@ -8,6 +8,8 @@
 use piecrust_core::{Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
+use crate::Environment;
+
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
 /// something must bear being asked twice.
@@ -15,6 +17,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub enum Ask {
     Changes,
+    Environment,
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -22,12 +25,14 @@ pub enum Ask {
 #[serde(deny_unknown_fields)]
 pub enum Found {
     Changes(Result<Changes, Text>),
+    Environment(Result<Box<Environment>, Text>),
 }
 
 impl Found {
     pub fn failed(ask: &Ask, why: Text) -> Self {
         match ask {
             Ask::Changes => Self::Changes(Err(why)),
+            Ask::Environment => Self::Environment(Err(why)),
         }
     }
 }

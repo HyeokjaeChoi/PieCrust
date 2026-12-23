@@ -21,6 +21,10 @@ impl Handle {
                 let commits = self.commits.clone();
                 Found::Changes(beside(move || commits?.changes(CHANGES_TIME)).await)
             }
+            Ask::Environment => {
+                let surroundings = self.surroundings.clone();
+                Found::Environment(beside(move || surroundings.environment().map(Box::new)).await)
+            }
         }
     }
 }
