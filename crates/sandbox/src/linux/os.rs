@@ -199,10 +199,13 @@ pub(crate) fn has_own_session() -> bool {
     unsafe { libc::getsid(0) > 0 }
 }
 
+/// For this process and all that it starts. Where a program receives the dumps, as
+/// systemd-coredump does, the kernel ignores a limit of 0 and runs it, as root. Only 1 keeps it
+/// from that. Where dumps go to files, 1 byte is too little for one.
 pub(crate) fn no_core_dumps() -> io::Result<()> {
     let none = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
+        rlim_cur: 1,
+        rlim_max: 1,
     };
     // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
     done(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const none) })

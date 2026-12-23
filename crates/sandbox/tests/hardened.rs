@@ -107,30 +107,32 @@ fn hardened(soft: u32, hard: u32) -> Result<String, String> {
 fn test() -> Result<(), String> {
     // The twin is the first line of each: a core dump was possible, the variables were there,
     // and the limit on descriptors was the one a process starts with.
+    // Linux hands a dump to a program unless the limit is 1, and the only other way out is a file.
+    let none = if cfg!(target_os = "linux") { "1" } else { "0" };
     for (soft, hard, expected) in [
         (
             256,
             2048,
             "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"2048\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"0\", \"0\"], descriptors [\"1024\", \"2048\"], loader []\n",
+             after: core [\"NONE\", \"NONE\"], descriptors [\"1024\", \"2048\"], loader []\n",
         ),
         // No more than the hard limit allows.
         (
             256,
             512,
             "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"512\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"0\", \"0\"], descriptors [\"512\", \"512\"], loader []\n",
+             after: core [\"NONE\", \"NONE\"], descriptors [\"512\", \"512\"], loader []\n",
         ),
         // A limit that is higher already stays.
         (
             2048,
             4096,
             "before: core [\"0\", \"unlimited\"], descriptors [\"2048\", \"4096\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"0\", \"0\"], descriptors [\"2048\", \"4096\"], loader []\n",
+             after: core [\"NONE\", \"NONE\"], descriptors [\"2048\", \"4096\"], loader []\n",
         ),
     ] {
         let told = hardened(soft, hard)?;
-        if told != expected {
+        if told != expected.replace("NONE", none) {
             return Err(format!("with {soft} of {hard} descriptors:\n{told}"));
         }
     }
