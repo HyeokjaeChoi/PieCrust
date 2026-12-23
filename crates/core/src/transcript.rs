@@ -148,21 +148,7 @@ impl Item {
     }
 
     fn cost(&self) -> usize {
-        ITEM_COST
-            + match self {
-                Self::User(text)
-                | Self::Answer(text, _)
-                | Self::Thinking(text, _)
-                | Self::Dismissed(text)
-                | Self::Notice(text)
-                | Self::Problem(text)
-                | Self::HarnessStderr(text)
-                | Self::Announcement(text) => text.len(),
-                Self::Tool(tool) => [&tool.name, &tool.input, &tool.output]
-                    .map(Text::len)
-                    .iter()
-                    .sum(),
-            }
+        ITEM_COST + self.texts().map(Text::len).sum::<usize>()
     }
 }
 

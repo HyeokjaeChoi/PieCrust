@@ -63,7 +63,9 @@ pub use desk::{Desk, Dial, State};
 pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
-pub use piecrust_protocol::{Ask, Changes, Found, SessionEntry, approval};
+pub use piecrust_protocol::{
+    Ask, Changes, Found, Hit, Kept, KeptAnswer, MAX_NAME, SessionEntry, SessionId, approval,
+};
 use tokio::sync::mpsc;
 
 /// Updates and commands that wait for the other side. A UI that does not take its updates is cut
@@ -149,6 +151,8 @@ pub enum Update {
     Found(Ask, Found),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
+    /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.
+    Kept(Kept, KeptAnswer),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
     /// ends that process with everything that runs in it, and continues in a new one.
     OtherBuild,
@@ -186,6 +190,10 @@ pub enum Command {
     /// [`End`](Self::End), and then the same session in a new process. Also if it has ended before.
     Restart,
     ListSessions,
+    /// Names, deletes or searches the sessions that are kept. [`Update::Kept`] answers when it is
+    /// done, and the link goes on meanwhile. A deletion that has begun is not stopped by the end
+    /// of the UI.
+    Kept(Kept),
     /// Leaves this session and shows another one. If that fails, this one stays.
     Open(Open),
 }

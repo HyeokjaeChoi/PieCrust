@@ -6,11 +6,13 @@
 //!   the process dies, however it dies. The file is never removed, so everyone who asks for the
 //!   lock asks for the same one.
 //! - `about.json`: what the list shows, and where the session directory is.
+//! - `name`: what the user calls it. A file of its own, because the session process writes the
+//!   one above while the user gives a name. See [`kept`](crate::kept).
 //! - `view.json`: the session as the UI last showed it.
 //! - `record.jsonl`: pi's own record, which code in the sandbox writes. Nothing here reads it.
 //! - `approvals`: the [`journal`](crate::journal) of what the user was asked and what became of it.
 //!
-//! The list is made from `about.json` alone, never from what a sandbox wrote.
+//! The list is made from `about.json` and `name` alone, never from what a sandbox wrote.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
@@ -29,7 +31,15 @@ use crate::{Left, Programs, Refusal, Stays};
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
 /// A transcript is 16 MiB at most, and JSON at most doubles that.
-const MAX_VIEW: u64 = 64 << 20;
+pub(crate) const MAX_VIEW: u64 = 64 << 20;
+/// Four bytes for a character at most.
+const MAX_NAME: u64 = 4 * piecrust_protocol::MAX_NAME as u64;
+
+pub(crate) const LOCK: &str = "lock";
+pub(crate) const ABOUT: &str = "about.json";
+pub(crate) const NAME: &str = "name";
+pub(crate) const VIEW: &str = "view.json";
+pub(crate) const RECORD: &str = "record.jsonl";
 
 /// What the list shows of a session, and where its files are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,13 +80,15 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             last_used,
             approvals,
             ..
-        } = read(&sessions.join(id.as_str()).join("about.json"), MAX_ABOUT)?;
+        } = read(&sessions.join(id.as_str()).join(ABOUT), MAX_ABOUT)?;
+        let name = small_text(&sessions.join(id.as_str()).join(NAME), MAX_NAME);
         let running = is_running(places, &id);
         // ponytail: what a session without a prompt leaves is hidden and stays on the disk, some
         // hundred bytes each. Remove it here, under its lock, if that ever adds up.
         (running || !first_prompt.is_empty()).then(|| SessionEntry {
             id,
             workspace: Text::new(&workspace.to_string_lossy()),
+            name: name.ok().map(|name| Text::new(&name)),
             first_prompt: Text::new(&first_prompt),
             last_used,
             running,
@@ -94,7 +106,7 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
 
 /// Whether a session process holds the lock right now. Asking takes the lock for a moment, so a
 /// process that starts in that moment finds it taken and has to be started again.
-fn is_running(places: &Places, id: &SessionId) -> bool {
+pub(crate) fn is_running(places: &Places, id: &SessionId) -> bool {
     let lock = File::open(places.lock(id));
     lock.is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
@@ -128,25 +140,25 @@ pub fn hold(places: &Places, id: &SessionId) -> Result<Option<Held>, Refusal> {
 impl Held {
     /// Nothing if the session is new.
     pub fn about(&self) -> Option<About> {
-        read(&self.directory.join("about.json"), MAX_ABOUT)
+        read(&self.directory.join(ABOUT), MAX_ABOUT)
     }
 
     pub fn write_about(&self, about: &About) -> io::Result<()> {
-        self.write("about.json", about)
+        self.write(ABOUT, about)
     }
 
     /// The session as it was last kept, if this build still understands it.
     pub fn view<T: DeserializeOwned>(&self) -> Option<T> {
-        read(&self.directory.join("view.json"), MAX_VIEW)
+        read(&self.directory.join(VIEW), MAX_VIEW)
     }
 
     pub fn write_view(&self, view: &impl Serialize) -> io::Result<()> {
-        self.write("view.json", view)
+        self.write(VIEW, view)
     }
 
     /// For [`Start::record`](crate::Start::record).
     pub fn record(&self) -> PathBuf {
-        self.directory.join("record.jsonl")
+        self.directory.join(RECORD)
     }
 
     /// For [`Start::journal`](crate::Start::journal).

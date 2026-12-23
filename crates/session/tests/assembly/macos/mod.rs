@@ -11,6 +11,7 @@ mod cp11;
 mod fixture;
 mod git;
 mod host_command;
+mod kept;
 mod program;
 mod push;
 mod served;
@@ -136,6 +137,12 @@ tests! {
         cp08_command_outlives_an_abort_or_whoever_asked_for_it
         cp08_silent_ui_ends_a_command_or_keeps_it_running
         cp14_command_runs_without_a_yes_or_with_more_than_was_shown;
+    kept:
+        cp04_deleted_session_takes_more_along_than_the_user_was_told
+        cp04_deletion_follows_a_link_out_of_the_session
+        cp11_deletion_that_is_killed_leaves_half_a_session
+        cp11_two_uis_delete_open_or_name_one_session_at_once
+        cp12_search_misses_a_session_or_shows_what_nobody_said;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done
@@ -173,7 +180,7 @@ pub(crate) fn main() -> ExitCode {
     let done = match *arguments {
         ["try" | "watch" | "host", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
-        ["serve", ..] | ["--list"] => program::be_the_program(&own),
+        ["serve", ..] | ["--list" | "--kept"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
             ui::be_a_ui(home, workspace).map(|()| ExitCode::SUCCESS)
         }

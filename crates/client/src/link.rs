@@ -1,13 +1,15 @@
 //! One UI's side of the conversation, on a thread of its own.
 
+use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 use std::sync::mpsc::SyncSender;
-use std::{io::Read, thread};
+use std::thread;
 
 use piecrust_core::{Event, Text};
 use piecrust_protocol::approval::{self, RequestId};
 use piecrust_protocol::{
-    Ask, Attached, Found, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi,
+    Ask, Attached, Found, Kept, KeptAnswer, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi,
 };
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
@@ -15,8 +17,10 @@ use tokio::task::spawn_blocking;
 use crate::reach::{Connection, Reach, Reached};
 use crate::{Command, Config, Open, Update};
 
-/// Bytes of the list of sessions. An entry has some hundred.
-const MAX_LIST: u64 = 16 << 20;
+/// Bytes of the list of sessions, or of what a search found. An entry has some hundred.
+const MAX_ANSWER: u64 = 16 << 20;
+/// Answers of the program that wait for the link.
+const KEPT_WAITING: usize = 16;
 
 /// The UI has gone, so there is nobody to work for.
 struct Gone;
@@ -31,8 +35,11 @@ pub(crate) fn start(
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
+        let (kept_in, kept) = mpsc::channel(KEPT_WAITING);
         let mut link = Link {
             updates,
+            kept_in,
+            kept,
             reach: Reach::new(config),
             seat: None,
             last: None,
@@ -79,6 +86,9 @@ struct Seat {
 
 struct Link {
     updates: SyncSender<Update>,
+    /// What the program has done with the sessions that are kept.
+    kept_in: mpsc::Sender<(Kept, KeptAnswer)>,
+    kept: mpsc::Receiver<(Kept, KeptAnswer)>,
     reach: Reach,
     seat: Option<Seat>,
     /// The session of the last seat, which may have ended.
@@ -115,6 +125,9 @@ impl Link {
                     if moves {
                         self.stale = commands.len();
                     }
+                }
+                Some((kept, answer)) = self.kept.recv() => {
+                    self.tell(Update::Kept(kept, answer))?;
                 }
                 message = message => {
                     let kept = match message {
@@ -220,6 +233,19 @@ impl Link {
                 Ok(entries) => self.tell(Update::Sessions(entries)),
                 Err(problem) => self.problem(&problem),
             },
+            Command::Kept(kept) => {
+                let (config, answers) = (self.reach.config().clone(), self.kept_in.clone());
+                // Not a task of this runtime, which would wait for it at the end of the link.
+                thread::spawn(move || {
+                    let answer = do_with_kept(&config, &kept);
+                    let answer = answer.unwrap_or_else(|error| {
+                        let why = format!("세션 파일을 다루지 못했습니다: {error}");
+                        KeptAnswer::Refused(Text::new(&why))
+                    });
+                    drop(answers.blocking_send((kept, answer)));
+                });
+                Ok(())
+            }
             Command::Open(open) => self.open(open).await,
         }
     }
@@ -409,28 +435,41 @@ impl Seat {
 }
 
 /// Asks the program for the list. Only it knows what is kept of a session.
+async fn list(config: &Config) -> Result<Vec<SessionEntry>, String> {
+    let config = config.clone();
+    let listing = spawn_blocking(move || ask_program(&config, "--list", b""));
+    let json = listing.await.map_err(|error| error.to_string())?;
+    let entries = json.and_then(|json| Ok(serde_json::from_slice(&json)?));
+    entries.map_err(|error| format!("세션 목록을 읽지 못했습니다: {error}"))
+}
+
+fn do_with_kept(config: &Config, kept: &Kept) -> io::Result<KeptAnswer> {
+    let answer = ask_program(config, "--kept", &serde_json::to_vec(kept)?)?;
+    Ok(serde_json::from_slice(&answer)?)
+}
+
+/// What the program writes when it is started with this argument and reads this.
 #[expect(
     clippy::disallowed_methods,
     reason = "this crate starts the session program and no other"
 )]
-async fn list(config: &Config) -> Result<Vec<SessionEntry>, String> {
-    let mut command = std::process::Command::new(&config.program);
-    command
-        .arg("--list")
+fn ask_program(config: &Config, what: &str, told: &[u8]) -> io::Result<Vec<u8>> {
+    let mut child = std::process::Command::new(&config.program)
+        .arg(what)
         .env("HOME", &config.home)
-        .stdin(Stdio::null())
+        // The Ctrl+C of a terminal is for the UI, and must not cut a deletion short.
+        .process_group(0)
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let listing = spawn_blocking(move || {
-        let mut child = command.spawn()?;
-        let mut json = Vec::new();
-        if let Some(stdout) = child.stdout.take() {
-            stdout.take(MAX_LIST).read_to_end(&mut json)?;
-        }
-        child.wait()?;
-        Ok(json)
-    });
-    let json: std::io::Result<Vec<u8>> = listing.await.map_err(|error| error.to_string())?;
-    let entries = json.and_then(|json| Ok(serde_json::from_slice(&json)?));
-    entries.map_err(|error| format!("세션 목록을 읽지 못했습니다: {error}"))
+        .stderr(Stdio::null())
+        .spawn()?;
+    let written = child.stdin.take().map(|mut stdin| stdin.write_all(told));
+    let mut answer = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        stdout.take(MAX_ANSWER).read_to_end(&mut answer)?;
+    }
+    child.wait()?;
+    // One that has not read everything has not answered either.
+    written.transpose()?;
+    Ok(answer)
 }

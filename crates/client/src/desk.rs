@@ -136,6 +136,7 @@ impl Desk {
             | Update::Returned(_)
             | Update::Approval(_)
             | Update::Found(..)
+            | Update::Kept(..)
             | Update::Sessions(_) => {}
         }
     }
@@ -157,7 +158,8 @@ impl Desk {
             (_, Command::Open(_) | Command::Restart) if self.opening.is_some() => {
                 return Err("세션을 여는 중입니다");
             }
-            (_, Command::ListSessions | Command::Open(_)) | (State::Attached, _) => {}
+            (_, Command::ListSessions | Command::Kept(_) | Command::Open(_))
+            | (State::Attached, _) => {}
             (State::OtherBuild, Command::Restart) => {}
             (State::OtherBuild, _) => {
                 return Err("다른 빌드의 세션입니다. 다시 시작한 뒤에 쓸 수 있습니다");

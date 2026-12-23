@@ -52,6 +52,7 @@
 pub mod approval;
 mod ask;
 mod frame;
+mod kept;
 mod places;
 
 use std::fmt;
@@ -63,6 +64,7 @@ use serde::{Deserialize, Serialize};
 
 pub use ask::{Ask, Changes, Found};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
+pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME};
 pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
 
 /// Raise it with every change to a message.
@@ -165,6 +167,8 @@ pub struct Attached {
 pub struct SessionEntry {
     pub id: SessionId,
     pub workspace: Text,
+    /// What the user calls it. See [`title`](Self::title).
+    pub name: Option<Text>,
     /// The beginning of it. Empty before the first prompt.
     pub first_prompt: Text,
     /// Seconds since 1970.
@@ -173,6 +177,16 @@ pub struct SessionEntry {
     pub running: bool,
     /// Requests that wait for the user's approval.
     pub approvals: u32,
+}
+
+impl SessionEntry {
+    /// The name that the user gave, or the first line of the first prompt. Empty if there is
+    /// neither.
+    pub fn title(&self) -> &str {
+        let text = self.name.as_ref().unwrap_or(&self.first_prompt);
+        let mut lines = text.as_str().lines();
+        lines.find(|line| !line.trim().is_empty()).unwrap_or("")
+    }
 }
 
 /// The secret that a UI must show. It lies in a file that no sandbox can read.
