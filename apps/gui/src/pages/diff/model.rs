@@ -8,9 +8,7 @@ const PIECE: usize = 4096;
 
 #[derive(Default)]
 pub(crate) struct Diff {
-    /// The old one stays while a new one is on its way.
     pub(super) arrived: bool,
-    pub(super) waits: bool,
     pub(super) state: DiffState,
     pub(super) files: usize,
     pub(super) added: usize,
@@ -29,17 +27,12 @@ struct Changed {
 }
 
 impl Diff {
-    /// Another session is shown. Its diff is not known.
+    /// What was here is out of date: another session is shown, or a run may have changed it.
     pub(crate) fn forget(&mut self) {
         *self = Self::default();
     }
 
-    pub(crate) fn requested(&mut self) {
-        self.waits = true;
-    }
-
     pub(crate) fn arrived(&mut self, text: Text) {
-        self.waits = false;
         if self.arrived && text == self.text {
             // Where the reader is, and what is unfolded, stays.
             return;
@@ -47,7 +40,6 @@ impl Diff {
         let files = parse(&whole_lines(text.as_str()));
         *self = Self {
             arrived: true,
-            waits: false,
             files: files.len(),
             added: count(&files, LineKind::Added),
             removed: count(&files, LineKind::Removed),

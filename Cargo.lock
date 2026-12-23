@@ -841,6 +841,7 @@ dependencies = [
 name = "piecrust-gui"
 version = "0.0.0"
 dependencies = [
+ "piecrust-client",
  "piecrust-core",
  "piecrust-testkit",
  "rune",

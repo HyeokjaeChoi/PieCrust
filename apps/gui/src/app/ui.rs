@@ -1,7 +1,11 @@
 use std::rc::Rc;
 
-use super::{App, Dialog};
+use piecrust_client::State;
+use piecrust_core::Turn;
+
+use super::{App, Dialog, Question};
 use crate::pages::{chat, diff, sessions};
+use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     Anim, Button, ButtonVariant, Cx, Dialog as Card, El, Kit, SIDEBAR, Tx, button, col, el,
@@ -9,9 +13,14 @@ use crate::shared::kit::{
 };
 
 #[cfg(target_os = "macos")]
-const KEYS: [&[&str]; 3] = [&["⌘", "B"], &["⇧", "⌘", "D"], &["⌘", "/"]];
+const KEYS: [&[&str]; 4] = [&["⌘", "B"], &["⇧", "⌘", "D"], &["⌘", "/"], &["⌘", "N"]];
 #[cfg(not(target_os = "macos"))]
-const KEYS: [&[&str]; 3] = [&["Ctrl", "B"], &["Ctrl", "Shift", "D"], &["Ctrl", "/"]];
+const KEYS: [&[&str]; 4] = [
+    &["Ctrl", "B"],
+    &["Ctrl", "Shift", "D"],
+    &["Ctrl", "/"],
+    &["Ctrl", "N"],
+];
 
 /// A shortcut in one word, as the system writes it.
 fn keys(caps: &[&str]) -> String {
@@ -63,6 +72,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(k, &mut layers),
+        Some(Dialog::Ask(question)) => ask(*question, k, &mut layers),
         None => {}
     }
     // M3: `features::approval` goes on top of all of this.
@@ -106,6 +116,14 @@ fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
         .press_on_return(true)
         .shortcut(keys(KEYS[2]))
         .on_press(|app: &mut App| app.dialog = Some(Dialog::Shortcuts));
+    let ghost = |words: &str, request: fn() -> Request| {
+        Button::new(words)
+            .variant(ButtonVariant::Ghost)
+            .press_on_return(true)
+            .on_press(move |app: &mut App, tx: &mut Tx| app.ask(request(), tx))
+    };
+    let new = ghost("새 세션", || Request::New).shortcut(keys(KEYS[3]));
+    let again = ghost("다시 읽기", || Request::List);
     col()
         .key("sidebar")
         .h_full()
@@ -113,7 +131,9 @@ fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
         .child(
             bar(inset)
                 .child(sidebar_button(app, k))
-                .child(title.role("heading").level(1)),
+                .child(title.role("heading").level(1))
+                .child(el().grow(1.0))
+                .child(new.build(k)),
         )
         .child(sessions::view(
             &app.sessions,
@@ -121,7 +141,15 @@ fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
             k,
             App::sessions_port(),
         ))
-        .child(row().w_full().px(S1).py(S2).child(help.build(k)))
+        .child(
+            row()
+                .w_full()
+                .px(S1)
+                .py(S2)
+                .child(help.build(k))
+                .child(el().grow(1.0))
+                .child(again.build(k)),
+        )
 }
 
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
@@ -144,6 +172,13 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
         .on_press(move |app: &mut App, tx: &mut Tx| app.show_diff(!shown, tx))
         .build(k);
     let diff = if shown { diff.fill(k.c.pressed) } else { diff };
+    let lives = app.desk.state() == State::Attached && app.chat.turn() != Turn::Ended;
+    let end = lives.then(|| {
+        button("세션 종료", k)
+            .on_press(|app: &mut App| app.dialog = Some(Dialog::Ask(Question::End)))
+            .build(k)
+            .key("end")
+    });
     col()
         .key("conversation")
         .h_full()
@@ -162,6 +197,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
                         .child(title)
                         .child(workspace.grow(1.0)),
                 )
+                .children(end)
                 .child(diff.key("show diff")),
         )
         .child(chat::view(&app.chat, app.waited, k, App::chat_port()).grow(1.0))
@@ -229,13 +265,61 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .build(k, layers);
 }
 
+/// A question about the session. The answer that changes nothing has the keyboard, so that Enter
+/// agrees to nothing. The approvals of M3 are not asked here.
+fn ask(question: Question, k: &Kit, layers: &mut Vec<El>) {
+    let (title, about, no, yes) = match question {
+        Question::End => (
+            "이 세션을 끝낼까요?",
+            "도는 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 \
+             있습니다.",
+            "계속 두기",
+            "끝내기",
+        ),
+        Question::Restart => (
+            "세션을 다시 시작할까요?",
+            "다른 빌드의 PieCrust가 이 세션을 돌리고 있어서 이 창에는 보여 줄 수 없습니다. 다시 \
+             시작하면 도는 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.",
+            "그대로 두기",
+            "끝내고 다시 시작",
+        ),
+    };
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .child(el().grow(1.0))
+        .child(button(no, k).on_press(close).build(k).autofocus())
+        .child(
+            button(yes, k)
+                .variant(ButtonVariant::Danger)
+                .on_press(move |app: &mut App, tx: &mut Tx| app.answer(question, tx))
+                .build(k),
+        );
+    Card::alert("ask", title)
+        .open(true)
+        .fit()
+        .body_padded(true)
+        .width(theme::DIALOG)
+        .close_label("닫기")
+        .on_close_tx(close)
+        .child(
+            col()
+                .w_full()
+                .gap(S4)
+                .child(paragraph(about, theme::BODY, k.c.text_base))
+                .child(buttons),
+        )
+        .build(k, layers);
+}
+
 fn shortcuts(k: &Kit, layers: &mut Vec<El>) {
     let rows = [
         (&["Enter"][..], "보내기"),
         (&["Shift", "Enter"], "줄바꿈"),
-        (&["Esc"], "작업 중단, 돌아가기"),
+        (&["Esc"], "작업 중단, 돌아가기. 쉴 때는 그대로"),
         (&["Page Up"], "대화를 위로"),
         (&["Page Down"], "대화를 아래로"),
+        (KEYS[3], "새 세션"),
         (KEYS[0], "세션 목록"),
         (KEYS[1], "바뀐 내용"),
         (KEYS[2], "도움말"),
@@ -255,6 +339,11 @@ fn shortcuts(k: &Kit, layers: &mut Vec<El>) {
         .width(theme::DIALOG)
         .close_label("닫기")
         .on_close_tx(close)
-        .child(col().w_full().gap(S2).children(rows))
+        .child(col().w_full().gap(S2).children(rows).child(paragraph(
+            "작업 중에 창을 닫으면 작업은 끝까지 돕니다. 쉴 때 닫으면 에이전트가 띄운 서버도 \
+                     끝납니다.",
+            theme::UI,
+            k.c.text_muted,
+        )))
         .build(k, layers);
 }

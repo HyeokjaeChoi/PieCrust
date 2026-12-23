@@ -4,10 +4,10 @@ use crossterm::event::KeyCode;
 use piecrust_client::{Command, Open, Update};
 use piecrust_core::{Block, Event, Session, Text};
 use piecrust_testkit::fixtures;
-use piecrust_testkit::replay::{entry, id};
+use piecrust_testkit::replay::{attached, entry, id};
 use ratatui::style::Modifier;
 
-use super::{NONE, Ui, attached};
+use super::{NONE, Ui};
 
 fn existing(number: u64) -> Command {
     Command::Open(Open::Existing(id(number)))

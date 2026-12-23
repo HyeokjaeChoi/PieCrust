@@ -6,7 +6,6 @@ use crate::shared::kit::{
     DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, Kit, LineKind, Side, Tx,
     button, col, label, paragraph, row, tag,
 };
-use crate::shared::link::Command;
 use crate::shared::{Port, Request};
 
 const PAGE: &str = "diff-page";
@@ -55,10 +54,13 @@ pub(crate) fn view<S: 'static>(
         let note = if diff.arrived {
             note("바뀐 것이 없습니다")
         } else {
-            // Most of them arrive before anyone could read this.
-            note("바뀐 내용을 불러오는 중입니다").enter_delay(theme::PATIENCE)
+            col()
+                .items_center()
+                .gap(S2)
+                .child(note("바뀐 내용은 아직 여기서 볼 수 없습니다"))
+                .child(note("에이전트에게 git diff를 보여 달라고 하세요"))
         };
-        return page.child(col().w_full().grow(1.0).center().child(note));
+        return page.child(col().w_full().grow(1.0).center().px(S3).child(note));
     }
     let lines = signed(rows(port), k, port, width)
         .key("diff")
@@ -132,12 +134,8 @@ fn head<S: 'static>(
         k,
     )
     .on_press(move |state: &mut S| (port.get_mut)(state).split(!split));
-    let again = button("다시 읽기", k).on_press(move |state: &mut S, tx: &mut Tx| {
-        (port.ask)(state, Request::Send(Command::ShowDiff), tx);
-    });
     let summary = match diff.files {
         0 => String::new(),
-        _ if diff.waits => "다시 불러오는 중".into(),
         files => format!(
             "파일 {files}개 · 추가 {}줄 · 삭제 {}줄",
             diff.added, diff.removed
@@ -158,7 +156,6 @@ fn head<S: 'static>(
         )
         .child(label(summary, theme::SMALL, k.c.text_muted).grow(1.0))
         .children((split || width >= theme::SPLIT_DIFF).then(|| columns.build(k)))
-        .child(again.build(k))
 }
 
 fn korean(label: &DiffLabel<'_>) -> Option<String> {

@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind};
 use piecrust_client::{Command, Desk, Open, Update};
 use piecrust_core::{Block, Event, Session};
-use piecrust_testkit::replay::{FarEnd, id, link};
+use piecrust_testkit::replay::{FarEnd, attached, id, link};
 use piecrust_testkit::{CountingAllocator, fixtures};
 use ratatui::Viewport;
 use ratatui::layout::Rect;
 
-use super::{NONE, Ui, attached};
+use super::{NONE, Ui};
 use crate::app::{App, Message, drive};
 
 /// Allocations of one more piece of an open answer after `turns` turns, with the frame.

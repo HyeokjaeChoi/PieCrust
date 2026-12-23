@@ -11,6 +11,7 @@ publish.workspace = true
 tooling = ["rune/tooling"]
 
 [dependencies]
+piecrust-client = { path = "../../crates/client", version = "0.0.0" }
 piecrust-core = { path = "../../crates/core", version = "0.0.0" }
 # One revision for every rune crate. scripts/arch-check.mjs holds the only one that is allowed.
 rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = [

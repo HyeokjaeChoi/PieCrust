@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
+use piecrust_client::{Command, Open, SessionEntry};
+
 use super::model::{Line, Sessions, first_line};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, GrowthSpec, Kit, ScrollSpec, Tx, col, el, label, paragraph, row, tag,
 };
-use crate::shared::link::{Command, SessionEntry};
 use crate::shared::{Port, Request};
 
 const LIST: &str = "sessions";
@@ -30,7 +31,13 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0);
     let note = |words: &str, color| paragraph(words, theme::SMALL, color);
     let note = match &sessions.entries {
-        None if waited => Some(note("세션 목록을 불러오는 중입니다", k.c.text_muted)),
+        None if waited && sessions.waits => {
+            Some(note("세션 목록을 불러오는 중입니다", k.c.text_muted))
+        }
+        None if waited => Some(note(
+            "세션 목록이 아직 없습니다. 다시 읽기를 눌러 보세요.",
+            k.c.text_muted,
+        )),
         None => return page,
         Some(entries) if entries.is_empty() => Some(
             col()
@@ -114,18 +121,18 @@ fn entry<S: 'static>(
     };
     let prompt = first_line(entry).unwrap_or("(빈 대화)");
     let age = sessions.age(entry);
-    let open = sessions.open == Some(at);
+    let open = sessions.open.as_deref() == Some(entry.id.as_str());
     let workspace = entry.workspace.as_str();
     let folder = names_workspace.then(|| workspace.rsplit(['/', '\\']).next().unwrap_or(workspace));
+    let state = match entry.approvals {
+        0 => "실행 중".to_owned(),
+        waiting => format!("승인 대기 {waiting}"),
+    };
     let mut name = prompt.to_owned();
     for part in [
         names_workspace.then_some(workspace),
         open.then_some("지금 열린 세션"),
-        Some(if entry.running {
-            "실행 중"
-        } else {
-            "끝남"
-        }),
+        Some(if entry.running { &*state } else { "끝남" }),
         Some(&age),
     ]
     .into_iter()
@@ -134,7 +141,7 @@ fn entry<S: 'static>(
         name = format!("{name}, {part}");
     }
     let small = |words: &str| label(words, theme::SMALL, k.c.text_muted);
-    let id = entry.id.clone();
+    let id = entry.id.as_str().to_owned();
     let row = col()
         .role("button")
         .label(name)
@@ -152,7 +159,6 @@ fn entry<S: 'static>(
         } else {
             label(prompt, theme::UI, k.c.text_base)
         })
-        // The count of waiting approvals goes to the end of this line (M3).
         .child(
             row()
                 .w_full()
@@ -163,12 +169,16 @@ fn entry<S: 'static>(
                 .children(
                     entry
                         .running
-                        .then(|| tag("실행 중 ·", theme::SMALL, k.c.info.fg)),
+                        .then(|| tag(format!("{state} ·"), theme::SMALL, k.c.info.fg)),
                 )
                 .child(tag(age, theme::SMALL, k.c.text_muted)),
         )
         .on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.ask)(state, Request::Send(Command::OpenSession(id.clone())), tx);
+            (port.ask)(
+                state,
+                Request::Send(Command::Open(Open::Existing(id.clone()))),
+                tx,
+            );
         });
     if open {
         row.fill(k.alpha(k.c.text_base, theme::OPEN))

@@ -1,10 +1,29 @@
 //! What every page may use.
 
 pub(crate) mod kit;
-pub(crate) mod link;
 
 use kit::Tx;
-use link::Command;
+use piecrust_client::{Command, State};
+
+/// What a page needs to know of the link to the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Seat {
+    pub(crate) state: State,
+    /// A session was asked for and is not there yet.
+    pub(crate) opening: bool,
+    /// This window had a session.
+    pub(crate) known: bool,
+}
+
+impl Default for Seat {
+    fn default() -> Self {
+        Self {
+            state: State::Opening,
+            opening: true,
+            known: false,
+        }
+    }
+}
 
 /// How a page reaches its part of the app's state, and the app around it. A page cannot name the
 /// app, which is a layer above it.
@@ -25,6 +44,16 @@ impl<S, P> Copy for Port<S, P> {}
 /// What a page wants from the app.
 pub(crate) enum Request {
     Send(Command),
+    /// Stop the run, if one goes on.
+    Stop,
+    /// Another session in the same folder.
+    New,
+    /// The session of the window again, after its link or itself has ended.
+    Again,
+    /// Ask whether to end the process of another build.
+    Restart,
+    /// The list of sessions again.
+    List,
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
     /// Back to the conversation.

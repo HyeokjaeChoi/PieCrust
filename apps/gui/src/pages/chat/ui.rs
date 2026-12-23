@@ -1,16 +1,16 @@
 use std::rc::Rc;
 
+use piecrust_client::State;
 use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
 
 use super::call::about;
-use super::model::{Chat, Connection, LONG_PROMPT, Unfolded};
+use super::model::{Chat, LONG_PROMPT, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, Color, El, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion,
     SHIELD, STOP, ScrollSpec, TextArea, Tx, boxed, button, col, disclosure, el, glyphs, label,
     lines, mark, paragraph, prose, row, swapping, tag, unfolding, waits_for_another,
 };
-use crate::shared::link::Command;
 use crate::shared::{Port, Request};
 
 const TRANSCRIPT: &str = "transcript";
@@ -71,16 +71,18 @@ fn measured(content: El) -> El {
 
 fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
     let page = col().w_full().grow(1.0).min_h(0.0).center().gap(S2).px(S5);
-    match chat.connection {
-        Connection::Starting if !waited => page,
-        Connection::Starting => page.child(label(
-            "세션에 연결하는 중입니다",
-            theme::UI,
-            k.c.text_muted,
-        )),
+    match chat.seat.state {
+        _ if chat.seat.opening && !waited => page,
+        _ if chat.seat.opening => page
+            .child(label("세션을 여는 중입니다", theme::UI, k.c.text_muted))
+            .child(label(
+                "macOS가 키체인 접근을 물을 수 있습니다.",
+                theme::SMALL,
+                k.c.text_muted,
+            )),
         // It is said above the input.
-        Connection::Lost => page,
-        Connection::Up => page
+        State::Opening | State::Choosing | State::OtherBuild | State::Lost => page,
+        State::Attached => page
             .child(
                 label("무엇을 만들까요?", theme::TITLE, k.c.text_base)
                     .role("heading")
@@ -89,7 +91,7 @@ fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
             .child(label(chat.workspace(), theme::CODE, k.c.text_muted))
             .child(
                 paragraph(
-                    "에이전트는 샌드박스 안에서 돕니다. push, 새 도메인, 호스트 명령은 먼저 묻습니다.",
+                    "에이전트의 명령은 샌드박스 안에서 돌고, 정책이 허용한 곳만 쓰고 접속합니다.",
                     theme::SMALL,
                     k.c.text_muted,
                 )
@@ -371,7 +373,7 @@ fn event(k: &Kit, sign: Option<(&'static Icon, Color)>, name: &'static str, text
 
 /// What PieCrust itself says. Its sign is in the margin, where nothing from the session is drawn.
 fn announcement(k: &Kit, text: &Text) -> El {
-    row()
+    let words = row()
         .items_start()
         .ml(-theme::MARGIN_SIGN)
         .gap(S1)
@@ -381,7 +383,9 @@ fn announcement(k: &Kit, text: &Text) -> El {
                 .justify_center()
                 .child(mark(&SHIELD, k.c.text_accent)),
         )
-        .child(event(k, None, "PieCrust 알림", text).shrink().min_w(0.0))
+        .child(event(k, None, "PieCrust 알림", text).shrink().min_w(0.0));
+    // The column of the conversation is centered, which would move the words by half the sign.
+    col().child(words)
 }
 
 fn cut(k: &Kit, progress: Progress) -> Option<El> {
@@ -401,7 +405,17 @@ fn first_line(text: &Text) -> &str {
 
 fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
     let submit = move |state: &mut S, tx: &mut Tx| {
-        if let Some(command) = (port.get_mut)(state).submit() {
+        let seat = (port.get)(state).seat;
+        let instead = match seat.state {
+            _ if seat.opening => None,
+            State::Lost => Some(Request::Again),
+            State::OtherBuild => Some(Request::Restart),
+            _ => None,
+        };
+        // What was typed stays until there is a session to read it.
+        if let Some(request) = instead {
+            (port.ask)(state, request, tx);
+        } else if let Some(command) = (port.get_mut)(state).submit() {
             (port.ask)(state, Request::Send(command), tx);
         }
     };
@@ -409,7 +423,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
     let nothing = chat.draft.text.trim().is_empty();
     let button = if chat.is_busy() && nothing {
         swapping(&STOP, "작업 중단", false, k).on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.ask)(state, Request::Send(Command::Abort), tx);
+            (port.ask)(state, Request::Stop, tx);
         })
     } else {
         swapping(&ARROW_UP, "보내기", nothing, k).on_press(submit)
@@ -419,7 +433,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
         .placeholder(match chat.session.turn() {
             Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
             Turn::Stopping => "멈추는 중입니다",
-            Turn::Ended => "끝난 세션입니다. 다른 세션을 고르세요",
+            Turn::Ended => "끝난 세션입니다",
             Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
         })
         .width(None)
@@ -429,12 +443,15 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
         // The input would only give up the keyboard.
         .on_key_preview(move |state: &mut S, key: &KeyEvent, tx: &mut Tx| {
             let chat = (port.get)(state);
-            let stops = key.key == Key::Escape && chat.is_busy();
-            // While the input method composes, Esc is for it.
-            if stops && !chat.draft.is_composing() {
-                (port.ask)(state, Request::Send(Command::Abort), tx);
+            if key.key != Key::Escape {
+                return false;
             }
-            stops
+            // While the input method composes, Esc is for it.
+            if chat.draft.is_composing() {
+                return chat.is_busy();
+            }
+            (port.ask)(state, Request::Stop, tx);
+            true
         })
         .trailing(button.build(k).my(-theme::BUTTON_REACH))
         .build(k)
@@ -444,27 +461,66 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
         .key(PROMPT);
     measured(
         col()
-            .children(above(chat, k))
+            .children(above(chat, k, port))
             .child(input)
             .child(status(chat, k)),
     )
 }
 
 /// What the user has to know before the next message.
-fn above(chat: &Chat, k: &Kit) -> Option<El> {
-    if chat.connection == Connection::Lost {
-        let mut next = "PieCrust를 다시 열고 세션 목록에서 이 대화를 고르면 이어집니다.".to_owned();
-        if !chat.draft.text.trim().is_empty() {
-            next += " 쓰던 글은 복사해 두세요.";
+fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let told = chat.told.as_ref().map(Text::as_str);
+    let ask = |words: &str, request: fn() -> Request| {
+        button(words, k)
+            .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
+            .build(k)
+    };
+    let again = |words| Some(ask(words, || Request::Again));
+    match (chat.seat.state, chat.session.turn()) {
+        _ if chat.seat.opening => {}
+        (State::Lost, _) if chat.seat.known => {
+            let next =
+                told.unwrap_or("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다.");
+            let title = "세션 프로세스와 연결이 끊겼습니다";
+            return Some(notice(k, title, next, again("다시 연결")));
         }
-        let sign = (&glyphs::CIRCLE_X, k.c.danger.icon);
-        let text = Text::new(&next);
-        return Some(event(
+        (State::Lost, _) => {
+            let next = told.unwrap_or("다시 시도하거나 목록에서 다른 세션을 고르세요.");
+            return Some(notice(
+                k,
+                "세션을 열지 못했습니다",
+                next,
+                again("다시 시도"),
+            ));
+        }
+        (State::OtherBuild, _) => {
+            let next = "다시 시작해야 이 창에 보입니다. 그러면 도는 작업이 끝납니다.";
+            let title = "다른 빌드의 PieCrust가 이 세션을 돌리고 있습니다";
+            let button = ask("다시 시작…", || Request::Restart);
+            return Some(notice(k, title, told.unwrap_or(next), Some(button)));
+        }
+        (State::Choosing, _) => {
+            let next = told.unwrap_or("목록에서 세션을 고르거나 새 세션을 시작하세요.");
+            let button = ask("새 세션 시작", || Request::New);
+            return Some(notice(k, "열린 세션이 없습니다", next, Some(button)));
+        }
+        (State::Opening | State::Attached, _) => {}
+    }
+    if let Some(told) = told {
+        let button = button("닫기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+            (port.get_mut)(state).told = None;
+            focus(tx);
+        });
+        return Some(notice(
             k,
-            Some(sign),
-            "세션 프로세스와 연결이 끊겼습니다",
-            &text,
+            "PieCrust가 알립니다",
+            told,
+            Some(button.build(k)),
         ));
+    }
+    if chat.session.turn() == Turn::Ended {
+        let next = "이어서 하면 에이전트가 이 대화에서 다시 시작합니다.";
+        return Some(notice(k, "끝난 세션입니다", next, again("이어서 하기")));
     }
     let mut waiting = chat.waiting();
     let next = first_line(waiting.next()?).to_owned();
@@ -488,11 +544,41 @@ fn above(chat: &Chat, k: &Kit) -> Option<El> {
     )
 }
 
+/// Said by PieCrust, and what to do about it.
+fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(S1)
+        .child(tag(title, theme::UI_STRONG, k.c.text_base))
+        .child(
+            // A reason can be long.
+            col()
+                .key("reason")
+                .w_full()
+                .max_h(theme::NOTICE)
+                .scroll(ScrollSpec::default())
+                .child(paragraph(text, theme::UI, k.c.text_muted)),
+        );
+    row()
+        .key("notice")
+        .role("note")
+        .label(title)
+        .w_full()
+        .gap(S3)
+        .py(S2)
+        .items_start()
+        .child(words)
+        .children(button)
+}
+
 /// What is going on, always at the same place.
 fn status(chat: &Chat, k: &Kit) -> El {
-    let turn = match (chat.connection, chat.session.turn()) {
-        (Connection::Lost, _) => "연결 끊김".into(),
-        (Connection::Starting, _) => "연결하는 중".into(),
+    let turn = match (chat.seat.state, chat.session.turn()) {
+        _ if chat.seat.opening => "세션을 여는 중".into(),
+        (State::Lost, _) => "연결 끊김".into(),
+        (State::OtherBuild, _) => "다른 빌드의 세션".into(),
+        (State::Opening | State::Choosing, _) => String::new(),
         (_, Turn::Idle) => String::new(),
         (_, Turn::Waiting) => "시작하는 중".into(),
         (_, Turn::Running) if chat.seconds == 0 => "작업 중".into(),
@@ -504,10 +590,12 @@ fn status(chat: &Chat, k: &Kit) -> El {
         (_, Turn::Stopping) => "멈추는 중".into(),
         (_, Turn::Ended) => "끝난 세션".into(),
     };
-    let busy = !matches!(chat.session.turn(), Turn::Idle | Turn::Ended);
+    let attached = chat.seat.state == State::Attached;
+    let busy = attached && !matches!(chat.session.turn(), Turn::Idle | Turn::Ended);
+    let inside = attached && chat.session.turn() != Turn::Ended;
     let (words, color) = match chat.note {
         Some(note) => (note.into(), k.c.warning.fg),
-        None if chat.connection == Connection::Lost => (turn, k.c.danger.fg),
+        None if chat.seat.state == State::Lost => (turn, k.c.danger.fg),
         None if busy => (turn, k.c.info.fg),
         None => (turn, k.c.text_muted),
     };
@@ -517,5 +605,7 @@ fn status(chat: &Chat, k: &Kit) -> El {
         .w_full()
         .h(theme::STATUS_ROW)
         .center_y()
-        .child(label(words, theme::SMALL, color))
+        .gap(S2)
+        .child(label(words, theme::SMALL, color).grow(1.0))
+        .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted)))
 }

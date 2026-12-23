@@ -18,7 +18,7 @@ fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
         ]
     );
     ui.click("button", "문구를 다듬어 줘, ~/work/site, 끝남, 3시간 전");
-    assert_eq!(ui.sent(), [Command::OpenSession("b".into())]);
+    assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(2)))]);
 }
 
 #[test]
@@ -27,31 +27,15 @@ fn cp12_gui_open_session_looks_like_the_others() {
         let names = ui.names("button").into_iter();
         names.filter(|name| name.contains("지금 열린")).collect()
     };
-    let session = |prompt: &str| {
-        let mut session = Session::default();
-        for event in fixtures::prompt(prompt) {
-            piecrust_core::step(&mut session, event);
-        }
-        Update::Attached {
-            workspace: Text::new("~/work/parser"),
-            session: Box::new(session),
-        }
-    };
     let mut ui = Ui::new(USUAL);
-    ui.update(Update::Sessions(sessions()));
+    // The same but for the id.
+    let twins = |running| (1..4).map(move |n| entry(n, "~/work", "고쳐 줘", n, n == running));
+    ui.update(Update::Sessions(twins(2).collect()));
     assert_eq!(open(&ui), Vec::<String>::new());
-    ui.update(session("파서를 고쳐 줘\n그리고 테스트도"));
-    let expected = "파서를 고쳐 줘, 지금 열린 세션, 실행 중, 5분 전";
-    assert_eq!(open(&ui), [expected]);
-
-    // Two that begin alike are told apart by what was asked for. Otherwise neither is marked.
-    let mut alike = sessions();
-    alike[2].first_prompt = Text::new("파서를 고쳐 줘");
-    ui.update(Update::Sessions(alike));
-    assert_eq!(open(&ui), Vec::<String>::new());
-    ui.click("button", "파서를 고쳐 줘, 끝남, 2일 전");
-    ui.update(session("파서를 고쳐 줘"));
-    assert_eq!(open(&ui), ["파서를 고쳐 줘, 지금 열린 세션, 끝남, 2일 전"]);
+    ui.update(attached(2, "~/work", Session::default()));
+    assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 실행 중, 2분 전"]);
+    ui.update(Update::Sessions(twins(3).collect()));
+    assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 끝남, 2분 전"]);
 }
 
 #[test]
@@ -64,12 +48,9 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
     // Two entries down with the arrow, and in.
     ui.press(Key::Down);
     ui.press(Key::Enter);
-    assert_eq!(ui.sent(), [Command::OpenSession("c".into())]);
+    assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(3)))]);
     // The conversation comes back with the session.
-    ui.update(Update::Attached {
-        workspace: Text::new("~/work/parser"),
-        session: Box::default(),
-    });
+    ui.update(attached(3, "~/work/parser", Session::default()));
     assert_eq!(inputs(&ui), ["메시지"]);
 }
 
@@ -77,9 +58,10 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
 fn cp12_gui_diff_shows_other_lines_than_git() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");
-    assert_eq!(ui.sent(), [Command::ShowDiff]);
-    assert!(ui.shows("바뀐 내용을 불러오는 중입니다"));
-    ui.update(Update::Diff(Text::new(&fixtures::large_diff(2, 3))));
+    // Until the protocol has them, the page says so and asks nobody.
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("바뀐 내용은 아직 여기서 볼 수 없습니다"));
+    ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
     assert!(ui.shows("샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다."));
     let lines = ui.names("listitem");
@@ -97,7 +79,7 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
     let long = format!("6번째 줄, 추가: {}끝0", "긴 줄 ".repeat(2000));
     assert!(lines.contains(&long));
 
-    ui.update(Update::Diff(Text::new("")));
+    ui.changes("");
     assert!(ui.shows("바뀐 것이 없습니다"));
 }
 
@@ -107,7 +89,7 @@ fn cp12_gui_diff_tells_added_from_removed_only_by_color() {
     for two_columns in [false, true] {
         let mut ui = Ui::new(USUAL);
         ui.click("button", "바뀐 내용");
-        ui.update(Update::Diff(Text::new(&fixtures::large_diff(1, 3))));
+        ui.changes(&fixtures::large_diff(1, 3));
         if two_columns {
             ui.click("button", "두 열로 보기");
         }
@@ -140,13 +122,13 @@ fn cp12_gui_diff_tells_added_from_removed_only_by_color() {
 fn cp12_gui_open_diff_stays_behind_the_run() {
     let mut ui = Ui::after(WIDE, fixtures::prompt("고쳐 줘"));
     ui.open_all();
+    assert!(ui.shows("src/file0.rs"));
+    // The run may have changed the files again.
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::ShowDiff]);
-    // It is not asked for when nobody sees it.
-    ui.click("button", "바뀐 내용");
-    ui.events(fixtures::prompt("더"));
-    ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), []);
+    assert!(!ui.shows("src/file0.rs"));
+    ui.changes(&fixtures::large_diff(1, 3));
+    ui.update(attached(2, "~/work/site", Session::default()));
+    assert!(!ui.shows("src/file0.rs"));
 }
 
 #[test]
@@ -232,6 +214,8 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
         "메시지",
         "보내기",
         "다시 읽기",
+        "새 세션",
+        "세션 종료",
         "바뀐 줄",
     ] {
         assert!(reached.contains(&name.into()), "{name}: {reached:#?}");
@@ -253,14 +237,12 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         events.extend(fixtures::short_session());
         events.push(Event::Problem("안 됐습니다".into()));
         events.push(Event::Notice("알립니다".into()));
+        events.push(Event::Announced("PieCrust가 알립니다".into()));
         for event in events {
             piecrust_core::step(&mut session, event);
         }
         let mut ui = Ui::with(WIDE, dark, Session::default());
-        ui.update(Update::Attached {
-            workspace: Text::new("~/work/parser"),
-            session: Box::new(session),
-        });
+        ui.update(attached(1, "~/work/parser", session));
         ui.open_all();
         assert!(ui.shows("지금 열린 세션"));
         let elements = ui.window.elements();

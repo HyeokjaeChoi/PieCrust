@@ -138,26 +138,13 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     while !ui.shows("세션 프로세스가 응답하지 않습니다. 다시 시도하세요") {
         assert!(full < 10);
         full += 1;
-        ui.chord(
-            Key::Command('d'),
-            Mods {
-                shift: true,
-                ..COMMAND
-            },
-        );
+        ui.click("button", "다시 읽기");
     }
-    ui.press(Key::Enter);
+    ui.click("button", "보내기");
+    assert_eq!(ui.window.state.draft(), "셋");
     drop(ui.sent());
-    ui.press(Key::Enter);
+    ui.click("button", "보내기");
     assert_eq!(ui.sent(), [Command::Submit("셋".into())]);
-
-    ui.write("넷");
-    ui.updates.try_send(None).unwrap();
-    ui.settle();
-    ui.press(Key::Enter);
-    assert_eq!(ui.sent(), []);
-    assert!(ui.shows("세션 프로세스와 연결이 끊겼습니다"));
-    assert_eq!(ui.window.state.draft(), "넷");
 }
 
 #[test]
@@ -172,12 +159,18 @@ fn cp12_gui_work_cannot_be_stopped() {
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
     ui.window.ime(Ime::Preedit(String::new(), None, Vec::new()));
+    // The first one is not answered yet, and a second one could come after the run.
+    ui.press(Key::Escape);
+    assert_eq!(ui.sent(), []);
+    ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
+    ui.events(fixtures::stream_without_breaks(3));
     ui.click("button", "작업 중단");
     assert_eq!(ui.sent(), [Command::Abort]);
-    // Nothing runs, so there is nothing to stop.
+    // Nothing runs, so there is nothing to stop. An abort would end what earlier runs left.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
+    assert!(ui.shows("멈출 작업이 없습니다"));
 }
 
 #[test]
@@ -304,9 +297,6 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
     ui.events([Event::Problem("429".into()), Event::RunSettled]);
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
-    ui.write("쓰던 글");
-    ui.updates.try_send(None).unwrap();
-    ui.settle();
-    assert!(ui.shows("PieCrust를 다시 열고 세션 목록에서 이 대화를 고르면 이어집니다."));
-    assert!(ui.shows("쓰던 글은 복사해 두세요."));
+    ui.lose_link();
+    assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
 }

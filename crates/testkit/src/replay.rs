@@ -1,13 +1,15 @@
 //! The other end of a UI's link, made up: for the tests of a UI, and to look at one without a
 //! session process.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use piecrust_client::{Command, Link, Open, SessionEntry, Update};
+use piecrust_client::{Command, Desk, Link, Open, SessionEntry, Update};
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Text, step};
 
 use crate::fixtures;
@@ -41,6 +43,30 @@ pub fn link(commands: usize) -> (Link, FarEnd) {
         commands: from_ui,
     };
     (Link { updates, commands }, far)
+}
+
+/// The links that a [`desk`] has made, and what each began with. The last one is in use.
+pub type Links = Rc<RefCell<Vec<(Option<Open>, FarEnd)>>>;
+
+/// A desk whose links have room for four commands and lead to the caller.
+pub fn desk(open: Option<Open>) -> (Desk, Links) {
+    let links = Links::default();
+    let made = Rc::clone(&links);
+    let dial = move |open| {
+        let (link, far) = link(4);
+        made.borrow_mut().push((open, far));
+        link.commands
+    };
+    (Desk::new(Box::new(dial), open), links)
+}
+
+/// The UI is attached to this session, with the id that [`id`] makes of the number.
+pub fn attached(number: u64, workspace: &str, session: Session) -> Update {
+    Update::Attached {
+        id: id(number),
+        workspace: Text::new(workspace),
+        session: Box::new(session),
+    }
 }
 
 /// A line in the list of sessions, with the id that [`id`] makes of the number.
@@ -183,11 +209,7 @@ impl Process {
         self.answer.clear();
         self.queued.clear();
         self.said.clear();
-        self.to_ui.send(Update::Attached {
-            id: id(number),
-            workspace: Text::new(workspace),
-            session: Box::new(session),
-        })
+        self.to_ui.send(attached(number, workspace, session))
     }
 
     fn event(&mut self, event: Event) -> Sent<Vec<Effect>> {

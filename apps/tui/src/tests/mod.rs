@@ -8,14 +8,11 @@ mod input;
 mod other_pages;
 mod redraw;
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
-use piecrust_client::{Command, Desk, Open, Update};
-use piecrust_core::{Event, Session, Text};
+use piecrust_client::{Command, Open, Update};
+use piecrust_core::{Event, Session};
 use piecrust_testkit::CountingAllocator;
-use piecrust_testkit::replay::{FarEnd, id, link};
+use piecrust_testkit::replay::{Links, attached, desk, id};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Position;
@@ -32,29 +29,6 @@ struct Ui {
     app: App,
     terminal: Terminal<TestBackend>,
     links: Links,
-}
-
-/// The links that the UI has made, with what each began with.
-type Links = Rc<RefCell<Vec<(Option<Open>, FarEnd)>>>;
-
-/// With room for four commands on each link.
-fn desk(open: Option<Open>) -> (Desk, Links) {
-    let links = Links::default();
-    let made = Rc::clone(&links);
-    let dial = move |open| {
-        let (link, far) = link(4);
-        made.borrow_mut().push((open, far));
-        link.commands
-    };
-    (Desk::new(Box::new(dial), open), links)
-}
-
-fn attached(number: u64, workspace: &str, session: Session) -> Update {
-    Update::Attached {
-        id: id(number),
-        workspace: Text::new(workspace),
-        session: Box::new(session),
-    }
 }
 
 impl Ui {

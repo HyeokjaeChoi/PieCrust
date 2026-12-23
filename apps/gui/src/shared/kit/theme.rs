@@ -42,6 +42,8 @@ pub(crate) const S5: f32 = 24.0;
 
 pub(crate) const LIST_ROW: f32 = 48.0;
 pub(crate) const TOOL_ROW: f32 = 28.0;
+/// The highest that the reason of a notice gets before it scrolls.
+pub(crate) const NOTICE: f32 = 120.0;
 pub(crate) const STATUS_ROW: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;
 /// How far the sign of PieCrust's own words is out in the margin: the icon and the gap to them.

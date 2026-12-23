@@ -3,18 +3,22 @@
 
 mod budget;
 mod chat;
+mod connection;
 mod pages;
+#[cfg(target_os = "macos")]
+mod real;
 mod untrusted;
 
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::{Duration, SystemTime};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::time::Duration;
 
+use piecrust_client::{Command, Open, SessionEntry, Update};
 use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
+use piecrust_testkit::replay::{Links, attached, desk, entry, id};
 use piecrust_testkit::{CountingAllocator, fixtures};
 
 use crate::app::{App, Inbox, window};
 use crate::shared::kit::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime, clipboard, over};
-use crate::shared::link::{Command, SessionEntry, Update};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -35,29 +39,34 @@ struct Ui {
     size: (f32, f32),
     window: Runtime<App>,
     updates: SyncSender<Option<Update>>,
-    commands: Receiver<Command>,
+    links: Links,
 }
 
 impl Ui {
-    /// Attached to a new session.
+    /// Before anything came over the link.
+    fn begin(size: (f32, f32), dark: bool, open: Option<Open>) -> Self {
+        let (updates, inbox) = sync_channel(100_000);
+        let (inbox, _) = Inbox::of(updates.clone(), inbox);
+        let (desk, links) = desk(open);
+        let window = window(inbox, desk).headless_runtime(size, Env::new(dark, 1.0));
+        let mut ui = Self {
+            size,
+            window,
+            updates,
+            links,
+        };
+        ui.settle();
+        ui
+    }
+
+    /// Attached to a session without a prompt.
     fn new(size: (f32, f32)) -> Self {
         Self::with(size, false, Session::default())
     }
 
     fn with(size: (f32, f32), dark: bool, session: Session) -> Self {
-        let (updates, inbox) = sync_channel(100_000);
-        let (sender, commands) = sync_channel(4);
-        let window = window(Inbox::Open(inbox), sender).headless_runtime(size, Env::new(dark, 1.0));
-        let mut ui = Self {
-            size,
-            window,
-            updates,
-            commands,
-        };
-        ui.update(Update::Attached {
-            workspace: Text::new("~/work"),
-            session: Box::new(session),
-        });
+        let mut ui = Self::begin(size, dark, Some(Open::Existing(id(9))));
+        ui.update(attached(9, "~/work", session));
         assert_eq!(ui.sent(), [Command::ListSessions]);
         ui
     }
@@ -65,6 +74,8 @@ impl Ui {
     fn after(size: (f32, f32), events: impl IntoIterator<Item = Event>) -> Self {
         let mut ui = Self::new(size);
         ui.events(events);
+        // The first prompt names the session in the list.
+        drop(ui.sent());
         ui
     }
 
@@ -78,12 +89,23 @@ impl Ui {
                 ..COMMAND
             },
         );
-        self.update(Update::Diff(Text::new(&fixtures::large_diff(3, 20))));
+        self.changes(&fixtures::large_diff(3, 20));
         drop(self.sent());
     }
 
     fn update(&mut self, update: Update) {
         self.updates.try_send(Some(update)).unwrap();
+        self.settle();
+    }
+
+    fn changes(&mut self, diff: &str) {
+        self.window.state.changes_arrived(Text::new(diff));
+        self.window.invalidate();
+        self.settle();
+    }
+
+    fn lose_link(&mut self) {
+        self.updates.try_send(None).unwrap();
         self.settle();
     }
 
@@ -124,7 +146,8 @@ impl Ui {
     }
 
     fn sent(&self) -> Vec<Command> {
-        self.commands.try_iter().collect()
+        let mut links = self.links.borrow_mut();
+        links.last_mut().unwrap().1.sent()
     }
 
     /// Everything that is built, as assistive technology reads it: names and texts in the order of
@@ -162,16 +185,9 @@ impl Ui {
 
 /// Two workspaces, newest first, as the session index gives them.
 fn sessions() -> Vec<SessionEntry> {
-    let entry = |id: &str, workspace: &str, prompt: &str, minutes: u64, running| SessionEntry {
-        id: id.into(),
-        workspace: Text::new(workspace),
-        first_prompt: Text::new(prompt),
-        last_used: SystemTime::now() - Duration::from_secs(minutes * 60),
-        running,
-    };
     vec![
-        entry("a", "~/work/parser", "파서를 고쳐 줘", 5, true),
-        entry("b", "~/work/site", "문구를 다듬어 줘", 180, false),
-        entry("c", "~/work/parser", "", 3000, false),
+        entry(1, "~/work/parser", "파서를 고쳐 줘", 5, true),
+        entry(2, "~/work/site", "문구를 다듬어 줘", 180, false),
+        entry(3, "~/work/parser", "", 3000, false),
     ]
 }

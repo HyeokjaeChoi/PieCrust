@@ -1,22 +1,15 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
+use piecrust_client::{Command, State};
 use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
 
 use super::call::{Part, parts};
+use crate::shared::Seat;
 use crate::shared::kit::{TextEdit, Tx, starts};
-use crate::shared::link::Command;
 
 /// A prompt longer than this many bytes starts folded.
 pub(super) const LONG_PROMPT: usize = 8 * 1024;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Connection {
-    #[default]
-    Starting,
-    Up,
-    Lost,
-}
 
 /// What an unfolded item needs beside its text.
 #[derive(Clone)]
@@ -37,7 +30,9 @@ pub(super) struct Sent {
 
 #[derive(Default)]
 pub(crate) struct Chat {
-    pub(super) connection: Connection,
+    pub(crate) seat: Seat,
+    /// Said above the input until the user closes it or goes on.
+    pub(crate) told: Option<Text>,
     pub(super) workspace: Text,
     pub(super) session: Session,
     /// The items that `session` still has, oldest first. They give a row its item.
@@ -63,7 +58,7 @@ impl Chat {
     /// Another session is shown. The input stays.
     pub(crate) fn attach(&mut self, workspace: Text, session: Session) {
         *self = Self {
-            connection: Connection::Up,
+            seat: self.seat,
             workspace,
             session,
             attached: self.attached.wrapping_add(1),
@@ -73,8 +68,28 @@ impl Chat {
         self.follow();
     }
 
-    pub(crate) fn lose_connection(&mut self) {
-        self.connection = Connection::Lost;
+    pub(crate) fn turn(&self) -> Turn {
+        self.session.turn()
+    }
+
+    pub(crate) fn tell(&mut self, told: Text) {
+        self.told = Some(told);
+    }
+
+    /// What was said has done its work.
+    pub(crate) fn go_on(&mut self) {
+        (self.told, self.note) = (None, None);
+    }
+
+    /// A prompt that the session did not take is in the input again, behind what is there.
+    pub(crate) fn returned(&mut self, prompt: &str) {
+        // A new `TextEdit` would lose the keyboard.
+        self.draft.finish_composition();
+        self.draft.set_caret(self.draft.text.len());
+        if !self.draft.text.is_empty() {
+            self.draft.insert("\n");
+        }
+        self.draft.insert(prompt);
     }
 
     pub(crate) fn workspace(&self) -> &str {
@@ -96,8 +111,10 @@ impl Chat {
         &self.draft.text
     }
 
+    /// Whether there is work that can be stopped.
     pub(crate) fn is_busy(&self) -> bool {
-        matches!(self.session.turn(), Turn::Waiting | Turn::Running)
+        self.seat.state == State::Attached
+            && matches!(self.session.turn(), Turn::Waiting | Turn::Running)
     }
 
     /// The effects belong to the session process, which carried them out.
@@ -202,7 +219,7 @@ impl Chat {
     pub(crate) fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         let before = self.seconds;
         if matches!(self.session.turn(), Turn::Idle | Turn::Ended)
-            || self.connection != Connection::Up
+            || self.seat.state != State::Attached
         {
             self.since = None;
             self.seconds = 0;
@@ -224,12 +241,11 @@ impl Chat {
 
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
     pub(super) fn submit(&mut self) -> Option<Command> {
-        self.note = match (self.connection, self.session.turn()) {
-            (Connection::Starting, _) => Some("아직 세션에 연결하는 중입니다"),
-            (Connection::Lost, _) => Some("보내지 못했습니다. 쓴 글은 그대로 있습니다"),
-            (_, Turn::Stopping) => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
-            (_, Turn::Ended) => Some("끝난 세션에는 보낼 수 없습니다"),
-            (_, Turn::Idle | Turn::Waiting | Turn::Running) => None,
+        // Without a session the desk of the app knows better why it cannot be sent.
+        self.note = match self.session.turn() {
+            Turn::Stopping => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
+            Turn::Ended => Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다"),
+            Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
         let prompt = self.draft.text.as_str();
         (self.note.is_none() && !prompt.trim().is_empty()).then(|| Command::Submit(prompt.into()))

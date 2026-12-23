@@ -1,18 +1,27 @@
+//! `piecrust-gui`: the window. `piecrust-gui --help` says how to start it.
 #![forbid(unsafe_code)]
 
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use piecrust_client::{Asked, asked, connect_beside_this_program, usage};
+
+const NAME: &str = "piecrust-gui";
+
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        let version = writeln!(io::stdout(), "piecrust-gui {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::from(u8::from(version.is_err()));
-    }
-    // M2a brings the client that finds or starts a session process and gives `run` its link.
-    let _printed = writeln!(
-        io::stderr(),
-        "아직 세션 프로세스에 연결할 수 없습니다. 화면만 보려면: \
-         cargo run -p piecrust-gui --example gui-replay"
-    );
-    ExitCode::FAILURE
+    let words = match asked() {
+        Ok(Asked::Begin(open)) => {
+            // The window says why there is no session: nobody may see a terminal.
+            piecrust_gui::run(connect_beside_this_program, open);
+            return ExitCode::SUCCESS;
+        }
+        Ok(Asked::Version) => format!("{NAME} {}", env!("CARGO_PKG_VERSION")),
+        Ok(Asked::Help) => usage(NAME),
+        Err(problem) => {
+            drop(writeln!(io::stderr(), "{problem}\n\n{}", usage(NAME)));
+            return ExitCode::FAILURE;
+        }
+    };
+    let said = writeln!(io::stdout(), "{words}");
+    ExitCode::from(u8::from(said.is_err()))
 }

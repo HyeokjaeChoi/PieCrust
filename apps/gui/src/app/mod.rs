@@ -4,22 +4,24 @@ mod inbox;
 mod ui;
 
 use std::cell::Cell;
-use std::sync::mpsc::{SyncSender, TrySendError};
-use std::time::SystemTime;
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::time::{Duration, SystemTime};
 
-pub(crate) use inbox::Inbox;
-use piecrust_core::Event;
+pub(crate) use inbox::{Forward, Inbox};
+use piecrust_client::{Command, Desk, Link, Open, SessionEntry, State, Update};
+use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::pages::chat::{self, Chat};
 use crate::pages::diff::{self, Diff};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, THREE_COLUMNS, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{AppSpec, FAMILIES, FONTS, Key, KeyEvent, Tx, Window, speak_korean};
-use crate::shared::link::{Command, Link, Update};
-use crate::shared::{Port, Request};
+use crate::shared::{Port, Request, Seat};
 
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
+/// How long a closed window waits until the last commands are written.
+const LAST_COMMANDS: Duration = Duration::from_secs(1);
 
 pub(crate) struct App {
     chat: Chat,
@@ -32,7 +34,9 @@ pub(crate) struct App {
     waited: bool,
     dialog: Option<Dialog>,
     inbox: Inbox,
-    commands: SyncSender<Command>,
+    desk: Desk,
+    /// The list was asked for to see whether another session runs in this folder.
+    looks_around: bool,
 }
 
 /// What the user opened. How it is laid out depends on the width of the window.
@@ -47,16 +51,39 @@ enum Dialog {
     /// Asks before this address is opened.
     Link(String),
     Shortcuts,
+    Ask(Question),
 }
 
-/// Draws until the window is closed.
-pub fn run(link: Link) {
-    window(Inbox::new(link.updates), link.commands).run();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Question {
+    End,
+    /// The session runs in a process of another build.
+    Restart,
 }
 
-pub(crate) fn window(inbox: Inbox, commands: SyncSender<Command>) -> Window<App> {
+/// Draws until the window is closed. `connect` makes a link that begins with a session, as
+/// `piecrust_client::connect` does: with `open` at first, and again after a link was lost.
+pub fn run(connect: impl Fn(Option<Open>) -> Link + 'static, open: Option<Open>) {
+    let (inbox, forward) = Inbox::new();
+    let (desk, ended) = real_desk(forward, connect, open);
+    window(inbox, desk).run();
+    let _ended = ended.recv_timeout(LAST_COMMANDS);
+}
+
+/// The receiver gets nothing. It ends when the desk is gone and its last link has ended.
+pub(crate) fn real_desk(
+    forward: Forward,
+    connect: impl Fn(Option<Open>) -> Link + 'static,
+    open: Option<Open>,
+) -> (Desk, Receiver<()>) {
+    let (lives, ended) = sync_channel(0);
+    let dial = move |open| forward.follow(connect(open), lives.clone());
+    (Desk::new(Box::new(dial), open), ended)
+}
+
+pub(crate) fn window(inbox: Inbox, desk: Desk) -> Window<App> {
     speak_korean();
-    let app = App {
+    let mut app = App {
         chat: Chat::default(),
         sessions: Sessions::default(),
         diff: Diff::default(),
@@ -69,8 +96,15 @@ pub(crate) fn window(inbox: Inbox, commands: SyncSender<Command>) -> Window<App>
         waited: false,
         dialog: None,
         inbox,
-        commands,
+        desk,
+        looks_around: false,
     };
+    app.follow_desk();
+    if app.desk.state() == State::Choosing {
+        // The window cannot be too narrow for the list yet.
+        app.layout.list = true;
+        app.list();
+    }
     let spec = AppSpec {
         min_size: Some(SMALLEST),
         fonts: FONTS,
@@ -87,15 +121,16 @@ impl App {
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         for _ in 0..AT_ONCE {
-            let Some(update) = self.inbox.next() else {
+            let Ok(update) = self.inbox.updates.try_recv() else {
                 break;
             };
             changed = true;
             match update {
                 Some(update) => self.update(update, tx),
-                None => self.chat.lose_connection(),
+                None => self.link_lost(),
             }
         }
+        self.follow_desk();
         if !self.waited {
             let patience = f64::from(PATIENCE);
             self.waited = now >= patience;
@@ -105,84 +140,204 @@ impl App {
         self.chat.tick(now, tx) || changed
     }
 
-    fn update(&mut self, update: Update, tx: &mut Tx) {
-        match update {
-            Update::Attached { workspace, session } => {
-                self.chat.attach(workspace, *session);
-                // The answer to a click, only later. Nothing else that arrives moves.
-                tx.animated();
-                self.diff.forget();
-                self.sessions.attached();
-                self.mark_session();
-                self.layout.list = false;
-                chat::focus(tx);
-                self.send(Command::ListSessions, tx);
-                if self.layout.diff {
-                    self.send(Command::ShowDiff, tx);
-                }
-            }
-            Update::Event(event) => {
-                let (named, settled) = (
-                    matches!(event, Event::UserMessage(_)),
-                    event == Event::RunSettled,
-                );
-                self.chat.apply(event);
-                if named {
-                    self.mark_session();
-                }
-                // The run may have changed what is on the page.
-                if settled && self.layout.diff {
-                    self.send(Command::ShowDiff, tx);
-                }
-            }
-            Update::Sessions(entries) => {
-                self.sessions.arrived(entries, SystemTime::now());
-                self.mark_session();
-            }
-            Update::Diff(text) => self.diff.arrived(text),
+    /// The pages show what the desk knows.
+    fn follow_desk(&mut self) {
+        self.chat.seat = Seat {
+            state: self.desk.state(),
+            opening: self.desk.is_opening(),
+            known: self.desk.id().is_some(),
+        };
+        self.sessions.mark(self.desk.id());
+    }
+
+    /// The conversation stays, and so does what was typed.
+    fn link_lost(&mut self) {
+        self.desk.lost();
+        self.sessions.failed();
+        self.looks_around = false;
+        if matches!(self.dialog, Some(Dialog::Ask(_))) {
+            self.dialog = None;
         }
     }
 
-    fn mark_session(&mut self) {
-        self.sessions.mark(self.chat.workspace(), self.chat.title());
+    fn update(&mut self, update: Update, tx: &mut Tx) {
+        self.desk.take(&update);
+        match update {
+            Update::Attached {
+                workspace, session, ..
+            } => {
+                self.show(workspace, *session, tx);
+                self.list();
+                self.looks_around = self.desk.is_new();
+            }
+            Update::Event(event) => {
+                let settled = event == Event::RunSettled;
+                let named = matches!(event, Event::UserMessage(_)) && self.chat.title().is_none();
+                self.chat.apply(event);
+                let ended = self.chat.turn() == Turn::Ended;
+                // Another window has ended it.
+                if ended && matches!(self.dialog, Some(Dialog::Ask(Question::End))) {
+                    self.dialog = None;
+                }
+                // The list says it otherwise now.
+                if named || ended {
+                    self.list();
+                }
+                // The run may have changed what is on the page.
+                if settled && self.layout.diff {
+                    self.read_changes();
+                }
+            }
+            Update::Returned(prompt) => {
+                self.chat.returned(&prompt);
+                self.chat.tell(Text::new(
+                    "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
+                ));
+            }
+            Update::Sessions(entries) => self.listed(entries),
+            Update::OtherBuild => {
+                self.show(Text::default(), Session::default(), tx);
+                self.dialog = Some(Dialog::Ask(Question::Restart));
+            }
+            Update::Problem(problem) => {
+                self.sessions.failed();
+                self.chat.tell(problem);
+            }
+        }
+    }
+
+    fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
+        self.chat.attach(workspace, session);
+        // The answer to a click, only later. Nothing else that arrives moves.
+        tx.animated();
+        self.read_changes();
+        self.dialog = None;
+        self.layout.list = false;
+        self.looks_around = false;
+        chat::focus(tx);
+    }
+
+    fn listed(&mut self, entries: Vec<SessionEntry>) {
+        let workspace = Text::new(self.chat.workspace());
+        if std::mem::take(&mut self.looks_around) && self.desk.has_neighbour(&entries, &workspace) {
+            self.chat.tell(Text::new(
+                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다.",
+            ));
+        }
+        self.sessions.arrived(entries, SystemTime::now());
     }
 
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
+            Request::Stop => self.stop(),
+            Request::New => {
+                let sent = self.desk.open_new();
+                self.sent(sent);
+            }
+            Request::Again => {
+                let sent = self.desk.open_again();
+                self.sent(sent);
+            }
+            Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
+            Request::List => self.list(),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Leave => self.show_diff(false, tx),
         }
+        self.follow_desk();
     }
 
     fn send(&mut self, command: Command, tx: &mut Tx) {
         let prompt = matches!(command, Command::Submit(_));
-        let diff = command == Command::ShowDiff;
-        if let Command::OpenSession(id) = &command {
-            self.sessions.asked_for(id);
-        }
-        match self.commands.try_send(command) {
-            Ok(()) if prompt => {
-                self.chat.sent();
-                // The button may have it.
+        let sent = match command {
+            Command::Open(Open::Existing(id))
+                if self.desk.state() == State::Attached
+                    && self.desk.id() == Some(&id)
+                    && self.chat.turn() != Turn::Ended =>
+            {
+                self.layout.list = false;
                 chat::focus(tx);
-                chat::scroll_to_end(tx);
+                return;
             }
-            Ok(()) if diff => self.diff.requested(),
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                self.chat
-                    .say("세션 프로세스가 응답하지 않습니다. 다시 시도하세요");
-            }
-            Err(TrySendError::Disconnected(_)) => self.chat.lose_connection(),
+            Command::Open(open) => self.desk.open(open),
+            command => self.desk.send(command),
+        };
+        if self.sent(sent) && prompt {
+            self.chat.sent();
+            // The button may have it.
+            chat::focus(tx);
+            chat::scroll_to_end(tx);
         }
+    }
+
+    /// Returns whether the command is on its way. If not, the window says why.
+    fn sent(&mut self, sent: Result<(), &'static str>) -> bool {
+        match sent {
+            Ok(()) => self.chat.go_on(),
+            Err(why) => self.chat.say(why),
+        }
+        sent.is_ok()
+    }
+
+    /// An abort while the session is idle would end what earlier runs left running, so then a
+    /// sentence comes in its place.
+    fn stop(&mut self) {
+        if !self.chat.is_busy() && self.chat.told.take().is_some() {
+            return;
+        }
+        let sent = self.desk.stop(self.chat.turn());
+        if sent.is_err() && self.desk.state() == State::Attached && self.chat.turn() == Turn::Idle {
+            self.chat
+                .say("멈출 작업이 없습니다. 띄워 둔 서버까지 끝내려면 세션을 종료하세요");
+        } else if let Err(why) = sent {
+            self.chat.say(why);
+        }
+    }
+
+    fn list(&mut self) {
+        self.looks_around = false;
+        match self.desk.list() {
+            Ok(()) => self.sessions.requested(),
+            Err(why) => {
+                self.sessions.failed();
+                self.chat.say(why);
+            }
+        }
+    }
+
+    fn answer(&mut self, question: Question, tx: &mut Tx) {
+        self.dialog = None;
+        self.send(
+            match question {
+                Question::End => Command::End,
+                Question::Restart => Command::Restart,
+            },
+            tx,
+        );
+        self.follow_desk();
+        chat::focus(tx);
+    }
+
+    /// The one place where the changes of the workspace will be asked for. The protocol has no
+    /// message for them yet, so there is only one thing to do: not to show old ones.
+    fn read_changes(&mut self) {
+        self.diff.forget();
+    }
+
+    /// The one place where they will arrive.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the protocol has no message for it yet")
+    )]
+    pub(crate) fn changes_arrived(&mut self, text: Text) {
+        self.diff.arrived(text);
     }
 
     fn show_diff(&mut self, show: bool, tx: &mut Tx) {
         self.layout.diff = show;
         self.layout.list = false;
         if show {
-            self.send(Command::ShowDiff, tx);
+            self.read_changes();
         }
         if show && self.width.get() < THREE_COLUMNS {
             diff::focus(tx);
@@ -200,7 +355,7 @@ impl App {
         };
         *shown = !*shown;
         if *shown {
-            self.send(Command::ListSessions, tx);
+            self.list();
             sessions::focus(tx);
         } else {
             chat::focus(tx);
@@ -229,9 +384,10 @@ impl App {
         match &key.key {
             // What is on top goes first.
             Key::Escape if self.go_back(tx) => {}
-            Key::Escape if self.chat.is_busy() => self.send(Command::Abort, tx),
+            Key::Escape => self.stop(),
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
+            Key::Command('n') => self.ask(Request::New, tx),
             Key::Command('b') => self.show_sessions(tx),
             Key::Command('d') if key.mods.shift => self.show_diff(!self.layout.diff, tx),
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
@@ -243,6 +399,12 @@ impl App {
     #[cfg(test)]
     pub(crate) fn draft(&self) -> &str {
         self.chat.draft()
+    }
+
+    /// The id of the session.
+    #[cfg(test)]
+    pub(crate) fn session(&self) -> Option<&str> {
+        self.desk.id()
     }
 
     fn chat_port() -> Port<Self, Chat> {

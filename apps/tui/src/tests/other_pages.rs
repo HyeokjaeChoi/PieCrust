@@ -4,9 +4,9 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::{Command, Open, Update};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
-use piecrust_testkit::replay::{entry, id};
+use piecrust_testkit::replay::{attached, entry, id};
 
-use super::{CTRL, NONE, Ui, attached};
+use super::{CTRL, NONE, Ui};
 
 #[test]
 fn cp12_session_cannot_be_found_or_another_one_opens() {

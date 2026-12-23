@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use crate::shared::link::SessionEntry;
+use piecrust_client::SessionEntry;
 
 /// A line of the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,11 +18,10 @@ pub(crate) struct Sessions {
     /// Nothing until the list arrives.
     pub(super) entries: Option<Vec<SessionEntry>>,
     pub(super) lines: Vec<Line>,
-    /// The entry of the session that the window shows.
-    pub(super) open: Option<usize>,
-    /// What the user asked for last, until it is there, and what came.
-    asked: Option<String>,
-    came: Option<String>,
+    /// The list was asked for and is not here yet.
+    pub(super) waits: bool,
+    /// The id of the session that the window shows.
+    pub(super) open: Option<String>,
     /// Counts the lists, so that rows know when they changed.
     pub(super) version: u32,
     /// When the list arrived. Ages count from here, so that a still window stays true.
@@ -32,40 +31,25 @@ pub(crate) struct Sessions {
 impl Sessions {
     pub(crate) fn arrived(&mut self, entries: Vec<SessionEntry>, now: SystemTime) {
         self.lines = by_workspace(&entries);
-        self.open = None;
+        self.waits = false;
         self.entries = Some(entries);
         self.version = self.version.wrapping_add(1);
         self.arrived = Some(now);
     }
 
-    pub(crate) fn asked_for(&mut self, id: &str) {
-        self.asked = Some(id.to_owned());
+    pub(crate) fn requested(&mut self) {
+        self.waits = true;
     }
 
-    /// Another session is shown.
-    pub(crate) fn attached(&mut self) {
-        self.came = self.asked.take();
+    /// Something went wrong, perhaps the list.
+    pub(crate) fn failed(&mut self) {
+        self.waits = false;
     }
 
-    /// Finds the entry of the session with this workspace and first line. `Link` does not say
-    /// which one it is, so two that look the same are told apart by what the user asked for, and
-    /// otherwise not at all.
-    pub(crate) fn mark(&mut self, workspace: &str, title: Option<&str>) {
-        let entries = self.entries.iter().flatten().enumerate();
-        let alike: Vec<(usize, &SessionEntry)> = entries
-            .filter(|(_, entry)| {
-                entry.workspace.as_str() == workspace && first_line(entry) == title
-            })
-            .collect();
-        let open = match alike[..] {
-            [(only, _)] => Some(only),
-            _ => alike
-                .iter()
-                .find(|(_, entry)| Some(&entry.id) == self.came.as_ref())
-                .map(|(at, _)| *at),
-        };
-        if self.open != open {
-            self.open = open;
+    /// The window shows the session with this id.
+    pub(crate) fn mark(&mut self, id: Option<&str>) {
+        if self.open.as_deref() != id {
+            self.open = id.map(str::to_owned);
             self.version = self.version.wrapping_add(1);
         }
     }
@@ -75,8 +59,10 @@ impl Sessions {
     }
 
     pub(super) fn age(&self, entry: &SessionEntry) -> String {
-        let now = self.arrived.unwrap_or(entry.last_used);
-        age_text(now.duration_since(entry.last_used).unwrap_or_default())
+        let now = self.arrived.unwrap_or(SystemTime::UNIX_EPOCH);
+        let now = now.duration_since(SystemTime::UNIX_EPOCH);
+        let last_used = Duration::from_secs(entry.last_used);
+        age_text(now.unwrap_or_default().saturating_sub(last_used))
     }
 }
 
