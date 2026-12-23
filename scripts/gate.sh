@@ -6,6 +6,15 @@ unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=target/gate
 
+# The window toolkit takes minutes to build. Windows runs the Linux build in WSL2, so it never
+# builds the GUI there, and `check` does so only for a change that reaches it.
+what=(--workspace)
+without_gui=()
+leave_gui_out() {
+  what+=(--exclude piecrust-gui)
+  without_gui=(without-gui)
+}
+
 rules() { scripts/check-repo-rules.sh; }
 
 fmt() { cargo fmt --all --check; }
@@ -21,12 +30,21 @@ clippy() {
     mkdir -p "$CARGO_TARGET_DIR"
     echo "$configs" >"$stamp"
   fi
-  CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked --keep-going
+  CARGO_BUILD_WARNINGS=deny cargo clippy "${what[@]}" --all-targets --locked --keep-going
 }
 
 test_names() {
-  cargo nextest list --workspace --locked --message-format oneline | scripts/check-repo-rules.sh tests
+  cargo nextest list "${what[@]}" --locked --message-format oneline |
+    scripts/check-repo-rules.sh tests ${without_gui[@]+"${without_gui[@]}"}
 }
+
+case "$(uname -s)" in
+  Darwin | Linux) on_windows=false ;;
+  *)
+    on_windows=true
+    leave_gui_out
+    ;;
+esac
 
 case "${1:-}" in
   rules) rules ;;
@@ -36,10 +54,14 @@ case "${1:-}" in
     fmt
     ;;
   check)
-    if [ "$(scripts/changed.sh)" != code ]; then
-      echo "gate: no code changed, nothing checked"
-      exit 0
-    fi
+    case "$(scripts/changed.sh)" in
+      gui) ;;
+      code) $on_windows || leave_gui_out ;;
+      *)
+        echo "gate: no code changed, nothing checked"
+        exit 0
+        ;;
+    esac
     rules
     . scripts/toolchain.sh
     fmt
@@ -61,8 +83,8 @@ case "${1:-}" in
     node --test scripts/*.test.mjs .claude/hooks/*.test.mjs
     clippy
     test_names
-    cargo nextest run --workspace --locked
-    cargo test --doc --workspace --locked
+    cargo nextest run "${what[@]}" --locked
+    cargo test --doc "${what[@]}" --locked
     ;;
   format)
     case "$2" in

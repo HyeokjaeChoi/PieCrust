@@ -9,6 +9,16 @@
       "description": "The toolchain moves by hand, together with rune.",
       "matchManagers": ["rust-toolchain"],
       "enabled": false
+    },
+    {
+      "description": "rune has no releases, so its revision is always new. repo-rules fails until it is 7 days old. The owner checks Korean input on each OS and merges.",
+      "matchManagers": ["cargo"],
+      "matchDepNames": ["rune", "rune-kit"],
+      "groupName": "rune",
+      "minimumReleaseAge": null,
+      "schedule": ["* 0-3 1 * *"],
+      "updateNotScheduled": false,
+      "automerge": false
     }
   ]
 }

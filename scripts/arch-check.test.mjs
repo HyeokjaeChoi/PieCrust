@@ -20,10 +20,19 @@ const others = [...readFileSync(script, 'utf8').matchAll(/^  '(piecrust-[a-z]+)'
   .map(([, name]) => ({ name, dependencies: [] }))
   .filter(({ name }) => name !== 'piecrust-policy');
 const policy = (...dependencies) => [{ name: 'piecrust-policy', dependencies }, ...others];
+const withDeps = (crate, ...dependencies) =>
+  policy().map((p) => (p.name === crate ? { name: crate, dependencies } : p));
+const rune = (name, at = `rev=${'a'.repeat(40)}`) =>
+  ({ name, kind: null, source: `git+https://github.com/anomalyco/rune?${at}` });
 const fake = { name: 'piecrust-proxy', kind: null, source: null, features: ['fake-outside'] };
 
 test('accepts the listed dependencies', () => {
   const { status, stderr } = check(policy(proptest));
+  assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
+});
+
+test('accepts one revision of rune', () => {
+  const { status, stderr } = check(withDeps('piecrust-gui', rune('rune'), rune('rune-kit')));
   assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
 });
 
@@ -34,6 +43,15 @@ for (const [name, input, message] of [
   ['a git source', policy({ ...proptest, source: 'git+https://example.com/x' }), /not from crates\.io/],
   ['a path outside the workspace', policy({ ...proptest, source: null }), /not from crates\.io/],
   ['a fake outside in normal code', policy(fake), /piecrust-proxy: fake-outside is for tests/],
+  ['a branch of rune', withDeps('piecrust-gui', rune('rune', 'branch=dev')), /rune: not from a full revision/],
+  ['two revisions of rune', withDeps('piecrust-gui', rune('rune'), rune('rune-kit', `rev=${'b'.repeat(40)}`)), /more than one revision/],
+  ['a UI that links a trusted crate', withDeps('piecrust-gui', { name: 'piecrust-pi', kind: null, source: null }), /piecrust-gui links piecrust-pi/],
+  [
+    'a UI that links a trusted crate through another',
+    withDeps('piecrust-core', { name: 'piecrust-pi', kind: null, source: null }).map((p) =>
+      p.name === 'piecrust-tui' ? { ...p, dependencies: [{ name: 'piecrust-core', kind: null, source: null }] } : p),
+    /piecrust-tui links piecrust-pi/,
+  ],
   ['a crate that is not listed', [...policy(), { name: 'new', dependencies: [] }], /new: not listed/],
   ['an empty workspace', [], /not in the workspace/],
   ['unreadable input', '', /SyntaxError/],
@@ -67,6 +85,7 @@ test('accepts imports that go down', () => {
     'pages/chat/mod.rs': 'mod model;\npub(crate) use model::Chat;\n// use crate::app::App;',
     'pages/chat/ui.rs': 'use super::model::Chat;\nuse crate::pages::chat::model::Row;\nfn f() { crate::shared::text::width("crate::app::x"); }',
     'shared/text.rs': 'use super::theme;',
+    'shared/kit/mod.rs': 'pub(crate) use rune::El;\npub(crate) use rune_kit::Kit;',
   };
   assert.deepEqual(checkApp(files), { status: 0, stderr: '' });
 });
@@ -80,6 +99,7 @@ for (const [name, file, text, message] of [
   ['an app that reaches into a page', 'app/mod.rs', 'use crate::pages::chat::{Chat, model::Row};', /chat::model::Row from inside a slice/],
   ['an alias of a layer', 'app/mod.rs', 'use crate::pages as p;', /hides which slice/],
   ['a page that opens its segment', 'pages/chat/mod.rs', 'pub(crate) mod model;', /opens its segment model/],
+  ['a page that names the window toolkit', 'pages/chat/ui.rs', 'fn f() -> rune_kit::Kit {}', /names rune outside of shared\/kit/],
   ['a module that is no layer', 'utils/mod.rs', '', /utils is not a layer/],
 ]) {
   test(`rejects ${name}`, () => {

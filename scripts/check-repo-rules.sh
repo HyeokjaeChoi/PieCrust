@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Rules that rustc, clippy and cargo-deny cannot express. Needs no Rust toolchain.
 #   check-repo-rules.sh         checks the files
-#   check-repo-rules.sh tests   checks the test names in `cargo nextest list` output on stdin
+#   check-repo-rules.sh tests   checks the test names in `cargo nextest list` output on stdin.
+#                               With `without-gui` it does not ask for those of the GUI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,6 +23,7 @@ if [ "${1:-}" = tests ]; then
   esac
   found=$(tr -d '\r' | sed -E 's/.*(::| )//')
   required=$(sed -nE 's/^\| CP-[0-9]{2} \| `([a-z0-9_]+)` \| (all|'$os') \|$/\1/p' docs/critical-paths.md)
+  [ "${2:-}" != without-gui ] || required=$(find_lines -v '_gui_' <<<"$required")
   [ -n "$required" ] || fail "docs/critical-paths.md requires no test on $os"
   # A row that does not parse would drop its test without a word.
   bad=$(find_lines -E '^\| CP-[0-9]+ \| *`' docs/critical-paths.md |
@@ -67,7 +69,7 @@ done
 # A crate's own clippy.toml replaces the root file, so it must repeat every root entry.
 entries=$(grep '^  { path = ' clippy.toml) || fail "clippy.toml has no entries"
 # The pure crates also ban files, processes and sockets there, and the apps files and sockets.
-for crate in crates/policy crates/core crates/pi apps/tui; do
+for crate in crates/policy crates/core crates/pi apps/gui apps/tui; do
   [ -f "$crate/clippy.toml" ] || fail "$crate/clippy.toml is missing"
 done
 for config in $(files '*clippy.toml'); do

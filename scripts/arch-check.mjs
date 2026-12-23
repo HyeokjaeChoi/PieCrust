@@ -14,6 +14,7 @@ const CRATES = {
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
+  'piecrust-gui': { deps: ['piecrust-core', 'rune', 'rune-kit'], dev: ['piecrust-testkit'] },
   'piecrust-tui': {
     deps: [
       'piecrust-core',
@@ -27,6 +28,12 @@ const CRATES = {
   },
 };
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
+// rune has no release. All of it comes from one revision, and ci.yml checks how old that is.
+const RUNE = /^git\+https:\/\/github\.com\/anomalyco\/rune\?rev=[0-9a-f]{40}$/;
+const fromRune = new Set();
+// A UI only draws. These decide, hold keys, start processes or speak to the harness.
+const UIS = ['piecrust-gui', 'piecrust-tui'];
+const TRUSTED = ['piecrust-boundary', 'piecrust-pi', 'piecrust-proxy', 'piecrust-sandbox', 'piecrust-session'];
 
 const errors = [];
 const { packages } = JSON.parse(readFileSync(0, 'utf8'));
@@ -43,10 +50,28 @@ for (const { name, dependencies } of packages) {
   for (const d of dependencies) {
     const listed = d.kind === 'dev' ? [...allowed.deps, ...allowed.dev] : allowed.deps;
     if (!listed.includes(d.name)) errors.push(`${name} -> ${d.name} (${d.kind ?? 'normal'}): not allowed`);
-    if (!members.has(d.name) && d.source !== CRATES_IO) errors.push(`${name} -> ${d.name}: not from crates.io`);
+    if (/^rune(-|$)/.test(d.name)) {
+      if (!RUNE.test(d.source)) errors.push(`${name} -> ${d.name}: not from a full revision of rune`);
+      fromRune.add(d.source);
+    } else if (!members.has(d.name) && d.source !== CRATES_IO) errors.push(`${name} -> ${d.name}: not from crates.io`);
     // The feature lets a caller replace the network and the trusted roots of the proxy.
     if (d.kind !== 'dev' && d.features?.includes('fake-outside')) errors.push(`${name} -> ${d.name}: fake-outside is for tests`);
   }
+}
+if (fromRune.size > 1) errors.push(`more than one revision of rune: ${[...fromRune].join(', ')}`);
+
+// What a UI links through another crate counts too.
+const linked = (name, seen = new Set()) => {
+  const crate = packages.find((p) => p.name === name);
+  for (const d of crate?.dependencies ?? []) {
+    if (d.kind === 'dev' || seen.has(d.name)) continue;
+    linked(d.name, seen.add(d.name));
+  }
+  return seen;
+};
+for (const ui of UIS) {
+  const all = linked(ui);
+  for (const name of TRUSTED) if (all.has(name)) errors.push(`${ui} links ${name}`);
 }
 
 // A module may use the layers below its own. A slice is one page or one feature: it does not use
@@ -90,6 +115,8 @@ function checkFile(file, module) {
   if (inSlice(module) && module.length === 2) {
     for (const [, name] of source.matchAll(/\bpub(?:\([^)]*\))?\s+mod\s+(\w+)/g)) report(`opens its segment ${name}`);
   }
+  // One module wraps the window toolkit, so that it can be replaced.
+  if (module.slice(0, 2).join('/') !== 'shared/kit' && /\brune(?:_\w+)?\b/.test(source)) report('names rune outside of shared/kit');
   const rest = [];
   const uses = [];
   let last = 0;

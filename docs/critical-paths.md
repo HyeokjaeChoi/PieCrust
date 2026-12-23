@@ -37,6 +37,7 @@ M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머�
 M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
 M2b의 TUI가 더한 것은 CP-10의 그린 화면과 시험 서버의 접속 수, 연결 없이 볼 수 있는 CP-12의 부분, CP-08의 중단 키다. `macos`와 `linux` 줄은 실제 터미널(PTY)에서 돌린다. 띄우는 것은 가짜 세션을 붙인 `replay` 예제다. 제품 바이너리가 세션 프로세스와 끝까지 도는지는 M2a가 연결을 만든 뒤에 더한다.
+M5의 GUI가 더한 것은 연결 없이 볼 수 있는 CP-10과 CP-12의 부분이다. 창 없이 그린 화면의 접근성 트리에서 내용과 명령을 본다. 실제 창은 CI의 macOS와 Linux에서 한 번 열어 접속 수를 센다. Windows는 WSL2 안의 Linux build를 쓰므로 GUI를 빌드하지 않고 `windows` 줄이 없다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -270,3 +271,37 @@ M2b의 TUI가 더한 것은 CP-10의 그린 화면과 시험 서버의 접속 �
 | CP-12 | `cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal` | linux |
 | CP-12 | `cp12_no_color_is_ignored_or_takes_bold_with_it` | macos |
 | CP-12 | `cp12_no_color_is_ignored_or_takes_bold_with_it` | linux |
+| CP-10 | `cp10_gui_hostile_text_stops_the_window_or_gets_through_raw` | macos |
+| CP-10 | `cp10_gui_hostile_text_stops_the_window_or_gets_through_raw` | linux |
+| CP-10 | `cp10_gui_link_opens_something_else_than_a_web_page` | macos |
+| CP-10 | `cp10_gui_link_opens_something_else_than_a_web_page` | linux |
+| CP-10 | `cp10_gui_link_or_image_is_fetched_or_opened_without_asking` | macos |
+| CP-10 | `cp10_gui_link_or_image_is_fetched_or_opened_without_asking` | linux |
+| CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | macos |
+| CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | linux |
+| CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | macos |
+| CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | linux |
+| CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | macos |
+| CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | linux |
+| CP-12 | `cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read` | macos |
+| CP-12 | `cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read` | linux |
+| CP-12 | `cp12_gui_korean_input_is_changed_or_sent_too_early` | macos |
+| CP-12 | `cp12_gui_korean_input_is_changed_or_sent_too_early` | linux |
+| CP-12 | `cp12_gui_narrow_window_has_no_way_to_another_session` | macos |
+| CP-12 | `cp12_gui_narrow_window_has_no_way_to_another_session` | linux |
+| CP-12 | `cp12_gui_new_text_pulls_the_reader_away` | macos |
+| CP-12 | `cp12_gui_new_text_pulls_the_reader_away` | linux |
+| CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | macos |
+| CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
+| CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | macos |
+| CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | linux |
+| CP-12 | `cp12_gui_session_cannot_be_found_or_another_one_opens` | macos |
+| CP-12 | `cp12_gui_session_cannot_be_found_or_another_one_opens` | linux |
+| CP-12 | `cp12_gui_state_of_the_work_goes_unnoticed` | macos |
+| CP-12 | `cp12_gui_state_of_the_work_goes_unnoticed` | linux |
+| CP-12 | `cp12_gui_window_of_some_size_hides_the_way_back` | macos |
+| CP-12 | `cp12_gui_window_of_some_size_hides_the_way_back` | linux |
+| CP-12 | `cp12_gui_words_or_controls_cannot_be_told_from_their_ground` | macos |
+| CP-12 | `cp12_gui_words_or_controls_cannot_be_told_from_their_ground` | linux |
+| CP-12 | `cp12_gui_work_cannot_be_stopped` | macos |
+| CP-12 | `cp12_gui_work_cannot_be_stopped` | linux |

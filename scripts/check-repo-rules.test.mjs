@@ -16,7 +16,7 @@ git('config', 'core.autocrlf', 'false');
 for (const path of ['.cargo', '.githooks', '.github', 'clippy.toml', 'docs/critical-paths.md', 'scripts']) {
   cpSync(join(repo, path), join(copy, path), { recursive: true });
 }
-for (const crate of ['crates/policy', 'crates/core', 'crates/pi', 'apps/tui']) {
+for (const crate of ['crates/policy', 'crates/core', 'crates/pi', 'apps/gui', 'apps/tui']) {
   cpSync(join(repo, `${crate}/clippy.toml`), join(copy, `${crate}/clippy.toml`));
 }
 const lib = 'crates/policy/src/lib.rs';
@@ -117,6 +117,13 @@ for (const [name, message, names] of [
     assert.match(stderr, message);
   });
 }
+test('asks for the GUI tests unless the GUI is left out', () => {
+  const others = list(required.filter((name) => !name.includes('_gui_')));
+  assert.equal(rules(['tests', 'without-gui'], others).status, 0);
+  const { status, stderr } = rules(['tests'], others);
+  assert.equal(status, 1);
+  assert.match(stderr, /required test is missing: \w+_gui_/);
+});
 test('rejects a required test row that it cannot read', () => {
   appendFileSync(join(copy, 'docs/critical-paths.md'), '| CP-07 | `cp07_x` | macOS |\n');
   const { status, stderr } = rules(['tests'], list(required));
