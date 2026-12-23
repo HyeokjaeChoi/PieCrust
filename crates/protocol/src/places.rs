@@ -69,7 +69,7 @@ impl fmt::Display for SessionId {
 /// PieCrust's own directories. No sandbox may reach into either:
 ///
 /// - `~/Library/Application Support/PieCrust`: what stays. `workspaces/<path>/policy.toml` is the
-///   policy of a workspace, `sessions/<id>/` what is kept of a session, with its lock.
+///   policy of a workspace, with `%2F` for every `/` in its path; `sessions/<id>/` what is kept of a session, with its lock.
 /// - `~/.piecrust`: what goes with the process: `<id>.sock`, `<id>.token`, and the directories
 ///   that the sandboxes write in. It is short because the path of a socket must be.
 #[derive(Debug, Clone)]
@@ -96,10 +96,24 @@ impl Places {
         &self.running
     }
 
-    /// Where the policy file of a workspace lies.
+    /// Where the policy file of a workspace lies. The whole path is one name, so that a workspace
+    /// inside another one has nothing to do with the directory of that one. `/a/b` is `%2Fa%2Fb`.
+    ///
+    /// ponytail: a name has 255 bytes at most. The session does not start in a workspace whose
+    /// path is longer, and says so. Shorten it with a cryptographic hash if anybody meets that.
     pub fn policy(&self, workspace: &Path) -> PathBuf {
-        let below = workspace.strip_prefix("/").unwrap_or(workspace);
-        self.kept.join("workspaces").join(below)
+        let mut name = String::new();
+        // A path that is no text is refused when the session starts.
+        for character in workspace.to_string_lossy().chars() {
+            match character {
+                '%' => name.push_str("%25"),
+                '/' => name.push_str("%2F"),
+                ':' => name.push_str("%3A"),
+                '\\' => name.push_str("%5C"),
+                _ => name.push(character),
+            }
+        }
+        self.kept.join("workspaces").join(name)
     }
 
     /// A directory for each session, named by its id.

@@ -2,8 +2,8 @@
 //! and comes back; nobody types this. `--list` prints the sessions as JSON.
 //!
 //! Where its files lie is in `piecrust_protocol::Places`. The policy of a workspace is
-//! `~/Library/Application Support/PieCrust/workspaces/<path of the workspace>/policy.toml`. No
-//! file is the empty policy.
+//! `~/Library/Application Support/PieCrust/workspaces/<path of the workspace>/policy.toml`, with
+//! `%2F` for every `/` in the path. No file is the empty policy.
 #![forbid(unsafe_code)]
 
 use std::io::{self, Write};

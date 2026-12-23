@@ -484,3 +484,27 @@ proptest! {
         while let Ok(Some(_)) = incoming.next(&mut read) {}
     }
 }
+
+#[test]
+fn cp07_policy_of_one_workspace_lies_where_another_looks() {
+    let places = Places::new(Path::new("/h"));
+    let policies = Path::new("/h/Library/Application Support/PieCrust/workspaces");
+    // Each could be taken for its neighbour, or lies in it.
+    let workspaces = [
+        "/w",
+        "/w/sub",
+        "/w/sub/policy.toml",
+        "/w%2Fsub",
+        "/w:sub",
+        "/w%3Asub",
+        r"/w\sub",
+        "/w/..",
+        "/",
+    ];
+    let policies_of = workspaces.map(|workspace| places.policy(Path::new(workspace)));
+    for (at, policy) in policies_of.iter().enumerate() {
+        assert_eq!(policy.parent(), Some(policies), "{policy:?}");
+        assert!(!policies_of[..at].contains(policy), "{policy:?} twice");
+    }
+    assert_eq!(policies_of[1], policies.join("%2Fw%2Fsub"));
+}
