@@ -151,12 +151,14 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 | CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
 | CP-04 | `cp04_commit_takes_over_a_file_that_the_sandbox_closes` | macos |
+| CP-04 | `cp04_file_in_place_of_a_folder_takes_a_closed_file_away` | macos |
+| CP-04 | `cp04_tree_with_a_name_that_git_refuses_is_brought_out` | macos |
 | CP-04 | `cp04_commit_of_a_closed_file_is_taken_for_an_open_one` | all |
 | CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | macos |
 | CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | linux |
 | CP-04 | `cp04_commit_of_the_user_at_the_same_moment_is_taken_back` | macos |
 | CP-04 | `cp04_git_that_is_stopped_leaves_its_helpers_at_work` | macos |
-| CP-04 | `cp04_git_that_does_not_check_a_bundle_is_used` | macos |
+| CP-04 | `cp04_git_too_old_for_bringing_commits_out_is_used` | macos |
 | CP-04 | `cp04_old_git_is_trusted_with_the_commits_of_a_session` | macos |
 | CP-04 | `cp04_old_git_is_trusted_with_the_commits_of_a_session` | linux |
 | CP-04 | `cp04_name_of_a_branch_speaks_for_piecrust` | macos |
