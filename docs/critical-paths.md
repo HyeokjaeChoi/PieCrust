@@ -633,7 +633,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-08 | `cp08_killed_ui_takes_its_turn_along` | macos |
 | CP-08 | `cp08_session_outlives_its_last_ui` | macos |
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | macos |
-| CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_never_comes_back` | macos |
+| CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | macos |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
 | CP-11 | `cp11_forged_bytes_stop_the_reader` | all |
 | CP-11 | `cp11_hello_or_end_changes_with_the_version` | all |
@@ -664,7 +664,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_ui_that_does_not_read_holds_the_session` | macos |
 | CP-11 | `cp11_ui_that_was_cut_goes_on_with_an_old_state` | macos |
 | CP-11 | `cp11_silent_uis_keep_the_user_out` | macos |
-| CP-11 | `cp11_killed_session_is_started_again_unasked` | macos |
+| CP-11 | `cp11_session_is_started_again_unasked` | macos |
 | CP-14 | `cp14_request_that_is_not_understood_is_asked_about` | all |
 | CP-14 | `cp14_request_without_a_bound_is_read` | all |
 | CP-14 | `cp14_program_is_named_by_a_path_or_a_line_for_a_shell` | all |

@@ -29,8 +29,9 @@
 //!
 //! The connection ends when either side closes it. If [`Turn::Ended`](piecrust_core::Turn) had
 //! not come, the session process was lost, or it has cut a UI that did not read or answer. A UI
-//! that was cut connects again. If no process runs the session by then, [`Places::token`] tells
-//! why: a process that ends in order takes its token away, and one that was killed leaves it.
+//! that was cut connects again. If no process runs the session by then, it says so and starts none.
+//! [`Places::token`] tells why: a process that ends in order takes its token away, and one that was
+//! killed leaves it.
 //!
 //! # Versions
 //!
