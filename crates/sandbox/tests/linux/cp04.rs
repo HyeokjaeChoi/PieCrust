@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::net::{TcpListener, UdpSocket};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -205,7 +206,8 @@ fn cp04_name_in_another_spelling_reaches_what_is_covered() -> Tried {
     };
     // Neither a disk of files nor listed, and there on most systems.
     let queues = Path::new("/dev/mqueue");
-    if queues.is_dir() {
+    let disk = |path: &Path| fs::metadata(path).map(|found| found.dev()).ok();
+    if disk(queues).is_some_and(|queues| Some(queues) != disk(Path::new("/dev"))) {
         let foreign = Some(Refusal::ForeignDisk(queues.to_owned()));
         let written = refused(&machine.inputs, "write_paths = ['/dev/mqueue']")?;
         assert_eq!(written, foreign);
