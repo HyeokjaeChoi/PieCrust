@@ -324,6 +324,35 @@ pub(crate) fn cp11_ui_that_does_not_read_holds_the_session() -> Tried {
     ui.end()
 }
 
+pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    // Counts, so that a state with a gap in it is not like one without.
+    home.node(&harness(
+        &root,
+        r#"i=0; while [ $i -lt 30000 ]; do i=$((i + 1))
+        echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"'$i'"}'; done
+        exec sleep 1000"#,
+    )?)?;
+    let mut reads = home.open(home.new_session())?;
+    let mut sleeps = home.open(Open::Existing(reads.id.clone()))?;
+    let last = |session: &Session| {
+        let last = session.transcript().iter().last();
+        matches!(last, Some((_, Item::Notice(text))) if text.as_str() == "30000")
+    };
+    reads.until(last)?;
+    // It was cut meanwhile: it is given what was on its way, and then the whole session.
+    loop {
+        if let Update::Attached { .. } = sleeps.next()? {
+            break;
+        }
+    }
+    sleeps.until(last)?;
+    same("the two", &sleeps.session, &reads.session)?;
+    reads.end()?;
+    sleeps.until_turn(Turn::Ended)
+}
+
 pub(crate) fn cp11_connection_without_the_token_is_answered() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [done()])?;

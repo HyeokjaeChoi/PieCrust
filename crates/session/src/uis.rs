@@ -24,8 +24,8 @@ use tokio::time::{Instant, timeout};
 use crate::Handle;
 use crate::door::{Arrival, Door, receive};
 
-/// How long a new session waits for its first UI, which started it and is about to attach.
-const FIRST_UI: Duration = Duration::from_secs(30);
+/// How long an idle session waits for a UI that is about to come.
+const COMING_UI: Duration = Duration::from_secs(30);
 /// UIs at once, and as many of another build.
 const MAX_UIS: usize = 8;
 /// Messages and bytes that wait for a UI. One message always may, however long it is.
@@ -65,10 +65,11 @@ pub(crate) struct Served {
     others: JoinSet<()>,
     /// The number of the next event.
     next: u64,
-    /// When the last UI left, or the time at which the first must have come.
+    /// When the last UI left, or when the session began.
     alone_since: Instant,
-    attended: bool,
-    /// How long a run goes on then.
+    /// A UI is about to come: the one that started this process, or one that was cut.
+    awaited: bool,
+    /// How long a run goes on without any UI.
     unattended: Duration,
     /// Nobody comes in any more, and the last events are on their way.
     ending: bool,
@@ -96,7 +97,7 @@ impl Served {
             others: JoinSet::new(),
             next: 0,
             alone_since: Instant::now(),
-            attended: false,
+            awaited: true,
             unattended,
             ending: false,
             held: Arc::new(held),
@@ -152,7 +153,7 @@ impl Served {
             waiting,
             task: self.tasks.spawn(task),
         });
-        self.attended = true;
+        self.awaited = false;
     }
 
     /// When a session in this state has gone on for long enough without any UI.
@@ -162,8 +163,8 @@ impl Served {
         }
         let patience = match turn {
             Turn::Waiting | Turn::Running | Turn::Stopping => self.unattended,
-            Turn::Idle | Turn::Ended if self.attended => Duration::ZERO,
-            Turn::Idle | Turn::Ended => FIRST_UI,
+            Turn::Idle | Turn::Ended if self.awaited => COMING_UI,
+            Turn::Idle | Turn::Ended => Duration::ZERO,
         };
         Some(self.alone_since + patience)
     }
@@ -197,6 +198,7 @@ impl Served {
             let takes = room && bytes.as_ref().is_some_and(|bytes| ui.takes(bytes));
             if !takes {
                 ui.task.abort();
+                self.awaited = true;
             }
             takes
         });
