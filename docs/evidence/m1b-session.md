@@ -24,10 +24,12 @@
 | 죽은 세션의 commit을 꺼낸 뒤 그 시작이 거부됨 | 거부하는 까닭과 함께 commit이 어디 있는지 알린다 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` |
 | `.env`, `src/.ENV.Local`, `denied_paths`의 파일을 commit이나 stash에 넣음(이름만, merge로 옛 내용을, 죽은 세션이) | branch와 index는 그대로이고 `refs/piecrust/`에 있다. 사용자의 다음 `git commit -a`, `git stash`, `git checkout .` 뒤에도 파일은 그대로이고 내용은 object가 되지 않는다. 예제 파일과, 저장소에서 빼는 commit은 옮긴다(짝) | `cp04_commit_takes_over_a_file_that_the_sandbox_closes`, `cp04_commit_of_a_closed_file_is_taken_for_an_open_one` (`policy`) |
 | branch를 옮기는 순간에 사용자가 같은 내용을 commit | 사용자의 commit이 남고 `git status`가 깨끗하다 | `cp04_commit_of_the_user_at_the_same_moment_is_taken_back` |
+| 사용자의 디스크에 폴더로 있는 자리에 파일을 넣은 commit(그 폴더에 `.env`가 있다), 죽은 세션이 남긴 것도 | 보관만 한다. 사용자의 `git checkout .`과 `git reset --hard` 뒤에도 `.env`가 있다. 폴더가 디스크에서도 파일로 바뀌었거나 마지막 commit에서 다시 폴더면 옮긴다(짝) | `cp04_file_in_place_of_a_folder_takes_a_closed_file_away` |
+| git이 만들지 않는 tree: `.git`(파일과 폴더), `.GIT`, `.g<U+200C>it`, `git~1`, `.git `, `..`, symlink인 `.gitmodules` | 꺼내지 않고 알린다. branch는 그대로다. symlink인 `.gitattributes`는 옮긴다(짝) | `cp04_tree_with_a_name_that_git_refuses_is_brought_out` |
 | HFS+ 디스크의 워크스페이스, 세션 디렉터리, `write_paths` | 시작을 거부. 거기서는 `.g<U+200C>it`이 `.git`이다(짝) | `cp04_session_starts_on_a_disk_with_other_names_for_git` (`crates/sandbox`) |
 | 워크스페이스 안 다른 저장소의 token, 그 `.git`의 mode | 안에서 찾지 못한다. 바꾸지 못한다 | `cp06_token_in_the_settings_of_the_users_repository_is_found_inside`, `cp04_git_directory_is_made_where_the_sandbox_writes` |
 | branch 이름에 넣은 PieCrust의 말투와 보이지 않는 공백 | 따옴표 안에 escape로 나온다. git이 되풀이한 것도 같다 | `cp04_name_of_a_branch_speaks_for_piecrust` |
-| 2.45.4라고 답하는 git | git 없이 시작하고 필요한 버전을 알린다 | `cp04_git_that_does_not_check_a_bundle_is_used` |
+| 2.33.8이라고 답하는 git | git 없이 시작하고 필요한 버전(2.34)을 알린다 | `cp04_git_too_old_for_bringing_commits_out_is_used` |
 | 안에서 `git stash` | 세션이 끝날 때 나와 보관된다. 사용자가 고치던 것이 거기에만 있을 수 있다 | `cp04_work_that_the_session_put_aside_is_lost` |
 | 다른 저장소를 가리키게 꾸민 `.git` 여섯 가지: 파일, 남의 worktree, 워크스페이스 안의 가짜 저장소, symlink, named pipe 둘 | 시작을 거부 | `cp05_forged_git_link_opens_another_repository` |
 | probe가 실패한 시작 | 세션 디렉터리도 listener도 남지 않는다 | `cp05_refused_start_leaves_something_behind` |
@@ -111,7 +113,8 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 | 죽은 세션이 남긴 아주 큰 commit | 다음 시작은 25초까지만 꺼낸다. 이 기계에서 1 GB가 15초였다. 넘으면 디렉터리가 남고 시작할 때마다 알린다. 끝난 turn의 commit은 이미 나와 있다 |
 | 시작하는 도중에 세션 프로세스가 signal로 멈춤 | 죽은 세션에서 막 꺼낸 commit은 저장소에 있지만 화면에 뜨지 않는다 |
 | 사용자의 branch를 옮긴 직후 수 ms 안에 죽음 | PieCrust가 거기까지 옮겼다는 것을 잊는다. 다음 시작 전에 사용자가 그 commit을 버리면 되살아난다 |
-| 닫힌 파일에 닿는 다른 길 | 에이전트가 `.gitignore`에서 `.env`를 빼는 것은 평범한 편집이라 막지 않는다. 그 뒤 사용자가 `git add .`을 하면 `.env`가 commit된다. 이미 commit한 `.env`는 object로 읽힌다. `.env`가 든 폴더의 자리에 파일을 넣은 commit은 옮긴다. 그 뒤의 `git checkout .`이나 `git reset --hard`는 폴더를 `.env`째 지운다(git만으로 확인했다). 내용은 새지 않는다 |
+| 닫힌 파일에 닿는 다른 길 | 에이전트가 `.gitignore`에서 `.env`를 빼는 것은 평범한 편집이라 막지 않는다. 그 뒤 사용자가 `git add .`을 하면 `.env`가 commit된다. 이미 commit한 `.env`는 object로 읽힌다. `.env`가 든 폴더를 commit이 나올 때만 다른 데로 옮겨 두면 그 자리에 파일을 넣은 commit도 branch에 오른다. 폴더가 돌아온 뒤의 `git checkout .`은 그것을 `.env`째 지운다. 내용은 새지 않는다 |
+| 2.54보다 오래된 git | 이 기계에는 2.54.0뿐이라 돌려 보지 못했다. 2.34가 필요하다는 것은 git의 소스와 release note에서 읽었다 |
 | git의 시간 제한, 검사용 bundle의 크기 제한 | 넘었을 때를 따로 시험하지 않았다. 답이 너무 길 때 git과 그 자식이 모두 끝나는 것은 시험한다(`cp04_git_that_is_stopped_leaves_its_helpers_at_work`) |
 | 떨어져 나간 채 남은 자손 | 찾지 않는다. 갇힌 채 정책의 loopback port에는 계속 닿는다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
 | `~/.piecrust/ports`의 목록 | `kill -9`나 남은 자손이 있을 때마다 하나씩 는다. 재시작해도 줄지 않는다. 줄 수 있는 port가 16,384개라 지금은 그대로 둔다 |
