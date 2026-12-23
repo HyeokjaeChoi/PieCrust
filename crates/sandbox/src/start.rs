@@ -6,7 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, PipeWriter, Read};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 
 use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
@@ -33,7 +33,9 @@ pub struct Running {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
-    watcher: Child,
+    /// The watcher's pid. It stays the watcher's until `ended` is set.
+    watcher: i32,
+    ended: Option<Ended>,
     /// The watcher kills everything inside once this closes.
     lifeline: Option<PipeWriter>,
 }
@@ -387,7 +389,8 @@ impl Cleared {
             stdin: watcher.stdin.take(),
             stdout: watcher.stdout.take(),
             stderr: watcher.stderr.take(),
-            watcher,
+            watcher: watcher.id().cast_signed(),
+            ended: None,
             lifeline: Some(writer),
         })
     }
@@ -397,10 +400,20 @@ impl Running {
     /// Waits until the watcher has ended the session: the program exited and nothing is left
     /// inside. Read stdout and stderr meanwhile, or a program that writes much never exits.
     pub fn wait(&mut self) -> io::Result<Ended> {
-        Ok(match self.watcher.wait()?.code() {
-            Some(code) => Ended::Exited(code),
-            None => Ended::SurvivorsPossible,
-        })
+        if let Some(ended) = self.ended {
+            return Ok(ended);
+        }
+        let ended = loop {
+            match os::wait(self.watcher)? {
+                os::Waited::Exited(code) => break Ended::Exited(code),
+                os::Waited::Killed => break Ended::SurvivorsPossible,
+                // Code inside stopped the watcher, and a stopped watcher ends nothing. It
+                // counts as killed, and nothing waits for whoever stopped it to let it go on.
+                os::Waited::Stopped => os::signal(self.watcher, libc::SIGKILL)?,
+            }
+        };
+        self.ended = Some(ended);
+        Ok(ended)
     }
 
     /// Ends the session now: the watcher kills every process inside, then this returns.

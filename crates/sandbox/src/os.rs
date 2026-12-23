@@ -31,6 +31,33 @@ pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
     done(unsafe { libc::kill(pid, signal) })
 }
 
+/// What became of a child of this process.
+pub(crate) enum Waited {
+    Exited(i32),
+    Killed,
+    /// Still there, and not reaped: its pid is its own until it is waited for again.
+    Stopped,
+}
+
+/// Waits until the child exits, is killed or is stopped.
+pub(crate) fn wait(pid: i32) -> io::Result<Waited> {
+    let mut status = 0;
+    // SAFETY: `status` is writable for the one integer that waitpid stores.
+    while unsafe { libc::waitpid(pid, &raw mut status, libc::WUNTRACED) } == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(if libc::WIFSTOPPED(status) {
+        Waited::Stopped
+    } else if libc::WIFEXITED(status) {
+        Waited::Exited(libc::WEXITSTATUS(status))
+    } else {
+        Waited::Killed
+    })
+}
+
 /// Reads the arguments and environment of a process, and throws them away.
 pub(crate) fn read_arguments(pid: i32) -> io::Result<()> {
     let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];

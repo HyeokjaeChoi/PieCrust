@@ -206,6 +206,30 @@ fn cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy() -> 
 }
 
 #[test]
+fn cp08_stopped_watcher_holds_the_session_process() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    // The shell stops the watcher, its parent, which then can end nothing, and stays.
+    let script = r"
+        exec 9<> alive
+        kill -STOP $PPID
+        echo ready
+        read line
+    ";
+    let mut running = machine.start(&machine.policy("")?, script)?;
+    read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+    let alive = File::open(alive).map_err(said)?;
+
+    // A watcher that cannot act counts as killed, and the session process does not wait for it.
+    assert_eq!(running.end().map_err(said)?, Ended::SurvivorsPossible);
+    // This survivor leaves by itself: its stdin closed with the session.
+    assert_eq!(read_to_end(alive)?, "");
+    Ok(())
+}
+
+#[test]
 fn cp08_watcher_starts_without_proof_that_it_is_confined() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());

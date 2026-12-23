@@ -29,7 +29,8 @@
 //! program exits, when [`Running::end`] is called or `Running` is dropped, and when the session
 //! process dies (even by SIGKILL), the watcher kills every process it may signal. Seatbelt lets
 //! it signal exactly the processes of its own sandbox, so descendants that left the process
-//! group or session die too. Code that kills the watcher first survives: [`Ended::SurvivorsPossible`].
+//! group or session die too. Code that kills or stops the watcher first survives:
+//! [`Ended::SurvivorsPossible`].
 //!
 //! # What the caller must provide
 //!
@@ -53,8 +54,8 @@
 //!   may read: the rules know paths, not files.
 //! - A git repository under a policy write path: only the workspace and `git_dir` have the
 //!   rules that keep `.git` from running code on the host.
-//! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
-//!   `loopback_ports`.
+//! - Code that kills or stops the watcher lives on, confined: it keeps the workspace and the
+//!   policy's `loopback_ports`.
 
 use std::fmt;
 use std::io;
@@ -160,7 +161,7 @@ pub enum Ended {
     /// Nothing is left inside. Holds the program's exit code, or 128 plus the signal that
     /// ended it.
     Exited(i32),
-    /// The watcher was killed, so processes may be left. They stay confined.
+    /// The watcher was killed or stopped, so processes may be left. They stay confined.
     SurvivorsPossible,
 }
 
