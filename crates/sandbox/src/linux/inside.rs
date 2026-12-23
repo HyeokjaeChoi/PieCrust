@@ -1,9 +1,10 @@
 //! What `piecrust-inside` does inside the sandbox.
 //!
-//! `watch <lifeline> <ports> <program> <argument>...` is the first process: it opens the way
-//! out, runs the program and ends the session. `try <tag> <attempt>...` is the probe, a program
+//! `watch <lifeline> <ports>` is the first process: it opens the way out, runs what the lifeline
+//! tells it, and ends the session. First that is the probe, `try <tag> <attempt>...`, a program
 //! like any other in there: it tries each thing and writes one line `name=outcome` for `launch`
-//! to judge.
+//! to judge. Then the watcher writes an empty line and waits. The program of the session comes
+//! only if the host is satisfied, and so runs in the very sandbox that was tried.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -12,7 +13,8 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::Duration;
 
@@ -25,6 +27,11 @@ use crate::os;
 const MISUSED: u8 = 78;
 /// What a shell reports for a program that could not be started.
 const NOT_STARTED: u8 = 127;
+/// What a shell reports for a program that was killed. The session ends so when the host says.
+const KILLED: i32 = 128 + libc::SIGKILL;
+/// Processes and threads that a session has at once. `make` with a job for each of 128 cores
+/// and a linker with 16 threads in each stays below half of it.
+const PROCESSES: libc::rlim_t = 8192;
 
 #[doc(hidden)]
 pub fn inside() -> ExitCode {
@@ -32,13 +39,8 @@ pub fn inside() -> ExitCode {
     let words: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
     match words.as_slice() {
         [mode, tag, attempts @ ..] if *mode == "try" => try_all(tag, attempts),
-        [mode, lifeline, ports, program, arguments @ ..] if *mode == "watch" => {
-            watch(lifeline, ports, program, arguments)
-        }
-        _ => complain(
-            "usage: piecrust-inside try <tag> <attempt>... | \
-             watch <lifeline> <ports> <program> <argument>...",
-        ),
+        [mode, lifeline, ports] if *mode == "watch" => watch(lifeline, ports),
+        _ => complain("usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports>"),
     }
 }
 
@@ -48,12 +50,109 @@ fn complain(message: &str) -> ExitCode {
     ExitCode::from(MISUSED)
 }
 
-/// Runs the program and exits with its code when it exits, or when the lifeline closes. As the
-/// first process of its PID namespace it takes every other one with it: the kernel kills them.
-fn watch(lifeline: &OsStr, ports: &OsStr, program: &OsStr, arguments: &[&OsStr]) -> ExitCode {
-    // `kill_all_others` reaches the processes of this PID namespace. Only the first one may
-    // call it, and no signal from inside reaches that one. Once it is closed to others nothing
-    // inside can take it over either.
+/// A program to run, as it goes through the lifeline: a length, and then words that each end in
+/// NUL: the program, the number of its arguments, these, and `name=value` for each variable.
+pub(super) fn order(
+    program: &OsStr,
+    arguments: &[&OsStr],
+    environment: &[(&str, &str)],
+) -> io::Result<Vec<u8>> {
+    let mut words = vec![program.as_bytes().to_vec()];
+    words.push(arguments.len().to_string().into_bytes());
+    words.extend(arguments.iter().map(|word| word.as_bytes().to_vec()));
+    let variables = environment.iter();
+    words.extend(variables.map(|(name, value)| format!("{name}={value}").into_bytes()));
+    if words.iter().any(|word| word.contains(&0)) {
+        let said = "a word for a program cannot hold NUL";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, said));
+    }
+    let length: usize = words.iter().map(|word| word.len() + 1).sum();
+    let length = u32::try_from(length).map_err(io::Error::other)?;
+    let mut order = length.to_ne_bytes().to_vec();
+    for word in words {
+        order.extend(word);
+        order.push(0);
+    }
+    Ok(order)
+}
+
+/// The words of the next [`order`]. Fails at the end of the lifeline.
+fn receive(lifeline: &mut File) -> io::Result<Vec<OsString>> {
+    let mut length = [0; 4];
+    lifeline.read_exact(&mut length)?;
+    let mut words = vec![0; u32::from_ne_bytes(length) as usize];
+    lifeline.read_exact(&mut words)?;
+    let words = words.split_inclusive(|byte| *byte == 0);
+    Ok(words
+        .map(|word| OsStr::from_bytes(word.strip_suffix(b"\0").unwrap_or(word)).to_owned())
+        .collect())
+}
+
+/// Whether the kernel counts the processes of a user namespace by themselves, as it does since
+/// 5.14. An older one would count all processes of the user against the limit.
+fn counts_by_namespace() -> bool {
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let mut parts = release.split(['.', '-']).map(str::parse::<u32>);
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(Ok(major)), Some(Ok(minor))) if (major, minor) >= (5, 14)
+    )
+}
+
+/// Runs a program to its end and returns its exit code. Orphans become children of the first
+/// process, and are reaped here too.
+fn run(words: &[OsString], probe: bool) -> ExitCode {
+    let understood = || {
+        let (program, rest) = words.split_first()?;
+        let (count, rest) = rest.split_first()?;
+        let (arguments, variables) = rest.split_at_checked(count.to_str()?.parse().ok()?)?;
+        let variables: Option<Vec<_>> = variables
+            .iter()
+            .map(|variable| variable.to_str()?.split_once('='))
+            .collect();
+        Some((program, arguments, variables?))
+    };
+    let Some((program, arguments, variables)) = understood() else {
+        return complain("the order is not understood");
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the watcher starts the program it watches"
+    )]
+    let mut command = Command::new(program);
+    command.args(arguments).envs(variables);
+    if probe {
+        command.stdin(Stdio::null());
+    }
+    os::enter_program(&mut command, counts_by_namespace().then_some(PROCESSES));
+    let child = match command.spawn() {
+        Ok(child) => child.id().cast_signed(),
+        Err(error) => {
+            drop(writeln!(
+                io::stderr(),
+                "piecrust-inside: {}: {error}",
+                program.display()
+            ));
+            return ExitCode::from(NOT_STARTED);
+        }
+    };
+    loop {
+        match os::wait_any() {
+            Ok((pid, code)) if pid == child => {
+                return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
+            }
+            Ok(_) => {}
+            Err(_) => return ExitCode::from(u8::MAX),
+        }
+    }
+}
+
+/// Runs the probe and then the program, and exits with its code when it exits, or when the
+/// lifeline closes. As the first process of its PID namespace it takes every other one with it:
+/// the kernel kills them.
+fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
+    // No signal from inside reaches the first process of a PID namespace. Once it is closed to
+    // others nothing inside can take it over either.
     let first = std::process::id() == 1 && os::has_own_session();
     let ready = || {
         os::block_signals()?;
@@ -77,47 +176,37 @@ fn watch(lifeline: &OsStr, ports: &OsStr, program: &OsStr, arguments: &[&OsStr])
     if let Err(error) = relay::listen_inside(&ports) {
         return complain(&format!("cannot listen for the way out: {error}"));
     }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the watcher starts the program it watches"
-    )]
-    let mut command = Command::new(program);
-    os::unblock_signals_in(command.args(arguments));
-    let program = match command.spawn() {
-        Ok(child) => child.id().cast_signed(),
-        Err(error) => {
-            drop(writeln!(
-                io::stderr(),
-                "piecrust-inside: {}: {error}",
-                program.display()
-            ));
-            return ExitCode::from(NOT_STARTED);
+    let (tell, orders) = sync_channel(1);
+    let listening = thread::Builder::new().spawn(move || {
+        while let Ok(order) = receive(&mut lifeline) {
+            if tell.send(order).is_err() {
+                break;
+            }
         }
-    };
-    let ending = thread::Builder::new().spawn(move || {
-        let mut byte = [0_u8];
-        // Nothing is ever written: this returns when every writer is gone.
-        while match lifeline.read(&mut byte) {
-            Ok(0) => false,
-            Ok(_) => true,
-            Err(error) => error.kind() == io::ErrorKind::Interrupted,
-        } {}
-        // The program is one of them, so the wait below ends.
-        drop(os::kill_all_others());
+        // Every writer is gone, or never made sense.
+        #[expect(
+            clippy::exit,
+            clippy::disallowed_methods,
+            reason = "the kernel kills everything inside with the first process, in one step"
+        )]
+        std::process::exit(KILLED);
     });
-    if ending.is_err() {
+    if listening.is_err() {
         return complain("watch has no thread for the lifeline");
     }
-    loop {
-        // Orphans become children of the first process, and are reaped here too.
-        match os::wait_any() {
-            Ok((pid, code)) if pid == program => {
-                return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
-            }
-            Ok(_) => {}
-            Err(_) => return ExitCode::from(u8::MAX),
+    let mut code = ExitCode::SUCCESS;
+    // The program is the last order. Without a sender the exit above is on its way.
+    for probe in [true, false] {
+        let Ok(order) = orders.recv() else { break };
+        if probe && order.is_empty() {
+            continue;
+        }
+        code = run(&order, probe);
+        if probe && (code != ExitCode::SUCCESS || io::stdout().write_all(b"\n").is_err()) {
+            break;
         }
     }
+    code
 }
 
 /// How the sandbox answers what it closes: not permitted, read-only, or not there at all.

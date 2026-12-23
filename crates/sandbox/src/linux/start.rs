@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, PipeWriter};
+use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -21,7 +21,7 @@ use super::options::{Options, Places};
 use super::relay::Relay;
 use super::repository::{Fixed, Repository};
 use super::scan::{Found, scan};
-use super::{RuleGroup, read_all, seccomp};
+use super::{RuleGroup, inside, mounts, read_all, seccomp};
 use crate::{Ended, Inputs, Refusal, os};
 
 /// The one place that the AppArmor profile of Ubuntu allows it.
@@ -31,13 +31,11 @@ const PROBE_TIME: Duration = Duration::from_secs(30);
 /// How long the end of a session may take before `bwrap` itself is killed.
 const END_TIME: Duration = Duration::from_secs(10);
 
-/// Proof that the sandbox for these inputs was whole a moment ago. Starts one program.
+/// Proof that the sandbox for these inputs is whole: it is there, was tried, and waits. Starts one
+/// program in it. Dropping it ends the sandbox.
 #[derive(Debug)]
 pub struct Cleared {
-    options: Options,
-    relay: Relay,
-    ports: Vec<u16>,
-    helper: String,
+    running: Running,
     environment: Vec<(&'static str, String)>,
     commits: Option<Commits>,
     _permit: Permit,
@@ -298,8 +296,8 @@ fn cleared(
     policy: &Policy,
     without: Option<RuleGroup>,
 ) -> Result<Cleared, Refusal> {
-    // Where everything lies is judged before the probe runs, because the probe is one of the
-    // programs that may lie wrong.
+    // Where everything lies is judged before a sandbox starts, because `piecrust-inside` is one
+    // of the programs that may lie wrong.
     let located = locate(inputs, policy)?;
     let Located {
         workspace,
@@ -395,12 +393,33 @@ fn cleared(
         tag: &tag,
     })
     .map_err(no_sandbox)?;
-    let report = probe(&options, &ports, helper, &tag, &attempts);
+    let mut words = vec![OsStr::new("try"), OsStr::new(&tag)];
+    words.extend(attempts.iter().map(OsString::as_os_str));
+    let probe = inside::order(OsStr::new(helper), &words, &[]).map_err(no_sandbox)?;
+    let (mut running, information) = start(&options, &ports, helper).map_err(no_sandbox)?;
+    running.relay = Some(relay);
+    let report = match running.report(probe) {
+        Ok(report) => report,
+        Err(error) => return Err(no_report(running, &error)),
+    };
     drop(closed);
 
-    let permit = located.judged(inputs, &report?, |observed| {
-        launch::decide(policy, observed)
-    })?;
+    let permit = located
+        .judged(inputs, &report, |observed| launch::decide(policy, observed))
+        .and_then(|permit| {
+            let first = first_process(information).map_err(no_sandbox)?;
+            let inside = fs::read(format!("/proc/{first}/mountinfo")).map_err(no_sandbox)?;
+            let outside = fs::read("/proc/self/mountinfo").map_err(no_sandbox)?;
+            mounts::check(&options.mounts, &inside, &outside).map_err(Refusal::Moved)?;
+            Ok(permit)
+        });
+    let permit = match permit {
+        Ok(permit) => permit,
+        Err(refusal) => {
+            running.end().map_err(no_sandbox)?;
+            return Err(refusal);
+        }
+    };
     Ok(Cleared {
         environment: vec![
             ("HOME", format!("{session_dir}/home")),
@@ -416,10 +435,7 @@ fn cleared(
         ],
         commits: repository
             .map(|repository| Commits::new(repository, helper, Path::new(state_dir), tag)),
-        options,
-        relay,
-        ports,
-        helper: helper.clone(),
+        running,
         _permit: permit,
     })
 }
@@ -530,6 +546,21 @@ fn attempts(trying: &Trying<'_>) -> io::Result<Vec<OsString>> {
     for executable in trying.executables {
         attempt(None, "write", executable);
     }
+    // What the policy only lets it read. A named pipe or a socket takes bytes all the same.
+    let written: Vec<String> = policy
+        .write_paths()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    for path in policy.read_paths() {
+        let path = path.to_string();
+        let path = Path::new(&path);
+        let is_written =
+            path.starts_with(workspace) || written.iter().any(|it| path.starts_with(it));
+        if !is_written && (path.is_dir() || path.is_file()) {
+            attempt(None, "write", &path);
+        }
+    }
 
     attempt(
         Some(Check::Proxy),
@@ -577,36 +608,36 @@ fn attempts(trying: &Trying<'_>) -> io::Result<Vec<OsString>> {
     Ok(attempts)
 }
 
-/// Runs the attempts inside a fresh sandbox and returns what the probe reported.
-fn probe(
-    options: &Options,
-    ports: &[u16],
-    helper: &str,
-    tag: &str,
-    attempts: &[OsString],
-) -> Result<Vec<u8>, Refusal> {
-    let mut words = vec![OsStr::new("try"), OsStr::new(tag)];
-    words.extend(attempts.iter().map(OsString::as_os_str));
-    let mut running =
-        launch(options, ports, helper, OsStr::new(helper), &words, &[]).map_err(no_sandbox)?;
-    let read = read_all(
-        running.stdout.take(),
-        running.stderr.take(),
-        Vec::new(),
-        REPORT_LIMIT as u64,
-        PROBE_TIME,
-    );
-    let ended = running.end().map_err(no_sandbox)?;
-    let (report, said) = read.map_err(no_sandbox)?;
-    if ended == Ended::Exited(0) {
-        return Ok(report);
+/// Why there is no report: what `bwrap`, the watcher or the probe said, or else the error.
+fn no_report(mut running: Running, error: &io::Error) -> Refusal {
+    let stderr = running.stderr.take();
+    if let Err(error) = running.end() {
+        return no_sandbox(error);
     }
-    let said = said.trim().to_owned();
-    Err(if smallest_sandbox_starts() {
+    let said = match read_all(None, stderr, io::sink(), 0, END_TIME) {
+        Ok((_, said)) if !said.trim().is_empty() => said.trim().to_owned(),
+        _ => error.to_string(),
+    };
+    if smallest_sandbox_starts() {
         Refusal::NoSandbox(said)
     } else {
         Refusal::BwrapBlocked(said)
-    })
+    }
+}
+
+/// The number that the first process inside has outside. `bwrap` writes it before it mounts.
+fn first_process(information: PipeReader) -> io::Result<u32> {
+    let mut said = String::new();
+    information.take(4096).read_to_string(&mut said)?;
+    said.split_once("\"child-pid\":")
+        .and_then(|(_, number)| {
+            number
+                .trim_start()
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+        })
+        .and_then(|number| number.parse().ok())
+        .ok_or_else(|| io::Error::other("bwrap did not name the first process"))
 }
 
 /// Whether this system lets `bwrap` make the two namespaces that nothing here can do without.
@@ -632,7 +663,7 @@ fn smallest_sandbox_starts() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Starts a program in a sandbox of these options, under the watcher.
+/// Starts a program in a sandbox of these options, under the watcher and without a probe.
 pub(super) fn launch(
     options: &Options,
     ports: &[u16],
@@ -641,7 +672,18 @@ pub(super) fn launch(
     arguments: &[&OsStr],
     environment: &[(&str, &str)],
 ) -> io::Result<Running> {
+    let order = inside::order(program, arguments, environment)?;
+    let (mut running, _) = start(options, ports, helper)?;
+    running.tell(&0_u32.to_ne_bytes())?;
+    running.tell(&order)?;
+    Ok(running)
+}
+
+/// Makes a sandbox of these options. The watcher in it waits for the probe and the program. The
+/// pipe gets what `bwrap` says about the first process inside.
+fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<(Running, PipeReader)> {
     let (reader, writer) = io::pipe()?;
+    let (information, informing) = io::pipe()?;
     let words = os::in_memory(&options.words)?;
     let filter = os::in_memory(&seccomp::filter())?;
     #[expect(
@@ -649,19 +691,17 @@ pub(super) fn launch(
         reason = "this crate is the one that starts the sandbox"
     )]
     let mut command = Command::new(BWRAP);
-    let mut descriptors = vec![reader.as_raw_fd(), words.as_raw_fd()];
+    let mut descriptors = vec![reader.as_raw_fd(), words.as_raw_fd(), informing.as_raw_fd()];
     if options.filtered {
         descriptors.push(filter.as_raw_fd());
         command.args(["--seccomp", &filter.as_raw_fd().to_string()]);
     }
     let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
     command
+        .args(["--info-fd", &informing.as_raw_fd().to_string()])
         .args(["--args", &words.as_raw_fd().to_string(), "--", helper])
         .args(["watch", &reader.as_raw_fd().to_string(), &ports.join(",")])
-        .arg(program)
-        .args(arguments)
         .env_clear()
-        .envs(environment.iter().copied())
         .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -680,7 +720,7 @@ pub(super) fn launch(
                 Ok((child, handle))
             });
             // These are for `bwrap` alone.
-            drop((reader, words, filter));
+            drop((reader, words, filter, informing));
             match child {
                 Ok((mut child, handle)) => {
                     let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -694,7 +734,7 @@ pub(super) fn launch(
     let (bwrap, (stdin, stdout, stderr)) = start
         .recv()
         .map_err(|_| io::Error::other("the thread of the sandbox is gone"))??;
-    Ok(Running {
+    let running = Running {
         stdin,
         stdout,
         stderr,
@@ -703,7 +743,8 @@ pub(super) fn launch(
         ended: None,
         lifeline: Some(writer),
         relay: None,
-    })
+    };
+    Ok((running, information))
 }
 
 impl Cleared {
@@ -740,20 +781,53 @@ impl Cleared {
                 .map(|(name, value)| (*name, &**value)),
         );
         let arguments: Vec<&OsStr> = arguments.iter().map(OsStr::new).collect();
-        let mut running = launch(
-            &self.options,
-            &self.ports,
-            &self.helper,
-            program.as_os_str(),
-            &arguments,
-            &variables,
-        )?;
-        running.relay = Some(self.relay);
+        let order = inside::order(program.as_os_str(), &arguments, &variables)?;
+        let mut running = self.running;
+        running.tell(&order)?;
         Ok(running)
     }
 }
 
 impl Running {
+    fn tell(&mut self, order: &[u8]) -> io::Result<()> {
+        let ended = || io::Error::from(io::ErrorKind::BrokenPipe);
+        self.lifeline.as_mut().ok_or_else(ended)?.write_all(order)
+    }
+
+    /// Has the watcher run the probe, and returns what that reported, cut off just beyond the
+    /// length that `launch` reads. Only PieCrust's own programs have run inside by then.
+    fn report(&mut self, probe: Vec<u8>) -> io::Result<Vec<u8>> {
+        let gone = || io::Error::from(io::ErrorKind::BrokenPipe);
+        let mut lifeline = self.lifeline.as_ref().ok_or_else(gone)?.try_clone()?;
+        let mut stdout = self.stdout.take().ok_or_else(gone)?;
+        let (tell, told) = sync_channel(1);
+        // On a thread of its own, because a pipe has no time limit.
+        thread::Builder::new().spawn(move || {
+            let sent = lifeline.write_all(&probe);
+            drop(lifeline);
+            let read = sent.and_then(|()| {
+                let mut report = Vec::new();
+                let mut part = [0; 4096];
+                // The watcher writes an empty line after it, and then nothing until it is told.
+                while !report.ends_with(b"\n\n") && report.len() <= REPORT_LIMIT {
+                    match stdout.read(&mut part)? {
+                        0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+                        read => report.extend(part.iter().take(read)),
+                    }
+                }
+                report.pop();
+                Ok(report)
+            });
+            // Nobody waits for it when it comes too late.
+            drop(tell.send((read, stdout)));
+        })?;
+        let (read, stdout) = told.recv_timeout(PROBE_TIME).map_err(|_| {
+            io::Error::new(io::ErrorKind::TimedOut, "the probe did not end in time")
+        })?;
+        self.stdout = Some(stdout);
+        read
+    }
+
     /// Waits until the session has ended: the program exited and nothing is left inside. Read
     /// stdout and stderr meanwhile, or a program that writes much never exits.
     pub fn wait(&mut self) -> io::Result<Ended> {

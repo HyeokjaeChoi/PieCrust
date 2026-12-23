@@ -25,13 +25,22 @@ pub(super) struct Found {
     pub(super) repositories: Vec<PathBuf>,
 }
 
+impl Found {
+    /// Everything that nothing inside may open.
+    pub(super) fn covered(&self) -> impl Iterator<Item = &Path> {
+        let covered = self.unseen.iter().chain(&self.sockets).chain(&self.secrets);
+        covered.map(PathBuf::as_path)
+    }
+}
+
 /// The longest path that is looked at, in bytes. The kernel takes 4095, and `bwrap` puts the
 /// name of its own folder in front.
 const LONGEST: usize = 3800;
 
-/// The types of disk, as `statfs` names them, on which one file has one name: ext4, btrfs, xfs,
-/// f2fs, tmpfs, overlayfs and ZFS. A drive of Windows takes `.GIT` and `GIT~1` for `.git`, and
-/// what a file server does nobody knows here. A cover is on a name, so it would cover nothing.
+/// The types of disk, as `statfs` names them, on which another spelling of a name leads to the
+/// same entry or to none, so that a cover holds: ext4, btrfs, xfs, f2fs, tmpfs, overlayfs and
+/// ZFS. On a drive of Windows `.GIT` and `GIT~1` are entries of their own that lead to `.git`,
+/// and what a file server does nobody knows here.
 const DISKS: [u64; 7] = [
     0xEF53,
     0x9123_683E,
@@ -144,11 +153,9 @@ pub(super) fn scan(
 
 /// The directories between `root` and each of these paths. As mount points of their own they
 /// cannot be moved away, so nothing can take the place of what they hold. Outer ones first.
-pub(super) fn parents<'a>(
-    root: &Path,
-    paths: impl Iterator<Item = &'a Path>,
-) -> BTreeSet<&'a Path> {
+pub(super) fn parents<'a>(root: &Path, paths: &[&'a Path]) -> BTreeSet<&'a Path> {
     paths
+        .iter()
         .flat_map(|path| path.ancestors().skip(1))
         .filter(|parent| parent.starts_with(root) && *parent != root)
         .collect()

@@ -10,6 +10,7 @@ use std::time::Duration;
 mod bring_out;
 mod git;
 mod inside;
+mod mounts;
 mod options;
 mod relay;
 mod repository;
@@ -33,6 +34,7 @@ pub enum RuleGroup {
     NewSession,
     Seccomp,
     PolicyRead,
+    ReadOnly,
     Writable,
     PolicyWrite,
     Injected,

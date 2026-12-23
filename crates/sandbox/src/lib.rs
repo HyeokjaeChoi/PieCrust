@@ -22,8 +22,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! [`clear`] resolves the paths on disk, runs a probe (`piecrust-inside try`) inside a fresh
-//! sandbox built from the same rules, and asks `policy::launch::decide`. Nothing else makes a
+//! [`clear`] resolves the paths on disk, runs a probe (`piecrust-inside try`) inside a sandbox
+//! built from the same rules, and asks `policy::launch::decide`. Nothing else makes a
 //! [`Cleared`], and a `Cleared` starts one program. [`check`] is the part of it that starts
 //! nothing, for a caller that wants to know before it goes on.
 //!
@@ -40,8 +40,11 @@
 //!   touch: beside the system's `/usr` and `/etc` only the paths of [`Inputs`] and the policy
 //!   are in it, under the names they have outside.
 //! - `piecrust-inside watch` is the first process inside. No signal from inside reaches it, and
-//!   the kernel ends every other process with it, so [`Ended::SurvivorsPossible`] means only
-//!   that `bwrap` itself was killed.
+//!   the kernel ends every other process with it. [`Ended::SurvivorsPossible`] means that `bwrap`
+//!   was killed: by somebody else, or by [`Running::end`] when the end took over ten seconds.
+//! - The probe runs in the sandbox that the program gets. [`Cleared`] holds it, and has compared
+//!   its mounts with what was asked for. So nothing that a session beside this one moves in the
+//!   workspace meanwhile opens anything: the start is refused, or the move comes too late.
 //! - The way out: `piecrust-inside` listens on `proxy_port` and the policy's `loopback_ports`
 //!   on 127.0.0.1 inside and passes connections on through Unix sockets.
 //! - Inside, `.git` is a git directory of the session's own that starts at the user's HEAD.
@@ -55,7 +58,17 @@
 //! - A denied path must be there if the sandbox can see its place. Only what is there can be
 //!   covered.
 //! - Code inside can use neither io_uring, vsock, the session keyring, bpf and a few more, nor
-//!   make a user namespace or a file with the set-user-ID bit.
+//!   make a user namespace or a file or folder with the set-user-ID or set-group-ID bit.
+//! - Root gets no session, and neither does a workspace or write path on a disk that is not one
+//!   of ext4, btrfs, xfs, f2fs, ZFS, tmpfs and overlayfs. In WSL that shuts out `/mnt/c`.
+//! - Every folder above something that is closed or fixed stays in its place: above a `.env`
+//!   file, a socket, a repository or a denied path in the workspace or a write path, and above a
+//!   workspace in a write path. Code inside can neither move nor remove such a folder. For the
+//!   kernel it is a disk of its own, so a rename or a hard link into it or out of it fails: `mv`
+//!   copies instead, `git mv` and programs that only rename give up.
+//! - A session has at most 8192 processes and threads (from kernel 5.14 on), 2 GiB in `/tmp`,
+//!   2 GiB in `/dev/shm` and 256 MiB beside pi's settings. Memory, the disk and the number of
+//!   watched files have no limit of the session's own.
 //!
 //! # What the caller must provide
 //!
@@ -98,7 +111,10 @@
 //!   repository beside the files, and then `git status` is enough. Whoever ends the session has
 //!   to disarm these, and until then the user runs no git there.
 //! - Linux: `.env` files, sockets and repositories below the workspace that appear on the host
-//!   after the start, and a `.env` that an editor replaces, are open inside.
+//!   after the start, and a `.env` that an editor replaces, are open inside. A disk that is
+//!   mounted on the host after the start, in a folder that the sandbox sees, can also be written
+//!   inside, even where the folder is read-only.
+//! - Linux: everything in `/etc` and `/usr` that this user may read.
 //!
 //! # What does not work inside on macOS
 //!

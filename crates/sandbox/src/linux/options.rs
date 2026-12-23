@@ -4,6 +4,7 @@
 //! `/home` or, in WSL, `/init` and `/mnt` is in it, and with them no socket of a service, of a
 //! desktop or of Windows.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -12,12 +13,20 @@ use std::path::{Path, PathBuf};
 use piecrust_policy::Policy;
 
 use super::RuleGroup;
+use super::mounts::Mount;
 use super::relay::Relay;
 use super::repository::{Fixed, Repository};
 use super::scan::{Found, parents};
 
 /// Directories that are links into `/usr` on most systems.
 const BESIDE_USR: [&str; 6] = ["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"];
+
+/// The devices that `bwrap --dev` takes from the host.
+const DEVICES: [&str; 6] = ["null", "zero", "full", "random", "urandom", "tty"];
+/// Bytes that `/tmp`, `/dev/shm` and pi's folder beside its settings hold at most. They are in
+/// memory. `TMPDIR` is on disk and has no such limit.
+const IN_MEMORY: u64 = 2 << 30;
+const BESIDE_SETTINGS: u64 = 256 << 20;
 
 /// Arguments for `bwrap`, up to the program to run.
 #[derive(Debug, Clone)]
@@ -26,6 +35,8 @@ pub(super) struct Options {
     pub(super) words: Vec<u8>,
     /// Whether the system call filter goes with them.
     pub(super) filtered: bool,
+    /// The mounts that these words ask for.
+    pub(super) mounts: Vec<Mount>,
 }
 
 /// Resolved paths.
@@ -50,12 +61,29 @@ impl Options {
         }
     }
 
+    fn mount(&mut self, from: Option<&OsStr>, to: &OsStr, read_only: bool) {
+        self.mounts.push(Mount {
+            from: from.map(PathBuf::from),
+            to: to.into(),
+            read_only,
+        });
+    }
+
     pub(super) fn bind(&mut self, from: impl AsRef<OsStr>, to: impl AsRef<OsStr>) {
         self.add([OsStr::new("--bind"), from.as_ref(), to.as_ref()]);
+        self.mount(Some(from.as_ref()), to.as_ref(), false);
     }
 
     pub(super) fn bind_read_only(&mut self, from: impl AsRef<OsStr>, to: impl AsRef<OsStr>) {
         self.add([OsStr::new("--ro-bind"), from.as_ref(), to.as_ref()]);
+        self.mount(Some(from.as_ref()), to.as_ref(), true);
+    }
+
+    /// An empty folder in memory that holds this many bytes.
+    fn in_memory(&mut self, path: &OsStr, size: u64) {
+        self.flags(&["--size", &size.to_string(), "--tmpfs"]);
+        self.add([path]);
+        self.mount(None, path, false);
     }
 
     /// Covers a directory with an empty one that nobody may enter, and anything else with a
@@ -65,6 +93,7 @@ impl Options {
             self.flags(&["--perms", "0000", "--tmpfs"]);
             self.add([path.as_os_str()]);
             self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
+            self.mount(None, path.as_os_str(), true);
         } else {
             self.bind_read_only("/dev/null", path);
         }
@@ -75,6 +104,7 @@ impl Options {
         let mut options = Self {
             words: Vec::new(),
             filtered: without != Some(RuleGroup::Seccomp),
+            mounts: Vec::new(),
         };
         options.flags(&[
             "--die-with-parent",
@@ -120,16 +150,25 @@ impl Options {
                     Err(_) => {}
                 }
             }
-            options.flags(&["--tmpfs", "/tmp"]);
+            options.in_memory(OsStr::new("/tmp"), IN_MEMORY);
         }
         options.flags(&["--proc", "/proc", "--dev", "/dev"]);
+        for device in DEVICES {
+            let device = Path::new("/dev").join(device);
+            options.mount(Some(device.as_os_str()), device.as_os_str(), false);
+        }
+        options.in_memory(OsStr::new("/dev/shm"), IN_MEMORY);
+        // It lists the keys of the user, which no namespace hides.
+        if Path::new("/proc/keys").exists() {
+            options.bind_read_only("/dev/null", "/proc/keys");
+        }
         options
     }
 
-    /// Closes the root: what is written beside the folders of the session fails, rather than
-    /// vanish with the sandbox.
+    /// Closes the root and `/dev`: what is written beside the folders of the session fails, rather
+    /// than fill the memory and vanish with the sandbox.
     pub(super) fn finish(mut self, directory: &Path) -> Self {
-        self.flags(&["--remount-ro", "/"]);
+        self.flags(&["--remount-ro", "/dev", "--remount-ro", "/"]);
         self.add([OsStr::new("--chdir"), directory.as_os_str()]);
         self
     }
@@ -154,8 +193,12 @@ impl Options {
         // A later mount covers an earlier one, so what may be written comes after what may
         // only be read.
         if with(RuleGroup::PolicyRead) {
-            for path in policy.read_paths() {
-                options.bind_read_only(path.to_string(), path.to_string());
+            for path in policy.read_paths().iter().map(ToString::to_string) {
+                if with(RuleGroup::ReadOnly) {
+                    options.bind_read_only(&path, &path);
+                } else {
+                    options.bind(&path, &path);
+                }
             }
         }
         if with(RuleGroup::PolicyWrite) {
@@ -163,21 +206,28 @@ impl Options {
                 options.bind(path.to_string(), path.to_string());
             }
         }
+        // What stays closed or fixed in a place that is written must also stay where it is, or
+        // the next session, and one beside this one, would find something else there. That goes
+        // for the workspace too.
+        let stays: Vec<&Path> = fixed
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(denied.iter().copied())
+            .chain(found.covered())
+            .chain([places.workspace])
+            .collect();
+        let written = policy.write_paths().iter().map(ToString::to_string);
+        let above: BTreeSet<&Path> = written
+            .flat_map(|root| parents(Path::new(&root), &stays))
+            .collect();
+        for parent in above {
+            options.bind(parent, parent);
+        }
         if with(RuleGroup::Writable) {
             options.bind(places.workspace, places.workspace);
         }
-        // What stays closed or fixed in a place that is written must also stay where it is, or
-        // the next session would find something else there.
-        let written: Vec<PathBuf> = policy
-            .write_paths()
-            .iter()
-            .map(|path| PathBuf::from(path.to_string()))
-            .collect();
-        for root in std::iter::once(places.workspace).chain(written.iter().map(PathBuf::as_path)) {
-            let stays = fixed.iter().map(PathBuf::as_path);
-            for parent in parents(root, stays.chain(denied.iter().copied())) {
-                options.bind(parent, parent);
-            }
+        for parent in parents(places.workspace, &stays) {
+            options.bind(parent, parent);
         }
         options.session_directory(places.session_dir, without);
         if with(RuleGroup::Git) {
@@ -233,8 +283,7 @@ impl Options {
         settings(self, &session_dir.join("ro"));
         // pi makes files of its own beside its settings. They end with the session.
         let agent = session_dir.join("agent");
-        self.flags(&["--tmpfs"]);
-        self.add([agent.as_os_str()]);
+        self.in_memory(agent.as_os_str(), BESIDE_SETTINGS);
         for injected in fs::read_dir(&agent).into_iter().flatten().flatten() {
             settings(self, &injected.path());
         }

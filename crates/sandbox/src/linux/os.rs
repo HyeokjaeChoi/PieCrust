@@ -45,6 +45,7 @@ pub(crate) fn handle_on(pid: u32) -> io::Result<OwnedFd> {
     descriptor(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) })
 }
 
+/// Kills the process, if it is still there.
 pub(crate) fn kill(process: &OwnedFd) -> io::Result<()> {
     // SAFETY: the null pointer asks the kernel to fill in the signal's details itself.
     let sent = unsafe {
@@ -56,13 +57,10 @@ pub(crate) fn kill(process: &OwnedFd) -> io::Result<()> {
             0,
         )
     };
-    number(sent).map(drop)
-}
-
-/// Kills every process in this PID namespace but this one.
-pub(crate) fn kill_all_others() -> io::Result<()> {
-    // SAFETY: kill takes two integers and touches no memory.
-    done(unsafe { libc::kill(-1, libc::SIGKILL) })
+    match number(sent) {
+        Err(error) if error.raw_os_error() != Some(libc::ESRCH) => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Waits for any child of this process and returns its pid and exit code: 128 and the signal
@@ -187,11 +185,27 @@ pub(crate) fn block_signals() -> io::Result<()> {
     signal_mask(libc::sigfillset)
 }
 
-/// Lets the program that `command` starts get signals as usual.
-pub(crate) fn unblock_signals_in(command: &mut Command) {
-    // SAFETY: the closure runs in the forked child before exec, and makes two calls that take
-    // no lock and allocate nothing.
-    unsafe { command.pre_exec(|| signal_mask(libc::sigemptyset)) };
+/// Lets the program that `command` starts get signals as usual, and gives it a limit on the
+/// processes and threads that this user has in this user namespace.
+pub(crate) fn enter_program(command: &mut Command, processes: Option<libc::rlim_t>) {
+    let enter = move || {
+        if let Some(wanted) = processes {
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: getrlimit writes one `rlimit` through a pointer that is valid for the call.
+            done(unsafe { libc::getrlimit(libc::RLIMIT_NPROC, &raw mut limit) })?;
+            limit.rlim_max = wanted.min(limit.rlim_max);
+            limit.rlim_cur = limit.rlim_max;
+            // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+            done(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &raw const limit) })?;
+        }
+        signal_mask(libc::sigemptyset)
+    };
+    // SAFETY: the closure runs in the forked child before exec, and makes calls that take no
+    // lock and allocate nothing.
+    unsafe { command.pre_exec(enter) };
 }
 
 /// The number that Linux has for the type of the disk that holds this path.
