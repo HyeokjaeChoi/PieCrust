@@ -94,6 +94,7 @@ fn cp02_long_refusal_does_not_fit_a_packet() -> Fixture {
 fn cp02_refusal_cannot_be_shown_on_one_line() {
     for refusal in [
         Refusal::Request,
+        Refusal::LargeFiles,
         Refusal::Repository("github.com/owner/name".to_owned()),
         Refusal::Framing,
         Refusal::TooLong,

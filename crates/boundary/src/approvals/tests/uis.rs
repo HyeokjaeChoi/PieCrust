@@ -86,12 +86,9 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
     let hold = hold(&journal);
-    let mut hands = Hands::new(
-        Arc::clone(&journal),
-        Arc::new(Mutex::new(policy)),
-        commands(&outer.directory()),
-        WAIT,
-    );
+    let policy = Arc::new(Mutex::new(policy));
+    let commands = commands(&outer.directory());
+    let mut hands = Hands::new(Arc::clone(&journal), policy, there(), commands, WAIT);
     // One of a repair that nobody waits for any more, and the same one twice.
     let full = "no space\u{202e} left";
     let fail = [(9, "old news"), (0, full), (0, full)].map(|(number, reason)| {
@@ -135,12 +132,9 @@ async fn cp03_work_that_died_is_waited_for_forever() {
     let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
     let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
     let journal = Arc::new(Mutex::new(journal));
-    let mut hands = Hands::new(
-        journal,
-        Arc::new(Mutex::new(policy)),
-        commands(&outer.directory()),
-        WAIT,
-    );
+    let policy = Arc::new(Mutex::new(policy));
+    let commands = commands(&outer.directory());
+    let mut hands = Hands::new(journal, policy, there(), commands, WAIT);
     hands.tasks.spawn(async { panic!("a bug") });
     let (_questions, asked) = mpsc::channel(1);
     let (approvals, _driver) = drive(state, hands, asked);

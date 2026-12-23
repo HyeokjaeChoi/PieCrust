@@ -287,6 +287,18 @@ pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
     }
 }
 
+const GITHUB_ADDRESS: [u8; 4] = [140, 82, 121, 3];
+
+/// The world has this GitHub in it.
+pub(crate) fn with_github(mut world: Fake, github: SocketAddr) -> Fake {
+    let address = GITHUB_ADDRESS;
+    world
+        .names
+        .insert("github.com.".to_owned(), vec![address.into()]);
+    world.routes.insert((address, 443).into(), github);
+    world
+}
+
 pub(crate) fn entries(directory: &Path) -> Tried<Vec<PathBuf>> {
     fs::read_dir(directory)
         .map_err(said)?

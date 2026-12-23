@@ -156,12 +156,14 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
 | CP-04 | `cp04_commit_takes_over_a_file_that_the_sandbox_closes` | macos |
+| CP-04 | `cp04_file_in_place_of_a_folder_takes_a_closed_file_away` | macos |
+| CP-04 | `cp04_tree_with_a_name_that_git_refuses_is_brought_out` | macos |
 | CP-04 | `cp04_commit_of_a_closed_file_is_taken_for_an_open_one` | all |
 | CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | macos |
 | CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | linux |
 | CP-04 | `cp04_commit_of_the_user_at_the_same_moment_is_taken_back` | macos |
 | CP-04 | `cp04_git_that_is_stopped_leaves_its_helpers_at_work` | macos |
-| CP-04 | `cp04_git_that_does_not_check_a_bundle_is_used` | macos |
+| CP-04 | `cp04_git_too_old_for_bringing_commits_out_is_used` | macos |
 | CP-04 | `cp04_old_git_is_trusted_with_the_commits_of_a_session` | macos |
 | CP-04 | `cp04_old_git_is_trusted_with_the_commits_of_a_session` | linux |
 | CP-04 | `cp04_name_of_a_branch_speaks_for_piecrust` | macos |
@@ -484,6 +486,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-06 | `cp06_protocol_header_of_the_client_reaches_github` | all |
 | CP-06 | `cp06_reason_of_a_refused_fetch_breaks_the_answer` | all |
 | CP-06 | `cp06_request_that_git_never_sends_gets_the_credential` | all |
+| CP-06 | `cp06_large_files_are_forwarded_or_refused_without_a_reason` | all |
 | CP-06 | `cp06_request_that_git_sends_is_not_recognised` | all |
 | CP-06 | `cp06_two_long_lines_become_one_broken_packet` | all |
 | CP-06 | `cp06_unfinished_or_endless_fetch_is_forwarded` | all |
@@ -599,6 +602,8 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-07 | `cp07_request_beyond_the_queue_waits_or_hears_nothing` | linux |
 | CP-08 | `cp08_push_outlives_its_session` | macos |
 | CP-08 | `cp08_push_outlives_its_session` | linux |
+| CP-08 | `cp08_push_whose_commits_come_out_is_asked_about_after_an_abort` | macos |
+| CP-08 | `cp08_push_whose_commits_come_out_is_asked_about_after_an_abort` | linux |
 | CP-11 | `cp11_question_needs_a_ui_that_is_there_or_is_answered_twice` | macos |
 | CP-11 | `cp11_question_needs_a_ui_that_is_there_or_is_answered_twice` | linux |
 | CP-11 | `cp11_ui_that_does_not_read_holds_up_the_others` | macos |
@@ -613,6 +618,8 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-08 | `cp08_push_waits_on_after_an_abort` | macos |
 | CP-01 | `cp01_push_of_a_new_branch_is_shown_as_the_move_of_one` | macos |
 | CP-01 | `cp01_push_of_a_new_branch_is_shown_as_the_move_of_one` | linux |
+| CP-01 | `cp01_question_comes_before_the_commit_or_hides_that_it_is_missing` | macos |
+| CP-01 | `cp01_question_comes_before_the_commit_or_hides_that_it_is_missing` | linux |
 | CP-04 | `cp04_command_reaches_the_ui_socket_or_its_token` | macos |
 | CP-04 | `cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home` | macos |
 | CP-04 | `cp04_sandbox_without_the_socket_rule_gets_in_without_the_token` | macos |
@@ -638,6 +645,8 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-11 | `cp11_list_shows_another_session_than_there_is` | macos |
 | CP-11 | `cp11_answer_goes_over_a_link_that_did_not_bring_the_question` | macos |
 | CP-11 | `cp11_question_or_its_answer_reaches_only_some_uis` | macos |
+| CP-01 | `cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice` | macos |
+| CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
 | CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |
 | CP-11 | `cp11_prompts_without_end_stop_the_session` | macos |

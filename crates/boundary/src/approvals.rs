@@ -46,9 +46,7 @@ use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
 use piecrust_policy::host_command::{self, HostCommand, Refusal};
 use piecrust_policy::push::Outcome;
-use piecrust_proxy::{
-    Client, CommandQuestion, HeldPush, HostQuestion, Question as Request, Requester,
-};
+use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request, Requester};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
@@ -63,6 +61,11 @@ use crate::journal::{Journal, OpenError};
 pub use piecrust_protocol::approval::{
     Answer, Directory, Ending, Event, Question, RequestId, What,
 };
+
+/// Brings the commits of the session into the user's repository, and says whether this one is there
+/// then. It is called before each push is asked about, on a thread of its own: the user can look
+/// at a commit with their own git before they approve it.
+pub type BringOut = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// How long a question waits for an answer. git waits as long, and connections to a host give
 /// up earlier, but the answer still serves the next one.
@@ -84,6 +87,8 @@ const NOT_CHECKED: &str = "PieCrust는 이 commit의 내용을 확인하지 않�
 const UNRELATED: &str =
     "이 commit과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다.";
 const MAY_DROP: &str = "기존 commit이 사라질 수 있습니다.";
+const NOT_BROUGHT: &str =
+    "이 commit은 사용자의 저장소에 없어서, 승인하기 전에 `git log`나 `git diff`로 볼 수 없습니다.";
 const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
 
 const OUTSIDE: &str = "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.";
@@ -139,6 +144,7 @@ impl Approvals {
         journal: &Path,
         policy: Arc<Mutex<Policy>>,
         questions: mpsc::Receiver<Request>,
+        bring_out: BringOut,
         commands: Commands,
         wait: Duration,
     ) -> Result<(Self, Driver), OpenError> {
@@ -146,7 +152,8 @@ impl Approvals {
             Ok(policy) => Journal::open(journal, &policy)?,
             Err(_) => return Err(io::Error::other("the policy is lost").into()),
         };
-        let hands = Hands::new(Arc::new(Mutex::new(journal)), policy, commands, wait);
+        let journal = Arc::new(Mutex::new(journal));
+        let hands = Hands::new(journal, policy, bring_out, commands, wait);
         Ok(drive(state, hands, questions))
     }
 
@@ -234,12 +241,15 @@ fn sent(id: rules::RequestId) -> RequestId {
 /// What a task reports when it is over.
 enum Report {
     Event(rules::Event),
+    /// The commits are out, and the user has the one of this push or not.
+    Brought {
+        number: u64,
+        has_it: bool,
+    },
     /// The disk was asked about a command.
     Looked {
-        question: Box<CommandQuestion>,
+        number: u64,
         found: Result<HostCommand, Refusal>,
-        /// The number of aborts when it was asked for.
-        aborts: u64,
     },
     Ran {
         id: rules::RequestId,
@@ -280,6 +290,8 @@ enum Waiting {
 
 struct Open {
     waiting: Waiting,
+    /// The user can look at it. Always true for a host.
+    has_it: bool,
     approved: bool,
     /// The timer, and the wait for the client to leave.
     watches: Vec<AbortHandle>,
@@ -289,12 +301,16 @@ struct Open {
 struct Hands {
     journal: Arc<Mutex<Journal>>,
     policy: Arc<Mutex<Policy>>,
+    bring_out: BringOut,
     commands: Arc<Commands>,
     wait: Duration,
-    /// How often everything was aborted.
-    aborts: u64,
-    /// The request that is being submitted in this very step.
-    asking: Option<Request>,
+    /// Pushes and commands that nobody is asked about yet, because their commits are on the way
+    /// out or the program is being looked up. The proxy lets a few in at a time.
+    preparing: BTreeMap<u64, Request>,
+    /// The number of the last one.
+    prepared: u64,
+    /// The request that is being submitted in this very step, and whether the user can look at it.
+    asking: Option<(Request, bool)>,
     open: BTreeMap<rules::RequestId, Open>,
     /// With the wait for the UI to leave.
     uis: BTreeMap<UiId, (mpsc::Sender<Event>, AbortHandle)>,
@@ -337,9 +353,10 @@ async fn run(
                     rules::Event::Answered { ui, id, unknown, answer }
                 }
                 Command::Abort(done) => {
-                    // Those that are being looked for hear of it when they are found.
-                    hands.aborts += 1;
                     while let Ok(question) = questions.try_recv() {
+                        refuse(question, STOPPED);
+                    }
+                    for (_, question) in std::mem::take(&mut hands.preparing) {
                         refuse(question, STOPPED);
                     }
                     let ids: Vec<rules::RequestId> = hands.open.keys().copied().collect();
@@ -351,7 +368,7 @@ async fn run(
                     continue;
                 }
             },
-            Some(question) = questions.recv() => match hands.submit(question) {
+            Some(question) = questions.recv() => match hands.prepare(question) {
                 Some(event) => event,
                 None => continue,
             },
@@ -393,15 +410,18 @@ impl Hands {
     fn new(
         journal: Arc<Mutex<Journal>>,
         policy: Arc<Mutex<Policy>>,
+        bring_out: BringOut,
         commands: Commands,
         wait: Duration,
     ) -> Self {
         Self {
             journal,
             policy,
+            bring_out,
             commands: Arc::new(commands),
             wait,
-            aborts: 0,
+            preparing: BTreeMap::new(),
+            prepared: 0,
             asking: None,
             open: BTreeMap::new(),
             uis: BTreeMap::new(),
@@ -434,26 +454,42 @@ impl Hands {
         rules::Event::UiAttached(ui)
     }
 
-    /// `None` if the disk has to be asked first.
-    fn submit(&mut self, question: Request) -> Option<rules::Event> {
-        let (action, question) = match question {
-            Request::Push(held) => (Action::Push(held.push().clone()), Request::Push(held)),
-            Request::Host(question) => {
-                let action = Action::OpenHost(question.host().clone());
-                (action, Request::Host(question))
+    /// Looks at what a question is about before anyone is asked. `None` if that takes a while: a
+    /// report of it comes later.
+    fn prepare(&mut self, question: Request) -> Option<rules::Event> {
+        self.prepared += 1;
+        let number = self.prepared;
+        match &question {
+            Request::Host(host) => {
+                let action = Action::OpenHost(host.host().clone());
+                return Some(self.submit(question, action, true));
             }
-            Request::Command(question) => {
-                let (commands, aborts) = (Arc::clone(&self.commands), self.aborts);
-                self.tasks.spawn_blocking(move || Report::Looked {
-                    found: commands.find(question.request()),
-                    question: Box::new(question),
-                    aborts,
+            Request::Push(held) => {
+                let commit = held.push().new_id().to_string();
+                let bring_out = Arc::clone(&self.bring_out);
+                self.tasks.spawn(async move {
+                    let has_it = spawn_blocking(move || bring_out(&commit)).await;
+                    Report::Brought {
+                        number,
+                        has_it: has_it.unwrap_or_default(),
+                    }
                 });
-                return None;
             }
-        };
-        self.asking = Some(question);
-        Some(rules::Event::Submitted(action))
+            Request::Command(command) => {
+                let (commands, request) = (Arc::clone(&self.commands), command.request().clone());
+                self.tasks.spawn_blocking(move || Report::Looked {
+                    number,
+                    found: commands.find(&request),
+                });
+            }
+        }
+        self.preparing.insert(number, question);
+        None
+    }
+
+    fn submit(&mut self, question: Request, action: Action, has_it: bool) -> rules::Event {
+        self.asking = Some((question, has_it));
+        rules::Event::Submitted(action)
     }
 
     /// What the state machine has to know about the end of a task.
@@ -468,24 +504,29 @@ impl Hands {
                 }
                 Some(event)
             }
-            Report::Looked {
-                question, aborts, ..
-            } if aborts != self.aborts => {
-                refuse(Request::Command(*question), STOPPED);
-                None
+            // Nothing is there after an abort.
+            Report::Brought { number, has_it } => {
+                let Request::Push(held) = self.preparing.remove(&number)? else {
+                    return None;
+                };
+                let action = Action::Push(held.push().clone());
+                Some(self.submit(Request::Push(held), action, has_it))
             }
-            Report::Looked {
-                question, found, ..
-            } => match found {
-                Ok(command) => {
-                    self.asking = Some(Request::Command(*question));
-                    Some(rules::Event::Submitted(Action::HostCommand(command)))
+            Report::Looked { number, found } => {
+                let Request::Command(question) = self.preparing.remove(&number)? else {
+                    return None;
+                };
+                match found {
+                    Ok(command) => {
+                        let action = Action::HostCommand(command);
+                        Some(self.submit(Request::Command(question), action, true))
+                    }
+                    Err(refusal) => {
+                        not_run(&question.requester(), &refusal);
+                        None
+                    }
                 }
-                Err(refusal) => {
-                    not_run(&question.requester(), &refusal);
-                    None
-                }
-            },
+            }
             Report::Ran { id, ended } => {
                 let outcome = ended.outcome;
                 if let Some(Waiting::Command {
@@ -556,10 +597,12 @@ impl Hands {
                 unknown,
                 unanswered,
             } => {
+                let has_it = self.open.get(&id).is_none_or(|open| open.has_it);
+                let unseen = (!has_it).then(|| NOT_BROUGHT.to_owned());
                 let question = Question {
                     id: sent(id),
                     what: what(&action),
-                    warnings: warnings(&action),
+                    warnings: unseen.into_iter().chain(warnings(&action)).collect(),
                     unknown,
                     unanswered: unanswered.map(|settlement| ending(settlement, String::new())),
                     hold: action.hold(),
@@ -651,7 +694,7 @@ impl Hands {
     }
 
     fn respond(&mut self, reply: Reply) {
-        let Some(request) = self.asking.take() else {
+        let Some((request, has_it)) = self.asking.take() else {
             return;
         };
         match (reply, request) {
@@ -664,6 +707,7 @@ impl Hands {
                 };
                 let open = Open {
                     waiting,
+                    has_it,
                     approved: false,
                     watches: Vec::new(),
                 };
@@ -678,6 +722,7 @@ impl Hands {
                 let host = question.host().clone();
                 let open = self.open.entry(id).or_insert_with(|| Open {
                     waiting: Waiting::Host(host, Vec::new()),
+                    has_it,
                     approved: false,
                     watches: Vec::new(),
                 });
@@ -696,6 +741,7 @@ impl Hands {
                 };
                 let open = Open {
                     waiting,
+                    has_it,
                     approved: false,
                     watches: Vec::new(),
                 };

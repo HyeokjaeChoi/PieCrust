@@ -25,7 +25,7 @@ async fn session(directory: PathBuf) {
     let root = fs::read(directory.join("root")).unwrap();
     let (questions, asked) = mpsc::channel(4);
     let github = (github.parse().unwrap(), &root[..]);
-    let session = start(&directory, github, questions, asked, WAIT).await;
+    let session = start(&directory, github, questions, asked, there(), WAIT).await;
     let mut ui = session.approvals.attach().await;
     let say = |what: String| writeln!(io::stdout(), "\nchild: {what}").unwrap();
     let (tell, mut told) = mpsc::channel(4);

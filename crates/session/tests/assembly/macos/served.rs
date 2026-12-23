@@ -20,7 +20,8 @@ use super::fixture::{
 use super::git::Machine;
 use super::ui::{Home, Ui, told, words};
 
-const COMMIT: &str = "git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m";
+pub(crate) const COMMIT: &str =
+    "git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m";
 
 /// Commits, and then goes on until the session ends.
 fn commits_and_stays(subject: &str) -> Reply {
@@ -81,7 +82,7 @@ impl Home {
     }
 }
 
-fn signal(process: &mut Child, name: &str) -> Tried {
+pub(crate) fn signal(process: &mut Child, name: &str) -> Tried {
     let id = process.id().to_string();
     outside("/bin/kill", &[name, &id], "/".as_ref())?;
     process.wait().map(drop).map_err(said)

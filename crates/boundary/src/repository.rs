@@ -39,12 +39,12 @@ const ANSWER_LIMIT: u64 = 512 << 20;
 const STORES: usize = 64;
 /// For every run. The command line wins over every file, so the repository's own settings, or
 /// a file in the workspace that they include, cannot name a program for these.
-const SETTINGS: [&str; 5] = [
+const SETTINGS: [&str; 4] = [
     "core.hooksPath=/dev/null",
-    "core.fsmonitor=false",
+    // Older versions take every word for the name of a program.
+    "core.fsmonitor=",
     "gc.auto=0",
     "maintenance.auto=false",
-    "fetch.fsckObjects=true",
 ];
 
 /// The repository of a workspace.
@@ -132,9 +132,8 @@ fn command(program: &Path, directory: &Path, git_dir: &Path, arguments: &[&str])
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_ATTR_NOSYSTEM", "1"),
-            // A bundle on disk counts as `file`. Every other protocol is closed, also to a
-            // repository that would fetch a missing object by itself.
-            ("GIT_ALLOW_PROTOCOL", "file"),
+            // None is allowed: a repository could fetch a missing object by itself.
+            ("GIT_ALLOW_PROTOCOL", ""),
             ("GIT_NO_LAZY_FETCH", "1"),
             ("GIT_NO_REPLACE_OBJECTS", "1"),
             ("GIT_OPTIONAL_LOCKS", "0"),
@@ -150,7 +149,7 @@ fn command(program: &Path, directory: &Path, git_dir: &Path, arguments: &[&str])
     command
 }
 
-/// Ends git and what it has started: a `fetch` leaves the work to others.
+/// Ends git and what it has started.
 fn kill(git: &mut Child) -> io::Result<()> {
     // Nobody else gets the number of the group before git has been waited for.
     let group = format!("-{}", git.id());
@@ -331,7 +330,7 @@ impl Host {
             until: Instant::now() + START_TIME,
         };
         let version = host.run(&["version"])?.line().map_err(problem)?;
-        if !checks_bundles(&version) {
+        if !new_enough(&version) {
             return Err(Unusable::Without(WithoutGit::OldGit(version)));
         }
         host.format = host
@@ -408,9 +407,10 @@ impl Host {
         directory: &Path,
         git_dir: &Path,
         arguments: &[&str],
+        input: Stdio,
     ) -> Result<Answer, String> {
         let command = command(&self.program, directory, git_dir, arguments);
-        answer(command, Stdio::null(), self.until).map_err(problem)
+        answer(command, input, self.until).map_err(problem)
     }
 
     /// The commit that a name leads to, if there is one.
@@ -581,7 +581,7 @@ impl Host {
     fn index(&self, directory: &Path, start: &str) -> Result<(), String> {
         let ours = directory.join("index");
         let read = |arguments: &[&str]| {
-            self.run_elsewhere(Path::new("/"), directory, arguments)?
+            self.run_elsewhere(Path::new("/"), directory, arguments, Stdio::null())?
                 .line()
                 .map(drop)
                 .map_err(problem)
@@ -664,10 +664,6 @@ impl Host {
     pub(crate) fn empty(&self, directory: &Path) -> Result<(), String> {
         self.layout(directory, "\tbare = true\n", "")?;
         write(&directory.join("HEAD"), b"ref: refs/heads/none\n")?;
-        if let Some(start) = &self.start {
-            let refs = format!("{start} refs/start\n");
-            write(&directory.join("packed-refs"), refs.as_bytes())?;
-        }
         self.borrow_objects(directory)
     }
 
@@ -706,16 +702,16 @@ impl Host {
     }
 }
 
-/// Whether `fetch.fsckObjects` holds for a bundle in this version of git. The release notes do not
-/// say so, but `transport.c` hands it on since 2.46.0, and not yet in 2.45.
-fn checks_bundles(version: &str) -> bool {
+/// Whether this version of git does all that is asked of it here. `update-ref --stdin` answers at
+/// once since 2.34, and [`Host::hold`] waits for the answer. `GIT_CONFIG_GLOBAL` is from 2.32.
+fn new_enough(version: &str) -> bool {
     let number = |text: &str| text.parse::<u32>().ok();
     let mut numbers = version
         .strip_prefix("git version ")
         .into_iter()
         .flat_map(|version| version.split(|c: char| !c.is_ascii_digit()))
         .map(number);
-    (numbers.next().flatten(), numbers.next().flatten()) >= (Some(2), Some(46))
+    (numbers.next().flatten(), numbers.next().flatten()) >= (Some(2), Some(34))
 }
 
 /// What git found out about the disk when the repository was made, and how the user wants the
@@ -772,29 +768,29 @@ fn place(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::checks_bundles;
+    use super::new_enough;
 
     #[test]
     fn cp04_old_git_is_trusted_with_the_commits_of_a_session() {
         for old in [
-            "git version 2.39.5 (Apple Git-154)",
-            "git version 2.43.0",
-            "git version 2.45.4",
+            "git version 2.24.3 (Apple Git-128)",
+            "git version 2.33.8",
             "git version 1.99.0",
             "git version 2",
             "git version ",
             "2.54.0",
             "",
         ] {
-            assert!(!checks_bundles(old), "{old:?}");
+            assert!(!new_enough(old), "{old:?}");
         }
         for new in [
-            "git version 2.46.0",
+            "git version 2.34.1",
+            "git version 2.39.5 (Apple Git-154)",
             "git version 2.54.0 (Apple Git-157)",
             "git version 2.100.0.windows.1",
             "git version 3.0.0",
         ] {
-            assert!(checks_bundles(new), "{new:?}");
+            assert!(new_enough(new), "{new:?}");
         }
     }
 }

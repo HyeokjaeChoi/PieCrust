@@ -29,6 +29,8 @@ macro_rules! tests {
 
 tests! {
     approvals:
+        cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
+        cp03_killed_session_process_hides_a_push_or_repeats_it
         cp11_answer_goes_over_a_link_that_did_not_bring_the_question
         cp11_question_or_its_answer_reaches_only_some_uis;
     bring_out:
@@ -41,9 +43,11 @@ tests! {
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
         cp04_commit_takes_over_a_file_that_the_sandbox_closes
+        cp04_file_in_place_of_a_folder_takes_a_closed_file_away
+        cp04_tree_with_a_name_that_git_refuses_is_brought_out
         cp04_commit_of_the_user_at_the_same_moment_is_taken_back
         cp04_git_that_is_stopped_leaves_its_helpers_at_work
-        cp04_git_that_does_not_check_a_bundle_is_used
+        cp04_git_too_old_for_bringing_commits_out_is_used
         cp04_name_of_a_branch_speaks_for_piecrust
         cp04_submodule_link_is_brought_out
         cp04_bringing_commits_out_runs_code_on_the_host
