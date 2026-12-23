@@ -857,10 +857,7 @@ fn cp04_command_for_a_kept_commit_holds_a_name_from_inside() {
     };
     assert_eq!(kept(false).look(), "git log -p HEAD..0c");
     assert_eq!(kept(false).take(), "git merge 0c");
-    assert_eq!(
-        kept(true).look(),
-        "git stash show -p --include-untracked 0c"
-    );
+    assert_eq!(kept(true).look(), "git stash show -p -u 0c");
     assert_eq!(kept(true).take(), "git stash apply 0c");
 }
 

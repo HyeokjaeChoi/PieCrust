@@ -15,8 +15,8 @@ pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 #[cfg(feature = "tooling")]
 pub(crate) use icons::planned;
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, BOX, COLUMNS, FILE_DIFF, MORE, SHIELD, SIDEBAR, STOP,
-    WARNING, WRITE,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF, MORE,
+    PULL_REQUEST, SHIELD, SIDEBAR, STOP, WARNING, WRITE,
 };
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, disclosure, floating, grip, icon_button, keycaps, label,

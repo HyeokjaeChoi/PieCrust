@@ -1,4 +1,5 @@
 use piecrust_client::approval::{Ending, Event as Decision};
+use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 
 use super::*;
 
@@ -246,6 +247,118 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     assert!(!ui.shows("macOS Seatbelt"));
 }
 
+fn git(found: Result<Box<Git>, Text>) -> Update {
+    Update::Found(Ask::Git, Found::Git(found))
+}
+
+/// A push is on this page as it is in the journal, whatever a commit calls itself.
+#[test]
+fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
+    // High enough to build all of it.
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    ui.chord(
+        Key::Command('b'),
+        Mods {
+            shift: true,
+            ..COMMAND
+        },
+    );
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Git)]);
+    assert!(ui.shows("읽는 중"));
+    ui.update(git(Err(Text::new("git 저장소가 아닙니다"))));
+    assert!(ui.shows("git 저장소가 아닙니다"));
+    assert!(!ui.names("button").contains(&"커밋 요청".into()));
+    ui.update(git(Ok(Box::default())));
+    assert!(ui.shows("만든 commit이 없습니다") && ui.shows("승인한 push가 없습니다"));
+
+    let mut known = fixtures::git();
+    known.stuck = Some(Text::new("submodule link"));
+    known.cut = Some(Text::new("commit이 더 있습니다"));
+    known.more_kept = 251;
+    ui.update(git(Ok(Box::new(known.clone()))));
+    let mut lines = known.standing();
+    lines.extend(known.commits.iter().map(ToString::to_string));
+    lines.extend(known.pushes.iter().map(ToString::to_string));
+    lines.extend(
+        known
+            .kept
+            .iter()
+            .flat_map(|kept| [kept.look(), kept.take()]),
+    );
+    lines.extend(known.rest());
+    let seen = ui.texts();
+    for line in lines {
+        assert!(seen.contains(&line), "{line}: {seen:#?}");
+    }
+    for part in ["submodule link", "commit이 더 있습니다", "보관한 까닭"] {
+        assert!(seen.iter().any(|line| line.contains(part)), "{part}");
+    }
+    assert_eq!(ui.sent(), []);
+    // What the run made comes out after it, and only then says PieCrust so.
+    for event in [Event::RunSettled, Event::Announced("꺼냈습니다".into())] {
+        ui.events([event]);
+        assert!(ui.sent().contains(&Command::Ask(Ask::Git)));
+    }
+    ui.update(attached(2, "~/work/site", Session::default()));
+    assert!(!ui.shows("origin/main"));
+}
+
+#[test]
+fn cp12_gui_button_of_the_git_panel_sends_or_loses_something() {
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.write("쓰던 글");
+        for (name, prompt) in [
+            ("커밋 요청", ASK_FOR_A_COMMIT),
+            ("PR에 쓸 글 요청", ASK_FOR_A_PR),
+        ] {
+            // Beside the conversation it is still open.
+            if !ui.names("button").contains(&name.into()) {
+                ui.chord(
+                    Key::Command('b'),
+                    Mods {
+                        shift: true,
+                        ..COMMAND
+                    },
+                );
+                ui.update(git(Ok(Box::new(fixtures::git()))));
+            }
+            drop(ui.sent());
+            ui.click("button", name);
+            // It is there to be changed, behind what was there, and the keyboard is with it.
+            ui.write("!");
+            let draft = format!("쓰던 글\n{prompt}!");
+            assert!(ui.shows(&draft), "{:#?}", ui.texts());
+            assert_eq!(ui.sent(), []);
+            ui.chord(Key::Command('a'), COMMAND);
+            ui.write("쓰던 글");
+        }
+    }
+}
+
+/// What the user runs is what the page shows.
+#[test]
+fn cp04_gui_copies_another_command_than_the_shown_one() {
+    let mut known = fixtures::git();
+    known.commits.clear();
+    known.kept.truncate(1);
+    for dark in [false, true] {
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        let clipboard = clipboard::memory();
+        ui.window.use_clipboard(&clipboard);
+        ui.click("button", "브랜치");
+        ui.update(git(Ok(Box::new(known.clone()))));
+        assert_eq!(faint(&ui), [""; 0], "dark {dark}");
+        for (name, command) in [
+            ("살펴보는 명령 복사", known.kept[0].look()),
+            ("가져오는 명령 복사", known.kept[0].take()),
+        ] {
+            ui.click("button", name);
+            assert_eq!(clipboard.text().unwrap().as_str(), command);
+        }
+    }
+}
+
 #[test]
 fn cp12_gui_escape_stops_work_that_is_out_of_sight() {
     for size in [USUAL, SMALL] {
@@ -413,41 +526,42 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         assert!(ui.shows("지금 열린 세션"));
         ui.click("button", "작업 3단계, 실패 1");
         ui.click("button", "더 보기");
+        assert!(ui.texts().len() > 40);
+        assert_eq!(faint(&ui), [""; 0], "dark {dark}");
         let elements = ui.window.elements();
-        // Everything below, from the window up. Its tints are translucent.
-        let ground = |path: &str| {
-            let mut below: Vec<_> = elements
-                .iter()
-                .filter(|other| path == other.path || path.starts_with(&format!("{}/", other.path)))
-                .collect();
-            below.sort_by_key(|other| other.path.len());
-            below
-                .into_iter()
-                .map(|other| other.fill)
-                .reduce(|below, top| over(top, below))
-                .unwrap()
-        };
-        let (mut checked, mut faint) = (0, Vec::new());
-        for element in elements.iter().filter(|element| element.text.is_some()) {
-            let ratio = contrast(element.text_color.unwrap(), ground(&element.path));
-            if ratio < 4.5 {
-                faint.push((ratio, &element.path, &element.text));
-            }
-            checked += 1;
-        }
-        assert!(checked > 40);
-        assert!(faint.is_empty(), "dark {dark}: {faint:#?}");
         // The frame of the input has its role too, and the border.
         let edges: Vec<f32> = elements
             .iter()
             .filter(|element| element.role == "textbox")
-            .filter_map(|element| Some(contrast(element.border_color?, ground(&element.path))))
+            .filter_map(|element| Some(contrast(element.border_color?, ground(&ui, &element.path))))
             .collect();
         assert!(
             !edges.is_empty() && edges.iter().all(|edge| *edge >= 3.0),
             "{edges:?}"
         );
     }
+}
+
+/// Everything below, from the window up. Its tints are translucent.
+fn ground(ui: &Ui, path: &str) -> Color {
+    let mut below = ui.window.elements();
+    below.retain(|other| path == other.path || path.starts_with(&format!("{}/", other.path)));
+    below.sort_by_key(|other| other.path.len());
+    let fills = below.into_iter().map(|other| other.fill);
+    fills.reduce(|below, top| over(top, below)).unwrap()
+}
+
+/// The words that are hard to read on what is under them.
+fn faint(ui: &Ui) -> Vec<String> {
+    let mut faint = Vec::new();
+    for element in ui.window.elements() {
+        let Some(text) = element.text else { continue };
+        let ratio = contrast(element.text_color.unwrap(), ground(ui, &element.path));
+        if ratio < 4.5 {
+            faint.push(format!("{ratio} {} {text}", element.path));
+        }
+    }
+    faint
 }
 
 /// The input is the only one with this name. Its frame has the role too.

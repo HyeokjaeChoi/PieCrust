@@ -34,6 +34,51 @@ impl Sourced for Git {
     const SOURCE: Source = Source::Outside;
 }
 
+/// Over the kept commits.
+pub const KEPT: &str = "먼저 살펴보고 저장소에서 가져오는 명령을 실행하세요. 샌드박스가 막는 \
+    파일이 들어 있을 수 있습니다.";
+
+impl Git {
+    /// Where the repository is: one line about the branch, and one about its upstream.
+    pub fn standing(&self) -> Vec<String> {
+        let head = self.head.as_ref().map(short);
+        let Some(branch) = &self.branch else {
+            let head = head.unwrap_or("모름");
+            return vec![format!("branch 없이 {head}에 있습니다 (detached HEAD)")];
+        };
+        let branch = branch.as_str();
+        let at = match head {
+            Some(head) => format!("{branch} · {head}"),
+            None => format!("{branch} · 아직 commit이 없습니다"),
+        };
+        let upstream = match &self.upstream {
+            None => "따라가는 원격 branch가 없습니다".to_owned(),
+            Some(Upstream { name, apart }) => {
+                let apart = match apart {
+                    None => "이제 없습니다".to_owned(),
+                    Some((0, 0)) => "같습니다".to_owned(),
+                    Some((ahead, 0)) => format!("{ahead}개 앞섬"),
+                    Some((0, behind)) => format!("{behind}개 뒤처짐"),
+                    Some((ahead, behind)) => format!("{ahead}개 앞섬, {behind}개 뒤처짐"),
+                };
+                format!("{}: {apart} (마지막 fetch 기준)", name.as_str())
+            }
+        };
+        vec![at, upstream]
+    }
+
+    /// Where the rest of the kept commits is.
+    pub fn rest(&self) -> Option<String> {
+        let more = self.more_kept;
+        (more > 0).then(|| format!("{more}개 더 있습니다: git for-each-ref refs/piecrust/"))
+    }
+}
+
+/// The beginning of an id, for a line that is no command.
+fn short(id: &Text) -> &str {
+    id.as_str().get(..10).unwrap_or(id.as_str())
+}
+
 /// The branch that the user's branch follows, as the last fetch of the user left it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +113,13 @@ pub enum Place {
     Session,
 }
 
+impl fmt::Display for Commit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} · {}", short(&self.id), self.place)?;
+        f.write_str(if self.pushed { " · push됨" } else { "" })
+    }
+}
+
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -96,6 +148,17 @@ impl Sourced for Wrote {
 }
 
 impl Wrote {
+    /// The files that it changes, in one line.
+    pub fn changed(&self) -> String {
+        let files: Vec<&str> = self.files.iter().map(Text::as_str).collect();
+        let files = files.join(", ");
+        match (files.is_empty(), self.more_files) {
+            (true, _) => "바뀐 파일 없음".to_owned(),
+            (false, 0) => files,
+            (false, more) => format!("{files} 외 {more}개"),
+        }
+    }
+
     /// How long ago that was at this second since 1970.
     pub fn age(&self, now: u64) -> String {
         let minutes = now.saturating_sub(self.time) / 60;
@@ -122,11 +185,23 @@ pub struct Kept {
     pub wrote: Wrote,
 }
 
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let whose = if self.ours {
+            "이 세션"
+        } else {
+            "이전 세션"
+        };
+        write!(f, "{} · {whose}", short(&self.id))?;
+        f.write_str(if self.stash { " · stash" } else { "" })
+    }
+}
+
 impl Kept {
     /// What to look at first: the commits may hold a file that a sandbox closes.
     pub fn look(&self) -> String {
         match self.stash {
-            true => format!("git stash show -p --include-untracked {}", self.id.as_str()),
+            true => format!("git stash show -p -u {}", self.id.as_str()),
             false => format!("git log -p HEAD..{}", self.id.as_str()),
         }
     }
@@ -149,6 +224,14 @@ pub struct Push {
     pub branch: Text,
     pub id: Text,
     pub ended: Pushed,
+}
+
+impl fmt::Display for Push {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (repository, branch) = (self.repository.as_str(), self.branch.as_str());
+        let id = short(&self.id);
+        write!(f, "{} · {id} · {repository} · {branch}", self.ended)
+    }
 }
 
 /// What the journal of the approvals says about a push.

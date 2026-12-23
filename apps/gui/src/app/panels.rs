@@ -8,6 +8,7 @@
 
 mod changes;
 mod environment;
+mod git;
 mod sessions;
 
 use std::cell::Cell;
@@ -60,13 +61,19 @@ pub(super) struct Place {
 }
 
 /// In the order of their icons.
-pub(super) static PANELS: &[Panel] = &[sessions::PANEL, changes::PANEL, environment::PANEL];
+pub(super) static PANELS: &[Panel] = &[
+    sessions::PANEL,
+    changes::PANEL,
+    environment::PANEL,
+    git::PANEL,
+];
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
     changes: Diff,
     environment: environment::Page,
+    git: git::Page,
 }
 
 impl Beside {
@@ -74,6 +81,7 @@ impl Beside {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
             Found::Environment(found) => self.environment.0 = Some(found),
+            Found::Git(found) => self.git.arrived(found),
         }
     }
 }
@@ -285,9 +293,9 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, sessions};
+    use super::{El, Icon, Panel, Side, Sign, changes, environment, git, sessions};
     use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, BRANCH, FOLDERS, PLUG, TERMINAL};
+    use crate::shared::kit::planned::{BOOK, FOLDERS, PLUG, TERMINAL};
 
     const fn panel(
         id: &'static str,
@@ -317,7 +325,7 @@ pub(super) mod planned {
             ..changes::PANEL
         },
         environment::PANEL,
-        panel("git", "브랜치", &BRANCH, "B"),
+        git::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
             ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")

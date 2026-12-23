@@ -243,8 +243,9 @@ impl App {
             }
             Update::Found(_, found) => self.found(found),
             Update::Event(event) => {
-                // The run may have changed what is on the page.
-                if event == Event::RunSettled {
+                // The run may have changed what is on the page, and so may what PieCrust did
+                // after it and tells of.
+                if matches!(event, Event::RunSettled | Event::Announced(_)) {
                     self.look();
                 }
                 let reported = matches!(event, Event::Reported(_));
@@ -597,6 +598,11 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Write(prompt) => {
+                self.chat.returned(prompt);
+                self.page = Page::Chat;
+                self.changed = true;
+            }
             Reply::Leave => {
                 self.page = Page::Chat;
                 self.changed = true;

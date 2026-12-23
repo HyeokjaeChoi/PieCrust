@@ -215,7 +215,7 @@ impl App {
                 self.looks_around = self.desk.is_new();
             }
             Update::Event(event) => {
-                let settled = event == Event::RunSettled;
+                let settled = matches!(event, Event::RunSettled | Event::Announced(_));
                 let named = matches!(event, Event::UserMessage(_)) && self.chat.title().is_none();
                 // Something new came or changed its state. Text that grows does not move.
                 if !matches!(event, Event::BlockGrew { .. } | Event::ToolOutput { .. }) {
@@ -231,7 +231,8 @@ impl App {
                 if named || ended {
                     self.list();
                 }
-                // The run may have changed what is on the page.
+                // The run may have changed what is on the page, and so may what PieCrust did after
+                // it and tells of.
                 if settled {
                     self.read_again();
                 }
@@ -313,6 +314,11 @@ impl App {
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
             Request::List => self.list(),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
+            Request::Write(prompt) => {
+                self.chat.returned(prompt);
+                self.go_back(tx);
+                chat::focus(tx);
+            }
             Request::Leave => drop(self.go_back(tx)),
             Request::Answer(answer) => {
                 self.decide(answer);

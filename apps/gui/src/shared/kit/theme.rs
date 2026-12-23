@@ -98,6 +98,8 @@ pub(crate) const FEW_STEPS: usize = 2;
 pub(crate) const EMPTY_BELOW: f32 = 1.2;
 /// The line between two pages.
 pub(crate) const HAIR: f32 = 1.0;
+/// The line before words that come from the sandbox, among words that do not.
+pub(crate) const QUOTE: f32 = 2.0;
 /// The least width of the menu.
 pub(crate) const MENU: f32 = 208.0;
 /// This far from the end the way back to it shows.

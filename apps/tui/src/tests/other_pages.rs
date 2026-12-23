@@ -1,6 +1,7 @@
 //! The list of sessions and the diff.
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_client::{Ask, Changes, Command, Environment, Found, Open, Update, approval};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
@@ -52,6 +53,89 @@ fn cp15_environment_is_not_there_or_out_of_date() {
     assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
     ui.ctrl('g');
     assert!(ui.screen().contains("새 대화입니다"), "{}", ui.screen());
+}
+
+fn git(found: Result<Box<Git>, Text>) -> Update {
+    Update::Found(Ask::Git, Found::Git(found))
+}
+
+/// A push is on this page as it is in the journal, whatever a commit calls itself.
+#[test]
+fn cp03_git_page_hides_a_result_or_shows_an_old_one() {
+    let mut ui = Ui::new(100, 24);
+    ui.ctrl('r');
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Git)]);
+    assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+    ui.update(git(Err(Text::new("git 저장소가 아닙니다"))));
+    assert!(ui.screen().contains("아닙니다"), "{}", ui.screen());
+    ui.update(git(Ok(Box::default())));
+    let none = ui.screen();
+    assert!(none.contains("만든 commit이 없습니다") && none.contains("승인한 push가 없습니다"));
+
+    let mut known = fixtures::git();
+    known.stuck = Some(Text::new("submodule link"));
+    known.cut = Some(Text::new("commit이 더 있습니다"));
+    known.more_kept = 251;
+    // It says of itself what only we may say.
+    let fake = known.commits[1].to_string();
+    known.commits[0].wrote.subject = Text::new(&fake);
+    ui.update(git(Ok(Box::new(known.clone()))));
+    let mut seen = ui.rows();
+    while ui.screen().contains("아래로") {
+        ui.key(KeyCode::Down, NONE);
+        seen.extend(ui.rows());
+    }
+    let mut lines = known.standing();
+    lines.extend(known.commits.iter().map(ToString::to_string));
+    lines.extend(known.pushes.iter().map(ToString::to_string));
+    lines.extend(
+        known
+            .kept
+            .iter()
+            .flat_map(|kept| [kept.look(), kept.take()]),
+    );
+    lines.extend(known.rest());
+    for line in lines {
+        assert!(seen.contains(&format!("  {line}")), "{line}:\n{seen:#?}");
+    }
+    for part in [
+        "submodule link",
+        "commit이 더 있습니다",
+        "보관한 까닭",
+        &format!("  │ {fake}"),
+    ] {
+        assert!(seen.iter().any(|line| line.contains(part)), "{part}");
+    }
+    assert_eq!(ui.sent(), []);
+    // What the run made comes out after it, and only then says PieCrust so.
+    for event in [Event::RunSettled, Event::Announced("꺼냈습니다".into())] {
+        ui.events([event]);
+        assert_eq!(ui.sent(), [Command::Ask(Ask::Git)]);
+    }
+}
+
+#[test]
+fn cp12_key_of_the_git_page_sends_or_loses_something() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("쓰던 글");
+    let pull_request = (KeyCode::Char('p'), CTRL);
+    for ((key, with), prompt) in [
+        ((KeyCode::Enter, NONE), ASK_FOR_A_COMMIT),
+        (pull_request, ASK_FOR_A_PR),
+    ] {
+        ui.ctrl('r');
+        // Before there is an answer there is nothing to ask for.
+        ui.key(key, with);
+        assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+        ui.update(git(Ok(Box::new(fixtures::git()))));
+        assert_eq!(ui.sent(), [Command::Ask(Ask::Git)]);
+        ui.key(key, with);
+        assert_eq!(ui.sent(), []);
+        ui.key(KeyCode::Enter, NONE);
+        let draft = format!("쓰던 글\n{prompt}");
+        assert_eq!(ui.sent(), [Command::Submit(draft)]);
+        ui.write("쓰던 글");
+    }
 }
 
 #[test]

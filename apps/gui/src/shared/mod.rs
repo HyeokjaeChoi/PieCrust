@@ -58,6 +58,8 @@ pub(crate) enum Request {
     List,
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
+    /// This into the input, behind what is there. The user sends it or not.
+    Write(&'static str),
     /// Back to the conversation.
     Leave,
     /// Answer the question on the screen.

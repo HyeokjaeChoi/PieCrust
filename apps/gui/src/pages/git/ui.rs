@@ -1,0 +1,218 @@
+use std::rc::Rc;
+
+use piecrust_client::git::{self, Commit, Git, Kept, Place, Push, Pushed, Wrote};
+use piecrust_core::Sourced;
+
+use super::model::{Page, Part};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
+use crate::shared::kit::{
+    COMMIT, COPY, El, GrowthSpec, Icon, Kit, PULL_REQUEST, ScrollSpec, Tx, boxed, col, el,
+    icon_button, paragraph, row, tag,
+};
+use crate::shared::panel::{Top, panel};
+use crate::shared::{Port, Request};
+
+pub(crate) const NAME: &str = "브랜치";
+const BODY: &str = "git body";
+
+pub(crate) fn focus(tx: &mut Tx) {
+    tx.focus(BODY, true);
+}
+
+pub(crate) fn view<S: 'static>(
+    page: &Page,
+    k: &Rc<Kit>,
+    port: Port<S, Page>,
+    covers: Option<f32>,
+) -> El {
+    let top = Top {
+        name: NAME,
+        summary: String::new(),
+        // Its first lines say it.
+        source: None,
+        covers,
+    };
+    // Without a repository there is nothing to ask for.
+    let works = page.git().is_some();
+    let asks = [
+        (&COMMIT, "커밋 요청", git::ASK_FOR_A_COMMIT),
+        (&PULL_REQUEST, "PR에 쓸 글 요청", git::ASK_FOR_A_PR),
+    ];
+    let asks = asks.into_iter().filter(|_| works);
+    let asks = asks.map(|(sign, name, prompt)| writes(k, port, sign, name, prompt));
+    let page_of_panel = panel(top, k, port.ask, asks);
+    let note = |words: &str| {
+        let words = paragraph(words, theme::UI, k.c.text_muted);
+        col().w_full().px(S4).py(S2).child(words)
+    };
+    let body = match &page.found {
+        None => note("저장소를 읽는 중입니다"),
+        Some(Err(why)) => note(why.as_str()),
+        Some(Ok(_)) => parts(page, k, port),
+    };
+    page_of_panel.child(
+        col()
+            .key(BODY)
+            .role("group")
+            .label("저장소의 상태")
+            .focusable(true)
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .pb(S4)
+            .scroll(ScrollSpec::default())
+            .scroll_edge_fade(theme::FADE)
+            .child(body),
+    )
+}
+
+/// A button that only writes into the input.
+fn writes<S: 'static>(
+    k: &Kit,
+    port: Port<S, Page>,
+    sign: &'static Icon,
+    name: &str,
+    prompt: &'static str,
+) -> El {
+    icon_button(k, sign, name)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Write(prompt), tx))
+        .build(k)
+}
+
+fn parts<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
+    let k = k.clone();
+    col()
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows::<S>(
+            page.parts.len(),
+            theme::MESSAGE_GUESS,
+            move |state, at| format!("{:?}", (port.get)(state).parts.get(at)).into(),
+            move |state, at| {
+                let page = (port.get)(state);
+                let part = page.git().zip(page.parts.get(at));
+                let part = part.and_then(|(git, part)| self::part::<S>(git, *part, page.now, &k));
+                part.map_or_else(el, |part| col().w_full().px(S4).child(part))
+            },
+        )
+        .virtual_rows_version(page.version)
+}
+
+fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
+    let muted = |words: &str| paragraph(words, theme::SMALL, k.c.text_muted);
+    let title = |words: &str, note: Option<&str>| {
+        let title = tag(words, theme::UI_STRONG, k.c.text_base);
+        col()
+            .w_full()
+            .gap(S1)
+            .pt(S5)
+            .pb(S1)
+            .child(title.role("heading").level(2))
+            .children(note.map(muted))
+    };
+    Some(match part {
+        Part::Standing => {
+            let mut lines = git.standing().into_iter();
+            let first = lines.next().unwrap_or_default();
+            col()
+                .w_full()
+                .gap(S1)
+                .child(muted(Git::SOURCE.label()))
+                // What the line before some of them means, too.
+                .child(quoted(k, muted(Wrote::SOURCE.label())))
+                .child(paragraph(first, theme::UI, k.c.text_base).mt(S3))
+                .children(lines.map(|line| muted(&line)))
+        }
+        Part::Stuck => {
+            let why = git.stuck.as_ref()?.as_str();
+            let words = format!("마지막 commit을 꺼내지 못했습니다: {why}");
+            paragraph(words, theme::SMALL, k.c.warning.fg).mt(S3)
+        }
+        Part::Commits => {
+            let none = git.commits.is_empty();
+            title(
+                "이 세션의 commit",
+                none.then_some("이 세션이 만든 commit이 없습니다"),
+            )
+        }
+        Part::Commit(at) => commit(git.commits.get(at)?, now, k),
+        Part::Cut => muted(git.cut.as_ref()?.as_str()).py(S2),
+        Part::Pushes => {
+            let none = git.pushes.is_empty();
+            title("이 세션의 push", none.then_some("승인한 push가 없습니다"))
+        }
+        Part::Push(at) => push(git.pushes.get(at)?, k),
+        Part::KeptOnes => title("따로 보관한 commit", Some(git::KEPT)),
+        Part::Kept(at) => kept::<S>(git.kept.get(at)?, now, k),
+        Part::Rest => muted(&git.rest()?).py(S2),
+    })
+}
+
+/// What a commit says of itself stands behind a line: whoever made it chose the words, and they
+/// may read like ours.
+fn quoted(k: &Kit, content: El) -> El {
+    col()
+        .w_full()
+        .gap(theme::HAIR)
+        .pl(S2)
+        .border_sides([0.0, 0.0, 0.0, theme::QUOTE], k.c.border_strong)
+        .child(content)
+}
+
+fn wrote(wrote: &Wrote, now: u64, k: &Kit) -> El {
+    let subject = paragraph(wrote.subject.as_str(), theme::UI, k.c.text_base);
+    let rest = format!("{} · {}", wrote.age(now), wrote.changed());
+    quoted(k, subject).child(paragraph(rest, theme::SMALL, k.c.text_muted))
+}
+
+fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
+    let color = match commit.place {
+        Place::Branch | Place::Session => k.c.text_muted,
+        Place::Kept(_) | Place::Loose => k.c.warning.fg,
+    };
+    let because = match &commit.place {
+        Place::Kept(Some(because)) => Some(format!("보관한 까닭: {}", because.as_str())),
+        _ => None,
+    };
+    col()
+        .w_full()
+        .py(S2)
+        .gap(S1)
+        .child(paragraph(commit.to_string(), theme::SMALL, color))
+        .children(because.map(|because| paragraph(because, theme::SMALL, k.c.text_muted)))
+        .child(wrote(&commit.wrote, now, k))
+}
+
+fn push(push: &Push, k: &Kit) -> El {
+    let color = match push.ended {
+        Pushed::Running | Pushed::Done | Pushed::NotSent => k.c.text_base,
+        Pushed::Refused | Pushed::Unknown => k.c.warning.fg,
+    };
+    paragraph(push.to_string(), theme::SMALL, color).py(S1)
+}
+
+fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
+    let command = |command: String, name: &str| {
+        let words = paragraph(command.clone(), theme::CODE, k.c.text_base);
+        let copy = icon_button(k, &COPY, name)
+            .press_on_return(true)
+            .on_press(move |_: &mut S, tx: &mut Tx| tx.copy(&*command));
+        row()
+            .w_full()
+            .gap(S1)
+            .child(words.grow(1.0))
+            .child(copy.build(k))
+    };
+    let commands = col()
+        .w_full()
+        .child(command(kept.look(), "살펴보는 명령 복사"))
+        .child(command(kept.take(), "가져오는 명령 복사"));
+    col()
+        .w_full()
+        .py(S2)
+        .gap(S1)
+        .child(paragraph(kept.to_string(), theme::SMALL, k.c.text_muted))
+        .child(wrote(&kept.wrote, now, k))
+        .child(boxed(k, commands).pr(S1))
+}
