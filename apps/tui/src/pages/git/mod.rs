@@ -49,6 +49,10 @@ fn line(words: impl Into<String>, style: Style) -> Line {
     }
 }
 
+fn plain(words: impl Into<String>) -> Line {
+    line(words, theme::PLAIN)
+}
+
 fn quoted(words: impl Into<String>) -> Line {
     Line {
         quoted: true,
@@ -65,18 +69,13 @@ impl Page {
     fn lines(&self) -> Vec<Line> {
         let git = match &self.found {
             None => return vec![line("저장소를 읽는 중입니다", theme::QUIET)],
-            Some(Err(why)) => return vec![line(why.as_str(), theme::PLAIN)],
+            Some(Err(why)) => return vec![plain(why.as_str())],
             Some(Ok(git)) => git,
         };
+        let mut lines: Vec<Line> = git.standing().into_iter().map(plain).collect();
         // What the line before some of them means, too.
-        let mut lines = vec![
-            line(Git::SOURCE.label(), theme::QUIET),
-            quoted(Wrote::SOURCE.label()),
-            line("", theme::PLAIN),
-        ];
-        for words in git.standing() {
-            lines.push(line(words, theme::PLAIN));
-        }
+        lines.push(line(Git::SOURCE.label(), theme::QUIET));
+        lines.push(quoted(Wrote::SOURCE.label()));
         if let Some(why) = &git.stuck {
             let words = format!(
                 "새 commit을 아직 저장소로 옮기지 못했습니다: {}",
@@ -86,20 +85,20 @@ impl Page {
         }
 
         let title = |lines: &mut Vec<Line>, words: &str, none: Option<&str>| {
-            lines.push(line("", theme::PLAIN));
+            lines.push(plain(""));
             lines.push(line(words, theme::STRONG));
             lines.extend(none.map(|none| line(none, theme::QUIET)));
         };
         let none = git.commits.is_empty();
         let none = none.then_some("이 세션이 만든 commit이 없습니다");
         title(&mut lines, "이 세션의 commit", none);
-        for commit in &git.commits {
-            lines.push(line(commit.to_string(), theme::PLAIN));
+        for (at, commit) in git.commits.iter().enumerate() {
+            self.wrote(at, &commit.wrote, &mut lines);
+            lines.push(line(commit.to_string(), theme::QUIET));
             if let Place::Kept(Some(because)) = &commit.place {
                 let because = format!("보관한 까닭: {}", because.as_str());
-                lines.push(line(because, theme::PLAIN));
+                lines.push(line(because, theme::QUIET));
             }
-            self.wrote(&commit.wrote, &mut lines);
         }
         if let Some(cut) = &git.cut {
             lines.push(line(cut.as_str(), theme::QUIET));
@@ -108,27 +107,34 @@ impl Page {
         let none = git.pushes.is_empty().then_some("승인한 push가 없습니다");
         title(&mut lines, "이 세션의 push", none);
         let pushes = git.pushes.iter();
-        lines.extend(pushes.map(|push| line(push.to_string(), theme::PLAIN)));
+        lines.extend(pushes.map(|push| plain(push.to_string())));
 
         if git.kept.is_empty() {
             return lines;
         }
         title(&mut lines, "따로 보관한 commit", Some(git::KEPT));
-        for kept in &git.kept {
-            lines.push(line(kept.to_string(), theme::PLAIN));
-            self.wrote(&kept.wrote, &mut lines);
+        for (at, kept) in git.kept.iter().enumerate() {
+            self.wrote(at, &kept.wrote, &mut lines);
+            lines.push(line(kept.to_string(), theme::QUIET));
             // A command by itself in its row, so that the terminal copies nothing else.
-            lines.extend([kept.look(), kept.take()].map(|command| line(command, theme::PLAIN)));
+            lines.extend([kept.look(), kept.take()].map(plain));
         }
         lines.extend(git.rest().map(|rest| line(rest, theme::QUIET)));
         lines
     }
 
-    fn wrote(&self, wrote: &Wrote, lines: &mut Vec<Line>) {
-        let subject = format!("{} · {}", wrote.subject.as_str(), wrote.age(self.now));
-        for words in [subject, wrote.changed()] {
-            lines.push(quoted(words));
-        }
+    /// The commit at this place of a list, as far as it speaks for itself.
+    fn wrote(&self, at: usize, wrote: &Wrote, lines: &mut Vec<Line>) {
+        lines.extend((at > 0).then(|| plain("")));
+        lines.push(Line {
+            quoted: true,
+            ..plain(wrote.subject.as_str())
+        });
+        lines.push(quoted(format!(
+            "{} · {}",
+            wrote.age(self.now),
+            wrote.changed()
+        )));
     }
 }
 

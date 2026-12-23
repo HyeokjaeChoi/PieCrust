@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use piecrust_client::git::{self, Commit, Git, Kept, Place, Push, Pushed, Wrote};
-use piecrust_core::Sourced;
+use piecrust_core::{Source, Sourced};
 
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
@@ -115,14 +115,21 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
         Part::Standing => {
             let mut lines = git.standing().into_iter();
             let first = lines.next().unwrap_or_default();
+            let source = |of: Source| tag(of.label(), theme::SMALL, k.c.text_faint);
+            // What the line before some of them means, too.
+            let sources = row()
+                .w_full()
+                .wrap()
+                .gap(S3)
+                .mt(S1)
+                .child(source(Git::SOURCE))
+                .child(quoted(k, source(Wrote::SOURCE)));
             col()
                 .w_full()
                 .gap(S1)
-                .child(muted(Git::SOURCE.label()))
-                // What the line before some of them means, too.
-                .child(quoted(k, muted(Wrote::SOURCE.label())))
-                .child(paragraph(first, theme::UI, k.c.text_base).mt(S3))
+                .child(paragraph(first, theme::BODY_STRONG, k.c.text_base))
                 .children(lines.map(|line| muted(&line)))
+                .child(sources)
         }
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
@@ -153,7 +160,6 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
 /// may read like ours.
 fn quoted(k: &Kit, content: El) -> El {
     col()
-        .w_full()
         .gap(theme::HAIR)
         .pl(S2)
         .border_sides([0.0, 0.0, 0.0, theme::QUOTE], k.c.border_strong)
@@ -161,9 +167,11 @@ fn quoted(k: &Kit, content: El) -> El {
 }
 
 fn wrote(wrote: &Wrote, now: u64, k: &Kit) -> El {
-    let subject = paragraph(wrote.subject.as_str(), theme::UI, k.c.text_base);
+    let subject = paragraph(wrote.subject.as_str(), theme::BODY, k.c.text_base);
     let rest = format!("{} · {}", wrote.age(now), wrote.changed());
-    quoted(k, subject).child(paragraph(rest, theme::SMALL, k.c.text_muted))
+    quoted(k, subject)
+        .w_full()
+        .child(paragraph(rest, theme::SMALL, k.c.text_muted))
 }
 
 fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
@@ -179,9 +187,9 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
         .w_full()
         .py(S2)
         .gap(S1)
+        .child(wrote(&commit.wrote, now, k))
         .child(paragraph(commit.to_string(), theme::SMALL, color))
         .children(because.map(|because| paragraph(because, theme::SMALL, k.c.text_muted)))
-        .child(wrote(&commit.wrote, now, k))
 }
 
 fn push(push: &Push, k: &Kit) -> El {
@@ -214,7 +222,7 @@ fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
         .w_full()
         .py(S2)
         .gap(S1)
-        .child(paragraph(kept.to_string(), theme::SMALL, k.c.text_muted))
         .child(wrote(&kept.wrote, now, k))
+        .child(paragraph(kept.to_string(), theme::SMALL, k.c.text_muted))
         .child(boxed(k, commands).pr(S1))
 }
