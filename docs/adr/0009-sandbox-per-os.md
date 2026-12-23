@@ -13,8 +13,9 @@ pi 1.10.0을 세 환경의 샌드박스에 넣고 대화 한 사이클과 막혀
 
 - 에이전트의 commit이 바로 보이지 않는다. 세션 프로세스가 turn이 끝날 때, 붙잡은 push를 보이기 전에, 세션이 끝날 때, 그리고 죽은 세션이 남긴 것은 다음 시작 때 꺼낸다. bundle은 샌드박스 안에서 만들고, 빈 저장소에서 `fetch.fsckObjects`로 검사한다. submodule 링크를 더하거나 바꾼 commit은 거부한다. 작업 파일은 쓰지 않는다. 세션이 끝날 때는 안에서 `git stash`한 것도 꺼내 보관한다. 파일을 함께 쓰므로 사용자가 고치던 것이 거기에만 있을 수 있다. tag와 submodule 안의 commit은 나오지 않는다.
 - 사용자의 branch는 지금의 끝이 에이전트 commit의 조상일 때만 비교 후 교체로 앞으로 옮긴다. 어긋나거나, 다른 branch나 worktree가 걸려 있거나, 사용자가 stage한 것과 부딪치면 `refs/piecrust/<세션>/`에 보관하고 알린다. 합치는 것은 사용자나 에이전트가 한다.
+- 사용자가 버린 commit은 되살리지 않는다. branch의 지금 끝이 PieCrust가 거기서 마지막으로 본 세션 commit의 **조상**이면 사용자가 일부러 뒤로 옮긴 것이다. 그러면 새 commit은 앞으로 옮길 수 있어도 보관한다. 보관한 것을 사용자가 합치면 ref를 지우고 그 commit부터 다시 센다. fast-forward로 합쳤으면 branch는 다시 에이전트를 따라간다. merge commit으로 합쳤으면 세션에 없는 commit이 생겼으므로 그 뒤도 보관한다.
 - 저장소의 뿌리가 아닌 워크스페이스와 sparse checkout은 git 없이 시작하고 까닭을 알린다. 정책의 `read_paths`에 없는 곳에서 object를 빌리는 저장소도 같다.
-- "사본에서는 함정이 하나도 돌지 않았다"는 사용자의 `git add`를 시험하지 않은 결과였다. 세션이 작업 폴더에 남긴 저장소는 사용자가 `git add .`이나 `git add -A`를 하면 다음 `git status`가 프로그램을 돌린다. macOS는 `.git`이라는 이름을 막는다. Linux는 막을 수 없으므로 세션이 끝난 뒤와 다음 시작 전에 `boundary::repositories`가 그런 저장소의 이름을 바꿔 무력화하고 알린다. **세션이 도는 동안에는 열려 있다.**
+- "사본에서는 함정이 하나도 돌지 않았다"는 사용자의 `git add`를 시험하지 않은 결과였다. 세션이 작업 폴더에 남긴 저장소는 사용자가 `git add .`이나 `git add -A`를 하면 다음 `git status`가 프로그램을 돌린다. macOS는 `.git`이라는 이름을 막는다. Linux는 막을 수 없고, bare 저장소로 꾸민 폴더는 두 OS 모두 막지 못한다. 그래서 `boundary::repositories`가 시작할 때 워크스페이스의 저장소를 적어 두고, 세션이 끝난 뒤나 다음 시작 전에 새로 생긴 것의 이름을 바꿔 무력화하고 알린다. macOS에서는 새 `.git`이 사용자의 것뿐이므로 건드리지 않는다. **세션이 도는 동안에는 열려 있다.** `write_paths`와 commit 안에 든 것은 찾지 않는다.
 - 샌드박스를 띄운 thread가 끝나면 `bwrap`도 죽는다. 세션과 수명이 같은 thread에서 띄운다.
 - 세션을 시작한 뒤에 생긴 `.env`는 Linux에서 읽을 수 있고, 워크스페이스 안에 호스트가 만든 Unix socket에도 닿는다. mount의 한계라 README에 적는다.
 - `loopback_ports`는 Linux에서 1024 이상만 쓸 수 있다. 샌드박스 안에서 loopback에 서버를 띄우는 일은 Linux에서는 되고 macOS에서는 안 된다.

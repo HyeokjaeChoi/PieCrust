@@ -61,7 +61,8 @@
 //! - A hard link to a denied file that was made before the session, under a name the sandbox
 //!   may read: the rules know paths, not files.
 //! - A bare repository in a folder below the workspace or in a write path: it runs code when the
-//!   user calls git in that folder.
+//!   user calls git in that folder. `piecrust-boundary` disarms those below the workspace once the
+//!   session is over.
 //! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
 //!   `loopback_ports`. So does code that stops the watcher: the session process then kills the
 //!   watcher, and if that process is dead too, the watcher stays stopped. macOS has no public

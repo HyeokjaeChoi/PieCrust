@@ -12,7 +12,7 @@ macOS에서 pi 1.10.0으로 대화 한 사이클 16가지와 막혀야 할 것 5
 ## Consequences
 
 - `git config`, `remote add`, `push -u`, branch와 rebase가 안에서 된다. 전용 디렉터리에만 남으므로 설정과 tag는 세션이 끝나면 사라진다. `git init`, `git clone`, `worktree add`는 실패하고 submodule 안에는 git이 없다. 돌려주려면 임시 폴더를 별도 볼륨에 둬야 한다. 소유자에게 묻는 중이다.
-- 호스트의 `.git`을 닫아도 남는 길이 있다. 하위 폴더나 `write_paths`에 심은 bare 저장소, 워크스페이스를 가리키는 사용자 설정(`core.hooksPath=.husky`), `Makefile` 같은 파일은 여전히 호스트에서 명령을 돌릴 수 있다. README에 적는다.
+- 호스트의 `.git`을 닫아도 남는 길이 있다. 워크스페이스를 가리키는 사용자 설정(`core.hooksPath=.husky`)과 `Makefile` 같은 파일은 여전히 호스트에서 명령을 돌릴 수 있다. 하위 폴더에 심은 bare 저장소는 세션이 끝날 때 무력화하고([ADR 0009](0009-sandbox-per-os.md)), 그때까지와 `write_paths`에서는 열려 있다. README에 적는다.
 - macOS에서는 안에서 loopback에 서버를 띄우는 테스트가 실패한다. 넓히려면 소유자의 결정이 필요하다.
 - 부모가 강제로 죽으면 떨어져 나간 자손이 갇힌 채 남는다. port와 token은 세션마다 새로 만들고 다시 쓰지 않으며, 다음 시작 때 남은 자손을 찾아 끝낸다.
 - Seatbelt profile은 문서화되지 않은 기능에 기댄다. macOS를 올릴 때마다 거부 시험을 다시 돌린다.

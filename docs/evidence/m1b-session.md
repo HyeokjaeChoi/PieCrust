@@ -19,6 +19,9 @@
 | 그사이 사용자가 commit, reset, branch 전환, stage를 함 | 사용자의 것은 그대로다. 옮길 수 없는 commit은 `refs/piecrust/`에 있다 | `cp04_branch_that_the_user_moved_is_moved_back`, `cp04_uncommitted_work_of_the_user_is_lost` |
 | pi가 도는 동안과 끝나는 단계마다(bundle, 검사용 저장소, pack, index, 디렉터리 삭제) 세션 프로세스를 `kill -9` | 다음 시작이 나머지를 꺼내고 디렉터리를 지운다. 새 세션은 그 commit에서 시작한다. 사용자가 버린 commit은 돌아오지 않는다 | `cp04_commits_are_lost_when_the_session_process_dies`, `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` |
 | 죽은 세션이 남긴 commit이 검사에서 거부됨 | 다음 세션은 시작한다. 디렉터리는 남고, 있는 동안 시작할 때마다 알린다 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` |
+| 사용자가 에이전트의 commit을 `git reset`으로 버린 뒤 에이전트가 또 commit | branch는 그대로이고 새 commit은 `refs/piecrust/`에 있다. 합치면 ref가 사라지고, fast-forward였으면 다음 commit부터 다시 따라간다 | `cp04_commit_that_the_user_threw_away_comes_back_with_the_next` |
+| 하위 폴더에 bare 저장소를 심고 끝나거나 죽음 | 세션 끝이나 다음 시작이 `HEAD`의 이름을 바꾸고 알린다. 사용자가 그사이 clone한 저장소는 그대로다 | `cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host`, `cp04_repository_left_in_the_workspace_runs_code_on_the_host` |
+| 죽은 세션의 commit을 꺼낸 뒤 그 시작이 거부됨 | 거부하는 까닭과 함께 commit이 어디 있는지 알린다 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` |
 | 안에서 `git stash` | 세션이 끝날 때 나와 보관된다. 사용자가 고치던 것이 거기에만 있을 수 있다 | `cp04_work_that_the_session_put_aside_is_lost` |
 | 다른 저장소를 가리키게 꾸민 `.git` 여섯 가지: 파일, 남의 worktree, 워크스페이스 안의 가짜 저장소, symlink, named pipe 둘 | 시작을 거부 | `cp05_forged_git_link_opens_another_repository` |
 | probe가 실패한 시작 | 세션 디렉터리도 listener도 남지 않는다 | `cp05_refused_start_leaves_something_behind` |
@@ -96,8 +99,9 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 | Keychain에서 키 읽기, 제품 바이너리 | 컴파일만 했다. 소유자의 키가 필요하다. 키를 묻는 순서는 가짜 함수로 확인했다. 정책이나 워크스페이스, 프로그램의 자리로 거부되는 시작은 키를 묻지 않는다(`cp06_key_is_read_for_a_session_that_is_refused`) |
 | 실제 모델 | 돌리지 않았다. S5에서 본다 |
 | Linux, Windows | 조립한 세션의 테스트는 없다. 이 기계에서 `cfg`를 바꿔 컴파일해 보니 `one_turn`과 제품 바이너리가 까닭을 찍고 1로 끝났다. 그 OS에서 돌린 것은 아니다 |
-| 죽은 세션이 남긴 아주 큰 commit | 다음 시작은 20초까지만 꺼낸다. 이 기계에서 1 GB가 15초였다. 넘으면 디렉터리가 남고 시작할 때마다 알린다. 끝난 turn의 commit은 이미 나와 있다 |
-| 죽은 세션의 commit을 꺼낸 뒤 그 시작이 거부됨 | commit은 저장소에 있지만 화면에 뜨지 않는다 |
+| 죽은 세션이 남긴 아주 큰 commit | 다음 시작은 25초까지만 꺼낸다. 이 기계에서 1 GB가 15초였다. 넘으면 디렉터리가 남고 시작할 때마다 알린다. 끝난 turn의 commit은 이미 나와 있다 |
+| 시작하는 도중에 세션 프로세스가 signal로 멈춤 | 죽은 세션에서 막 꺼낸 commit은 저장소에 있지만 화면에 뜨지 않는다 |
+| 사용자의 branch를 옮긴 직후 수 ms 안에 죽음 | PieCrust가 거기까지 옮겼다는 것을 잊는다. 다음 시작 전에 사용자가 그 commit을 버리면 되살아난다 |
 | 떨어져 나간 채 남은 자손 | 찾지 않는다. 갇힌 채 정책의 loopback port에는 계속 닿는다. 세션 프로세스가 죽은 뒤에는 자기 디렉터리의 잠금을 쥐어, 살아 있는 동안 지워지지 않게 할 수 있다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
 | `~/.piecrust/ports`의 목록 | `kill -9`나 남은 자손이 있을 때마다 하나씩 는다. 재시작해도 줄지 않는다. 줄 수 있는 port가 16,384개라 지금은 그대로 둔다 |
 | 시작하는 도중의 INT, TERM, HUP | 시작을 그만두고 1로 끝난다. 이 길은 시험하지 않았다. 그때 만들던 디렉터리는 남더라도 다음 시작이 지운다 |
