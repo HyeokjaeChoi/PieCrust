@@ -38,7 +38,7 @@ fn main() -> ExitCode {
     if let Err(refusal) = piecrust_boundary::harden() {
         return failed(&refusal);
     }
-    let root = env::temp_dir().join(format!("pc-one-turn-{}", process::id()));
+    let root = env::temp_dir().join(format!("pc-{}", process::id()));
     let done = run(&root);
     drop(fs::remove_dir_all(&root));
     match done {
