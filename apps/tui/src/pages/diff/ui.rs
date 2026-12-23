@@ -10,85 +10,97 @@ use crate::shared::text::{from, indent, paint, paint_clipped, row, width};
 use crate::shared::{keys, theme};
 
 impl Diff {
-    pub(crate) fn hints() -> Vec<Key> {
-        vec![
-            keys::ESCAPE.to("돌아가기"),
-            keys::NEXT_FILE,
-            keys::PREVIOUS_FILE,
-            keys::PAGE_DOWN,
-            keys::RIGHT.to("긴 줄 보기"),
-        ]
+    pub(crate) fn hints(&self) -> Vec<Key> {
+        let mut hints = vec![keys::NEXT_FILE, keys::NEXT_HUNK, keys::PAGE_DOWN];
+        if self.left > 0 {
+            hints.push(keys::LEFT.to("왼쪽으로"));
+        }
+        if self.hidden() > self.left {
+            hints.push(keys::RIGHT.to("긴 줄 보기"));
+        }
+        hints.push(keys::ESCAPE.to("돌아가기"));
+        hints
     }
 
-    pub(crate) fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        let buffer = frame.buffer_mut();
-        // The first row tells which file the screen starts in.
-        let body = Rect {
-            y: area.y.saturating_add(1),
-            height: area.height.saturating_sub(1),
-            ..area
+    /// Which file the screen starts in, and how much changed.
+    pub(crate) fn about(&self) -> String {
+        let Some(text) = self.text.as_ref().filter(|_| !self.lines.is_empty()) else {
+            return String::new();
         };
-        self.height = body.height.into();
-        let Some(text) = self.text.as_ref() else {
-            let note = "바뀐 내용을 불러오는 중입니다";
-            paint_clipped(
-                buffer,
-                indent(row(body, 0), theme::INDENT),
-                note,
-                theme::QUIET,
-            );
-            return;
+        // First, because a narrow screen cuts the end off.
+        let part = if text.dropped() > 0 {
+            "너무 길어서 앞부분만 · "
+        } else {
+            ""
         };
-        if self.lines.is_empty() {
-            let note = "바뀐 것이 없습니다";
-            paint_clipped(
-                buffer,
-                indent(row(body, 0), theme::INDENT),
-                note,
-                theme::QUIET,
-            );
-            return;
-        }
-        let file = self.file().map_or(0, |at| at + 1);
-        let mut about = format!(
-            "파일 {file}/{} · 추가 {}줄 · 삭제 {}줄",
+        format!(
+            "{part}파일 {}/{} · 추가 {}줄 · 삭제 {}줄",
+            self.file().map_or(0, |at| at + 1),
             self.files.len(),
             self.added,
             self.removed
-        );
-        if text.dropped() > 0 {
-            about += &format!(" · 너무 길어서 뒤의 {}바이트를 버렸습니다", text.dropped());
-        }
-        if self.left > 0 {
-            about += &format!(" · 왼쪽 {}칸 가려짐", self.left);
-        }
-        paint_clipped(
-            buffer,
-            indent(row(area, 0), theme::INDENT),
-            &about,
-            theme::QUIET,
-        );
+        )
+    }
 
-        for (at, line) in self
-            .lines
-            .iter()
-            .skip(self.top)
-            .take(self.height)
-            .enumerate()
-        {
-            let place = row(body, at);
-            let (sign, style) = match line.kind {
-                Kind::File => ("", theme::STRONG),
-                Kind::About => ("", theme::QUIET),
-                Kind::Hunk => ("", theme::HUNK),
-                Kind::Added => ("+", theme::ADDED),
-                Kind::Removed => ("-", theme::REMOVED),
-                Kind::Same => ("", theme::PLAIN),
+    pub(crate) fn draw(&mut self, frame: &mut Frame, area: Rect) {
+        self.height = area.height.into();
+        let buffer = frame.buffer_mut();
+        if self.lines.is_empty() {
+            let note = if self.text.is_some() {
+                "바뀐 것이 없습니다"
+            } else {
+                "바뀐 내용을 불러오는 중입니다"
             };
-            paint(buffer, place, sign, style);
-            let text = skip_columns(self.line_text(line), self.left);
-            paint_clipped(buffer, indent(place, theme::INDENT), text, style);
+            let place = indent(row(area, 1), theme::INDENT);
+            paint_clipped(buffer, place, note, theme::QUIET);
+            return;
         }
+        let shown = || self.lines.iter().skip(self.top).take(self.height);
+        // As wide as the longest number here, but still while small ones scroll by.
+        let digits = shown().map(|line| line.old.max(line.new)).max();
+        let digits = digits.unwrap_or(0).to_string().len().max(3);
+        let numbered = area.width >= theme::NUMBERS_FROM;
+        // The numbers with a space behind each, then the sign and a space.
+        let gutter = if numbered { 2 * digits + 2 } else { 0 } + 2;
+        let wide_columns = usize::from(indent(area, theme::INDENT).width);
+        for (at, line) in shown().enumerate() {
+            let place = indent(row(area, at), theme::INDENT);
+            let text = self.line_text(line);
+            let (sign, sign_style, style) = match line.kind {
+                Kind::File => ("", theme::PLAIN, theme::STRONG),
+                Kind::About => ("", theme::PLAIN, theme::QUIET),
+                Kind::Hunk => ("", theme::PLAIN, theme::HUNK),
+                Kind::Added => ("+", theme::ADDED, theme::PLAIN),
+                Kind::Removed => ("-", theme::REMOVED, theme::PLAIN),
+                Kind::Same => (" ", theme::PLAIN, theme::PLAIN),
+            };
+            if sign.is_empty() {
+                // Moves only as far as it must to show its end.
+                let hidden = width(text).saturating_sub(wide_columns);
+                let text = skip_columns(text, self.left.min(hidden));
+                paint_clipped(buffer, place, text, style);
+                continue;
+            }
+            let mut x = place.x;
+            if numbered {
+                let number = |at: usize| match at {
+                    0 => String::new(),
+                    at => at.to_string(),
+                };
+                let numbers = format!(
+                    "{:>digits$} {:>digits$} ",
+                    number(line.old),
+                    number(line.new)
+                );
+                x = paint(buffer, place, &numbers, theme::QUIET);
+            }
+            let rest = |x: u16| indent(place, x - place.x);
+            x = paint(buffer, rest(x), sign, sign_style);
+            let text = skip_columns(text, self.left);
+            paint_clipped(buffer, rest(x + 1), text, style);
+        }
+        self.wide_columns = wide_columns;
+        self.columns = wide_columns.saturating_sub(gutter);
     }
 }
 

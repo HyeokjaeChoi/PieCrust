@@ -124,22 +124,30 @@ fn cp08_stop_key_does_not_reach_the_session() {
     }
     // Ctrl+C stops from every page. There Esc goes back.
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
-    ui.ctrl('g');
+    ui.ctrl('t');
     ui.ctrl('c');
     assert_eq!(ui.sent(), [Command::ShowDiff, Command::Abort]);
 }
 
 #[test]
 fn cp12_one_key_press_closes_the_app_and_loses_the_input() {
+    // In the input Ctrl+D deletes, and on another page it asks first.
     let mut ui = Ui::new(80, 24);
     ui.write("쓰던 글");
+    ui.key(KeyCode::Left, NONE);
+    ui.ctrl('d');
     ui.ctrl('d');
     assert!(!ui.app.is_done());
-    ui.key(KeyCode::Left, NONE);
+    assert!(ui.screen().contains("쓰던\n"), "{}", ui.screen());
+    ui.ctrl('s');
+    ui.ctrl('d');
+    assert!(!ui.app.is_done());
+    ui.key(KeyCode::Down, NONE);
     ui.ctrl('d');
     assert!(!ui.app.is_done(), "the first press was taken back");
     ui.ctrl('d');
     assert!(ui.app.is_done());
+    assert_eq!(ui.sent(), [Command::ListSessions]);
 
     let mut ui = Ui::new(80, 24);
     ui.write("쓰던 글");
@@ -150,4 +158,97 @@ fn cp12_one_key_press_closes_the_app_and_loses_the_input() {
     ui.ctrl('c');
     assert!(ui.app.is_done());
     assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
+    let mut ui = Ui::new(80, 24);
+    for (command, sent) in [
+        ("/변경", vec![Command::ShowDiff]),
+        ("/sessions ", vec![Command::ListSessions]),
+        ("/도움말", vec![]),
+    ] {
+        ui.write(command);
+        ui.key(KeyCode::Enter, NONE);
+        assert_eq!(ui.sent(), sent);
+        assert!(
+            ui.screen().contains("돌아가기"),
+            "{command}: {}",
+            ui.screen()
+        );
+        ui.key(KeyCode::Esc, NONE);
+        assert!(!ui.screen().contains(command.trim()), "{}", ui.screen());
+    }
+    for command in ["/reload", "/diff 전부", "/"] {
+        ui.write(command);
+        ui.key(KeyCode::Enter, NONE);
+        assert_eq!(ui.sent(), []);
+        assert!(ui.screen().contains("없는 명령"));
+        assert!(ui.screen().contains(command));
+        ui.ctrl('c');
+    }
+    for message in ["/usr/bin/env가 없대", "a/b", "무슨 뜻이야?"] {
+        ui.write(message);
+        ui.key(KeyCode::Enter, NONE);
+        assert_eq!(ui.sent(), submitted(message));
+    }
+    // Another session can still be chosen from one that ended.
+    let mut ui = Ui::after(80, 24, [Event::HarnessExited]);
+    ui.write("/세션");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::ListSessions]);
+}
+
+#[test]
+fn cp12_earlier_prompt_does_not_come_back_or_replaces_what_was_written() {
+    let mut events = fixtures::prompt("첫 질문");
+    events.extend(fixtures::prompt("둘째\n질문"));
+    let mut ui = Ui::after(80, 24, events);
+    ui.write("쓰던 글");
+    ui.ctrl('p');
+    ui.ctrl('p');
+    ui.ctrl('p');
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("첫 질문"));
+
+    ui.write("쓰던 글");
+    ui.ctrl('n');
+    ui.ctrl('p');
+    ui.ctrl('p');
+    ui.ctrl('n');
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("둘째\n질문"));
+
+    ui.write("쓰던 글");
+    ui.ctrl('p');
+    ui.ctrl('n');
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("쓰던 글"));
+}
+
+#[test]
+fn cp12_key_that_help_names_does_something_else() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("?");
+    let help = ui.screen();
+    for (key, meaning) in [
+        ("Enter", "보내기"),
+        ("Ctrl+J", "줄바꿈"),
+        ("Esc", "중단"),
+        ("Ctrl+T", "바뀐 내용"),
+        ("Ctrl+S", "세션"),
+        ("Ctrl+O", "복사"),
+    ] {
+        assert!(
+            help.lines()
+                .any(|line| line.contains(key) && line.contains(meaning)),
+            "{key}:\n{help}"
+        );
+    }
+    assert!(help.contains("PgUp을 쓰세요"), "{help}");
+    ui.write("?");
+    // Behind other text it is a character like any other.
+    ui.write("왜?");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("왜?"));
 }

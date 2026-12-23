@@ -30,10 +30,10 @@ fn cp12_part_of_the_conversation_is_missing_from_the_screen() {
     for text in [
         "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.",
         "생각",
-        "먼저 실패하는 테스트를 본다.",
-        "bash 실패 {\"command\":\"cargo test -p parser\"}",
+        "접힘 2줄",
+        "bash 실패  cargo test -p parser",
         "crlf: left: \"a\\r\", right: \"a\"",
-        "edit 완료",
+        "edit 완료  src/parser.rs",
         "`src/parser.rs`에서 `lines()`로 바꿨고, 이제 테스트 셋이 모두 통과합니다.",
     ] {
         assert!(screen.contains(text), "{text} is not in\n{screen}");
@@ -120,7 +120,7 @@ fn cp12_earlier_part_of_a_long_conversation_cannot_be_read() {
         assert!(pages.len() < 200, "never reaches the start");
     }
     let start = ui.screen();
-    assert!(start.contains("› 질문 0"), "{start}");
+    assert!(start.contains("▸ 질문 0"), "{start}");
     // Pages overlap, so keep the first sight of each line, reading from the start.
     let mut answers: Vec<String> = Vec::new();
     for row in pages.iter().rev().flatten() {
@@ -164,18 +164,18 @@ fn cp12_resize_loses_the_place_in_the_text() {
     let text: String = (0..200).map(|n| format!("낱말{n} ")).collect();
     let mut events = fixtures::prompt("시작");
     events.extend(fixtures::message(&[answer(&text)]));
-    let mut ui = Ui::after(80, 12, events);
+    let mut ui = Ui::after(80, 18, events);
     ui.key(KeyCode::PageUp, NONE);
     let first_word = |ui: &Ui| {
         let row = ui.rows()[1].trim().to_owned();
         row.split(' ').next().unwrap().to_owned()
     };
     let word = first_word(&ui);
-    ui.resize(30, 12);
+    ui.resize(30, 18);
     assert!(ui.rows()[1].contains(&word), "{word}:\n{}", ui.screen());
     ui.resize(200, 50);
     assert!(ui.screen().contains(&word));
-    ui.resize(80, 12);
+    ui.resize(80, 18);
     assert!(ui.screen().contains("낱말199"));
 }
 
@@ -200,7 +200,7 @@ fn cp10_hostile_text_leaves_its_place_on_the_screen() {
         let rows = ui.rows();
         for row in rows.get(1..21).unwrap() {
             assert!(
-                !row.contains("가짜 입력") || !row.starts_with('›'),
+                !row.contains("가짜 입력") || !row.starts_with('▸'),
                 "{row:?}"
             );
         }
@@ -253,9 +253,9 @@ proptest! {
         let mut next = 0;
         wrap(text, 0, columns, |start, end| {
             // Between two rows there is nothing but the space or line break that ended the first.
-            let between = &text[next..start];
+            let between = text.get(next..start).unwrap();
             assert!(matches!(between, "" | " " | "\n"), "{between:?} is lost");
-            assert!(width(&text[start..end]) <= columns);
+            assert!(width(text.get(start..end).unwrap()) <= columns);
             next = end;
         });
         prop_assert_eq!(next, text.len());
@@ -323,6 +323,58 @@ proptest! {
             prop_assert!(hidden || row < height.into() && column < width.into());
         }
     }
+}
+
+#[test]
+fn cp12_text_runs_across_the_whole_of_a_wide_screen() {
+    let text = "낱말 ".repeat(200);
+    let mut events = fixtures::prompt("시작");
+    events.extend(fixtures::message(&[answer(&text)]));
+    let ui = Ui::after(200, 30, events);
+    let longest = ui
+        .rows()
+        .iter()
+        .filter(|row| row.contains("낱말"))
+        .map(|row| width(row))
+        .max();
+    // Two columns, and 20 words of five columns without the last space.
+    assert_eq!(longest, Some(2 + 99));
+    assert!(
+        ui.rows().iter().any(|row| width(row) == 200),
+        "the divider is short"
+    );
+}
+
+#[test]
+fn cp12_low_screen_hides_that_the_connection_is_lost() {
+    let mut ui = Ui::after(80, 10, fixtures::short_session());
+    assert!(!ui.screen().contains("PieCrust"));
+    ui.app.connection_lost();
+    ui.draw();
+    assert!(ui.screen().contains("연결 끊김"));
+}
+
+#[test]
+fn cp10_escape_hidden_in_json_reaches_the_screen() {
+    let mut ui = Ui::after(
+        80,
+        24,
+        fixtures::message(&[fixtures::call(
+            "1",
+            "bash",
+            r#"{"command":"echo \u001b[31m\u202e\u0007 가\nrm -rf"}"#,
+        )]),
+    );
+    let label = ui
+        .rows()
+        .into_iter()
+        .find(|row| row.contains("bash"))
+        .unwrap();
+    assert_eq!(label, "  bash 준비 중  echo ␛[31m\u{fffd}␇ 가");
+    // All of the arguments are there when it is unfolded.
+    ui.ctrl('o');
+    ui.key(KeyCode::Char(' '), NONE);
+    assert!(ui.screen().contains("rm -rf"), "{}", ui.screen());
 }
 
 #[test]

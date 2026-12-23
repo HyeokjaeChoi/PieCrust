@@ -1,7 +1,10 @@
 //! Every key binding, with the words that explain it. A page shows a hint from the same value
 //! that it compares keys with, so the two cannot drift apart.
 //!
-//! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`.
+//! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`. `?`,
+//! `[` and `]` are the same in both. Raw mode turns off the terminal's own meaning of Ctrl+S.
+//!
+//! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval in M3 and must not agree to anything elsewhere.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -58,8 +61,16 @@ pub(crate) const ESCAPE: Key = key("Esc", "중단", &[(KeyCode::Esc, NONE)]);
 /// Stops, then empties the input, then leaves.
 pub(crate) const INTERRUPT: Key = key("Ctrl+C", "나가기", &[(KeyCode::Char('c'), CTRL)]);
 pub(crate) const LEAVE: Key = key("Ctrl+D", "나가기", &[(KeyCode::Char('d'), CTRL)]);
-pub(crate) const SESSIONS: Key = key("Ctrl+R", "세션", &[(KeyCode::Char('r'), CTRL)]);
-pub(crate) const DIFF: Key = key("Ctrl+G", "변경", &[(KeyCode::Char('g'), CTRL)]);
+pub(crate) const SESSIONS: Key = key("Ctrl+S", "세션", &[(KeyCode::Char('s'), CTRL)]);
+pub(crate) const DIFF: Key = key("Ctrl+T", "변경", &[(KeyCode::Char('t'), CTRL)]);
+pub(crate) const HELP: Key = key(
+    "?",
+    "도움말",
+    &[(KeyCode::Char('?'), NONE), (KeyCode::Char('?'), SHIFT)],
+);
+pub(crate) const REPAINT: Key = key("Ctrl+L", "다시 그리기", &[(KeyCode::Char('l'), CTRL)]);
+pub(crate) const OLDER: Key = key("Ctrl+P", "이전 입력", &[(KeyCode::Char('p'), CTRL)]);
+pub(crate) const NEWER: Key = key("Ctrl+N", "다음 입력", &[(KeyCode::Char('n'), CTRL)]);
 pub(crate) const PICK: Key = key("Ctrl+O", "기록 펼치기·복사", &[(KeyCode::Char('o'), CTRL)]);
 /// Bound with Alt as well, for terminals that keep the plain key for themselves.
 pub(crate) const PAGE_UP: Key = key(
@@ -95,6 +106,8 @@ pub(crate) const PREVIOUS_FILE: Key = key(
     "이전 파일",
     &[(KeyCode::BackTab, SHIFT), (KeyCode::BackTab, NONE)],
 );
+pub(crate) const NEXT_HUNK: Key = key("]", "다음 묶음", &[(KeyCode::Char(']'), NONE)]);
+pub(crate) const PREVIOUS_HUNK: Key = key("[", "이전 묶음", &[(KeyCode::Char('['), NONE)]);
 
 pub(crate) const BACKSPACE: Key = key(
     "Backspace",
@@ -105,13 +118,19 @@ pub(crate) const BACKSPACE: Key = key(
         (KeyCode::Char('h'), CTRL),
     ],
 );
-pub(crate) const DELETE: Key = key("Delete", "뒤 글자 지우기", &[(KeyCode::Delete, NONE)]);
+/// Ctrl+D leaves when there is nothing to delete.
+pub(crate) const DELETE: Key = key(
+    "Delete",
+    "뒤 글자 지우기",
+    &[(KeyCode::Delete, NONE), (KeyCode::Char('d'), CTRL)],
+);
 pub(crate) const DELETE_WORD: Key = key(
     "Ctrl+W",
     "단어 지우기",
     &[(KeyCode::Char('w'), CTRL), (KeyCode::Backspace, ALT)],
 );
-pub(crate) const DELETE_LINE: Key = key("Ctrl+U", "줄 지우기", &[(KeyCode::Char('u'), CTRL)]);
+pub(crate) const DELETE_LINE: Key = key("Ctrl+U", "앞쪽 지우기", &[(KeyCode::Char('u'), CTRL)]);
+pub(crate) const DELETE_REST: Key = key("Ctrl+K", "뒤쪽 지우기", &[(KeyCode::Char('k'), CTRL)]);
 /// macOS terminals send Alt+B and Alt+F for Option with an arrow.
 pub(crate) const WORD_LEFT: Key = key(
     "Alt+←",

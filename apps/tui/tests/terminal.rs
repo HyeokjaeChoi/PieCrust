@@ -3,10 +3,16 @@
 //! The process is the `replay` example, which runs the whole UI and makes up the other end of
 //! the link. The product's program has nothing to talk to before M2a.
 #![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "clippy exempts test functions, but not the helpers they share"
+)]
 
 use std::io::{ErrorKind, Read, Write};
 use std::num::NonZeroU16;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread;
 use std::time::Duration;
@@ -26,7 +32,7 @@ echo "after=$(stty -g)."
 const ESC: &str = "\u{1b}";
 
 struct Shell {
-    pty: Pty,
+    pty: Arc<Pty>,
     output: Receiver<Vec<u8>>,
     /// Everything that the terminal got.
     raw: Vec<u8>,
@@ -40,6 +46,10 @@ fn cells(count: u16) -> NonZeroU16 {
 
 impl Shell {
     fn replay(arguments: &[&str]) -> Self {
+        Self::with_colour(arguments, true)
+    }
+
+    fn with_colour(arguments: &[&str], colour: bool) -> Self {
         // Cargo builds the examples with the tests, unless told which targets to build.
         let program = Path::new(env!("CARGO_BIN_EXE_piecrust-tui"));
         let program = program.with_file_name("examples").join("replay");
@@ -52,15 +62,16 @@ impl Shell {
             .args(arguments)
             .env("TERM", "xterm-256color")
             .env("RUST_BACKTRACE", "0")
+            .env("NO_COLOR", if colour { "" } else { "1" })
             .spawn(pts)
             .unwrap();
-        let mut reader =
-            std::fs::File::from(std::os::fd::AsFd::as_fd(&pty).try_clone_to_owned().unwrap());
+        let pty = Arc::new(pty);
+        let reader = Arc::clone(&pty);
         let (to_test, output) = sync_channel(1024);
         thread::spawn(move || {
             let mut buffer = [0; 4096];
             // Linux reports an error at the end and macOS nothing.
-            while let Ok(length @ 1..) = reader.read(&mut buffer) {
+            while let Ok(length @ 1..) = (&*reader).read(&mut buffer) {
                 if to_test.send(buffer[..length].to_vec()).is_err() {
                     return;
                 }
@@ -76,7 +87,7 @@ impl Shell {
     }
 
     fn write(&mut self, keys: &str) {
-        self.pty.write_all(keys.as_bytes()).unwrap();
+        (&*self.pty).write_all(keys.as_bytes()).unwrap();
     }
 
     fn screen(&self) -> String {
@@ -141,7 +152,7 @@ fn cp12_conversation_in_a_real_terminal_breaks() {
         screen.alternate_screen() && screen.contents().contains("새 대화입니다")
     });
     shell.write("안녕하세요");
-    shell.until_shows("› 안녕하세요");
+    shell.until_shows("▸ 안녕하세요");
     // The input method draws at the cursor, so it must be right behind the text.
     shell.until("the cursor behind the text", |screen| {
         screen.cursor_position() == (22, 2 + 10)
@@ -149,7 +160,7 @@ fn cp12_conversation_in_a_real_terminal_breaks() {
     shell.write("\u{7f}\u{7f}\n둘째 줄\r");
     shell.until("the prompt in the transcript", |screen| {
         let rows: Vec<String> = screen.rows(0, 80).collect();
-        rows[1].trim_end() == "› 안녕하" && rows[2].trim_end() == "  둘째 줄"
+        rows[2].trim_end() == "▸ 안녕하" && rows[3].trim_end() == "  둘째 줄"
     });
     shell.until_shows("보낸 글은 이렇습니다: 안녕하\n  둘째 줄\n\n  이 답은 지어낸 것이고");
     shell.until_shows("작업 중");
@@ -163,14 +174,14 @@ fn cp12_conversation_in_a_real_terminal_breaks() {
     shell.pty.resize(pty_process::Size::new(16, 30)).unwrap();
     shell.until("the new size", |screen| {
         let rows: Vec<String> = screen.rows(0, 30).collect();
-        rows[13] == "─".repeat(30) && rows[14].starts_with('›')
+        rows[13] == "─".repeat(30) && rows[14].starts_with('▸')
     });
 
-    shell.write("\u{12}");
+    shell.write("\u{13}");
     shell.until_shows("긴 대화를 이어서 하자");
     shell.write(&format!("{ESC}[B\r"));
     shell.until_shows("답 499.11");
-    shell.write("\u{7}");
+    shell.write("\u{14}");
     shell.until_shows("diff --git a/src/file0.rs");
     shell.write(ESC);
     shell.until_shows("답 499.11");
@@ -212,8 +223,8 @@ fn cp12_lost_session_process_goes_unnoticed_or_takes_the_text_with_it() {
     assert!(shell.screen().contains("이제 테스트 셋이"));
     shell.write("다음\r");
     shell.until_shows("세션 프로세스와 연결이 끊겼습니다");
-    assert!(shell.screen().contains("› 다음"));
-    shell.write("\u{4}\u{4}");
+    assert!(shell.screen().contains("▸ 다음"));
+    shell.write("\u{3}\u{3}\u{3}");
     assert_eq!(shell.ended().0, "0");
 }
 
@@ -242,8 +253,10 @@ fn sequences(raw: &[u8]) -> Vec<String> {
     found
 }
 
-/// Colours, places, clearing, and switching modes. Nothing that carries text.
-const HARMLESS: [&str; 5] = ["CSI H", "CSI J", "CSI h", "CSI l", "CSI m"];
+/// Colours, places, clearing, and setting, keeping and restoring modes. Nothing carries text.
+const HARMLESS: [&str; 7] = [
+    "CSI H", "CSI J", "CSI h", "CSI l", "CSI m", "CSI r", "CSI s",
+];
 
 #[test]
 #[expect(clippy::disallowed_types, reason = "counts who connects")]
@@ -281,7 +294,7 @@ fn cp10_hostile_text_reaches_the_terminal_as_an_escape_sequence() {
     shell.until_shows("가짜 입력");
     // Page through all of it, and unfold what is folded.
     shell.write("\u{1b}[1;5H");
-    shell.until_shows("› ␛[2J␛[1;1H␛[?1049l화면을 지웠다␍덮어쓴다␈␈␇");
+    shell.until_shows("▸ ␛[2J␛[1;1H␛[?1049l화면을 지웠다␍덮어쓴다␈␈␇");
     shell.write("\u{f}");
     for _ in 0..8 {
         shell.write(" \u{1b}[A");
@@ -299,7 +312,7 @@ fn cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal() {
     let mut shell = Shell::replay(&["empty"]);
     shell.until_shows("새 대화입니다");
     shell.write("안녕\r");
-    shell.until_shows("› 안녕");
+    shell.until_shows("▸ 안녕");
     shell.write("\u{f}\u{1b}[A\r");
     shell.until_shows("터미널에 복사를 요청했습니다");
     shell.write("\u{4}");
@@ -307,4 +320,30 @@ fn cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal() {
     // `안녕` in Base64, by another program.
     let raw = String::from_utf8(raw).unwrap();
     assert!(raw.contains("\u{1b}]52;c;7JWI64WV\u{1b}\\"));
+}
+
+#[test]
+fn cp12_no_color_is_ignored_or_takes_bold_with_it() {
+    let styles = |colour| {
+        let mut shell = Shell::with_colour(&["short"], colour);
+        shell.until_shows("이제 테스트 셋이");
+        let cells = (0..24).flat_map(|row| (0..80).map(move |column| (row, column)));
+        let screen = shell.terminal.screen().clone();
+        let cells = cells.filter_map(|(row, column)| screen.cell(row, column).cloned());
+        let cells: Vec<_> = cells.collect();
+        shell.write("\u{4}");
+        assert_eq!(shell.ended().0, "0");
+        let plain = vt100::Color::Default;
+        let coloured = cells.iter().any(|cell| cell.fgcolor() != plain);
+        let bold: String = cells
+            .iter()
+            .filter(|cell| cell.bold())
+            .map(|cell| cell.contents())
+            .collect();
+        (coloured, bold)
+    };
+    let (coloured, bold) = styles(true);
+    assert!(coloured);
+    assert!(bold.contains("PieCrust") && bold.contains("실패"), "{bold}");
+    assert_eq!(styles(false), (false, bold));
 }

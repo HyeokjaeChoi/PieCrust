@@ -23,7 +23,7 @@ fn entry(id: &str, prompt: &str, minutes: u64, running: bool) -> SessionEntry {
 fn cp12_session_cannot_be_found_or_another_one_opens() {
     let mut ui = Ui::new(80, 24);
     ui.write("쓰던 글");
-    ui.ctrl('r');
+    ui.ctrl('s');
     assert_eq!(ui.sent(), [Command::ListSessions]);
     ui.app.update(Update::Sessions(
         (0..20)
@@ -71,7 +71,7 @@ fn cp12_diff_shows_other_lines_than_git() {
                 @@ -1,3 +1,3 @@ fn f()\n 같은 줄\n--- 옛 주석\n-\told\n+++ 새 주석\n+새 줄\u{1b}[2J\n\
                 \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
     let mut ui = Ui::new(80, 24);
-    ui.ctrl('g');
+    ui.ctrl('t');
     assert_eq!(ui.sent(), [Command::ShowDiff]);
     ui.app.update(Update::Diff(Text::new(diff)));
     ui.draw();
@@ -89,11 +89,11 @@ fn cp12_diff_shows_other_lines_than_git() {
             "  --- a/가.rs",
             "  +++ b/가.rs",
             "  @@ -1,3 +1,3 @@ fn f()",
-            "  같은 줄",
-            "- -- 옛 주석",
-            "-     old",
-            "+ ++ 새 주석",
-            "+ 새 줄␛[2J",
+            "    1   1   같은 줄",
+            "    2     - -- 옛 주석",
+            "    3     -     old",
+            "        2 + ++ 새 주석",
+            "        3 + 새 줄␛[2J",
             "  \\ No newline at end of file",
             "  diff --git a/b b/b",
             "  Binary files differ",
@@ -114,7 +114,7 @@ fn cp12_diff_shows_other_lines_than_git() {
 #[test]
 fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
     let mut ui = Ui::new(80, 24);
-    ui.ctrl('g');
+    ui.ctrl('t');
     ui.app
         .update(Update::Diff(Text::new(&fixtures::large_diff(5, 100))));
     ui.draw();
@@ -125,10 +125,10 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
     );
     for file in 1..5 {
         ui.key(KeyCode::Tab, NONE);
-        assert!(ui.rows()[2].contains(&format!("a/src/file{file}.rs")));
+        assert!(ui.rows()[1].contains(&format!("a/src/file{file}.rs")));
     }
     ui.key(KeyCode::BackTab, KeyModifiers::SHIFT);
-    assert!(ui.rows()[2].contains("a/src/file3.rs"));
+    assert!(ui.rows()[1].contains("a/src/file3.rs"));
     ui.key(KeyCode::End, CTRL);
     assert!(ui.screen().contains("짧은 끝 4"), "{}", ui.screen());
     // A line of 8,000 characters comes in two pieces, and both are part of the added line.
@@ -139,7 +139,11 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
         assert!(presses < 2000, "{}", ui.screen());
     }
     ui.key(KeyCode::Home, CTRL);
-    assert!(ui.rows()[2].contains("a/src/file0.rs"));
+    assert!(ui.rows()[1].contains("a/src/file0.rs"));
+    ui.write("]]");
+    assert_eq!(ui.rows()[1].trim_start().find("@@ -"), Some(0));
+    ui.write("[");
+    assert!(ui.rows()[1].contains("@@ -"));
 
     ui.key(KeyCode::Esc, NONE);
     ui.events([Event::Notice("대화로 돌아옴".into())]);

@@ -1,6 +1,10 @@
-//! Every colour, sign and distance. Only the 16 colours that a terminal theme defines, and
-//! never a meaning that the words do not give as well.
+//! Every colour, sign and distance. Only the 16 colours that a terminal theme defines, on short
+//! words and signs, and never a meaning that the words do not give as well.
+//!
+//! The first [`INDENT`] columns belong to PieCrust: text from the session starts behind them, so
+//! it cannot pass for a mark of ours.
 
+use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 
 pub(crate) const PLAIN: Style = Style::new();
@@ -9,21 +13,30 @@ pub(crate) const STRONG: Style = Style::new().add_modifier(Modifier::BOLD);
 /// A key in a hint, and what is picked.
 pub(crate) const ACCENT: Style = Style::new().fg(Color::Cyan);
 pub(crate) const USER: Style = STRONG;
-pub(crate) const BUSY: Style = Style::new().fg(Color::Yellow);
+/// Not yellow: that is hard to read on the white of many light themes.
+pub(crate) const BUSY: Style = STRONG;
 pub(crate) const GOOD: Style = Style::new().fg(Color::Green);
-pub(crate) const BAD: Style = Style::new().fg(Color::Red);
+pub(crate) const BAD: Style = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
+/// Only the sign of a changed line.
 pub(crate) const ADDED: Style = GOOD;
 pub(crate) const REMOVED: Style = BAD;
 pub(crate) const HUNK: Style = ACCENT;
 
 /// Before a prompt, in the transcript and in the input.
-pub(crate) const PROMPT: &str = "›";
+pub(crate) const PROMPT: &str = "▸";
 /// Beside what a tool printed or the model thought.
 pub(crate) const QUOTE: &str = "│";
 /// Beside the picked item.
 pub(crate) const PICKED: &str = "▌";
 pub(crate) const RULE: &str = "─";
 pub(crate) const ELLIPSIS: &str = "…";
+
+/// Text wider than this is hard to read.
+pub(crate) const TEXT_WIDTH: u16 = 100;
+/// A lower screen shows the conversation without a header.
+pub(crate) const HEADER_FROM: u16 = 16;
+/// A narrower screen shows a diff without line numbers.
+pub(crate) const NUMBERS_FROM: u16 = 60;
 
 /// Columns left of the text of an item, and of a quote.
 pub(crate) const INDENT: u16 = 2;
@@ -36,3 +49,11 @@ pub(crate) const FOLDED_OUTPUT: usize = 5;
 pub(crate) const FOLDED_THOUGHT: usize = 3;
 /// The input takes at most one row in this many.
 pub(crate) const INPUT_SHARE: u16 = 3;
+
+/// For `NO_COLOR`. Bold, dim and reversed stay. crossterm has a switch of its own, but that one
+/// also ends those three whenever a colour changes.
+pub(crate) fn without_colour(buffer: &mut Buffer) {
+    for cell in &mut buffer.content {
+        (cell.fg, cell.bg) = (Color::Reset, Color::Reset);
+    }
+}

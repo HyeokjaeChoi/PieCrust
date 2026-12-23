@@ -817,6 +817,7 @@ dependencies = [
  "pty-process",
  "ratatui",
  "rustix",
+ "serde_json",
  "signal-hook",
  "unicode-segmentation",
  "vt100",

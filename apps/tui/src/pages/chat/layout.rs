@@ -9,13 +9,14 @@ use crate::shared::{text, theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
-    /// What kind of item this is, and its state.
+    /// What kind of item this is, and its state. `end` holds how many lines of a thought are
+    /// folded away.
     Label,
     /// The text of anything but a tool call.
     Body,
     Input,
     Output,
-    /// Rows above this one are folded away.
+    /// `end` lines above this one are folded away.
     Folded,
     /// The item stopped early.
     Cut,
@@ -34,6 +35,8 @@ pub(super) struct Row {
 
 struct Laid {
     rows: Vec<Row>,
+    /// What a tool call is about, in one line.
+    about: Text,
     /// The first row of the last line of the body, and the byte where that line starts.
     /// What is before stays when text is added.
     last_line: Option<(usize, usize)>,
@@ -87,11 +90,17 @@ impl Shelf {
         self.laid.remove(&id);
     }
 
+    /// Empty unless the item is a tool call that was laid out.
+    pub(super) fn about(&self, id: ItemId) -> &str {
+        self.laid.get(&id).map_or("", |laid| laid.about.as_str())
+    }
+
     pub(super) fn rows(&mut self, id: ItemId, item: &Item) -> &[Row] {
         let unfolded = self.unfolded.contains(&id);
         let width = self.width;
         let laid = self.laid.entry(id).or_insert_with(|| Laid {
             rows: Vec::new(),
+            about: Text::default(),
             last_line: None,
             open: item.is_open(),
             grown: true,
@@ -125,7 +134,11 @@ impl Laid {
         };
         self.rows.truncate(kept.map_or(0, |(rows, _)| rows));
         if kept.is_none() && !matches!(item, Item::User(_) | Item::Answer(..)) {
-            self.push(Part::Label, 0, 0);
+            let folded = match item {
+                Item::Thinking(shown, _) if !unfolded && !item.is_open() => lines(trimmed(shown)),
+                _ => 0,
+            };
+            self.push(Part::Label, 0, folded);
         }
         match item {
             Item::User(shown)
@@ -144,12 +157,13 @@ impl Laid {
                 if unfolded {
                     self.body(shown, kept, quote);
                     self.dropped(shown);
-                } else {
+                } else if self.open {
                     self.last_lines(Part::Body, shown, theme::FOLDED_THOUGHT);
                 }
                 self.cut(*progress == Progress::Cut);
             }
             Item::Tool(tool) => {
+                self.about = about(&tool.input);
                 if unfolded {
                     self.wrapped(Part::Input, &tool.input, quote);
                     self.dropped(&tool.input);
@@ -195,15 +209,16 @@ impl Laid {
     }
 
     /// One row for each of the last lines, however long they are.
-    fn last_lines(&mut self, part: Part, shown: &Text, lines: usize) {
+    fn last_lines(&mut self, part: Part, shown: &Text, most: usize) {
         let shown = trimmed(shown);
         if shown.is_empty() {
             return;
         }
-        let first = shown.rmatch_indices('\n').nth(lines - 1);
+        let first = shown.rmatch_indices('\n').nth(most - 1);
         let first = first.map_or(0, |(at, _)| at + 1);
         if first > 0 {
-            self.push(Part::Folded, 0, 0);
+            let folded = shown.get(..first).unwrap_or_default();
+            self.push(Part::Folded, 0, lines(folded.trim_end_matches('\n')));
         }
         let mut start = first;
         for line in text::from(shown, first).split('\n') {
@@ -224,6 +239,29 @@ impl Laid {
             self.push(Part::Dropped, 0, shown.dropped());
         }
     }
+}
+
+fn lines(text: &str) -> usize {
+    text.bytes().filter(|byte| *byte == b'\n').count() + usize::from(!text.is_empty())
+}
+
+/// The one argument that says what a call of pi's own tools does. All of them are there when the
+/// item is unfolded. Anything else is shown as it is.
+fn about(input: &Text) -> Text {
+    /// More would take long to read for one line.
+    const MOST: usize = 64 << 10;
+    let whole = input.as_str();
+    let arguments = Some(whole)
+        .filter(|whole| whole.len() <= MOST)
+        .and_then(|whole| serde_json::from_str::<serde_json::Value>(whole).ok());
+    let argument = arguments.as_ref().and_then(|arguments| {
+        ["command", "pattern", "path"]
+            .iter()
+            .find_map(|name| arguments.get(name)?.as_str())
+    });
+    // Reading JSON brings back what an escape like `\u001b` stands for, so convert it again.
+    let line = argument.unwrap_or(whole).trim_start();
+    Text::new(line.split('\n').next().unwrap_or_default())
 }
 
 /// Empty lines at the end say nothing, and the gap below an item is always the same.

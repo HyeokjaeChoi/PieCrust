@@ -15,7 +15,14 @@ const CRATES = {
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
   'piecrust-tui': {
-    deps: ['piecrust-core', 'ratatui', 'crossterm', 'unicode-segmentation', 'signal-hook'],
+    deps: [
+      'piecrust-core',
+      'ratatui',
+      'crossterm',
+      'serde_json',
+      'unicode-segmentation',
+      'signal-hook',
+    ],
     dev: ['piecrust-testkit', 'proptest', 'vt100', 'pty-process', 'rustix'],
   },
 };

@@ -9,17 +9,17 @@ use std::io::{self, Write};
 use std::panic;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::cursor::Show;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event as Input};
-use crossterm::style::ResetColor;
+use crossterm::style::{Print, ResetColor};
 use crossterm::terminal::{
-    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
-    disable_raw_mode, enable_raw_mode,
+    BeginSynchronizedUpdate, DisableLineWrap, EnableLineWrap, EndSynchronizedUpdate,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{execute, queue};
 use ratatui::backend::CrosstermBackend;
@@ -43,6 +43,11 @@ pub(crate) enum Message {
     /// Leave with this exit status: a signal, a panic, or a terminal that is gone.
     Stop(u8),
 }
+
+/// Makes the wheel send arrows on the alternate screen (mode 1007). Many terminals do so anyway,
+/// so leaving puts back what was set before, and does not turn it off.
+const WHEEL_SENDS_ARROWS: &str = "\u{1b}[?1007s\u{1b}[?1007h";
+const WHEEL_AS_BEFORE: &str = "\u{1b}[?1007r";
 
 /// Whether the terminal is ours to write to, and to restore.
 static ENTERED: AtomicBool = AtomicBool::new(false);
@@ -80,7 +85,9 @@ pub fn run(link: Link) -> io::Result<u8> {
         drop(to_loop.send(Message::Lost));
     });
 
-    let app = App::new(link.commands);
+    #[expect(clippy::disallowed_methods, reason = "the one place that reads it")]
+    let colour = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    let app = App::new(link.commands, colour);
     let status = drive(app, &messages, sender, Viewport::Fullscreen, Screen);
     drop(restore);
     status
@@ -110,8 +117,18 @@ pub(crate) fn drive(
     let mut writing = false;
     let mut status = None;
     while status.is_none() && !app.is_done() {
-        let Ok(first) = messages.recv() else { break };
-        for message in std::iter::once(first).chain(messages.try_iter().take(WAITING)) {
+        let first = match app.next_second() {
+            Some(at) => match messages.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Err(RecvTimeoutError::Disconnected) => break,
+                first => first.ok(),
+            },
+            None => match messages.recv() {
+                Err(_) => break,
+                first => first.ok(),
+            },
+        };
+        app.tick(Instant::now());
+        for message in first.into_iter().chain(messages.try_iter().take(WAITING)) {
             match message {
                 Message::Input(input) => app.input(input),
                 Message::Update(update) => app.update(update),
@@ -124,6 +141,11 @@ pub(crate) fn drive(
             continue;
         }
         queue!(bytes.clone(), BeginSynchronizedUpdate)?;
+        if app.take_repaint() {
+            // Not `clear`, which asks the terminal for the cursor and waits for the answer.
+            let area = terminal.get_frame().area();
+            terminal.resize(area)?;
+        }
         terminal.draw(|frame| app.draw(frame))?;
         if let Some(text) = app.take_copied() {
             queue!(bytes.clone(), CopyToClipboard::to_clipboard_from(text))?;
@@ -172,7 +194,15 @@ impl Write for Bytes {
 fn enter() -> io::Result<()> {
     enable_raw_mode()?;
     ENTERED.store(true, Ordering::SeqCst);
-    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)
+    execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        EnableBracketedPaste,
+        // A terminal may draw a character wider than we count. It then stays in its row, and
+        // cannot reach the columns of the next one that are ours.
+        DisableLineWrap,
+        Print(WHEEL_SENDS_ARROWS)
+    )
 }
 
 /// Writes to the terminal while it is ours. After that, a frame that was on its way is lost.
@@ -212,6 +242,8 @@ fn restore() {
         EndSynchronizedUpdate,
         ResetColor,
         DisableBracketedPaste,
+        Print(WHEEL_AS_BEFORE),
+        EnableLineWrap,
         Show,
         LeaveAlternateScreen
     ));

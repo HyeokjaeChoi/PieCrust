@@ -4,6 +4,7 @@
 use std::io::{self, Write};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, sync_channel};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind};
 use piecrust_core::{Block, Event, Session, Text};
@@ -77,6 +78,30 @@ fn budget_long_conversation_fills_memory() {
     assert!(live < LIMIT, "{live} bytes are live");
 }
 
+#[test]
+fn budget_running_work_draws_more_than_once_a_second() {
+    let mut ui = Ui::after(80, 24, fixtures::prompt("시작"));
+    let mut now = Instant::now() + Duration::from_secs(5);
+    ui.app.tick(now);
+    ui.draw();
+    let mut frames = 0;
+    for _ in 0..100 {
+        now += Duration::from_millis(100);
+        ui.app.tick(now);
+        frames += u32::from(ui.app.needs_frame());
+        ui.draw();
+    }
+    assert_eq!(frames, 10);
+    assert!(ui.screen().contains("작업 중 15초"), "{}", ui.screen());
+    // Nothing wakes the loop when the work is over or another page is open.
+    ui.ctrl('t');
+    assert_eq!(ui.app.next_second(), None);
+    ui.key(KeyCode::Esc, NONE);
+    assert!(ui.app.next_second().is_some());
+    ui.events([Event::Abort]);
+    assert_eq!(ui.app.next_second(), None);
+}
+
 /// Takes frames, and can be told to stop taking them.
 struct Output {
     frames: Sender<Vec<u8>>,
@@ -119,7 +144,7 @@ impl Running {
         let sender = messages.clone();
         let ui = thread::spawn(move || {
             let viewport = Viewport::Fixed(Rect::new(0, 0, 80, 24));
-            drive(App::new(commands), &to_loop, sender, viewport, output).unwrap()
+            drive(App::new(commands, true), &to_loop, sender, viewport, output).unwrap()
         });
         let running = Self {
             messages,

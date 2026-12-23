@@ -32,6 +32,11 @@ impl Draft {
         *self = Self::default();
     }
 
+    pub(super) fn replace(&mut self, text: &str) {
+        self.clear();
+        self.insert(text);
+    }
+
     /// What is typed or pasted is shown and sent the same, so what cannot be shown becomes
     /// visible here: an escape character turns into its picture, a tab into spaces.
     ///
@@ -75,6 +80,8 @@ impl Draft {
             self.delete(self.word_left(), cursor);
         } else if keys::DELETE_LINE.is(key) {
             self.delete(self.line_start(), cursor);
+        } else if keys::DELETE_REST.is(key) {
+            self.delete(cursor, self.line_end());
         } else if keys::LEFT.is(key) {
             self.cursor = self.left();
         } else if keys::RIGHT.is(key) {
@@ -86,7 +93,7 @@ impl Draft {
         } else if keys::HOME.is(key) {
             self.cursor = self.line_start();
         } else if keys::END.is(key) {
-            self.cursor += self.after().find('\n').unwrap_or(self.after().len());
+            self.cursor = self.line_end();
         } else {
             return false;
         }
@@ -173,6 +180,11 @@ impl Draft {
 
     fn line_start(&self) -> usize {
         self.before().rfind('\n').map_or(0, |at| at + 1)
+    }
+
+    fn line_end(&self) -> usize {
+        let after = self.after();
+        self.cursor + after.find('\n').unwrap_or(after.len())
     }
 
     fn delete(&mut self, start: usize, end: usize) {

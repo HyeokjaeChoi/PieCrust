@@ -31,26 +31,38 @@ impl Chat {
         if self.has_draft() {
             hints.extend([keys::ENTER, keys::NEWLINE]);
         }
-        hints.extend([
-            keys::PICK,
-            keys::DIFF,
-            keys::SESSIONS,
-            keys::PAGE_UP,
-            keys::LEAVE,
-        ]);
+        hints.extend([keys::DIFF, keys::SESSIONS, keys::PICK, keys::PAGE_UP]);
+        if !self.has_draft() {
+            hints.push(keys::HELP);
+        }
         hints
     }
 
-    pub(crate) fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
+    /// `seconds` says how long the work has gone on, if that is known.
+    pub(crate) fn draw(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        session: &Session,
+        workspace: &str,
+        seconds: Option<u64>,
+    ) {
+        self.width = area.width.into();
         let shape = self.draft.shape(draft_width(area.width.into()));
         let most = (area.height / theme::INPUT_SHARE).max(1);
         let input_rows = shape.rows.len().min(most.into());
         let above = usize::from(area.height).saturating_sub(input_rows + 1);
-        self.resize(session, area.width.into(), above);
+        let transcript = Rect {
+            width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),
+            ..area
+        };
+        self.resize(session, transcript.width.into(), above);
 
         let buffer = frame.buffer_mut();
-        self.draw_transcript(buffer, area, session);
-        self.draw_divider(buffer, row(area, above), session);
+        self.draw_transcript(buffer, transcript, session, workspace);
+        self.draw_divider(buffer, row(area, above), session, seconds);
+        // M3: while there is a draft, a waiting approval takes one reversed row here, from
+        // column 0 on.
 
         let input = |at| row(area, above + 1 + at);
         paint(buffer, input(0), theme::PROMPT, theme::USER);
@@ -60,11 +72,15 @@ impl Chat {
             paint(buffer, indent(input(at), theme::INDENT), text, theme::PLAIN);
         }
         if !self.has_draft() {
+            let ended = format!(
+                "끝난 세션입니다. {}로 다른 세션을 고르세요",
+                keys::SESSIONS.label
+            );
             let hint = match session.turn() {
                 Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
                 Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
                 Turn::Stopping => "멈추는 중입니다",
-                Turn::Ended => "끝난 세션입니다. Ctrl+R로 다른 세션을 고르세요",
+                Turn::Ended => &ended,
             };
             let place = indent(input(0), theme::INDENT);
             paint_clipped(buffer, place, hint, theme::QUIET);
@@ -82,7 +98,13 @@ impl Chat {
     }
 
     /// The line between the transcript and the input says what is going on.
-    fn draw_divider(&self, buffer: &mut Buffer, area: Rect, session: &Session) {
+    fn draw_divider(
+        &self,
+        buffer: &mut Buffer,
+        area: Rect,
+        session: &Session,
+        seconds: Option<u64>,
+    ) {
         for x in area.left()..area.right() {
             let cell = Rect {
                 x,
@@ -93,12 +115,22 @@ impl Chat {
         }
         let (state, style) = match session.turn() {
             Turn::Idle => ("", theme::PLAIN),
-            Turn::Waiting => (" 시작하는 중 ", theme::BUSY),
-            Turn::Running => (" 작업 중 ", theme::BUSY),
-            Turn::Stopping => (" 멈추는 중 ", theme::BUSY),
-            Turn::Ended => (" 끝난 세션 ", theme::BAD),
+            Turn::Waiting => ("시작하는 중", theme::BUSY),
+            Turn::Running => ("작업 중", theme::BUSY),
+            Turn::Stopping => ("멈추는 중", theme::BUSY),
+            Turn::Ended => ("끝난 세션", theme::BAD),
         };
-        let mut x = paint(buffer, indent(area, theme::INDENT), state, style);
+        let mut x = area.x;
+        if !state.is_empty() {
+            let state = match seconds {
+                Some(seconds @ 1..60) => format!(" {state} {seconds}초 "),
+                Some(seconds @ 60..) => {
+                    format!(" {state} {}분 {}초 ", seconds / 60, seconds % 60)
+                }
+                Some(0) | None => format!(" {state} "),
+            };
+            x = paint(buffer, indent(area, theme::INDENT), &state, style);
+        }
         let forgotten = session.transcript().forgotten();
         let note = if !self.follows_end() {
             format!(
@@ -123,18 +155,27 @@ impl Chat {
         }
     }
 
-    fn draw_transcript(&mut self, buffer: &mut Buffer, area: Rect, session: &Session) {
-        let mut y = 0;
+    fn draw_transcript(
+        &mut self,
+        buffer: &mut Buffer,
+        area: Rect,
+        session: &Session,
+        workspace: &str,
+    ) {
+        // While there is room, the first item keeps away from the header.
+        let rows: usize = self.shown.iter().map(|shown| shown.to - shown.from).sum();
+        let mut y = usize::from(rows < self.height);
         for shown in &self.shown {
             let Some(item) = session.transcript().get(shown.item) else {
                 continue;
             };
             let picked = self.picked == Some(shown.item);
-            let rows = self.shelf.rows(shown.item, item);
             for at in shown.from..shown.to {
-                let Some(line) = rows.get(at) else { break };
+                let Some(line) = self.shelf.rows(shown.item, item).get(at).copied() else {
+                    break;
+                };
                 let place = row(area, y);
-                draw_row(buffer, place, item, line);
+                draw_row(buffer, place, item, &line, self.shelf.about(shown.item));
                 if picked && line.part != Part::Gap {
                     paint(buffer, place, theme::PICKED, theme::ACCENT);
                 }
@@ -142,13 +183,15 @@ impl Chat {
             }
         }
         if session.transcript().iter().next().is_none() {
-            let place = indent(row(area, 1), theme::INDENT);
-            paint_clipped(buffer, place, "새 대화입니다", theme::QUIET);
+            let place = |at| indent(row(area, at), theme::INDENT);
+            paint_clipped(buffer, place(1), "새 대화입니다", theme::STRONG);
+            let workspace = format!("{workspace}에서 할 일을 적어 보내세요.");
+            paint_clipped(buffer, place(2), &workspace, theme::QUIET);
         }
     }
 }
 
-fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row) {
+fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: &str) {
     let inner = indent(area, theme::INDENT);
     let quote = |buffer: &mut Buffer, text, style| {
         paint(buffer, inner, theme::QUOTE, theme::QUIET);
@@ -156,7 +199,7 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row) {
     };
     let quoted = matches!(item, Item::Thinking(..) | Item::Tool(_));
     match line.part {
-        Part::Label => draw_label(buffer, inner, item),
+        Part::Label => draw_label(buffer, inner, item, line.end, about),
         Part::Body | Part::Input | Part::Output => {
             let text = part_text(item, line.part).get(line.start..line.end);
             let text = text.unwrap_or_default();
@@ -174,7 +217,10 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row) {
             };
             paint(buffer, inner, text, style);
         }
-        Part::Folded => quote(buffer, "앞부분은 접혀 있습니다", theme::QUIET),
+        Part::Folded => {
+            let note = format!("앞의 {}줄은 접혀 있습니다", line.end);
+            quote(buffer, &note, theme::QUIET);
+        }
         Part::Cut => {
             paint_clipped(buffer, inner, "여기서 끊겼습니다", theme::BUSY);
         }
@@ -199,10 +245,17 @@ fn part_text(item: &Item, part: Part) -> &str {
     }
 }
 
-fn draw_label(buffer: &mut Buffer, area: Rect, item: &Item) {
+fn draw_label(buffer: &mut Buffer, area: Rect, item: &Item, folded: usize, about: &str) {
     let (label, style): (&str, Style) = match item {
         Item::User(_) | Item::Answer(..) => return,
-        Item::Thinking(..) => ("생각", theme::QUIET),
+        Item::Thinking(..) => {
+            let mut label = "생각".to_owned();
+            if folded > 0 {
+                label += &format!("  접힘 {folded}줄");
+            }
+            paint_clipped(buffer, area, &label, theme::QUIET);
+            return;
+        }
         Item::Dismissed(_) => ("답하지 않고 닫은 질문", theme::BUSY),
         Item::Notice(_) => ("알림", theme::STRONG),
         Item::Problem(_) => ("오류", theme::BAD),
@@ -214,20 +267,15 @@ fn draw_label(buffer: &mut Buffer, area: Rect, item: &Item) {
                 ToolState::Failed => ("실패", theme::BAD),
                 ToolState::Cut => ("중단됨", theme::BUSY),
             };
-            let after = |x: u16| indent(area, x + 1 - area.x);
             // The name comes from the sandbox too, so it must not push the state off the row.
             let name = Rect {
                 width: area.width / 2,
                 ..area
             };
             let x = paint_clipped(buffer, name, first_line(tool.name.as_str()), theme::STRONG);
-            let x = paint(buffer, after(x), state, style);
-            paint_clipped(
-                buffer,
-                after(x),
-                first_line(tool.input.as_str()),
-                theme::QUIET,
-            );
+            let x = paint(buffer, indent(area, x + 1 - area.x), state, style);
+            let place = indent(area, x + theme::INDENT - area.x);
+            paint_clipped(buffer, place, about, theme::PLAIN);
             return;
         }
     };
