@@ -1,0 +1,109 @@
+//! What the user typed to start a UI. Both UIs read it the same way.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use crate::Open;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Asked {
+    Version,
+    Help,
+    /// Begin with this session, or with the list.
+    Begin(Option<Open>),
+}
+
+/// How a UI of this name is started.
+pub fn usage(name: &str) -> String {
+    format!(
+        "{name}                 이 폴더에서 새 세션을 시작합니다. 홈 폴더에서는 목록을 엽니다\n\
+         {name} <폴더>          그 폴더에서 새 세션을 시작합니다\n\
+         {name} --resume        세션 목록에서 고릅니다\n\
+         {name} --resume <ID>   그 세션을 이어서 합니다\n\
+         {name} --version       버전을 보여 줍니다"
+    )
+}
+
+/// Reads the arguments of this process. An error is a sentence for the user.
+pub fn asked() -> Result<Asked, String> {
+    let folder = std::env::current_dir();
+    let folder = folder.map_err(|error| format!("지금 폴더를 읽을 수 없습니다: {error}"))?;
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    read(&arguments, &folder, std::env::home_dir().as_deref())
+}
+
+fn read(arguments: &[OsString], folder: &Path, home: Option<&Path>) -> Result<Asked, String> {
+    let begin = |open| Ok(Asked::Begin(open));
+    let words: Vec<Option<&str>> = arguments.iter().map(|word| word.to_str()).collect();
+    match *words {
+        [] => begin(is_project(folder, home).then(|| Open::New(folder.to_owned()))),
+        [Some("--version")] => Ok(Asked::Version),
+        [Some("--help" | "-h")] => Ok(Asked::Help),
+        [Some("--resume")] => begin(None),
+        [Some("--resume"), Some(id)] => begin(Some(Open::Existing(id.to_owned()))),
+        [Some(option)] if option.starts_with('-') => Err(format!("{option}: 모르는 옵션입니다")),
+        [_] => {
+            let named: PathBuf = arguments.iter().collect();
+            let workspace = folder.join(&named);
+            if workspace.is_dir() {
+                begin(Some(Open::New(workspace)))
+            } else {
+                Err(format!("{}: 그런 폴더가 없습니다", named.display()))
+            }
+        }
+        _ => Err("인수가 너무 많습니다".to_owned()),
+    }
+}
+
+/// The folder in which this process was started, if a session belongs there.
+pub(crate) fn here() -> Option<PathBuf> {
+    let folder = std::env::current_dir().ok()?;
+    is_project(&folder, std::env::home_dir().as_deref()).then_some(folder)
+}
+
+/// Finder starts a window in `/`. An agent in the home would reach everything there.
+fn is_project(folder: &Path, home: Option<&Path>) -> bool {
+    folder.parent().is_some() && !home.is_some_and(|home| same(folder, home))
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp12_folder_or_session_that_was_named_is_not_the_one_that_opens() {
+        let here = std::env::current_dir().unwrap();
+        let home = here.join("no-such-home");
+        let read = |words: &[&str], folder: &Path| {
+            let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+            read(&words, folder, Some(&home))
+        };
+        let new = |path| Ok(Asked::Begin(Some(Open::New(path))));
+        assert_eq!(read(&[], &here), new(here.clone()));
+        assert_eq!(read(&["src"], &here), new(here.join("src")));
+        let absolute = here.join("src").display().to_string();
+        assert_eq!(read(&[&absolute], Path::new("/")), new(here.join("src")));
+        // An agent has nothing to do in either.
+        assert_eq!(read(&[], &home), Ok(Asked::Begin(None)));
+        let root = here.ancestors().last().unwrap();
+        assert_eq!(read(&[], root), Ok(Asked::Begin(None)));
+        assert_eq!(read(&["--resume"], &here), Ok(Asked::Begin(None)));
+        let existing = Open::Existing("7f3a".into());
+        assert_eq!(
+            read(&["--resume", "7f3a"], &here),
+            Ok(Asked::Begin(Some(existing)))
+        );
+        for wrong in [
+            &["--resum"][..],
+            &["no-such-folder"],
+            &["Cargo.toml"],
+            &["src", "src"],
+        ] {
+            assert!(read(wrong, &here).is_err(), "{wrong:?}");
+        }
+    }
+}

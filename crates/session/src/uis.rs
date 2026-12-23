@@ -308,6 +308,7 @@ async fn converse(
     let mut approvals = handle.approvals().attach().await;
     let answers = approvals.answers();
     let (back_in, mut back) = mpsc::channel(1);
+    let wanted = Notify::new();
     let (ping, pong) = (Notify::new(), Notify::new());
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
@@ -317,12 +318,14 @@ async fn converse(
                 // Only the first message may be one.
                 ToSession::Hello { .. } => return,
                 ToSession::End => handle.end().await,
-                ToSession::Abort => handle.abort().await,
+                ToSession::Abort(run) => handle.abort_run(run).await,
                 ToSession::Answer {
                     id,
                     unknown,
                     answer,
                 } => answers.answer(id, unknown, answer).await,
+                // Those that come while an answer is made get one more, of what is there then.
+                ToSession::Changes => wanted.notify_one(),
                 ToSession::Pong => pong.notify_one(),
                 ToSession::Submit(text) => {
                     let taken = if text.len() > MAX_PROMPT {
@@ -345,6 +348,11 @@ async fn converse(
         let whole = whole.await.map_err(io::Error::other)?;
         write.write_all(&whole.map_err(io::Error::other)?).await?;
         let mut over = false;
+        let look = async || {
+            wanted.notified().await;
+            handle.changes().await
+        };
+        let mut changes = pin!(look());
         loop {
             tokio::select! {
                 bytes = queued.recv() => match bytes {
@@ -362,6 +370,11 @@ async fn converse(
                 },
                 Some(message) = back.recv() => {
                     write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
+                }
+                found = &mut changes => {
+                    let message = encode(&ToUi::Changes(found)).map_err(io::Error::other)?;
+                    changes.set(look());
+                    write.write_all(&message).await?;
                 }
                 () = ping.notified() => {
                     write.write_all(&encode(&ToUi::Ping).map_err(io::Error::other)?).await?;

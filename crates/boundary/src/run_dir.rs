@@ -119,7 +119,7 @@ impl Directory {
             let disarmed = disarming.join();
             (
                 brought,
-                disarmed.unwrap_or_else(|_| Err("it broke off".to_owned())),
+                disarmed.unwrap_or_else(|_| Err("도중에 끊겼습니다".to_owned())),
             )
         });
         let mut left = Left::default();
@@ -131,7 +131,7 @@ impl Directory {
         match brought {
             // This goes when all commits are out. Whoever forgets them does not lose them.
             Ok(_) if self.path.join(bring_out::RECORD).exists() => {
-                let why = NotBrought::Failed("nobody has asked for them".to_owned());
+                let why = NotBrought::Failed("아직 옮기지 않았습니다".to_owned());
                 stays = Some(Stays::Commits(why));
             }
             Ok(brought) => left.brought = brought,

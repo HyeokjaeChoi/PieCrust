@@ -17,6 +17,7 @@ harness = false
 piecrust-boundary = { version = "0.0.0", path = "../boundary" }
 piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-pi = { version = "0.0.0", path = "../pi" }
+piecrust-protocol = { version = "0.0.0", path = "../protocol" }
 # Bounded channels, one loop over them, and the runtime that the proxy lives on. `signal`, because
 # std cannot take a signal, and a session that is stopped by one has to end in order.
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros", "signal"] }

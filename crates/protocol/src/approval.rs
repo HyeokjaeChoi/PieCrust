@@ -32,6 +32,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::SessionId;
 
+/// Characters of a command in one line.
+const SHORT: usize = 160;
+
 /// What a UI is told.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +80,9 @@ pub struct Question {
     /// How the question before this one ended if nobody answered it. The user may have been
     /// reading that one.
     pub unanswered: Option<Ending>,
+    /// When it is refused if nobody answers, in seconds since 1970. Show it as a time of day,
+    /// which stays true without another frame.
+    pub expires: u64,
     pub hold: Duration,
 }
 
@@ -107,6 +113,34 @@ pub enum What {
         arguments: Vec<String>,
         directory: Directory,
     },
+}
+
+impl What {
+    /// What it is about, in one short line for the user. A question shows each field instead.
+    pub fn in_short(&self) -> String {
+        match self {
+            Self::Push {
+                repository, branch, ..
+            } => format!("git push · {branch} · {repository}"),
+            Self::Host(host) => format!("도메인 · {host}"),
+            Self::Command {
+                program, arguments, ..
+            } => {
+                // With its borders, as in a question.
+                let whole = arguments.iter().fold(program.clone(), |whole, one| {
+                    let plain = !one.is_empty() && !one.contains([' ', '\n', '"', '\'', '\\']);
+                    if plain {
+                        format!("{whole} {one}")
+                    } else {
+                        format!("{whole} {one:?}")
+                    }
+                });
+                let short: String = whole.chars().take(SHORT).collect();
+                let cut = if short.len() < whole.len() { "…" } else { "" };
+                format!("호스트 명령 · {short}{cut}")
+            }
+        }
+    }
 }
 
 /// Where a host command runs.

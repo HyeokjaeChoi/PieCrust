@@ -66,7 +66,7 @@ fn lookup(
         Ok(answer) if answer.code == Some(0) && !answer.stdout.is_empty() => {
             let secret = String::from_utf8(answer.stdout);
             return secret.map(Into::into).map_err(|_| {
-                NoSecret::Unread("what the Secret Service has is not text".to_owned())
+                NoSecret::Unread("Secret Service에 있는 것이 텍스트가 아닙니다".to_owned())
             });
         }
         // This is how it says that there is none, and also that the user did not unlock it. It has
@@ -75,9 +75,9 @@ fn lookup(
             let found = ask("search");
             let none = found.is_ok_and(|found| found.code == Some(0) && found.stdout.is_empty());
             return Err(if none {
-                NoSecret::NotThere("the Secret Service has none".to_owned())
+                NoSecret::NotThere("Secret Service에 없습니다".to_owned())
             } else {
-                NoSecret::Unread("the Secret Service is locked and does not give it".to_owned())
+                NoSecret::Unread("Secret Service가 잠겨 있어 내주지 않습니다".to_owned())
             });
         }
         Ok(answer) => answer.said,
@@ -89,7 +89,7 @@ fn lookup(
     from_file(directory, user, account).map_err(|problem| {
         let program = program.display();
         let whole =
-            |problem| format!("no Secret Service answers ({program}: {silence}), and {problem}");
+            |problem| format!("답하는 Secret Service가 없고({program}: {silence}), {problem}");
         match problem {
             // The user may still have been typing the password.
             NoSecret::NotThere(problem) if !late => NoSecret::NotThere(whole(problem)),
@@ -115,14 +115,14 @@ fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString,
         })?;
         let found = file.metadata().map_err(|error| problem(&error))?;
         if flags == 0 && !found.is_file() {
-            return Err(problem(&"not a regular file"));
+            return Err(problem(&"일반 파일이 아닙니다"));
         }
         if found.uid() != user {
-            return Err(problem(&"it belongs to another user"));
+            return Err(problem(&"다른 사용자의 것입니다"));
         }
         if found.mode() & 0o777 != mode {
             return Err(problem(&format!(
-                "other users may get at it. Close it with: chmod {mode:o}"
+                "다른 사용자가 닿을 수 있습니다. 이 명령으로 닫으세요: chmod {mode:o}"
             )));
         }
         Ok(file)
@@ -138,7 +138,7 @@ fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString,
     // An editor and `echo` put an end of line behind it.
     secret.truncate(secret.trim_end().len());
     if secret.is_empty() || length > MAX_SECRET {
-        let said = format!("{}: it is empty or too long", path.display());
+        let said = format!("{}: 비어 있거나 너무 깁니다", path.display());
         return Err(NoSecret::Unread(said));
     }
     Ok(secret.into())
@@ -226,7 +226,7 @@ mod tests {
         );
         assert_eq!(
             has("exit 1")?,
-            Err(NoSecret::NotThere("the Secret Service has none".to_owned()))
+            Err(NoSecret::NotThere("Secret Service에 없습니다".to_owned()))
         );
 
         // The twins: nobody answers.
@@ -277,7 +277,7 @@ mod tests {
             KEY_ACCOUNT,
         );
         let others = others.map(|secret| secret.expose_secret().to_owned());
-        assert!(refused(others)?.contains("another user"));
+        assert!(refused(others)?.contains("다른 사용자"));
 
         // Links, of the directory and of the file.
         let links = Home::new()?;
@@ -325,7 +325,7 @@ mod tests {
         ] {
             let locked = home.tool_that_finds("exit 1", finds)?;
             let problem = refused(asked(&locked, Duration::from_mins(1), &home.0))?;
-            assert!(problem.contains("locked"), "{problem}");
+            assert!(problem.contains("잠겨 있어"), "{problem}");
         }
         Ok(())
     }

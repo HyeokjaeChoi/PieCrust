@@ -26,7 +26,8 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
     let on_disk = |path: &str, remedy: &str| {
         fs::canonicalize(path).map_err(|error| format!("{path}: {error}. {remedy}"))
     };
-    let install = "Install pi: corepack enable; pnpm install --frozen-lockfile --prod";
+    let install =
+        "PieCrust 폴더에서 pi를 설치하세요: corepack enable; pnpm install --frozen-lockfile --prod";
     #[expect(
         clippy::disallowed_methods,
         reason = "the one place that looks for programs in PATH"
@@ -37,7 +38,10 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
         pi: on_disk(MODULES, install)?,
         pi_cli: on_disk(PI_CLI, install)?,
         node: node(&path, home.as_deref())?,
-        developer_dir: on_disk(DEVELOPER_DIR, "Run: xcode-select --install")?,
+        developer_dir: on_disk(
+            DEVELOPER_DIR,
+            "개발자 도구를 설치하세요: xcode-select --install",
+        )?,
         helper,
         executables,
     })
@@ -69,18 +73,18 @@ fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
     let found = std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
         .find_map(|directory| fs::canonicalize(directory.join("node")).ok())
-        .ok_or("node is not in PATH. pi 1.10.0 needs Node 22.19 or newer")?;
+        .ok_or("PATH에 node가 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다")?;
     let installation = found
         .parent()
         .and_then(Path::parent)
         .filter(|above| above.join("bin/node") == found)
         .ok_or_else(|| {
             format!(
-                "{} is not the bin/node of an installation. Put a real node first in PATH",
+                "{}는 설치된 node의 bin/node가 아닙니다. PATH의 맨 앞에 진짜 node를 두세요",
                 found.display()
             )
         })?;
-    let home = home.ok_or("this user has no home directory")?;
+    let home = home.ok_or("이 사용자에게 홈 폴더가 없습니다")?;
     let of_its_own = match installation.strip_prefix(home) {
         Ok(below) => below.components().any(|part| {
             let part = part.as_os_str().to_string_lossy().to_lowercase();
@@ -91,8 +95,8 @@ fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
     };
     if !of_its_own {
         return Err(format!(
-            "node is installed in {}, and the sandbox would read the programs of others \
-             there. Put node in a directory of its own, as nvm, fnm or Homebrew do",
+            "node가 {}에 설치되어 있어서, 샌드박스가 거기 있는 다른 프로그램까지 읽게 됩니다. \
+             nvm, fnm, Homebrew처럼 node만의 폴더에 두세요",
             installation.display()
         ));
     }
@@ -121,7 +125,7 @@ mod tests {
         // The name of the user does not count as a name for the directory.
         for shared in ["", ".local", "tools"] {
             let refused = install(shared).unwrap_err();
-            assert!(refused.contains("read the programs of others"), "{refused}");
+            assert!(refused.contains("다른 프로그램까지"), "{refused}");
         }
         for own in [".nvm/versions/node/v24.22.1", "node-v24.22.1-darwin-arm64"] {
             assert_eq!(install(own), Ok(home.join(own)));

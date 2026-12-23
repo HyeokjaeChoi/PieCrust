@@ -295,7 +295,7 @@ fn cp04_folder_that_cannot_be_searched_for_repositories_is_not_told() -> Tried {
     assert_eq!(from, [ws.join("lib/.git")]);
     let lines = disarmed_lines(&ws);
     assert_eq!(lines.len(), 22, "{lines:?}");
-    assert!(lines.iter().any(|line| line.contains("990 more")));
+    assert!(lines.iter().any(|line| line.contains("990개를 더")));
     // The twin: both can be read now.
     machine.run("cp ../saved ../ses/ro/repositories")?;
     let names = machine.names(&machine.after()?)?;

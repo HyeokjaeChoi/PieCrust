@@ -53,6 +53,7 @@
 
 #[cfg(unix)]
 mod door;
+mod news;
 mod programs;
 #[cfg(unix)]
 mod serve;
@@ -72,12 +73,14 @@ use piecrust_boundary::{
     Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
     UserEnvironment, WithoutGit,
 };
-use piecrust_core::{Event, Item, Session, Turn, step};
+use piecrust_core::{Event, Item, Session, Text, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
+use piecrust_protocol::Changes;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
 
+use news::News;
 pub use programs::{environment, programs};
 #[cfg(unix)]
 pub use serve::run;
@@ -87,10 +90,10 @@ use uis::Served;
 
 /// Git in a session runs no filter of the user's: a filter is a program. So it takes a large file
 /// for what is on the disk, and a pointer for the file.
-const LARGE_FILES: &str = "This repository uses git LFS, and git in a session does not. A large \
-    file that the agent changes or adds is committed as an ordinary file. One that its git checks \
-    out, as with git switch or git stash, turns into a short pointer in your folder: run \
-    `git lfs pull` outside the session to get it back. Uploads to LFS are refused.";
+const LARGE_FILES: &str = "이 저장소는 git LFS를 쓰는데, 세션 안의 git은 LFS를 쓰지 않습니다. \
+    에이전트가 고치거나 더한 큰 파일은 보통 파일로 commit됩니다. 안에서 git switch나 git \
+    stash로 꺼낸 큰 파일은 폴더에서 짧은 포인터로 바뀝니다. 세션 밖에서 `git lfs pull`을 하면 \
+    돌아옵니다. LFS로 올리는 요청은 거부합니다.";
 /// One read of a pipe.
 const READ: usize = 64 << 10;
 /// Reads that wait for the loop, decoded. One can end a record of
@@ -100,6 +103,9 @@ const WAITING_READS: usize = 1;
 const WAITING_WRITES: usize = 64;
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the user waits for the diff of a workspace, before it is cut. Bringing out commits
+/// waits for it too.
+const CHANGES_TIME: Duration = Duration::from_secs(10);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
 const SHOWN_STDERR: usize = 4 << 10;
 /// Records of pi's that are logged as not understood. Hostile code can write any number.
@@ -144,7 +150,8 @@ pub const SILENCE: Duration = Duration::from_secs(60);
 enum Command {
     /// Hands the text back when the session cannot take it.
     Submit(String, oneshot::Sender<Result<(), String>>),
-    Abort,
+    /// Names the run that it means.
+    Abort(u64),
     End,
 }
 
@@ -152,6 +159,8 @@ enum Command {
 #[derive(Debug, Clone)]
 pub struct Handle {
     approvals: Approvals,
+    /// Or why the session has none.
+    commits: Result<piecrust_boundary::Commits, String>,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -181,12 +190,30 @@ impl Handle {
         &self.approvals
     }
 
+    /// How the workspace differs from the commit at which the session was opened. `Err` is a
+    /// sentence for the user.
+    pub async fn changes(&self) -> Result<Changes, Text> {
+        let commits = self.commits.clone();
+        let changes = spawn_blocking(move || commits?.changes(CHANGES_TIME));
+        let changes = changes
+            .await
+            .map_err(|error| Text::new(&error.to_string()))?;
+        changes.map_err(|why| Text::new(&why))
+    }
+
     /// Stops the run, everything queued and what waits for an approval. While the session is idle it stops what earlier runs
     /// left running, a server for example, so a UI should not send it by accident then. pi that
     /// does not confirm it in time is ended.
     pub async fn abort(&self) {
+        let run = self.session.borrow().run();
+        self.abort_run(run).await;
+    }
+
+    /// The same for a UI that has seen the session at this [`Session::run`]. It does nothing if
+    /// that run is over and none goes on: the run may end while the abort is on its way.
+    pub(crate) async fn abort_run(&self, run: u64) {
         // Over already is as good as aborted.
-        drop(self.commands.send(Command::Abort).await);
+        drop(self.commands.send(Command::Abort(run)).await);
     }
 
     /// Ends the session, whatever goes on inside. The task that [`open`] returned ends when
@@ -218,10 +245,13 @@ enum Reason {
 /// What came of bringing commits out.
 type Commits = Result<Vec<Brought>, NotBrought>;
 
+const OVER: &str = "이 세션에서는 더 승인할 수 없습니다. 계속하려면 세션을 끝내고 다시 여세요.";
+
 /// What the loop waits for.
 enum Next {
     Command(Option<Command>),
     Commits(Commits),
+    News(Option<Vec<String>>),
     Records(Option<Records>),
 }
 
@@ -283,9 +313,12 @@ fn begin(
         // Nobody waits for it when the session was ended from outside.
         thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
     }
-    let approvals = started.approvals.clone();
+    let none = started
+        .without_git()
+        .map_or_else(String::new, WithoutGit::to_string);
     let handle = Handle {
-        approvals,
+        approvals: started.approvals.clone(),
+        commits: started.commits().ok_or(none),
         commands: commands_in,
         session: seen,
     };
@@ -313,10 +346,11 @@ fn begin(
 
 impl Loop {
     async fn run(mut self, started: Started, said: oneshot::Receiver<String>) -> Ended {
+        let mut news = News::new(self.approvals.clone(), &self.session.borrow().clone()).await;
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
-            reason = self.until_over(&started) => reason,
+            reason = self.until_over(&started, &mut news) => reason,
         };
 
         if let Some(served) = &mut self.served {
@@ -333,6 +367,10 @@ impl Loop {
         while let Ok(commits) = self.before_push.try_recv() {
             self.tell(commits);
         }
+        // Those that are there already.
+        while let Ok(Some(lines)) = timeout(Duration::ZERO, news.next()).await {
+            self.explain_all(lines);
+        }
         let (ended, left) = ended.unwrap_or((Ended::SurvivorsPossible, Left::default()));
         self.explain_all(left.lines());
         match reason {
@@ -341,35 +379,30 @@ impl Loop {
                 // Whoever wrote to it is dead. A survivor could hold it open for ever.
                 let said = timeout(Duration::from_secs(1), said).await;
                 let said = said.ok().and_then(Result::ok).unwrap_or_default();
-                self.explain("pi ended by itself.".to_owned());
+                self.explain("pi가 스스로 끝났습니다.".to_owned());
                 if !said.is_empty() {
                     drop(self.step(Event::HarnessStderr(said)));
                 }
             }
             Reason::IgnoredAbort => {
-                self.explain("pi did not stop in time, so PieCrust ended the session.".to_owned());
+                self.explain("pi가 제때 멈추지 않아 세션을 끝냈습니다.".to_owned());
             }
             Reason::DoesNotRead => {
-                self.explain("pi took no more input, so PieCrust ended the session.".to_owned());
+                self.explain("pi가 더는 입력을 받지 않아 세션을 끝냈습니다.".to_owned());
             }
             Reason::Unwatched => {
                 self.explain(
-                    "What watches the sandbox did not answer, so PieCrust ended the session."
-                        .to_owned(),
+                    "샌드박스를 지켜보는 프로세스가 응답하지 않아 세션을 끝냈습니다.".to_owned(),
                 );
             }
             Reason::WayOutLost => {
-                self.explain(
-                    "PieCrust could take no more connections from the sandbox, so it ended the \
-                     session."
-                        .to_owned(),
-                );
+                self.explain("샌드박스의 연결을 더 받을 수 없어 세션을 끝냈습니다.".to_owned());
             }
         }
         if ended == Ended::SurvivorsPossible {
             self.explain(
-                "Something may still run inside the sandbox. It can reach the workspace and the \
-                 loopback ports of the policy, and has lost the way out."
+                "샌드박스 안에 아직 도는 것이 있을 수 있습니다. 워크스페이스와 정책의 loopback \
+                 포트에는 닿지만, 밖으로 나가는 길은 끊겼습니다."
                     .to_owned(),
             );
         }
@@ -418,8 +451,8 @@ impl Loop {
             }
             Err(why) if self.not_brought.as_ref() != Some(&why) => {
                 self.explain(format!(
-                    "New commits of this session are not in your repository yet: {why}. PieCrust \
-                     tries again after every turn and when the session ends."
+                    "이 세션의 새 commit을 아직 저장소로 옮기지 못했습니다: {why}. turn이 끝날 \
+                     때마다, 그리고 세션이 끝날 때 다시 옮깁니다."
                 ));
                 self.not_brought = Some(why);
             }
@@ -427,9 +460,12 @@ impl Loop {
         }
     }
 
-    async fn until_over(&mut self, started: &Started) -> Reason {
+    async fn until_over(&mut self, started: &Started, news: &mut News) -> Reason {
         // Set when the session begins to stop, and never moved while it does.
         let mut stopping = None;
+        // Working through one large record can take seconds. A command that has waited for that goes
+        // before the next one, or an end could wait for any number of them.
+        let mut after_records = false;
         loop {
             let turn = self.session.borrow().turn();
             stopping = match turn {
@@ -468,7 +504,15 @@ impl Loop {
                     None => pending().await,
                 }
             };
+            let waiting = if after_records {
+                commands.try_recv().ok()
+            } else {
+                None
+            };
             let next = async {
+                if let Some(command) = waiting {
+                    return Some(Next::Command(Some(command)));
+                }
                 tokio::select! {
                     // First, so that no flood keeps a UI out. A UI comes once and leaves once.
                     biased;
@@ -481,6 +525,7 @@ impl Loop {
                             records = records.recv() => Next::Records(records),
                             commits = finished(bringing) => Next::Commits(commits),
                             Some(commits) = before_push.recv() => Next::Commits(commits),
+                            lines = news.next() => Next::News(lines),
                         }
                     } => Some(next),
                 }
@@ -493,6 +538,7 @@ impl Loop {
             let Some(next) = next else {
                 continue;
             };
+            after_records = matches!(next, Next::Records(_));
             let told = match next {
                 Next::Command(None | Some(Command::End)) => return Reason::Asked,
                 Next::Records(None) => return Reason::HarnessGone,
@@ -500,8 +546,15 @@ impl Loop {
                     self.tell(commits);
                     continue;
                 }
-                Next::Command(Some(Command::Abort)) => {
-                    match self.session.borrow().turn() {
+                Next::News(lines) => {
+                    self.explain_all(lines.unwrap_or_else(|| vec![OVER.to_owned()]));
+                    continue;
+                }
+                Next::Command(Some(Command::Abort(run))) => {
+                    let now = self.session.borrow().run();
+                    match turn {
+                        // The run that it was for has ended by itself.
+                        Turn::Idle if run != now => continue,
                         Turn::Idle => self.aborted = Settle::All,
                         Turn::Waiting | Turn::Running => self.aborted = Settle::New,
                         Turn::Stopping | Turn::Ended => {}

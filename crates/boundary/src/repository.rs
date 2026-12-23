@@ -9,7 +9,7 @@
 //! starts.
 //!
 //! Both systems use this. What differs is the path under which the host's objects are seen
-//! inside, so that comes from the caller.
+//! inside, which [`alternates`] knows.
 
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -27,6 +27,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
 
 use crate::commits::WithoutGit;
+use crate::start::alternates;
 
 /// The longest file of a git directory that is read whole, in bytes: `shallow`, `alternates`.
 const SMALL: u64 = 16 << 20;
@@ -58,7 +59,7 @@ pub struct Host {
     /// Tells this directory from one that takes its place.
     inode: u64,
     /// `sha1` or `sha256`.
-    format: String,
+    pub(crate) format: String,
     /// The full name of the checked-out branch.
     pub(crate) branch: Option<String>,
     /// The commit at HEAD, if there is one yet.
@@ -213,7 +214,7 @@ impl Held {
                 Ok(told) if told == line => return Ok(true),
                 Ok(_) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(false),
-                Err(RecvTimeoutError::Timeout) => return Err(problem("it did not end in time")),
+                Err(RecvTimeoutError::Timeout) => return Err(problem("제때 끝나지 않았습니다")),
             }
         }
     }
@@ -224,7 +225,7 @@ impl Held {
         }
         match self.hears("commit: ok")? {
             true => Ok(()),
-            false => Err(problem("the branch did not move")),
+            false => Err(problem("branch가 옮겨지지 않았습니다")),
         }
     }
 }
@@ -266,19 +267,19 @@ pub(crate) fn read_all<S: Write + Send + 'static>(
                 && io::copy(&mut stdout.take(limit + 1), &mut sink)? > limit
             {
                 return Err(io::Error::other(format!(
-                    "it wrote more than {limit} bytes"
+                    "출력이 {limit}바이트를 넘었습니다"
                 )));
             }
             let said = listening
                 .join()
-                .map_err(|_| io::Error::other("the reader of stderr is gone"))??;
+                .map_err(|_| io::Error::other("stderr를 읽지 못했습니다"))??;
             Ok((sink, said))
         })
     };
     // The receiver is gone if the time was up.
     thread::Builder::new().spawn(move || drop(tell.send(read())))?;
     told.recv_timeout(until.saturating_duration_since(Instant::now()))
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "it did not end in time"))?
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "제때 끝나지 않았습니다"))?
 }
 
 /// Reads a file that has to be small. `None` if it is not there.
@@ -292,7 +293,7 @@ pub(crate) fn small(path: &Path) -> Result<Option<Vec<u8>>, String> {
         .read_to_end(&mut content)
         .map_err(at(path))?;
     if content.len() as u64 > SMALL {
-        return Err(format!("{} is too long", path.display()));
+        return Err(format!("{}이 너무 깁니다", path.display()));
     }
     Ok(Some(content))
 }
@@ -305,7 +306,7 @@ pub(crate) fn make(directory: &Path) -> Result<(), String> {
         .map_err(at(directory))
 }
 
-fn write(file: &Path, content: &[u8]) -> Result<(), String> {
+pub(crate) fn write(file: &Path, content: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true).mode(0o600);
     options
@@ -352,7 +353,7 @@ impl Host {
             Some(branch) if branch.starts_with("refs/heads/") => {}
             None if host.start.is_some() => {}
             _ => {
-                let problem = "its HEAD names neither a branch nor a commit";
+                let problem = "HEAD가 branch도 commit도 가리키지 않습니다";
                 return Err(problem.to_owned().into());
             }
         }
@@ -443,7 +444,7 @@ impl Host {
         if resolved == self.git_dir && inode == self.inode {
             Ok(())
         } else {
-            Err(format!("{} was replaced", self.git_dir.display()))
+            Err(format!("{}이 도중에 바뀌었습니다", self.git_dir.display()))
         }
     }
 
@@ -476,9 +477,7 @@ impl Host {
                 }
             }
             if stores.len() > STORES {
-                return Err("it borrows objects from too many repositories"
-                    .to_owned()
-                    .into());
+                return Err("너무 많은 저장소에서 object를 빌립니다".to_owned().into());
             }
         }
         Ok(stores)
@@ -531,13 +530,6 @@ impl Host {
         if told("core.sparsecheckout").is_some_and(|value| value == "true") {
             return Err(Unusable::Without(WithoutGit::Sparse));
         }
-        let mut core = "\tbare = false\n\tlogallrefupdates = true\n".to_owned();
-        for (name, values) in ON_DISK {
-            if let Some(value) = told(&format!("core.{name}")).filter(|told| values.contains(told))
-            {
-                core.extend(["\t", name, " = ", value, "\n"]);
-            }
-        }
         let short = self
             .branch
             .as_ref()
@@ -567,7 +559,7 @@ impl Host {
                 }
             }
         }
-        self.layout(directory, &core, &remote)?;
+        self.layout(directory, &core(&settings), &remote)?;
         // What the user keeps out of `git status`.
         self.hand(directory, "info/exclude")?;
         let head = match (&self.branch, &self.start) {
@@ -588,6 +580,20 @@ impl Host {
         }
         write(&directory.join("objects/info/alternates"), alternates)?;
         Ok(())
+    }
+
+    /// Makes a git directory of our own that compares the workspace with the commit at HEAD, in a
+    /// sandbox. It borrows from `stores`.
+    pub(crate) fn for_a_look(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
+        self.layout(directory, &core(&self.settings()?), "")?;
+        self.hand(directory, "info/exclude")?;
+        write(&directory.join("HEAD"), b"ref: refs/heads/none\n")?;
+        self.borrow_objects(directory)?;
+        if let Some(start) = &self.start {
+            self.index(directory, start)?;
+        }
+        let inside = alternates(&self.common, stores);
+        write(&directory.join("objects/info/alternates"), &inside)
     }
 
     /// Writes the index of the commit at HEAD, without what the user has staged. It begins as a
@@ -739,6 +745,19 @@ const ON_DISK: [(&str, &[&str]); 6] = [
     ("autocrlf", &["true", "false", "input"]),
     ("eol", &["lf", "crlf", "native"]),
 ];
+
+/// The settings of a git directory that works in the workspace.
+fn core(settings: &[(String, String)]) -> String {
+    let mut core = "\tbare = false\n\tlogallrefupdates = true\n".to_owned();
+    for (name, values) in ON_DISK {
+        let key = format!("core.{name}");
+        let told = settings.iter().rfind(|(told, _)| *told == key);
+        if let Some((_, value)) = told.filter(|(_, value)| values.contains(&&**value)) {
+            core.extend(["\t", name, " = ", value, "\n"]);
+        }
+    }
+    core
+}
 
 /// git takes a file for unchanged only if the index is younger than the file.
 fn copy_with_time(from: &Path, to: &Path) -> io::Result<()> {

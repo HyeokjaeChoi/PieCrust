@@ -84,6 +84,19 @@ jobs:
             echo "::warning title=Gate files changed::Only the owner merges this PR."
             printf '## 게이트 파일이 바뀌었다\n\n소유자만 병합한다.\n\n```text\n%s\n```\n' "$changed" >>"$GITHUB_STEP_SUMMARY"
           fi
+      # Renovate cannot do this: a revision that it proposes is always the newest one.
+      - name: Require a revision of rune that is 7 days old
+        run: |
+          mapfile -t revs < <(sed -nE 's|^source = "git\+https://github\.com/anomalyco/rune\?rev=([0-9a-f]{40})#.*|\1|p' Cargo.lock | sort -u)
+          [ "${#revs[@]}" = 1 ]
+          # The owner let this one in early, on 2026-12-23. It is 7 days old on 2026-12-26.
+          [ "${revs[0]}" != 770d5997031ed8b092f0b4903035e06f94d26528 ] || exit 0
+          date=$(gh api "repos/anomalyco/rune/commits/${revs[0]}" --jq .commit.committer.date)
+          age=$(($(date +%s) - $(date -d "$date" +%s)))
+          [ "$age" -ge $((7 * 24 * 3600)) ] || {
+            echo "::error::rune ${revs[0]} is from $date, less than 7 days ago."
+            exit 1
+          }
       # Read from the API, so that a re-run sees a corrected body.
       - name: Require an issue in the PR body
         if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'renovate[bot]'
@@ -126,6 +139,13 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile --prod
+      # rune finds the fonts of the system with fontconfig. The rest is for the real window.
+      - name: Install what the GUI needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libfontconfig1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers xvfb xauth
       - run: scripts/gate.sh full
       # The oldest git that a session works with. That of a runner is always new.
       - name: Bring commits out with git 2.34
@@ -138,6 +158,16 @@ jobs:
           sudo dpkg-deb -x git.deb /
           test "$(/usr/bin/git version)" = 'git version 2.34.1'
           cargo nextest run --locked -p piecrust-boundary -p piecrust-session -E 'test(/^cp04_/)'
+      # Headless tests do not see a window that cannot open.
+      - name: Open a real window once
+        # Also when a test failed: this tells something else.
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        timeout-minutes: 10
+        run: |
+          cargo build --locked --target-dir target/gate -p piecrust-gui --example gui-replay
+          with_display=()
+          [ "$RUNNER_OS" != Linux ] || with_display=(xvfb-run -a)
+          "${with_display[@]}" node scripts/open-window.mjs target/gate/debug/examples/gui-replay
 
   deps:
     needs: changes

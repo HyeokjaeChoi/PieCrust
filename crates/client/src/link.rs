@@ -69,6 +69,8 @@ struct Seat {
     asked: Option<ToSession>,
     /// The question that came over this connection and waits.
     question: Option<RequestId>,
+    /// They were asked for and have not come.
+    wants_changes: bool,
     /// The end of the session was shown.
     over: bool,
 }
@@ -155,8 +157,16 @@ impl Link {
                 seat.connection.send(&ToSession::Submit(text));
                 Ok(())
             }
-            Command::Abort => {
-                self.ask(ToSession::Abort);
+            Command::Abort(run) => {
+                self.ask(ToSession::Abort(run));
+                Ok(())
+            }
+            Command::Changes => {
+                let Some(seat) = &mut self.seat else {
+                    return self.no_changes();
+                };
+                seat.connection.send(&ToSession::Changes);
+                seat.wants_changes = true;
                 Ok(())
             }
             Command::Answer {
@@ -258,7 +268,9 @@ impl Link {
                 for event in &events {
                     match event {
                         Event::Submit(text) => seat.answered(text),
-                        Event::Abort if seat.asked == Some(ToSession::Abort) => seat.asked = None,
+                        Event::Abort if matches!(seat.asked, Some(ToSession::Abort(_))) => {
+                            seat.asked = None;
+                        }
                         Event::HarnessExited => seat.over = true,
                         _ => {}
                     }
@@ -288,6 +300,11 @@ impl Link {
                 self.tell(Update::Approval(event))?;
                 Ok(true)
             }
+            ToUi::Changes(changes) => {
+                seat.wants_changes = false;
+                self.tell(Update::Changes(changes))?;
+                Ok(true)
+            }
             // Without the UI: whether its user does anything makes no difference.
             ToUi::Ping => {
                 seat.connection.send(&ToSession::Pong);
@@ -303,6 +320,9 @@ impl Link {
             return Ok(true);
         };
         self.give_back(seat.sent)?;
+        if seat.wants_changes {
+            self.no_changes()?;
+        }
         if seat.over {
             return Ok(true);
         }
@@ -310,15 +330,19 @@ impl Link {
         let id = seat.connection.id().clone();
         drop(seat.connection);
         if let Some(reached) = self.reach.again(&id).await {
+            let run = reached.whole.as_ref().map(|whole| whole.session.run());
             if seat.next.is_none() && reached.whole.is_none() {
                 // A process of another build closes what says nothing. The UI knows of it already.
                 self.seat = Some(Seat::new(reached.connection, None));
                 return Ok(true);
             }
             self.sit(reached).await?;
-            // An abort may act twice so. It must not be lost because the session looks idle now:
-            // only pi says that it is.
-            if let Some(asked) = seat.asked {
+            // An abort whose run is over would hit the next one.
+            let stands = |asked: &ToSession| match asked {
+                ToSession::Abort(meant) => Some(*meant) == run,
+                _ => true,
+            };
+            if let Some(asked) = seat.asked.filter(stands) {
                 self.ask(asked);
             }
             return Ok(true);
@@ -334,6 +358,11 @@ impl Link {
         }
         self.problem("세션 프로세스가 끝났습니다. 세션을 다시 열면 이어집니다")?;
         Ok(false)
+    }
+
+    fn no_changes(&self) -> Result<(), Gone> {
+        let why = "세션이 끝나서 바뀐 내용을 읽을 수 없습니다. 세션을 다시 열면 볼 수 있습니다";
+        self.tell(Update::Changes(Err(Text::new(why))))
     }
 
     /// Nobody can tell whether the session process has read these. The user can, on the screen.
@@ -353,6 +382,7 @@ impl Seat {
             sent: Vec::new(),
             asked: None,
             question: None,
+            wants_changes: false,
             over: false,
         }
     }

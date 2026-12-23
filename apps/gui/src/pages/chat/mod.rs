@@ -1,0 +1,8 @@
+//! The conversation: what was said and done, what is going on, and the input.
+
+mod call;
+mod model;
+mod ui;
+
+pub(crate) use model::Chat;
+pub(crate) use ui::{focus, scroll, scroll_to_end, view};

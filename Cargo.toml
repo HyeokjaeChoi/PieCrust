@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/*"]
+# The window toolkit takes minutes to build. The gates name what they check.
+default-members = ["crates/*", "apps/tui"]
 
 [workspace.package]
 version = "0.0.0"

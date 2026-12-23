@@ -106,10 +106,12 @@ pub(crate) fn arguments(
     arguments
 }
 
-/// The same for a git that only reads the session's git directory: nothing of the workspace or
-/// the session is there, nothing can be written and nothing can be reached.
+/// The same for a git that only reads one git directory and, if it is to compare files, the
+/// workspace without these paths: nothing else of the session is there, nothing can be written and
+/// nothing can be reached.
 pub(crate) fn for_reading(
     git_dir: &str,
+    work: Option<(&str, &[String])>,
     stores: &[String],
     developer_dir: &str,
     helper: &str,
@@ -117,24 +119,43 @@ pub(crate) fn for_reading(
     let mut text = [HEAD, PROCESS, PROCESS_ARGUMENTS, SYSTEM].concat();
     // Of these, `SYSTEM` shows the way to the first two and the content of the others.
     let mut parameters = vec![
-        format!("-DWS={git_dir}"),
+        format!("-DWS={}", work.map_or(git_dir, |(root, _)| root)),
         format!("-DSES={git_dir}"),
         format!("-DPI={developer_dir}"),
         format!("-DNODE={developer_dir}"),
         format!("-DDEV={developer_dir}"),
         format!("-DHELPER={helper}"),
     ];
-    for (index, shown) in std::iter::once(git_dir)
-        .chain(stores.iter().map(String::as_str))
-        .enumerate()
-    {
-        parameters.push(format!("-DSHOWN_{index}={shown}"));
-        text.push_str(&SHOWN.replace('@', &format!("SHOWN_{index}")));
+    let mut each = |key: &str, values: &mut dyn Iterator<Item = &str>, rules: &str| {
+        for (index, value) in values.enumerate() {
+            parameters.push(format!("-D{key}_{index}={value}"));
+            text.push_str(&rules.replace('@', &format!("{key}_{index}")));
+        }
+    };
+    let stores = stores.iter().map(String::as_str);
+    each("SHOWN", &mut std::iter::once(git_dir).chain(stores), SHOWN);
+    if let Some((root, denied)) = work {
+        each("WORK", &mut std::iter::once(root), WORK);
+        each(
+            "DENY",
+            &mut denied.iter().map(String::as_str),
+            POLICY_DENIED,
+        );
     }
     let mut arguments = vec!["-p".to_owned(), text];
     arguments.append(&mut parameters);
     arguments
 }
+
+/// The workspace for a git that compares its files: `@` stands for it. The settings of
+/// repositories in it are closed as in [`GIT`], and `.env` files as in [`DOT_ENV`].
+const WORK: &str = r###"(allow file-read* file-test-existence (subpath (param "@")))
+(allow file-read-metadata file-test-existence (path-ancestors (param "@")))
+(deny file-read-data (require-all (subpath (param "@"))
+  (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.[wW][oO][rR][kK][tT][rR][eE][eE])?$")))
+(deny file-read-data (require-all (subpath (param "@"))
+  (regex #"/\.[eE][nN][vV](\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
+"###;
 
 /// One directory that git may read: `@` stands for it.
 const SHOWN: &str = r###"(allow file-read* file-test-existence (subpath (param "@")))

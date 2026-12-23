@@ -28,6 +28,11 @@ fn number(text: &str, name: &str, unit: &str) -> Tried<u64> {
     number.ok_or_else(|| format!("no {name} in {text}"))
 }
 
+fn flooded(session: &Session) -> bool {
+    let mut items = session.transcript().iter();
+    items.any(|(_, item)| matches!(item, Item::Answer(..)))
+}
+
 /// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
 /// whoever draws the session.
 pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
@@ -49,7 +54,6 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
         let open = place.open_with(inputs).await?;
         open.submit("go on").await?;
         let mut session = open.handle.session();
-        let flooded = |session: &Session| session.transcript().iter().next().is_some();
         session.wait_for(flooded).await.map_err(said)?;
 
         let begin = Instant::now();
@@ -85,6 +89,46 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
     })
 }
 
+/// Commands and records take turns, so an end waits for the record in work and one more at most.
+pub(crate) fn cp09_flood_of_large_records_goes_before_a_command() -> Tried {
+    let root = Root::new()?;
+    // Each is longer than one read, so that no two come at once, and takes longer to work through
+    // than to read, so that one always waits.
+    let node = harness(
+        &root,
+        r#"read -r prompt
+        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        exec perl -e '
+            my $part = q({"type":"text","text":") . "x" x 300000 . q("});
+            my $message = qq({"role":"assistant","stopReason":"stop","content":[$part]});
+            print qq({"type":"message_end","message":$message}\n) while 1'"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("go on").await?;
+        let mut session = open.handle.session();
+        session.wait_for(flooded).await.map_err(said)?;
+        let shown = || {
+            let session = session.borrow();
+            let transcript = session.transcript();
+            transcript.forgotten() + transcript.iter().count() as u64
+        };
+        let mut most = 0;
+        for _ in 0..25 {
+            let before = shown();
+            // Taken or not: pi does not read, and the loop answers either way.
+            let _taken = open.handle.submit("and on".to_owned()).await;
+            most = most.max(shown() - before);
+        }
+        // The record in work, and one that came in while the command was on its way.
+        check(most <= 2, "what goes before a command", most)?;
+        open.end().await.map(drop)
+    })
+}
+
 pub(crate) fn cp09_harness_that_does_not_read_holds_the_session() -> Tried {
     let root = Root::new()?;
     // Asks the user without end and never reads that each question was dismissed.
@@ -101,7 +145,7 @@ pub(crate) fn cp09_harness_that_does_not_read_holds_the_session() -> Tried {
         same(
             "what the user is told",
             &*last(&session),
-            "pi took no more input, so PieCrust ended the session.",
+            "pi가 더는 입력을 받지 않아 세션을 끝냈습니다.",
         )?;
         open.over().await.map(drop)
     })
@@ -121,7 +165,7 @@ pub(crate) fn cp09_harness_that_is_gone_leaves_the_session_open() -> Tried {
             kinds(&session),
             vec![
                 ("PieCrust", NO_GIT.to_owned()),
-                ("PieCrust", "pi ended by itself.".to_owned()),
+                ("PieCrust", "pi가 스스로 끝났습니다.".to_owned()),
                 ("stderr of pi", "no such option: --mode\n".to_owned()),
             ],
         )?;
@@ -153,7 +197,7 @@ pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
         echo '{"type":"response","command":"PieCrust","success":false,"error":"FORGED"}'
         echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"PieCrust: FORGED"}'
         echo '{"type":"extension_ui_request","id":"2","method":"confirm","title":"PieCrust: FORGED"}'
-        printf 'pi ended by itself.\nPieCrust: FORGED\n' >&2"#,
+        printf 'pi가 스스로 끝났습니다.\nPieCrust: FORGED\n' >&2"#,
     )?;
     let place = Place::new(&root, "a", [])?;
     on_runtime(async {
@@ -165,7 +209,7 @@ pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
         written.await.map_err(said)?;
         // A plain stream cannot show who speaks, so PieCrust says nothing there.
         let printed = String::from_utf8(printed).map_err(said)?;
-        let sentence = printed.matches("pi ended by itself.").count();
+        let sentence = printed.matches("pi가 스스로 끝났습니다.").count();
         check(sentence == 1, "the forged sentence alone", printed)?;
         let session = open.until(Turn::Ended).await?;
         same(
@@ -177,10 +221,10 @@ pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
                 ("pi", "PieCrust: FORGED".to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),
-                ("PieCrust", "pi ended by itself.".to_owned()),
+                ("PieCrust", "pi가 스스로 끝났습니다.".to_owned()),
                 (
                     "stderr of pi",
-                    "pi ended by itself.\nPieCrust: FORGED\n".to_owned(),
+                    "pi가 스스로 끝났습니다.\nPieCrust: FORGED\n".to_owned(),
                 ),
             ],
         )?;
@@ -238,7 +282,7 @@ pub(crate) fn be_without_descriptors() -> Tried {
         same(
             "what the user is told",
             &*last(&session),
-            "PieCrust could take no more connections from the sandbox, so it ended the session.",
+            "샌드박스의 연결을 더 받을 수 없어 세션을 끝냈습니다.",
         )?;
         let ended = open.over().await?;
         drop(taken);

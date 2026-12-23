@@ -265,7 +265,7 @@ impl Journal {
 }
 
 fn full() -> io::Error {
-    io::Error::other("the approval journal is full")
+    io::Error::other("승인 기록이 가득 찼습니다")
 }
 
 impl From<io::Error> for OpenError {
@@ -277,20 +277,20 @@ impl From<io::Error> for OpenError {
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InUse => write!(f, "another process has this session open"),
-            Self::Symlink => write!(f, "the approval journal is a symlink"),
-            Self::TooLarge => write!(f, "the approval journal is larger than {MAX_LEN} bytes"),
+            Self::InUse => write!(f, "다른 프로세스가 이 세션을 열고 있습니다"),
+            Self::Symlink => write!(f, "승인 기록이 symlink입니다"),
+            Self::TooLarge => write!(f, "승인 기록이 {MAX_LEN}바이트보다 큽니다"),
             Self::Full { unknown } => write!(
                 f,
-                "the approval journal is full, and has {} actions whose result nobody knows",
+                "승인 기록이 가득 찼고, 결과를 모르는 일이 {}개 있습니다",
                 unknown.len()
             ),
             Self::Unreadable(Unreadable { at }) => write!(
                 f,
-                "the approval journal cannot be read from byte {at} on, so nobody can say what \
-                 already ran. It is damaged, or a newer PieCrust wrote it"
+                "승인 기록을 {at}바이트부터 읽을 수 없어 무엇이 이미 실행됐는지 알 수 없습니다. \
+                 깨졌거나 더 새로운 PieCrust가 쓴 기록입니다"
             ),
-            Self::Io(error) => write!(f, "the approval journal: {error}"),
+            Self::Io(error) => write!(f, "승인 기록: {error}"),
         }
     }
 }

@@ -139,6 +139,9 @@ pub enum Turn {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     turn: Turn,
+    /// How often it has come to rest since the harness started.
+    #[serde(default)]
+    run: u64,
     /// Prompts sent and not answered. One of them can still start a run after an abort.
     prompts: u32,
     /// Aborts sent and not confirmed.
@@ -153,6 +156,12 @@ pub struct Session {
 impl Session {
     pub fn turn(&self) -> Turn {
         self.turn
+    }
+
+    /// Names the run that goes on, or the next one. Whoever sees the same events has the same
+    /// number, so an abort can say which run it means.
+    pub fn run(&self) -> u64 {
+        self.run
     }
 
     pub fn transcript(&self) -> &Transcript {
@@ -298,6 +307,7 @@ impl Session {
         };
         if rests {
             self.turn = Turn::Idle;
+            self.run += 1;
         }
     }
 

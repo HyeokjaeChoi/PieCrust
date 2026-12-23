@@ -32,6 +32,7 @@ pub(crate) fn cp11_answer_goes_over_a_link_that_did_not_bring_the_question() -> 
         warnings: Vec::new(),
         unknown: 0,
         unanswered: None,
+        expires: 0,
         hold: Duration::ZERO,
     };
     let asks = |number| ToUi::Approval(Event::Asked(question(number)));
@@ -143,6 +144,12 @@ pub(crate) fn cp11_question_or_its_answer_reaches_only_some_uis() -> Tried {
     second.send(Command::End)?;
     same("at the end", third.approval()?, Event::Over)?;
     third.until_turn(Turn::Ended)
+}
+
+/// How often PieCrust says this in the conversation.
+fn lines(session: &Session, start: &str) -> usize {
+    let told = announced(session);
+    told.iter().filter(|line| line.starts_with(start)).count()
 }
 
 /// A home whose workspace is a clone of a repository on GitHub, which the policy lists.
@@ -262,6 +269,9 @@ pub(crate) fn cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice(
     let told = announced(&second.session);
     let told = told.iter().filter(|line| line.contains(commit)).count();
     same("lines about the commit", told, 1)?;
+    // Also for a UI that comes later.
+    let sent = "승인함 · git push · main · github.com/owner/name. 보냈습니다.";
+    same("lines about the push", lines(&second.session, sent), 1)?;
     same("pushes", cloned.pushes(), 1)
 }
 
@@ -366,6 +376,8 @@ pub(crate) fn cp03_killed_session_process_hides_a_push_or_repeats_it() -> Tried 
     let second = ui.asked()?;
     check(second.id != first.id, "the ID", &second.id)?;
     same("unknown results", second.unknown, 1)?;
+    let unknown = "결과 알 수 없음 · git push · main · github.com/owner/name.";
+    same("lines about it", lines(&ui.session, unknown), 1)?;
     ui.answer(&second, Answer::Approve)?;
     same(
         "the yes",
@@ -377,5 +389,13 @@ pub(crate) fn cp03_killed_session_process_hides_a_push_or_repeats_it() -> Tried 
     same("after it", cloned.on_github(), cloned.at_the_user()?)?;
     same("pushes", cloned.pushes(), 2)?;
     drop(go_on);
+    ui.end()?;
+    // The result stays unknown, and a third process does not say so again.
+    let mut ui = cloned.home.open(existing())?;
+    let Event::Unknown(unknowns) = ui.approval()? else {
+        return Err("the third process does not know it".to_owned());
+    };
+    same("unknown results", unknowns.len(), 1)?;
+    same("lines about it", lines(&ui.session, unknown), 1)?;
     ui.end()
 }

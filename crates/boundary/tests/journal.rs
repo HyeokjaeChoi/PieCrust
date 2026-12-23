@@ -432,7 +432,7 @@ fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
     }
     assert!(last > 50, "only {last} fit in");
     let reason = journal.repair(2).unwrap_err().to_string();
-    assert_eq!(reason, "the approval journal is full");
+    assert_eq!(reason, "승인 기록이 가득 찼습니다");
 
     // Every one gets its result, but for two that nobody can tell.
     for number in 44..=last {
@@ -464,7 +464,7 @@ fn cp03_full_journal_takes_no_result_after_a_failed_write() {
         assert!(!takes(&mut journal, &command(2, filling(70 << 10))));
         assert!(!takes(&mut journal, &result(1, 1)));
         let reason = journal.repair(1).unwrap_err().to_string();
-        assert_eq!(reason, "the approval journal is full");
+        assert_eq!(reason, "승인 기록이 가득 찼습니다");
         assert!(takes(&mut journal, &result(1, 1)));
         return say("done");
     }

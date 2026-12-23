@@ -234,11 +234,22 @@ pub struct Inputs {
 pub struct Reading<'a> {
     /// The session's git directory. Code inside may have changed anything in it.
     pub git_dir: &'a Path,
+    /// The files that git compares, if it is to see any.
+    pub work: Option<Work<'a>>,
     /// The object stores of the host that it borrows from.
     pub stores: &'a [PathBuf],
     /// As in [`Inputs`].
     pub developer_dir: &'a Path,
     pub helper: &'a Path,
+}
+
+/// A workspace that git may read, without its `.env` files and the settings of the repositories in
+/// it.
+#[derive(Debug)]
+pub struct Work<'a> {
+    pub root: &'a Path,
+    /// What the policy denies in it, relative to it.
+    pub denied: &'a [String],
 }
 
 /// Why no session starts.
@@ -279,23 +290,22 @@ pub enum Refusal {
 
 /// What to do about a `bwrap` that is missing or blocked. Ubuntu keeps user namespaces from
 /// programs without an AppArmor profile, and has the profile for `bwrap` in a package.
-const INSTALL: &str = "On Ubuntu run: sudo apt install bubblewrap apparmor-profiles && \
-    sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
-    /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict. On other \
-    systems install the package bubblewrap.";
+const INSTALL: &str = "Ubuntu에서는 이 명령을 실행하세요: sudo apt install bubblewrap \
+    apparmor-profiles && sudo install -m 644 \
+    /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo \
+    apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict. 다른 시스템에서는 bubblewrap \
+    패키지를 설치하세요.";
 
 /// Why a session needs another disk, and which.
 const ELSEWHERE: &str = if cfg!(target_os = "macos") {
-    "There, code inside could make a repository that PieCrust does not notice. Move it to an \
-     APFS disk"
+    "거기서는 안의 코드가 PieCrust 모르게 저장소를 만들 수 있습니다. APFS 디스크로 옮기세요"
 } else {
-    "There the sandbox cannot keep .env files and .git closed, so no session starts. Move it to a \
-     Linux file system such as ext4. In WSL that is a folder below your home directory, not one \
-     below /mnt"
+    "거기서는 샌드박스가 .env 파일과 .git을 가릴 수 없어 세션을 시작하지 않습니다. ext4 같은 \
+     Linux 파일 시스템으로 옮기세요. WSL이라면 /mnt 아래가 아니라 홈 폴더 아래입니다"
 };
 
-const UNSUPPORTED: &str = "PieCrust has no sandbox for this operating system, so no session \
-    starts. On Windows run PieCrust inside WSL2: `wsl --install -d Ubuntu` installs it";
+const UNSUPPORTED: &str = "이 운영체제에는 PieCrust의 샌드박스가 없어 세션을 시작하지 않습니다. \
+    Windows에서는 WSL2 안에서 실행하세요. `wsl --install -d Ubuntu`로 설치합니다";
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -303,58 +313,58 @@ impl fmt::Display for Refusal {
             Self::Unsupported => f.write_str(UNSUPPORTED),
             Self::NoBwrap => write!(
                 f,
-                "/usr/bin/bwrap is not installed, so no session starts. {INSTALL}"
+                "/usr/bin/bwrap이 없어 세션을 시작하지 않습니다. {INSTALL}"
             ),
             Self::BwrapBlocked(said) => write!(
                 f,
-                "this system does not let bwrap make a sandbox, so no session starts. {INSTALL} \
-                 There is no need to turn the restriction off for other programs. bwrap said: \
-                 {said}"
+                "이 시스템이 bwrap의 샌드박스를 막아 세션을 시작하지 않습니다. {INSTALL} 다른 \
+                 프로그램에 대한 제한까지 끌 필요는 없습니다. bwrap의 말: {said}"
             ),
             Self::Root => f.write_str(
-                "PieCrust runs as root, and a session of root could read every secret of this \
-                 system, so no session starts. Run PieCrust as an ordinary user. If this system \
-                 has none, make one with `adduser NAME`. In WSL, `wsl -d DISTRIBUTION -u NAME` \
-                 starts as that user, and `wsl --manage DISTRIBUTION --set-default-user NAME` \
-                 makes it the default",
+                "PieCrust를 root로 실행했습니다. root의 세션은 이 시스템의 비밀을 모두 읽을 수 \
+                 있어 시작하지 않습니다. 일반 사용자로 실행하세요. 없으면 `adduser 이름`으로 \
+                 만드세요. WSL에서는 `wsl -d 배포판 -u 이름`이 그 사용자로 들어가고, `wsl \
+                 --manage 배포판 --set-default-user 이름`이 그 사용자를 기본으로 정합니다",
             ),
             Self::Moved(path) => write!(
                 f,
-                "something was moved while the sandbox was made, and {} is not what it should be \
-                 in there, so no session starts. Start again. If it stays so, end the other \
-                 session in this workspace",
+                "샌드박스를 만드는 동안 무언가 옮겨져서, 안의 {}이 원래 있어야 할 것이 아닙니다. \
+                 다시 시작하세요. 계속 그러면 이 워크스페이스의 다른 세션을 끝내세요",
                 path.display()
             ),
             Self::DeniedNotOnDisk(path) => write!(
                 f,
-                "the policy denies {}, which is not on disk. Make it, or remove it from the \
-                 policy",
+                "정책이 막은 {}이 디스크에 없습니다. 만들거나 정책에서 빼세요",
                 path.display()
             ),
             Self::LowPort(port) => write!(
                 f,
-                "the policy opens port {port}, and ports below 1024 cannot be opened on Linux"
+                "정책이 포트 {port}을 엽니다. Linux에서는 1024보다 작은 포트를 열 수 없습니다"
             ),
             Self::Unresolved(path) => {
-                write!(f, "{} is not on disk or is not UTF-8", path.display())
+                write!(
+                    f,
+                    "{}이 디스크에 없거나 이름이 UTF-8이 아닙니다",
+                    path.display()
+                )
             }
-            Self::NoSandbox(said) => write!(f, "the sandbox probe did not run: {said}"),
+            Self::NoSandbox(said) => write!(f, "샌드박스를 시험하지 못했습니다: {said}"),
             Self::GitDirMoved(git_dir) => write!(
                 f,
-                "{} was replaced while the session started. Start it again",
+                "세션을 시작하는 동안 {}이 바뀌었습니다. 다시 시작하세요",
                 git_dir.display()
             ),
             Self::RepositoryInWorkspace(head) => write!(
                 f,
-                "{} could make git take the workspace itself for a repository: rename it",
+                "{} 때문에 git이 워크스페이스 자체를 저장소로 볼 수 있습니다. 이름을 바꾸세요",
                 head.display()
             ),
             Self::FileSystem(place, kind) => write!(
                 f,
-                "{} is on a disk of the kind {kind}. {ELSEWHERE}",
+                "{}이 있는 디스크의 형식이 {kind}입니다. {ELSEWHERE}",
                 place.display()
             ),
-            Self::Launch(refusal) => write!(f, "the session may not start: {refusal:?}"),
+            Self::Launch(refusal) => write!(f, "세션을 시작할 수 없습니다: {refusal}"),
         }
     }
 }

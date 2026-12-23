@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 
 use super::options::Options;
 use super::relay::SOCKETS;
+use super::scan::{Found, scan};
 use super::start::{Running, existing, launch};
-use crate::{Reading, Refusal};
+use crate::{Reading, Refusal, Work};
 
 /// The session's git directory, in the session directory.
 const PRIVATE: &str = "git";
@@ -153,9 +154,38 @@ fn lend(store: &Path, options: &mut Options) {
     }
 }
 
-/// Starts git on the git directory of a session, in a sandbox of its own that has only this
-/// directory and the object stores it borrows from, all of them read-only, and no way out. What
-/// it writes to stdout is as trustworthy as the program that wrote the directory.
+/// Shows a workspace that nobody can write, and closes in it what a session does not see. That goes
+/// by what lies there now: a session that runs beside this can move only what it sees anyway,
+/// because what is closed for it has to stay in its place.
+fn show_work(
+    work: &Work<'_>,
+    root: &Path,
+    git_dir: &Path,
+    options: &mut Options,
+) -> io::Result<()> {
+    let mut found = Found::default();
+    scan(root, true, true, &mut found).map_err(|refusal| io::Error::other(refusal.to_string()))?;
+    options.bind_read_only(root, root);
+    let entry = root.join(".git");
+    if entry.symlink_metadata().is_ok_and(|it| !it.is_symlink()) {
+        options.hide(&entry);
+    }
+    let cover = cover(git_dir)?;
+    options.bind_read_only(&cover, COVER);
+    options.cover_repositories(&found, &cover);
+    let denied = work.denied.iter().map(|path| root.join(path));
+    let denied = denied.filter(|path| path.symlink_metadata().is_ok());
+    let closed = found.unseen.into_iter().chain(found.sockets);
+    for path in closed.chain(found.secrets).chain(denied) {
+        options.hide(&path);
+    }
+    Ok(())
+}
+
+/// Starts git on one git directory, in a sandbox of its own that has only this directory, the
+/// object stores that it borrows from and the files of [`Reading::work`], all of them read-only,
+/// and no way out. What it writes to stdout is as trustworthy as the program that wrote the
+/// directory.
 ///
 /// Without a probe: nothing that this could open is worth more than what a session sees, and a
 /// `bwrap` that makes no sandbox starts nothing.
@@ -175,6 +205,11 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
             options.bind_read_only(program, program);
         }
     }
+    let mut directory = "/".to_owned();
+    if let Some(work) = &reading.work {
+        directory = on_disk(work.root)?;
+        show_work(work, Path::new(&directory), reading.git_dir, &mut options)?;
+    }
     // The first is the repository's own.
     for (index, store) in reading.stores.iter().enumerate() {
         let store = on_disk(store)?;
@@ -188,7 +223,7 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
     let mut words = vec![OsStr::new("--git-dir"), OsStr::new(&git_dir)];
     words.extend(arguments.iter().map(OsStr::new));
     launch(
-        &options.finish(Path::new("/")),
+        &options.finish(Path::new(&directory)),
         &[],
         &helper,
         OsStr::new(&git),
@@ -198,8 +233,10 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
             ("LC_ALL", "C"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_ATTR_NOSYSTEM", "1"),
             ("GIT_NO_LAZY_FETCH", "1"),
             ("GIT_NO_REPLACE_OBJECTS", "1"),
+            ("GIT_OPTIONAL_LOCKS", "0"),
         ],
     )
 }

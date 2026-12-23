@@ -32,7 +32,7 @@ fn commits_and_stays(subject: &str) -> Reply {
 
 impl Home {
     /// The workspace is a repository with one commit.
-    fn with_git(root: &Root, script: impl IntoIterator<Item = Reply>) -> Tried<Self> {
+    pub(crate) fn with_git(root: &Root, script: impl IntoIterator<Item = Reply>) -> Tried<Self> {
         let home = Self::new(root, script)?;
         home.git("init -q -b main .")?;
         home.git("-c user.name=t -c user.email=t@example.com commit -q --allow-empty -m zero")?;
@@ -218,7 +218,7 @@ pub(crate) fn cp04_killed_session_process_takes_the_commits_or_the_record_along(
         return Err(said(left));
     };
     for word in [
-        "end of the conversation",
+        "마지막 대화를 저장하지 못했습니다",
         commit.trim(),
         &left.display().to_string(),
     ] {

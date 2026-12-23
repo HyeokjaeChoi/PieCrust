@@ -143,7 +143,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         check(
             first
                 .iter()
-                .all(|line| line.starts_with("Your branch \"main\" is at ")),
+                .all(|line| line.starts_with("branch \"main\"를 세션의 commit ")),
             "first",
             &first,
         )?;
@@ -157,7 +157,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         open.turn().await?;
         let second = hear(2).await?;
         check(
-            second[1].contains("not in your repository yet"),
+            second[1].contains("아직 저장소로 옮기지 못했습니다"),
             "second",
             &second,
         )?;
@@ -682,7 +682,7 @@ pub(crate) fn cp04_tree_with_a_name_that_git_refuses_is_brought_out() -> Tried {
         "120000 blob $blob\\t.gitmodules",
     ] {
         let left = commit(entry)?.brought.err().ok_or(entry)?;
-        let refused = left.to_string().contains("do not pass its checks");
+        let refused = left.to_string().contains("검사를 통과하지");
         check(refused, entry, &left)?;
         same(entry, machine.commit("main")?, start.clone())?;
         // Or the next session tries again.

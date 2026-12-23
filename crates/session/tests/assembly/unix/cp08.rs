@@ -336,7 +336,7 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         same("ended", open.over().await?, Ended::SurvivorsPossible)?;
         let told = announced(&session.borrow()).join("\n");
         check(
-            told.contains("Something may still run"),
+            told.contains("아직 도는 것이 있을 수 있습니다"),
             "what the user is told",
             &told,
         )?;
@@ -483,6 +483,44 @@ pub(crate) fn cp08_abort_does_nothing_while_pi_claims_to_rest() -> Tried {
     })
 }
 
+/// The user stops a run that ends by itself in the same moment. The UI still shows it as running.
+pub(crate) fn cp08_abort_that_comes_after_its_run_ends_a_server() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    named_pipe(&home.place.path("ws/server"))?;
+    home.node(&harness(
+        &root,
+        &format!(
+            r#"{LEFT}
+            rest() {{ echo '{{"type":"agent_settled","aborted":false}}'; }}
+            read -r prompt; left server; begin; rest
+            read -r prompt; begin; rest
+            stopped; confirm; read -r end"#
+        ),
+    )?)?;
+    let mut ui = home.open(home.new_session())?;
+    let shown = ui.session.run();
+    ui.turn()?;
+    let server = on_runtime(listen(home.place.path("ws/server")))?;
+    ui.send(piecrust_client::Command::Abort(shown))?;
+    // The next prompt has gone through, so the abort has too.
+    ui.turn()?;
+    let held = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(home.place.path("ws/server"))
+        .and_then(|mut pipe| pipe.read(&mut [0]));
+    same(
+        "a read from the pipe of the server",
+        held.map_err(|error| error.kind()),
+        Err(io::ErrorKind::WouldBlock),
+    )?;
+    // The twin: one that means the session as it rests now.
+    ui.send(piecrust_client::Command::Abort(ui.session.run()))?;
+    same("server", &*on_runtime(hear(server))?, "")?;
+    ui.end()
+}
+
 pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
     let root = Root::new()?;
     // The parent of the harness is the watcher.
@@ -508,7 +546,7 @@ pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
         let session = open.until(Turn::Ended).await?;
         let told = announced(&session).join("\n");
         check(
-            told.contains("watches the sandbox"),
+            told.contains("샌드박스를 지켜보는"),
             "what the user is told",
             told,
         )?;
@@ -538,10 +576,7 @@ pub(crate) fn cp08_harness_that_ignores_an_abort_runs_on() -> Tried {
         same(
             "what the user is told",
             announced(&session),
-            vec![
-                NO_GIT,
-                "pi did not stop in time, so PieCrust ended the session.",
-            ],
+            vec![NO_GIT, "pi가 제때 멈추지 않아 세션을 끝냈습니다."],
         )?;
         same("alive", &*hear(alive).await?, "")?;
         same(
@@ -761,7 +796,7 @@ pub(crate) fn cp08_abort_is_lost_when_the_ui_opens_another_session() -> Tried {
         })?;
         let left = ui.id.clone();
         let mut other = home.open(Open::Existing(left.clone()))?;
-        ui.send(piecrust_client::Command::Abort)?;
+        ui.send(piecrust_client::Command::Abort(ui.session.run()))?;
         ui.send(piecrust_client::Command::Open(home.new_session()))?;
         other.until_turn(Turn::Idle)?;
         while ui.id == left {

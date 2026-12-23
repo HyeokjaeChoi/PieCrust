@@ -99,8 +99,12 @@ pub enum ToSession {
     /// A prompt of at most [`MAX_PROMPT`] bytes. It comes back as an event, or as
     /// [`ToUi::Returned`].
     Submit(String),
-    /// Stops the run, everything queued and every request that waits for an approval.
-    Abort,
+    /// Stops the run, everything queued and every request that waits for an approval. It names the
+    /// run that the UI shows, by [`Session::run`]: one that comes after that run is over does not
+    /// reach the idle session.
+    Abort(u64),
+    /// Asks for [`ToUi::Changes`]. While one is on its way, all that ask again get one more.
+    Changes,
     /// To [`approval::Event::Asked`], with the values of its question. If it counts, or something
     /// else came first, an event says so. An answer to a question that is gone changes nothing.
     Answer {
@@ -127,6 +131,9 @@ pub enum ToUi {
     /// A prompt that the session did not take. Only the UI that sent it gets it back.
     Returned(String),
     Approval(approval::Event),
+    /// The answer to [`ToSession::Changes`], for the UI that asked. `Err` is a sentence for the
+    /// user.
+    Changes(Result<Changes, Text>),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
     /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by
@@ -143,6 +150,24 @@ pub struct Attached {
     /// The number of the event that comes next.
     pub next: u64,
     pub session: Session,
+}
+
+/// How the files of the workspace differ from the commit at which the session was opened, whether
+/// they are committed or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    /// A unified diff as git writes it. Empty if nothing is different.
+    pub diff: Text,
+    /// Why the diff ends before its end, as a sentence for the user.
+    pub cut: Option<Text>,
+}
+
+impl Changes {
+    /// What is never in a diff. Show it with every one: a file that is missing there may still be
+    /// changed.
+    pub const LEFT_OUT: &str =
+        "보이지 않는 것: .env, 정책이 닫은 파일, git이 무시하는 파일, submodule 안";
 }
 
 /// One line in the list of sessions, as `piecrust-session --list` prints them.

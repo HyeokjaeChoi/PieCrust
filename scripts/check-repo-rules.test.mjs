@@ -16,8 +16,8 @@ git('config', 'core.autocrlf', 'false');
 for (const path of ['.cargo', '.githooks', '.github', 'clippy.toml', 'docs/critical-paths.md', 'scripts']) {
   cpSync(join(repo, path), join(copy, path), { recursive: true });
 }
-for (const crate of ['policy', 'core', 'pi', 'protocol']) {
-  cpSync(join(repo, `crates/${crate}/clippy.toml`), join(copy, `crates/${crate}/clippy.toml`));
+for (const crate of ['crates/policy', 'crates/core', 'crates/pi', 'crates/protocol', 'apps/gui', 'apps/tui']) {
+  cpSync(join(repo, `${crate}/clippy.toml`), join(copy, `${crate}/clippy.toml`));
 }
 const lib = 'crates/policy/src/lib.rs';
 cpSync(join(repo, lib), join(copy, lib));
@@ -57,8 +57,13 @@ code('code hidden from clippy', /hide code/, '#[cfg(not(clippy))]\nfn f() {}');
 code('a lowered unsafe_code lint', /unsafe_code lint/, '#![expect(unsafe_code, reason = "x")]');
 code(
   'the sandbox line in another crate',
-  /only crates\/sandbox\/src\/lib\.rs may lower/,
+  /this file may not lower the unsafe_code lint: crates\/policy/,
   '#[expect(unsafe_code, reason = "calls the OS to confine and end processes")]\nmod m {}',
+);
+code(
+  'the testkit line in another crate',
+  /this file may not lower/,
+  '#[expect(unsafe_code, reason = "counts allocations")]\nmod m {}',
 );
 code('an ignored test', /skip tests/, '#[test]\n#[ignore = "slow"]\nfn cp07_x() {}');
 code('a mutation skipped in code', /mutation exceptions/, '#[mutants::skip]\nfn f() {}');
@@ -112,6 +117,14 @@ for (const [name, message, names] of [
     assert.match(stderr, message);
   });
 }
+const others = list(required.filter((name) => !name.includes('_gui_')));
+// Windows asks for none of them.
+test('asks for the GUI tests unless the GUI is left out', { skip: others === list(required) }, () => {
+  assert.equal(rules(['tests', 'without-gui'], others).status, 0);
+  const { status, stderr } = rules(['tests'], others);
+  assert.equal(status, 1);
+  assert.match(stderr, /required test is missing: \w+_gui_/);
+});
 test('rejects a required test row that it cannot read', () => {
   appendFileSync(join(copy, 'docs/critical-paths.md'), '| CP-07 | `cp07_x` | macOS |\n');
   const { status, stderr } = rules(['tests'], list(required));

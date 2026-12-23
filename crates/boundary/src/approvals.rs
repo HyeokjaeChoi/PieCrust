@@ -38,7 +38,7 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement, Stop, UiId};
@@ -309,6 +309,8 @@ struct Open {
     /// The user can look at it. Always true for a host.
     has_it: bool,
     approved: bool,
+    /// When the timer fires, in seconds since 1970.
+    expires: u64,
     /// The timer, and the wait for the client to leave.
     watches: Vec<AbortHandle>,
 }
@@ -607,6 +609,10 @@ impl Hands {
             Effect::Respond(reply) => self.respond(reply),
             Effect::StartTimer(id) => {
                 let end = Instant::now() + self.wait;
+                if let Some(open) = self.open.get_mut(&id) {
+                    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+                    open.expires = since.map_or(0, |now| (now + self.wait).as_secs());
+                }
                 self.watch(id, async move {
                     sleep_until(end).await;
                     rules::Event::TimerFired(id)
@@ -627,6 +633,7 @@ impl Hands {
                     warnings: unseen.into_iter().chain(warnings(&action)).collect(),
                     unknown,
                     unanswered: unanswered.map(|settlement| ending(settlement, String::new())),
+                    expires: self.open.get(&id).map_or(0, |open| open.expires),
                     hold: action.hold(),
                 };
                 self.tell(ui, Event::Asked(question));
@@ -727,6 +734,7 @@ impl Hands {
                     waiting,
                     has_it,
                     approved: false,
+                    expires: 0,
                     watches: Vec::new(),
                 };
                 self.open.insert(id, open);
@@ -742,6 +750,7 @@ impl Hands {
                     waiting: Waiting::Host(host, Vec::new()),
                     has_it,
                     approved: false,
+                    expires: 0,
                     watches: Vec::new(),
                 });
                 if let Waiting::Host(_, questions) = &mut open.waiting {
@@ -761,6 +770,7 @@ impl Hands {
                     waiting,
                     has_it,
                     approved: false,
+                    expires: 0,
                     watches: Vec::new(),
                 };
                 self.open.insert(id, open);

@@ -244,11 +244,7 @@ impl Options {
             for path in &found.fixed {
                 options.bind_read_only(path, path);
             }
-            // The one of a submodule or a linked worktree is a file.
-            let file = places.cover.join(COVER_FILE);
-            for path in &found.repositories {
-                options.bind_read_only(if path.is_dir() { places.cover } else { &file }, path);
-            }
+            options.cover_repositories(found, places.cover);
         }
         // From here on nothing is bound that could uncover what these hide.
         for path in found.unseen.iter().chain(&found.sockets) {
@@ -278,6 +274,15 @@ impl Options {
                 .for_each(|port| open(port.get()));
         }
         options.finish(places.workspace)
+    }
+
+    /// Puts `cover` in the place of every repository below the workspace.
+    pub(super) fn cover_repositories(&mut self, found: &Found, cover: &Path) {
+        // The one of a submodule or a linked worktree is a file.
+        let file = cover.join(COVER_FILE);
+        for path in &found.repositories {
+            self.bind_read_only(if path.is_dir() { cover } else { &file }, path);
+        }
     }
 
     /// The parts of the session directory, one by one: what else is in it stays outside.

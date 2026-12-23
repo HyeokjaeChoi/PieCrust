@@ -1,0 +1,587 @@
+//! The question on the screen: when it takes an answer, and what it says. Both UIs use this, so
+//! that neither asks for less than the other.
+
+use std::time::Duration;
+
+use piecrust_protocol::approval::{Answer, Directory, Ending, Event, Question, RequestId, What};
+use time::{OffsetDateTime, UtcOffset};
+
+use crate::Command;
+
+/// Follows [`Update::Approval`](crate::Update::Approval). Start anew with every
+/// [`Update::Attached`](crate::Update::Attached), and when the link is lost.
+///
+/// Every time is that of the UI's own clock, whatever it counts from.
+#[derive(Debug, Default)]
+pub struct Asking {
+    question: Option<Question>,
+    /// The session that asks is being left for another one.
+    away: bool,
+    /// Since when it is on the screen.
+    shown: Option<Duration>,
+    /// Its last line has been on the screen.
+    read: bool,
+    /// An answer is on its way.
+    answered: bool,
+    /// The last approval did not count.
+    not_counted: bool,
+    /// Why nothing can be approved now.
+    blocked: Option<String>,
+    /// The number of unknown results that the user has answered with.
+    counted: usize,
+}
+
+/// Whether an approval counts now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Yes {
+    Counts,
+    /// It has not been on the screen for long enough. What is pressed now was meant for something
+    /// else, so it is dropped without a word.
+    TooEarly,
+    /// The end was not on the screen yet.
+    Unread,
+    /// Nothing can be recorded.
+    Blocked,
+    /// An answer is on its way.
+    Answered,
+}
+
+impl Asking {
+    /// Returns whether another question is there now, or none in place of one.
+    pub fn take(&mut self, event: Event) -> bool {
+        let current = |id: &RequestId| self.question.as_ref().is_some_and(|known| known.id == *id);
+        match event {
+            Event::Asked(question) => {
+                *self = Self {
+                    question: Some(question),
+                    away: self.away,
+                    blocked: self.blocked.take(),
+                    counted: self.counted,
+                    ..Self::default()
+                };
+                return true;
+            }
+            Event::Approved(id) | Event::Ended { id, .. } if current(&id) => self.question = None,
+            Event::Over if self.question.is_some() => self.question = None,
+            Event::NotCounted(id) if current(&id) => {
+                (self.answered, self.not_counted) = (false, true);
+                // The answer was for a screen that did not say so.
+                self.shown = None;
+                return false;
+            }
+            Event::CannotRecord(why) => {
+                self.blocked = Some(why);
+                return false;
+            }
+            Event::Records => {
+                (self.blocked, self.not_counted) = (None, false);
+                return false;
+            }
+            // The session process says these in the conversation.
+            Event::Unknown(_)
+            | Event::TooLate(_)
+            | Event::Stopping(_)
+            | Event::Approved(_)
+            | Event::Ended { .. }
+            | Event::NotCounted(_)
+            | Event::Over => return false,
+        }
+        true
+    }
+
+    /// Nothing while its session is being left: whatever is pressed then was meant for the next.
+    pub fn question(&self) -> Option<&Question> {
+        self.question.as_ref().filter(|_| !self.away)
+    }
+
+    /// Call it with [`Desk::is_opening`](crate::Desk::is_opening) whenever that may have changed.
+    /// The question comes back if the other session cannot be opened. Returns whether it came or
+    /// went.
+    pub fn leave(&mut self, away: bool) -> bool {
+        let changes = self.away != away && self.question.is_some();
+        self.away = away;
+        if changes {
+            self.put_down();
+        }
+        changes
+    }
+
+    /// Call it when a frame with the question on it has reached the screen. `end`: its last line
+    /// is on that frame.
+    pub fn on_screen(&mut self, now: Duration, end: bool) {
+        if self.question().is_some() {
+            self.shown = self.shown.or(Some(now));
+            self.read |= end;
+        }
+    }
+
+    /// The question is not on the screen any more, and still waits. Its time begins anew when it
+    /// comes back.
+    pub fn put_down(&mut self) {
+        self.shown = None;
+    }
+
+    /// When the first approval counts, if nothing else is in the way. Draw a frame then.
+    pub fn opens_at(&self) -> Option<Duration> {
+        Some(self.shown? + self.question.as_ref()?.hold)
+    }
+
+    pub fn yes(&self, now: Duration) -> Yes {
+        if self.answered {
+            Yes::Answered
+        } else if self.blocked.is_some() {
+            Yes::Blocked
+        } else if !self.read {
+            Yes::Unread
+        } else if self.opens_at().is_none_or(|at| now < at) {
+            Yes::TooEarly
+        } else {
+            Yes::Counts
+        }
+    }
+
+    /// The command for this answer, if it counts now. A no counts as soon as the question is on
+    /// the screen. Call [`sent`](Self::sent) when the command is on its way.
+    pub fn answer(&self, answer: Answer, now: Duration) -> Option<Command> {
+        let question = self.question()?;
+        let counts = match answer {
+            Answer::Approve => self.yes(now) == Yes::Counts,
+            Answer::Deny => self.shown.is_some() && !self.answered,
+        };
+        counts.then_some(Command::Answer {
+            id: question.id.clone(),
+            unknown: question.unknown,
+            answer,
+        })
+    }
+
+    pub fn sent(&mut self) {
+        self.answered = true;
+        self.not_counted = false;
+        self.counted = self
+            .question
+            .as_ref()
+            .map_or(0, |question| question.unknown);
+    }
+
+    /// What the question on the screen says, in the workspace of its session.
+    pub fn card(&self, workspace: &str) -> Option<Card> {
+        let question = self.question()?;
+        let mut card = Card::new(&question.what, workspace);
+        card.until = format!("{}에 만료되어 거부됩니다", clock(question.expires));
+        card.warnings = question.warnings.clone();
+        if let Some(ending) = &question.unanswered {
+            let why = match ending {
+                Ending::Expired => "답할 시간이 지나",
+                Ending::Aborted => "작업이 중단되어",
+                _ => "요청한 쪽이 먼저 끝나",
+            };
+            card.first.push(format!(
+                "이것은 다른 요청입니다. 앞의 질문은 {why} 사라졌습니다."
+            ));
+        }
+        if let Some(why) = &self.blocked {
+            card.first.push(format!(
+                "승인을 디스크에 기록할 수 없어서 지금은 승인할 수 없습니다: {why}"
+            ));
+        } else if self.not_counted {
+            card.first
+                .push("방금 한 승인은 효력이 없었습니다. 디스크에 기록하지 못했습니다.".to_owned());
+        }
+        let unknown = question.unknown;
+        if unknown > self.counted {
+            card.first.push(format!(
+                "결과를 모르는 동작이 {unknown}건 있습니다. 이 요청이 그중 하나를 다시 하는 것일 수 \
+                 있습니다. 대화에서 \"결과 알 수 없음\"을 찾아 직접 확인하세요."
+            ));
+        } else if unknown > 0 {
+            card.last
+                .push(format!("결과를 모르는 동작 {unknown}건이 아직 있습니다."));
+        }
+        Some(card)
+    }
+}
+
+/// The parts of a question, from the top of the screen to its end. All of it belongs to the
+/// question, and nothing may be cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Card {
+    /// Behind the name of `PieCrust`.
+    pub kind: &'static str,
+    pub until: String,
+    pub asks: String,
+    /// What is about this question and not about the action. Show it large.
+    pub first: Vec<String>,
+    pub fields: Vec<Field>,
+    pub warnings: Vec<String>,
+    pub last: Vec<String>,
+    /// What a yes does, for its key or button.
+    pub yes: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    /// The value's own lines, in order.
+    pub lines: Vec<Line>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Line {
+    pub parts: Vec<Part>,
+    /// Beside the value, and never to be taken for a part of it.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// Of the value. Every character is one of the action.
+    Value(String),
+    /// A sign or a word of `PieCrust`'s own, in the place of something that cannot be seen. It has
+    /// to look different from a value.
+    Ours(String),
+}
+
+impl Field {
+    fn new(name: &str, part: Part) -> Self {
+        let line = Line {
+            parts: vec![part],
+            note: String::new(),
+        };
+        Self {
+            name: name.to_owned(),
+            lines: vec![line],
+        }
+    }
+
+    fn value(name: &str, value: &str) -> Self {
+        Self::new(name, Part::Value(value.to_owned()))
+    }
+
+    fn ours(name: &str, words: &str) -> Self {
+        Self::new(name, Part::Ours(words.to_owned()))
+    }
+
+    fn argument(at: usize, of: usize, value: &str) -> Self {
+        let lines = value.split('\n').enumerate();
+        Self {
+            name: format!("인수 {}/{of}", at + 1),
+            lines: lines
+                .map(|(at, line)| Line::of_argument(at > 0, line, value.is_empty()))
+                .collect(),
+        }
+    }
+}
+
+impl Line {
+    /// Makes everything visible that a screen would swallow.
+    fn of_argument(goes_on: bool, line: &str, empty: bool) -> Self {
+        let mut parts = Vec::new();
+        let mut notes = Vec::new();
+        if goes_on {
+            parts.push(Part::Ours("↳ ".to_owned()));
+            notes.push("같은 인수의 다음 줄".to_owned());
+        }
+        let spaces = |count: usize| Part::Ours("␣".repeat(count));
+        let rest = line.trim_start_matches(' ');
+        let middle = rest.trim_end_matches(' ');
+        // One of spaces alone has them all in front.
+        let (before, after) = (line.len() - rest.len(), rest.len() - middle.len());
+        if empty {
+            parts.push(Part::Ours("\"\"".to_owned()));
+            notes.push("빈 문자열".to_owned());
+        } else if line.is_empty() {
+            notes.push("빈 줄".to_owned());
+        }
+        if before > 0 {
+            parts.push(spaces(before));
+            notes.push(format!("앞에 공백 {before}개"));
+        }
+        if !middle.is_empty() {
+            parts.push(Part::Value(middle.to_owned()));
+        }
+        if after > 0 {
+            parts.push(spaces(after));
+            notes.push(format!("뒤에 공백 {after}개"));
+        }
+        Self {
+            parts,
+            note: notes.join(", "),
+        }
+    }
+}
+
+impl Card {
+    fn new(what: &What, workspace: &str) -> Self {
+        let lines = |lines: &[&str]| lines.iter().map(|line| (*line).to_owned()).collect();
+        let (kind, asks, yes, fields, last) = match what {
+            What::Push {
+                repository,
+                branch,
+                old,
+                new,
+                bytes,
+            } => {
+                let asks = if old.is_some() {
+                    "이 branch를 새 commit으로 옮길까요?"
+                } else {
+                    "원격에 새 branch를 만들까요?"
+                };
+                let old = old.as_ref().map_or_else(
+                    || Field::ours("이전 SHA", "없음 (새 branch)"),
+                    |old| Field::value("이전 SHA", old),
+                );
+                let fields = vec![
+                    Field::value("저장소", repository),
+                    Field::value("branch", branch),
+                    old,
+                    Field::value("새 SHA", new),
+                    Field::value("올리는 크기", &format!("{bytes}바이트")),
+                ];
+                let last = lines(&["한 번만 보냅니다. 다시 push하면 다시 묻습니다."]);
+                ("git push", asks.to_owned(), "push 보내기", fields, last)
+            }
+            What::Host(host) => {
+                let last = lines(&[
+                    "세션이 끝날 때까지 이 host는 다시 묻지 않습니다.",
+                    "이 host를 거쳐 다른 곳으로 나가는 것은 막지 못합니다.",
+                    "거부하면 이 세션에서는 다시 묻지 않고 막습니다.",
+                ]);
+                (
+                    "도메인",
+                    "이 세션 동안 이 host에 접속하게 할까요?".to_owned(),
+                    "이 세션 동안 허용",
+                    vec![Field::value("host", host), Field::value("port", "443")],
+                    last,
+                )
+            }
+            What::Command {
+                program,
+                real,
+                arguments,
+                directory,
+            } => {
+                let mut fields = vec![Field::value("프로그램", program)];
+                fields.extend(real.as_ref().map(|real| Field::value("실제 파일", real)));
+                fields.push(match directory {
+                    Directory::Workspace => {
+                        let mut field = Field::value("작업 폴더", workspace);
+                        for line in &mut field.lines {
+                            line.note = "워크스페이스".to_owned();
+                        }
+                        field
+                    }
+                    Directory::Empty => {
+                        Field::ours("작업 폴더", "샌드박스 밖에 이번 실행에만 만드는 빈 폴더")
+                    }
+                });
+                if arguments.is_empty() {
+                    fields.push(Field::ours("인수", "없음"));
+                }
+                let of = arguments.len();
+                let each = arguments.iter().enumerate();
+                fields.extend(each.map(|(at, value)| Field::argument(at, of, value)));
+                let asks = "샌드박스 밖에서 이 명령을 실행할까요?";
+                let last = lines(&["한 번만 실행합니다. 다음에 다시 묻습니다."]);
+                (
+                    "호스트 명령",
+                    asks.to_owned(),
+                    "밖에서 한 번 실행",
+                    fields,
+                    last,
+                )
+            }
+        };
+        Self {
+            kind,
+            until: String::new(),
+            asks,
+            first: Vec::new(),
+            fields,
+            warnings: Vec::new(),
+            last,
+            yes,
+        }
+    }
+}
+
+/// The time of day where the user is.
+fn clock(seconds: u64) -> String {
+    let at = i64::try_from(seconds).ok();
+    let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp(at).ok());
+    let at = at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let (at, zone) = match UtcOffset::local_offset_at(at) {
+        Ok(offset) => (at.to_offset(offset), ""),
+        Err(_) => (at, " UTC"),
+    };
+    format!("{:02}:{:02}{zone}", at.hour(), at.minute())
+}
+
+#[cfg(test)]
+mod tests {
+    use piecrust_protocol::SessionId;
+
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    fn id(number: u64) -> RequestId {
+        RequestId {
+            session: SessionId::new(1),
+            process: 1,
+            number,
+        }
+    }
+
+    fn asked(number: u64, unknown: usize) -> Event {
+        Event::Asked(Question {
+            id: id(number),
+            what: What::Host("new.example".to_owned()),
+            warnings: Vec::new(),
+            unknown,
+            unanswered: None,
+            expires: 0,
+            hold: SECOND,
+        })
+    }
+
+    fn answers(asking: &Asking, now: Duration) -> [bool; 2] {
+        [Answer::Approve, Answer::Deny].map(|answer| asking.answer(answer, now).is_some())
+    }
+
+    #[test]
+    fn cp13_answer_counts_for_a_question_that_nobody_has_read() {
+        let mut asking = Asking::default();
+        assert!(asking.take(asked(1, 0)));
+        // It has come and is not drawn. No time that passes makes up for that.
+        assert_eq!(answers(&asking, 9 * SECOND), [false, false]);
+        asking.on_screen(10 * SECOND, false);
+        assert_eq!(answers(&asking, 20 * SECOND), [false, true]);
+        assert_eq!(asking.yes(20 * SECOND), Yes::Unread);
+        asking.on_screen(20 * SECOND, true);
+        // Counted from the first frame, not from the last.
+        assert_eq!(asking.yes(10 * SECOND), Yes::TooEarly);
+        assert_eq!(answers(&asking, 11 * SECOND), [true, true]);
+
+        asking.put_down();
+        assert_eq!(answers(&asking, 30 * SECOND), [false, false]);
+        asking.on_screen(30 * SECOND, false);
+        assert_eq!(answers(&asking, 30 * SECOND), [false, true]);
+        assert_eq!(answers(&asking, 31 * SECOND), [true, true]);
+        // Another one takes its place under the finger.
+        assert!(asking.take(asked(2, 0)));
+        assert_eq!(answers(&asking, 32 * SECOND), [false, false]);
+        asking.on_screen(32 * SECOND, true);
+        assert_eq!(answers(&asking, 32 * SECOND), [false, true]);
+    }
+
+    #[test]
+    fn cp11_answer_is_for_another_question_or_goes_twice() {
+        let mut asking = Asking::default();
+        asking.take(asked(1, 3));
+        asking.on_screen(SECOND, true);
+        let command = asking.answer(Answer::Approve, 5 * SECOND);
+        let expected = Command::Answer {
+            id: id(1),
+            unknown: 3,
+            answer: Answer::Approve,
+        };
+        assert_eq!(command, Some(expected));
+        asking.sent();
+        assert_eq!(answers(&asking, 9 * SECOND), [false, false]);
+        // News about others leave it on the screen.
+        assert!(!asking.take(Event::Approved(id(7))));
+        assert!(!asking.take(Event::NotCounted(id(7))));
+        assert_eq!(answers(&asking, 9 * SECOND), [false, false]);
+
+        assert!(!asking.take(Event::NotCounted(id(1))));
+        asking.on_screen(9 * SECOND, true);
+        assert_eq!(answers(&asking, 10 * SECOND), [true, true]);
+        asking.take(Event::CannotRecord("disk full".to_owned()));
+        assert_eq!(answers(&asking, 10 * SECOND), [false, true]);
+        let card = asking.card("/w").unwrap();
+        assert!(card.first.iter().any(|line| line.contains("disk full")));
+        asking.take(Event::Records);
+        assert_eq!(answers(&asking, 10 * SECOND), [true, true]);
+        assert!(asking.take(Event::Approved(id(1))));
+        assert!(asking.question().is_none());
+        assert_eq!(answers(&asking, 10 * SECOND), [false, false]);
+    }
+
+    #[test]
+    fn cp11_unknown_results_are_not_told_or_shout_for_ever() {
+        let mut asking = Asking::default();
+        let mut card = |number, unknown| {
+            asking.take(asked(number, unknown));
+            let card = asking.card("/w").unwrap();
+            asking.sent();
+            [card.first, card.last].map(|lines| lines.concat().contains("결과를 모르는"))
+        };
+        assert_eq!(card(1, 0), [false, false]);
+        assert_eq!(card(2, 1), [true, false]);
+        assert_eq!(card(3, 1), [false, true]);
+        assert_eq!(card(4, 2), [true, false]);
+    }
+
+    #[test]
+    fn cp11_two_commands_look_the_same() {
+        let look = |arguments: &[&str]| {
+            let what = What::Command {
+                program: "/bin/x".to_owned(),
+                real: None,
+                arguments: arguments.iter().map(|one| (*one).to_owned()).collect(),
+                directory: Directory::Empty,
+            };
+            // As plain text, as if nobody could see the styles.
+            let mut look = String::new();
+            for field in Card::new(&what, "/w").fields {
+                look += &field.name;
+                for line in field.lines {
+                    for Part::Value(text) | Part::Ours(text) in line.parts {
+                        look += &text;
+                    }
+                    look += &format!(" ({})\n", line.note);
+                }
+            }
+            look
+        };
+        let commands: [&[&str]; 13] = [
+            &[],
+            &[""],
+            &["\"\""],
+            &["a b"],
+            &["a", "b"],
+            &["a\nb"],
+            &["a", "↳ b"],
+            &["a\n↳ b"],
+            &[" a"],
+            &["␣a"],
+            &["a "],
+            &["a\n"],
+            &["없음"],
+        ];
+        for (at, one) in commands.iter().enumerate() {
+            for other in commands.iter().skip(at + 1) {
+                assert_ne!(look(one), look(other), "{one:?} {other:?}");
+            }
+        }
+        // A long line that wraps before an arrow of its own looks like two without these words.
+        assert!(look(&["a\nb"]).contains("↳ b (같은 인수의 다음 줄)"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[expect(clippy::disallowed_methods, reason = "the system's own word for it")]
+    fn cp13_question_expires_at_another_time_of_day() {
+        for seconds in [1_766_500_000, 1_782_000_000] {
+            let arguments = if cfg!(target_os = "macos") {
+                vec!["-r".to_owned(), seconds.to_string()]
+            } else {
+                vec!["-d".to_owned(), format!("@{seconds}")]
+            };
+            let mut date = std::process::Command::new("date");
+            let said = date.args(arguments).arg("+%H:%M").output().unwrap();
+            assert_eq!(clock(seconds), String::from_utf8_lossy(&said.stdout).trim());
+        }
+    }
+}

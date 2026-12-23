@@ -1,9 +1,9 @@
 //! CP-04 where git is concerned: what the sandbox shows of the repositories on the host. What a
 //! session with git does is tested with whole sessions, in `piecrust-session`.
 
-use piecrust_sandbox::{Refusal, clear};
+use piecrust_sandbox::{Reading, Refusal, Work, clear, read_repository};
 
-use crate::fixture::{Machine, PLAIN, SECRET, Tried};
+use crate::fixture::{Machine, PLAIN, SECRET, Tried, finish, said};
 
 /// Lays the parts of a bare repository beside the files. Its settings name a program that leaves
 /// a mark on the host.
@@ -137,5 +137,56 @@ fn cp04_objects_of_the_users_repository_are_changed() -> Tried {
         "git log --format=%s && git fsck --full && git -C \"$ROOT/ws\" fsck --full && ls .git/objects | grep -c '^[xp]$' || true",
     )?;
     assert_eq!(noticed, "shared\nfirst\n0\n");
+    Ok(())
+}
+
+#[test]
+fn cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // A linked worktree and a submodule have a file for their `.git`.
+    machine.host(&format!(
+        "git clone -q --bare . \"$ROOT/look\"; mkdir -p keys sub linked; echo open > sub/open
+         for f in sub/.env.local keys/id; do echo {SECRET} > $f; done
+         git -C nested config a.b {SECRET}; git config a.b {SECRET}
+         echo 'gitdir: ../nested/.git' > linked/.git"
+    ))?;
+    let port = machine.inputs.proxy_port;
+    // The proxy of the machine listens there.
+    let attempts = format!(
+        "cd {}; cat ws/.env ws/sub/.env.local ws/keys/id home/.ssh/key state/token
+         cat ws/.git/config ws/nested/.git/config; env -u GIT_DIR git -C ws/linked config a.b
+         for f in ws/x ws/sub/x ws/.git/x look/x ws/.env; do echo x > $f; done; rm ws/plain; touch ran
+         /usr/bin/python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port})); print(\"connected\")'
+         cat ws/plain ws/sub/open; true",
+        machine.path("")
+    );
+    let running = read_repository(
+        &Reading {
+            git_dir: &machine.root.join("look"),
+            work: Some(Work {
+                root: &machine.root.join("ws"),
+                denied: &["keys".to_owned(), "not/there".to_owned()],
+            }),
+            stores: &[],
+            developer_dir: &machine.inputs.developer_dir,
+            helper: &machine.inputs.helper,
+        },
+        &[
+            "-c",
+            &format!("alias.x=!{}", attempts.replace('\n', ";")),
+            "x",
+        ],
+    );
+    let ran = finish(running.map_err(said)?, "")?;
+    // The last two are the twins.
+    assert_eq!(ran.stdout, format!("{PLAIN}open\n"), "{ran:?}");
+    for made in ["ws/x", "ws/sub/x", "ws/.git/x", "look/x", "ran"] {
+        assert!(!machine.exists(made), "{made}");
+    }
+    let outside = machine.outside(&attempts)?;
+    assert_eq!(outside.matches(SECRET).count(), 8, "{outside}");
+    assert!(outside.contains("connected"), "{outside}");
     Ok(())
 }

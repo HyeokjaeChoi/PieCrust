@@ -1,0 +1,390 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use piecrust_client::{Command, State};
+use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
+
+use super::call::{Part, parts};
+use crate::shared::Seat;
+use crate::shared::kit::theme::FEW_STEPS;
+use crate::shared::kit::{TextEdit, Tx, starts};
+
+/// A prompt longer than this many bytes starts folded.
+pub(super) const LONG_PROMPT: usize = 8 * 1024;
+
+/// What an unfolded item needs beside its text.
+#[derive(Clone)]
+pub(super) struct Unfolded {
+    /// The arguments of a tool.
+    pub(super) parts: Rc<[Part]>,
+    /// The lines of a tool's output.
+    pub(super) starts: Rc<[usize]>,
+    changes: bool,
+}
+
+/// Steps of work without anything else between them.
+struct Work {
+    first: ItemId,
+    steps: usize,
+    /// Something came after it, and none of its steps goes on. It never changes again.
+    done: bool,
+}
+
+/// A prompt that the harness has not repeated yet.
+pub(super) struct Sent {
+    pub(super) text: Text,
+    /// Nothing until the harness answers, then whether it waits for the run before it.
+    waits: Option<bool>,
+}
+
+#[derive(Default)]
+pub(crate) struct Chat {
+    pub(crate) seat: Seat,
+    /// Said above the input until the user closes it or goes on.
+    pub(crate) told: Option<Text>,
+    pub(super) workspace: Text,
+    pub(super) session: Session,
+    /// The items that `session` still has, oldest first. They give a row its item.
+    pub(super) items: VecDeque<ItemId>,
+    /// How many items were dropped before the first of `items`.
+    pub(super) forgotten: u64,
+    /// Counts the sessions shown so far, so that no row is taken for one of another session.
+    pub(super) attached: u32,
+    pub(super) unfolded: BTreeMap<ItemId, Unfolded>,
+    /// Oldest first.
+    works: VecDeque<Work>,
+    /// Work that is over and still shows its steps, by its first one.
+    shown: BTreeSet<ItemId>,
+    /// Oldest first.
+    sent: VecDeque<Sent>,
+    /// The end of the conversation is out of sight.
+    pub(super) behind: bool,
+    pub(super) draft: TextEdit,
+    /// Said under the input until the next key or answer.
+    pub(super) note: Option<&'static str>,
+    /// When the turn began, on the clock of the window, and the whole seconds since.
+    since: Option<f64>,
+    pub(super) seconds: u64,
+}
+
+impl Chat {
+    /// Another session is shown. The input stays.
+    pub(crate) fn attach(&mut self, workspace: Text, session: Session) {
+        *self = Self {
+            seat: self.seat,
+            workspace,
+            session,
+            attached: self.attached.wrapping_add(1),
+            draft: std::mem::take(&mut self.draft),
+            ..Self::default()
+        };
+        self.follow();
+    }
+
+    pub(crate) fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub(crate) fn turn(&self) -> Turn {
+        self.session.turn()
+    }
+
+    pub(crate) fn tell(&mut self, told: Text) {
+        self.told = Some(told);
+    }
+
+    /// What was said has done its work.
+    pub(crate) fn go_on(&mut self) {
+        (self.told, self.note) = (None, None);
+    }
+
+    /// A prompt that the session did not take is in the input again, behind what is there.
+    pub(crate) fn returned(&mut self, prompt: &str) {
+        // A new `TextEdit` would lose the keyboard.
+        self.draft.finish_composition();
+        self.draft.set_caret(self.draft.text.len());
+        if !self.draft.text.is_empty() {
+            self.draft.insert("\n");
+        }
+        self.draft.insert(prompt);
+    }
+
+    pub(crate) fn workspace(&self) -> &str {
+        self.workspace.as_str()
+    }
+
+    /// The first prompt names a session everywhere.
+    pub(crate) fn title(&self) -> Option<&str> {
+        let transcript = self.session.transcript();
+        let first = transcript.iter().find_map(|(_, item)| match item {
+            Item::User(text) => Some(text.as_str()),
+            _ => None,
+        });
+        first?.lines().find(|line| !line.trim().is_empty())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn draft(&self) -> &str {
+        &self.draft.text
+    }
+
+    /// A syllable that is still being composed counts too.
+    pub(crate) fn has_draft(&self) -> bool {
+        !self.draft.text.is_empty() || self.draft.is_composing()
+    }
+
+    /// Whether there is work that can be stopped.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.seat.state == State::Attached
+            && matches!(self.session.turn(), Turn::Waiting | Turn::Running)
+    }
+
+    /// The effects belong to the session process, which carried them out.
+    pub(crate) fn apply(&mut self, event: Event) {
+        self.follow_prompts(&event);
+        step(&mut self.session, event);
+        if matches!(self.session.turn(), Turn::Idle | Turn::Ended) {
+            self.sent.clear();
+        }
+        self.follow();
+    }
+
+    /// The transcript has a prompt only once the harness repeats it, which can take a whole run.
+    fn follow_prompts(&mut self, event: &Event) {
+        match event {
+            Event::Submit(text) if !matches!(self.session.turn(), Turn::Stopping | Turn::Ended) => {
+                self.sent.push_back(Sent {
+                    text: Text::new(text),
+                    waits: None,
+                });
+            }
+            // The answers come in the order of the prompts.
+            Event::PromptAnswered(answer) => {
+                let asked = self.sent.iter().position(|sent| sent.waits.is_none());
+                let Some(asked) = asked else { return };
+                match answer {
+                    PromptAnswer::Started | PromptAnswer::Queued => {
+                        if let Some(sent) = self.sent.get_mut(asked) {
+                            sent.waits = Some(*answer == PromptAnswer::Queued);
+                        }
+                    }
+                    PromptAnswer::Handled | PromptAnswer::Refused(_) => {
+                        self.sent.remove(asked);
+                    }
+                }
+            }
+            Event::UserMessage(_) => {
+                self.sent.pop_front();
+            }
+            _ => {}
+        }
+    }
+
+    /// The prompts that wait for the end of this run.
+    pub(super) fn waiting(&self) -> impl Iterator<Item = &Text> {
+        let waiting = self.sent.iter().filter(|sent| sent.waits == Some(true));
+        waiting.map(|sent| &sent.text)
+    }
+
+    /// Costs what is new, not what is there.
+    fn follow(&mut self) {
+        while self.forgotten < self.session.transcript().forgotten() {
+            self.forgotten += 1;
+            if let Some(gone) = self.items.pop_front() {
+                self.unfolded.remove(&gone);
+                self.shorten_work(gone);
+            }
+        }
+        let transcript = self.session.transcript();
+        let last = self.items.back().copied();
+        let new = transcript.iter().rev().map(|(id, _)| id);
+        let new: Vec<ItemId> = new.take_while(|id| Some(*id) > last).collect();
+        self.items.extend(new.iter().rev());
+        self.follow_work(&new);
+        let transcript = self.session.transcript();
+        for (id, unfolded) in &mut self.unfolded {
+            if unfolded.changes
+                && let Some(item) = transcript.get(*id)
+            {
+                *unfolded = unfold(item);
+            }
+        }
+    }
+
+    /// `new` has the newest first. Work that is done is not looked at again.
+    fn follow_work(&mut self, new: &[ItemId]) {
+        let transcript = self.session.transcript();
+        let is_work = |id| transcript.get(id).is_some_and(is_work);
+        for &id in new.iter().rev() {
+            let before = self.items.binary_search(&id).ok();
+            let before = before.and_then(|at| self.items.get(at.checked_sub(1)?));
+            match self.works.back_mut() {
+                _ if !is_work(id) => {}
+                Some(work) if before.is_some_and(|before| is_work(*before)) => work.steps += 1,
+                _ => self.works.push_back(Work {
+                    first: id,
+                    steps: 1,
+                    done: false,
+                }),
+            }
+        }
+        for work in self.works.iter_mut().rev().take_while(|work| !work.done) {
+            let from = self.items.partition_point(|id| *id < work.first);
+            let mut steps = self.items.range(from..).take(work.steps);
+            let goes_on = |id: &ItemId| transcript.get(*id).is_some_and(Item::is_open);
+            let more = self.items.len() > from + work.steps;
+            work.done = more && !steps.any(goes_on);
+            // The user reads one of its steps, so all of them stay.
+            let reads = |id| self.unfolded.contains_key(id);
+            if work.done && self.items.range(from..).take(work.steps).any(reads) {
+                self.shown.insert(work.first);
+            }
+        }
+    }
+
+    /// The oldest item is gone. The work that began with it begins with the next one.
+    fn shorten_work(&mut self, gone: ItemId) {
+        let Some(work) = self.works.front_mut().filter(|work| work.first == gone) else {
+            return;
+        };
+        work.steps -= 1;
+        let shown = self.shown.remove(&gone);
+        match self.items.front() {
+            Some(next) if work.steps > 0 => {
+                work.first = *next;
+                if shown {
+                    self.shown.insert(*next);
+                }
+            }
+            _ => {
+                self.works.pop_front();
+            }
+        }
+    }
+
+    /// Whether this step is one of many that are over, which take one line together.
+    pub(super) fn folds(&self, id: ItemId) -> Option<Fold> {
+        if !self.session.transcript().get(id).is_some_and(is_work) {
+            return None;
+        }
+        let at = self.works.partition_point(|work| work.first <= id);
+        let work = self.works.get(at.checked_sub(1)?)?;
+        (work.done && work.steps > FEW_STEPS).then(|| Fold {
+            work: work.first,
+            open: self.shown.contains(&work.first),
+            starts: id == work.first,
+        })
+    }
+
+    /// The steps from the one at `row` on.
+    pub(super) fn steps(&self, row: usize) -> impl Iterator<Item = &Item> {
+        let items = (row..).map_while(|row| self.item(row));
+        items.map(|(_, item)| item).take_while(|item| is_work(item))
+    }
+
+    pub(super) fn toggle_work(&mut self, work: ItemId) {
+        if !self.shown.remove(&work) {
+            self.shown.insert(work);
+        }
+    }
+
+    pub(super) fn item(&self, row: usize) -> Option<(ItemId, &Item)> {
+        let id = *self.items.get(row)?;
+        Some((id, self.session.transcript().get(id)?))
+    }
+
+    /// What the tool gave back so far.
+    pub(super) fn output(&self, id: ItemId) -> &str {
+        match self.session.transcript().get(id) {
+            Some(Item::Tool(tool)) => tool.output.as_str(),
+            _ => "",
+        }
+    }
+
+    /// The text of an argument of an unfolded tool.
+    pub(super) fn argument(&self, id: ItemId, nth: usize) -> &str {
+        let unfolded = self.unfolded.get(&id);
+        let part = unfolded.and_then(|unfolded| unfolded.parts.get(nth));
+        part.map_or("", |part| part.text.as_str())
+    }
+
+    pub(super) fn toggle(&mut self, id: ItemId) {
+        if self.unfolded.remove(&id).is_none()
+            && let Some(item) = self.session.transcript().get(id)
+        {
+            self.unfolded.insert(id, unfold(item));
+        }
+    }
+
+    /// Keeps the seconds of a turn. Returns whether they changed, and wakes the window only while
+    /// a turn runs.
+    pub(crate) fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let before = self.seconds;
+        if matches!(self.session.turn(), Turn::Idle | Turn::Ended)
+            || self.seat.state != State::Attached
+        {
+            self.since = None;
+            self.seconds = 0;
+        } else {
+            let since = *self.since.get_or_insert(now);
+            // A clock never runs for longer than this holds.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "not negative"
+            )]
+            let seconds = (now - since).max(0.0) as u64;
+            self.seconds = seconds;
+            #[expect(clippy::cast_precision_loss, reason = "seconds of one turn")]
+            tx.wake_at(since + (seconds + 1) as f64);
+        }
+        before != self.seconds
+    }
+
+    /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
+    pub(super) fn submit(&mut self) -> Option<Command> {
+        // Without a session the desk of the app knows better why it cannot be sent.
+        self.note = match self.session.turn() {
+            Turn::Stopping => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
+            Turn::Ended => Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다"),
+            Turn::Idle | Turn::Waiting | Turn::Running => None,
+        };
+        let prompt = self.draft.text.as_str();
+        (self.note.is_none() && !prompt.trim().is_empty()).then(|| Command::Submit(prompt.into()))
+    }
+
+    pub(crate) fn sent(&mut self) {
+        self.draft.clear();
+        self.note = None;
+    }
+
+    pub(crate) fn say(&mut self, note: &'static str) {
+        self.note = Some(note);
+    }
+}
+
+/// How a step of work that is over is shown.
+pub(super) struct Fold {
+    /// The first step, which stands for all of them.
+    pub(super) work: ItemId,
+    pub(super) open: bool,
+    /// The line for all of them comes before this one.
+    pub(super) starts: bool,
+}
+
+/// What the agent does on the way to an answer.
+fn is_work(item: &Item) -> bool {
+    matches!(item, Item::Tool(_) | Item::Thinking(..))
+}
+
+fn unfold(item: &Item) -> Unfolded {
+    let (parts, starts) = match item {
+        Item::Tool(tool) => (parts(&tool.input), starts(tool.output.as_str())),
+        _ => (Rc::from([]), Rc::from([])),
+    };
+    Unfolded {
+        parts,
+        starts,
+        changes: item.is_open(),
+    }
+}

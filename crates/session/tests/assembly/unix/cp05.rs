@@ -121,7 +121,7 @@ pub(crate) fn cp05_directory_of_all_sessions_is_open_to_one_of_them() -> Tried {
             let root = fs::canonicalize(place.path(workspace)).map_err(said)?;
             let named = refusal.contains(&root.display().to_string());
             check(
-                named && refusal.contains("ReachableState"),
+                named && refusal.contains("PieCrust의 파일과"),
                 run_dir,
                 refusal,
             )?;

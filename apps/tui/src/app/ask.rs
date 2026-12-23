@@ -1,0 +1,100 @@
+//! A question about the session. The answer that changes nothing is picked at first, so that a key
+//! that was held down agrees to nothing. The approvals of the agent are not asked here.
+
+use crossterm::event::KeyEvent;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+
+use crate::shared::keys::Key;
+use crate::shared::text::{indent, paint, paint_clipped, paint_wrapped, row};
+use crate::shared::{keys, theme};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Question {
+    End,
+    /// The session runs in a process of another build.
+    Restart,
+}
+
+pub(super) enum Answer {
+    Yes,
+    No,
+    /// It moved the mark.
+    Redraw,
+    Nothing,
+}
+
+pub(super) struct Ask {
+    pub(super) question: Question,
+    yes: bool,
+}
+
+impl Ask {
+    pub(super) fn new(question: Question) -> Self {
+        Self {
+            question,
+            yes: false,
+        }
+    }
+
+    pub(super) fn hints() -> Vec<Key> {
+        vec![
+            keys::UP.to("위"),
+            keys::DOWN.to("아래"),
+            keys::ENTER.to("고르기"),
+            keys::ESCAPE.to("그대로 두기"),
+        ]
+    }
+
+    pub(super) fn key(&mut self, key: &KeyEvent) -> Answer {
+        let yes = if keys::UP.is(key) {
+            false
+        } else if keys::DOWN.is(key) {
+            true
+        } else if keys::ENTER.is(key) {
+            return if self.yes { Answer::Yes } else { Answer::No };
+        } else if keys::ESCAPE.is(key) {
+            return Answer::No;
+        } else {
+            return Answer::Nothing;
+        };
+        let moved = yes != self.yes;
+        self.yes = yes;
+        if moved {
+            Answer::Redraw
+        } else {
+            Answer::Nothing
+        }
+    }
+
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
+        let (title, about, no, yes) = match self.question {
+            Question::End => (
+                "이 세션을 끝낼까요?",
+                "도는 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 있습니다.",
+                "계속 두기",
+                "세션 종료",
+            ),
+            Question::Restart => (
+                "다른 빌드의 PieCrust가 이 세션을 돌리고 있습니다",
+                "이 화면에는 보여 줄 수 없습니다. 다시 시작하면 도는 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.",
+                "그대로 두기",
+                "세션을 끝내고 다시 시작",
+            ),
+        };
+        let buffer = frame.buffer_mut();
+        let place = |at| indent(row(area, at), theme::INDENT);
+        paint_clipped(buffer, place(1), title, theme::STRONG);
+        let inner = indent(area, theme::INDENT);
+        let mut at = paint_wrapped(buffer, inner, 2, about, theme::PLAIN);
+        for (answer, words) in [(false, no), (true, yes)] {
+            at += 1;
+            let picked = answer == self.yes;
+            if picked {
+                paint(buffer, row(area, at), theme::PICKED, theme::ACCENT);
+            }
+            let style = if picked { theme::STRONG } else { theme::PLAIN };
+            paint_clipped(buffer, place(at), words, style);
+        }
+    }
+}

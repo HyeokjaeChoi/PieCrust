@@ -455,7 +455,7 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
     let Some(output) = run_within(command, PROBE_PATIENCE).map_err(no_sandbox)? else {
         let seconds = PROBE_PATIENCE.as_secs();
         return Err(Refusal::NoSandbox(format!(
-            "it did not end within {seconds} seconds"
+            "{seconds}초 안에 끝나지 않았습니다"
         )));
     };
     let status = output.status;
@@ -571,8 +571,8 @@ fn watched(mut command: Command) -> io::Result<Running> {
 }
 
 /// Runs git on the session's git directory in a sandbox that holds that directory, the host's
-/// objects and nothing else: it writes no file and reaches no network. Whatever the settings in
-/// there make git do, it can only answer wrongly. Read its pipes to their ends, then
+/// objects, the files of [`Reading::work`] and nothing else: it writes no file and reaches no
+/// network. Whatever the settings in there make git do, it can only answer wrongly. Read its pipes to their ends, then
 /// [`Running::wait`]; if they do not end, [`Running::end`] it.
 pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
     let on_disk = |path: &Path| {
@@ -592,9 +592,23 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
     }
     let developer_dir = on_disk(reading.developer_dir)?;
     let helper = on_disk(reading.helper)?;
+    let mut denied = Vec::new();
+    let mut workspace = None;
+    if let Some(work) = &reading.work {
+        let root = on_disk(work.root)?;
+        denied.extend(work.denied.iter().map(|path| format!("{root}/{path}")));
+        workspace = Some(root);
+    }
+    let workspace = workspace.as_deref();
     let mut command = sandbox_exec(
-        &profile::for_reading(git_dir, &stores, &developer_dir, &helper),
-        "/",
+        &profile::for_reading(
+            git_dir,
+            workspace.map(|root| (root, &*denied)),
+            &stores,
+            &developer_dir,
+            &helper,
+        ),
+        workspace.unwrap_or("/"),
     );
     command
         .args([&*helper, "watch"])
@@ -607,8 +621,10 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
             ("LC_ALL", "C"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_ATTR_NOSYSTEM", "1"),
             ("GIT_NO_LAZY_FETCH", "1"),
             ("GIT_NO_REPLACE_OBJECTS", "1"),
+            ("GIT_OPTIONAL_LOCKS", "0"),
         ]);
     watched(command)
 }
