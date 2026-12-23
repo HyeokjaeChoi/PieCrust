@@ -17,7 +17,8 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 use std::{fs, thread};
 
-use piecrust_core::{Event, Item, Session, Turn, step};
+use piecrust_core::status::Question;
+use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, encode};
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
 
@@ -69,7 +70,7 @@ impl Pi {
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
         }
-        for dir in ["home", "tmp", "work", "agent"] {
+        for dir in ["home", "tmp", "work", "agent/prompts"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         let models = format!(
@@ -82,6 +83,8 @@ impl Pi {
             r#"{"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":1}}"#,
         )
         .unwrap();
+        let prompt = "---\ndescription: says hello\n---\nSay hello to $1.";
+        fs::write(root.join("agent/prompts/greet.md"), prompt).unwrap();
         fs::write(root.join("extension.ts"), EXTENSION).unwrap();
 
         let mut child = Command::new("node")
@@ -336,4 +339,29 @@ fn cp09_real_pi_waits_for_an_answer_from_nobody() {
     );
     assert_eq!(pi.rejected, ["a line that is not a JSON object"]);
     assert!(model.requests().is_empty());
+}
+
+#[test]
+fn cp09_real_pi_has_a_command_that_the_menu_does_not_know() {
+    let model = FakeAnthropic::start([Reply::Message(vec![Block::Text("Hello.")])]).unwrap();
+    let mut pi = Pi::start("commands", &model);
+    let question = encode(&Effect::Ask(Question::Commands));
+    pi.stdin.write_all(&question).unwrap();
+    pi.until("commands", |session| !session.status().commands.is_empty());
+    let commands = pi.session.status().commands.iter();
+    let mut commands: Vec<_> = commands
+        .map(|command| (command.name.as_str(), command.about.as_str()))
+        .collect();
+    commands.sort_unstable();
+    assert_eq!(
+        commands,
+        [("ask", ""), ("break", ""), ("greet", "says hello")]
+    );
+
+    // It is sent as it is written, and the model gets what stands for it.
+    pi.submit("/greet Ada");
+    pi.until_idle();
+    let asked = model.requests().pop().unwrap().body.to_string();
+    assert!(asked.contains("Say hello to Ada."), "{asked}");
+    assert_eq!(pi.rejected, [""; 0]);
 }
