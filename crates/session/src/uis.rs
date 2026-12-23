@@ -122,14 +122,15 @@ impl Served {
         let Arrival { stream, same_build } = arrival;
         if !same_build {
             if self.others.len() < MAX_UIS {
-                self.others.spawn(only_end(stream, self.handle.clone()));
+                let task = only_end(stream, self.handle.clone());
+                self.others.spawn_on(task, &self.door.sockets);
             }
             return;
         }
         if self.tasks.len() >= MAX_UIS {
             let full = format!("이 세션에는 화면을 {MAX_UIS}개까지만 붙일 수 있습니다");
-            self.others
-                .spawn(async move { refuse(stream, &full).await });
+            let task = async move { refuse(stream, &full).await };
+            self.others.spawn_on(task, &self.door.sockets);
             return;
         }
         // The state and the number belong together: nothing happens between the two lines.
@@ -151,7 +152,7 @@ impl Served {
         self.uis.push(Ui {
             queue,
             waiting,
-            task: self.tasks.spawn(task),
+            task: self.tasks.spawn_on(task, &self.door.sockets),
         });
         self.awaited = false;
     }

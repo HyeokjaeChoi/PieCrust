@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use piecrust_client::{Command, Config, Open, Update, connect};
 use piecrust_core::{Event, Item, Session, Text, Turn, step};
@@ -291,67 +291,92 @@ pub(crate) fn cp11_process_of_another_build_is_not_noticed() -> Tried {
     link.commands.try_send(Command::End).map_err(said)
 }
 
-/// A harness that says the numbers up to 30000, each in a write of its own.
+/// A harness that counts aloud, each number in a write of its own, until it gets a prompt. Then
+/// it says one last thing.
 fn counting(root: &Root) -> Tried<PathBuf> {
     harness(
         root,
-        r#"i=0; while [ $i -lt 30000 ]; do i=$((i + 1))
-        echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"'$i'"}'; done
+        r#"say() { echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"'"$1"'"}'; }
+        i=0; while :; do i=$((i + 1)); say $i; done &
+        read -r prompt
+        kill $!; wait
+        say 'the end'
         exec sleep 1000"#,
     )
 }
 
+/// Reads as many messages as no UI may be behind, with what the system keeps of a connection.
+fn read_past_the_limit(raw: &mut Raw) -> Tried {
+    for _ in 0..3000 {
+        check(
+            matches!(raw.receive()?, Some(ToUi::Events { .. })),
+            "events",
+            &raw.stream,
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn cp11_ui_that_does_not_read_holds_the_session() -> Tried {
-    const ENOUGH: usize = 6000;
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
     home.node(&counting(&root)?)?;
-    let mut ui = home.open(home.new_session())?;
-    let (hello, token) = hello(&home, &ui.id)?;
-    let mut deaf = Raw::connect(&home, &ui.id)?;
-    deaf.send(&ToSession::Hello { hello, token })?;
-    check(
-        matches!(deaf.receive()?, Some(ToUi::Hello(_)))
-            && matches!(deaf.receive()?, Some(ToUi::Attached(_))),
-        "attached",
-        &deaf.stream,
-    )?;
-    // The other one does not notice.
-    for _ in 0..ENOUGH {
-        ui.next()?;
-    }
+    let ui = home.open(home.new_session())?;
+    let mut deaf = Raw::attach(&home, &ui.id)?;
+    let mut reads = Raw::attach(&home, &ui.id)?;
+    // This one does not notice.
+    read_past_the_limit(&mut reads)?;
     // Only some of it was kept for the one that did not read, and then it was cut.
     let mut kept = 0;
     while let Some(message) = deaf.receive()? {
-        if let ToUi::Events { events, .. } = message {
-            kept += events.len();
-        }
+        check(matches!(message, ToUi::Events { .. }), "events", &message)?;
+        kept += 1;
     }
-    check(kept < 30_000, "nothing was cut", kept)?;
-    ui.end()
+    check(kept < 3000, "messages kept", kept)?;
+    reads.send(&ToSession::End)?;
+    home.wait_for_the_end(&ui.id)
 }
 
 pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
     home.node(&counting(&root)?)?;
-    let mut reads = home.open(home.new_session())?;
-    let mut sleeps = home.open(Open::Existing(reads.id.clone()))?;
-    let last = |session: &Session| {
-        let last = session.transcript().iter().last();
-        matches!(last, Some((_, Item::Notice(text))) if text.as_str() == "30000")
-    };
-    reads.until(last)?;
-    // It was cut meanwhile: it is given what was on its way, and then the whole session.
-    loop {
-        if let Update::Attached { .. } = sleeps.next()? {
-            break;
-        }
+    let mut sleeps = home.open(home.new_session())?;
+    let mut reads = Raw::attach(&home, &sleeps.id)?;
+    read_past_the_limit(&mut reads)?;
+    reads.send(&ToSession::Submit("stop".to_owned()))?;
+    // It is given what was on its way when it was cut, and then the whole session.
+    let id = sleeps.id.clone();
+    sleeps.id.clear();
+    while sleeps.id.is_empty() {
+        sleeps.next()?;
     }
-    sleeps.until(last)?;
-    same("the two", &sleeps.session, &reads.session)?;
-    reads.end()?;
-    sleeps.until_turn(Turn::Ended)
+    sleeps.until(|session| notices(session).last() == Some(&"the end"))?;
+    let late = home.open(Open::Existing(id))?;
+    same("the two", &sleeps.session, &late.session)?;
+    sleeps.end()
+}
+
+pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    // As fast as it can, and long enough that the loop is always behind.
+    home.node(&harness(
+        &root,
+        r#"exec yes "{\"type\":\"extension_ui_request\",\"id\":\"1\",\"method\":\"notify\",\"message\":\"$(printf '%4000s' x)\"}""#,
+    )?)?;
+    let mut ui = home.open(home.new_session())?;
+    // Until the pipe and the queue behind it are full. Later the state itself is large, and a
+    // debug build takes its time to write and read it.
+    for _ in 0..100 {
+        ui.next()?;
+    }
+    let begin = Instant::now();
+    let mut late = Raw::attach(&home, &ui.id)?;
+    let waited = begin.elapsed();
+    check(waited < Duration::from_secs(1), "attached after", waited)?;
+    late.send(&ToSession::End)?;
+    home.wait_for_the_end(&ui.id)
 }
 
 pub(crate) fn cp11_ui_goes_on_after_a_gap_in_the_events() -> Tried {
@@ -477,15 +502,7 @@ pub(crate) fn cp11_prompts_without_end_stop_the_session() -> Tried {
     home.node(&harness(&root, "exec sleep 1000")?)?;
     let mut ui = home.open(home.new_session())?;
     let long = "x".repeat(8 << 10);
-    let (hello, token) = hello(&home, &ui.id)?;
-    let mut raw = Raw::connect(&home, &ui.id)?;
-    raw.send(&ToSession::Hello { hello, token })?;
-    check(
-        matches!(raw.receive()?, Some(ToUi::Hello(_)))
-            && matches!(raw.receive()?, Some(ToUi::Attached(_))),
-        "attached",
-        &raw.stream,
-    )?;
+    let mut raw = Raw::attach(&home, &ui.id)?;
     let (mut taken, mut returned) = (0, 0);
     for _ in 0..PROMPTS {
         raw.send(&ToSession::Submit(long.clone()))?;

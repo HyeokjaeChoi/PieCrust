@@ -4,6 +4,9 @@
 //! alone: the sandbox may not connect to a Unix socket, the directory of the socket is out of its
 //! reach, and whoever connects must show a token from a file in that directory. The user of the
 //! other side is checked too, but the code in the sandbox runs as the same user.
+//!
+//! Connections have a runtime with a thread of its own. pi can keep the loop of the session busy
+//! for seconds, and that must not keep a UI out.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -17,6 +20,7 @@ use piecrust_protocol::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
@@ -42,6 +46,8 @@ pub(crate) struct Door {
     /// The one task that accepts. It owns the connections that have not shown the token.
     accepting: JoinSet<()>,
     pub(crate) arrivals: mpsc::Receiver<Arrival>,
+    /// The runtime on whose thread everything happens that has to do with a connection.
+    pub(crate) sockets: Handle,
 }
 
 struct Key {
@@ -53,7 +59,12 @@ struct Key {
 
 impl Door {
     /// Only for the holder of the session's lock: it removes what a killed process left here.
-    pub(crate) fn open(places: &Places, id: &SessionId, hello: Hello) -> io::Result<Self> {
+    pub(crate) fn open(
+        places: &Places,
+        id: &SessionId,
+        hello: Hello,
+        sockets: Handle,
+    ) -> io::Result<Self> {
         let (socket, token) = (places.socket(id), places.token(id));
         for left in [&socket, &token] {
             match fs::remove_file(left) {
@@ -75,15 +86,19 @@ impl Door {
             hello,
             user: file.metadata()?.uid(),
         };
-        let listener = UnixListener::bind(&socket)?;
+        let listener = {
+            let _context = sockets.enter();
+            UnixListener::bind(&socket)?
+        };
         let (arrivals_in, arrivals) = mpsc::channel(MAX_GREETED);
         let mut accepting = JoinSet::new();
-        accepting.spawn(accept(listener, Arc::new(key), arrivals_in));
+        accepting.spawn_on(accept(listener, Arc::new(key), arrivals_in), &sockets);
         Ok(Self {
             socket,
             token,
             accepting,
             arrivals,
+            sockets,
         })
     }
 

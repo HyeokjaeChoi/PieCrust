@@ -253,6 +253,17 @@ impl Raw {
         Self::new(UnixStream::connect(socket).map_err(said)?)
     }
 
+    /// Shows the token and reads the whole session.
+    pub(crate) fn attach(home: &Home, id: &str) -> Tried<Self> {
+        let (hello, token) = hello(home, id)?;
+        let mut raw = Self::connect(home, id)?;
+        raw.send(&ToSession::Hello { hello, token })?;
+        match (raw.receive()?, raw.receive()?) {
+            (Some(ToUi::Hello(_)), Some(ToUi::Attached(_))) => Ok(raw),
+            other => Err(format!("not attached: {other:?}")),
+        }
+    }
+
     pub(crate) fn new(stream: UnixStream) -> Tried<Self> {
         stream.set_read_timeout(Some(PATIENCE)).map_err(said)?;
         Ok(Self {

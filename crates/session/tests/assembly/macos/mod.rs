@@ -65,6 +65,7 @@ tests! {
         cp11_ui_that_does_not_read_holds_the_session
         cp11_ui_that_was_cut_goes_on_with_an_old_state
         cp11_ui_goes_on_after_a_gap_in_the_events
+        cp11_flood_from_pi_keeps_a_ui_out
         cp11_connection_without_the_token_is_answered
         cp11_prompts_without_end_stop_the_session
         cp11_start_that_fails_gives_no_reason

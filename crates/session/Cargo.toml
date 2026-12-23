@@ -26,8 +26,8 @@ tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync"
 piecrust-protocol = { version = "0.0.0", path = "../protocol" }
 # The list of sessions on stdout.
 serde_json = "1.0.157"
-# The socket for the UIs.
-tokio = { version = "1.54.2", default-features = false, features = ["net", "io-util"] }
+# The socket for the UIs, with a thread of its own.
+tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "net", "io-util"] }
 
 [dev-dependencies]
 piecrust-client = { version = "0.0.0", path = "../client" }
