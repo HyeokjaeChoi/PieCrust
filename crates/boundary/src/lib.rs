@@ -154,7 +154,7 @@ impl fmt::Display for Refusal {
                 link.display()
             ),
             Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
-            Self::Sandbox(refusal) => refusal.fmt(f),
+            Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
             Self::Harness(problem) => write!(f, "pi did not start: {problem}"),
         }
     }
