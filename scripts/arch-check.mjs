@@ -21,11 +21,15 @@ const members = new Set(packages.map((p) => p.name));
 for (const name of Object.keys(CRATES)) {
   if (!members.has(name)) errors.push(`${name}: listed here but not in the workspace`);
 }
-for (const { name, dependencies } of packages) {
+for (const { name, dependencies, features } of packages) {
   const allowed = CRATES[name];
   if (!allowed) {
     errors.push(`${name}: not listed in scripts/arch-check.mjs`);
     continue;
+  }
+  // A feature can turn on what a dependency line may not.
+  for (const [feature, enables] of Object.entries(features ?? {})) {
+    if (enables.some((e) => /(^|\/)fake-outside$/.test(e))) errors.push(`${name}: feature ${feature} turns on fake-outside, which is for tests`);
   }
   for (const d of dependencies) {
     const listed = d.kind === 'dev' ? [...allowed.deps, ...allowed.dev] : allowed.deps;

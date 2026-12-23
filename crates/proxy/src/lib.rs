@@ -52,10 +52,14 @@
 //!
 //! A test of another crate replaces the network and the trusted roots with `Fake`, behind
 //! the feature `fake-outside`. `scripts/arch-check.mjs` refuses that feature outside
-//! dev-dependencies, and nothing else can point the proxy at another LLM host.
+//! dev-dependencies, a release build with it does not compile, and nothing else can point
+//! the proxy at another LLM host.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
+
+#[cfg(all(feature = "fake-outside", not(debug_assertions)))]
+compile_error!("the feature fake-outside is for tests, and this is a release build");
 
 mod llm;
 mod outside;
