@@ -127,14 +127,34 @@ jobs:
           corepack enable
           pnpm install --frozen-lockfile --prod
       - run: scripts/gate.sh full
-      - name: TEMPORARY compare the start
-        if: always() && matrix.os == 'ubuntu-26.04'
+
+  # TEMPORARY
+  diagnose:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo test --locked -p piecrust-sandbox --test linux --no-run
+      - name: Where does it hang
         run: |
-          git fetch -q --depth 1 https://github.com/HyeokjaeChoi/PieCrust ba38dabe74e0f58982a8d49fa7323f7fcd8b0538
-          git worktree add -q ../old FETCH_HEAD
-          for round in 1 2 3; do for place in ../old "$PWD"; do
-            (cd "$place" && CI=1 cargo test --locked -q -p piecrust-sandbox --test linux -- --exact review::budget_time_of_a_start 2>&1 </dev/null | grep TIMING | sed "s|^|$place |") || true
-          done; done
+          name=cp08::cp08_code_inside_keeps_its_directory_from_being_removed
+          CI=1 timeout 150 cargo test --locked -q -p piecrust-sandbox --test linux -- --exact $name --nocapture &
+          for at in 10 40 70 100; do
+            sleep 10
+            echo "== $at"
+            ps -eo pid,ppid,stat,time,wchan:32,args --sort=start_time | tail -20 | cut -c1-200
+            for pid in $(pgrep -f 'linux-|python3|piecrust-inside' || true); do
+              echo "-- $pid $(cat /proc/"$pid"/comm)"
+              sudo sh -c "cat /proc/$pid/task/*/stack; cat /proc/$pid/task/*/syscall" 2>/dev/null | head -60 || true
+              sudo ls -l "/proc/$pid/fd" "/proc/$pid/cwd" 2>/dev/null | tail -12 | cut -c1-300 || true
+            done
+            sleep 20
+          done
+          wait || true
+          sudo dmesg | tail -20 | cut -c1-400
 
   deps:
     needs: changes
@@ -241,17 +261,6 @@ jobs:
           cd ~/piecrust
           # One at a time: a test that stops everything it has started may not meet another.
           CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -- --test-threads=1 </dev/null
-          EOF
-      - name: TEMPORARY compare the start
-        if: always()
-        run: |
-          wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
-          cd ~/piecrust
-          git fetch -q --depth 1 https://github.com/HyeokjaeChoi/PieCrust ba38dabe74e0f58982a8d49fa7323f7fcd8b0538
-          git worktree add -q ../old FETCH_HEAD
-          for round in 1 2 3; do for place in ../old "$PWD"; do
-            (cd "$place" && CI=1 cargo test --locked -q -p piecrust-sandbox --test linux -- --exact review::budget_time_of_a_start 2>&1 </dev/null | grep TIMING | sed "s|^|$place |") || true
-          done; done
           EOF
       - name: Start a session as root
         if: always()
