@@ -194,13 +194,17 @@ const LEFT: &str = r#"left() {
         echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
         echo '{"type":"agent_start"}'
     }
+    stopped() {
+        read -r clear_queue; read -r abort
+    }
     confirm() {
         echo '{"type":"response","command":"abort","success":true}'
         echo '{"type":"agent_settled","aborted":true}'
     }"#;
 
 /// macOS lets a child live on that is being forked while pi kills its process group, one or two
-/// times in a hundred. This harness confirms every abort with such a child alive.
+/// times in a hundred. This harness confirms every abort with such a child alive, and in the same
+/// breath claims that it runs again.
 pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tried {
     let root = Root::new()?;
     pipes(&root, &["earlier", "alive"])?;
@@ -210,8 +214,7 @@ pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tri
             r#"{LEFT}
             read -r prompt; left earlier; begin; echo '{{"type":"agent_settled","aborted":false}}'
             read -r prompt; left alive; begin
-            read -r abort; confirm
-            read -r prompt; begin
+            stopped; perl -e 'syswrite(STDOUT, "$ARGV[0]\n")' "$(confirm; begin)"
             read -r end"#
         ),
     )?;
@@ -228,12 +231,11 @@ pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tri
         open.until(Turn::Running).await?;
         let alive = listen(place.path("ws/alive")).await?;
         open.handle.abort().await;
-        open.until(Turn::Idle).await?;
         same("alive", &*hear(alive).await?, "")?;
 
-        // The twin: what an earlier run left on purpose is still there in the next run.
+        // The twin: what an earlier run left on purpose is still there. The session takes the
+        // next prompt only when all that has to go is gone.
         open.submit("go on").await?;
-        open.until(Turn::Running).await?;
         let held = OpenOptions::new()
             .read(true)
             .custom_flags(O_NONBLOCK)
@@ -254,7 +256,7 @@ pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
     // The parent of the harness is the watcher.
     let script = format!(
         r#"{LEFT}
-        read -r prompt; begin; read -r abort; kill -STOP $PPID; confirm; read -r end"#
+        read -r prompt; begin; stopped; kill -STOP $PPID; confirm; read -r end"#
     );
     let node = harness(&root, &script)?;
     let place = Place::new(&root, "a", [])?;

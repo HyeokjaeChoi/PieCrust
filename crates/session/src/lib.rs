@@ -137,6 +137,8 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
+    /// Set when pi has come to rest, until the sandbox has settled. True if an abort did it.
+    rested: Option<bool>,
     logged: usize,
 }
 
@@ -163,6 +165,7 @@ pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
         commands,
         records,
         to_harness,
+        rested: None,
         logged: 0,
     };
     let handle = Handle {
@@ -240,8 +243,7 @@ impl Loop {
         // Set when the session begins to stop, and never moved while it does.
         let mut deadline = None;
         loop {
-            let turn = self.session.borrow().turn();
-            deadline = match turn {
+            deadline = match self.session.borrow().turn() {
                 Turn::Stopping => deadline.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
                 Turn::Idle | Turn::Waiting | Turn::Running | Turn::Ended => None,
             };
@@ -284,9 +286,10 @@ impl Loop {
             if !told.is_empty() && self.to_harness.try_send(told).is_err() {
                 return Reason::DoesNotRead;
             }
-            // Before the next command is taken, so that nothing of a new run is hit.
-            let rests = turn != Turn::Idle && self.session.borrow().turn() == Turn::Idle;
-            if rests && started.settle(turn == Turn::Stopping).await.is_err() {
+            // Before the next command is taken, so that nothing of a run that was asked for is hit.
+            if let Some(stopped) = self.rested.take()
+                && started.settle(stopped).await.is_err()
+            {
                 return Reason::Unwatched;
             }
         }
@@ -300,13 +303,18 @@ impl Loop {
     /// The one place where the state changes.
     fn take(&mut self, records: Records) -> Vec<u8> {
         let mut told = Vec::new();
-        let logged = &mut self.logged;
+        let (logged, rested) = (&mut self.logged, &mut self.rested);
         self.session.send_modify(|session| {
             for record in records {
                 match record {
                     Ok(event) => {
+                        let before = session.turn();
                         for effect in step(session, event) {
                             told.extend(encode(&effect));
+                        }
+                        // Here, because the next record may say that pi runs again.
+                        if before != Turn::Idle && session.turn() == Turn::Idle {
+                            *rested = Some(before == Turn::Stopping || *rested == Some(true));
                         }
                     }
                     Err(rejected) => log(logged, &rejected),
