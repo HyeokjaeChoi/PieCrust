@@ -29,6 +29,12 @@ use crate::UserEnvironment;
 const TOKEN: &str = "github_pat_MARKER-OF-THE-GIT-TOKEN";
 const POLICY: &str = "git_repositories = ['github.com/owner/name']\ndomains = ['open.example']";
 const PUSH: [&str; 3] = ["push", "origin", "main"];
+/// How the programs of this system begin.
+const HERE: PathFlavor = if cfg!(target_os = "macos") {
+    PathFlavor::MacOs
+} else {
+    PathFlavor::Linux
+};
 /// Longer than anything here takes.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -247,7 +253,7 @@ fn commands(directory: &Path) -> Commands {
         home: at("home"),
         language: None,
     };
-    let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
+    let policy = Policy::parse(POLICY, HERE, |_| None).unwrap();
     Commands::new(&policy, environment, helper, workspace, &[], state).unwrap()
 }
 
