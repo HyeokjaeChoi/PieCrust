@@ -33,6 +33,9 @@ pub(crate) const PROMPT: f32 = 600.0;
 pub(crate) const BUTTON_REACH: f32 = 6.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);
 
+/// The most letters of a Korean word that a line keeps together.
+pub(crate) const WHOLE_WORD: usize = 12;
+
 /// The ring around what has the keyboard, and the gap to it.
 pub(crate) const RING: f32 = 2.0;
 

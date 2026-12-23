@@ -1,6 +1,7 @@
 //! Small pieces that more than one page draws.
 
 use std::f32::consts::FRAC_PI_2;
+use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{El, GrowthSpec, Icon, ScrollSpec, Spring, TextStyle, Transition, col, icon, row, text};
@@ -30,15 +31,36 @@ pub(crate) fn tag(words: impl Into<String>, font: TextStyle, color: rune::Color)
     text(words.into()).font(font).color(color)
 }
 
-/// Text that wraps, inside a word too, and that can be selected.
+/// Text that wraps, inside a long word too, and that can be selected.
 pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
-    text(words.into())
+    let words = words.into();
+    let whole = korean_words(&words);
+    text(words)
         .font(font)
         .color(color)
         .wrap_anywhere()
+        .no_wrap_ranges(whole)
         .selectable(true)
         .shrink()
         .min_w(0.0)
+}
+
+/// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
+/// would let them run over the edge, so the long ones are not here.
+fn korean_words(text: &str) -> Vec<Range<usize>> {
+    let mut next = 0;
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let start = next;
+            next += word.len();
+            (start, word.trim_end())
+        })
+        .filter(|(_, word)| {
+            word.chars().any(|letter| ('가'..='힣').contains(&letter))
+                && word.chars().count() <= theme::WHOLE_WORD
+        })
+        .map(|(start, word)| start..start + word.len())
+        .collect()
 }
 
 /// A sign beside words that say the same, so assistive technology does not hear of it.
@@ -279,4 +301,23 @@ pub(crate) fn lines<S: 'static>(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .child(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line that is broken inside a word reads badly, and one that cannot break runs over the
+    /// edge.
+    #[test]
+    fn korean_words_stay_whole_unless_they_are_long() {
+        let long = "가".repeat(theme::WHOLE_WORD + 1);
+        let text = format!("목록에서\u{3000}다시, cargo {long} 봐요\n끝");
+        let whole: Vec<_> = korean_words(&text)
+            .into_iter()
+            .filter_map(|word| text.get(word))
+            .collect();
+        assert_eq!(whole, ["목록에서", "다시,", "봐요", "끝"]);
+        assert!(korean_words("").is_empty());
+    }
 }
