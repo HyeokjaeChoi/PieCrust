@@ -155,6 +155,10 @@ async fn cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs() 
 
 /// A command follows links as the system does, from the directory in which it runs.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a program lays the long path, and shows that it can read it"
+)]
 fn cp14_link_in_an_argument_is_followed_to_another_end() {
     let outer = Outer::new("command-followed", at_once);
     install(&outer);
