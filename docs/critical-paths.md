@@ -270,6 +270,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
 | CP-06 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` | macos |
 | CP-06 | `cp06_session_files_are_open_to_other_users` | macos |
+| CP-06 | `cp06_session_runs_on_without_its_way_out` | macos |
 | CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
 | CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
 | CP-08 | `cp08_abort_leaves_the_command_running` | macos |

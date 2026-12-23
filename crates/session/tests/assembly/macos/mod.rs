@@ -41,6 +41,7 @@ tests! {
         cp08_harness_that_ignores_an_abort_runs_on
         cp08_flood_from_the_harness_holds_off_the_deadline;
     cp09:
+        cp06_session_runs_on_without_its_way_out
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
 }
