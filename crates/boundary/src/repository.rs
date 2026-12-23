@@ -603,8 +603,7 @@ impl Host {
         if let Some(start) = &self.start {
             self.index(directory, start)?;
         }
-        let inside = alternates(&self.common, stores);
-        write(&directory.join("objects/info/alternates"), &inside)
+        self.borrow_inside(directory, stores)
     }
 
     /// Writes the index of the commit at HEAD, without what the user has staged. It begins as a
@@ -690,6 +689,18 @@ impl Host {
         let mut here = self.common.join("objects").into_os_string();
         here.push("\n");
         write(&directory.join("objects/info/alternates"), here.as_bytes())
+    }
+
+    /// Names them by the paths that they have in a sandbox.
+    fn borrow_inside(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
+        let inside = alternates(&self.common, stores);
+        write(&directory.join("objects/info/alternates"), &inside)
+    }
+
+    /// As [`Host::empty`], for a git in a sandbox.
+    pub(crate) fn empty_inside(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
+        self.empty(directory)?;
+        self.borrow_inside(directory, stores)
     }
 
     /// Makes an empty bare repository that knows this one's objects and the commit at HEAD.

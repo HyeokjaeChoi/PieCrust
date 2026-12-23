@@ -53,7 +53,7 @@ impl Commits {
 impl Session {
     fn git(&self, mut pushes: Vec<Push>) -> Result<Git, String> {
         let look = Staging(self.session_dir.join(LOOK));
-        self.host.empty(&look.0)?;
+        self.host.empty_inside(&look.0, &self.stores)?;
 
         let head = self.host.commit("HEAD")?;
         let branch = self.host.run(&["symbolic-ref", "--quiet", "HEAD"])?;
