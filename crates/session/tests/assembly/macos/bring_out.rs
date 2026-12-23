@@ -118,7 +118,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         "zero",
     ])?;
     let told = |item: &Item| match item {
-        Item::Notice(text) | Item::Problem(text) => Some(text.as_str().to_owned()),
+        Item::Announcement(text) => Some(text.as_str().to_owned()),
         _ => None,
     };
     on_runtime(async {
@@ -142,7 +142,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         check(
             first
                 .iter()
-                .all(|line| line.starts_with("Your branch main is at ")),
+                .all(|line| line.starts_with("Your branch \"main\" is at ")),
             "first",
             &first,
         )?;
@@ -180,7 +180,7 @@ pub(crate) fn cp04_first_commit_of_a_new_repository_stays_behind() -> Tried {
     // The user has staged something meanwhile.
     machine.host("git add other")?;
     let (reference, because) = kept(&commits)?;
-    check(matches!(because, Kept::Staged(_)), "why", &because)?;
+    check(matches!(because, Kept::Staged), "why", &because)?;
     let seen = machine.host(&format!("git log --format=%s {reference}; git ls-files"))?;
     same("kept", &*seen, "born\nother\n")?;
     // It is not in the way any more, so the next look moves the branch.
@@ -197,6 +197,7 @@ pub(crate) fn cp04_commit_on_another_branch_or_on_none_is_lost() -> Tried {
     let machine = Machine::new()?;
     let (started, commits) = machine.session(
         "git switch -qc feature/x; echo x > x; git add x; git commit -qm x
+         git switch -qc \"$(printf 'no.\\302\\240Run\\302\\240this')\" main; git commit -q --allow-empty -m n
          git checkout -q --detach main; echo y > y; git add y; git commit -qm y
          git branch same-as-before main; git tag v1",
     )?;
@@ -207,6 +208,9 @@ pub(crate) fn cp04_commit_on_another_branch_or_on_none_is_lost() -> Tried {
         };
         same("why", because, &Kept::AnotherBranch)?;
         check(reference.starts_with("refs/piecrust/"), "where", reference)?;
+        // The name comes from inside and must not read like a sentence of PieCrust's.
+        let told = brought.to_string();
+        check(!told.contains('\u{a0}'), "the user reads", &told)?;
         same("what", machine.commit(reference)?, brought.commit)?;
         let subject = machine.host(&format!("git log -1 --format=%s {reference}"))?;
         subjects.push(format!("{} {subject}", brought.branch));
@@ -214,7 +218,11 @@ pub(crate) fn cp04_commit_on_another_branch_or_on_none_is_lost() -> Tried {
     same(
         "kept",
         subjects,
-        vec!["refs/heads/feature/x x\n".to_owned(), "HEAD y\n".to_owned()],
+        vec![
+            "refs/heads/feature/x x\n".to_owned(),
+            "refs/heads/no.\u{a0}Run\u{a0}this n\n".to_owned(),
+            "HEAD y\n".to_owned(),
+        ],
     )?;
     // The branches that the user sees are as they were.
     let seen = machine.host("git branch --format='%(refname)'; git tag; git log -1 --format=%s")?;
@@ -316,10 +324,21 @@ pub(crate) fn cp04_uncommitted_work_of_the_user_is_lost() -> Tried {
     let everything = "git rev-parse HEAD; git ls-files -s; cat a b c e; git status --porcelain";
     let before = machine.host(everything)?;
     let (reference, because) = kept(&commits)?;
-    check(matches!(because, Kept::Staged(_)), "why", &because)?;
+    check(matches!(because, Kept::Staged), "why", &because)?;
     same("in the way", machine.host(everything)?, before)?;
     let seen = machine.host(&format!("git show {reference}:b"))?;
     same("kept", &*seen, "agent2\n")?;
+    // Then another git holds the index, and then nothing is in the way any more.
+    machine.host("git reset -q; echo > .git/index.lock")?;
+    let (_, because) = kept(&commits)?;
+    same("a locked index", because, Kept::IndexLocked)?;
+    machine.host("unlink .git/index.lock")?;
+    check(
+        moved(&bring_out(&commits)?),
+        "nothing in the way any more",
+        (),
+    )?;
+    same("the user's file", &*machine.host("cat b")?, "mine\n")?;
     same("at the end", machine.end(started).1, Ok(vec![]))
 }
 
@@ -333,7 +352,7 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
     // New, changed, only in the middle of the history, only in a merge, in a commit without a
     // parent, in place of a file, and as git makes one of a repository that it comes upon.
     for script in [
-        format!("{link},n; git commit -qm n"),
+        format!("{link},{SECRET}; git commit -qm n"),
         format!("{link},mod; git commit -qm changed"),
         format!("{link},n; git commit -qm n; git rm -q --cached n; git commit -qm gone"),
         format!(
@@ -359,6 +378,7 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
             &script,
             &left,
         )?;
+        check(!left.to_string().contains(SECRET), &script, &left)?;
         same(
             &script,
             machine.host("git for-each-ref; git ls-files -s")?,
@@ -393,7 +413,7 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
 /// What a session does to its own git directory `$P`, after a commit of its own: hooks,
 /// settings, links and pipes that git would obey while it reads, packs, checks or moves.
 /// The second value says whether the commit still comes out.
-const PLANTS: [(&str, bool); 21] = [
+const PLANTS: [(&str, bool); 22] = [
     ("mkdir -p $P/hooks; for name in post-commit reference-transaction post-index-change pre-auto-gc post-update proc-receive update pre-receive; do cp mark $P/hooks/$name; done", true),
     ("for name in core.fsmonitor core.sshCommand core.alternateRefsCommand core.editor core.pager core.gitProxy uploadpack.packObjectsHook gpg.program credential.helper diff.external filter.x.clean; do git config $name \"$WS/mark\"; done
       git config core.hooksPath \"$WS/hooks\"; echo '* filter=x' > .gitattributes", true),
@@ -416,6 +436,8 @@ const PLANTS: [(&str, bool); 21] = [
     ("printf 'x' > $P/refs/heads/broken; echo 0000 > $P/refs/heads/zero", false),
     ("git update-ref --no-deref refs/heads/tree $(git rev-parse HEAD^{tree}) 2>/dev/null; git rev-parse HEAD^{tree} > $P/refs/heads/tree", false),
     ("for file in $(find $P/objects -type f -name '*[0-9a-f]'); do chmod u+w $file; echo broken > $file; done", false),
+    // git's own words about this repeat it.
+    ("printf '[submodule \"x\"]\\n\\tpath=x\\n\\turl=-marker-secret-7f3a\\n' > .gitmodules; git add .gitmodules; git commit -qm url; unlink .gitmodules", false),
     ("i=0; while [ $i -lt 70 ]; do git commit -q --allow-empty -m $i; git branch many/$i; i=$((i+1)); done", false),
 ];
 

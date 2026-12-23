@@ -65,9 +65,15 @@ pub enum Item {
     Tool(Tool),
     /// An extension's question. It was dismissed, because nothing can answer one yet.
     Dismissed(Text),
-    /// A message to the user, from an extension or from PieCrust.
+    /// An extension's message to the user.
     Notice(Text),
+    /// What went wrong, in the words of the harness or of an extension.
     Problem(Text),
+    /// The end of what the harness wrote on its stderr, after it ended by itself.
+    HarnessStderr(Text),
+    /// PieCrust's own words, the only item that nothing inside the sandbox can make. Draw it so
+    /// that no other item can look like it.
+    Announcement(Text),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +112,12 @@ impl Item {
                 *progress == Progress::Streaming
             }
             Self::Tool(tool) => matches!(tool.state, ToolState::Requested | ToolState::Running),
-            Self::User(_) | Self::Dismissed(_) | Self::Notice(_) | Self::Problem(_) => false,
+            Self::User(_)
+            | Self::Dismissed(_)
+            | Self::Notice(_)
+            | Self::Problem(_)
+            | Self::HarnessStderr(_)
+            | Self::Announcement(_) => false,
         }
     }
 
@@ -115,7 +126,12 @@ impl Item {
         match self {
             Self::Answer(_, progress) | Self::Thinking(_, progress) => *progress = Progress::Cut,
             Self::Tool(tool) => tool.state = ToolState::Cut,
-            Self::User(_) | Self::Dismissed(_) | Self::Notice(_) | Self::Problem(_) => {}
+            Self::User(_)
+            | Self::Dismissed(_)
+            | Self::Notice(_)
+            | Self::Problem(_)
+            | Self::HarnessStderr(_)
+            | Self::Announcement(_) => {}
         }
     }
 
@@ -127,7 +143,9 @@ impl Item {
                 | Self::Thinking(text, _)
                 | Self::Dismissed(text)
                 | Self::Notice(text)
-                | Self::Problem(text) => text.len(),
+                | Self::Problem(text)
+                | Self::HarnessStderr(text)
+                | Self::Announcement(text) => text.len(),
                 Self::Tool(tool) => [&tool.name, &tool.input, &tool.output]
                     .map(Text::len)
                     .iter()

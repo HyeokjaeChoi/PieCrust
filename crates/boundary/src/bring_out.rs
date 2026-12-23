@@ -121,15 +121,20 @@ fn succeeded(answer: Result<Answer, String>) -> Result<String, NotBrought> {
     Ok(answer?.line().map_err(problem)?)
 }
 
-/// git's line about the first link to another repository that these changes make.
+/// The first commit that makes a link to another repository or changes one.
 ///
-/// `git log --raw -c` writes a colon for each parent, then the mode in each parent and the new
-/// mode. Of a merge it lists only what differs from every parent.
-fn submodule_link(changes: &str) -> Option<&str> {
-    changes.lines().find(|line| {
+/// `git log --raw -c --format=%H` writes the commit, and then of every change a colon for each
+/// parent, the mode in each parent and the new mode. Of a merge it lists only what differs from
+/// every parent.
+fn submodule_link(log: &str) -> Option<&str> {
+    let mut commit = "";
+    log.lines().find_map(|line| {
         let modes = line.trim_start_matches(':');
         let parents = line.len() - modes.len();
-        modes.split(' ').nth(parents) == Some("160000")
+        if parents == 0 && !line.is_empty() {
+            commit = line;
+        }
+        (parents > 0 && modes.split(' ').nth(parents) == Some("160000")).then_some(commit)
     })
 }
 
@@ -328,7 +333,7 @@ impl Session {
         }
         for (branch, commit) in &checked {
             if self.host.commit(commit)?.as_ref() != Some(commit) {
-                return Err(format!("the last commit of {branch} did not arrive").into());
+                return Err(format!("the last commit of {branch:?} did not arrive").into());
             }
         }
         Ok(checked)
@@ -404,9 +409,14 @@ impl Session {
     fn check(&self, staging: &Path) -> Result<Vec<(String, String)>, NotBrought> {
         let repo = staging.join("repo");
         self.host.empty(&repo)?;
-        let run = |arguments: &[&str]| self.host.run_elsewhere(staging, &repo, arguments);
+        // What git says here may hold words that the program inside has chosen.
+        let run = |arguments: &[&str]| -> Result<String, NotBrought> {
+            let answer = self.host.run_elsewhere(staging, &repo, arguments)?;
+            let refused = "the commits do not pass its checks. `git fsck` inside may say why";
+            Ok(answer.line().map_err(|_| problem(refused))?)
+        };
 
-        let listed = succeeded(run(&["bundle", "list-heads", "in.bundle"]))?;
+        let listed = run(&["bundle", "list-heads", "in.bundle"])?;
         let mut branches: Vec<(&str, &str)> = Vec::new();
         let mut detached = None;
         for line in listed.lines() {
@@ -451,15 +461,15 @@ impl Session {
             .map(|(index, (name, _))| format!("{name}:refs/in/{index}"))
             .collect();
         arguments.extend(wanted.iter().map(String::as_str));
-        succeeded(run(&arguments))?;
+        run(&arguments)?;
 
         let mut checked = Vec::new();
         for (index, (name, _)) in branches.iter().enumerate() {
             let reference = format!("refs/in/{index}");
-            if succeeded(run(&["cat-file", "-t", &reference]))? != "commit" {
-                return Err(format!("{name} is no commit").into());
+            if run(&["cat-file", "-t", &reference])? != "commit" {
+                return Err(format!("{name:?} is no commit").into());
             }
-            let commit = succeeded(run(&["rev-parse", "--verify", &reference]))?;
+            let commit = run(&["rev-parse", "--verify", &reference])?;
             checked.push(((*name).to_owned(), commit));
         }
         let mut arguments = vec![
@@ -468,13 +478,13 @@ impl Session {
             "-c",
             "--no-renames",
             "--no-abbrev",
-            "--format=",
+            "--format=%H",
             "--glob=refs/in/*",
         ];
         let known = self.host.start.as_ref().map(|start| format!("^{start}"));
         arguments.extend(known.as_deref());
-        match submodule_link(&succeeded(run(&arguments))?) {
-            Some(line) => Err(NotBrought::SubmoduleLink(line.to_owned())),
+        match submodule_link(&run(&arguments)?) {
+            Some(commit) => Err(NotBrought::SubmoduleLink(commit.to_owned())),
             None => Ok(checked),
         }
     }
@@ -556,14 +566,13 @@ impl Session {
             None if self.moved_to.is_some() => return Ok(Some(Kept::MovedMeanwhile)),
             // The first commits of a new repository.
             None if succeeded(run(&["ls-files"]))?.is_empty() => run(&["read-tree", commit])?,
-            None => {
-                return Ok(Some(Kept::Staged(
-                    "the repository has no commit".to_owned(),
-                )));
-            }
+            None => return Ok(Some(Kept::Staged)),
         };
         if let Err(said) = read.line() {
-            return Ok(Some(Kept::Staged(said)));
+            return Ok(Some(match said.contains("index.lock") {
+                true => Kept::IndexLocked,
+                false => Kept::Staged,
+            }));
         }
         // Compares and swaps: all zeros mean that the branch may not exist.
         let none = "0".repeat(commit.len());
@@ -593,12 +602,11 @@ mod tests {
 
     #[test]
     fn cp04_submodule_link_in_a_merge_is_overlooked() {
-        let changes = ":000000 100644 0000 1111 A\tfile\n\
-                       ::100644 100644 160000 1111 2222 3333 MM\tevil\n";
-        let found = submodule_link(changes);
-        assert_eq!(found, changes.lines().nth(1));
+        let log = "aaaa\n\n:000000 100644 0000 1111 A\tfile\n\
+                   bbbb\n\n::100644 100644 160000 1111 2222 3333 MM\tevil\ncccc\n";
+        assert_eq!(submodule_link(log), Some("bbbb"));
         // The twins: a link that is removed, and a file whose name looks like a mode.
-        let twins = ":160000 000000 1111 0000 D\tgone\n\n:100644 100644 1 2 M\t 160000\n";
+        let twins = "aaaa\n\n:160000 000000 1111 0000 D\tgone\n:100644 100644 1 2 M\t 160000\n";
         assert_eq!(submodule_link(twins), None);
     }
 }

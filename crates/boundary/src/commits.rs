@@ -1,5 +1,9 @@
 //! What became of the commits of a session, and why a session has no git, in the words that the
 //! user gets.
+//!
+//! These words are PieCrust's own, so nothing that was said inside belongs in them. What git
+//! says about a commit may hold a path or a URL from it, and is left out. A branch name is the
+//! one thing that the session chooses: it stands in quotes, with every odd space escaped.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -36,14 +40,16 @@ pub enum Kept {
     MovedMeanwhile,
     /// The session rewrote commits that the user has.
     NotAhead,
-    /// Changes that the user has staged are in the way. Holds what git said.
-    Staged(String),
+    /// Changes that the user has staged are in the way.
+    Staged,
+    /// Another git holds the user's index.
+    IndexLocked,
 }
 
 /// Why nothing was brought out. The commits are still in the session directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotBrought {
-    /// A commit adds a link to another repository or changes one. Holds git's line about it.
+    /// This commit adds a link to another repository or changes one.
     SubmoduleLink(String),
     Failed(String),
 }
@@ -75,10 +81,13 @@ impl fmt::Display for Brought {
             .unwrap_or(&self.branch);
         let commit = self.commit.get(..12).unwrap_or(&self.commit);
         match &self.landed {
-            Landed::Moved => write!(f, "Your branch {branch} is at {commit} of the session now."),
+            Landed::Moved => write!(
+                f,
+                "Your branch {branch:?} is at {commit} of the session now."
+            ),
             Landed::Kept { reference, because } => write!(
                 f,
-                "The commits of the session on {branch} are at {reference}, and your branches \
+                "The commits of the session on {branch:?} are at {reference:?}, and your branches \
                  stay as they are: {because}."
             ),
         }
@@ -97,7 +106,10 @@ impl fmt::Display for Kept {
                 f.write_str("the branch has commits that the session does not have")
             }
             Self::NotAhead => f.write_str("the session rewrote commits that the branch has"),
-            Self::Staged(said) => write!(f, "staged changes are in the way ({said})"),
+            Self::Staged => f.write_str("changes that you have staged are in the way"),
+            Self::IndexLocked => f.write_str(
+                "another git is at work in your repository, or one was killed and left index.lock",
+            ),
         }
     }
 }
@@ -105,8 +117,8 @@ impl fmt::Display for Kept {
 impl fmt::Display for NotBrought {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SubmoduleLink(line) => {
-                write!(f, "a commit adds or changes a submodule link: {line}")
+            Self::SubmoduleLink(commit) => {
+                write!(f, "commit {commit} adds or changes a submodule link")
             }
             Self::Failed(said) => f.write_str(said),
         }

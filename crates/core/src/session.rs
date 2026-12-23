@@ -19,6 +19,11 @@ pub enum Event {
 
     // From the process that runs the harness.
     HarnessExited,
+    /// PieCrust's own words to the user. Nothing that comes from inside becomes this event, and
+    /// nothing that was said inside belongs in its text.
+    Announced(String),
+    /// The end of what the harness wrote on its stderr.
+    HarnessStderr(String),
 
     // From the harness, and so from anything inside the sandbox.
     PromptAnswered(PromptAnswer),
@@ -159,6 +164,8 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
             session.turn = Turn::Ended;
             session.cut_open_items();
         }
+        Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
+        Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
         Event::PromptAnswered(answer) => return session.prompt_answered(answer),
         Event::AbortConfirmed => {
             session.aborts = session.aborts.saturating_sub(1);
@@ -181,7 +188,12 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::BlockGrew { block, text } => session.edit_block(block, |item| match item {
             Item::Answer(shown, _) | Item::Thinking(shown, _) => shown.push(&text),
             Item::Tool(tool) => tool.input.push(&text),
-            Item::User(_) | Item::Dismissed(_) | Item::Notice(_) | Item::Problem(_) => {}
+            Item::User(_)
+            | Item::Dismissed(_)
+            | Item::Notice(_)
+            | Item::Problem(_)
+            | Item::HarnessStderr(_)
+            | Item::Announcement(_) => {}
         }),
         Event::BlockFinished { block, content } => {
             session.edit_block(block, |item| fill(item, content, Progress::Streaming));
