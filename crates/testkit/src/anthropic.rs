@@ -1,4 +1,5 @@
-//! A server that answers `POST /v1/messages` from a script, over real HTTP and SSE.
+//! A server that answers `POST /v1/messages` from a script, over real HTTP and SSE, and over
+//! TLS as `api.anthropic.com` when asked to.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -8,6 +9,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use rustls::crypto::ring;
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
 /// Longer than any test needs. Only a broken one waits this long.
@@ -74,6 +79,7 @@ pub struct FakeAnthropic {
     address: SocketAddr,
     shared: Arc<Shared>,
     left: Mutex<Receiver<()>>,
+    root: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -87,6 +93,22 @@ struct Shared {
 impl FakeAnthropic {
     /// Listens on a free loopback port. A request beyond the script gets status 500.
     pub fn start(script: impl IntoIterator<Item = Reply>) -> io::Result<Self> {
+        Self::listen(script, None)
+    }
+
+    /// The same behind TLS, as the host `api.anthropic.com` under a certificate authority that
+    /// lives as long as this server: [`root`](Self::root) is what a client must trust.
+    pub fn start_tls(script: impl IntoIterator<Item = Reply>) -> io::Result<Self> {
+        let (root, tls) = authority().map_err(io::Error::other)?;
+        let mut model = Self::listen(script, Some(tls))?;
+        model.root = root;
+        Ok(model)
+    }
+
+    fn listen(
+        script: impl IntoIterator<Item = Reply>,
+        tls: Option<Arc<ServerConfig>>,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         let (sender, left) = sync_channel(64);
@@ -99,15 +121,28 @@ impl FakeAnthropic {
         thread::spawn(move || {
             for client in listener.incoming().flatten() {
                 let server = Arc::clone(&server);
+                let tls = tls.clone();
                 // An error means that the client is gone, which is its right.
-                thread::spawn(move || server.serve(&client));
+                thread::spawn(move || match tls {
+                    None => server.serve(&client, &client),
+                    Some(tls) => {
+                        let session = ServerConnection::new(tls).map_err(io::Error::other)?;
+                        server.serve(StreamOwned::new(session, client.try_clone()?), &client)
+                    }
+                });
             }
         });
         Ok(Self {
             address,
             shared,
             left: Mutex::new(left),
+            root: Vec::new(),
         })
+    }
+
+    /// The certificate authority of [`start_tls`](Self::start_tls) in DER. Empty without TLS.
+    pub fn root(&self) -> &[u8] {
+        &self.root
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -140,10 +175,37 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A certificate authority in DER, and a server that proves under it to be the LLM host.
+#[expect(
+    deprecated,
+    reason = "rustls prefers aws-lc-rs for its post-quantum key exchange; ring needs no C library build"
+)]
+fn authority() -> Result<(Vec<u8>, Arc<ServerConfig>), Box<dyn std::error::Error + Send + Sync>> {
+    let authority_key = KeyPair::generate()?;
+    let mut authority = CertificateParams::new(Vec::new())?;
+    authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    // Its own name: OpenSSL takes a certificate whose issuer has its name for self-signed.
+    authority
+        .distinguished_name
+        .push(DnType::CommonName, "authority of one fake model");
+    let root = authority.self_signed(&authority_key)?.der().to_vec();
+
+    let key = KeyPair::generate()?;
+    let certificate = CertificateParams::new(vec!["api.anthropic.com".to_owned()])?
+        .signed_by(&key, &Issuer::from_params(&authority, &authority_key))?;
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
+    let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.der().clone()], key)?;
+    Ok((root, Arc::new(config)))
+}
+
 impl Shared {
-    fn serve(&self, client: &TcpStream) -> io::Result<()> {
-        client.set_read_timeout(Some(PATIENCE))?;
-        let request = read_request(client)?;
+    /// `socket` is the connection below `client`, which is the same or TLS over it.
+    fn serve(&self, mut client: impl Read + Write, socket: &TcpStream) -> io::Result<()> {
+        socket.set_read_timeout(Some(PATIENCE))?;
+        let request = read_request(&mut client)?;
         let messages = request.method == "POST" && request.path.starts_with("/v1/messages");
         let number = {
             let mut requests = lock(&self.requests);
@@ -151,37 +213,40 @@ impl Shared {
             requests.len()
         };
         if !messages {
-            return send_error(client, 404, "not_found_error", "no such path");
+            return send_error(&mut client, 404, "not_found_error", "no such path");
         }
         let reply = lock(&self.script).pop_front();
         match reply {
-            None => send_error(client, 500, "api_error", "the script has no more replies"),
-            Some(Reply::Error(status, kind)) => send_error(client, status, kind, kind),
+            None => send_error(
+                &mut client,
+                500,
+                "api_error",
+                "the script has no more replies",
+            ),
+            Some(Reply::Error(status, kind)) => send_error(&mut client, status, kind, kind),
             Some(Reply::Message(blocks)) => {
-                let mut stream = Stream::open(client, number)?;
+                let mut stream = Stream::open(&mut client, number)?;
                 stream.blocks(&blocks)?;
                 stream.end(&blocks)
             }
             Some(Reply::BreakOff(blocks, kind)) => {
-                let mut stream = Stream::open(client, number)?;
+                let mut stream = Stream::open(&mut client, number)?;
                 stream.blocks(&blocks)?;
                 stream.event("error", json!({"error": {"type": kind, "message": kind}}))?;
                 stream.close()
             }
             Some(Reply::Hang(blocks)) => {
-                let mut stream = Stream::open(client, number)?;
-                stream.blocks(&blocks)?;
-                client.set_read_timeout(None)?;
+                Stream::open(&mut client, number)?.blocks(&blocks)?;
+                socket.set_read_timeout(None)?;
                 // The client has sent its request, so this returns only when it leaves.
-                let mut end = client;
-                while matches!(end.read(&mut [0; 64]), Ok(1..)) {}
+                while matches!(client.read(&mut [0; 64]), Ok(1..)) {}
                 self.left.send(()).map_err(io::Error::other)
             }
         }
     }
 }
 
-fn read_request(client: &TcpStream) -> io::Result<Request> {
+fn read_request(client: &mut impl Read) -> io::Result<Request> {
     let mut head = BufReader::new(client).take(MAX_HEAD);
     let mut lines = Vec::new();
     loop {
@@ -217,7 +282,7 @@ fn read_request(client: &TcpStream) -> io::Result<Request> {
     Ok(request)
 }
 
-fn send_error(mut client: &TcpStream, status: u16, kind: &str, message: &str) -> io::Result<()> {
+fn send_error(client: &mut impl Write, status: u16, kind: &str, message: &str) -> io::Result<()> {
     let body = json!({"type": "error", "error": {"type": kind, "message": message}}).to_string();
     write!(
         client,
@@ -228,14 +293,14 @@ fn send_error(mut client: &TcpStream, status: u16, kind: &str, message: &str) ->
 }
 
 /// A chunked `text/event-stream` body with Anthropic's events.
-struct Stream<'a> {
-    client: &'a TcpStream,
+struct Stream<'a, C> {
+    client: &'a mut C,
     /// Makes the ids of this message unlike those of the others.
     number: usize,
 }
 
-impl<'a> Stream<'a> {
-    fn open(mut client: &'a TcpStream, number: usize) -> io::Result<Self> {
+impl<'a, C: Write> Stream<'a, C> {
+    fn open(client: &'a mut C, number: usize) -> io::Result<Self> {
         client.write_all(
             b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
               transfer-encoding: chunked\r\nconnection: close\r\n\r\n",

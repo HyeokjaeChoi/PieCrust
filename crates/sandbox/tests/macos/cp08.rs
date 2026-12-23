@@ -297,26 +297,30 @@ fn cp08_watcher_starts_with_a_lifeline_that_never_closes() -> Tried {
         return Ok(());
     };
     // A sandbox in which the watcher finds itself confined and may signal nothing at all.
-    // Descriptor 3 has to be a pipe: from anything else it would not learn that the session
-    // process has died.
-    let watch = |lifeline: &str, mark: &str| {
+    // Descriptor 3 has to be a socket: from anything else it would not learn that the session
+    // process has died, or could not answer it.
+    let watch = |holder: &str, lifeline: &str, mark: &str| {
         format!(
             r#"mkfifo pipe 2>/dev/null; exec 4<>pipe
-            /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny signal)(deny mach-lookup)' \
+            {holder} /usr/bin/sandbox-exec \
+                -p '(version 1)(allow default)(deny signal)(deny mach-lookup)' \
                 "$HELPER" watch /bin/sh -c 'echo started > {mark}' {lifeline}
             echo $?"#
         )
     };
-    for lifeline in ["3</dev/zero", "3<plain", "3<&-"] {
+    for lifeline in ["3</dev/zero", "3<plain", "3<&-", "3<&4"] {
         assert_eq!(
-            machine.outside(&watch(lifeline, "wrong"))?,
+            machine.outside(&watch("", lifeline, "wrong"))?,
             "78\n",
             "{lifeline}"
         );
         assert!(!machine.exists("ws/wrong"), "{lifeline}");
     }
-    // The twin: a pipe that somebody holds open.
-    assert_eq!(machine.outside(&watch("3<&4", "right"))?, "0\n");
+    // The twin: a socket whose other end somebody holds open.
+    let holder = r#"perl -MSocket -MPOSIX -e '$^F = 3;
+        socketpair(my $theirs, my $ours, AF_UNIX, SOCK_STREAM, 0) or die;
+        if (!fork) { dup2(fileno($theirs), 3); exec @ARGV } wait; exit $? >> 8'"#;
+    assert_eq!(machine.outside(&watch(holder, "", "right"))?, "0\n");
     assert_eq!(machine.read("ws/right")?, "started\n");
     Ok(())
 }

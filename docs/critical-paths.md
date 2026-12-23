@@ -25,7 +25,7 @@
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. 뿌리에서 호스트의 git을 부르는 `gh` 같은 이름은 거부한다. 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 
-CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
+CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. 그것이 끝나야 다음 프롬프트가 pi에 간다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
 ## 필수 테스트
 
@@ -34,8 +34,9 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
-M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
+M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다. tunnel의 첫 TLS 메시지가 확인한 host를 부르는지는 `policy::tls`의 순수 함수가 정하고, 실제 도구가 보낸 hello로도 시험한다. 파일 descriptor가 떨어진 listener의 테스트는 자기를 낮은 한도로 다시 띄우므로 macOS와 Linux에만 있다.
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Windows 네이티브에서는 시작을 거부하고 WSL2를 가리키는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
+M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi가 실제 Seatbelt 샌드박스 안에서 돌고, 바깥은 가짜 TLS 모델 서버다. 두 세션이 서로의 proxy, 파일, 프로세스를 쓰는지(CP-04), 위조한 `.git`이 다른 저장소를 여는지와 거부된 시작이 무엇을 남기는지(CP-05), 표식 키가 안쪽에서 보이는지(CP-06), 알아듣지 못한 정책 파일로 시작하는지(CP-07), 중단을 듣지 않는 pi와 떨어져 나간 자손(CP-08), 읽지 않거나 사라진 pi(CP-09)를 본다. 샌드박스를 띄울 수 없을 때의 규칙은 `sandbox`와 같다.
 보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`와 ref는 막지 못하므로 테스트가 없고, 남은 위험으로 [기록](evidence/m0-s3-pi-macos-sandbox.md)에 적었다.
 M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운다. 같은 탈출 시험, 규칙 묶음을 하나씩 뺀 시작 거부, 세션이 끝난 뒤의 자손에 두 가지가 더 있다. git 함정 22가지와 하나를 안에서 심고 호스트의 git을 돌리는 시험, 그리고 commit을 꺼내는 단계의 시험이다(CP-04). WSL2는 `sandbox-wsl` job이 같은 시험을 WSL 안에서 돌린다. `cp05_session_starts_where_bwrap_is_missing_or_blocked`는 `sandbox-linux-restricted` job에서 `bwrap`이 없을 때와 AppArmor가 막을 때를 본다. 다른 곳에서는 그 두 경우가 아닌지만 본다.
 
@@ -281,6 +282,30 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-07 | `cp07_ipv6_form_of_an_ipv4_address_is_called_public` | all |
 | CP-07 | `cp07_tunnel_target_is_decided_differently_than_its_rule_says` | all |
 | CP-07 | `cp07_tunnel_opens_to_a_target_outside_its_rule` | all |
+| CP-07 | `cp07_hello_that_names_another_host_passes` | all |
+| CP-07 | `cp07_hello_without_a_server_name_passes` | all |
+| CP-07 | `cp07_hello_with_a_repeated_server_name_passes` | all |
+| CP-07 | `cp07_hello_with_an_encrypted_hello_passes` | all |
+| CP-07 | `cp07_first_message_that_is_not_a_client_hello_passes` | all |
+| CP-07 | `cp07_hello_that_cannot_be_parsed_passes` | all |
+| CP-07 | `cp07_hello_larger_than_the_limit_is_waited_for` | all |
+| CP-07 | `cp07_hello_split_into_records_is_read_differently` | all |
+| CP-07 | `cp07_unfinished_hello_passes` | all |
+| CP-07 | `cp07_refused_hello_passes_once_more_bytes_arrive` | all |
+| CP-07 | `cp07_hello_that_a_real_tool_sends_is_refused` | all |
+| CP-07 | `cp07_second_hello_after_a_retry_names_another_host` | all |
+| CP-07 | `cp07_server_that_asks_for_a_second_hello_is_not_noticed` | all |
+| CP-07 | `cp07_client_is_not_told_why_its_hello_was_refused` | all |
+| CP-07 | `cp07_tunnel_carries_a_hello_for_another_host_than_the_one_checked` | all |
+| CP-07 | `cp07_tunnel_carries_bytes_before_its_hello_is_read` | all |
+| CP-07 | `cp07_second_hello_in_a_tunnel_names_another_host` | all |
+| CP-07 | `cp07_tunnel_waits_for_a_hello_without_limit` | all |
+| CP-07 | `cp07_tunnel_of_a_real_tls_client_is_refused` | all |
+| CP-07 | `cp07_host_refused_during_the_session_keeps_its_open_tunnel` | all |
+| CP-07 | `cp07_tunnel_lives_on_after_its_client_has_left` | all |
+| CP-07 | `cp07_quiet_tunnel_is_kept_for_ever` | all |
+| CP-07 | `cp07_tunnel_that_flows_one_way_is_cut_as_quiet` | all |
+| CP-07 | `cp07_answer_to_a_client_that_has_finished_sending_is_lost` | all |
 | CP-06 | `cp06_field_that_pi_sends_is_refused` | all |
 | CP-06 | `cp06_header_set_that_pi_sends_is_refused` | all |
 | CP-06 | `cp06_field_that_pi_never_sent_is_forwarded` | all |
@@ -317,6 +342,37 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-06 | `cp06_oversized_head_or_body_is_held_in_memory` | all |
 | CP-06 | `cp06_slow_client_keeps_its_connection` | all |
 | CP-06 | `cp06_connections_beyond_the_limit_are_served` | all |
+| CP-06 | `cp06_client_without_the_token_keeps_a_place_after_its_answer` | all |
+| CP-06 | `cp06_clients_with_the_token_take_the_places_for_asking` | all |
+| CP-06 | `cp06_open_tunnels_shut_the_way_to_the_llm` | all |
+| CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | macos |
+| CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | linux |
+| CP-06 | `cp06_new_connection_hangs_when_others_want_the_last_descriptor` | macos |
+| CP-06 | `cp06_new_connection_hangs_when_others_want_the_last_descriptor` | linux |
+| CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | macos |
+| CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | linux |
 | CP-06 | `cp06_second_request_on_a_connection_is_served` | all |
 | CP-06 | `cp06_answer_is_held_back_until_upstream_has_finished` | all |
 | CP-06 | `cp06_upstream_stays_open_after_the_client_has_left_a_stream` | all |
+| CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
+| CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | macos |
+| CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | linux |
+| CP-04 | `cp04_session_uses_the_proxy_files_or_processes_of_another` | macos |
+| CP-05 | `cp05_forged_git_link_opens_another_repository` | macos |
+| CP-05 | `cp05_linked_worktree_starts_without_its_repository` | macos |
+| CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
+| CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
+| CP-06 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` | macos |
+| CP-06 | `cp06_session_files_are_open_to_other_users` | macos |
+| CP-06 | `cp06_session_runs_on_without_its_way_out` | macos |
+| CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
+| CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
+| CP-08 | `cp08_abort_leaves_the_command_running` | macos |
+| CP-08 | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` | macos |
+| CP-08 | `cp08_descendant_outlives_a_killed_turn` | macos |
+| CP-08 | `cp08_flood_from_the_harness_holds_off_the_deadline` | macos |
+| CP-08 | `cp08_harness_that_ignores_an_abort_runs_on` | macos |
+| CP-08 | `cp08_stopped_watcher_holds_an_abort` | macos |
+| CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
+| CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
+| CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |

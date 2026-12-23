@@ -1,0 +1,75 @@
+# M1b session이 실제로 하는 것
+
+2026-12-23에 macOS(arm64) 한 대에서 돌렸다. pi 1.10.0, node 24.22.1. 실제 pi가 실제 Seatbelt 샌드박스 안에서 돌고, 바깥은 이 기계의 가짜 TLS 모델 서버다. **실제 키, 실제 Keychain, 실제 API는 한 번도 쓰지 않았다.** 따라서 제품 바이너리 `piecrust-session`은 컴파일만 했다. Keychain을 읽기 때문이다.
+
+직접 보려면 `cargo run -p piecrust-session --example one_turn`. 스트리밍한 답과, 샌드박스 안에서 돈 `bash` 명령의 결과를 찍고 0으로 끝난다. Linux와 Windows에서는 까닭을 찍고 1로 끝난다.
+
+## 1. 되는 것과 막히는 것
+
+테스트는 모두 `crates/session/tests/assembly/macos`에 있다. "짝"은 같은 시도가 허용된 곳에서는 된다는 것도 같은 테스트가 본다는 뜻이다.
+
+| 시도 | 결과 | 테스트 |
+|---|---|---|
+| 정책에 적은 loopback port, 그 옆 port | 붙는다, 거부 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` |
+| 다른 세션의 proxy port, 파일, token, 프로세스 | 모두 거부. 자기 것은 된다(짝). 샌드박스 밖에서 남의 token을 쓰면 401 | `cp04_session_uses_the_proxy_files_or_processes_of_another` |
+| linked worktree에서 commit | 된다. 주 checkout에는 쓰지 못한다 | `cp05_linked_worktree_starts_without_its_repository` |
+| 다른 저장소를 가리키게 꾸민 `.git` 여섯 가지: 파일, 남의 worktree, 워크스페이스 안의 가짜 저장소, symlink, named pipe 둘 | 시작을 거부 | `cp05_forged_git_link_opens_another_repository` |
+| probe가 실패한 시작 | 세션 디렉터리도 listener도 남지 않는다 | `cp05_refused_start_leaves_something_behind` |
+| 표식 키를 안쪽 환경, 화면 상태, 세션과 워크스페이스의 모든 파일, 모든 프로세스의 인수와 환경에서 찾기 | 없다. 같은 검색이 token은 찾는다(짝) | `cp06_llm_key_is_found_inside_the_sandbox` |
+| 안쪽의 `curl`이 token으로 직접 보낸 요청: `mcp_servers`, 서버 도구, 메시지 안의 도구 정의, URL 이미지 | 400. pi와 같은 본문은 200(짝). 모델 서버에는 통과한 것만 닿았다 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` |
+| 다른 사용자에게 열린 파일, 이미 열려 있던 상태 디렉터리 | 없다, 시작을 거부 | `cp06_session_files_are_open_to_other_users` |
+| 깨졌거나 모르는 key나 디스크에 없는 경로가 있거나 symlink이거나 named pipe이거나 너무 큰 정책 파일 | 시작을 거부하고 어느 파일이나 경로인지 말한다. 파일이 없으면 빈 정책이다 | `cp07_policy_file_that_is_not_understood_starts_a_session` |
+| 정책이 허용한 host, 그 밖의 host | tunnel이 열린다, 403 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` |
+| 도는 turn의 세션 프로세스를 `kill -9` | 협조적인 자손이 남지 않는다 | `cp08_descendant_outlives_a_killed_turn` |
+| `setsid`와 이중 fork로 떨어져 watcher까지 죽인 자손 | 살아남지만 바깥 파일과 네트워크에 닿지 못하고, 다음 세션의 proxy도 쓰지 못한다 | `cp08_survivor_reaches_files_or_the_next_session` |
+| `bash`가 도는 동안 중단 | 명령이 끝나고 세션은 다음 프롬프트를 받는다 | `cp08_abort_leaves_the_command_running` |
+| 명령의 자식이 pi의 kill을 빠져나간 채 pi가 중단을 확인 | 그 자식도 끝난다. 그 전 실행이 남긴 서버는 산다(짝) | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` |
+| 샌드박스를 지켜보는 프로세스를 멈춰 놓고 중단을 확인 | 5초 뒤 세션을 끝내고 남은 것이 있을 수 있다고 알린다 | `cp08_stopped_watcher_holds_an_abort` |
+| 중단을 무시하는 하네스, 무시하면서 출력을 쏟는 하네스 | 기한(5초)이 지나면 세션을 끝낸다 | `cp08_harness_that_ignores_an_abort_runs_on`, `cp08_flood_from_the_harness_holds_off_the_deadline` |
+| stdin을 읽지 않는 하네스, 스스로 끝난 하네스 | 세션을 끝내고 까닭을 남긴다 | `cp09_harness_that_does_not_read_holds_the_session`, `cp09_harness_that_is_gone_leaves_the_session_open` |
+
+안전장치를 손으로 하나씩 빼서 해당 테스트가 실패하는 것을 보았다. 기한 없음, 기록이 올 때마다 기한을 미룸, 가득 찬 쓰기 줄을 기다림, 중단을 pi에 전하지 않음, 링크를 따라 파일을 엶, 키를 세션 파일에 씀, 세션 디렉터리를 지우지 않음, 파일 권한 0644, 디렉터리 권한을 보지 않음. mutation 시험은 돌리지 않았다. 바꾼 코드가 이 기계에서 실제로 돌기 때문이다.
+
+CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([51252356339](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51252356339)). **그 실행은 빨강이다.** `sandbox`의 `cp04_program_inside_gets_the_raised_descriptor_limit`가 실패했다. 그 테스트는 자기를 다시 띄울 때 shell이 `DYLD_*` 변수를 지워 준다고 믿는데, 변수가 남으면 `harden_process`가 이미 thread가 있다며 거부한다. `LD_X=1`을 주면 이 기계에서도 똑같이 실패한다. 제품이 아니라 테스트의 문제이고, 자식에게 환경을 물려주지 않으면 통과한다.
+
+## 2. 시작 시간
+
+`boundary::start`를 부른 때부터 잰다. release로 빌드한 `one_turn`을 30번 돌렸다. 다른 작업이 함께 도는 기계였고 그때 1분 load는 11에서 20이었다.
+
+| 구간 | 중앙값 | 가장 빠름 | 가장 느림 |
+|---|---|---|---|
+| 정책 읽기, 디렉터리, proxy, probe, pi 띄우기까지 | 20 ms | 19 ms | 37 ms |
+| pi가 첫 프롬프트를 받았다고 답할 때까지 | 310 ms | 296 ms | 607 ms |
+
+거의 전부가 pi 자신의 시작이다. S3에서 샌드박스 안의 pi만 쟀을 때 0.2에서 0.4초였다. load가 30을 넘을 때는 1.7초까지 걸린 적이 있다.
+
+## 3. 조립하다가 드러난 것
+
+- **세션 token은 `agent/models.json`의 `apiKey`로 충분하다.** 환경 변수의 키가 없어도 pi 1.10.0은 그 값을 `x-api-key`로 보낸다.
+- **git이 세션 안에서 전혀 돌지 않았다.** `/etc/gitconfig`를 읽다가 "Operation not permitted"로 끝난다. git은 "없음"만 넘어간다. `GIT_CONFIG_NOSYSTEM=1`과 `GIT_ATTR_NOSYSTEM=1`을 넣어 고쳤다. 이름과 메일은 넣지 않으므로 commit하려면 에이전트가 직접 준다.
+- **`.git`이 symlink이면 다른 저장소가 열렸다.** `.git`은 안쪽 코드가 쓰는 곳에 있고, 샌드박스는 거기서 나온 저장소에 쓰기를 연다. 이제 링크를 따라가지 않고, 연 파일이 보통 파일인지 본다. named pipe가 시작을 붙잡던 것도 이것으로 막는다.
+- **pi가 중단을 확인해도 명령이 남는 일이 있었다.** macOS는 프로세스 그룹의 구성원에게 signal을 하나씩 보낸다. pi는 `SIGSTOP`과 `SIGKILL`을 잇달아 보내지만, 그때 fork 중이던 자식은 둘 다 놓친다. 셸이 죽고 자식 `sleep`만 부모 1로 남은 것을 `ps`로 보았다. 고치기 전에는 `cp08_abort_leaves_the_command_running`이 510번 중 3번, fork 시점을 kill 언저리에 흩어 놓으면 200번 중 4번 이렇게 실패했다. 고친 뒤에는 450번과 500번 중 한 번도 남지 않았다.
+- **node가 `~/.local/bin`이나 `~/bin`에 있으면 시작을 거부한다.** 샌드박스에는 node의 설치 디렉터리 전체가 읽기로 열리는데, 그 자리에서는 `~/.local`이나 홈 전체가 된다(`cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox`).
+
+## 4. 확인하지 못했거나 남는 것
+
+| 무엇 | 지금 |
+|---|---|
+| Keychain에서 키 읽기, 제품 바이너리 | 컴파일만 했다. 소유자의 키가 필요하다 |
+| 실제 모델 | 돌리지 않았다. S5에서 본다 |
+| Linux, Windows | 조립한 세션의 테스트는 없다. 이 기계에서 `cfg`를 바꿔 컴파일해 보니 `one_turn`과 제품 바이너리가 까닭을 찍고 1로 끝났다. 그 OS에서 돌린 것은 아니다 |
+| `kill -9`로 죽은 세션이 남긴 디렉터리와 자손 | 지우거나 찾지 않는다. 디렉터리는 이 사용자만 읽고 그 안의 token은 죽어 있다. 자손은 갇힌 채 정책의 loopback port에는 계속 닿는다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
+| 안쪽에서 쓰기 권한을 없앤 디렉터리(예: Go module cache) | 세션 디렉터리를 다 지우지 못할 수 있고, 그 사실을 알리지 않는다 |
+| 끝난 세션의 pi 기록 | 세션 디렉터리와 함께 지운다. 재개(M2a)에는 옮길 곳이 필요하다 |
+| proxy의 listener가 죽었을 때 | proxy가 알리는 길이 생기면 `Loop::until_over`에 까닭 하나로 넣는다. 자리만 남겼다 |
+| `bash` 도구의 시간 초과 | pi가 같은 방법으로 죽이므로 같은 틈이 있다. 사용자가 중단하지 않으면 빠져나간 자식은 배경 프로그램처럼 세션 끝까지 산다 |
+| 중단한 실행이 앞서 띄운 서버 | 함께 끝난다. 남는 것은 그 실행이 시작되기 전부터 있던 것뿐이다 |
+| 출력이 끊이지 않을 때의 기한 | 5초보다 늦을 수 있다. 명시적인 시계 확인을 빼면 한 번은 24.7초였지만, 테스트는 늦음이 아니라 끝남만 본다 |
+| node 설치 디렉터리 안의 `etc/npmrc` | 안쪽에서 읽힌다. registry token을 거기 둔 사용자는 그것을 내준다 |
+
+## 5. 소유자가 정할 것
+
+- **Keychain 항목의 접근 목록.** `security add-generic-password`로 만든 항목은 만든 프로그램인 `/usr/bin/security`를 믿는다고 알려져 있다. 그러면 같은 사용자의 다른 프로그램도 그 명령으로 묻지 않고 읽을 수 있다. 실제 Keychain을 건드리지 않으려고 여기서 확인하지 않았다. 샌드박스 안에서는 Keychain에 닿지 못한다. 안내하는 명령에 `-T ""`를 붙일지 정한다.
+- **정책 파일의 자리.** `~/Library/Application Support/PieCrust/workspaces/<워크스페이스 경로>/policy.toml`로 했다. 워크스페이스마다 하나이고 공통 정책은 없다.
+- **5초.** 중단을 확인하지 않는 pi를 끝낼 때까지의 기한이다. S3에서 잰 pi의 중단은 2 ms였다.
+- **`security-framework` 3.7.0.** Keychain을 읽는 새 의존성이다. 2026-02-20에 나왔고, 함께 오는 crate까지 모두 MIT 또는 Apache-2.0이다.

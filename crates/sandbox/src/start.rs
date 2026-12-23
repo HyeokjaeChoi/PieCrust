@@ -3,10 +3,13 @@
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, PipeWriter, Read};
-use std::net::TcpListener;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
 
 use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
@@ -15,6 +18,9 @@ use crate::profile::{self, Places};
 use crate::{Ended, Inputs, Refusal, RuleGroup, os};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+/// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
+/// inside forks without end.
+const ANSWER_PATIENCE: Duration = Duration::from_secs(5);
 
 /// Proof that the sandbox for these inputs was whole a moment ago. Starts one program.
 #[derive(Debug)]
@@ -37,7 +43,7 @@ pub struct Running {
     watcher: i32,
     ended: Option<Ended>,
     /// The watcher kills everything inside once this closes.
-    lifeline: Option<PipeWriter>,
+    lifeline: Arc<UnixStream>,
 }
 
 /// Decides whether a session may start, from what is on disk and from a probe inside a fresh
@@ -53,8 +59,8 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
     cleared(inputs, policy, Some(group)).err()
 }
 
-/// Open descriptors the session process may need at once. The proxy serves 128 connections with
-/// two descriptors each, and macOS starts a process with a limit of 256 for everything.
+/// Open descriptors the session process may need at once. The proxy alone needs up to 448,
+/// and macOS starts a process with a limit of 256 for everything.
 const DESCRIPTORS: libc::rlim_t = 1024;
 
 /// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
@@ -399,13 +405,14 @@ impl Cleared {
                 format!("{name} would load code into every program inside"),
             ));
         }
-        let (reader, writer) = io::pipe()?;
-        // `detach` copies the reader onto descriptor 3; a reader that is 3 already would keep
-        // its close-on-exec flag.
-        let reader = if std::os::fd::AsRawFd::as_raw_fd(&reader) == 3 {
-            reader.try_clone()?
+        let (lifeline, theirs) = UnixStream::pair()?;
+        lifeline.set_read_timeout(Some(ANSWER_PATIENCE))?;
+        // `detach` copies their end onto descriptor 3; an end that is 3 already would keep its
+        // close-on-exec flag.
+        let theirs = if std::os::fd::AsRawFd::as_raw_fd(&theirs) == 3 {
+            theirs.try_clone()?
         } else {
-            reader
+            theirs
         };
         let mut command = sandbox_exec(&self.arguments, &self.workspace);
         command
@@ -417,7 +424,7 @@ impl Cleared {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        os::detach(&mut command, &reader);
+        os::detach(&mut command, &theirs);
         let mut watcher = command.spawn()?;
         Ok(Running {
             stdin: watcher.stdin.take(),
@@ -425,7 +432,7 @@ impl Cleared {
             stderr: watcher.stderr.take(),
             watcher: watcher.id().cast_signed(),
             ended: None,
-            lifeline: Some(writer),
+            lifeline: Arc::new(lifeline),
         })
     }
 }
@@ -455,9 +462,25 @@ impl Running {
         Ok(ended)
     }
 
+    /// Call it whenever the program has come to rest, and run what it returns off the runtime
+    /// before the program gets anything new to do. What is inside then counts as left there on
+    /// purpose. If the user `stopped` the program, everything first dies that was not there the
+    /// last time: macOS lets a child live on that is being forked while the program kills its
+    /// process group. Processes that never left the program's own session are the program's.
+    ///
+    /// Fails when the watcher does not answer in time. End the session then.
+    pub fn settle(&self, stopped: bool) -> impl FnOnce() -> io::Result<()> + Send + use<> {
+        let lifeline = Arc::clone(&self.lifeline);
+        move || {
+            (&*lifeline).write_all(&[u8::from(stopped)])?;
+            (&*lifeline).read_exact(&mut [0])
+        }
+    }
+
     /// Ends the session now: the watcher kills every process inside, then this returns.
     pub fn end(mut self) -> io::Result<Ended> {
-        self.lifeline = None;
+        // Closes it for a `settle` that still waits as well. It fails if the watcher is gone.
+        drop(self.lifeline.shutdown(Shutdown::Both));
         self.stdin = None;
         self.wait()
     }
@@ -465,7 +488,7 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.lifeline = None;
+        drop(self.lifeline.shutdown(Shutdown::Both));
         if self.ended.is_none() {
             // Somebody has to reap the watcher, and to kill it if code inside has stopped it. If
             // no thread can be had, it stays until this process exits.

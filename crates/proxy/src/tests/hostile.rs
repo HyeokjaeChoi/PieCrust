@@ -305,7 +305,9 @@ async fn cp06_older_protocol_version_gets_past_a_check() {
 #[tokio::test]
 async fn cp06_oversized_head_or_body_is_held_in_memory() {
     let (world, mut requests) = world_with_llm(OK).await;
-    // A head beyond 16 KiB, in one header, in many, and in the request line.
+    // A head that does not end within 16 KiB, in one header and in the request line, and one
+    // with too many headers. No more than the 16 KiB is sent: a client whose token was not
+    // read is not waited for, and closing on unread bytes can lose the answer.
     let long = "a".repeat(17 << 10);
     let cases = [
         render(
@@ -325,7 +327,8 @@ async fn cp06_oversized_head_or_body_is_held_in_memory() {
         ),
     ];
     for request in cases {
-        let reply = world.exchange(&request).await;
+        let read = &request[..request.len().min(16 << 10)];
+        let reply = world.exchange(read).await;
         assert_eq!(reply.status, 431, "{reply:?}");
     }
     // Sixty-four headers are read: pi's twelve and fifty-two more.
@@ -398,7 +401,7 @@ async fn cp06_connections_beyond_the_limit_are_served() {
     let authority = Authority::new();
     let (address, _requests) = llm(authority.server("api.anthropic.com"), OK).await;
     let limits = Limits {
-        connections: 2,
+        pending: 2,
         ..Limits::PRODUCT
     };
     let world = World::with("", outside(&authority, address), limits).await;
@@ -472,30 +475,35 @@ async fn cp06_second_request_on_a_connection_is_served() {
 
 #[tokio::test]
 async fn cp06_answer_to_a_refused_request_is_lost_in_a_reset() {
-    let (world, mut requests) = world_with_llm(OK).await;
     // A megabyte that the proxy has no reason to read. Closing on it resets the
     // connection, and a client that is still writing may never see why it was refused.
+    // Only a client with the token is worth waiting for.
     let megabyte = " ".repeat(1 << 20);
-    let chunked = with(world.pi(0), "content-length", &[]);
-    let cases = [
-        (with(world.pi(megabyte.len()), "x-api-key", &["wrong"]), 401),
-        (
-            with(world.pi(megabyte.len()), "host", &["evil.example"]),
-            403,
-        ),
-        (world.pi(33_554_433), 413),
-        (with(chunked, "transfer-encoding", &["chunked"]), 400),
-        (with(world.pi(0), "x-filler", &[&megabyte]), 431),
-    ];
-    for (headers, status) in cases {
+    for (requests, status) in [(1, 413), (1, 400), (0, 503)] {
+        let authority = Authority::new();
+        let (address, mut seen) = llm(authority.server("api.anthropic.com"), OK).await;
+        let limits = Limits {
+            requests,
+            ..Limits::PRODUCT
+        };
+        let world = World::with("", outside(&authority, address), limits).await;
+        let headers = match status {
+            413 => world.pi(33_554_433),
+            400 => {
+                let chunked = with(world.pi(0), "content-length", &[]);
+                with(chunked, "transfer-encoding", &["chunked"])
+            }
+            // No place comes free.
+            _ => world.pi(megabyte.len()),
+        };
         let mut stream = world.connect().await;
         let request = render(TARGET, &headers, &megabyte);
         stream.write_all(&request).await.unwrap();
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).await.unwrap();
         assert_eq!(Reply::parse(&answer).status, status);
+        assert!(world.dialed().is_empty() && seen.try_recv().is_err());
     }
-    assert!(world.dialed().is_empty() && requests.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -503,24 +511,80 @@ async fn cp06_client_that_stays_after_its_answer_keeps_its_place() {
     let authority = Authority::new();
     let (address, _requests) = llm(authority.server("api.anthropic.com"), OK).await;
     let limits = Limits {
-        connections: 1,
+        requests: 1,
         ..IMPATIENT
     };
     let world = World::with("", outside(&authority, address), limits).await;
 
     // Answered, and still here, sending.
     let mut staying = world.connect().await;
-    let refused = with(world.pi(0), "x-api-key", &["wrong"]);
+    let refused = with(world.pi(0), "content-length", &["none"]);
     staying
         .write_all(&render(TARGET, &refused, ""))
         .await
         .unwrap();
     let mut answer = Vec::new();
     staying.read_to_end(&mut answer).await.unwrap();
-    assert_eq!(Reply::parse(&answer).status, 401);
+    assert_eq!(Reply::parse(&answer).status, 400);
     staying.write_all(b"still here").await.unwrap();
 
     // The one place comes free without it leaving.
     assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
     drop(staying);
+}
+
+#[tokio::test]
+async fn cp06_client_without_the_token_keeps_a_place_after_its_answer() {
+    let authority = Authority::new();
+    let (address, _requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    // The one place would not come free before the test is stopped.
+    let limits = Limits {
+        pending: 1,
+        head_time: Duration::from_secs(600),
+        ..Limits::PRODUCT
+    };
+    let world = World::with("", outside(&authority, address), limits).await;
+    let wrong = with(world.pi(0), "x-api-key", &["wrong"]);
+    // It also announces a body that never comes.
+    let waiting = with(world.pi(1000), "x-api-key", &["wrong"]);
+    let without_token = "CONNECT allowed.example:443";
+    for (request, status) in [
+        (render(TARGET, &wrong, ""), 401),
+        (render(TARGET, &waiting, ""), 401),
+        (render(without_token, &[], ""), 407),
+        (render("GET /", &[], ""), 403),
+        (b"no request\r\n\r\n".to_vec(), 400),
+    ] {
+        // It has its answer, and stays without closing its side.
+        let mut staying = world.connect().await;
+        staying.write_all(&request).await.unwrap();
+        assert_eq!(Reply::read(&mut staying).await.status, status);
+        let pi = world.request(BODY);
+        let served = timeout(Duration::from_secs(20), world.exchange(&pi)).await;
+        assert_eq!(served.expect("the place is still taken").status, 200);
+        drop(staying);
+    }
+}
+
+#[tokio::test]
+async fn cp06_clients_with_the_token_take_the_places_for_asking() {
+    let authority = Authority::new();
+    let (address, _requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let limits = Limits {
+        pending: 1,
+        requests: 1,
+        ..Limits::PRODUCT
+    };
+    let world = World::with("", outside(&authority, address), limits).await;
+    // A request that is being read has shown its token. It holds the one place for
+    // requests, and leaves the one for asking.
+    let mut reading = world.connect().await;
+    let request = world.request(BODY);
+    let (most, last) = request.split_at(request.len() - 1);
+    reading.write_all(most).await.unwrap();
+    let ask = render("CONNECT allowed.example:443", &[], "");
+    let asked = timeout(Duration::from_secs(20), world.exchange(&ask)).await;
+    assert_eq!(asked.expect("nobody else can ask").status, 407);
+    reading.write_all(last).await.unwrap();
+    assert_eq!(Reply::read(&mut reading).await.status, 200);
 }

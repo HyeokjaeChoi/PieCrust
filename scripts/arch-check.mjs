@@ -5,13 +5,21 @@ import { readFileSync } from 'node:fs';
 const CRATES = {
   'piecrust-core': { deps: ['piecrust-policy'], dev: ['proptest'] },
   'piecrust-pi': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
-  'piecrust-testkit': { deps: ['serde_json'], dev: ['piecrust-core', 'piecrust-pi'] },
+  'piecrust-testkit': { deps: ['serde_json', 'rustls', 'rcgen'], dev: ['piecrust-core', 'piecrust-pi'] },
   'piecrust-policy': { deps: ['toml', 'unicode-normalization'], dev: ['proptest', 'serde_json'] },
   'piecrust-proxy': {
     deps: ['piecrust-policy', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
+  'piecrust-boundary': {
+    deps: ['piecrust-policy', 'piecrust-proxy', 'piecrust-sandbox', 'secrecy', 'tokio', 'security-framework'],
+    dev: [],
+  },
+  'piecrust-session': {
+    deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'tokio'],
+    dev: ['piecrust-proxy', 'piecrust-sandbox', 'piecrust-testkit'],
+  },
 };
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
 
@@ -21,11 +29,15 @@ const members = new Set(packages.map((p) => p.name));
 for (const name of Object.keys(CRATES)) {
   if (!members.has(name)) errors.push(`${name}: listed here but not in the workspace`);
 }
-for (const { name, dependencies } of packages) {
+for (const { name, dependencies, features } of packages) {
   const allowed = CRATES[name];
   if (!allowed) {
     errors.push(`${name}: not listed in scripts/arch-check.mjs`);
     continue;
+  }
+  // A feature can turn on what a dependency line may not.
+  for (const [feature, enables] of Object.entries(features ?? {})) {
+    if (enables.some((e) => /(^|\/)fake-outside$/.test(e))) errors.push(`${name}: feature ${feature} turns on fake-outside, which is for tests`);
   }
   for (const d of dependencies) {
     const listed = d.kind === 'dev' ? [...allowed.deps, ...allowed.dev] : allowed.deps;

@@ -5,6 +5,7 @@
 
 mod collisions;
 mod file;
+mod hello;
 mod host;
 mod path;
 mod properties;

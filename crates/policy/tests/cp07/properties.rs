@@ -16,7 +16,7 @@ use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
 use crate::{Fixture, collisions, parse};
 
-fn forall<S: Strategy>(
+pub(crate) fn forall<S: Strategy>(
     strategy: S,
     property: impl Fn(S::Value) -> Result<(), TestCaseError>,
 ) -> Fixture

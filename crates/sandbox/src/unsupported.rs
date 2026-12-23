@@ -58,6 +58,10 @@ impl Running {
         match self.never {}
     }
 
+    pub fn settle(&self, _stopped: bool) -> fn() -> io::Result<()> {
+        match self.never {}
+    }
+
     pub fn end(self) -> io::Result<Ended> {
         match self.never {}
     }
