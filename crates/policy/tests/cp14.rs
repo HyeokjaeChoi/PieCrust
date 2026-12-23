@@ -422,7 +422,7 @@ fn cp14_output_is_taken_for_a_part_of_the_answer() {
 /// The other half of this is `packages/pi-extension/test/host-command.test.ts`.
 #[test]
 fn cp14_tool_and_policy_speak_differently() {
-    let examples = include_str!("../../../packages/pi-extension/examples/host-command.json");
+    let examples = include_str!("fixtures/host_command_messages.json");
     let examples: serde_json::Value = serde_json::from_str(examples).unwrap();
     let requests = examples["requests"].as_array().unwrap();
     for request in requests {

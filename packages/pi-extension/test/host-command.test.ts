@@ -14,7 +14,12 @@ type Seen = { line: string; key: unknown; body: string };
 const examples: {
   requests: string[];
   answers: { failed: boolean; text: string; body: string }[];
-} = JSON.parse(readFileSync(new URL("../examples/host-command.json", import.meta.url), "utf8"));
+} = JSON.parse(
+  readFileSync(
+    new URL("../../../crates/policy/tests/fixtures/host_command_messages.json", import.meta.url),
+    "utf8",
+  ),
+);
 
 /** The tool as pi gets it, before a proxy that answers like this. */
 async function tool(
