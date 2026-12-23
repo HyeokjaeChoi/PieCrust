@@ -1,12 +1,14 @@
 //! What became of the commits of a session, and why a session has no git, in the words that the
 //! user gets.
 //!
-//! These words are PieCrust's own, so nothing that was said inside belongs in them. What git
-//! says about a commit may hold a path or a URL from it, and is left out. A branch name is the
-//! one thing that the session chooses: it stands in quotes, with every odd space escaped.
+//! These words are PieCrust's own. What the session has chosen, such as the name of a branch or of
+//! a file, stands in quotes, with every character escaped that does not show or looks like a
+//! space. So does what git says, which may hold such names.
 
 use std::fmt;
 use std::path::PathBuf;
+
+use piecrust_policy::display::quoted;
 
 /// One branch of the session that has new commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,8 +49,8 @@ pub enum Kept {
     NotAhead,
     /// Changes that the user has staged are in the way.
     Staged,
-    /// Another git holds the user's index.
-    IndexLocked,
+    /// Another git holds the user's index or the branch.
+    Locked,
     /// They add or change this file, which the sandbox closes: a `.env` file or one of the
     /// policy's `denied_paths`. The session cannot open it, so it has not simply edited it, and
     /// with the commit in place a `git commit -a` or `git checkout .` of the user would hand the
@@ -115,16 +117,19 @@ impl Disarmed {
     /// The lines for the user. The session chose the names of its folders, so they stand in
     /// quotes, with every odd character escaped.
     pub fn lines(&self) -> Vec<String> {
+        let quoted = |path: &PathBuf| quoted(&path.to_string_lossy());
         let renamed = self.renamed.iter().map(|Renamed { from, to }| {
+            let (from, to) = (quoted(from), quoted(to));
             format!(
                 "A session has made a git repository in your workspace, or changed one. git would \
-                 run what it names, so {from:?} is {to:?} now. Give it the old name back if you \
+                 run what it names, so {from} is {to} now. Give it the old name back if you \
                  trust the repository."
             )
         });
         let unchecked = self.unchecked.iter().map(|place| {
+            let place = quoted(place);
             format!(
-                "PieCrust could not look for repositories that a session has left in {place:?}. \
+                "PieCrust could not look for repositories that a session has left in {place}. \
                  Look there before you run git in it."
             )
         });
@@ -189,6 +194,7 @@ impl fmt::Display for Brought {
             .branch
             .strip_prefix("refs/heads/")
             .unwrap_or(&self.branch);
+        let branch = quoted(branch);
         let commit = self.commit.get(..12).unwrap_or(&self.commit);
         match &self.landed {
             // It may hold the user's own changes: both work on the same files.
@@ -197,17 +203,16 @@ impl fmt::Display for Brought {
                 because: because @ Kept::Stash,
             } => write!(
                 f,
-                "Changes that are not in a commit are at {reference:?}: {because}. To get them \
-                 back, run `git stash apply` with that name."
+                "Changes that are not in a commit are at {reference}: {because}. To get them \
+                 back, run `git stash apply` with that name.",
+                reference = quoted(reference)
             ),
-            Landed::Moved => write!(
-                f,
-                "Your branch {branch:?} is at {commit} of the session now."
-            ),
+            Landed::Moved => write!(f, "Your branch {branch} is at {commit} of the session now."),
             Landed::Kept { reference, because } => write!(
                 f,
-                "The commits of the session on {branch:?} are at {reference:?}, and your branches \
-                 stay as they are: {because}."
+                "The commits of the session on {branch} are at {reference}, and your branches \
+                 stay as they are: {because}.",
+                reference = quoted(reference)
             ),
         }
     }
@@ -231,13 +236,15 @@ impl fmt::Display for Kept {
             ),
             Self::NotAhead => f.write_str("the session rewrote commits that the branch has"),
             Self::Staged => f.write_str("changes that you have staged are in the way"),
-            Self::IndexLocked => f.write_str(
-                "another git is at work in your repository, or one was killed and left index.lock",
+            Self::Locked => f.write_str(
+                "another git is at work in your repository, or one was killed and left index.lock \
+                 or the .lock file of the branch",
             ),
             Self::ClosedFile(path) => write!(
                 f,
-                "they add or change {path:?}, which is closed to the session. Look at that file in \
-                 them first: if you merge or apply them, git puts their version in place of yours"
+                "they add or change {}, which is closed to the session. Look at that file in \
+                 them first: if you merge or apply them, git puts their version in place of yours",
+                quoted(path)
             ),
         }
     }
@@ -271,6 +278,8 @@ pub enum WithoutGit {
     /// The repository borrows objects from this place, which the policy does not let the
     /// sandbox read. A repository that came from elsewhere may name any folder of the user.
     Borrows(PathBuf),
+    /// This version of the host's git does not look at the objects in a bundle.
+    OldGit(String),
 }
 
 impl fmt::Display for WithoutGit {
@@ -282,11 +291,17 @@ impl fmt::Display for WithoutGit {
                  `git init` here first",
             ),
             Self::Sparse => f.write_str("the repository is a sparse checkout"),
+            Self::OldGit(version) => write!(
+                f,
+                "this git says {}, and PieCrust needs git 2.46 or later to check what a session has \
+                 committed. Update git, on macOS the Command Line Tools",
+                quoted(version)
+            ),
             Self::Borrows(store) => write!(
                 f,
                 "the repository borrows objects from {}. Add that folder to read_paths in the \
                  policy if you trust the repository",
-                store.display()
+                quoted(&store.to_string_lossy())
             ),
         }
     }

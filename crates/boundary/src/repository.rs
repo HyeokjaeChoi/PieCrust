@@ -11,16 +11,18 @@
 
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{ChildStderr, ChildStdout, Command, Stdio};
-use std::sync::mpsc::sync_channel;
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
+use piecrust_policy::display::quoted;
 
 use crate::commits::WithoutGit;
 
@@ -83,7 +85,7 @@ impl From<String> for Unusable {
 pub(crate) struct Answer {
     pub(crate) code: Option<i32>,
     pub(crate) stdout: Vec<u8>,
-    /// The beginning of what it wrote to stderr.
+    /// The beginning of what it wrote to stderr, [`quoted`]: it may hold a name from a commit.
     pub(crate) said: String,
 }
 
@@ -110,14 +112,7 @@ fn at(path: &Path) -> impl Fn(io::Error) -> String {
 /// Runs the host's git on this repository, in `directory`, without a hook, without a setting of
 /// the machine or the user, and without a way to reach a network or start a helper. The
 /// repository is named, never looked for: looking for one would find what has been planted.
-fn git(
-    program: &Path,
-    directory: &Path,
-    git_dir: &Path,
-    arguments: &[&str],
-    input: Stdio,
-    until: Instant,
-) -> io::Result<Answer> {
+fn command(program: &Path, directory: &Path, git_dir: &Path, arguments: &[&str]) -> Command {
     #[expect(
         clippy::disallowed_methods,
         reason = "git is the only program that reads a repository as the user's git does"
@@ -147,10 +142,29 @@ fn git(
             ("GIT_COMMITTER_EMAIL", "piecrust@localhost"),
         ])
         .current_dir(directory)
-        .stdin(input)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn()?;
+        // For [`kill`].
+        .process_group(0)
+        .stdout(Stdio::piped());
+    command
+}
+
+/// Ends git and what it has started: a `fetch` leaves the work to others.
+fn kill(git: &mut Child) -> io::Result<()> {
+    // Nobody else gets the number of the group before git has been waited for.
+    let group = format!("-{}", git.id());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "std cannot signal a group, and this crate has no unsafe code"
+    )]
+    let mut kill = Command::new("/bin/kill");
+    kill.args(["-KILL", "--", &group]);
+    drop(kill.stdin(Stdio::null()).stderr(Stdio::null()).status());
+    git.kill()
+}
+
+/// Runs the git of a [`command`] to its end.
+fn answer(mut command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
+    let mut child = command.stdin(input).stderr(Stdio::piped()).spawn()?;
     let read = read_all(
         child.stdout.take(),
         child.stderr.take(),
@@ -160,15 +174,61 @@ fn git(
     );
     if read.is_err() {
         // It may still be running, and nobody reads what it writes.
-        child.kill()?;
+        kill(&mut child)?;
     }
     let status = child.wait()?;
     let (stdout, said) = read?;
     Ok(Answer {
         code: status.code(),
         stdout,
-        said: said.trim().to_owned(),
+        said: quoted(said.trim()),
     })
+}
+
+/// A branch that is locked and ready to move. Dropped, it stays where it is: git gives up what it
+/// has not been told to finish, also if this process dies.
+pub(crate) struct Held {
+    git: Child,
+    /// `None` once git may go.
+    tell: Option<ChildStdin>,
+    told: Receiver<String>,
+    until: Instant,
+}
+
+impl Held {
+    /// Whether git answers with this line.
+    fn hears(&self, line: &str) -> Result<bool, String> {
+        loop {
+            let left = self.until.saturating_duration_since(Instant::now());
+            match self.told.recv_timeout(left) {
+                Ok(told) if told == line => return Ok(true),
+                Ok(_) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(false),
+                Err(RecvTimeoutError::Timeout) => return Err(problem("it did not end in time")),
+            }
+        }
+    }
+
+    pub(crate) fn moves(mut self) -> Result<(), String> {
+        if let Some(tell) = &mut self.tell {
+            tell.write_all(b"commit\n").map_err(problem)?;
+        }
+        match self.hears("commit: ok")? {
+            true => Ok(()),
+            false => Err(problem("the branch did not move")),
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        drop(self.tell.take());
+        // Its stdout ends with it.
+        if self.hears("").is_err() {
+            drop(kill(&mut self.git));
+        }
+        drop(self.git.wait());
+    }
 }
 
 /// Reads both pipes of a process to their ends: stdout into `sink`, of stderr the start. Fails
@@ -257,7 +317,7 @@ impl Host {
     /// caller has made sure that they are the workspace's. `developer_dir` holds `usr/bin/git`.
     ///
     /// The error says why the repository cannot be used.
-    pub fn ask(developer_dir: &Path, git_dir: &Path, common: &Path) -> Result<Self, String> {
+    pub fn ask(developer_dir: &Path, git_dir: &Path, common: &Path) -> Result<Self, Unusable> {
         let mut host = Self {
             program: developer_dir.join("usr/bin/git"),
             git_dir: git_dir.to_owned(),
@@ -268,6 +328,10 @@ impl Host {
             start: None,
             until: Instant::now() + START_TIME,
         };
+        let version = host.run(&["version"])?.line().map_err(problem)?;
+        if !checks_bundles(&version) {
+            return Err(Unusable::Without(WithoutGit::OldGit(version)));
+        }
         host.format = host
             .run(&["rev-parse", "--show-object-format"])?
             .line()
@@ -278,7 +342,10 @@ impl Host {
         match &host.branch {
             Some(branch) if branch.starts_with("refs/heads/") => {}
             None if host.start.is_some() => {}
-            _ => return Err("its HEAD names neither a branch nor a commit".to_owned()),
+            _ => {
+                let problem = "its HEAD names neither a branch nor a commit";
+                return Err(problem.to_owned().into());
+            }
         }
         Ok(host)
     }
@@ -290,15 +357,47 @@ impl Host {
 
     pub(crate) fn run_with(&self, arguments: &[&str], input: Stdio) -> Result<Answer, String> {
         self.stays()?;
-        git(
-            &self.program,
-            Path::new("/"),
-            &self.git_dir,
-            arguments,
-            input,
-            self.until,
-        )
-        .map_err(problem)
+        let command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
+        answer(command, input, self.until).map_err(problem)
+    }
+
+    /// Locks a branch that is to go from `old` to `new`. All zeros stand for no branch. `None` if
+    /// it is elsewhere by now or if somebody else has it locked.
+    pub(crate) fn hold(&self, branch: &str, new: &str, old: &str) -> Result<Option<Held>, String> {
+        self.stays()?;
+        let arguments = [
+            "update-ref",
+            "-m",
+            "piecrust: commits of a session",
+            "--stdin",
+        ];
+        let mut command = command(&self.program, Path::new("/"), &self.git_dir, &arguments);
+        command.stdin(Stdio::piped()).stderr(Stdio::null());
+        let mut git = command.spawn().map_err(problem)?;
+        let (say, told) = sync_channel(4);
+        let (tell, stdout) = (git.stdin.take(), git.stdout.take());
+        let mut held = Held {
+            git,
+            tell,
+            told,
+            until: self.until,
+        };
+        let listen = move || {
+            let lines = stdout
+                .into_iter()
+                .flat_map(|stdout| BufReader::new(stdout).lines());
+            lines
+                .map_while(Result::ok)
+                .try_for_each(|line| say.send(line))
+        };
+        let listening = thread::Builder::new().spawn(move || drop(listen()));
+        listening.map_err(problem)?;
+        if let Some(tell) = &mut held.tell {
+            // No name of a branch has a space in it. If git is gone already, it says nothing.
+            let wanted = format!("start\nupdate {branch} {new} {old}\nprepare\n");
+            drop(tell.write_all(wanted.as_bytes()));
+        }
+        Ok(held.hears("prepare: ok")?.then_some(held))
     }
 
     /// The same git on another repository, in `directory`.
@@ -308,15 +407,8 @@ impl Host {
         git_dir: &Path,
         arguments: &[&str],
     ) -> Result<Answer, String> {
-        git(
-            &self.program,
-            directory,
-            git_dir,
-            arguments,
-            Stdio::null(),
-            self.until,
-        )
-        .map_err(problem)
+        let command = command(&self.program, directory, git_dir, arguments);
+        answer(command, Stdio::null(), self.until).map_err(problem)
     }
 
     /// The commit that a name leads to, if there is one.
@@ -606,12 +698,25 @@ impl Host {
             git_dir: path("git-dir")?,
             common: path("common")?,
             inode: text("inode")?.parse().ok()?,
-            format: text("format")?,
+            // It goes into the settings of the empty repository.
+            format: text("format").filter(|format| ["sha1", "sha256"].contains(&&**format))?,
             branch: text("branch"),
             start: text("start"),
             until: Instant::now(),
         })
     }
+}
+
+/// Whether `fetch.fsckObjects` holds for a bundle in this version of git. The release notes do not
+/// say so, but `transport.c` hands it on since 2.46.0, and not yet in 2.45.
+fn checks_bundles(version: &str) -> bool {
+    let number = |text: &str| text.parse::<u32>().ok();
+    let mut numbers = version
+        .strip_prefix("git version ")
+        .into_iter()
+        .flat_map(|version| version.split(|c: char| !c.is_ascii_digit()))
+        .map(number);
+    (numbers.next().flatten(), numbers.next().flatten()) >= (Some(2), Some(46))
 }
 
 /// What git found out about the disk when the repository was made, and how the user wants the
@@ -664,4 +769,33 @@ fn place(url: &str) -> Option<String> {
         "{host}/{}",
         path.strip_suffix(".git").unwrap_or(path)
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checks_bundles;
+
+    #[test]
+    fn cp04_old_git_is_trusted_with_the_commits_of_a_session() {
+        for old in [
+            "git version 2.39.5 (Apple Git-154)",
+            "git version 2.43.0",
+            "git version 2.45.4",
+            "git version 1.99.0",
+            "git version 2",
+            "git version ",
+            "2.54.0",
+            "",
+        ] {
+            assert!(!checks_bundles(old), "{old:?}");
+        }
+        for new in [
+            "git version 2.46.0",
+            "git version 2.54.0 (Apple Git-157)",
+            "git version 2.100.0.windows.1",
+            "git version 3.0.0",
+        ] {
+            assert!(checks_bundles(new), "{new:?}");
+        }
+    }
 }

@@ -106,6 +106,22 @@ impl DisplayText {
     }
 }
 
+/// A name that hostile code has chosen, or what another program said about it, for a sentence of
+/// PieCrust's own: in quotes, on one line, and with an escape in the place of every character that
+/// does not show or shows as a space. Otherwise a name can go on as if PieCrust was speaking.
+pub fn quoted(untrusted: &str) -> String {
+    let mut quoted = String::with_capacity(untrusted.len() + 2);
+    for c in format!("{untrusted:?}").chars() {
+        // `Debug` leaves these: the blank Braille cell and the Hangul fillers are no spaces to it.
+        if is_invisible(c) || visible(c) != c {
+            quoted.extend(c.escape_unicode());
+        } else {
+            quoted.push(c);
+        }
+    }
+    quoted
+}
+
 /// Joiners and variation selectors only choose the form of their neighbours.
 fn is_form_selector(c: char) -> bool {
     matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')

@@ -24,7 +24,7 @@ use super::fixture::{Place, Root, Tried, check, entries, said, same};
 pub(crate) const SECRET: &str = "marker-secret-7f3a";
 
 /// What git needs to know from its environment, inside and on the fake host.
-const IDENTITY: &str = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com \
+pub(crate) const IDENTITY: &str = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com \
     GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com GIT_EDITOR=true\n";
 
 /// A made-up user: a workspace that is a repository with two commits, a home with a secret, and

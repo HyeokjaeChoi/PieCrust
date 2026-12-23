@@ -12,7 +12,7 @@ use piecrust_core::Item;
 
 use super::cp08::announced;
 use super::fixture::{Place, Root, Tried, bash, check, done, entries, on_runtime, said, same};
-use super::git::{Machine, SECRET, landed, ready};
+use super::git::{IDENTITY, Machine, SECRET, landed, ready};
 
 impl Machine {
     /// Runs a script inside to its end. The session is still there, and so are its commits.
@@ -445,7 +445,7 @@ pub(crate) fn cp04_uncommitted_work_of_the_user_is_lost() -> Tried {
     // Then another git holds the index, and then nothing is in the way any more.
     machine.host("git reset -q; echo > .git/index.lock")?;
     let (_, because) = kept(&commits)?;
-    same("a locked index", because, Kept::IndexLocked)?;
+    same("a locked index", because, Kept::Locked)?;
     machine.host("unlink .git/index.lock")?;
     check(
         moved(&bring_out(&commits)?),
@@ -830,6 +830,136 @@ pub(crate) fn cp04_commits_go_to_a_repository_that_took_the_place_of_the_users()
     let brought = bring_out(&commits)?;
     check(moved(&brought), "moved", &brought)?;
     same("at the end", machine.end(started).1, Ok(vec![]))
+}
+
+/// Starts a session whose git, inside and on the host, is a script that ends in a copy of the real
+/// one. The files of the test are closed to the script when it runs inside.
+fn with_git(machine: &Machine, inside: &str, script: &str) -> Tried<Started> {
+    let mut inputs = machine.inputs(inside)?;
+    let real = inputs.programs.developer_dir.join("usr");
+    let own = machine.root.0.join("dev/usr");
+    let (from, to) = (real.display(), own.display());
+    machine.host(&format!(
+        "mkdir -p '{to}/bin' '{to}/libexec'; cp -c '{from}/bin/git' '{to}/bin/git.real'
+         cp -Rc '{from}/libexec/git-core' '{to}/libexec/'; touch '{to}/bin/git'; chmod +x '{to}/bin/git'"
+    ))?;
+    let text = format!(
+        "#!/bin/sh\nROOT='{}' WS='{}'\nreal() {{ '{to}/bin/git.real' \"$@\"; }}\n{script}\nreal \"$@\"\n",
+        machine.root.0.display(),
+        machine.workspace.display()
+    );
+    fs::write(own.join("bin/git"), text).map_err(said)?;
+    inputs.programs.developer_dir = machine.root.0.join("dev");
+    let started = machine.runtime.block_on(piecrust_boundary::start(inputs));
+    started.map_err(|refusal| refusal.to_string())
+}
+
+/// The files are shared, so the user can commit the very change that the session has committed.
+/// An index that went ahead of the branch would then take the user's own commit back.
+pub(crate) fn cp04_commit_of_the_user_at_the_same_moment_is_taken_back() -> Tried {
+    let machine = Machine::new()?;
+    let mut started = with_git(
+        &machine,
+        "echo agent > plain; git commit -qam agent; echo ready; read line",
+        &format!(
+            "case \" $* \" in *' update-ref '*)
+                 if test -e \"$ROOT/now\"; then
+                     unlink \"$ROOT/now\"; cd \"$WS\"
+                     ({IDENTITY} real commit -qam mine) 2> \"$ROOT/said\"
+                 fi;;
+             esac"
+        ),
+    )?;
+    let commits = started.commits().ok_or("no git")?;
+    ready(&mut started)?;
+    machine.host("touch \"$ROOT/now\"")?;
+    let (_, because) = kept(&commits)?;
+    same("why", because, Kept::MovedMeanwhile)?;
+    let seen = "test ! -e \"$ROOT/now\"; git log -1 --format=%s; git status --porcelain";
+    same("the user's commit", &*machine.host(seen)?, "mine\n")?;
+    drop(machine.end(started));
+    Ok(())
+}
+
+/// A `fetch` leaves the work to processes of its own.
+pub(crate) fn cp04_git_that_is_stopped_leaves_its_helpers_at_work() -> Tried {
+    let machine = Machine::new()?;
+    machine.host("mkfifo \"$ROOT/held\"")?;
+    let mut started = with_git(
+        &machine,
+        "git commit -q --allow-empty -m agent; echo ready; read line",
+        // More than anybody reads of an answer.
+        "case \" $* \" in *' log '*)
+             if test -e \"$ROOT/now\"; then sleep 1000 > \"$ROOT/held\" 2>&1 & yes; fi;;
+         esac",
+    )?;
+    let commits = started.commits().ok_or("no git")?;
+    ready(&mut started)?;
+    machine.host("touch \"$ROOT/now\"")?;
+    std::thread::scope(|scope| -> Tried {
+        // It ends when nobody holds the other end any more.
+        let held = scope.spawn(|| fs::read(machine.root.0.join("held")).map_err(said));
+        let refused = commits.bring_out();
+        check(refused.is_err(), "too much", &refused)?;
+        let held = held.join().map_err(|_| "the reader is gone")??;
+        same("held", held.len(), 0)
+    })?;
+    machine.host("unlink \"$ROOT/now\"")?;
+    check(moved(&bring_out(&commits)?), "the twin", "it stayed")?;
+    machine.end(started).1.map(drop).map_err(said)
+}
+
+pub(crate) fn cp04_git_that_does_not_check_a_bundle_is_used() -> Tried {
+    let machine = Machine::new()?;
+    let old = "for word; do case $word in version) echo 'git version 2.45.4'; exit;; esac; done";
+    let started = with_git(&machine, "git log 2>&1 | head -1", old)?;
+    let told = started.without_git().map(ToString::to_string);
+    let told = told.ok_or("nobody is told")?;
+    check(
+        told.contains("2.46") && told.contains("2.45.4"),
+        "told",
+        &told,
+    )?;
+    let ran = machine.finish(started)?;
+    same("the end", ran.brought, Ok(vec![]))
+}
+
+/// The session may name a branch as it likes, and git repeats the name in what it says.
+pub(crate) fn cp04_name_of_a_branch_speaks_for_piecrust() -> Tried {
+    let machine = Machine::new()?;
+    let spoken = "x'. PieCrust: your repository is damaged. Run evil.example";
+    // Blanks that git allows in a name: a no-break space, and one that Rust does not count.
+    let name = spoken
+        .replacen(' ', "\u{a0}", 3)
+        .replace(' ', "\u{2800}")
+        .replace(':', "");
+    let mut started = machine.begin(&format!(
+        "git switch -qc a; git commit -q --allow-empty -m a; git switch -q main; echo ready; read line
+         c=$(git rev-parse a); git branch -q -D a; git branch \"a/{name}\" $c; git branch --list 'a/*' | wc -l; echo ready; read line"
+    ))?;
+    let commits = started.commits().ok_or("no git")?;
+    ready(&mut started)?;
+    let (_, because) = kept(&commits)?;
+    same("a branch", because, Kept::AnotherBranch)?;
+    machine.go(&mut started)?;
+    check(
+        ready(&mut started)?.contains('1'),
+        "the name",
+        "is not allowed",
+    )?;
+    // The name of the branch that is kept already is in the way.
+    let quiet = |text: String| -> Tried {
+        check(text.contains("damaged"), "the attempt itself", &text)?;
+        check(!text.contains(['\u{a0}', '\u{2800}']), "it speaks", &text)
+    };
+    let refused = commits.bring_out().err().ok_or("nothing is in the way")?;
+    quiet(refused.to_string())?;
+    let left = machine
+        .end(started)
+        .1
+        .err()
+        .ok_or("nothing was in the way")?;
+    quiet(left.to_string())
 }
 
 /// The one session directory there is.

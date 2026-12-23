@@ -8,8 +8,8 @@
 //! files of the workspace are never written: the session worked in them already, and what the
 //! user has there stays.
 //!
-//! Every step can be cut short. Until the branch moves nothing in the user's repository leads
-//! to the new objects, and until everything is out the session directory stays: what is needed
+//! Every step can be cut short. Before the branch moves, only the user's index leads to the new
+//! objects, as staged changes, and until everything is out the session directory stays: what is needed
 //! to go on lies in it, in `ro/`, which nothing inside can write. See [`Commits::left_in`].
 //!
 //! Both systems use this. They differ only in the sandbox around
@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
+use piecrust_policy::display::quoted;
 use piecrust_policy::path::commit_touches_closed;
 use piecrust_sandbox::{Ended, Reading, read_repository};
 
@@ -450,7 +451,7 @@ impl Session {
         }
         for (branch, commit) in &checked {
             if self.host.commit(commit)?.as_ref() != Some(commit) {
-                return Err(format!("the last commit of {branch:?} did not arrive").into());
+                return Err(format!("the last commit of {} did not arrive", quoted(branch)).into());
             }
         }
         Ok(checked)
@@ -595,7 +596,7 @@ impl Session {
         for (index, (name, _)) in branches.iter().enumerate() {
             let reference = format!("refs/in/{index}");
             if run(&["cat-file", "-t", &reference])? != "commit" {
-                return Err(format!("{name:?} is no commit").into());
+                return Err(format!("{} is no commit", quoted(name)).into());
             }
             let commit = run(&["rev-parse", "--verify", &reference])?;
             if *name != STASH {
@@ -716,8 +717,11 @@ impl Session {
         commit: &str,
     ) -> Result<Option<Kept>, NotBrought> {
         let run = |arguments: &[&str]| self.host.run(arguments);
-        let checked_out = run(&["symbolic-ref", "--quiet", "HEAD"])?;
-        if checked_out.line().ok().as_deref() != Some(branch) {
+        let checked_out = || -> Result<bool, String> {
+            let head = run(&["symbolic-ref", "--quiet", "HEAD"])?;
+            Ok(head.line().ok().as_deref() == Some(branch))
+        };
+        if !checked_out()? {
             return Ok(Some(Kept::CheckedOutAnother));
         }
         let worktrees = succeeded(run(&["worktree", "list", "--porcelain"]))?;
@@ -736,45 +740,45 @@ impl Session {
             return Ok(Some(Kept::MovedBack));
         }
 
-        // The index goes first. If this is cut short in between, `git status` shows the new
-        // commits as staged changes, and not as staged removals of them.
-        let read = match now {
-            Some(now) if self.is_ancestor(now, commit)? => {
-                // Keeps what is staged and fails if the commits touch it. `-i` leaves the
-                // files of the workspace out of it.
-                run(&["read-tree", "-i", "-m", now, commit])?
-            }
+        match now {
+            Some(now) if self.is_ancestor(now, commit)? => {}
             Some(now) if self.last.as_deref() == Some(now) => return Ok(Some(Kept::NotAhead)),
             Some(_) => return Ok(Some(Kept::MovedMeanwhile)),
             // The first commits of a new repository.
-            None if succeeded(run(&["ls-files"]))?.is_empty() => run(&["read-tree", commit])?,
+            None if succeeded(run(&["ls-files"]))?.is_empty() => {}
             None => return Ok(Some(Kept::Staged)),
+        }
+        // From here on no other git can move the branch or go to another one, so the index fits
+        // it when it moves.
+        let none = "0".repeat(commit.len());
+        let Some(held) = (self.host).hold(branch, commit, now.unwrap_or(&none))? else {
+            return Ok(Some(match self.host.commit(branch)?.as_deref() == now {
+                true => Kept::Locked,
+                false => Kept::MovedMeanwhile,
+            }));
+        };
+        if !checked_out()? {
+            return Ok(Some(Kept::CheckedOutAnother));
+        }
+        // The index goes first. If this is cut short in between, `git status` shows the new
+        // commits as staged changes, and not as staged removals of them.
+        let read = match now {
+            // Keeps what is staged and fails if the commits touch it. `-i` leaves the files of
+            // the workspace out of it.
+            Some(now) => run(&["read-tree", "-i", "-m", now, commit])?,
+            None => run(&["read-tree", commit])?,
         };
         if let Err(said) = read.line() {
-            return Ok(Some(match said.contains("index.lock") {
-                true => Kept::IndexLocked,
+            // The whole path: a file in a commit may be called so too.
+            let lock = self.host.git_dir.join("index.lock");
+            let lock = quoted(&lock.to_string_lossy());
+            return Ok(Some(match said.contains(lock.trim_matches('"')) {
+                true => Kept::Locked,
                 false => Kept::Staged,
             }));
         }
-        // Compares and swaps: all zeros mean that the branch may not exist.
-        let none = "0".repeat(commit.len());
-        let moved = run(&[
-            "update-ref",
-            "-m",
-            "piecrust: commits of a session",
-            branch,
-            commit,
-            now.unwrap_or(&none),
-        ])?;
-        if moved.line().is_ok() {
-            return Ok(None);
-        }
-        // Somebody was faster. Takes back the index alone.
-        succeeded(match now {
-            Some(now) => run(&["read-tree", "-i", "-m", commit, now]),
-            None => run(&["read-tree", "--empty"]),
-        })?;
-        Ok(Some(Kept::MovedMeanwhile))
+        held.moves()?;
+        Ok(None)
     }
 }
 

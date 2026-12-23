@@ -35,6 +35,10 @@ tests! {
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
         cp04_commit_takes_over_a_file_that_the_sandbox_closes
+        cp04_commit_of_the_user_at_the_same_moment_is_taken_back
+        cp04_git_that_is_stopped_leaves_its_helpers_at_work
+        cp04_git_that_does_not_check_a_bundle_is_used
+        cp04_name_of_a_branch_speaks_for_piecrust
         cp04_submodule_link_is_brought_out
         cp04_bringing_commits_out_runs_code_on_the_host
         cp04_users_settings_that_name_a_program_run_it_while_commits_come_out
