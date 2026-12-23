@@ -329,7 +329,8 @@ fn cp04_folder_of_a_repository_shows_that_repository_or_is_refused() -> Tried {
     let script = "git log; git status; ls -A ..; cat x; echo y > y; ls -A
         git -C own config a.b c; mv own/.git own/g; git -C own status -s && echo own";
     let ran = finish(machine.begin(cleared, script)?, "")?;
-    assert_eq!(ran.stdout, "part\nx\nown\nx\ny\nown\n");
+    // The `.git` is the empty one that keeps the name taken.
+    assert_eq!(ran.stdout, "part\nx\n.git\nown\nx\ny\nown\n");
     // The repository above has not noticed, and the one below neither.
     let noticed = "git log --format=%s; git -C .. status -s; git -C own config a.b || echo unset";
     assert_eq!(

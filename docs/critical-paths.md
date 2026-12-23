@@ -39,6 +39,8 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`와 ref는 막지 못하므로 테스트가 없고, 남은 위험으로 [기록](evidence/m0-s3-pi-macos-sandbox.md)에 적었다.
 M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운다. 같은 탈출 시험, 규칙 묶음을 하나씩 뺀 시작 거부, 세션이 끝난 뒤의 자손에 두 가지가 더 있다. git 함정 22가지와 하나를 안에서 심고 호스트의 git을 돌리는 시험, 그리고 commit을 꺼내는 단계의 시험이다(CP-04). WSL2는 `sandbox-wsl` job이 같은 시험을 WSL 안에서 돌린다. `cp05_session_starts_where_bwrap_is_missing_or_blocked`는 `sandbox-linux-restricted` job에서 `bwrap`이 없을 때와 AppArmor가 막을 때를 본다. 다른 곳에서는 그 두 경우가 아닌지만 본다.
 
+Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 안에 새 저장소를 남기면, 사용자가 호스트에서 `git add .`을 한 뒤의 git이 그 저장소의 설정을 따른다. mount로는 새 `.git`을 막을 수 없다. `cp04_git_file_that_runs_code_on_the_host_is_written`의 `OPEN_AFTER_ADD`가 그 함정들을 적고 있고, 세션이 남긴 `.git`을 무력화하는 단계가 이 목록을 비워야 한다.
+
 | CP | 테스트 | OS |
 |---|---|---|
 | CP-07 | `cp07_deny_rule_is_outvoted_or_widens_path_access` | all |

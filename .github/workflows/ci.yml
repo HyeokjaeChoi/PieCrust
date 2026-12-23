@@ -228,7 +228,8 @@ jobs:
         run: |
           wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
           cd ~/piecrust
-          CI=1 cargo test --locked -p piecrust-sandbox </dev/null
+          # One at a time: a test that stops everything it has started may not meet another.
+          CI=1 cargo test --locked -p piecrust-sandbox -- --test-threads=1 </dev/null
           EOF
 
   # The only required check. It must need every other job; check-repo-rules.sh compares the lists.
