@@ -34,7 +34,7 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
-M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
+M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다. tunnel의 첫 TLS 메시지가 확인한 host를 부르는지는 `policy::tls`의 순수 함수가 정하고, 실제 도구가 보낸 hello로도 시험한다. 파일 descriptor가 떨어진 listener의 테스트는 자기를 낮은 한도로 다시 띄우므로 macOS와 Linux에만 있다.
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
 
 | CP | 테스트 | OS |
@@ -189,6 +189,30 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-07 | `cp07_ipv6_form_of_an_ipv4_address_is_called_public` | all |
 | CP-07 | `cp07_tunnel_target_is_decided_differently_than_its_rule_says` | all |
 | CP-07 | `cp07_tunnel_opens_to_a_target_outside_its_rule` | all |
+| CP-07 | `cp07_hello_that_names_another_host_passes` | all |
+| CP-07 | `cp07_hello_without_a_server_name_passes` | all |
+| CP-07 | `cp07_hello_with_a_repeated_server_name_passes` | all |
+| CP-07 | `cp07_hello_with_an_encrypted_hello_passes` | all |
+| CP-07 | `cp07_first_message_that_is_not_a_client_hello_passes` | all |
+| CP-07 | `cp07_hello_that_cannot_be_parsed_passes` | all |
+| CP-07 | `cp07_hello_larger_than_the_limit_is_waited_for` | all |
+| CP-07 | `cp07_hello_split_into_records_is_read_differently` | all |
+| CP-07 | `cp07_unfinished_hello_passes` | all |
+| CP-07 | `cp07_refused_hello_passes_once_more_bytes_arrive` | all |
+| CP-07 | `cp07_hello_that_a_real_tool_sends_is_refused` | all |
+| CP-07 | `cp07_second_hello_after_a_retry_names_another_host` | all |
+| CP-07 | `cp07_server_that_asks_for_a_second_hello_is_not_noticed` | all |
+| CP-07 | `cp07_client_is_not_told_why_its_hello_was_refused` | all |
+| CP-07 | `cp07_tunnel_carries_a_hello_for_another_host_than_the_one_checked` | all |
+| CP-07 | `cp07_tunnel_carries_bytes_before_its_hello_is_read` | all |
+| CP-07 | `cp07_second_hello_in_a_tunnel_names_another_host` | all |
+| CP-07 | `cp07_tunnel_waits_for_a_hello_without_limit` | all |
+| CP-07 | `cp07_tunnel_of_a_real_tls_client_is_refused` | all |
+| CP-07 | `cp07_host_refused_during_the_session_keeps_its_open_tunnel` | all |
+| CP-07 | `cp07_tunnel_lives_on_after_its_client_has_left` | all |
+| CP-07 | `cp07_quiet_tunnel_is_kept_for_ever` | all |
+| CP-07 | `cp07_tunnel_that_flows_one_way_is_cut_as_quiet` | all |
+| CP-07 | `cp07_answer_to_a_client_that_has_finished_sending_is_lost` | all |
 | CP-06 | `cp06_field_that_pi_sends_is_refused` | all |
 | CP-06 | `cp06_header_set_that_pi_sends_is_refused` | all |
 | CP-06 | `cp06_field_that_pi_never_sent_is_forwarded` | all |
@@ -225,6 +249,13 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-06 | `cp06_oversized_head_or_body_is_held_in_memory` | all |
 | CP-06 | `cp06_slow_client_keeps_its_connection` | all |
 | CP-06 | `cp06_connections_beyond_the_limit_are_served` | all |
+| CP-06 | `cp06_client_without_the_token_keeps_a_place_after_its_answer` | all |
+| CP-06 | `cp06_clients_with_the_token_take_the_places_for_asking` | all |
+| CP-06 | `cp06_open_tunnels_shut_the_way_to_the_llm` | all |
+| CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | macos |
+| CP-06 | `cp06_listener_gives_up_its_port_while_the_proxy_lives` | linux |
+| CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | macos |
+| CP-06 | `cp06_listener_that_cannot_accept_is_hidden_from_its_owner` | linux |
 | CP-06 | `cp06_second_request_on_a_connection_is_served` | all |
 | CP-06 | `cp06_answer_is_held_back_until_upstream_has_finished` | all |
 | CP-06 | `cp06_upstream_stays_open_after_the_client_has_left_a_stream` | all |
