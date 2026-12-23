@@ -359,6 +359,7 @@ impl Commits {
     /// How many commits, and entries of the stash, [`bring_all_out`](Self::bring_all_out) has not
     /// brought out yet, for a session whose process is gone. What the user has thrown away since
     /// is not among them. The count comes from files that code inside has written.
+    #[cfg(target_os = "macos")]
     pub(crate) fn nowhere_else(&self, until: Instant) -> Result<u32, NotBrought> {
         let broken = |_| NotBrought::Failed("앞선 시도가 도중에 끊겼습니다".to_owned());
         let mut session = self.0.lock().map_err(broken)?;
@@ -464,6 +465,7 @@ impl Session {
         Ok(news)
     }
 
+    #[cfg(target_os = "macos")]
     fn nowhere_else(&self) -> Result<u32, NotBrought> {
         let stash = self.stash()?;
         let mut out: Vec<String> = self.seen.iter().map(|(_, seen)| seen.clone()).collect();
