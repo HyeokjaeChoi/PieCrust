@@ -549,6 +549,8 @@ mod tests {
                 assert_ne!(look(one), look(other), "{one:?} {other:?}");
             }
         }
+        // A long line that wraps before an arrow of its own looks like two without these words.
+        assert!(look(&["a\nb"]).contains("↳ b (같은 인수의 다음 줄)"));
     }
 
     #[test]

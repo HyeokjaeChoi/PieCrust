@@ -14,6 +14,7 @@ TUI는 제품 바이너리 `piecrust`를 실제 터미널(PTY)에서 띄웠다. 
 | 다른 빌드의 세션을 묻고 다시 시작 | `cp11_new_build_cannot_open_the_session_of_the_old_one` | 가짜 연결로만: `cp11_gui_session_of_another_build_is_restarted_without_a_yes` |
 | 시작하지 못한 까닭 | `cp12_reason_why_no_session_starts_is_not_said` | 가짜 연결로만: `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` |
 | 새 파일이 바뀐 내용에 나온다 | 첫 줄과 같은 시험 | 첫 줄과 같은 시험 |
+| push와 호스트 명령의 승인과 거부, 도는 호스트 명령 멈추기 | `cp13_push_or_host_command_does_not_wait_for_the_answer_in_the_terminal` | `cp13_gui_push_or_host_command_does_not_wait_for_the_answer` |
 | 한 세션을 두 화면이 함께 보고, 한쪽이 끝내면 다른 쪽도 안다 | `cp12_two_uis_of_one_session_differ_or_one_cannot_end_it` | 같은 시험 |
 
 GUI와 `client`의 안전장치 아홉 개를 손으로 하나씩 빼서 해당 테스트가 실패하는 것을 보았다: 쉬는 동안 중단을 보냄, 중단을 두 번 보냄, 위험한 답에 키보드를 둠, 돌아온 글이 쓰던 글을 덮음, 새 소식에 창을 깨우지 않음, 열린 세션을 표시하지 않음, 에이전트의 말에 PieCrust의 표시를 붙임, 지난 diff를 남김, 끝난 세션을 계속 물음.
@@ -28,6 +29,8 @@ GUI와 `client`의 안전장치 아홉 개를 손으로 하나씩 빼서 해당 
 - **폴더의 파일은 자기 샌드박스 안의 git만 읽는다.** 그 git은 아무것도 쓰지 못하고 네트워크가 없다. git 디렉터리는 볼 때마다 PieCrust가 새로 만들므로 사용자와 에이전트의 filter, textconv, 외부 diff가 없고, 속성은 비교하는 commit의 것을 쓴다. 바깥의 git은 새 파일의 이름만 index에 넣는다.
 - **`.env`, 정책이 닫은 파일, git이 무시하는 파일, submodule 안의 변경은 나오지 않고 화면이 그렇게 말한다.** 옛 commit에 든 `.env`의 내용도 나오지 않는다. `.env.example`도 함께 빠진다. 에이전트가 `.gitignore`를 고쳐 새 파일을 숨길 수 있지만, 그 고침은 보인다. 자기 자신까지 무시하는 새 `.gitignore`는 사용자의 `git status`처럼 보이지 않는다.
 - **1 MiB나 10초를 넘으면 자르고 화면이 그 까닭을 말한다.** 그동안 commit을 꺼내는 일은 기다린다.
+- **승인의 규칙은 `piecrust-client`의 `Asking` 하나에 있다.** 질문이 실제로 화면에 나온 때부터 1초(호스트 명령은 2초)가 지나고 끝까지 보여야 승인이 된다. 그 전의 승인 키는 버린다. 거부는 나오는 즉시 된다. 질문이 바뀌거나, 내렸다 다시 열거나, GUI 창을 떠났다 돌아오면 처음부터 다시 센다. GUI는 디스플레이가 frame을 내보냈다고 알린 때부터 센다.
+- **글을 쓰는 중이면 질문이 화면을 덮지 않고 한 줄로만 알린다.** 프롬프트를 보내려던 Enter가 GUI의 "거부"에 떨어지지 않게 하려는 것이다. TUI는 Tab, GUI는 버튼으로 연다. 답은 Ctrl+Y, Ctrl+N, Ctrl+X이고, GUI에는 승인 단축키가 없다.
 - **중단은 멈출 작업의 번호를 댄다.** 번호는 `core`의 `Session::run()`이 센다. 세션과 화면이 같은 사건에서 같은 수를 얻어야 하므로 다른 자리가 없다. 작업이 막 끝나는 순간에 보낸 중단은 쉬는 세션에서 아무것도 하지 않는다 (`cp08_abort_that_comes_after_its_run_ends_a_server`).
 - **`Command`의 전달은 닫을 때 1초까지 기다린다.** 창을 닫기 직전에 보낸 프롬프트와 중단이 사라지지 않는다.
 
@@ -51,4 +54,4 @@ GUI의 메모리에는 화면을 PNG로 읽어 내는 버퍼 13.6 MB가 들어 �
 | 진짜 모델, Keychain이 묻는 창 | 소유자가 해 본다 |
 | 진짜 창에서의 한글 입력, 창 닫기, Finder에서 띄우기 | 소유자가 해 본다. Finder는 `PATH`에 node가 없을 수 있고, 그러면 창이 그렇게 말한다 |
 | 승인의 까닭 | pi에게 가는 거절의 까닭은 영어다. 화면은 자기 말로 적는다 |
-| 승인, 모델 고르기, 세션 지우기 | 없다 |
+| 모델 고르기, 세션 지우기 | 없다 |

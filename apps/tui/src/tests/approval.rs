@@ -206,7 +206,11 @@ fn cp13_writing_or_a_key_of_another_page_answers_a_question() {
     ui.key(KeyCode::Esc, NONE);
     assert!(!ui.is_asking());
     assert_eq!(ui.sent(), []);
+    ui.at(start + 9 * SECOND);
     ui.key(KeyCode::Tab, NONE);
+    // It was away in between, so its time begins again.
+    ui.ctrl('y');
+    assert_eq!(ui.sent(), []);
     ui.paste("ㅛ");
     ui.shows("쓰던 글도yㅛ");
     assert_eq!(ui.sent(), []);
