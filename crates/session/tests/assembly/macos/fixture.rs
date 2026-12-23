@@ -198,11 +198,15 @@ impl Place {
     }
 
     pub(crate) async fn open_with(&self, start: Start) -> Tried<Open> {
+        let before = self.session_directories()?;
         let started = piecrust_boundary::start(start)
             .await
             .map_err(|refusal| refusal.to_string())?;
         let (handle, ended) = piecrust_session::open(started);
-        let directory = self.session_directory()?;
+        let mut new = self.session_directories()?;
+        new.retain(|directory| !before.contains(directory));
+        let [directory] = <[PathBuf; 1]>::try_from(new)
+            .map_err(|other| format!("not one new session directory: {other:?}"))?;
         let models = fs::read_to_string(directory.join("agent/models.json")).map_err(said)?;
         let after = |start: &str, end: char| {
             let rest = models.split_once(start).map(|(_, rest)| rest)?;
@@ -219,11 +223,23 @@ impl Place {
         })
     }
 
-    /// The one session directory there is.
-    fn session_directory(&self) -> Tried<PathBuf> {
-        match &*entries(&self.path("r"))? {
-            [one] => Ok(one.clone()),
-            other => Err(format!("not one session directory: {other:?}")),
+    /// The directories of all sessions, in order.
+    pub(crate) fn session_directories(&self) -> Tried<Vec<PathBuf>> {
+        let run_dir = self.path("r");
+        if !run_dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut found = entries(&run_dir)?;
+        found.retain(|path| path.is_dir());
+        found.sort();
+        Ok(found)
+    }
+
+    /// The ports that no session may get, as PieCrust has written them down.
+    pub(crate) fn ports(&self) -> Tried<String> {
+        match fs::read_to_string(self.path("r/ports")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+            text => text.map_err(said),
         }
     }
 
@@ -356,7 +372,7 @@ pub(crate) async fn hear(mut pipe: File) -> Tried<String> {
 }
 
 /// Runs what waits for another process on a thread of its own, and not for ever.
-async fn patiently<T: Send + 'static>(
+pub(crate) async fn patiently<T: Send + 'static>(
     otherwise: &str,
     waits: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Tried<T> {

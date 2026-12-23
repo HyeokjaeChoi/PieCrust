@@ -173,7 +173,14 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
         ui.updates.recv_timeout(PATIENCE).err(),
         Some(RecvTimeoutError::Disconnected),
     )?;
-    let left = entries(&home.place.path(".piecrust"))?;
+    // A process may have survived the kill, so the port stays in the list, and the list with it.
+    let ports = home.places.running().join("ports");
+    let but_ports = || -> Tried<Vec<PathBuf>> {
+        let mut entries = entries(home.places.running())?;
+        entries.retain(|entry| *entry != ports);
+        Ok(entries)
+    };
+    let left = but_ports()?;
     same("the socket, the token and the directory", left.len(), 3)?;
 
     let mut ui = home.open(Open::Existing(id.to_string()))?;
@@ -187,7 +194,7 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
         "what the user is told after it",
         explained,
     )?;
-    let now = entries(&home.place.path(".piecrust"))?;
+    let now = but_ports()?;
     same("the files of one process", now.len(), 3)?;
     let directory = |entries: &[PathBuf]| {
         let found = entries.iter().find(|entry| entry.is_dir());
@@ -201,8 +208,45 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     same("messages of the request", messages, Some(3))?;
     ui.end()?;
     home.wait_for_the_end(id.as_str())?;
-    let left = entries(&home.place.path(".piecrust"))?;
-    same("what an ended session leaves", left, vec![])
+    same("what an ended session leaves", but_ports()?, vec![])?;
+    let listed = fs::read_to_string(&ports).map_err(said)?;
+    same("ports of killed sessions", listed.lines().count(), 1)
+}
+
+/// Every start removes what killed processes have left, also those of other sessions.
+pub(crate) fn cp11_start_of_another_session_loses_the_record_of_a_killed_one() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let id = SessionId::new(7);
+    let mut process = home.serve(&id, true)?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.turn()?;
+    until_kept(&home, id.as_str())?;
+    process.kill().map_err(said)?; // SIGKILL
+    process.wait().map_err(said)?;
+
+    let directories = || -> Tried<Vec<PathBuf>> {
+        let mut left = entries(home.places.running())?;
+        left.retain(|entry| entry.is_dir());
+        Ok(left)
+    };
+    let left = directories()?;
+    same("what the killed process left", left.len(), 1)?;
+    let mut other = home.open(home.new_session())?;
+    let now = directories()?;
+    check(
+        now.len() == 1 && now != left,
+        "one directory, a new one",
+        &now,
+    )?;
+    other.end()?;
+
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    ui.turn()?;
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let messages = request.body["messages"].as_array().map(Vec::len);
+    same("messages of the request", messages, Some(3))?;
+    ui.end()
 }
 
 pub(crate) fn cp11_continued_session_has_forgotten_the_conversation() -> Tried {

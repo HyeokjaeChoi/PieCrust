@@ -48,6 +48,11 @@ tests! {
         cp08_turn_without_any_ui_never_ends
         cp08_abort_is_lost_when_the_ui_opens_another_session
         cp08_descendant_outlives_a_killed_turn
+        cp08_files_of_a_killed_session_stay
+        cp08_stopped_session_process_leaves_something_behind
+        cp08_dropped_session_leaves_its_files
+        cp08_files_of_a_session_outlive_it
+        cp08_session_gets_a_port_that_a_survivor_knows
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
         cp08_command_that_outran_the_kill_lives_on_after_an_abort
@@ -58,6 +63,7 @@ tests! {
     cp09:
         cp06_session_runs_on_without_its_way_out
         cp09_code_inside_speaks_as_piecrust
+        cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
     cp11:
@@ -65,6 +71,7 @@ tests! {
         cp11_two_uis_start_two_processes_for_one_session
         cp11_ui_that_comes_while_the_session_ends_finds_none
         cp11_files_of_a_killed_process_block_the_next_one
+        cp11_start_of_another_session_loses_the_record_of_a_killed_one
         cp11_continued_session_has_forgotten_the_conversation
         cp11_process_of_another_build_is_not_noticed
         cp11_ui_that_does_not_read_holds_the_session

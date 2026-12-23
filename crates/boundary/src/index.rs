@@ -22,7 +22,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::Refusal;
-use crate::macos::{Directory, directory_problem, own_directory, replace, small_text};
+use crate::macos::{REMOVAL_PATIENCE, directory_problem, own_directory, replace, small_text};
+use crate::run_dir::Directory;
 
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
@@ -144,11 +145,13 @@ impl Held {
 
     /// Takes away the session directory that a killed process left in `run_dir`, and keeps pi's
     /// record from it. The watcher in the sandbox has ended what ran there.
+    ///
+    /// Any start does the same with what it finds. Here it is certain that it has been done before
+    /// this session goes on. A directory that cannot be removed is told of by the start.
     pub fn recover(&self, run_dir: &Path, left: &SessionId) {
-        drop(Directory {
-            path: run_dir.join(left.as_str()),
-            record: Some(self.record()),
-        });
+        if let Ok(directory) = Directory::left(run_dir.join(left.as_str())) {
+            drop(directory.take_away(REMOVAL_PATIENCE));
+        }
     }
 
     fn write(&self, name: &str, content: &impl Serialize) -> io::Result<()> {

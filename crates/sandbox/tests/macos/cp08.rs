@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
@@ -46,6 +47,41 @@ fn read_to_end(mut alive: File) -> Tried<String> {
     let mut rest = String::new();
     alive.read_to_string(&mut rest).map_err(said)?;
     Ok(rest)
+}
+
+#[test]
+fn cp08_code_inside_keeps_its_directory_from_being_removed() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let script = r#"
+        cd "$ROOT/ses/home"
+        mkdir closed; echo x > closed/f; chmod 500 closed
+        echo x > locked; chflags uchg locked
+        mkdir listed; echo x > listed/f
+        chmod +a "everyone deny delete,delete_child" listed; chmod +a "everyone deny delete" listed/f
+        mkdir -p n/n/n; echo x > n/n/n/f
+        for d in n/n/n n/n n; do chmod 0 $d; chflags uchg $d; done
+        ln -s "$ROOT/app" link; ln -s "$ROOT/app/session" file
+        perl -e 'for (1 .. 300) { mkdir "deep" or die $!; chdir "deep" or die $! }'
+        ls -1; ls -ldO locked n | grep -c uchg
+    "#;
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(
+        ran.stdout,
+        "closed\ndeep\nfile\nlink\nlisted\nlocked\nn\n2\n"
+    );
+    let outside = machine.root.join("app/session");
+    let before = fs::metadata(&outside).map_err(said)?.permissions();
+
+    let directory = machine.root.join("ses");
+    piecrust_sandbox::remove(&directory, Duration::from_secs(60)).map_err(said)?;
+    assert!(!machine.exists("ses"));
+    // What the links lead to is as it was.
+    let after = fs::metadata(&outside).map_err(said)?.permissions();
+    assert_eq!(after, before);
+    // Nothing to remove is no failure.
+    piecrust_sandbox::remove(&directory, Duration::from_secs(60)).map_err(said)
 }
 
 /// Set for the process that plays the session process in the test below.

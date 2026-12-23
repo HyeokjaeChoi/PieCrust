@@ -1,6 +1,7 @@
 //! `piecrust-session`: one process for one session, which UIs start, leave and come back to.
 
 use std::fs;
+use std::future::Future;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -14,13 +15,13 @@ use tokio::task::spawn_blocking;
 
 use crate::door::Door;
 use crate::uis::{Served, now};
-use crate::{World, begin};
+use crate::{World, begin, told_to_stop};
 
 /// Runs `piecrust-session` with these arguments:
 ///
 /// - `serve <id> <workspace>` runs a new session, and `serve <id>` one from the list. It returns
 ///   when the session is over. An error is for the UI that started the process, which reads it
-///   from stderr.
+///   from stderr. INT, TERM and HUP end the session as a UI would.
 /// - `--list` prints the sessions as a JSON list of
 ///   [`SessionEntry`](piecrust_protocol::SessionEntry).
 ///
@@ -98,11 +99,16 @@ fn serve(
         .build()
         .map_err(|error| error.to_string())?;
     let done = runtime.block_on(async {
+        let mut stop = Box::pin(told_to_stop().map_err(|error| error.to_string())?);
         // The door opens first, so that a UI knows that the session is on its way.
         let door = Door::open(places, id, hello, sockets.handle().clone())
             .map_err(|error| format!("{}: {error}", socket.display()))?;
-        let (started, unattended) = start(places, &held, &about, world).await?;
-        attend(started, unattended, id, about, held, door).await;
+        let (started, unattended) = tokio::select! {
+            started = start(places, &held, &about, world) => started?,
+            // What the start holds goes with it. The next one removes what this process cannot.
+            () = &mut stop => return Err("세션이 시작되기 전에 멈췄습니다".to_owned()),
+        };
+        attend(started, unattended, id, about, held, door, stop).await;
         Ok(ExitCode::SUCCESS)
     });
     if done.is_err() {
@@ -149,7 +155,7 @@ async fn start(
     Ok((started, unattended))
 }
 
-/// Runs the session until it is over and everything of it is kept.
+/// Runs the session until it is over and everything of it is kept. `stop` ends it.
 async fn attend(
     started: Started,
     unattended: Duration,
@@ -157,6 +163,7 @@ async fn attend(
     mut about: About,
     held: Held,
     door: Door,
+    stop: impl Future<Output = ()>,
 ) {
     let mut session = Session::default();
     if !about.first_prompt.is_empty() {
@@ -180,18 +187,21 @@ async fn attend(
             drop(step(&mut session, Event::Announced(problem.to_owned())));
         }
     }
-    let name = started
-        .directory()
-        .file_name()
-        .and_then(|name| name.to_str());
+    let name = started.directory().and_then(Path::file_name);
+    let name = name.and_then(|name| name.to_str());
     about.directory = name.and_then(|name| name.parse().ok());
     // Without this the next process does not find what a killed one leaves. It can still run.
     drop(held.write_about(&about));
     let id = id.clone();
-    let (handle, ended) = begin(started, session, |handle| {
+    let (handle, mut ended) = begin(started, session, |handle| {
         Some(Served::new(id, about, held, door, unattended, handle))
     });
-    drop(handle);
     // A task that broke has dropped everything it held, the lock last.
-    drop(ended.await);
+    tokio::select! {
+        _ = &mut ended => {}
+        () = stop => {
+            handle.end().await;
+            drop(ended.await);
+        }
+    }
 }

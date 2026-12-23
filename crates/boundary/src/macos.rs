@@ -1,14 +1,13 @@
 //! The start and the end of a session on macOS.
 
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::num::NonZeroU16;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
@@ -18,50 +17,73 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
+use crate::run_dir::{Directory, NotRemoved, RECORD, change_ports, make, ports};
 use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Programs, Refusal, Start};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
 /// The files that tie a worktree to its repository hold one path each.
 const MAX_GIT_LINK: u64 = 4096;
-/// Where pi writes its record of the conversation, in the session directory.
-const RECORD: &str = "sessions/record.jsonl";
-/// A long conversation with large tool results takes some tens of MiB.
-const MAX_RECORD: u64 = 256 << 20;
 /// How long each part of a start may take. All of it takes some 200 ms. Longer than the probe gets,
 /// which says better what is wrong.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How long the removal of a session directory may take at its end. The next start goes on with it.
+pub(crate) const REMOVAL_PATIENCE: Duration = Duration::from_secs(30);
+/// How long a start removes what earlier sessions left. The user waits for it.
+const SWEEP_PATIENCE: Duration = Duration::from_secs(5);
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
-/// A running session. Dropping it ends the session like [`end`](Self::end), without waiting.
+/// A running session. Dropping it ends the session like [`end`](Self::end), without waiting. If the
+/// process exits meanwhile, the session directory is left for the next start.
 #[derive(Debug)]
 pub struct Started {
     /// pi's three pipes. Read `stdout` and `stderr` all the time, or pi stops.
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    /// What sessions of killed processes left, as far as this start could not remove it.
+    pub not_removed: Vec<NotRemoved>,
     // In the order in which a drop lets them go: the way out first, the files last.
     proxy: Proxy,
+    inside: Ending,
+}
+
+/// pi, and what is left of it when it is gone.
+#[derive(Debug)]
+struct Inside {
     running: Running,
     directory: Directory,
+    port: NonZeroU16,
 }
 
-/// The session directory. Dropping it keeps pi's record and removes it with all that is in it.
+/// Ends what is inside when it is dropped, on a thread of its own.
 #[derive(Debug)]
-pub(crate) struct Directory {
-    pub(crate) path: PathBuf,
-    pub(crate) record: Option<PathBuf>,
+struct Ending(Option<Inside>);
+
+impl Inside {
+    /// The one order in which a session goes, once its proxy is closed.
+    fn end(self) -> (Ended, Option<NotRemoved>) {
+        let ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        let run_dir = self.directory.path.parent().map(Path::to_owned);
+        let not_removed = self.directory.take_away(REMOVAL_PATIENCE).err();
+        if let (Some(run_dir), true) = (run_dir, ended != Ended::SurvivorsPossible) {
+            // If this fails, the port is not given again. There are others.
+            drop(change_ports(&run_dir, |ports| {
+                ports.remove(&self.port.get());
+            }));
+        }
+        (ended, not_removed)
+    }
 }
 
-impl Drop for Directory {
+impl Drop for Ending {
     fn drop(&mut self) {
-        if let Some(record) = &self.record {
-            // The record from before stays if there is no new one, or none that can be kept.
-            drop(keep_record(&self.path.join(RECORD), record));
+        if let Some(inside) = self.0.take() {
+            // Without a thread, pi ends all the same, and the next start removes the directory.
+            let end = std::thread::Builder::new().name("piecrust-end".to_owned());
+            drop(end.spawn(move || inside.end()));
         }
-        // What is left at worst holds a token whose proxy is gone, for this user only.
-        drop(fs::remove_dir_all(&self.path));
     }
 }
 
@@ -108,29 +130,42 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let pi_cli = programs.pi_cli.clone();
     let node = programs.node.join("bin/node");
     let kept = record.clone();
-    let (policy, mut inputs, directory) = part(move || {
+    let (policy, mut inputs, mut directory, not_removed) = part(move || {
         let private = &private;
         prepare(workspace, &state_dir, &run_dir, private, kept, programs)
     })
     .await?;
-    let session_dir = &inputs.session_dir;
 
     // Without a limit: a person may have to answer.
     let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;
     let policy = Arc::new(Mutex::new(policy));
-    let config = Config {
-        llm_key,
-        policy: Arc::clone(&policy),
-        outside,
+    // They keep their ports until there is a better one, so that it is not one of theirs.
+    let mut set_aside = Vec::new();
+    let proxy = loop {
+        let config = Config {
+            llm_key: llm_key.clone(),
+            policy: Arc::clone(&policy),
+            outside: outside.clone(),
+        };
+        let proxy = Proxy::start(config)
+            .await
+            .map_err(|error| Refusal::Proxy(error.to_string()))?;
+        // Read now: whoever had this port before has put it there before losing it.
+        let taken = ports(&inputs.run_dir);
+        let taken = taken.map_err(|error| directory_problem(&inputs.run_dir, error))?;
+        if !taken.contains(&proxy.port()) {
+            break proxy;
+        }
+        set_aside.push(proxy);
     };
-    let proxy = Proxy::start(config)
-        .await
-        .map_err(|error| Refusal::Proxy(error.to_string()))?;
-    inputs.proxy_port = NonZeroU16::new(proxy.port())
+    drop(set_aside);
+    let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("it listens on no port".to_owned()))?;
+    inputs.proxy_port = port;
 
+    let session_dir = &inputs.session_dir;
     // pi's key is the session token, and it comes in a file, not in the arguments that every
     // process of this user can list.
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
@@ -169,10 +204,11 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         "--session".to_owned(),
         text(session_dir.join(RECORD))?,
     ];
+    let record = record.map(text).transpose()?;
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
-    let (mut running, mut directory) = part(move || {
+    let mut inside = part(move || {
         let cleared = {
             let policy = policy
                 .lock()
@@ -191,26 +227,40 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_ATTR_NOSYSTEM", "1"),
         ];
+        // Before pi can do anything. A process that is killed later leaves it there.
+        change_ports(&inputs.run_dir, |ports| {
+            ports.insert(port.get());
+        })
+        .map_err(|error| directory_problem(&inputs.run_dir, error))?;
+        // Only now: a start that was refused must not replace what was kept.
+        if let Some(record) = record {
+            let noted = directory.bring_record_to(&record);
+            noted.map_err(|error| directory_problem(&directory.path, error))?;
+        }
         let running = cleared
             .spawn(&node, &arguments, &environment)
             .map_err(|error| Refusal::Harness(error.to_string()))?;
-        Ok((running, directory))
+        directory.used = true;
+        Ok(Ending(Some(Inside {
+            running,
+            directory,
+            port,
+        })))
     })
     .await?;
+    let mut pipes = inside.0.as_mut().map(|inside| &mut inside.running);
 
-    // Only now: a start that was refused must not replace what was kept.
-    directory.record = record;
     Ok(Started {
-        stdin: running.stdin.take(),
-        stdout: running.stdout.take(),
-        stderr: running.stderr.take(),
+        stdin: pipes.as_mut().and_then(|pipes| pipes.stdin.take()),
+        stdout: pipes.as_mut().and_then(|pipes| pipes.stdout.take()),
+        stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         proxy,
-        running,
-        directory,
+        inside,
+        not_removed,
     })
 }
 
-/// Everything that a start needs before it takes the key.
+/// Everything that a start needs before it takes the key, and what earlier sessions left for good.
 fn prepare(
     workspace: PathBuf,
     state_dir: &Path,
@@ -218,14 +268,16 @@ fn prepare(
     private: &[PathBuf],
     record: Option<PathBuf>,
     programs: Programs,
-) -> Result<(Policy, Inputs, Directory), Refusal> {
+) -> Result<(Policy, Inputs, Directory, Vec<NotRemoved>), Refusal> {
     let state_dir = own_directory(state_dir)?;
     let policy = read_policy(&state_dir)?;
     let git_dir = git_dir(&workspace)?;
     let run_dir = own_directory(run_dir)?;
     let reached = [&workspace, &git_dir, &programs.pi, &programs.node];
     keep_apart(private, &reached, &policy)?;
-    let (directory, name) = session_directory(&run_dir, &state_dir)?;
+    let made = make(&run_dir).map_err(|error| directory_problem(&run_dir, error))?;
+    let (directory, left) = made;
+    fill(&directory.path, &run_dir, &state_dir)?;
     let inputs = Inputs {
         workspace,
         git_dir,
@@ -236,12 +288,20 @@ fn prepare(
         developer_dir: programs.developer_dir,
         helper: programs.helper,
         executables: programs.executables,
-        socket: run_dir.join(format!("{name}.sock")),
+        socket: directory.path.with_extension("sock"),
         run_dir,
         // The proxy's, once it listens. `check` does not look at it.
         proxy_port: NonZeroU16::MIN,
     };
     piecrust_sandbox::check(&inputs, &policy).map_err(Refusal::Sandbox)?;
+
+    let deadline = Instant::now() + SWEEP_PATIENCE;
+    let mut not_removed = Vec::new();
+    for old in left {
+        let patience = deadline.saturating_duration_since(Instant::now());
+        not_removed.extend(old.take_away(patience).err());
+    }
+    // After that, because one of them may have held the record that goes in here.
     if let Some(record) = &record {
         match fs::File::open(record) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -253,14 +313,15 @@ fn prepare(
             }
         }
     }
-    Ok((policy, inputs, directory))
+    Ok((policy, inputs, directory, not_removed))
 }
 
 impl Started {
     /// The session directory, for [`index::Held::recover`](crate::index::Held::recover) should
     /// this process be killed.
-    pub fn directory(&self) -> &Path {
-        &self.directory.path
+    pub fn directory(&self) -> Option<&Path> {
+        let inside = self.inside.0.as_ref()?;
+        Some(&inside.directory.path)
     }
 
     /// Returns when the proxy takes no more connections, so the sandbox has lost its way out.
@@ -274,29 +335,31 @@ impl Started {
     ///
     /// Fails when what watches the sandbox does not answer in time. End the session then.
     pub async fn settle(&self, ends: Settle) -> io::Result<()> {
-        spawn_blocking(self.running.settle(ends)).await?
+        let Some(inside) = &self.inside.0 else {
+            return Err(io::Error::other("the session is over"));
+        };
+        spawn_blocking(inside.running.settle(ends)).await?
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every
-    /// process inside is killed, and the session directory is removed. It blocks for as long
-    /// as the killing takes, so call it off the runtime.
+    /// process inside is killed, and the session directory is removed. If that does not work,
+    /// the second value says so, and the next start tries again. It blocks for as long as all
+    /// this takes, so call it off the runtime.
     ///
     /// After [`Ended::SurvivorsPossible`] something may live on inside the sandbox. It has no
-    /// proxy: that port and that token are never used again.
-    pub fn end(self) -> Ended {
+    /// proxy: no other session gets that port or that token.
+    pub fn end(self) -> (Ended, Option<NotRemoved>) {
         let Self {
             stdin,
             proxy,
-            running,
-            directory,
+            mut inside,
             ..
         } = self;
         drop(stdin);
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
-        let ended = running.end().unwrap_or(Ended::SurvivorsPossible);
-        drop(directory);
-        ended
+        let inside = inside.0.take();
+        inside.map_or((Ended::SurvivorsPossible, None), Inside::end)
     }
 }
 
@@ -365,23 +428,8 @@ fn holds(above: &Path, below: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Copies pi's record out of a session directory, where hostile code may have put anything in its
-/// place: a link to a file of the user, a pipe, a file without end.
-fn keep_record(from: &Path, to: &Path) -> io::Result<()> {
-    let record = OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NONBLOCK | O_NOFOLLOW_ANY)
-        .open(from)?;
-    let found = record.metadata()?;
-    // A second name would be the name of a file that is not pi's.
-    if !found.is_file() || found.nlink() != 1 || found.len() > MAX_RECORD {
-        return Err(io::Error::other("not a record that can be kept"));
-    }
-    replace(to, &mut record.take(MAX_RECORD))
-}
-
 /// Puts a file of PieCrust's own in place at once: whoever reads it finds the old content or the
-/// new. Only the holder of the session's lock may call it.
+/// new. Only one may do so at a time: the holder of the lock that guards the file.
 pub(crate) fn replace(path: &Path, content: &mut impl Read) -> io::Result<()> {
     let new = path.with_extension("new");
     match fs::remove_file(&new) {
@@ -392,34 +440,27 @@ pub(crate) fn replace(path: &Path, content: &mut impl Read) -> io::Result<()> {
     fs::rename(new, path)
 }
 
-/// A new directory for one session, with what the sandbox expects in it. Its name is new, so
-/// nothing that an earlier session left can be waiting in it.
-fn session_directory(run_dir: &Path, state_dir: &Path) -> Result<(Directory, String), Refusal> {
-    let name = format!("{:016x}", RandomState::new().hash_one(0_u8));
-    let path = run_dir.join(&name);
-    let problem = |error: io::Error| directory_problem(&path, error);
-    let mut private = DirBuilder::new();
-    private.mode(0o700);
-    private.create(&path).map_err(problem)?;
-    let directory = Directory {
-        path: path.clone(),
-        record: None,
-    };
+/// Fills the directory of a new session with what the sandbox expects in it.
+fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusal> {
+    let problem = |error: io::Error| directory_problem(directory, error);
     for part in ["ro", "agent", "home", "tmp", "sessions"] {
-        private.create(path.join(part)).map_err(problem)?;
+        DirBuilder::new()
+            .mode(0o700)
+            .create(directory.join(part))
+            .map_err(problem)?;
     }
     // What this process makes is its user's. A directory of someone else's is not ours to use.
-    let owner = fs::metadata(&path).map_err(problem)?.uid();
+    let owner = fs::metadata(directory).map_err(problem)?.uid();
     for own in [run_dir, state_dir] {
         if fs::metadata(own).map_err(problem)?.uid() != owner {
             return Err(directory_problem(own, "it belongs to another user"));
         }
     }
-    Ok((directory, name))
+    Ok(())
 }
 
 /// Makes a file that only this user can read. Fails if the name is taken.
-fn private_file(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn private_file(path: &Path) -> io::Result<fs::File> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -428,10 +469,11 @@ fn private_file(path: &Path) -> io::Result<fs::File> {
 }
 
 /// From `<sys/fcntl.h>`. std has no names for them, and only the sandbox crate has `libc`.
-const O_NONBLOCK: i32 = 0x4;
-const O_NOFOLLOW: i32 = 0x100;
+pub(crate) const O_NONBLOCK: i32 = 0x4;
+pub(crate) const O_NOFOLLOW: i32 = 0x100;
 /// Fails on a link anywhere in the path, not only at its end.
-const O_NOFOLLOW_ANY: i32 = 0x2000_0000;
+pub(crate) const O_NOFOLLOW_ANY: i32 = 0x2000_0000;
+pub(crate) const O_DIRECTORY: i32 = 0x10_0000;
 
 /// The text of a regular file of at most `limit` bytes. Some of these files lie where code in a
 /// sandbox writes, so what is judged is the file that was opened: no link is followed, and a

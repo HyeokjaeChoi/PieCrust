@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -411,7 +411,7 @@ fn no_sandbox(error: io::Error) -> Refusal {
     clippy::disallowed_methods,
     reason = "this crate is the one that starts the sandbox"
 )]
-fn sandbox_exec(arguments: &[String], directory: &str) -> Command {
+pub(crate) fn sandbox_exec(arguments: &[String], directory: &str) -> Command {
     let mut command = Command::new(SANDBOX_EXEC);
     command.args(arguments).env_clear().current_dir(directory);
     command
@@ -420,14 +420,36 @@ fn sandbox_exec(arguments: &[String], directory: &str) -> Command {
 /// Runs the attempts inside a fresh sandbox and returns what the probe reported, cut off just
 /// beyond the length that `launch` reads. A probe that hangs is killed.
 fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<Vec<u8>, Refusal> {
-    let mut child = sandbox_exec(arguments, workspace)
-        .arg("try")
-        .args(attempts)
+    let mut command = sandbox_exec(arguments, workspace);
+    command.arg("try").args(attempts).stderr(Stdio::piped());
+    let Some(output) = run_within(command, PROBE_PATIENCE).map_err(no_sandbox)? else {
+        let seconds = PROBE_PATIENCE.as_secs();
+        return Err(Refusal::NoSandbox(format!(
+            "it did not end within {seconds} seconds"
+        )));
+    };
+    let status = output.status;
+    if status.success() {
+        Ok(output.stdout)
+    } else {
+        // A probe that is killed says nothing itself.
+        let said = String::from_utf8_lossy(&output.stderr);
+        let ended = match said.trim() {
+            "" => status.to_string(),
+            said => format!("{status}: {said}"),
+        };
+        Err(Refusal::NoSandbox(ended))
+    }
+}
+
+/// Runs a program to its end and returns the beginning of what it wrote on stdout and stderr.
+/// `None` if it was killed because it took too long.
+pub(crate) fn run_within(mut command: Command, patience: Duration) -> io::Result<Option<Output>> {
+    // The end of stdout shows that the program is gone, also if it writes nothing.
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(no_sandbox)?;
+        .spawn()?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let (to_us, read) = mpsc::sync_channel(1);
     // On a thread of its own, because a read of a pipe has no time limit.
@@ -438,29 +460,18 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
         // Nobody waits for it when it comes too late.
         drop(to_us.send(read));
     });
-    let read = read.recv_timeout(PROBE_PATIENCE);
+    let read = read.recv_timeout(patience);
     if read.is_err() {
-        child.kill().map_err(no_sandbox)?;
+        child.kill()?;
     }
-    let status = child.wait().map_err(no_sandbox)?;
-    let Ok(read) = read else {
-        let seconds = PROBE_PATIENCE.as_secs();
-        return Err(Refusal::NoSandbox(format!(
-            "it did not end within {seconds} seconds"
-        )));
-    };
-    let (report, said) = read.map_err(no_sandbox)?;
-    if status.success() {
-        Ok(report)
-    } else {
-        // A probe that is killed says nothing itself.
-        let said = String::from_utf8_lossy(&said);
-        let ended = match said.trim() {
-            "" => status.to_string(),
-            said => format!("{status}: {said}"),
-        };
-        Err(Refusal::NoSandbox(ended))
-    }
+    let status = child.wait()?;
+    let Ok(read) = read else { return Ok(None) };
+    let (stdout, stderr) = read?;
+    Ok(Some(Output {
+        status,
+        stdout,
+        stderr,
+    }))
 }
 
 /// What comes out of a pipe, up to a limit.
