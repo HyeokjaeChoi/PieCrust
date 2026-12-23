@@ -27,6 +27,10 @@ const LINES: &[(&[&Key], &str)] = &[
     (&[], ""),
     (&[&keys::DIFF], "바뀐 내용 보기. /변경"),
     (&[&keys::SESSIONS], "다른 세션 고르기, 새 세션. /세션 /새로"),
+    (
+        &[&keys::SHOW_APPROVAL],
+        "기다리는 승인 보기. 답하는 키는 그 화면에 있습니다",
+    ),
     (&[&keys::PICK], "지난 기록을 골라 펼치거나 복사하기"),
     (
         &[&keys::PAGE_UP, &keys::PAGE_DOWN],
@@ -37,7 +41,6 @@ const LINES: &[(&[&Key], &str)] = &[
         "한 줄씩 넘기기. 마우스 휠도 됩니다",
     ),
     (&[&keys::TOP, &keys::BOTTOM], "맨 위, 맨 아래"),
-    (&[], ""),
     (&[&keys::OLDER, &keys::NEWER], "이전 입력, 다음 입력"),
     (
         &[&keys::DELETE_WORD, &keys::DELETE_LINE, &keys::DELETE_REST],

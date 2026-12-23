@@ -96,11 +96,11 @@ fn budget_running_work_draws_more_than_once_a_second() {
     assert!(ui.screen().contains("작업 중 15초"), "{}", ui.screen());
     // Nothing wakes the loop when the work is over or another page is open.
     ui.ctrl('t');
-    assert_eq!(ui.app.next_second(), None);
+    assert_eq!(ui.app.next_change(), None);
     ui.key(KeyCode::Esc, NONE);
-    assert!(ui.app.next_second().is_some());
+    assert!(ui.app.next_change().is_some());
     ui.events([Event::Abort]);
-    assert_eq!(ui.app.next_second(), None);
+    assert_eq!(ui.app.next_change(), None);
 }
 
 /// Takes frames, and can be told to stop taking them.

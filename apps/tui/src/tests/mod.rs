@@ -1,6 +1,7 @@
 //! The UI driven by updates and keys, and drawn into a buffer. Names say what is broken when a
 //! test fails. They look at words and places, not at colours and signs.
 
+mod approval;
 mod budget;
 mod chat;
 mod connection;
@@ -75,6 +76,7 @@ impl Ui {
 
     fn draw(&mut self) {
         self.terminal.draw(|frame| self.app.draw(frame)).unwrap();
+        self.app.written();
     }
 
     fn resize(&mut self, width: u16, height: u16) {

@@ -154,14 +154,27 @@ pub(crate) fn paint_path(buffer: &mut Buffer, area: Rect, path: &str, style: Sty
     paint(buffer, area, &end, style)
 }
 
-/// Paints as many hints as fit, the first ones first.
-pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) {
+/// A line across the whole area.
+pub(crate) fn paint_rule(buffer: &mut Buffer, area: Rect) {
+    // Not one string: a terminal may count the sign as two columns.
+    for x in area.left()..area.right() {
+        let cell = Rect {
+            x,
+            width: 1,
+            ..area
+        };
+        paint(buffer, cell, theme::RULE, theme::QUIET);
+    }
+}
+
+/// Paints as many hints as fit, the first ones first. Returns the column for the next.
+pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) -> u16 {
     let mut x = area.x;
     for hint in hints {
         let columns = width(hint.label) + 1 + width(hint.meaning);
         let left = area.right().saturating_sub(x);
         if columns > left.into() {
-            return;
+            break;
         }
         let rest = |x| Rect {
             x,
@@ -171,6 +184,7 @@ pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) {
         x = paint(buffer, rest(x), hint.label, theme::ACCENT) + 1;
         x = paint(buffer, rest(x), hint.meaning, theme::QUIET) + theme::HINT_GAP;
     }
+    x
 }
 
 /// One row of an area, counted from its top. Empty below its end.

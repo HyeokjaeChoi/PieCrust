@@ -24,7 +24,7 @@ impl Ui {
     }
 
     #[track_caller]
-    fn shows(&self, text: &str) {
+    pub(super) fn shows(&self, text: &str) {
         assert!(self.screen().contains(text), "{text}:\n{}", self.screen());
     }
 }

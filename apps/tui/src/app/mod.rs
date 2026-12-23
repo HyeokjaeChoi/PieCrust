@@ -1,5 +1,6 @@
 //! Which page is open, where a key goes, and what the session process hears.
 
+mod approval;
 mod ask;
 mod help;
 mod terminal;
@@ -7,12 +8,13 @@ mod terminal;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
-use piecrust_client::{Changes, Command, Desk, Open, SessionEntry, State, Update, approval};
+use piecrust_client::{Changes, Command, Desk, Open, SessionEntry, State, Update};
 use piecrust_core::{Event, Session, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
 use crate::app::help::Help;
 use crate::pages::chat::{About, Chat};
@@ -50,6 +52,8 @@ pub(crate) struct App {
     diff: Diff,
     help: Help,
     ask: Ask,
+    /// Over the page, whichever it is.
+    approval: Approval,
     workspace: Text,
     session: Session,
     desk: Desk,
@@ -84,6 +88,7 @@ impl App {
             diff: Diff::default(),
             help: Help::default(),
             ask: Ask::new(Question::End),
+            approval: Approval::new(Instant::now()),
             workspace: Text::default(),
             session: Session::default(),
             desk,
@@ -155,8 +160,22 @@ impl App {
         Some(self.now.saturating_duration_since(since).as_secs())
     }
 
-    /// When the screen changes by itself: with each second of work, and otherwise never.
-    pub(crate) fn next_second(&self) -> Option<Instant> {
+    /// The last frame has reached the terminal.
+    pub(crate) fn written(&mut self) {
+        self.approval.written();
+    }
+
+    /// Whether the terminal has to be told that an approval waits now, or none.
+    pub(crate) fn take_news(&mut self) -> Option<bool> {
+        self.approval.take_news()
+    }
+
+    /// When the screen changes by itself: with each second of work, and when an approval can be
+    /// given.
+    pub(crate) fn next_change(&self) -> Option<Instant> {
+        if self.approval.is_open() {
+            return self.approval.next_change();
+        }
         let since = self.busy_since.filter(|_| self.page == Page::Chat)?;
         Some(since + Duration::from_secs(self.seconds()? + 1))
     }
@@ -165,6 +184,7 @@ impl App {
         let before = self.seconds();
         self.now = now;
         self.changed |= self.page == Page::Chat && self.seconds() != before;
+        self.changed |= self.approval.tick(now);
     }
 
     /// Whether there is work that a key can stop.
@@ -185,6 +205,11 @@ impl App {
         self.looks_around = false;
         if self.page == Page::Ask {
             self.page = Page::Chat;
+        }
+        if self.approval.forget() {
+            self.tell(Told::Hint(
+                "연결이 끊겨 승인에 답할 수 없습니다. 아직 기다리면 다시 연결했을 때 다시 묻습니다",
+            ));
         }
         self.changed = true;
     }
@@ -231,10 +256,17 @@ impl App {
                 ));
             }
             Update::Sessions(entries) => self.listed(entries),
-            Update::Approval(approval::Event::Asked(_)) => self.tell(Told::Hint(
-                "승인을 기다리는 요청이 있습니다. 아직 이 화면에서 답할 수 없으니 Esc로 멈추세요",
-            )),
-            Update::Approval(_) => {}
+            Update::Approval(event) => {
+                if self.approval.take(event) {
+                    // Whoever writes goes on writing, and opens it with Tab.
+                    let writes = self.page == Page::Chat
+                        && (self.chat.has_draft() || self.chat.is_picking());
+                    if !writes && self.page != Page::Ask {
+                        self.approval.show();
+                    }
+                }
+                self.changed = true;
+            }
             Update::OtherBuild => {
                 self.show(Text::default(), Session::default());
                 self.ask(Question::Restart);
@@ -252,6 +284,7 @@ impl App {
         self.busy_since = None;
         self.looks_around = false;
         self.told = None;
+        self.approval.forget();
         self.chat.attached();
         if matches!(self.page, Page::Sessions | Page::Ask) {
             self.page = Page::Chat;
@@ -287,6 +320,7 @@ impl App {
         match input {
             Input::Key(key) if keys::pressed(&key) => self.key(&key),
             Input::Paste(pasted) if self.page == Page::Chat => {
+                self.approval.put_down();
                 let reply = self.chat.paste(&pasted);
                 self.obey(reply);
             }
@@ -302,12 +336,16 @@ impl App {
     fn key(&mut self, key: &KeyEvent) {
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
-        // M3: while an approval is open it takes every key here, before anything else.
         let busy = self.is_busy();
+        // It takes every key but the two that mean the same everywhere.
+        let asked = self.approval.is_open();
+        if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key) {
+            return;
+        }
         if keys::INTERRUPT.is(key) {
             if busy {
                 self.stop();
-            } else if self.page == Page::Chat && self.chat.has_draft() {
+            } else if self.page == Page::Chat && self.chat.has_draft() && !asked {
                 self.chat.clear_draft();
                 self.changed = true;
             } else if leaving {
@@ -363,6 +401,10 @@ impl App {
         let reply = match self.page {
             Page::Chat if keys::SESSIONS.is(key) => Reply::Open(Place::Sessions),
             Page::Chat if keys::DIFF.is(key) => Reply::Open(Place::Diff),
+            Page::Chat if keys::SHOW_APPROVAL.is(key) && self.approval.waits() => {
+                self.approval.show();
+                Reply::Redraw
+            }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
             Page::Diff => self.diff.key(key),
@@ -370,6 +412,43 @@ impl App {
             Page::Ask => return self.answer(key),
         };
         self.obey(reply);
+    }
+
+    /// A key on the page of an approval. Returns whether it is for the page below.
+    fn asked(&mut self, key: &KeyEvent) -> bool {
+        match self.approval.key(key) {
+            Did::Nothing => {}
+            Did::Redraw => self.changed = true,
+            Did::Say(note) => self.say(note),
+            Did::Answer(command) => {
+                self.approve(command);
+            }
+            Did::RefuseAndStop(command) => {
+                if self.approve(command) && self.is_busy() {
+                    self.stop();
+                }
+            }
+            Did::PutDown => {
+                self.approval.put_down();
+                self.changed = true;
+            }
+            Did::Typed if self.page == Page::Chat => {
+                self.approval.put_down();
+                self.changed = true;
+                return true;
+            }
+            Did::Typed => {}
+        }
+        false
+    }
+
+    fn approve(&mut self, answer: Command) -> bool {
+        let sent = self.send(answer);
+        if sent {
+            self.approval.sent();
+            self.changed = true;
+        }
+        sent
     }
 
     fn answer(&mut self, key: &KeyEvent) {
@@ -502,6 +581,14 @@ impl App {
 
     pub(crate) fn draw(&mut self, frame: &mut Frame) {
         self.changed = false;
+        if self.approval.is_open() {
+            self.approval
+                .draw(frame, self.workspace.as_str(), self.note);
+            if !self.colour {
+                theme::without_colour(frame.buffer_mut());
+            }
+            return;
+        }
         let area = frame.area();
         // A low screen is for the conversation, unless the header has something to say.
         let header = self.page != Page::Chat
@@ -515,6 +602,16 @@ impl App {
             ..area
         };
         let below = body.bottom();
+        if self.approval.waits() && body.height > 0 {
+            body.height -= 1;
+            let band = Rect {
+                y: body.bottom(),
+                height: 1,
+                ..body
+            };
+            let in_chat = self.page == Page::Chat;
+            self.approval.draw_band(frame.buffer_mut(), band, in_chat);
+        }
         body.height -= self.draw_told(frame.buffer_mut(), body);
         let seconds = self.seconds();
         let workspace = self.workspace.as_str().split('\n').next();
@@ -542,7 +639,6 @@ impl App {
             Page::Help => self.help.draw(frame, body),
             Page::Ask => self.ask.draw(frame, body),
         }
-        // M3: an approval takes the whole screen here instead, header and hints included.
         let buffer = frame.buffer_mut();
         if header > 0 {
             self.draw_header(buffer, row(area, 0), workspace);

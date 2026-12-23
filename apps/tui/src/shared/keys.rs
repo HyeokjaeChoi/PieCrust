@@ -4,7 +4,7 @@
 //! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`. `?`,
 //! `[` and `]` are the same in both. Raw mode turns off the terminal's own meaning of Ctrl+S.
 //!
-//! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval in M3 and must not agree to anything elsewhere.
+//! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval and must not agree to anything elsewhere.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -71,6 +71,15 @@ pub(crate) const HELP: Key = key(
 pub(crate) const REPAINT: Key = key("Ctrl+L", "다시 그리기", &[(KeyCode::Char('l'), CTRL)]);
 pub(crate) const OLDER: Key = key("Ctrl+P", "이전 입력", &[(KeyCode::Char('p'), CTRL)]);
 pub(crate) const NEWER: Key = key("Ctrl+N", "다음 입력", &[(KeyCode::Char('n'), CTRL)]);
+/// Only on the page of an approval.
+pub(crate) const APPROVE: Key = key("Ctrl+Y", "승인", &[(KeyCode::Char('y'), CTRL)]);
+pub(crate) const REFUSE: Key = key("Ctrl+N", "거부", &[(KeyCode::Char('n'), CTRL)]);
+pub(crate) const REFUSE_AND_STOP: Key = key(
+    "Ctrl+X",
+    "거부하고 작업 중단",
+    &[(KeyCode::Char('x'), CTRL)],
+);
+pub(crate) const SHOW_APPROVAL: Key = key("Tab", "승인 보기", &[(KeyCode::Tab, NONE)]);
 pub(crate) const PICK: Key = key("Ctrl+O", "기록 펼치기·복사", &[(KeyCode::Char('o'), CTRL)]);
 /// Bound with Alt as well, for terminals that keep the plain key for themselves.
 pub(crate) const PAGE_UP: Key = key(

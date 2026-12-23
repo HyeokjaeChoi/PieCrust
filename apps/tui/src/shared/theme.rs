@@ -25,6 +25,10 @@ pub(crate) const HUNK: Style = ACCENT;
 /// What PieCrust itself says in the conversation. It starts in the first column, where nothing
 /// from the session can be.
 pub(crate) const OURS: Style = Style::new().add_modifier(Modifier::REVERSED);
+/// An approval. Nothing else fills a whole row like this.
+pub(crate) const BAND: Style = Style::new()
+    .add_modifier(Modifier::REVERSED)
+    .add_modifier(Modifier::BOLD);
 pub(crate) const OURS_LABEL: &str = " PieCrust 알림 ";
 pub(crate) const OURS_BESIDE: &str = " ";
 
@@ -41,7 +45,7 @@ pub(crate) const ELLIPSIS: &str = "…";
 pub(crate) const TEXT_WIDTH: u16 = 100;
 /// A lower screen shows the conversation without a header.
 pub(crate) const HEADER_FROM: u16 = 16;
-/// A narrower screen shows a diff without line numbers.
+/// A narrower screen shows a diff without line numbers, and puts a value below its name.
 pub(crate) const NUMBERS_FROM: u16 = 60;
 
 /// Columns left of the text of an item, and of a quote.

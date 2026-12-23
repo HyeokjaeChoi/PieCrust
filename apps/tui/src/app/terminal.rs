@@ -19,7 +19,7 @@ use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event as Inp
 use crossterm::style::{Print, ResetColor};
 use crossterm::terminal::{
     BeginSynchronizedUpdate, DisableLineWrap, EnableLineWrap, EndSynchronizedUpdate,
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    EnterAlternateScreen, LeaveAlternateScreen, SetTitle, disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{execute, queue};
 use piecrust_client::{Desk, Link, Open, State, Update};
@@ -48,6 +48,11 @@ pub(crate) enum Message {
 /// so leaving puts back what was set before, and does not turn it off.
 const WHEEL_SENDS_ARROWS: &str = "\u{1b}[?1007s\u{1b}[?1007h";
 const WHEEL_AS_BEFORE: &str = "\u{1b}[?1007r";
+
+const BELL: &str = "\u{7}";
+/// Keeps the title of the window, and puts it back. A terminal that cannot ignores both.
+const KEEP_TITLE: &str = "\u{1b}[22;2t";
+const TITLE_AS_BEFORE: &str = "\u{1b}[23;2t";
 
 /// Whether the terminal is ours to write to, and to restore.
 static ENTERED: AtomicBool = AtomicBool::new(false);
@@ -138,7 +143,7 @@ pub(crate) fn drive(
     let mut writing = false;
     let mut status = None;
     while status.is_none() && !app.is_done() {
-        let first = match app.next_second() {
+        let first = match app.next_change() {
             Some(at) => match messages.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Disconnected) => break,
                 first => first.ok(),
@@ -154,7 +159,10 @@ pub(crate) fn drive(
                 Message::Input(input) => app.input(input),
                 Message::Update(update) => app.update(update),
                 Message::Lost => app.link_lost(),
-                Message::Written => writing = false,
+                Message::Written => {
+                    writing = false;
+                    app.written();
+                }
                 Message::Stop(code) => status = Some(code),
             }
         }
@@ -170,6 +178,12 @@ pub(crate) fn drive(
         terminal.draw(|frame| app.draw(frame))?;
         if let Some(text) = app.take_copied() {
             queue!(bytes.clone(), CopyToClipboard::to_clipboard_from(text))?;
+        }
+        // The title has no word of the request: the system may show it anywhere.
+        match app.take_news() {
+            Some(true) => queue!(bytes.clone(), SetTitle("승인 대기 - PieCrust"), Print(BELL))?,
+            Some(false) => queue!(bytes.clone(), SetTitle("PieCrust"))?,
+            None => {}
         }
         queue!(bytes.clone(), EndSynchronizedUpdate)?;
         // There is room: the last frame is written.
@@ -222,6 +236,7 @@ fn enter() -> io::Result<()> {
         // A terminal may draw a character wider than we count. It then stays in its row, and
         // cannot reach the columns of the next one that are ours.
         DisableLineWrap,
+        Print(KEEP_TITLE),
         Print(WHEEL_SENDS_ARROWS)
     )
 }
@@ -264,6 +279,7 @@ fn restore() {
         ResetColor,
         DisableBracketedPaste,
         Print(WHEEL_AS_BEFORE),
+        Print(TITLE_AS_BEFORE),
         EnableLineWrap,
         Show,
         LeaveAlternateScreen

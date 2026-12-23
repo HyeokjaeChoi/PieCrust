@@ -202,7 +202,7 @@ fn cp12_gui_crash_of_the_session_process_loses_the_conversation() -> Tried {
     ui.say("첫 질문");
     ui.until_shows("첫 답입니다");
     ui.write("쓰던 글");
-    home.kill_sessions()?;
+    home.kill_sessions("첫 답입니다")?;
     ui.until_shows("연결 끊김");
     ui.click("button", "다시 연결");
     ui.until("connected again", |ui| {

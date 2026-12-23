@@ -1,5 +1,5 @@
 //! A question about the session. The answer that changes nothing is picked at first, so that a key
-//! that was held down agrees to nothing. The approvals of M3 are not asked here.
+//! that was held down agrees to nothing. The approvals of the agent are not asked here.
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;

@@ -142,9 +142,10 @@ fn sequences(raw: &[u8]) -> Vec<String> {
     found
 }
 
-/// Colours, places, clearing, and setting, keeping and restoring modes. Nothing carries text.
-const HARMLESS: [&str; 7] = [
-    "CSI H", "CSI J", "CSI h", "CSI l", "CSI m", "CSI r", "CSI s",
+/// Colours, places, clearing, and setting, keeping and restoring modes and the title. Nothing
+/// carries text.
+const HARMLESS: [&str; 8] = [
+    "CSI H", "CSI J", "CSI h", "CSI l", "CSI m", "CSI r", "CSI s", "CSI t",
 ];
 
 #[test]
@@ -194,6 +195,44 @@ fn cp10_hostile_text_reaches_the_terminal_as_an_escape_sequence() {
     for sequence in sequences(&raw) {
         assert!(HARMLESS.contains(&sequence.as_str()), "{sequence}");
     }
+}
+
+#[test]
+fn cp13_waiting_approval_is_not_announced_or_its_title_says_what_it_is() {
+    let mut shell = replay(&["approval"]);
+    shell.until("the question", |screen| {
+        let rows: Vec<String> = screen.rows(0, 80).collect();
+        rows[0].starts_with(" PieCrust 승인 · git push") && screen.cell(0, 79).unwrap().inverse()
+    });
+    // Every question gets its own. A key that comes with the first frame is not for it.
+    let refuse = |shell: &mut Shell, text| {
+        shell.until("a question that can be answered", |screen| {
+            let rows: Vec<String> = screen.rows(0, 80).collect();
+            let at = rows.iter().position(|row| row.starts_with("  Ctrl+Y"));
+            let opened = |at| !screen.cell(u16::try_from(at).unwrap(), 2).unwrap().dim();
+            screen.contents().contains(text) && at.is_some_and(opened)
+        });
+        shell.write("\u{e}");
+    };
+    for text in ["48213", "new.example.net"] {
+        refuse(&mut shell, text);
+    }
+    // The longest one goes on below the screen.
+    shell.until_shows("/opt/example-docker/2.4.1/bin/docker");
+    shell.write("\u{1b}[6~\u{1b}[6~");
+    refuse(&mut shell, "한 번만 실행합니다");
+    shell.until("no question", |screen| {
+        let text = screen.contents();
+        text.matches("지어낸 결과: Refused").count() == 3 && !text.contains("PieCrust 승인")
+    });
+    shell.write("\u{4}");
+    let (status, raw) = shell.ended();
+    assert_eq!(status, "0");
+    let raw = String::from_utf8(raw).unwrap();
+    let count = |text: &str| raw.matches(text).count();
+    assert_eq!(count("\u{1b}]0;승인 대기 - PieCrust\u{7}\u{7}"), 3);
+    // The title of before comes back.
+    assert_eq!((count("\u{1b}[22;2t"), count("\u{1b}[23;2t")), (1, 1));
 }
 
 #[test]

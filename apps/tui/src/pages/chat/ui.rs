@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use super::layout::{Part, Row};
 use super::model::{Chat, draft_width};
 use crate::shared::keys::Key;
-use crate::shared::text::{indent, paint, paint_clipped, paint_wrapped, row};
+use crate::shared::text::{indent, paint, paint_clipped, paint_rule, paint_wrapped, row};
 use crate::shared::{keys, theme};
 
 /// What the page says where the conversation cannot speak for itself.
@@ -64,8 +64,6 @@ impl Chat {
         let buffer = frame.buffer_mut();
         self.draw_transcript(buffer, transcript, session, about);
         self.draw_divider(buffer, row(area, above), session, about.seconds);
-        // M3: while there is a draft, a waiting approval takes one reversed row here, from
-        // column 0 on.
 
         let input = |at| row(area, above + 1 + at);
         paint(buffer, input(0), theme::PROMPT, theme::USER);
@@ -104,14 +102,7 @@ impl Chat {
         session: &Session,
         seconds: Option<u64>,
     ) {
-        for x in area.left()..area.right() {
-            let cell = Rect {
-                x,
-                width: 1,
-                ..area
-            };
-            paint(buffer, cell, theme::RULE, theme::QUIET);
-        }
+        paint_rule(buffer, area);
         let (state, style) = match session.turn() {
             Turn::Idle => ("", theme::PLAIN),
             Turn::Waiting => ("시작하는 중", theme::BUSY),

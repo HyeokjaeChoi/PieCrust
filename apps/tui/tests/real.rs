@@ -19,6 +19,10 @@ type Tried = Result<(), Box<dyn Error>>;
 
 const ESC: &str = "\u{1b}";
 const CTRL_D: &str = "\u{4}";
+const CTRL_N: &str = "\u{e}";
+const CTRL_Y: &str = "\u{19}";
+const CTRL_HOME: &str = "\u{1b}[1;5H";
+const PAGE_DOWN: &str = "\u{1b}[6~";
 const CTRL_S: &str = "\u{13}";
 const CTRL_T: &str = "\u{14}";
 const DOWN: &str = "\u{1b}[B";
@@ -116,6 +120,82 @@ fn cp12_user_cannot_work_with_the_agent_in_the_terminal() -> Tried {
     Ok(())
 }
 
+/// Answers the question on the screen when it takes a yes. A key that comes with the first frame
+/// is not for it.
+fn answer(shell: &mut Shell, key: &str) {
+    let counts = |screen: &vt100::Screen| {
+        let rows: Vec<String> = screen.rows(0, 80).collect();
+        let at = rows.iter().position(|row| row.starts_with("  Ctrl+Y"));
+        // The label is no longer dim.
+        at.is_some_and(|at| !screen.cell(u16::try_from(at).unwrap(), 2).unwrap().dim())
+    };
+    shell.until("the yes opens", counts);
+    shell.write(key);
+}
+
+#[test]
+fn cp13_push_or_host_command_does_not_wait_for_the_answer_in_the_terminal() -> Tried {
+    let host = |program, arguments| {
+        let input = format!(
+            r#"{{"program":"{program}","arguments":[{arguments}],"directory":"workspace"}}"#
+        );
+        Reply::Message(vec![Block::tool("host_command", input)])
+    };
+    let home = RealHome::new([
+        bash("git commit -q --allow-empty -m next && git push origin main 2>&1"),
+        host("touch", r#""../ran","a b""#),
+        host("touch", r#""../refused""#),
+        host("sh", r#""-c","echo > ../running; sleep 600""#),
+        says("다음 일을 합니다"),
+    ])?;
+    let Some(home) = home else { return Ok(()) };
+    let _github = home.on_github()?;
+    let [old, _] = home.main()?;
+    let mut shell = start(&home, &[])?;
+    shell.until_shows("새 대화입니다");
+    shell.write("push하고 나서 밖에서도 해 줘\r");
+    shell.until_shows("이 branch를 새 commit으로 옮길까요?");
+    let [server, new] = home.main()?;
+    assert_eq!(server, old, "before the yes");
+    for text in ["PieCrust 승인 · git push", old.trim(), new.trim()] {
+        shell.until_shows(text);
+    }
+    answer(&mut shell, CTRL_Y);
+
+    // The next question comes over the news of the last one.
+    shell.until_shows("샌드박스 밖에서 이 명령을 실행할까요?");
+    assert_eq!(home.main()?, [new.clone(), new]);
+    shell.until_shows("인수 2/2");
+    assert!(!home.path().join("ran").exists(), "before the yes");
+    shell.write(PAGE_DOWN);
+    answer(&mut shell, CTRL_Y);
+    shell.until_shows("../refused");
+    assert!(home.path().join("ran").exists());
+    assert!(home.workspace().join("a b").exists());
+    answer(&mut shell, CTRL_N);
+    shell.until_shows("sleep 600");
+    shell.write(PAGE_DOWN);
+    answer(&mut shell, CTRL_Y);
+    shell.until_shows("시간 제한이 없으니");
+    // The second that it works goes on, so there is always another frame.
+    let running = home.path().join("running");
+    shell.until("the command runs", |_| running.exists());
+    shell.write(ESC);
+    shell.until_shows("끝내는 중 · 호스트 명령");
+    shell.until("the run stopped", |screen| {
+        !screen.contents().contains("작업 중") && !screen.contents().contains("멈추는 중")
+    });
+    assert!(!home.path().join("refused").exists());
+    shell.write(CTRL_HOME);
+    shell.until_shows("승인함 · git push · main");
+    shell.write(PAGE_DOWN);
+    shell.until_shows("거부함 · 호스트 명령");
+    shell.write("계속\r");
+    shell.until_shows("다음 일을 합니다");
+    end(shell);
+    Ok(())
+}
+
 #[test]
 fn cp12_killed_ui_takes_the_run_with_it_or_cannot_be_reopened() -> Tried {
     let home = RealHome::new([
@@ -154,7 +234,7 @@ fn cp12_crash_of_the_session_process_loses_the_conversation() -> Tried {
     shell.until_shows("첫 답입니다");
     shell.write("쓰던 글");
     shell.until_shows("쓰던 글");
-    home.kill_sessions()?;
+    home.kill_sessions("첫 답입니다")?;
     shell.until_shows("연결 끊김");
     // What was typed stays, and Enter only connects.
     shell.write("\r");

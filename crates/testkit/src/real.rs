@@ -11,10 +11,13 @@ use std::io::{self, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use piecrust_client::Config;
 use piecrust_protocol::Places;
 
+use crate::anthropic::PATIENCE;
 use crate::place::GITHUB;
 use crate::{FakeAnthropic, FakeGitHub, Fate, Reply, SERVER};
 
@@ -131,8 +134,30 @@ impl RealHome {
         Ok(copy)
     }
 
-    /// Every session process of this home is gone at once, as after a crash.
-    pub fn kill_sessions(&self) -> io::Result<()> {
+    /// Every session process of this home is gone at once, as after a crash, but not before it has
+    /// written down a conversation with this text. That comes a little after a UI shows it.
+    pub fn kill_sessions(&self, kept: &str) -> io::Result<()> {
+        let written = || -> io::Result<bool> {
+            let sessions = fs::read_dir(Places::new(&self.home).sessions())?;
+            let views = sessions
+                .flatten()
+                .map(|session| session.path().join("view.json"));
+            // One that is not there yet has no text.
+            Ok(views
+                .filter_map(|view| fs::read_to_string(view).ok())
+                .any(|view| view.contains(kept)))
+        };
+        let until = Instant::now() + PATIENCE;
+        while !written()? {
+            if Instant::now() > until {
+                return Err(io::Error::other("the conversation is not kept"));
+            }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a file does not say when it changes"
+            )]
+            thread::sleep(Duration::from_millis(20));
+        }
         #[expect(clippy::disallowed_methods, reason = "a test kills what it started")]
         let killed = Command::new("/usr/bin/pkill")
             // The name of the home is in no other command line.
