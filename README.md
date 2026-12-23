@@ -2,7 +2,7 @@
 
 샌드박스 안에서 도는 코딩 에이전트에 터미널과 GUI 화면을 붙이는 프로젝트다. 무엇을 왜 만드는지는 [마스터플랜](docs/master-plan.md)에 있다.
 
-**아직 쓸 수 있는 것은 없다.** 지금 있는 것은 경로와 도메인을 판정할 순수 crate 하나의 자리와 그것을 지키는 게이트뿐이다. 실행 파일은 없다.
+**아직 쓸 수 있는 것은 없다.** 샌드박스 안에서 pi를 돌리는 세션 프로세스와, 화면이 거기 붙고 떨어지는 길까지 macOS에서 된다. 화면은 아직 없다.
 
 ## 빌드
 
@@ -15,6 +15,8 @@ corepack enable; pnpm install --frozen-lockfile --prod   # 계약 테스트가 �
 git config core.hooksPath .githooks            # commit과 push 전에 게이트를 돌린다
 scripts/gate.sh full
 ```
+
+화면은 자기 옆에 있는 `piecrust-session`을 띄운다. `cargo run -p <화면>`은 그것을 빌드하지 않으므로 먼저 `cargo build --workspace`로 전부 빌드한다. 없으면 화면이 이 명령을 알려 준다.
 
 `PATH`에서 Homebrew의 cargo가 앞에 있으면 `rust-toolchain.toml`은 조용히 무시된다. `gate.sh`는 고정한 버전을 직접 찾아 쓰고, 다르면 멈춘다.
 
