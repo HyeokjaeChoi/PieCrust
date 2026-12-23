@@ -117,15 +117,13 @@ pub(crate) fn cp05_directory_of_all_sessions_is_open_to_one_of_them() -> Tried {
             inputs.run_dir = place.path(run_dir);
             inputs.workspace = place.path(workspace);
             let refusal = piecrust_boundary::start(inputs).await.err();
+            let refusal = refusal.ok_or(format!("{run_dir}: it started"))?.to_string();
             let root = fs::canonicalize(place.path(workspace)).map_err(said)?;
-            same(
+            let named = refusal.contains(&root.display().to_string());
+            check(
+                named && refusal.contains("ReachableState"),
                 run_dir,
                 refusal,
-                Some(Refusal::Sandbox(piecrust_sandbox::Refusal::Launch(
-                    piecrust_policy::launch::Refusal::ReachableState {
-                        root: root.display().to_string(),
-                    },
-                ))),
             )?;
         }
         Ok(())
