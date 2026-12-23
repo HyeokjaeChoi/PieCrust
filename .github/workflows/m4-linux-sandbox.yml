@@ -1,0 +1,37 @@
+# Temporary: the bench for branch m4/linux-sandbox. Goes away before the branch is finished.
+name: m4-linux-sandbox
+
+on:
+  push:
+    branches: [m4/linux-sandbox]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m4-linux-sandbox
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-nextest@0.9.154
+          fallback: none
+      - run: uname -a; ls -l /usr/bin/bwrap; bwrap --version; git --version; ls /etc/apparmor.d | grep -i bwrap || true
+      - run: cargo nextest run --locked -p piecrust-sandbox --success-output never
