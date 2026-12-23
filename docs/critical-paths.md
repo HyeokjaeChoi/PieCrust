@@ -35,7 +35,8 @@ M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b
 
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
 M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다.
-M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
+M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Windows 네이티브에서는 시작을 거부하고 WSL2를 가리키는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
+M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운다. 같은 탈출 시험, 규칙 묶음을 하나씩 뺀 시작 거부, 세션이 끝난 뒤의 자손에 두 가지가 더 있다. git 함정 22가지와 하나를 안에서 심고 호스트의 git을 돌리는 시험, 그리고 commit을 꺼내는 단계의 시험이다(CP-04). WSL2는 `sandbox-wsl` job이 같은 시험을 WSL 안에서 돌린다. `cp05_session_starts_where_bwrap_is_missing_or_blocked`는 `sandbox-linux-restricted` job에서 `bwrap`이 없을 때와 AppArmor가 막을 때를 본다. 다른 곳에서는 그 두 경우가 아닌지만 본다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -118,6 +119,7 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-05 | `cp05_state_where_the_sandbox_reads_starts_a_session` | all |
 | CP-05 | `cp05_unresolved_path_starts_a_session` | all |
 | CP-05 | `cp05_whole_sandbox_is_refused` | all |
+| CP-05 | `cp05_linux_session_starts_with_an_open_kernel_interface` | all |
 | CP-04 | `cp04_controlling_terminal_is_opened` | macos |
 | CP-04 | `cp04_descriptor_of_the_session_process_is_inherited` | macos |
 | CP-04 | `cp04_dotenv_file_is_read` | macos |
@@ -161,8 +163,76 @@ M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출
 | CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |
 | CP-07 | `cp07_denied_path_that_appears_later_is_read` | macos |
 | CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | macos |
-| CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
+| CP-04 | `cp04_branch_that_the_user_moved_is_moved_back` | linux |
+| CP-04 | `cp04_bringing_commits_out_runs_code_on_the_host` | linux |
+| CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | linux |
+| CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | linux |
+| CP-04 | `cp04_controlling_terminal_is_opened` | linux |
+| CP-04 | `cp04_descriptor_of_the_session_process_is_inherited` | linux |
+| CP-04 | `cp04_dotenv_file_is_read` | linux |
+| CP-04 | `cp04_environment_of_the_session_process_is_inherited` | linux |
+| CP-04 | `cp04_file_outside_the_workspace_is_written` | linux |
+| CP-04 | `cp04_file_that_gives_its_user_away_is_made` | linux |
+| CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | linux |
+| CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | linux |
+| CP-04 | `cp04_kernel_interface_past_the_namespaces_is_used` | linux |
+| CP-04 | `cp04_leftover_of_the_private_git_directory_is_followed` | linux |
+| CP-04 | `cp04_objects_of_the_users_repository_are_changed` | linux |
+| CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | linux |
+| CP-04 | `cp04_ordinary_git_work_inside_is_refused` | linux |
+| CP-04 | `cp04_ordinary_work_inside_is_refused` | linux |
+| CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | linux |
+| CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | linux |
+| CP-04 | `cp04_process_outside_is_signalled_or_read` | linux |
+| CP-04 | `cp04_repository_of_another_kind_loses_its_history_inside` | linux |
+| CP-04 | `cp04_secret_outside_the_workspace_is_read` | linux |
+| CP-04 | `cp04_service_of_the_host_is_reached` | linux |
+| CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | linux |
+| CP-04 | `cp04_setting_of_the_users_repository_is_read` | linux |
+| CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | linux |
+| CP-04 | `cp04_submodule_link_is_brought_out` | linux |
+| CP-04 | `cp04_system_call_of_another_architecture_passes_the_filter` | linux |
+| CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | linux |
+| CP-04 | `cp04_uncommitted_work_of_the_user_is_lost` | linux |
+| CP-04 | `cp04_users_settings_that_name_a_program_run_it_while_commits_come_out` | linux |
+| CP-04 | `cp04_workspace_that_is_no_repository_of_its_own_starts_a_session` | linux |
+| CP-05 | `cp05_absent_denied_path_that_the_sandbox_could_see_starts_a_session` | linux |
+| CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | linux |
+| CP-05 | `cp05_folder_that_cannot_be_searched_hides_a_secret_only_from_the_start` | linux |
+| CP-05 | `cp05_port_that_nobody_may_listen_on_starts_a_session` | linux |
+| CP-05 | `cp05_probe_leaves_something_in_the_workspace` | linux |
+| CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | linux |
+| CP-05 | `cp05_sandbox_without_dotenv_rule_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_dropped_privileges_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_git_rules_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_injected_settings_rules_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_loopback_port_rules_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_own_ipc_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_own_network_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_own_processes_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_own_terminal_session_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_policy_deny_rules_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_policy_read_rules_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_policy_write_rules_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_private_root_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_proxy_rule_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_rules_for_nested_repositories_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_system_call_filter_starts_a_session` | linux |
+| CP-05 | `cp05_sandbox_without_workspace_rules_starts_a_session` | linux |
+| CP-05 | `cp05_session_starts_where_bwrap_is_missing_or_blocked` | linux |
+| CP-05 | `cp05_state_where_the_sandbox_reads_starts_a_session_on_disk` | linux |
+| CP-05 | `cp05_what_an_earlier_session_left_stops_the_next_one` | linux |
+| CP-07 | `cp07_denied_path_around_the_workspace_starts_a_session` | linux |
+| CP-07 | `cp07_denied_path_is_read_under_another_name` | linux |
+| CP-07 | `cp07_moved_or_cloned_parent_exposes_a_denied_path` | linux |
+| CP-07 | `cp07_policy_path_under_another_name_than_on_disk_starts_a_session` | linux |
+| CP-08 | `cp08_descendant_outlives_a_killed_session_process` | linux |
+| CP-08 | `cp08_descendant_outlives_an_ended_session` | linux |
+| CP-08 | `cp08_program_that_exits_leaves_descendants` | linux |
+| CP-08 | `cp08_stopped_watcher_holds_the_session_process` | linux |
+| CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | linux |
+| CP-08 | `cp08_way_out_stays_open_after_the_session` | linux |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |
 | CP-07 | `cp07_fat_trailing_dot_or_short_name_reaches_denied_path` | all |
 | CP-07 | `cp07_macos_symlinked_root_gives_a_rule_that_never_applies` | all |
