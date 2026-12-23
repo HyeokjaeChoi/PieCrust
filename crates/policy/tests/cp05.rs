@@ -8,7 +8,7 @@ use std::num::NonZeroU16;
 
 use piecrust_policy::Policy;
 use piecrust_policy::launch::{
-    Check, Observed, Outcome, REPORT_LIMIT, Refusal, ReportError, decide,
+    Check, Observed, Outcome, REPORT_LIMIT, Refusal, ReportError, check_places, decide,
 };
 use piecrust_policy::path::{PathError, PathFlavor};
 
@@ -409,6 +409,86 @@ fn cp05_program_where_the_sandbox_writes_starts_a_session() -> Fixture {
         };
         assert_eq!(refusal(&listing, &observed), None, "{program}");
     }
+    Ok(())
+}
+
+#[test]
+fn cp05_program_around_a_place_the_sandbox_writes_starts_a_session() -> Fixture {
+    // Code inside would change a part of the program, and the next session or the user would
+    // run it.
+    let listing = policy(
+        PathFlavor::MacOs,
+        "read_paths = [\"/opt/node/share\"]\nwrite_paths = [\"/opt/node/lib/modules\"]",
+    )?;
+    let report = format!("policy-read=done\npolicy-read=done\npolicy-write=done\n{WHOLE}");
+    let base = observed(report.as_bytes())?;
+    let session = "/Applications/PieCrust/piecrust-session";
+    for (observed, root) in [
+        (
+            Observed {
+                executables: &[session, "/opt/node"],
+                ..base
+            },
+            "/opt/node/lib/modules",
+        ),
+        (
+            Observed {
+                pi: "/Opt/Node/lib",
+                ..base
+            },
+            "/opt/node/lib/modules",
+        ),
+        (
+            Observed {
+                executables: &[session, "/Users/me/tools"],
+                workspace: "/Users/me/tools/work",
+                git_dir: "/Users/me/tools/work/.git",
+                ..base
+            },
+            "/Users/me/tools/work",
+        ),
+    ] {
+        let program = if observed.pi == base.pi {
+            observed.executables[1]
+        } else {
+            observed.pi
+        };
+        assert_eq!(
+            refusal(&listing, &observed),
+            Some(Refusal::WritableProgram {
+                program: program.to_owned(),
+                root: root.to_owned(),
+            })
+        );
+    }
+    // The twins: the program around a place that is only read, and beside the writable one.
+    for program in ["/opt/node/share", "/opt/node/bin/node", "/opt/node/lib/a"] {
+        let observed = Observed {
+            executables: &[program],
+            ..base
+        };
+        assert_eq!(refusal(&listing, &observed), None, "{program}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cp05_places_are_judged_only_with_a_probe_report() -> Fixture {
+    // The probe runs a program. Where that program lies has to be known before.
+    let policy = empty()?;
+    let base = observed(b"")?;
+    assert_eq!(check_places(&policy, &base), Ok(()));
+    let observed = Observed {
+        executables: &["/Users/me/work/piecrust-inside"],
+        ..base
+    };
+    assert_eq!(
+        check_places(&policy, &observed),
+        Err(Refusal::WritableProgram {
+            program: "/Users/me/work/piecrust-inside".to_owned(),
+            root: "/Users/me/work".to_owned(),
+        })
+    );
     Ok(())
 }
 

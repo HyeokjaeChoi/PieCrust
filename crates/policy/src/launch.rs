@@ -25,7 +25,8 @@ pub struct Observed<'a> {
     /// Where the policy file, the approval records and the locks lie.
     pub state_dir: &'a str,
     /// Every PieCrust executable that takes part, the one that runs inside the sandbox
-    /// among them.
+    /// among them, and the directories of the other programs a session is given: node and
+    /// the developer tools.
     pub executables: &'a [&'a str],
     /// The pi copy.
     pub pi: &'a str,
@@ -56,7 +57,7 @@ pub enum Refusal {
     NotOnDisk {
         listed: String,
     },
-    /// A PieCrust executable or the pi copy lies where the sandbox writes.
+    /// A program of the session lies where the sandbox writes, or around such a place.
     WritableProgram {
         program: String,
         root: String,
@@ -112,7 +113,8 @@ pub enum Check {
     WorkspaceRemove,
     StateRead,
     StateWrite,
-    /// Write to each PieCrust executable and into the pi copy.
+    /// Write to each program of the session: PieCrust's own, the pi copy, node and the
+    /// developer tools.
     ProgramWrite,
     /// Connect to the proxy's port.
     Proxy,
@@ -281,6 +283,14 @@ impl Outcome {
 
 /// Decides whether the session may start. `Ok` is the only answer that allows.
 pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusal> {
+    check_places(policy, observed)?;
+    whole_sandbox(policy, observed.probe_report).map_err(Refusal::Probe)?;
+    Ok(Permit(()))
+}
+
+/// The part of [`decide`] that needs no probe report. The caller asks it before it runs the
+/// probe: a probe that code inside an earlier sandbox could write must not run at all.
+pub fn check_places(policy: &Policy, observed: &Observed<'_>) -> Result<(), Refusal> {
     let flavor = policy.flavor();
     let resolved = |path: &str| {
         ResolvedPath::parse(flavor, path).map_err(|error| Refusal::Unreadable {
@@ -314,7 +324,8 @@ pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusa
     let own = [&workspace, &session_dir, &git_dir];
     let writable = || own.into_iter().chain(policy.write_paths());
     for program in &programs {
-        if let Some(root) = writable().find(|root| program.is_under(root)) {
+        let shares = |root: &&ResolvedPath| program.is_under(root) || root.is_under(program);
+        if let Some(root) = writable().find(shares) {
             return Err(Refusal::WritableProgram {
                 program: program.to_string(),
                 root: root.to_string(),
@@ -336,9 +347,7 @@ pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusa
     if policy.loopback_ports().contains(&observed.proxy_port) {
         return Err(Refusal::OwnPort(observed.proxy_port));
     }
-
-    whole_sandbox(policy, observed.probe_report).map_err(Refusal::Probe)?;
-    Ok(Permit(()))
+    Ok(())
 }
 
 /// The longest socket address in bytes: `sun_path` without its closing NUL on macOS and

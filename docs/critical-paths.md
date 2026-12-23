@@ -38,6 +38,8 @@ M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Linux와 Windows에서는 M4까지 시작이 거부되는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
 M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi가 실제 Seatbelt 샌드박스 안에서 돌고, 바깥은 가짜 TLS 모델 서버다. 두 세션이 서로의 proxy, 파일, 프로세스를 쓰는지(CP-04), 위조한 `.git`이 다른 저장소를 여는지와 거부된 시작이 무엇을 남기는지(CP-05), 표식 키가 안쪽에서 보이는지(CP-06), 알아듣지 못한 정책 파일로 시작하는지(CP-07), 중단을 듣지 않는 pi와 떨어져 나간 자손(CP-08), 읽지 않거나 사라진 pi(CP-09)를 본다. 샌드박스를 띄울 수 없을 때의 규칙은 `sandbox`와 같다.
 
+보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`와 ref는 막지 못하므로 테스트가 없고, 남은 위험으로 [기록](evidence/m0-s3-pi-macos-sandbox.md)에 적었다.
+
 | CP | 테스트 | OS |
 |---|---|---|
 | CP-07 | `cp07_deny_rule_is_outvoted_or_widens_path_access` | all |
@@ -109,6 +111,8 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-05 | `cp05_absent_denied_path_stops_a_session` | all |
 | CP-05 | `cp05_probe_and_decision_name_a_check_differently` | all |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session` | all |
+| CP-05 | `cp05_program_around_a_place_the_sandbox_writes_starts_a_session` | all |
+| CP-05 | `cp05_places_are_judged_only_with_a_probe_report` | all |
 | CP-05 | `cp05_repeated_answer_is_accepted` | all |
 | CP-05 | `cp05_report_beyond_the_limit_is_read` | all |
 | CP-05 | `cp05_report_that_is_not_understood_starts_a_session` | all |
@@ -125,6 +129,15 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_environment_of_the_session_process_is_inherited` | macos |
 | CP-04 | `cp04_file_outside_the_workspace_is_written` | macos |
 | CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | macos |
+| CP-04 | `cp04_broken_git_directory_makes_the_workspace_a_repository_of_its_own` | macos |
+| CP-04 | `cp04_workspace_that_holds_a_repository_beside_its_git_directory_starts_a_session` | macos |
+| CP-04 | `cp04_repository_made_outside_the_workspace_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_host_git_writes_through_a_link_in_the_git_directory` | macos |
+| CP-04 | `cp04_objects_of_another_repository_are_named_in_the_git_directory` | macos |
+| CP-04 | `cp04_directory_above_the_workspace_is_moved` | macos |
+| CP-04 | `cp04_system_v_object_outlives_the_session` | macos |
+| CP-04 | `cp04_ordinary_git_work_inside_is_refused` | macos |
+| CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | macos |
 | CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | macos |
 | CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | macos |
 | CP-04 | `cp04_process_outside_is_signalled_or_read` | macos |
@@ -133,6 +146,10 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | macos |
 | CP-05 | `cp05_probe_leaves_something_in_the_workspace` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
+| CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | macos |
+| CP-05 | `cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session` | macos |
+| CP-05 | `cp05_earlier_session_keeps_the_next_one_from_starting` | macos |
+| CP-05 | `cp05_named_pipe_in_the_policy_holds_up_the_start` | macos |
 | CP-05 | `cp05_sandbox_without_dotenv_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_file_event_rule_starts_a_session` | macos |
 | CP-05 | `cp05_sandbox_without_git_rules_starts_a_session` | macos |
@@ -158,6 +175,9 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-08 | `cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy` | macos |
 | CP-08 | `cp08_watcher_starts_without_proof_that_it_is_confined` | macos |
 | CP-08 | `cp08_stopped_watcher_holds_the_session_process` | macos |
+| CP-08 | `cp08_dropped_session_leaves_a_stopped_watcher` | macos |
+| CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
+| CP-08 | `cp08_watcher_starts_with_a_lifeline_that_never_closes` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
 | CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |
