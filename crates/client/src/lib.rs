@@ -25,6 +25,9 @@
 //! Dropping [`Link::commands`] and [`Link::updates`], or dying, leaves the session: its process
 //! finishes what runs and ends by itself. [`Command::End`] ends it at once.
 //!
+//! A command takes a moment to reach the session process. A UI that wants to exit after one waits
+//! until it comes back: as [`Update::Event`], or as `Turn::Ended`.
+//!
 //! The session process is a process of its own. It starts from the program `piecrust-session`
 //! beside the UI, outlives the UI, and serves any number of UIs up to eight. Which one started
 //! it makes no difference.

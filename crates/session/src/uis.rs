@@ -6,6 +6,7 @@
 
 use std::future::pending;
 use std::io;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -332,12 +333,16 @@ async fn converse(
             }
         }
     };
-    tokio::select! {
+    let mut reading = pin!(reading);
+    let written = tokio::select! {
         // Reading comes first, so that `back` has its message before the end is written.
         biased;
-        () = reading => {}
-        // An error means that the UI is gone.
-        done = writing => drop::<io::Result<()>>(done),
+        () = &mut reading => return,
+        written = writing => written,
+    };
+    // The UI is gone. What it said last still counts: a prompt, or that the session shall end.
+    if written.is_err() {
+        reading.await;
     }
 }
 
