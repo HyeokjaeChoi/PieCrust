@@ -328,8 +328,8 @@ fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
     };
-    // The system takes the runner's `DYLD_*` variable away from a shell, so the process that
-    // the shell becomes can harden itself although it has the harness's threads.
+    // The process that the shell becomes has the harness's threads, so it can harden itself only
+    // if no loader variable is left to remove. It gets no variable of the runner's at all.
     let session = Command::new("/bin/sh")
         .args([
             "-c",
@@ -341,6 +341,7 @@ fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
             "cp04::cp04_program_inside_gets_the_raised_descriptor_limit",
             "--nocapture",
         ])
+        .env_clear()
         .env(
             HARDENED_SESSION,
             format!("{}\n{}", machine.root.display(), port(&machine.proxy)?),

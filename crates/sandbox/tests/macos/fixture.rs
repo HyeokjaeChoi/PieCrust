@@ -189,6 +189,9 @@ impl Machine {
     pub(crate) fn outside(&self, script: &str) -> Tried<String> {
         let output = Command::new("/bin/sh")
             .args(["-c", script])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.root.join("home"))
             .env("ROOT", &self.root)
             .env("HELPER", HELPER)
             .current_dir(&self.inputs.workspace)
