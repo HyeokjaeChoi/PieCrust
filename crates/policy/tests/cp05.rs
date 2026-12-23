@@ -101,6 +101,7 @@ fn observed(report: &[u8]) -> Result<Observed<'_>, String> {
         git_dir: "/Users/me/work/.git",
         session_dir: "/Users/me/Library/PieCrust/sessions/1",
         state_dir: "/Users/me/Library/PieCrust/state",
+        run_dir: "/Users/me/.piecrust",
         executables: &[
             "/Applications/PieCrust/piecrust-session",
             "/Applications/PieCrust/piecrust-inside",
@@ -566,6 +567,44 @@ fn cp05_state_where_the_sandbox_reads_starts_a_session() -> Fixture {
 }
 
 #[test]
+fn cp05_directory_of_all_sessions_where_the_sandbox_reads_starts_a_session() -> Fixture {
+    let listing = policy(PathFlavor::MacOs, LISTING)?;
+    let report = format!("{LISTING_LINES}{WHOLE}");
+    let base = observed(report.as_bytes())?;
+    for (run_dir, root) in [
+        ("/Users/me/work/run", "/Users/me/work"),
+        ("/Users/me/Work/run", "/Users/me/work"),
+        ("/opt/tools", "/opt/tools"),
+        ("/Users/me/cache/run", "/Users/me/cache"),
+        (
+            "/Users/me/Library/PieCrust/sessions/1/tmp",
+            "/Users/me/Library/PieCrust/sessions/1",
+        ),
+        // The other way round: another session's directory, or a part of the state, is opened.
+        ("/Users/me", "/Users/me/work"),
+        ("/opt", "/opt/tools"),
+    ] {
+        let reached = Some(Refusal::ReachableState {
+            root: root.to_owned(),
+        });
+        let observed = Observed { run_dir, ..base };
+        assert_eq!(refusal(&listing, &observed), reached, "run {run_dir}");
+        let observed = Observed {
+            state_dir: run_dir,
+            ..base
+        };
+        assert_eq!(refusal(&listing, &observed), reached, "state {run_dir}");
+    }
+    // The twin: this session's own directory lies in it.
+    let observed = Observed {
+        run_dir: "/Users/me/Library/PieCrust/sessions",
+        ..base
+    };
+    assert_eq!(refusal(&listing, &observed), None);
+    Ok(())
+}
+
+#[test]
 fn cp05_absent_read_or_write_path_starts_a_session() -> Fixture {
     let listing = policy(PathFlavor::MacOs, LISTING)?;
     let report = format!("{LISTING_LINES}{WHOLE}");
@@ -636,7 +675,7 @@ fn cp05_unresolved_path_starts_a_session() -> Fixture {
         ("/Users/me/wo\nrk", PathError::ControlCharacter),
     ];
     for (path, error) in bad {
-        let fields: [Observed<'_>; 5] = [
+        let fields: [Observed<'_>; 6] = [
             Observed {
                 workspace: path,
                 ..base
@@ -651,6 +690,10 @@ fn cp05_unresolved_path_starts_a_session() -> Fixture {
             },
             Observed {
                 state_dir: path,
+                ..base
+            },
+            Observed {
+                run_dir: path,
                 ..base
             },
             Observed { pi: path, ..base },
@@ -679,6 +722,7 @@ fn cp05_path_is_read_by_the_rules_of_another_system() -> Fixture {
         git_dir: r"C:\work\.git",
         session_dir: r"C:\Users\me\AppData\Local\PieCrust\sessions\1",
         state_dir: r"C:\Users\me\AppData\Local\PieCrust\state",
+        run_dir: r"C:\Users\me\AppData\Local\PieCrust\run",
         executables: &[r"C:\Program Files\PieCrust\piecrust-session.exe"],
         pi: r"C:\Program Files\PieCrust\pi",
         socket: r"\\.\pipe\piecrust-1",
@@ -749,6 +793,7 @@ fn cp05_socket_path_beyond_the_limit_starts_a_session() -> Fixture {
                 git_dir: r"C:\work\.git",
                 session_dir: r"C:\sessions\1",
                 state_dir: r"C:\state",
+                run_dir: r"C:\run",
                 executables: &[r"C:\piecrust\piecrust-session.exe"],
                 pi: r"C:\piecrust\pi",
                 ..observed(WHOLE.as_bytes())?

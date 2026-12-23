@@ -18,6 +18,7 @@ fn cp05_session_starts_where_no_sandbox_exists() -> Result<(), String> {
         git_dir: here.clone(),
         session_dir: here.clone(),
         state_dir: here.clone(),
+        run_dir: here.clone(),
         pi: here.clone(),
         node: here.clone(),
         developer_dir: here.clone(),

@@ -59,6 +59,11 @@ pub struct Running {
     relay: Option<Relay>,
 }
 
+/// The part of [`clear`] that starts nothing: whether everything is there and lies where it may.
+pub fn check(inputs: &Inputs, policy: &Policy) -> Result<(), Refusal> {
+    locate(inputs, policy).map(drop)
+}
+
 /// Decides whether a session may start, from what is on disk and from a probe inside a fresh
 /// sandbox. Leaves nothing behind in the workspace.
 pub fn clear(inputs: &Inputs, policy: &Policy) -> Result<Cleared, Refusal> {
@@ -127,7 +132,7 @@ fn no_sandbox(error: io::Error) -> Refusal {
 }
 
 /// The denied paths that need a cover, because the sandbox sees the place where they are.
-fn denied<'a>(paths: &'a [PathBuf], visible: &[&Path]) -> Result<Vec<&'a Path>, Refusal> {
+fn denied(paths: &[PathBuf], visible: &[&Path]) -> Result<Vec<PathBuf>, Refusal> {
     let mut covered = Vec::new();
     for path in paths {
         let shown = visible
@@ -143,22 +148,67 @@ fn denied<'a>(paths: &'a [PathBuf], visible: &[&Path]) -> Result<Vec<&'a Path>, 
         if path.symlink_metadata().is_err() {
             return Err(Refusal::DeniedNotOnDisk(path.clone()));
         }
-        covered.push(path.as_path());
+        covered.push(path.clone());
     }
     Ok(covered)
 }
 
-fn cleared(
-    inputs: &Inputs,
-    policy: &Policy,
-    without: Option<RuleGroup>,
-) -> Result<Cleared, Refusal> {
+/// Where everything lies, as the disk spells it.
+struct Located {
+    workspace: String,
+    git_dir: String,
+    session_dir: String,
+    state_dir: String,
+    run_dir: String,
+    pi: String,
+    node: String,
+    developer_dir: String,
+    helper: String,
+    executables: Vec<String>,
+    /// What the policy lets the sandbox read, or read and write.
+    readable: Vec<PathBuf>,
+    /// The denied paths that need a cover.
+    denied: Vec<PathBuf>,
+    /// What the policy opens and is not there.
+    absent: Vec<String>,
+}
+
+impl Located {
+    /// Lets `policy::launch` judge it.
+    fn judged<T>(
+        &self,
+        inputs: &Inputs,
+        probe_report: &[u8],
+        judge: impl FnOnce(&Observed<'_>) -> Result<T, launch::Refusal>,
+    ) -> Result<T, Refusal> {
+        let executables: Vec<&str> = self.executables.iter().map(String::as_str).collect();
+        let absent: Vec<&str> = self.absent.iter().map(String::as_str).collect();
+        let observed = Observed {
+            workspace: &self.workspace,
+            git_dir: &self.git_dir,
+            session_dir: &self.session_dir,
+            state_dir: &self.state_dir,
+            run_dir: &self.run_dir,
+            executables: &executables,
+            pi: &self.pi,
+            socket: text(&inputs.socket)?,
+            proxy_port: inputs.proxy_port,
+            absent: &absent,
+            probe_report,
+        };
+        judge(&observed).map_err(Refusal::Launch)
+    }
+}
+
+/// Finds everything and refuses if something lies wrong.
+fn locate(inputs: &Inputs, policy: &Policy) -> Result<Located, Refusal> {
     if !Path::new(BWRAP).exists() {
         return Err(Refusal::NoBwrap);
     }
     let workspace = existing(&inputs.workspace)?;
     let session_dir = existing(&inputs.session_dir)?;
     let state_dir = existing(&inputs.state_dir)?;
+    let run_dir = existing(&inputs.run_dir)?;
     let pi = existing(&inputs.pi)?;
     let node = existing(&inputs.node)?;
     let developer_dir = existing(&inputs.developer_dir)?;
@@ -168,7 +218,6 @@ fn cleared(
     for executable in &inputs.executables {
         executables.push(existing(executable)?);
     }
-    let socket = text(&inputs.socket)?;
     // One that is not there means a session without git.
     let git_dir =
         existing(&inputs.git_dir).or_else(|_| text(&inputs.git_dir).map(str::to_owned))?;
@@ -195,10 +244,9 @@ fn cleared(
         return Err(Refusal::LowPort(*port));
     }
 
-    let programs = [&*pi, &*node, &*developer_dir, &*helper];
     let visible: Vec<&Path> = ["/usr", "/etc", &workspace, &session_dir]
         .into_iter()
-        .chain(programs)
+        .chain([&*pi, &*node, &*developer_dir, &*helper])
         .map(Path::new)
         .chain(readable.iter().map(PathBuf::as_path))
         .collect();
@@ -215,36 +263,74 @@ fn cleared(
         .filter(|path| Path::new(path).symlink_metadata().is_err())
         .collect();
 
-    // Where everything lies is judged before the probe runs, because the probe is one of the
-    // programs that may lie wrong.
-    let observed = Observed {
-        workspace: &workspace,
-        git_dir: &git_dir,
-        session_dir: &session_dir,
-        state_dir: &state_dir,
-        executables: &executables.iter().map(String::as_str).collect::<Vec<_>>(),
-        pi: &pi,
-        socket,
-        proxy_port: inputs.proxy_port,
-        absent: &absent.iter().map(String::as_str).collect::<Vec<_>>(),
-        probe_report: &[],
+    let located = Located {
+        workspace,
+        git_dir,
+        session_dir,
+        state_dir,
+        run_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
+        executables,
+        readable,
+        denied,
+        absent,
     };
-    launch::check_places(policy, &observed).map_err(Refusal::Launch)?;
+    located.judged(inputs, &[], |observed| {
+        launch::check_places(policy, observed)
+    })?;
     // Nothing inside can break the host's `.git`. If the user does, this would take its place.
-    let head = Path::new(&workspace).join("HEAD");
+    let head = Path::new(&located.workspace).join("HEAD");
     if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
         return Err(Refusal::RepositoryInWorkspace(head));
     }
+    Ok(located)
+}
+
+fn cleared(
+    inputs: &Inputs,
+    policy: &Policy,
+    without: Option<RuleGroup>,
+) -> Result<Cleared, Refusal> {
+    // Where everything lies is judged before the probe runs, because the probe is one of the
+    // programs that may lie wrong.
+    let located = locate(inputs, policy)?;
+    let Located {
+        workspace,
+        git_dir,
+        session_dir,
+        state_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
+        executables,
+        readable,
+        denied,
+        ..
+    } = &located;
+    let denied: Vec<&Path> = denied.iter().map(PathBuf::as_path).collect();
+    // Of node's directory only what belongs to node: below a prefix of the user's own, the
+    // settings and data of other programs lie beside it.
+    let programs: Vec<String> = ["bin", "lib", "include", "share"]
+        .iter()
+        .map(|part| format!("{node}/{part}"))
+        .filter(|part| Path::new(part).exists())
+        .chain([pi, developer_dir, helper].map(String::clone))
+        .collect();
+    let programs: Vec<&str> = programs.iter().map(String::as_str).collect();
 
     let mut found = Found::default();
-    scan(Path::new(&workspace), true, &mut found)?;
-    for path in &readable {
+    scan(Path::new(workspace), true, &mut found)?;
+    for path in readable {
         scan(path, false, &mut found)?;
     }
     let (repository, fixed) = Repository::borrow(
-        Path::new(&workspace),
-        Path::new(&git_dir),
-        Path::new(&session_dir),
+        Path::new(workspace),
+        Path::new(git_dir),
+        Path::new(session_dir),
         &found,
     )
     .map_err(|problem| Refusal::Repository {
@@ -257,11 +343,11 @@ fn cleared(
     ports.extend(policy.loopback_ports().iter().map(|port| port.get()));
     ports.sort_unstable();
     ports.dedup();
-    let relay = Relay::start(Path::new(&session_dir).join("run"), &ports).map_err(no_sandbox)?;
+    let relay = Relay::start(Path::new(session_dir).join("run"), &ports).map_err(no_sandbox)?;
 
     let places = Places {
-        workspace: Path::new(&workspace),
-        session_dir: Path::new(&session_dir),
+        workspace: Path::new(workspace),
+        session_dir: Path::new(session_dir),
         programs: &programs,
     };
     let options = Options::session(
@@ -285,12 +371,12 @@ fn cleared(
     };
     let tag = unguessable();
     let attempts = attempts(&Trying {
-        workspace: Path::new(&workspace),
-        git_dir: Path::new(&git_dir),
-        session_dir: &session_dir,
-        state_dir: &state_dir,
+        workspace: Path::new(workspace),
+        git_dir: Path::new(git_dir),
+        session_dir,
+        state_dir,
         programs: &programs,
-        executables: &executables,
+        executables,
         proxy_port,
         closed_port: closed.1,
         policy,
@@ -300,14 +386,12 @@ fn cleared(
         tag: &tag,
     })
     .map_err(no_sandbox)?;
-    let report = probe(&options, &ports, &helper, &tag, &attempts);
+    let report = probe(&options, &ports, helper, &tag, &attempts);
     drop(closed);
 
-    let observed = Observed {
-        probe_report: &report?,
-        ..observed
-    };
-    let permit = launch::decide(policy, &observed).map_err(Refusal::Launch)?;
+    let permit = located.judged(inputs, &report?, |observed| {
+        launch::decide(policy, observed)
+    })?;
     Ok(Cleared {
         environment: vec![
             ("HOME", format!("{session_dir}/home")),
@@ -322,11 +406,11 @@ fn cleared(
             ("SHELL", "/bin/bash".to_owned()),
         ],
         commits: repository
-            .map(|repository| Commits::new(repository, &helper, Path::new(&state_dir), tag)),
+            .map(|repository| Commits::new(repository, helper, Path::new(state_dir), tag)),
         options,
         relay,
         ports,
-        helper,
+        helper: helper.clone(),
         _permit: permit,
     })
 }

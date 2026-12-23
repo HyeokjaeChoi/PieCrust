@@ -23,11 +23,17 @@
 //! 3. The common git directory of the workspace is found. A linked worktree counts only if the
 //!    repository it names lists this very worktree.
 //! 4. A new session directory is made in [`Start::run_dir`], for this user only.
-//! 5. The proxy listens, with a new port and a new token.
-//! 6. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
-//! 7. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
+//! 5. `piecrust_sandbox::check` judges where everything lies.
+//! 6. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
+//!    nothing that is known to be refused gets here.
+//! 7. The proxy listens, with a new port and a new token.
+//! 8. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs.
+//! 9. pi starts inside it. Its key is the session token; the user's key stays in the proxy.
 //!
-//! A refusal at any step leaves no process, no listener and no session directory.
+//! A refusal at any step leaves no process, no listener and no session directory. A start that
+//! gets no answer is refused as well, after 10 seconds for the probe and 30 for everything else,
+//! and what it holds then goes as soon as the answer comes. Only the question for the key waits
+//! for as long as the user does.
 //!
 //! # What still gets through
 //!
@@ -48,7 +54,7 @@ use std::path::PathBuf;
 
 use piecrust_policy::PolicyError;
 pub use piecrust_proxy::Outside;
-pub use piecrust_sandbox::Ended;
+pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 
 #[cfg(target_os = "macos")]
@@ -59,8 +65,11 @@ pub use unsupported::{Started, harden, llm_key, start};
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";
 
+/// Asked once, on a thread of its own, and only when nothing else speaks against the session: the
+/// system may ask the user.
+pub type LlmKey = Box<dyn FnOnce() -> Result<SecretString, Refusal> + Send>;
+
 /// What one session starts from.
-#[derive(Debug)]
 pub struct Start {
     pub workspace: PathBuf,
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file now,
@@ -70,8 +79,8 @@ pub struct Start {
     /// sockets of the UI will lie beside them. Made if it is not there.
     pub run_dir: PathBuf,
     pub programs: Programs,
-    /// The user's key for the LLM API, from [`llm_key`]. Only the proxy gets it.
-    pub llm_key: SecretString,
+    /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it.
+    pub llm_key: LlmKey,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,
 }
@@ -121,6 +130,8 @@ pub enum Refusal {
     Sandbox(piecrust_sandbox::Refusal),
     /// The sandbox was whole and pi did not start in it.
     Harness(String),
+    /// The disk or the system did not answer in time.
+    TooSlow,
 }
 
 impl fmt::Display for Refusal {
@@ -129,8 +140,11 @@ impl fmt::Display for Refusal {
             Self::Process(problem) => write!(f, "PieCrust cannot run here: {problem}"),
             Self::Key(problem) => write!(
                 f,
-                "no LLM key: {problem}. Store one with: security add-generic-password -U \
-                 -s {KEY_SERVICE} -a {KEY_ACCOUNT} -w"
+                "no LLM key: {problem}. Store one with: security add-generic-password \
+                 -s {KEY_SERVICE} -a {KEY_ACCOUNT} -T \"\" -w\nThe empty -T lets no program read it \
+                 without asking you, `security` itself neither. An older entry keeps its own list, \
+                 so take it away first with: security delete-generic-password -s {KEY_SERVICE} \
+                 -a {KEY_ACCOUNT}"
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -156,6 +170,11 @@ impl fmt::Display for Refusal {
             Self::Proxy(problem) => write!(f, "the proxy did not start: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
             Self::Harness(problem) => write!(f, "pi did not start: {problem}"),
+            Self::TooSlow => write!(
+                f,
+                "the session did not start in time. A disk that does not answer, such as a network \
+                 volume, can be the reason"
+            ),
         }
     }
 }
@@ -163,3 +182,18 @@ impl fmt::Display for Refusal {
 /// Where the LLM key lies in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
 const KEY_ACCOUNT: &str = "anthropic-api-key";
+
+#[cfg(test)]
+mod tests {
+    use super::Refusal;
+
+    /// Without `-T`, `security` is trusted, and with it every program that runs it. With `-U`, an
+    /// entry that was made so keeps its list.
+    #[test]
+    fn cp06_advice_for_the_key_lets_every_program_read_it() {
+        let advice = Refusal::Key("it is not there".to_owned()).to_string();
+        let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n";
+        assert!(advice.contains(command), "{advice}");
+        assert!(!advice.contains("-U"), "{advice}");
+    }
+}

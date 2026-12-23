@@ -19,7 +19,7 @@ mod start;
 
 pub use bring_out::{Brought, Commits, Kept, Landed, NotBrought};
 pub use inside::inside;
-pub use start::{Cleared, Running, clear, harden_process, refusal_without};
+pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
 
 /// One part of the sandbox. The probe must notice the loss of each.
 #[doc(hidden)]

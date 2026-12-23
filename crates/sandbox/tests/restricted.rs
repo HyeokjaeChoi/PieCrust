@@ -33,7 +33,9 @@ fn cp05_session_starts_where_bwrap_is_missing_or_blocked() -> Result<(), String>
         .map_err(said)?
         .join(format!("pc-{:x}", RandomState::new().hash_one(0_u8)));
     let at = |below: &str| root.join(below);
-    for directory in ["ws", "ses/ro", "ses/home", "ses/tmp", "state", "pi", "node"] {
+    for directory in [
+        "ws", "ses/ro", "ses/home", "ses/tmp", "state", "run", "pi", "node",
+    ] {
         fs::create_dir_all(at(directory)).map_err(said)?;
     }
     assert!(succeeds("/usr/bin/git", &["init", "-q", "."], &at("ws")));
@@ -44,6 +46,7 @@ fn cp05_session_starts_where_bwrap_is_missing_or_blocked() -> Result<(), String>
         git_dir: at("ws/.git"),
         session_dir: at("ses"),
         state_dir: at("state"),
+        run_dir: at("run"),
         pi: at("pi"),
         node: at("node"),
         developer_dir: PathBuf::from("/usr"),

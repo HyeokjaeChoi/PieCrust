@@ -8,19 +8,25 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
-use piecrust_sandbox::{Ended, Inputs, Running};
+use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
+use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
-use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Refusal, Start};
+use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Programs, Refusal, Start};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
 /// The files that tie a worktree to its repository hold one path each.
 const MAX_GIT_LINK: u64 = 4096;
+/// How long each part of a start may take. All of it takes some 200 ms. Longer than the probe gets,
+/// which says better what is wrong.
+const PATIENCE: Duration = Duration::from_secs(30);
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
@@ -63,7 +69,19 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
     Ok(key.into())
 }
 
-/// Starts one session. Call it inside the tokio runtime that the session lives on.
+/// Runs a part of the start that waits for the disk or for a process, off the runtime and not for
+/// ever. What a late part holds is let go when it is done.
+async fn part<T: Send + 'static>(
+    part: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+) -> Result<T, Refusal> {
+    match timeout(PATIENCE, spawn_blocking(part)).await {
+        Ok(done) => done.map_err(|error| Refusal::Harness(error.to_string()))?,
+        Err(_) => Err(Refusal::TooSlow),
+    }
+}
+
+/// Starts one session. Call it inside the tokio runtime that the session lives on, and shut that
+/// runtime down in the background after [`Refusal::TooSlow`]: something may still hang.
 pub async fn start(start: Start) -> Result<Started, Refusal> {
     let Start {
         workspace,
@@ -74,12 +92,16 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         outside,
     } = start;
 
-    let state_dir = own_directory(&state_dir)?;
-    let policy = read_policy(&state_dir)?;
-    let git_dir = git_dir(&workspace)?;
-    let run_dir = own_directory(&run_dir)?;
-    let (directory, name) = session_directory(&run_dir, &state_dir)?;
+    let pi_cli = programs.pi_cli.clone();
+    let node = programs.node.join("bin/node");
+    let (policy, mut inputs, directory) =
+        part(move || prepare(workspace, &state_dir, &run_dir, programs)).await?;
+    let session_dir = &inputs.session_dir;
 
+    // Without a limit: a person may have to answer.
+    let llm_key = spawn_blocking(llm_key)
+        .await
+        .map_err(|error| Refusal::Key(error.to_string()))??;
     let policy = Arc::new(Mutex::new(policy));
     let config = Config {
         llm_key,
@@ -89,12 +111,11 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let proxy = Proxy::start(config)
         .await
         .map_err(|error| Refusal::Proxy(error.to_string()))?;
-    let proxy_port = NonZeroU16::new(proxy.port())
+    inputs.proxy_port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("it listens on no port".to_owned()))?;
 
     // pi's key is the session token, and it comes in a file, not in the arguments that every
     // process of this user can list.
-    let session_dir = &directory.0;
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
     let models = format!(
         r#"{{"providers":{{"anthropic":{{"baseUrl":"{}","apiKey":"{}"}}}}}}"#,
@@ -108,9 +129,8 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
         path.to_str().map(str::to_owned).ok_or_else(not_text)
     };
-    let node = programs.node.join("bin/node");
     let arguments = [
-        text(programs.pi_cli.clone())?,
+        text(pi_cli)?,
         "--mode".to_owned(),
         "rpc".to_owned(),
         "--offline".to_owned(),
@@ -126,22 +146,9 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         text(session_dir.join("sessions"))?,
     ];
     let https_proxy = proxy.https_proxy();
-    let inputs = Inputs {
-        workspace,
-        git_dir,
-        session_dir: session_dir.clone(),
-        state_dir,
-        pi: programs.pi,
-        node: programs.node,
-        developer_dir: programs.developer_dir,
-        helper: programs.helper,
-        executables: programs.executables,
-        socket: run_dir.join(format!("{name}.sock")),
-        proxy_port,
-    };
 
     // The probe and the start of pi block for as long as a process takes.
-    let starting = tokio::task::spawn_blocking(move || {
+    let (mut running, directory) = part(move || {
         let cleared = {
             let policy = policy
                 .lock()
@@ -160,13 +167,12 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_ATTR_NOSYSTEM", "1"),
         ];
-        cleared
+        let running = cleared
             .spawn(&node, &arguments, &environment)
-            .map_err(|error| Refusal::Harness(error.to_string()))
-    });
-    let mut running = starting
-        .await
-        .map_err(|error| Refusal::Harness(error.to_string()))??;
+            .map_err(|error| Refusal::Harness(error.to_string()))?;
+        Ok((running, directory))
+    })
+    .await?;
 
     Ok(Started {
         stdin: running.stdin.take(),
@@ -178,6 +184,37 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     })
 }
 
+/// Everything that a start needs before it takes the key.
+fn prepare(
+    workspace: PathBuf,
+    state_dir: &Path,
+    run_dir: &Path,
+    programs: Programs,
+) -> Result<(Policy, Inputs, Directory), Refusal> {
+    let state_dir = own_directory(state_dir)?;
+    let policy = read_policy(&state_dir)?;
+    let git_dir = git_dir(&workspace)?;
+    let run_dir = own_directory(run_dir)?;
+    let (directory, name) = session_directory(&run_dir, &state_dir)?;
+    let inputs = Inputs {
+        workspace,
+        git_dir,
+        session_dir: directory.0.clone(),
+        state_dir,
+        pi: programs.pi,
+        node: programs.node,
+        developer_dir: programs.developer_dir,
+        helper: programs.helper,
+        executables: programs.executables,
+        socket: run_dir.join(format!("{name}.sock")),
+        run_dir,
+        // The proxy's, once it listens. `check` does not look at it.
+        proxy_port: NonZeroU16::MIN,
+    };
+    piecrust_sandbox::check(&inputs, &policy).map_err(Refusal::Sandbox)?;
+    Ok((policy, inputs, directory))
+}
+
 impl Started {
     /// Returns when the proxy takes no more connections, so the sandbox has lost its way out.
     /// End the session then.
@@ -185,13 +222,12 @@ impl Started {
         self.proxy.stalled().await;
     }
 
-    /// Call it whenever pi has come to rest, before pi gets anything new to do. If the user
-    /// `stopped` pi, nothing is left inside after this but pi and what was there when it came to
-    /// rest the last time. pi alone does not see to that on macOS.
+    /// Call it whenever pi has come to rest, before pi gets anything new to do. `ends` says what
+    /// must be gone then. pi alone does not see to that on macOS when the user stops it.
     ///
     /// Fails when what watches the sandbox does not answer in time. End the session then.
-    pub async fn settle(&self, stopped: bool) -> io::Result<()> {
-        tokio::task::spawn_blocking(self.running.settle(stopped)).await?
+    pub async fn settle(&self, ends: Settle) -> io::Result<()> {
+        spawn_blocking(self.running.settle(ends)).await?
     }
 
     /// Ends the session and returns when nothing of it is left: the proxy is closed, every

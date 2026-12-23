@@ -7,7 +7,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitCode};
 
 use piecrust_policy::Policy;
 
-use crate::{Ended, Inputs, Refusal, RuleGroup, UNSUPPORTED};
+use crate::{Ended, Inputs, Refusal, RuleGroup, Settle, UNSUPPORTED};
 
 /// Never made on this system.
 #[derive(Debug)]
@@ -20,6 +20,11 @@ pub struct Running {
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
     never: Infallible,
+}
+
+/// Refuses: this system has no sandbox.
+pub fn check(_inputs: &Inputs, _policy: &Policy) -> Result<(), Refusal> {
+    Err(Refusal::Unsupported)
 }
 
 /// Refuses: this system has no sandbox.
@@ -58,7 +63,7 @@ impl Running {
         match self.never {}
     }
 
-    pub fn settle(&self, _stopped: bool) -> fn() -> io::Result<()> {
+    pub fn settle(&self, _ends: Settle) -> fn() -> io::Result<()> {
         match self.never {}
     }
 

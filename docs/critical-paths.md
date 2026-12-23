@@ -25,7 +25,7 @@
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. 뿌리에서 호스트의 git을 부르는 `gh` 같은 이름은 거부한다. 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 
-CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. 그것이 끝나야 다음 프롬프트가 pi에 간다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
+CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
 ## 필수 테스트
 
@@ -69,6 +69,7 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-07 | `cp07_macos_data_volume_name_reaches_denied_path` | all |
 | CP-08 | `cp08_prompt_sent_before_an_abort_still_runs` | all |
 | CP-08 | `cp08_queued_prompt_runs_after_an_abort` | all |
+| CP-08 | `cp08_abort_is_dropped_while_the_harness_claims_to_rest` | all |
 | CP-08 | `cp08_prompt_leaves_while_stopping_or_ended` | all |
 | CP-08 | `cp08_forged_events_bring_a_prompt_out_while_stopping` | all |
 | CP-09 | `cp09_session_looks_busy_when_nothing_runs_or_idle_when_something_does` | all |
@@ -123,6 +124,7 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-05 | `cp05_session_starts_without_a_probe_report` | all |
 | CP-05 | `cp05_socket_path_beyond_the_limit_starts_a_session` | all |
 | CP-05 | `cp05_state_where_the_sandbox_reads_starts_a_session` | all |
+| CP-05 | `cp05_directory_of_all_sessions_where_the_sandbox_reads_starts_a_session` | all |
 | CP-05 | `cp05_unresolved_path_starts_a_session` | all |
 | CP-05 | `cp05_whole_sandbox_is_refused` | all |
 | CP-05 | `cp05_linux_session_starts_with_an_open_kernel_interface` | all |
@@ -145,9 +147,12 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | macos |
 | CP-04 | `cp04_process_outside_is_signalled_or_read` | macos |
 | CP-04 | `cp04_secret_outside_the_workspace_is_read` | macos |
+| CP-04 | `cp04_secret_beside_node_is_read` | macos |
 | CP-04 | `cp04_service_of_the_host_is_reached` | macos |
 | CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | macos |
 | CP-05 | `cp05_probe_leaves_something_in_the_workspace` | macos |
+| CP-05 | `cp05_probe_that_is_killed_refuses_without_a_reason` | macos |
+| CP-05 | `cp05_probe_that_hangs_holds_the_start` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | macos |
 | CP-05 | `cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session` | macos |
@@ -360,7 +365,10 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-04 | `cp04_session_uses_the_proxy_files_or_processes_of_another` | macos |
 | CP-05 | `cp05_forged_git_link_opens_another_repository` | macos |
 | CP-05 | `cp05_linked_worktree_starts_without_its_repository` | macos |
+| CP-05 | `cp05_directory_of_all_sessions_is_open_to_one_of_them` | macos |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
+| CP-06 | `cp06_advice_for_the_key_lets_every_program_read_it` | all |
+| CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | macos |
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
 | CP-06 | `cp06_llm_request_that_reaches_another_host_leaves_a_session` | macos |
 | CP-06 | `cp06_session_files_are_open_to_other_users` | macos |
@@ -368,11 +376,13 @@ Linux에서 아직 열려 있는 것이 하나 있다. 세션이 작업 폴더 �
 | CP-07 | `cp07_host_outside_the_policy_file_is_reached_from_a_session` | macos |
 | CP-07 | `cp07_policy_file_that_is_not_understood_starts_a_session` | macos |
 | CP-08 | `cp08_abort_leaves_the_command_running` | macos |
+| CP-08 | `cp08_abort_does_nothing_while_pi_claims_to_rest` | macos |
 | CP-08 | `cp08_command_that_outran_the_kill_lives_on_after_an_abort` | macos |
 | CP-08 | `cp08_descendant_outlives_a_killed_turn` | macos |
 | CP-08 | `cp08_flood_from_the_harness_holds_off_the_deadline` | macos |
 | CP-08 | `cp08_harness_that_ignores_an_abort_runs_on` | macos |
 | CP-08 | `cp08_stopped_watcher_holds_an_abort` | macos |
 | CP-08 | `cp08_survivor_reaches_files_or_the_next_session` | macos |
+| CP-09 | `cp09_code_inside_speaks_as_piecrust` | macos |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |

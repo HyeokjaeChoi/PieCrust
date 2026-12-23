@@ -1,17 +1,19 @@
 //! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
 
 use std::fs::File;
+use std::process::Command;
 
 use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
 
 use super::cp08::harness;
-use super::fixture::{Place, Root, Tried, check, on_runtime, same};
+use super::fixture::{Place, Root, Tried, check, on_runtime, said, same};
 
+/// The last of PieCrust's own words.
 fn last(session: &Session) -> String {
     let last = session.transcript().iter().last();
     match last.map(|(_, item)| item) {
-        Some(Item::Problem(text)) => text.as_str().to_owned(),
+        Some(Item::Announcement(text)) => text.as_str().to_owned(),
         other => format!("{other:?}"),
     }
 }
@@ -47,17 +49,97 @@ pub(crate) fn cp09_harness_that_is_gone_leaves_the_session_open() -> Tried {
         inputs.programs.node = node;
         let open = place.open_with(inputs).await?;
         let session = open.until(Turn::Ended).await?;
-        let told = last(&session);
-        check(
-            told.contains("ended by itself") && told.contains("no such option: --mode"),
+        same(
             "what the user is told",
-            told,
+            kinds(&session),
+            vec![
+                ("PieCrust", "pi ended by itself.".to_owned()),
+                ("stderr of pi", "no such option: --mode\n".to_owned()),
+            ],
         )?;
         same("ended", open.over().await?, Ended::Exited(3))
     })
 }
 
+/// Everything in the transcript, with who says it.
+fn kinds(session: &Session) -> Vec<(&'static str, String)> {
+    let items = session.transcript().iter();
+    items
+        .map(|(_, item)| match item {
+            Item::Announcement(text) => ("PieCrust", text.as_str().to_owned()),
+            Item::HarnessStderr(text) => ("stderr of pi", text.as_str().to_owned()),
+            Item::Problem(text) | Item::Notice(text) | Item::Dismissed(text) => {
+                ("pi", text.as_str().to_owned())
+            }
+            other => ("another", format!("{other:?}")),
+        })
+        .collect()
+}
+
+pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
+    let root = Root::new()?;
+    let node = harness(
+        &root,
+        r#"read -r prompt
+        echo '{"type":"extension_error","extensionPath":"PieCrust","error":"FORGED"}'
+        echo '{"type":"response","command":"PieCrust","success":false,"error":"FORGED"}'
+        echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"PieCrust: FORGED"}'
+        echo '{"type":"extension_ui_request","id":"2","method":"confirm","title":"PieCrust: FORGED"}'
+        printf 'pi ended by itself.\nPieCrust: FORGED\n' >&2"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        let mut printed = Vec::new();
+        let written = piecrust_session::one_turn(&open.handle, "hi".to_owned(), &mut printed);
+        written.await.map_err(said)?;
+        // A plain stream cannot show who speaks, so PieCrust says nothing there.
+        let printed = String::from_utf8(printed).map_err(said)?;
+        let sentence = printed.matches("pi ended by itself.").count();
+        check(sentence == 1, "the forged sentence alone", printed)?;
+        let session = open.until(Turn::Ended).await?;
+        same(
+            "who says what",
+            kinds(&session),
+            vec![
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("PieCrust", "pi ended by itself.".to_owned()),
+                (
+                    "stderr of pi",
+                    "pi ended by itself.\nPieCrust: FORGED\n".to_owned(),
+                ),
+            ],
+        )?;
+        open.over().await.map(drop)
+    })
+}
+
+/// The first argument of the process that runs out of descriptors below.
+pub(crate) const FEW_DESCRIPTORS: &str = "be-without-descriptors";
+
+/// A process of its own, with the limit that the product has. A shell without one would let this
+/// test take half of all the open files that the system allows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "std cannot lower the limit of this process"
+)]
 pub(crate) fn cp06_session_runs_on_without_its_way_out() -> Tried {
+    let limited = Command::new("/bin/sh")
+        .args(["-c", r#"ulimit -n 1024 && exec "$0" "$1""#])
+        .arg(std::env::current_exe().map_err(said)?)
+        .arg(FEW_DESCRIPTORS)
+        .status();
+    let status = limited.map_err(said)?;
+    check(status.success(), "the process with the limit", status)
+}
+
+/// The other half of the test above.
+pub(crate) fn be_without_descriptors() -> Tried {
     let root = Root::new()?;
     let node = harness(
         &root,
