@@ -548,7 +548,10 @@ async fn cp06_key_or_token_shows_in_an_answer_or_in_debug_output() {
     // A proxy that could not start, and its configuration.
     let config = crate::Config {
         llm_key: format!("{KEY}\r\nx-injected: 1").into(),
+        git_token: None,
         policy: world.policy.clone(),
+        packs: world.packs.0.clone(),
+        questions: tokio::sync::mpsc::channel(1).0,
         outside: crate::Outside::real(),
     };
     shown.push(format!("{config:?}"));

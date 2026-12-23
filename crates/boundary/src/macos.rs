@@ -83,7 +83,11 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
     let policy = Arc::new(Mutex::new(policy));
     let config = Config {
         llm_key,
+        git_token: None,
         policy: Arc::clone(&policy),
+        packs: state_dir.clone(),
+        // Nobody can be asked yet, so what is not in the policy file is refused.
+        questions: tokio::sync::mpsc::channel(1).0,
         outside,
     };
     let proxy = Proxy::start(config)

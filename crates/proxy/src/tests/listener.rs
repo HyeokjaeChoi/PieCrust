@@ -6,9 +6,12 @@ use std::fs::File;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use piecrust_policy::push::Outcome;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
+use super::git::{well, world_with};
+use super::push::{carry_out, held};
 use super::{Authority, BODY, Limits, OK, Reply, Seen, World, llm, outside};
 
 const ALONE: &str = "PIECRUST_TEST_ALONE";
@@ -106,4 +109,25 @@ async fn cp06_listener_that_cannot_accept_is_hidden_from_its_owner() {
     drop(taken);
     assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
     assert!(told(&world).await);
+}
+
+/// The pack of a waiting push takes a descriptor, but not the one that is kept for this moment.
+#[tokio::test]
+async fn cp06_waiting_push_takes_the_reserve_of_the_listener() {
+    if !alone("tests::listener::cp06_waiting_push_takes_the_reserve_of_the_listener") {
+        return;
+    }
+    let (world, mut questions, _seen) = world_with(Limits::PRODUCT, well).await;
+    let mut waiting = world.start_push().await;
+    let held = held(&mut questions).await;
+    let mut taken = take_all();
+    drop(taken.pop());
+    let mut client = world.connect().await;
+    let answer = timeout(Duration::from_secs(20), Reply::read(&mut client)).await;
+    assert_eq!(answer.expect("a new connection hangs").status, 0);
+    // An approval that comes now has no way out, and git is told that nothing was sent.
+    let reason = "GitHub could not be reached, and nothing was sent";
+    assert_eq!(carry_out(held).await, Outcome::Refused(reason.to_owned()));
+    let told = Reply::read(&mut waiting).await;
+    assert!(told.body.contains(reason), "{told:?}");
 }

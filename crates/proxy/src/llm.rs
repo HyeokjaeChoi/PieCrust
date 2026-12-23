@@ -10,12 +10,10 @@ use hyper::header::{
     TRANSFER_ENCODING, USER_AGENT,
 };
 use hyper::{Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
 use piecrust_policy::llm::{self, Refusal, Upstream};
 use secrecy::ExposeSecret;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
-use tokio_rustls::rustls::pki_types::ServerName;
 
 use crate::{Answer, Shared, refusal, sole, tunnel};
 
@@ -153,20 +151,8 @@ async fn send(shared: &Shared, upstream: Upstream) -> Result<Answer, Answer> {
             "PieCrust could not reach the LLM API",
         )
     };
-    let stream = tunnel::open(shared, llm::HOST).await?;
-    let name = ServerName::try_from(llm::HOST).map_err(|_| unreachable())?;
-    let secured = timeout(shared.limits.dial_time, shared.tls.connect(name, stream)).await;
-    let secured = secured
-        .map_err(|_| unreachable())?
-        .map_err(|_| unreachable())?;
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(secured))
-        .await
-        .map_err(|_| unreachable())?;
-    let mut driver = JoinSet::new();
-    driver.spawn(async move {
-        // How the connection ended shows in the answer or in its absence.
-        let _ended = connection.await;
-    });
+    let connected = tunnel::https(shared, llm::HOST).await;
+    let (mut sender, driver) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
 
     let mut key = HeaderValue::from_str(shared.key.expose_secret()).map_err(|_| unreachable())?;
     key.set_sensitive(true);
@@ -201,10 +187,10 @@ async fn send(shared: &Shared, upstream: Upstream) -> Result<Answer, Answer> {
     if head.status.is_informational() || head.status.is_redirection() || encoded {
         return Err(unreachable());
     }
-    let mut answer = Response::new(Either::Right(Relay {
+    let mut answer = Response::new(Either::Right(Either::Left(Relay {
         body,
         _connection: driver,
-    }));
+    })));
     *answer.status_mut() = head.status;
     for name in PASSED_ON {
         for value in head.headers.get_all(name) {

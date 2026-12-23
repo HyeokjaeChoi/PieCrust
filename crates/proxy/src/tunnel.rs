@@ -1,21 +1,26 @@
 //! The `CONNECT` route: a tunnel to port 443 of a host that the policy opens, for a TLS
 //! connection that names the same host.
 
+use std::error::Error;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use hyper::StatusCode;
+use hyper::body::Body;
+use hyper::client::conn::http1::{self, SendRequest};
+use hyper_util::rt::TokioIo;
 use piecrust_policy::domain::Host;
 use piecrust_policy::tls::{self, Refusal};
 use piecrust_policy::tunnel::{Denial, is_public, target};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
+use tokio_rustls::rustls::pki_types::ServerName;
 
-use crate::{Answer, Shared, leave, refusal};
+use crate::{Answer, Question, Shared, leave, refusal};
 
 /// A connection to port 443 of `host`: resolved here, every address checked, and the
 /// connection made to an address that was checked, not to the name again.
@@ -53,19 +58,89 @@ pub(crate) async fn open(shared: &Shared, host: &str) -> Result<TcpStream, Answe
     })
 }
 
+/// HTTP/1.1 inside TLS with `host`, which has proved its name. The connection ends when the
+/// set is dropped. An error holds an answer if there is more to say than that it failed.
+pub(crate) async fn https<Content>(
+    shared: &Shared,
+    host: &'static str,
+) -> Result<(SendRequest<Content>, JoinSet<()>), Option<Answer>>
+where
+    Content: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
+{
+    let stream = open(shared, host).await?;
+    let name = ServerName::try_from(host).map_err(|_| None)?;
+    let secured = timeout(shared.limits.dial_time, shared.tls.connect(name, stream)).await;
+    let secured = secured.map_err(|_| None)?.map_err(|_| None)?;
+    let (sender, connection) = http1::handshake(TokioIo::new(secured))
+        .await
+        .map_err(|_| None)?;
+    let mut driver = JoinSet::new();
+    driver.spawn(async move {
+        // How the connection ended shows in the answer or in its absence.
+        let _ended = connection.await;
+    });
+    Ok((sender, driver))
+}
+
 /// A connection to a host, and the name that was checked for it.
 pub(crate) struct Tunnel {
     name: Host,
     host: TcpStream,
 }
 
-/// The host's end of the tunnel that an authenticated `CONNECT` asks for.
-pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
-    let decision = match shared.policy.lock() {
+/// A host that nobody has decided about. It is asked about, and the connection that needs it
+/// waits meanwhile.
+#[derive(Debug)]
+#[must_use]
+pub struct HostQuestion {
+    host: Host,
+    answer: oneshot::Sender<Result<(), &'static str>>,
+}
+
+impl HostQuestion {
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    /// Lets the connection go on. After `Ok` the proxy looks at the policy again, which must
+    /// open the host by then: the answer itself opens nothing. An error is the reason that the
+    /// tool in the sandbox gets. The connection may be long gone, which changes nothing.
+    pub fn answer(self, answer: Result<(), &'static str>) {
+        let _gone = self.answer.send(answer);
+    }
+}
+
+fn decide(shared: &Shared, authority: &str) -> Result<Host, Denial> {
+    match shared.policy.lock() {
         Ok(policy) => target(&policy, authority),
         // A thread died while it held the policy. Nothing is known, so nothing is open.
         Err(_) => Err(Denial::DeniedByPolicy),
-    };
+    }
+}
+
+/// Waits for the answer about this host, for as long as whoever asks takes.
+async fn ask(shared: &Shared, host: Host) -> Result<(), &'static str> {
+    let (answer, answered) = oneshot::channel();
+    let question = Question::Host(HostQuestion { host, answer });
+    let not_listed = "it is not in the policy's domains";
+    shared
+        .questions
+        .send(question)
+        .await
+        .map_err(|_| not_listed)?;
+    answered.await.unwrap_or(Err("nobody can be asked now"))
+}
+
+/// The host's end of the tunnel that an authenticated `CONNECT` asks for.
+pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
+    let mut decision = decide(shared, authority);
+    if let Err(Denial::NotListed(host)) = decision {
+        ask(shared, host).await.map_err(|reason| {
+            let message = format!("PieCrust refused this host: {reason}");
+            refusal(StatusCode::FORBIDDEN, &message)
+        })?;
+        decision = decide(shared, authority);
+    }
     let name = decision.map_err(|denial| {
         let message = match denial {
             Denial::Port => "PieCrust refused this tunnel: only port 443 of a host is tunnelled",
