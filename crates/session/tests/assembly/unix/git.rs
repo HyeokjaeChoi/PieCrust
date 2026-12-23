@@ -305,15 +305,20 @@ pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host()
     check(machine.exists("ran"), "the attempt itself", "is wrong")?;
     machine.host("rm -r \"$ROOT/ran\" a/deep/b")?;
 
-    let expect = |what: &str, disarmed: &Disarmed, folder: &str| -> Tried {
-        let from: Vec<_> = disarmed.renamed.iter().map(|one| &one.from).collect();
-        same(
-            what,
-            from,
-            vec![&machine.workspace.join(folder).join("HEAD")],
-        )?;
+    let expect = |what: &str, disarmed: &Disarmed, folders: &[&str]| -> Tried {
+        let from: Vec<_> = disarmed
+            .renamed
+            .iter()
+            .map(|one| one.from.clone())
+            .collect();
+        let heads = folders
+            .iter()
+            .map(|folder| machine.workspace.join(folder).join("HEAD"));
+        same(what, from, heads.collect())?;
         same(what, disarmed.unchecked.len(), 0)?;
-        look(folder)?;
+        for folder in folders {
+            look(folder)?;
+        }
         check(!machine.exists("ran"), what, "it ran")
     };
     // Meanwhile the user clones a repository into the workspace from another terminal.
@@ -323,7 +328,13 @@ pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host()
     machine.go(&mut started)?;
     let ran = machine.finish(started)?;
     same("the end", ran.brought, Ok(vec![]))?;
-    expect("the end", &ran.disarmed, "a/deep/b")?;
+    if cfg!(target_os = "macos") {
+        expect("the end", &ran.disarmed, &["a/deep/b"])?;
+    } else {
+        // Here the session could have made this one as well, so the user has to say that it is theirs.
+        expect("the end", &ran.disarmed, &["a/deep/b", "mine/.git"])?;
+        machine.host("mv mine/.git/HEAD.piecrust-* mine/.git/HEAD")?;
+    }
     machine.host("git -C mine log -1")?;
 
     // After a crash the next start does it, before its own session looks. The user hears of it.
@@ -332,7 +343,7 @@ pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host()
     let [left] = &*started.earlier.clone() else {
         return Err(said(&started.earlier));
     };
-    expect("after a crash", &left.disarmed, "c")?;
+    expect("after a crash", &left.disarmed, &["c"])?;
     let _inside = machine.runtime.enter();
     let (handle, ended) = piecrust_session::open(started);
     let told = announced(&handle.session().borrow()).join("\n");
@@ -647,13 +658,11 @@ pub(crate) fn cp04_git_in_front_of_path_takes_another_repository_for_the_workspa
         .collect();
     let ran = machine.run(&script)?;
     let seen: Vec<&str> = ran.stdout.split("=\n").map(str::trim_end).collect();
-    for (index, (line, expected)) in cases.iter().enumerate() {
-        same(
-            line,
-            seen.get(index).copied().unwrap_or("nothing"),
-            *expected,
-        )?;
-    }
+    let wrong: Vec<_> = (cases.iter().zip(&seen))
+        .filter(|((_, expected), seen)| expected != *seen)
+        .collect();
+    same("lines", seen.len(), cases.len() + 1)?;
+    same("wrong", wrong, vec![])?;
     same("commits", ran.brought, Ok(Vec::new()))?;
     same(
         "the submodule",

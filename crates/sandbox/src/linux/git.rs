@@ -115,6 +115,19 @@ impl DotGit {
     }
 }
 
+/// Makes what covers the `.git` folder of another repository: one without commits, that finds
+/// nothing new around it. Where an index has a link to a folder, git ends at a `.git` that is no
+/// repository, and otherwise it takes the files for the workspace's.
+pub(super) fn cover(session_dir: &Path) -> io::Result<PathBuf> {
+    let cover = session_dir.join("cover");
+    for part in ["objects", "refs", "info"] {
+        fs::create_dir_all(cover.join(part))?;
+    }
+    fs::write(cover.join("HEAD"), "ref: refs/heads/closed\n")?;
+    fs::write(cover.join("info/exclude"), "*\n")?;
+    Ok(cover)
+}
+
 /// Shows the store of the workspace's repository.
 fn lend(store: &Path, options: &mut Options) {
     options.bind_read_only(store, HOST_OBJECTS);
@@ -139,9 +152,10 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
         })
     };
     let helper = on_disk(reading.helper)?;
-    let git = format!("{}/bin/git", on_disk(reading.developer_dir)?);
+    let developer_dir = on_disk(reading.developer_dir)?;
+    let git = format!("{developer_dir}/bin/git");
     let mut options = Options::new(None);
-    for program in [&helper, &git] {
+    for program in [&helper, &developer_dir] {
         if !Path::new(program).starts_with("/usr") {
             options.bind_read_only(program, program);
         }

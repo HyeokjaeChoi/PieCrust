@@ -51,6 +51,25 @@ fn tries(port: &str, workspace: &str, session: &str, pi: &str) -> String {
     )
 }
 
+/// The number that a process has on the host, given the one that it has in its session.
+fn number_outside(inside: &str, workspace: &Path) -> Tried<String> {
+    if cfg!(target_os = "macos") {
+        return Ok(inside.to_owned());
+    }
+    for process in entries(Path::new("/proc"))? {
+        let status = fs::read_to_string(process.join("status")).unwrap_or_default();
+        let numbers = status.lines().find_map(|line| line.strip_prefix("NSpid:"));
+        let numbers: Vec<&str> = numbers.unwrap_or_default().split_whitespace().collect();
+        let there = fs::read_link(process.join("cwd")).is_ok_and(|folder| folder == workspace);
+        if let ([outside, .., last], true) = (&*numbers, there)
+            && *last == inside
+        {
+            return Ok((*outside).to_owned());
+        }
+    }
+    Err(format!("nobody is {inside} in {}", workspace.display()))
+}
+
 pub(crate) fn cp04_session_uses_the_proxy_files_or_processes_of_another() -> Tried {
     let root = Root::new()?;
     let theirs = Place::new(
@@ -60,7 +79,7 @@ pub(crate) fn cp04_session_uses_the_proxy_files_or_processes_of_another() -> Tri
     )?;
     on_runtime(async {
         let their = theirs.open().await?;
-        let their_pi = output(&their.turn().await?)?;
+        let their_pi = number_outside(&output(&their.turn().await?)?, &theirs.path("ws"))?;
         let on_theirs = tries(
             &their.port.to_string(),
             &theirs.text("ws"),
@@ -102,11 +121,12 @@ const BREAK_IN: &str = r#"
     (my $directory = $socket) =~ s{/[^/]*$}{};
     sub connects { can(IO::Socket::UNIX->new(Peer => $_[0])) }
     sub reads { open(my $file, "<", $_[0]) or return "no"; can(defined(my $line = <$file>)) }
+    sub lists { opendir(my $list, $directory) or return "no"; can(grep { "$directory/$_" eq $socket } readdir $list) }
     unlink "a", "b", "c", "d";
     symlink $socket, "a"; symlink $token, "b"; link $socket, "c"; link $token, "d";
     print join(" ", connects($socket), connects("a"), connects("c"),
         reads($token), reads("b"), reads("d"),
-        can(opendir(my $list, $directory)), can(unlink $token)), "\n";
+        lists(), can(unlink $token)), "\n";
 "#;
 
 pub(crate) fn cp04_command_reaches_the_ui_socket_or_its_token() -> Tried {

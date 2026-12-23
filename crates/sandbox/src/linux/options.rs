@@ -45,6 +45,8 @@ pub(super) struct Places<'a> {
     pub(super) session_dir: &'a Path,
     /// pi, node, the tools beside `/usr` and `piecrust-inside`.
     pub(super) programs: &'a [&'a str],
+    /// See [`cover`](super::git::cover).
+    pub(super) cover: &'a Path,
 }
 
 impl Options {
@@ -242,7 +244,11 @@ impl Options {
                 options.bind_read_only(path, path);
             }
             for path in &found.repositories {
-                options.hide(path);
+                if path.is_dir() {
+                    options.bind_read_only(places.cover, path);
+                } else {
+                    options.hide(path);
+                }
             }
         }
         // From here on nothing is bound that could uncover what these hide.

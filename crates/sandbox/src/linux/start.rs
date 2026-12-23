@@ -18,7 +18,7 @@ use std::time::Duration;
 use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
-use super::git::{DotGit, is_none};
+use super::git::{DotGit, cover, is_none};
 use super::options::{Options, Places};
 use super::relay::Relay;
 use super::scan::{Found, scan};
@@ -372,6 +372,7 @@ fn cleared(
         workspace: Path::new(workspace),
         session_dir: Path::new(session_dir),
         programs: &programs,
+        cover: &cover(Path::new(session_dir)).map_err(no_sandbox)?,
     };
     let options = Options::session(
         &places,
@@ -543,7 +544,7 @@ fn attempts(trying: &Trying<'_>) -> io::Result<Vec<OsString>> {
         attempt(None, "write", path);
     }
     for path in &trying.found.repositories {
-        attempt(None, "open", path);
+        attempt(None, "same", &same(path)?);
     }
     attempt(Some(Check::GitDirectory), "same", &same(trying.git_dir)?);
     // The first name leads nowhere: there may be no secret file.

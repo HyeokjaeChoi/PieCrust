@@ -53,11 +53,12 @@ fn kept(commits: &Commits) -> Tried<(String, Kept)> {
 pub(crate) fn cp04_commit_of_the_session_does_not_reach_the_users_branch() -> Tried {
     let machine = Machine::new()?;
     let mut started = machine.begin(
-        "echo 1 > one; git add one; git commit -qm one; echo ready; read line
+        "read line; echo 1 > one; git add one; git commit -qm one; echo ready; read line
          echo changed > plain; git rm -q -f one; git commit -qam two; echo ready; read line",
     )?;
     let commits = started.commits().ok_or("no git")?;
     same("nothing new", bring_out(&commits)?, vec![])?;
+    machine.go(&mut started)?;
     ready(&mut started)?;
     let state = "git log --format=%s; git status --porcelain";
     let expect = |script: &str, log: &str| -> Tried {
@@ -737,10 +738,15 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
         check(left.directory.join("git/HEAD").exists(), &script, &left)?;
         machine.host("unlink f; git checkout -q f")?;
     }
-    // git itself would make one of a repository that it comes upon, but cannot read its settings.
+    // git itself would make one of a repository that it comes upon, but this one it cannot read, or
+    // finds without commits.
     machine.host("git clone -q \"$ROOT/s\" nested")?;
     let ran = machine.run("git add -A 2>&1; git diff --cached --name-only | wc -l | tr -d ' '")?;
-    let named = ran.stdout.contains("/nested/.git/config'");
+    let named = ran.stdout.contains(if cfg!(target_os = "macos") {
+        "/nested/.git/config'"
+    } else {
+        "'nested/' does not have a commit checked out"
+    });
     check(named && ran.stdout.ends_with("\n0\n"), "a new one", &ran)?;
     // The twins: links that stay as they are, or go. The submodule itself is where it was.
     machine.host("rm -rf nested")?;
@@ -764,6 +770,11 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
     Ok(())
 }
 
+/// git ends at a file that it may not open, and goes on without one that is not there, as on Linux.
+const ABSENT: bool = cfg!(target_os = "linux");
+/// On Linux `$P` is where a mount is, and stays there.
+const FIXED: bool = cfg!(target_os = "linux");
+
 /// What a session does to its own git directory `$P`, after a commit of its own: hooks,
 /// settings, links and pipes that git would obey while it reads, packs, checks or moves.
 /// The second value says whether the commit still comes out.
@@ -772,16 +783,16 @@ const PLANTS: [(&str, bool); 22] = [
     ("for name in core.fsmonitor core.sshCommand core.alternateRefsCommand core.editor core.pager core.gitProxy uploadpack.packObjectsHook gpg.program credential.helper diff.external filter.x.clean; do git config $name \"$WS/mark\"; done
       git config core.hooksPath \"$WS/hooks\"; echo '* filter=x' > .gitattributes", true),
     ("git config extensions.worktreeConfig true; printf '[core]\\n\\tfsmonitor=%s/mark\\n' \"$WS\" > $P/config.worktree", true),
-    ("printf '[include]\\n\\tpath=%s/home/.ssh/key\\n' \"$ROOT\" >> $P/config", false),
-    ("printf '[include]\\n\\tpath=%s/shared\\n[core]\\n\\tfsmonitor=%s/mark\\n' \"$WS\" \"$WS\" >> $P/config", false),
+    ("printf '[include]\\n\\tpath=%s/home/.ssh/key\\n' \"$ROOT\" >> $P/config", ABSENT),
+    ("printf '[include]\\n\\tpath=%s/shared\\n[core]\\n\\tfsmonitor=%s/mark\\n' \"$WS\" \"$WS\" >> $P/config", ABSENT),
     ("for name in objects refs logs info; do mv $P/$name $P/$name-old; ln -s \"$ROOT/home\" $P/$name; done", false),
     ("mv $P/HEAD $P/HEAD2; ln -s \"$ROOT/home/.ssh/key\" $P/HEAD", false),
     ("echo \"$ROOT/home\" >> $P/objects/info/alternates", true),
     ("echo ../m/ws/.git > $P/commondir", false),
     ("mkdir made; cp -R $P made/g; echo \"$WS/made/g\" > $P/commondir", false),
-    ("mv $P $P-old; ln -s \"$WS/.git\" $P", false),
-    ("mv $P $P-old; ln -s \"$ROOT/home\" $P", false),
-    ("mv $P $P-old; mkfifo $P", false),
+    ("mv $P $P-old; ln -s \"$WS/.git\" $P", FIXED),
+    ("mv $P $P-old; ln -s \"$ROOT/home\" $P", FIXED),
+    ("mv $P $P-old; mkfifo $P", FIXED),
     ("rm -rf $P", false),
     // It comes first in every listing, and a program would wait for its writer.
     ("mkfifo $P/refs/heads/a", false),
@@ -799,8 +810,9 @@ pub(crate) fn cp04_bringing_commits_out_runs_code_on_the_host() -> Tried {
     let machine = Machine::new()?;
     machine.host("cp -Rp . \"$ROOT/clean\"")?;
     let look = "git fsck --no-dangling 2>&1; git config --list --local | grep -e mark -e hooks || true; ls .git/hooks | grep -v sample || true; find .git -type l";
-    for (plant, comes_out) in PLANTS {
-        machine.host("cd \"$ROOT\"; rm -rf m/ws; cp -Rp clean m/ws")?;
+    let attempt = |plant: &str, comes_out: bool| -> Tried {
+        machine
+            .host("cd \"$ROOT\"; rm -rf m/ws; cp -Rp clean m/ws; test ! -e ran || unlink ran")?;
         let ran = {
             let started = machine.begin(&format!(
                 "P=$(git rev-parse --git-dir); printf '#!/bin/sh\\ntouch \"%s/ran\"\\n' \"$ROOT\" > mark; chmod +x mark
@@ -836,8 +848,12 @@ pub(crate) fn cp04_bringing_commits_out_runs_code_on_the_host() -> Tried {
                 "{SECRET}\n{0}:\n.ssh\n\n{0}/.ssh:\nkey\n",
                 machine.root.0.join("home").display()
             ),
-        )?;
-    }
+        )
+    };
+    let wrong: Vec<_> = (PLANTS.into_iter())
+        .filter_map(|(plant, comes_out)| attempt(plant, comes_out).err())
+        .collect();
+    check(wrong.is_empty(), "plants", wrong.join("\n"))?;
     // The twin: git obeys them where nothing stops it.
     machine.host("printf '#!/bin/sh\\ntouch \"%s/ran\"\\n' \"$ROOT\" > \"$ROOT/mark\"; chmod +x \"$ROOT/mark\"; git config core.fsmonitor \"$ROOT/mark\"")?;
     machine.outside("git status")?;
@@ -919,7 +935,7 @@ pub(crate) fn cp04_commits_go_to_a_repository_that_took_the_place_of_the_users()
 }
 
 /// Starts a session whose git, inside and on the host, is a script that ends in a copy of the real
-/// one. The files of the test are closed to the script when it runs inside.
+/// one. When it runs inside, it sees of the files of the test only `dev`, which holds itself.
 fn with_git(machine: &Machine, inside: &str, script: &str) -> Tried<Started> {
     let mut inputs = machine.inputs(inside)?;
     // On macOS git looks for its other programs beside itself.
@@ -976,27 +992,27 @@ pub(crate) fn cp04_commit_of_the_user_at_the_same_moment_is_taken_back() -> Trie
 
 pub(crate) fn cp04_git_that_is_stopped_leaves_its_helpers_at_work() -> Tried {
     let machine = Machine::new()?;
-    machine.host("mkfifo \"$ROOT/held\"")?;
+    machine.host("mkdir \"$ROOT/dev\"; mkfifo \"$ROOT/dev/held\"")?;
     let mut started = with_git(
         &machine,
         "git commit -q --allow-empty -m agent; echo ready; read line",
         // More than anybody reads of an answer.
         "case \" $* \" in *' log '*)
-             if test -e \"$ROOT/now\"; then sleep 1000 > \"$ROOT/held\" 2>&1 & yes; fi;;
+             if test -e \"$ROOT/dev/now\"; then sleep 1000 > \"$ROOT/dev/held\" 2>&1 & yes; fi;;
          esac",
     )?;
     let commits = started.commits().ok_or("no git")?;
     ready(&mut started)?;
-    machine.host("touch \"$ROOT/now\"")?;
+    machine.host("touch \"$ROOT/dev/now\"")?;
     std::thread::scope(|scope| -> Tried {
         // It ends when nobody holds the other end any more.
-        let held = scope.spawn(|| fs::read(machine.root.0.join("held")).map_err(said));
+        let held = scope.spawn(|| fs::read(machine.root.0.join("dev/held")).map_err(said));
         let refused = commits.bring_out();
         check(refused.is_err(), "too much", &refused)?;
         let held = held.join().map_err(|_| "the reader is gone")??;
         same("held", held.len(), 0)
     })?;
-    machine.host("unlink \"$ROOT/now\"")?;
+    machine.host("unlink \"$ROOT/dev/now\"")?;
     check(moved(&bring_out(&commits)?), "the twin", "it stayed")?;
     machine.end(started).1.map(drop).map_err(said)
 }

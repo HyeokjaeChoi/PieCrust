@@ -38,13 +38,13 @@ M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요
 M1b의 `sandbox`가 더한 것은 CP-05의 시작 판정(`all`), macOS의 탈출 시험(CP-04), 규칙 묶음을 하나씩 뺀 시작 거부(CP-05), 거부된 경로를 다른 이름으로 여는 시도(CP-07), 세션이 끝난 뒤의 자손(CP-08)이다. macOS 줄은 실제 Seatbelt 샌드박스를 띄운다. 부른 쪽이 이미 샌드박스 안이라 띄울 수 없으면 로컬에서는 큰 메시지를 내고 통과하며, CI에서는 실패한다. Windows 네이티브에서는 시작을 거부하고 WSL2를 가리키는지만 본다. 정책 경로가 디스크의 표기와 같은지는 `Policy::parse`가 resolver에 물어 정한다(CP-07). 시작 판정은 읽기와 쓰기 경로가 디스크에 없으면 거부하고, 아직 없는 거부 경로는 규칙을 그대로 둔 채 통과시킨다.
 M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi가 실제 Seatbelt 샌드박스 안에서 돌고, 바깥은 가짜 TLS 모델 서버다. 두 세션이 서로의 proxy, 파일, 프로세스를 쓰는지(CP-04), 위조한 `.git`이 다른 저장소를 여는지와 거부된 시작이 무엇을 남기는지(CP-05), 표식 키가 안쪽에서 보이는지(CP-06), 알아듣지 못한 정책 파일로 시작하는지(CP-07), 중단을 듣지 않는 pi와 떨어져 나간 자손(CP-08), 읽지 않거나 사라진 pi(CP-09)를 본다. 샌드박스를 띄울 수 없을 때의 규칙은 `sandbox`와 같다.
 
-M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금이 필수다. `protocol`은 순수 crate라 모든 OS에서 돌린다. 메시지의 모양이 커밋된 예제와 다르거나, 임의의 시점에 붙은 UI의 상태가 처음부터 붙어 있던 UI와 다르면 실패한다. 나머지는 조립한 전체의 시험이다. 시험용 client는 제품의 `piecrust-client`이고, 시험 바이너리 자신이 `piecrust-session`으로 뜬다. 그래서 세션 프로세스, 잠금, socket, token, 샌드박스, pi가 모두 진짜다. 샌드박스의 규칙과 token은 하나씩 따로 시험한다(CP-04). 안쪽의 명령은 token을 몰라도 알아도 socket에 붙지 못하고, socket 규칙이 없는 샌드박스에서는 붙지만 token이 없어 대답을 듣지 못한다. Linux와 Windows의 연결은 M4에 더한다.
+M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금이 필수다. `protocol`은 순수 crate라 모든 OS에서 돌린다. 메시지의 모양이 커밋된 예제와 다르거나, 임의의 시점에 붙은 UI의 상태가 처음부터 붙어 있던 UI와 다르면 실패한다. 나머지는 조립한 전체의 시험이다. 시험용 client는 제품의 `piecrust-client`이고, 시험 바이너리 자신이 `piecrust-session`으로 뜬다. 그래서 세션 프로세스, 잠금, socket, token, 샌드박스, pi가 모두 진짜다. 샌드박스의 규칙과 token은 하나씩 따로 시험한다(CP-04). 안쪽의 명령은 token을 몰라도 알아도 socket에 붙지 못하고, socket 규칙이 없는 샌드박스에서는 붙지만 token이 없어 대답을 듣지 못한다. macOS와 Linux가 같은 시험을 돌린다. 네이티브 Windows에는 세션이 없다([ADR 0009](adr/0009-sandbox-per-os.md)).
 
 보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`, ref, object는 세션마다 git 디렉터리를 따로 주어 닫았다([ADR 0009](adr/0009-sandbox-per-os.md)). commit을 꺼내는 단계는 조립한 세션으로 시험한다. 꾸민 저장소, 도중에 바뀐 저장소, 사용자가 옮긴 branch, 죽은 세션 프로세스, 샌드박스가 닫은 파일의 이름을 단 commit을 본다.
 
-호스트의 git에 대한 약속에는 아직 예외가 있다. 워크스페이스의 하위 폴더에 심은 bare 저장소는 세션이 끝날 때까지, `write_paths`에 심은 것은 그 뒤에도, 사용자가 **그 폴더에서** git을 부르면 명령을 돌린다. 워크스페이스를 가리키는 사용자의 설정(`core.hooksPath=.husky`)과 평범한 파일의 내용은 보지 않는다. macOS의 규칙은 APFS에서만 맞고, 워크스페이스 안에 따로 mount한 디스크는 보지 않는다. Linux는 세션이 남긴 저장소를 끝난 뒤에 무력화하므로 세션이 도는 동안에는 열려 있다. 그 단계를 부르는 일과 commit 꺼내기의 Linux 시험은 M4에 더한다.
+호스트의 git에 대한 약속에는 아직 예외가 있다. 워크스페이스의 하위 폴더에 심은 bare 저장소는 세션이 끝날 때까지, `write_paths`에 심은 것은 그 뒤에도, 사용자가 **그 폴더에서** git을 부르면 명령을 돌린다. 워크스페이스를 가리키는 사용자의 설정(`core.hooksPath=.husky`)과 평범한 파일의 내용은 보지 않는다. macOS의 규칙은 APFS에서만 맞고, 워크스페이스 안에 따로 mount한 디스크는 보지 않는다. Linux는 세션이 남긴 저장소를 끝난 뒤에 무력화하므로 세션이 도는 동안에는 열려 있다. 그래서 Linux의 `cp04_git_file_that_runs_code_on_the_host_is_written`은 세션 전체를 띄워 `.git`을 바꾸는 방법마다 끝난 뒤에 호스트의 git이 명령을 돌리는지 본다.
 
-M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운다. 같은 탈출 시험, 규칙 묶음을 하나씩 뺀 시작 거부, 세션이 끝난 뒤의 자손이다. WSL2는 `sandbox-wsl` job이 같은 시험을 WSL 안에서 돌린다. 거기서만 `cp04_secret_of_the_system_is_read_by_a_session_of_root`를 root로 돌리고, `cp04_name_in_another_spelling_reaches_what_is_covered`가 Windows 드라이브를 본다. 다른 곳에서 이 둘은 볼 것이 없어 통과한다. `cp05_session_starts_where_bwrap_is_missing_or_blocked`는 `sandbox-linux-restricted` job에서 `bwrap`이 없을 때와 AppArmor가 막을 때를 본다. 다른 곳에서는 그 두 경우가 아닌지만 본다.
+M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운다. 같은 탈출 시험, 규칙 묶음을 하나씩 뺀 시작 거부, 세션이 끝난 뒤의 자손이다. WSL2는 `sandbox-wsl` job이 같은 시험을 WSL 안에서 돌린다. 거기서만 `cp04_secret_of_the_system_is_read_by_a_session_of_root`를 root로 돌리고, `cp04_name_in_another_spelling_reaches_what_is_covered`가 Windows 드라이브를 본다. 다른 곳에서 이 둘은 볼 것이 없어 통과한다. `cp05_session_starts_where_bwrap_is_missing_or_blocked`는 `sandbox-linux-restricted` job에서 `bwrap`이 없을 때와 AppArmor가 막을 때를 본다. 다른 곳에서는 그 두 경우가 아닌지만 본다. `boundary`와 `session`의 시험은 macOS와 Linux가 같은 코드를 쓰고 WSL 안에서도 돈다. commit 꺼내기는 `rust (ubuntu-26.04)` job이 지원하는 가장 오래된 git(2.34)으로 한 번 더 돌린다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -478,7 +478,7 @@ M4의 `sandbox`가 더한 `linux` 줄은 실제 `bwrap` 샌드박스를 띄운�
 | CP-05 | `cp05_directory_of_all_sessions_is_open_to_one_of_them` | linux |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | linux |
-| CP-06 | `cp06_advice_for_the_key_lets_every_program_read_it` | all |
+| CP-06 | `cp06_advice_for_the_key_lets_every_program_read_it` | macos |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | macos |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | linux |
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
