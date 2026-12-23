@@ -1,6 +1,6 @@
 # M1b proxy가 실제로 하는 것
 
-2026-12-23에 macOS(arm64) 한 대에서 쟀다. hyper 1.13.1, rustls 0.23.49(ring), pi 1.10.0의 기록. **Linux와 Windows에서는 돌리지 않았다.** PR을 열지 않아 CI가 돌지 않았다.
+2026-12-23에 macOS(arm64) 한 대에서 쟀다. hyper 1.13.1, rustls 0.23.49(ring), pi 1.10.0의 기록. Linux(ubuntu-26.04)와 Windows(windows-2025)에서는 CI로 테스트만 돌렸다. 도구를 재는 일은 하지 않았다.
 
 실제 네트워크와 실제 키는 쓰지 않았다. 바깥은 전부 이 기계의 가짜 서버다.
 
@@ -111,7 +111,16 @@
 | 세션 중에 사용자가 거부한 host의 열린 tunnel | 다음 바이트가 지나가지 못하고 닫힌다 | |
 | 파일 descriptor | 많아야 448개 | 128 + 2 × (128 + 32). macOS의 기본값 256으로는 모자라고, 세션이 `harden_process`로 1024까지 올린다 |
 
-**descriptor가 떨어졌을 때.** 전에는 accept가 한 번 실패하고 열린 연결이 없으면 listener가 닫혔고, 아무도 몰랐다. 빈 port는 다른 프로그램이 잡을 수 있고 그러면 pi가 token을 거기로 보낸다. 이제 listener는 proxy가 사라질 때만 닫힌다. 모자라는 동안 새 연결은 기다리지 않고 바로 닫히고, 5초 이어지면 `Proxy::stalled`가 돌아온다. 한도를 256으로 두고 7초 동안 descriptor를 모두 잡아 확인했다.
+**descriptor가 떨어졌을 때.** 전에는 accept가 한 번 실패하고 열린 연결이 없으면 listener가 닫혔고, 아무도 몰랐다. 빈 port는 다른 프로그램이 잡을 수 있고 그러면 pi가 token을 거기로 보낸다. 이제 listener는 proxy가 사라질 때만 닫힌다. 모자라는 동안 새 연결은 기다리지 않고 바로 닫히고, 5초 이어지면 `Proxy::stalled`가 돌아온다. macOS에서 한도를 256으로 두고 7초 동안 descriptor를 모두 잡아 확인했다.
+
+socket이 운영체제마다 다르게 움직이는 것 둘을 CI에서 알았다.
+
+| 무엇 | macOS | Linux | Windows |
+|---|---|---|---|
+| descriptor가 없을 때 accept를 기다리던 연결 | 커널이 닫는다 | **대기열에 남는다.** 닫아 주지 않으면 클라이언트가 멈춘다 | 재지 않았다 |
+| non-blocking으로 둔 listener의 복사본 | non-blocking이다 | non-blocking이다 | **blocking이다.** 따로 설정하지 않으면 accept가 스레드를 세운다 |
+
+그래서 proxy는 여분의 descriptor 하나를 시작할 때부터 쥔다. 모자라는 동안 그것으로 연결을 받아 닫고 바로 다시 잡는다. 다시 잡기 전에 다른 스레드가 가져가면, Linux에서는 descriptor가 하나 풀릴 때까지 새 연결이 기다린다. 그때도 `Proxy::stalled`는 5초 뒤에 돌아온다.
 
 **남는 것.** 샌드박스 안의 코드는 token을 안다. 그 코드가 자기 세션의 자리를 다 써서 pi를 늦추는 것은 막지 않는다. 바깥의 프로그램도 token 없는 연결을 계속 새로 열면 요청마다 몇 초씩 늦출 수 있다.
 
@@ -126,7 +135,7 @@
 | 키 | 가짜 서버가 `x-api-key`로 받은 값이 준 키와 같다 | 실제 키가 받아들여지는지 |
 | 인증서 | 이름이 다르거나 모르는 CA가 서명한 서버에는 키를 보내지 않는다 | webpki-roots의 목록으로 실제 LLM host가 검증되는지 |
 | 이름 풀이 | proxy가 resolver에 넘기는 이름은 점으로 끝난다 | 운영체제의 resolver가 그런 이름에 search list를 붙이지 않는지. 표준은 그렇다 |
-| OS | macOS | Linux, Windows |
+| OS | macOS. Linux와 Windows는 CI의 테스트 | Linux와 Windows에서 실제 도구. Windows에서 handle이 떨어졌을 때 |
 
 ## 6. 소유자가 정할 것
 
