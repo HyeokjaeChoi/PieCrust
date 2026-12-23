@@ -1,5 +1,5 @@
-// Opens the window of the `replay` example once, with images and links that point at a server here.
-// Fails if it does not take in the session, dies, or connects.   open-window.mjs <replay binary>
+// Opens the window of the `gui-replay` example once, with images and links that point at a server here.
+// Fails if it does not take in the session, dies, or connects.   open-window.mjs <gui-replay binary>
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { connect, createServer } from 'node:net';

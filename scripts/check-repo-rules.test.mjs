@@ -117,8 +117,9 @@ for (const [name, message, names] of [
     assert.match(stderr, message);
   });
 }
-test('asks for the GUI tests unless the GUI is left out', () => {
-  const others = list(required.filter((name) => !name.includes('_gui_')));
+const others = list(required.filter((name) => !name.includes('_gui_')));
+// Windows asks for none of them.
+test('asks for the GUI tests unless the GUI is left out', { skip: others === list(required) }, () => {
   assert.equal(rules(['tests', 'without-gui'], others).status, 0);
   const { status, stderr } = rules(['tests'], others);
   assert.equal(status, 1);

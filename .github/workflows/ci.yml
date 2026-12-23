@@ -152,10 +152,10 @@ jobs:
         if: runner.os != 'Windows'
         timeout-minutes: 10
         run: |
-          cargo build --locked --target-dir target/gate -p piecrust-gui --example replay
+          cargo build --locked --target-dir target/gate -p piecrust-gui --example gui-replay
           with_display=()
           [ "$RUNNER_OS" != Linux ] || with_display=(xvfb-run -a)
-          "${with_display[@]}" node scripts/open-window.mjs target/gate/debug/examples/replay
+          "${with_display[@]}" node scripts/open-window.mjs target/gate/debug/examples/gui-replay
 
   deps:
     needs: changes

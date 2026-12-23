@@ -1,6 +1,6 @@
 //! The one seam to the session process: updates come in, commands go out.
 //!
-//! `piecrust-client` (M2a) will hold the other ends. Until then a test or the `replay` example
+//! `piecrust-client` (M2a) will hold the other ends. Until then a test or the `gui-replay` example
 //! does.
 
 use std::sync::mpsc::{Receiver, SyncSender};

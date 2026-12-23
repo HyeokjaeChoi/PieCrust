@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     let _printed = writeln!(
         io::stderr(),
         "아직 세션 프로세스에 연결할 수 없습니다. 화면만 보려면: \
-         cargo run -p piecrust-gui --example replay"
+         cargo run -p piecrust-gui --example gui-replay"
     );
     ExitCode::FAILURE
 }

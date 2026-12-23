@@ -2,7 +2,7 @@
 //! in CI.
 //!
 //! ```sh
-//! REPLAY=short cargo run -p piecrust-gui --example replay
+//! REPLAY=short cargo run -p piecrust-gui --example gui-replay
 //! ```
 //!
 //! `REPLAY` is `short`, `long`, `line`, `stream`, `links <address>`, `hostile` or
