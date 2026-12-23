@@ -1,8 +1,9 @@
 //! The approval protocol: from what the sandbox asks for to what happens outside it.
 //!
 //! `specs/approval.qnt` is the rule book. Its header has the rules in Korean, TLC checks it in
-//! every order of events within a bound, and `tests/replay.rs` replays runs of it on [`step`].
-//! Names match, except that the spec has one `Start` where Rust has one variant per type.
+//! every order of events within a bound, and `approval/tests/replay.rs` replays runs of it on
+//! [`step`]. Names match, except that the spec has one `Start` where Rust has one variant per
+//! type.
 //!
 //! [`step`] decides and does nothing else. The caller carries out the effects **in their
 //! order** and reports back with an event:
