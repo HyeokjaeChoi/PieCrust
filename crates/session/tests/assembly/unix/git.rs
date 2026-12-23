@@ -4,6 +4,7 @@
 //! In place of pi runs a script, in the sandbox that a session gets. Every attack is also made
 //! without the sandbox, on the user's own `.git`, where it has to work.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::mem::ManuallyDrop;
@@ -306,7 +307,8 @@ pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host()
     machine.host("rm -r \"$ROOT/ran\" a/deep/b")?;
 
     let expect = |what: &str, disarmed: &Disarmed, folders: &[&str]| -> Tried {
-        let from: Vec<_> = disarmed
+        // In the order of the disk.
+        let from: BTreeSet<_> = disarmed
             .renamed
             .iter()
             .map(|one| one.from.clone())
@@ -577,6 +579,10 @@ pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tr
                     Refusal::Sandbox(piecrust_sandbox::Refusal::GitDirMoved(_))
                     | Refusal::Repository { .. }
                     | Refusal::Git(_) => true,
+                    // `bwrap` does not mount over a link.
+                    Refusal::Sandbox(piecrust_sandbox::Refusal::NoSandbox(told)) => {
+                        cfg!(target_os = "linux") && told.contains("/ws/.git: Unable to mount")
+                    }
                     _ => false,
                 };
                 check(for_the_swap, moment, &refusal)?;
