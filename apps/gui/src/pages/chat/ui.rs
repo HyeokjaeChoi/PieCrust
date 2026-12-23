@@ -750,7 +750,9 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             return Some(notice(k, title, told.unwrap_or(next), Some(button)));
         }
         (State::Choosing, _) => {
-            let next = told.unwrap_or("목록에서 세션을 고르거나 새 세션을 시작하세요.");
+            let next = told.unwrap_or(
+                "목록에서 세션을 고르거나, 새 세션을 시작하면서 작업할 폴더를 고르세요.",
+            );
             let button = ask("새 세션 시작", || Request::New);
             return Some(notice(k, "열린 세션이 없습니다", next, Some(button)));
         }
