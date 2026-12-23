@@ -641,7 +641,7 @@ pub(crate) fn cp08_killed_ui_takes_its_turn_along() -> Tried {
 
 /// A UI that is stopped with ^Z keeps its connection. Nobody watches the turn with it.
 #[expect(clippy::disallowed_methods, reason = "starts and stops a real UI")]
-pub(crate) fn cp08_stopped_ui_keeps_its_turn_running_or_never_comes_back() -> Tried {
+pub(crate) fn cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [bash("exec 9<> alive; echo up > ready; sleep 1000")])?;
     for name in ["alive", "ready"] {
@@ -655,9 +655,9 @@ pub(crate) fn cp08_stopped_ui_keeps_its_turn_running_or_never_comes_back() -> Tr
         .stdout(Stdio::piped())
         .spawn()
         .map_err(said)?;
+    let mut said_by_it = BufReader::new(stopped.stdout.take().ok_or("no stdout")?);
     let mut id = String::new();
-    let stdout = stopped.stdout.take().ok_or("no stdout")?;
-    BufReader::new(stdout).read_line(&mut id).map_err(said)?;
+    said_by_it.read_line(&mut id).map_err(said)?;
     let id = id.trim();
     let alive = on_runtime(async {
         let ready = listen(home.place.path("ws/ready")).await?;
@@ -675,16 +675,15 @@ pub(crate) fn cp08_stopped_ui_keeps_its_turn_running_or_never_comes_back() -> Tr
         told,
     )?;
 
-    // While it is stopped, the session ends too. It is there again when the UI is.
+    // While it is stopped, the user ends the session elsewhere. It says so when it runs again.
     ui.end()?;
     home.wait_for_the_end(id)?;
     kill("-CONT")?;
-    home.wait_for_a_process(id)?;
-    let mut ui = home.open(Open::Existing(id.to_owned()))?;
-    kill("-KILL")?;
-    stopped.wait().map_err(said)?;
-    ui.end()?;
-    home.wait_for_the_end(id)
+    let mut last = String::new();
+    said_by_it.read_line(&mut last).map_err(said)?;
+    same("what it says", &*last, "ended\n")?;
+    let ended = stopped.wait().map_err(said)?;
+    check(ended.success(), "the UI", ended)
 }
 
 pub(crate) fn cp08_session_outlives_its_last_ui() -> Tried {

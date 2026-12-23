@@ -137,8 +137,8 @@ pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long a UI may leave a ping without an answer. There is one ping in this time, so a UI that
 /// is stopped counts as somebody who watches for at most twice as long.
 ///
-/// The thread of the UI that answers does nothing else for long, and a UI that was cut although
-/// it runs attaches again by itself.
+/// The thread of the UI that answers does nothing else for long. A UI that was cut attaches again
+/// by itself when it runs, if the session has not ended meanwhile.
 pub const SILENCE: Duration = Duration::from_secs(60);
 
 enum Command {
