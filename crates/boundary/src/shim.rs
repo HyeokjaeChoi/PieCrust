@@ -6,17 +6,17 @@
 //! would commit the workspace's files from every temporary repository.
 //!
 //! It keeps nothing safe. What goes around it finds a repository that it cannot read.
+//!
+//! Hooks, aliases and `rebase --exec` do not meet it: git puts its own directory first in their
+//! `PATH` and tells them the repository in `GIT_DIR`, as for every repository that is named.
+//! They work, but one that goes to another repository has to unset `GIT_DIR` first.
 
 use std::path::PathBuf;
 
 /// Follows lines that set `real`, `workspace` and `session`, and `submodule`, which says whether a
 /// folder is one.
 const SCRIPT: &str = r##"
-# git tells the programs that it starts where it works. Here that is found again, because they may
-# have gone elsewhere.
-if [ "${GIT_DIR-}" = "$session" ]; then
-  unset GIT_DIR GIT_WORK_TREE
-fi
+# Whoever names a repository gets that one.
 [ -z "${GIT_DIR-}" ] || exec "$real" "$@"
 
 folder=$(pwd -P) || exec "$real" "$@"
@@ -37,7 +37,6 @@ for word; do
   case $word in
     -C) next=folder ;;
     -c | --config-env | --namespace | --attr-source | --shallow-file) next=skip ;;
-    # Whoever names a repository gets that one.
     --git-dir | --git-dir=* | --work-tree | --work-tree=* | --bare) exec "$real" "$@" ;;
     -*) ;;
     # These make another one.

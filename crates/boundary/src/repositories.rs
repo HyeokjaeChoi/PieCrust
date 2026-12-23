@@ -26,7 +26,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::repository::{small, write};
+use crate::repository::{small, write_whole};
 
 /// In the session directory, where nothing inside can write.
 const RECORD: &str = "ro/repositories";
@@ -104,9 +104,7 @@ impl Repositories {
         for field in paths.into_iter().chain(known) {
             record.extend([field, b"\0"].concat());
         }
-        let half = session_dir.join("ro/repositories.new");
-        write(&half, &record)?;
-        fs::rename(&half, session_dir.join(RECORD)).map_err(|error| error.to_string())?;
+        write_whole(&session_dir.join(RECORD), &record)?;
         Ok(found)
     }
 

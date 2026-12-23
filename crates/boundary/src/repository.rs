@@ -236,10 +236,17 @@ pub(crate) fn make(directory: &Path) -> Result<(), String> {
         .map_err(at(directory))
 }
 
-pub(crate) fn write(file: &Path, content: &[u8]) -> Result<(), String> {
+fn write(file: &Path, content: &[u8]) -> Result<(), String> {
     File::create(file)
         .and_then(|mut opened| opened.write_all(content))
         .map_err(at(file))
+}
+
+/// Writes a file that is there whole or not at all: a later start believes what it says.
+pub(crate) fn write_whole(file: &Path, content: &[u8]) -> Result<(), String> {
+    let half = file.with_extension("new");
+    write(&half, content)?;
+    fs::rename(&half, file).map_err(at(file))
 }
 
 impl Host {
@@ -463,7 +470,9 @@ impl Host {
             if let Some(branch) = &self.branch {
                 refs = format!("{start} {branch}\n{refs}");
             }
-            write(&directory.join("packed-refs"), refs.as_bytes())?;
+            if !refs.is_empty() {
+                write(&directory.join("packed-refs"), refs.as_bytes())?;
+            }
             // For this one run the host's objects have the name that they have here.
             self.borrow_objects(directory)?;
             self.index(directory, start)?;

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use piecrust_sandbox::{Ended, Reading, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
-use crate::repository::{Answer, Host, make, problem, read_all, write};
+use crate::repository::{Answer, Host, make, problem, read_all, write_whole};
 
 /// The largest bundle that is taken, in bytes.
 const BUNDLE_LIMIT: u64 = 2 << 30;
@@ -42,8 +42,10 @@ const BRANCHES: usize = 64;
 
 /// The session's git directory, in the session directory.
 pub const PRIVATE: &str = "git";
-/// What [`Commits::left_in`] reads, and the empty repository. Nothing inside can write in `ro`.
+/// What [`Commits::left_in`] reads: the repository, and what is out already. Then the empty
+/// repository. Nothing inside can write in `ro`.
 const RECORD: &str = "ro/commits";
+const DONE: &str = "ro/brought";
 const STAGING: &str = "ro/out";
 
 /// The commits that one session makes. Every clone stands for the same ones.
@@ -76,6 +78,15 @@ impl Drop for Staging {
         // What stays behind goes with the session directory.
         drop(fs::remove_dir_all(&self.0));
     }
+}
+
+/// The names and commits in what `git show-ref` writes.
+fn refs(listed: &str) -> Vec<(String, String)> {
+    listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(commit, name)| (name.to_owned(), commit.to_owned()))
+        .collect()
 }
 
 /// Refuses a git directory with a named pipe in it. git would open that like a file and wait for
@@ -143,10 +154,7 @@ impl Commits {
         for store in &stores {
             add("store", store.as_os_str().as_bytes());
         }
-        // Whole or not at all: what is there is believed.
-        let half = session_dir.join("ro/commits.new");
-        write(&half, &record)?;
-        fs::rename(&half, session_dir.join(RECORD)).map_err(|error| error.to_string())?;
+        write_whole(&session_dir.join(RECORD), &record)?;
         Ok(Self::with(host, session_dir, stores, developer_dir, helper))
     }
 
@@ -207,13 +215,14 @@ impl Commits {
             .map(|store| PathBuf::from(std::ffi::OsString::from_vec(store)))
             .collect();
         let session_dir = fs::canonicalize(session_dir).map_err(|error| error.to_string())?;
-        Ok(Some(Self::with(
-            host,
-            &session_dir,
-            stores,
-            developer_dir,
-            helper,
-        )))
+        let left = Self::with(host, &session_dir, stores, developer_dir, helper);
+        // Without it everything counts as new, also what the user has thrown away since.
+        if let Ok(done) = fs::read_to_string(session_dir.join(DONE))
+            && let Ok(mut session) = left.0.lock()
+        {
+            session.seen = refs(&done);
+        }
+        Ok(Some(left))
     }
 
     /// Brings every new commit into the user's repository and says where each branch went, if
@@ -243,6 +252,9 @@ impl Session {
             // ones. Name what the host has as well if sessions grow to hundreds of megabytes.
             self.waiting = self.import()?;
             self.seen = listed;
+            if !self.waiting.is_empty() {
+                drop(fs::remove_file(self.session_dir.join(DONE)));
+            }
         }
         let mut news = Vec::new();
         for (branch, commit) in self.waiting.clone() {
@@ -268,6 +280,11 @@ impl Session {
                 self.told.insert(branch, brought);
             }
         }
+        if self.waiting.is_empty() {
+            let line = |(name, commit): &(String, String)| format!("{commit} {name}\n");
+            let done: String = self.seen.iter().map(line).collect();
+            write_whole(&self.session_dir.join(DONE), done.as_bytes())?;
+        }
         Ok(news)
     }
 
@@ -280,12 +297,7 @@ impl Session {
         if code > 1 {
             return Err(problem("the session's refs cannot be read").into());
         }
-        let listed = String::from_utf8_lossy(&listed);
-        Ok(listed
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .map(|(commit, name)| (name.to_owned(), commit.to_owned()))
-            .collect())
+        Ok(refs(&String::from_utf8_lossy(&listed)))
     }
 
     /// Brings the objects of all new commits into the user's repository, where nothing leads to
