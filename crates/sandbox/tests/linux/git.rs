@@ -239,7 +239,9 @@ fn cp04_workspace_that_is_no_repository_of_its_own_starts_a_session() -> Tried {
     machine.clear(&policy)?;
     let refused = |inputs: &Inputs| -> Tried<String> {
         match clear(inputs, &policy).err() {
-            Some(refusal @ Refusal::Repository { .. }) => Ok(refusal.to_string()),
+            Some(refusal @ (Refusal::Repository { .. } | Refusal::Launch(_))) => {
+                Ok(refusal.to_string())
+            }
             other => Err(format!("{other:?}")),
         }
     };

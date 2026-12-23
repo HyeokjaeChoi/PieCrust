@@ -319,11 +319,12 @@ pub(crate) fn read_ready(from: &mut impl Read) -> Tried<String> {
 pub(crate) fn ready(running: &mut Running) -> Tried<String> {
     let read = read_ready(running.stdout.as_mut().ok_or("no stdout")?);
     read.map_err(|error| {
+        let ended = running.wait();
         let mut complaint = String::new();
         if let Some(stderr) = &mut running.stderr {
             drop(stderr.read_to_string(&mut complaint));
         }
-        format!("{error}\n{complaint}")
+        format!("{error}\n{ended:?}\n{complaint}")
     })
 }
 

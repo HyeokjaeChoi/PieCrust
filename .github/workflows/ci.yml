@@ -176,10 +176,65 @@ jobs:
           fallback: none
       - run: scripts/mutation-critical.sh HEAD^1
 
+  # A stock Ubuntu, where a session must be refused with words that help.
+  sandbox-linux-restricted:
+    needs: changes
+    if: needs.changes.outputs.kind != 'docs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Without bwrap
+        run: |
+          test ! -e /usr/bin/bwrap
+          cargo test --locked -p piecrust-sandbox --test restricted
+      # The package alone. The AppArmor profile that lets bwrap work is in another one.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends bubblewrap
+      - name: With a bwrap that AppArmor blocks
+        run: |
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          if bwrap --unshare-user --unshare-net --ro-bind / / /usr/bin/true; then exit 1; fi
+          cargo test --locked -p piecrust-sandbox --test restricted
+
+  # WSL2 uses the Linux build. What is different there is the kernel and the way to Windows.
+  sandbox-wsl:
+    needs: changes
+    if: needs.changes.outputs.kind != 'docs'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      WSL_UTF8: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: wsl --install -d Ubuntu-26.04 --no-launch --web-download
+      # Outside /mnt/c, where a file has no owner and no mode.
+      - name: Prepare the distribution
+        run: |
+          wsl -d Ubuntu-26.04 -u root -- bash -eux -s <<'EOF'
+          test -d /run/WSL
+          apt-get update -qq </dev/null
+          apt-get install -y -qq --no-install-recommends bubblewrap ca-certificates gcc git libc6-dev python3 rustup </dev/null
+          useradd -m -s /bin/bash dev
+          cp -r . /home/dev/piecrust
+          chown -R dev: /home/dev/piecrust
+          EOF
+      # In CI the suite fails where it would be skipped elsewhere.
+      - name: Run the escape suite
+        run: |
+          wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
+          cd ~/piecrust
+          CI=1 cargo test --locked -p piecrust-sandbox </dev/null
+          EOF
+
   # The only required check. It must need every other job; check-repo-rules.sh compares the lists.
   ci-required:
     if: always()
-    needs: [changes, repo-rules, rust, deps, harness, mutation-critical]
+    needs: [changes, repo-rules, rust, sandbox-linux-restricted, sandbox-wsl, deps, harness, mutation-critical]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -192,5 +247,6 @@ jobs:
             (.changes.result == "success" and .changes.outputs.kind == "docs") as $docs
             | all(to_entries[];
                 .value.result == "success"
-                or ($docs and .value.result == "skipped" and (.key == "rust" or .key == "deps")))
+                or ($docs and .value.result == "skipped"
+                    and (.key | IN("rust", "sandbox-linux-restricted", "sandbox-wsl", "deps"))))
           ' <<<"$NEEDS"
