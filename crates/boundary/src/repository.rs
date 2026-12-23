@@ -123,7 +123,12 @@ fn at(path: &Path) -> impl Fn(io::Error) -> String {
 /// Runs the host's git on this repository, in `directory`, without a hook, without a setting of
 /// the machine or the user, and without a way to reach a network or start a helper. The
 /// repository is named, never looked for: looking for one would find what has been planted.
-fn command(program: &Path, directory: &Path, git_dir: &Path, arguments: &[&str]) -> Command {
+pub(crate) fn command(
+    program: &Path,
+    directory: &Path,
+    git_dir: &Path,
+    arguments: &[&str],
+) -> Command {
     #[expect(
         clippy::disallowed_methods,
         reason = "git is the only program that reads a repository as the user's git does"
@@ -141,6 +146,8 @@ fn command(program: &Path, directory: &Path, git_dir: &Path, arguments: &[&str])
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_ATTR_NOSYSTEM", "1"),
+            // For a `~` in the repository's settings, which git has to replace. Nothing is there.
+            ("HOME", "/dev/null"),
             // None is allowed: a repository could fetch a missing object by itself.
             ("GIT_ALLOW_PROTOCOL", ""),
             ("GIT_NO_LAZY_FETCH", "1"),
@@ -536,11 +543,6 @@ impl Host {
             .and_then(|b| b.strip_prefix("refs/heads/"));
         let mut refs = String::new();
         let mut more = String::new();
-        // A session does not get to know the user's. On macOS git makes them up from the account
-        // and the machine. On Linux it often cannot, and then refuses every commit.
-        if cfg!(target_os = "linux") {
-            more.push_str("[user]\n\tname = PieCrust\n\temail = piecrust@localhost\n");
-        }
         if let Some(origin) = origin(policy, told("remote.origin.url")) {
             more.push_str(&format!(
                 "[remote \"origin\"]\n\turl = https://{origin}.git\n\

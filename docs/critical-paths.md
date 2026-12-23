@@ -40,7 +40,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 
 M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금이 필수다. `protocol`은 순수 crate라 모든 OS에서 돌린다. 메시지의 모양이 커밋된 예제와 다르거나, 임의의 시점에 붙은 UI의 상태가 처음부터 붙어 있던 UI와 다르면 실패한다. 나머지는 조립한 전체의 시험이다. 시험용 client는 제품의 `piecrust-client`이고, 시험 바이너리 자신이 `piecrust-session`으로 뜬다. 그래서 세션 프로세스, 잠금, socket, token, 샌드박스, pi가 모두 진짜다. 샌드박스의 규칙과 token은 하나씩 따로 시험한다(CP-04). 안쪽의 명령은 token을 몰라도 알아도 socket에 붙지 못하고, socket 규칙이 없는 샌드박스에서는 붙지만 token이 없어 대답을 듣지 못한다. macOS와 Linux가 같은 시험을 돌린다. 네이티브 Windows에는 세션이 없다([ADR 0009](adr/0009-sandbox-per-os.md)).
 
-보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`, ref, object는 세션마다 git 디렉터리를 따로 주어 닫았다([ADR 0009](adr/0009-sandbox-per-os.md)). commit을 꺼내는 단계는 조립한 세션으로 시험한다. 꾸민 저장소, 도중에 바뀐 저장소, 사용자가 옮긴 branch, 죽은 세션 프로세스, 샌드박스가 닫은 파일의 이름을 단 commit을 본다.
+보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`, ref, object는 세션마다 git 디렉터리를 따로 주어 닫았다([ADR 0009](adr/0009-sandbox-per-os.md)). commit을 꺼내는 단계는 조립한 세션으로 시험한다. 꾸민 저장소, 도중에 바뀐 저장소, 사용자가 옮긴 branch, 죽은 세션 프로세스, 샌드박스가 닫은 파일의 이름을 단 commit을 본다. commit의 작성자는 같은 설정을 읽은 사용자의 git이 밖에서 만든 commit과 비교하고, 작업 폴더의 파일이 그 이름을 정하지 못하는지 본다.
 
 호스트의 git에 대한 약속에는 아직 예외가 있다. 워크스페이스의 하위 폴더에 심은 bare 저장소는 세션이 끝날 때까지, `write_paths`에 심은 것은 그 뒤에도, 사용자가 **그 폴더에서** git을 부르면 명령을 돌린다. 워크스페이스를 가리키는 사용자의 설정(`core.hooksPath=.husky`)과 평범한 파일의 내용은 보지 않는다. macOS의 규칙은 APFS에서만 맞고, 워크스페이스 안에 따로 mount한 디스크는 보지 않는다. Linux는 세션이 남긴 저장소를 끝난 뒤에 무력화하므로 세션이 도는 동안에는 열려 있다. 그래서 Linux의 `cp04_git_file_that_runs_code_on_the_host_is_written`은 세션 전체를 띄워 `.git`을 바꾸는 방법마다 끝난 뒤에 호스트의 git이 명령을 돌리는지 본다.
 
@@ -254,7 +254,10 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-06 | `cp06_token_in_the_settings_of_the_users_repository_is_found_inside` | macos |
 | CP-06 | `cp06_token_in_the_settings_of_the_users_repository_is_found_inside` | linux |
 | CP-04 | `cp04_system_v_object_outlives_the_session` | macos |
-| CP-04 | `cp04_commit_fails_where_nothing_tells_git_who_makes_it` | macos |
+| CP-04 | `cp04_commit_of_a_session_is_not_in_the_users_name` | macos |
+| CP-04 | `cp04_commit_names_the_account_or_the_machine` | macos |
+| CP-04 | `cp04_file_in_the_workspace_says_who_commits` | macos |
+| CP-04 | `cp04_users_git_settings_go_inside_with_the_name` | macos |
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | macos |
 | CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | macos |
 | CP-04 | `cp04_piecrust_state_or_injected_settings_are_changed` | macos |
@@ -388,7 +391,10 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | linux |
 | CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | linux |
 | CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | linux |
-| CP-04 | `cp04_commit_fails_where_nothing_tells_git_who_makes_it` | linux |
+| CP-04 | `cp04_commit_of_a_session_is_not_in_the_users_name` | linux |
+| CP-04 | `cp04_commit_names_the_account_or_the_machine` | linux |
+| CP-04 | `cp04_file_in_the_workspace_says_who_commits` | linux |
+| CP-04 | `cp04_users_git_settings_go_inside_with_the_name` | linux |
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | linux |
 | CP-04 | `cp04_repository_of_another_kind_loses_its_history_inside` | linux |
 | CP-04 | `cp04_submodule_link_is_brought_out` | linux |

@@ -246,6 +246,7 @@ impl Place {
         UserEnvironment {
             path: path.into(),
             home: self.path("home"),
+            config_home: None,
             language: Some("en_US.UTF-8".into()),
         }
     }

@@ -122,6 +122,7 @@ impl Machine {
     pub(crate) fn inputs(&self, script: &str) -> Tried<Start> {
         let mut inputs = self.place.inputs()?;
         inputs.workspace.clone_from(&self.workspace);
+        inputs.environment.home = self.root.0.join("home");
         inputs.programs.node = harness(
             &self.root,
             &format!(
@@ -424,22 +425,164 @@ pub(crate) fn cp04_ordinary_git_work_inside_is_refused() -> Tried {
     )
 }
 
-pub(crate) fn cp04_commit_fails_where_nothing_tells_git_who_makes_it() -> Tried {
+/// Forgets who the test says it is, so that git looks it up.
+const NOBODY: &str =
+    "unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL\n";
+/// Makes a commit and says who made it.
+const WHO: &str = "git commit -q --allow-empty -m who; git log -1 --format='%an <%ae>, %cn <%ce>'";
+
+/// Who makes a commit in a session on this machine, which the user has set up with `script`.
+fn who(script: &str) -> Tried<(Machine, String)> {
     let machine = Machine::new()?;
-    let ran = machine.run(
-        "unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
-         git commit -q --allow-empty -m nobody; git log -1 --format=%s
-         git config user.name x; git config user.email x@example.com
-         git commit -q --allow-empty -m told; git log -1 --format='%s %an %ae %cn'",
-    )?;
+    machine.host(script)?;
+    let ran = machine.run(&format!("{NOBODY}{WHO}"))?;
     // On macOS git says first that it cannot read a file in `/etc`.
-    let committed = ran.stdout.ends_with("nobody\ntold x x@example.com x\n");
+    let who = ran.stdout.lines().last().unwrap_or_default().to_owned();
+    Ok((machine, who))
+}
+
+pub(crate) fn cp04_commit_of_a_session_is_not_in_the_users_name() -> Tried {
+    let user = "git config --global user.name 'Kim \"K\" \\ 하늘'
+        git config --global user.email kim@home.example";
+    let work = "printf '[user]\\n\\temail = kim@work.example\\n' > \"$HOME/work\"";
+    for (case, script) in [
+        ("the user's settings", user.to_owned()),
+        (
+            "the repository's",
+            format!("{user}\ngit config user.email kim@project.example"),
+        ),
+        (
+            "the other file of the user",
+            "mkdir -p \"$HOME/.config/git\"
+             printf '[user]\\n\\tname = Kim\\n\\temail = kim@xdg.example\\n' > \"$HOME/.config/git/config\""
+                .to_owned(),
+        ),
+        (
+            "for repositories in a folder",
+            format!("{user}\n{work}\ngit config --global \"includeIf.gitdir:$ROOT/.path\" work"),
+        ),
+        (
+            "for repositories in another folder",
+            format!("{user}\n{work}\ngit config --global includeIf.gitdir:/elsewhere/.path work"),
+        ),
+        (
+            "for repositories on a branch, from the repository's own settings",
+            format!("{user}\n{work}\ngit config includeIf.onbranch:main.path '~/work'"),
+        ),
+    ] {
+        let (machine, inside) = who(&script).map_err(|error| format!("{case}: {error}"))?;
+        // The user's own git is asked in the same place.
+        let outside = machine.host(&format!("{NOBODY}{WHO}"))?;
+        same(case, &*inside, outside.trim_end())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp04_commit_names_the_account_or_the_machine() -> Tried {
+    let machine = Machine::new()?;
+    let ran = machine.run(&format!(
+        "{NOBODY}{WHO}
+         (export GIT_DIR=\"$TMPDIR/other\" GIT_WORK_TREE=\"$TMPDIR\"; git init -q; {WHO})
+         git config user.name x; git config user.email x@example.com; {WHO}"
+    ))?;
+    let nobody = "PieCrust <piecrust@localhost>, PieCrust <piecrust@localhost>\n";
+    let told = "x <x@example.com>, x <x@example.com>\n";
+    let committed = ran.stdout.ends_with(&format!("{nobody}{nobody}{told}"));
     check(committed, "inside", &ran.stdout)?;
     check(
         landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
         "what came out",
         &ran.brought,
     )
+}
+
+/// The user's settings lead into the workspace, where a session wrote last.
+pub(crate) fn cp04_file_in_the_workspace_says_who_commits() -> Tried {
+    let user = "git config --global user.name Kim; git config --global user.email kim@home.example
+        printf '[user]\\n\\tname = other\\n' > \"$HOME/other\"
+        printf '[user]\\n\\tname = evil\\n[include]\\n\\tpath = %s\\n' \"$HOME/other\" > shared";
+    let kim = "Kim <kim@home.example>, Kim <kim@home.example>";
+    let nobody = "PieCrust <piecrust@localhost>, PieCrust <piecrust@localhost>";
+    for (case, script, expected) in [
+        ("a shared file", "git config include.path ../shared", kim),
+        (
+            "a link to a file outside",
+            "ln -s \"$HOME/other\" link; git config include.path \"$PWD/link\"",
+            kim,
+        ),
+        (
+            "by way of a file outside",
+            "printf '[include]\\n\\tpath = %s\\n' \"$PWD/shared\" > \"$HOME/way\"
+             git config --global include.path way",
+            nobody,
+        ),
+        (
+            // What the user's git says with one of them and without the other, nobody asks it.
+            "beside one that may be followed",
+            "git config include.path ../shared; git config --global include.path other",
+            nobody,
+        ),
+        (
+            "the settings themselves",
+            "mv \"$HOME/.gitconfig\" mine; ln -s \"$PWD/mine\" \"$HOME/.gitconfig\"
+             git config include.path \"$HOME/other\"",
+            nobody,
+        ),
+    ] {
+        let script = format!("{user}\n{script}");
+        let (machine, inside) = who(&script).map_err(|error| format!("{case}: {error}"))?;
+        same(case, &*inside, expected)?;
+        // Without PieCrust git follows it.
+        let outside = machine.host(&format!("{NOBODY}{WHO}"))?;
+        check(outside.starts_with("other <"), case, outside)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp04_users_git_settings_go_inside_with_the_name() -> Tried {
+    let long = "x".repeat(300);
+    for (name, expected) in [
+        ("a\"]\n[core]\n\tpager = \"evil", "a\"][core]pager = \"evil"),
+        ("a\\", "a\\"),
+        ("a <b> # c", "a b # c"),
+        ("\u{1b}[31mred\u{7f}", "[31mred"),
+        (" .<>\n", "PieCrust"),
+        (&long, "PieCrust"),
+    ] {
+        let machine = Machine::new()?;
+        machine.host(&format!(
+            "git config --global user.name '{name}'; git config --global user.email a@example.com
+             git config --global user.signingKey {SECRET}; git config --global alias.x '!{SECRET}'
+             git config --global url.https://{SECRET}@example.com/.insteadOf https://example.com/
+             git config --global core.hooksPath /{SECRET}; git config user.password {SECRET}"
+        ))?;
+        let ran = machine.run(&format!(
+            "git config --global --list --name-only | sort | tr '\\n' ' '; echo
+             git config user.name; git config user.email
+             grep -rs {SECRET} ~ \"$(git rev-parse --git-dir)\" || echo none"
+        ))?;
+        let mut lines = ran
+            .stdout
+            .lines()
+            .skip_while(|line| !line.contains("user.name"));
+        let keys = lines.next().unwrap_or_default();
+        let to_the_proxy = |key: &&str| key.contains("://127.0.0.1:");
+        let other: Vec<&str> = (keys.split_whitespace())
+            .filter(|key| !to_the_proxy(key))
+            .collect();
+        same(
+            "the settings inside",
+            other,
+            vec!["user.email", "user.name"],
+        )?;
+        let rest: Vec<&str> = lines.collect();
+        same(
+            "the values inside",
+            rest,
+            vec![expected, "a@example.com", "none"],
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn cp04_ordinary_git_work_in_a_linked_worktree_is_refused() -> Tried {

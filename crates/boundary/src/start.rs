@@ -270,11 +270,22 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     // because one of them may have held the record that goes in here.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
+    let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
+    let commands = Commands::new(
+        &policy,
+        environment,
+        inputs.helper.clone(),
+        inputs.workspace.clone(),
+        &writes.map(|path| &**path),
+        inputs.state_dir.clone(),
+    )
+    .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let kept = record.clone();
-    let (policy, mut inputs, commits, uses_lfs) = part(move || {
+    let (policy, mut inputs, commits, uses_lfs, commands, author) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
         }
+        let author = commands.author(&git_of(&inputs.developer_dir), own.as_deref());
         let commits = match own {
             None => {
                 // The sandbox keeps the name taken. What is there before the look at the
@@ -287,20 +298,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             Some(own) => own_git(&own, &mut inputs, &policy)?,
         };
         let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
-        Ok((policy, inputs, commits, uses_lfs))
+        Ok((policy, inputs, commits, uses_lfs, commands, author))
     })
     .await?;
 
-    let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
-    let commands = Commands::new(
-        &policy,
-        environment,
-        inputs.helper.clone(),
-        inputs.workspace.clone(),
-        &writes.map(|path| &**path),
-        inputs.state_dir.clone(),
-    )
-    .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
@@ -378,8 +379,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
     settings_file("agent/settings.json", "{}").map_err(settings)?;
-    let git_config = proxy.git_config().expose_secret();
-    settings_file("home/.gitconfig", git_config).map_err(settings)?;
+    let git_config = format!("{}{author}", proxy.git_config().expose_secret());
+    settings_file("home/.gitconfig", &git_config).map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));

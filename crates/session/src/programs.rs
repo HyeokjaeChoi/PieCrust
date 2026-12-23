@@ -59,6 +59,7 @@ pub fn environment() -> Result<UserEnvironment, String> {
     Ok(UserEnvironment {
         path: std::env::var_os("PATH").unwrap_or_default(),
         home: std::env::home_dir().ok_or("this user has no home directory")?,
+        config_home: std::env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()),
         language: std::env::var_os("LANG"),
     })
 }

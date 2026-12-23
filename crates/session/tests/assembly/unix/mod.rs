@@ -119,7 +119,10 @@ tests! {
         cp09_harness_that_does_not_read_holds_the_session
         cp09_harness_that_is_gone_leaves_the_session_open;
     git:
-        cp04_commit_fails_where_nothing_tells_git_who_makes_it
+        cp04_commit_of_a_session_is_not_in_the_users_name
+        cp04_commit_names_the_account_or_the_machine
+        cp04_file_in_the_workspace_says_who_commits
+        cp04_users_git_settings_go_inside_with_the_name
         cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host
         cp04_ordinary_git_work_inside_is_refused
         cp04_ordinary_git_work_in_a_linked_worktree_is_refused

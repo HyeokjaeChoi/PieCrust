@@ -33,7 +33,8 @@
 //!    killed. Their commits are brought out, repositories that they have left in a workspace are
 //!    disarmed ([`repositories`]), and then they are removed. What there is to say about that is in
 //!    [`Started::earlier`], or in [`NotStarted`] if one of the next steps refuses.
-//! 7. The session gets a git directory of its own ([`repository`]) and a `git` that knows it.
+//! 7. The session gets a git directory of its own ([`repository`]) and a `git` that knows it. The
+//!    user's git says who the user is.
 //! 8. The journal of the approvals is opened, and whoever asks is heard from then on.
 //! 9. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
 //!    nothing that is known to be refused gets here.
@@ -42,7 +43,8 @@
 //! 11. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs. Meanwhile the
 //!     workspace is searched for repositories, so that the end of the session can tell new ones.
 //! 12. pi starts inside it. Its key is the session token; the user's key and git token stay in
-//!     the proxy. git finds the way to the proxy in the `.gitconfig` of its home.
+//!     the proxy. git finds the way to the proxy, and who makes a commit, in the `.gitconfig` of
+//!     its home.
 //!
 //! A refusal at any step leaves no process, no listener and no session directory. A start that
 //! gets no answer is refused as well, after 10 seconds for the probe and 30 for everything else,
@@ -68,6 +70,8 @@
 #![deny(clippy::indexing_slicing)]
 
 pub mod approvals;
+#[cfg(unix)]
+mod author;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
