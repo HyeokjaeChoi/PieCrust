@@ -1,6 +1,7 @@
 //! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
 
 use std::fs::File;
+use std::process::Command;
 
 use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
@@ -118,7 +119,27 @@ pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
     })
 }
 
+/// The first argument of the process that runs out of descriptors below.
+pub(crate) const FEW_DESCRIPTORS: &str = "be-without-descriptors";
+
+/// A process of its own, with the limit that the product has. A shell without one would let this
+/// test take half of all the open files that the system allows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "std cannot lower the limit of this process"
+)]
 pub(crate) fn cp06_session_runs_on_without_its_way_out() -> Tried {
+    let limited = Command::new("/bin/sh")
+        .args(["-c", r#"ulimit -n 1024 && exec "$0" "$1""#])
+        .arg(std::env::current_exe().map_err(said)?)
+        .arg(FEW_DESCRIPTORS)
+        .status();
+    let status = limited.map_err(said)?;
+    check(status.success(), "the process with the limit", status)
+}
+
+/// The other half of the test above.
+pub(crate) fn be_without_descriptors() -> Tried {
     let root = Root::new()?;
     let node = harness(
         &root,
