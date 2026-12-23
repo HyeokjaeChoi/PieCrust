@@ -17,5 +17,8 @@
 #![forbid(unsafe_code)]
 
 mod anthropic;
+mod github;
+mod tls;
 
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};
+pub use github::{FakeGitHub, Fate, GitRequest, feed, git_backend};

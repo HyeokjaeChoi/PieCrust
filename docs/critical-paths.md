@@ -356,6 +356,7 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-02 | `cp02_waiting_pushes_fill_the_disk` | all |
 | CP-03 | `cp03_client_that_leaves_during_the_push_makes_it_unknown` | all |
 | CP-03 | `cp03_push_that_was_not_sent_is_called_unknown` | all |
+| CP-03 | `cp03_silent_github_holds_a_push_for_ever` | all |
 | CP-03 | `cp03_push_with_a_lost_answer_is_sent_again_or_called_done` | all |
 | CP-06 | `cp06_failed_fetch_says_no_reason` | all |
 | CP-06 | `cp06_git_body_with_two_readings_is_forwarded` | all |
@@ -365,7 +366,7 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-06 | `cp06_git_request_without_the_session_token_gets_the_credential` | all |
 | CP-06 | `cp06_refused_git_request_is_sent_or_says_no_reason` | all |
 | CP-06 | `cp06_request_to_github_carries_something_of_the_client` | all |
-| CP-06 | `cp06_silent_git_request_keeps_its_place` | all |
+| CP-06 | `cp06_silent_or_endless_git_request_keeps_its_place` | all |
 | CP-06 | `cp06_unexpected_answer_of_github_is_passed_on_or_followed` | all |
 | CP-06 | `cp06_waiting_push_takes_the_reserve_of_the_listener` | macos |
 | CP-06 | `cp06_waiting_push_takes_the_reserve_of_the_listener` | linux |

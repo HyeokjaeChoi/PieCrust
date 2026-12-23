@@ -20,9 +20,10 @@ use std::{fs, thread};
 
 use piecrust_policy::git::{Progress, Refusal, Request};
 use piecrust_policy::push::{CommandReader, Outcome, Push};
+use piecrust_testkit::feed;
 use serde_json::Value;
 
-use harness::{GITHUB, Place, SERVER, feed};
+use harness::{GITHUB, Place, SERVER};
 use recording::Scenario;
 use session::ONE;
 
@@ -472,7 +473,7 @@ fn cp01_rule_for_ref_names_differs_from_the_one_of_git() {
     let mut request: Vec<u8> = names.iter().flat_map(deletion).collect();
     request.extend_from_slice(b"0000");
     let server = place.git(".", &["receive-pack", "--stateless-rpc", SERVER]);
-    let output = feed(server, &request);
+    let output = feed(server, &request).unwrap();
 
     let mut expected = packet(b"unpack ok\n");
     let mut refused = 0;

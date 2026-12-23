@@ -238,11 +238,8 @@ async fn cp02_push_that_nobody_may_approve_is_asked_about_or_says_no_reason() {
     assert_eq!(world.packs(), Vec::<String>::new());
 }
 
-/// However the body came, the same bytes are stored and sent.
-#[tokio::test]
-async fn cp01_pack_changes_on_its_way() {
-    let (world, mut questions, mut seen) = world_with(QUICK, well).await;
-    // 3 MB that do not compress, so that it is stored and sent in many pieces.
+/// A push and its pack: 3 MB that do not compress, so that it is stored and sent in many pieces.
+fn large() -> (Vec<u8>, Vec<u8>) {
     let mut state = 1_u32;
     let noise = std::iter::repeat_with(|| {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -258,6 +255,14 @@ async fn cp01_pack_changes_on_its_way() {
         .map(|pair| std::str::from_utf8(pair).unwrap());
     pack.extend(digits.map(|pair| u8::from_str_radix(pair, 16).unwrap()));
     let body = [commands(NEW, "main").as_bytes(), &pack].concat();
+    (body, pack)
+}
+
+/// However the body came, the same bytes are stored and sent.
+#[tokio::test]
+async fn cp01_pack_changes_on_its_way() {
+    let (world, mut questions, mut seen) = world_with(QUICK, well).await;
+    let (body, pack) = large();
     let zipped = gzip(&body);
     let gzipped = ("Content-Encoding", "gzip");
     let chunked = ("Transfer-Encoding", "chunked");
@@ -337,6 +342,64 @@ async fn cp03_push_with_a_lost_answer_is_sent_again_or_called_done() {
         assert_eq!(world.dialed().len(), 1, "{what}: connected again");
         assert_eq!(world.packs(), Vec::<String>::new());
     }
+}
+
+/// Each time GitHub stops at another point. What it has done is unknown until its report is
+/// whole.
+#[tokio::test]
+async fn cp03_silent_github_holds_a_push_for_ever() {
+    const ALL: usize = usize::MAX;
+    let limits = Limits {
+        git_idle: Duration::from_millis(300),
+        ..QUICK
+    };
+    for (what, reads, says, expected) in [
+        ("it takes nothing", false, 0, Outcome::Unknown),
+        ("it does not answer", true, 0, Outcome::Unknown),
+        ("it stops in its report", true, 1, Outcome::Unknown),
+        ("it says all and stays", true, ALL, Outcome::Succeeded),
+    ] {
+        let authority = Authority::new();
+        let github = tls_server(
+            authority.server("github.com"),
+            move |mut stream| async move {
+                if reads {
+                    let seen = read_request(&mut stream).await;
+                    let mut answer = well(&seen);
+                    // One byte more is announced than ever comes.
+                    let head = String::from_utf8(answer.clone()).unwrap();
+                    let length = seen_length(&head);
+                    let more = format!("content-length: {}", length + 1);
+                    answer = head
+                        .replace(&format!("content-length: {length}"), &more)
+                        .into();
+                    answer.truncate(match says {
+                        0 => 0,
+                        ALL => answer.len(),
+                        _ => answer.len() - 9,
+                    });
+                    stream.write_all(&answer).await.unwrap();
+                }
+                std::future::pending::<()>().await;
+            },
+        )
+        .await;
+        let fake = only_github(&authority, github);
+        let (world, mut questions) = World::asking(LISTED, fake, limits).await;
+        // The system's buffers would take a small one.
+        let body = if reads { body() } else { large().0 };
+        let mut client = world.connect().await;
+        let request = world.git_request(PUSH, &[], &body);
+        client.write_all(&request).await.unwrap();
+        let sent = timeout(PATIENCE, carry_out(held(&mut questions).await)).await;
+        let outcome = sent.unwrap_or_else(|_| panic!("{what}, and the push waits on"));
+        assert_eq!(outcome, expected, "{what}");
+    }
+}
+
+fn seen_length(answer: &str) -> usize {
+    let (_, rest) = answer.split_once("content-length: ").unwrap();
+    rest.split_once('\r').unwrap().0.parse().unwrap()
 }
 
 /// Nothing was sent, and the outcome says so: the user may simply push again.

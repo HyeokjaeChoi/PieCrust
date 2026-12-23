@@ -400,7 +400,7 @@ async fn cp06_git_body_with_two_readings_is_forwarded() {
         (
             "gzip as a transfer encoding",
             vec![("Transfer-Encoding", "gzip, chunked")],
-            chunk(&packed),
+            chunk(&body),
         ),
         ("a second member", vec![gzipped], packed.repeat(2)),
         (
@@ -585,11 +585,12 @@ async fn cp06_git_credential_goes_to_a_server_that_does_not_prove_to_be_github()
 }
 
 #[tokio::test]
-async fn cp06_silent_git_request_keeps_its_place() {
+async fn cp06_silent_or_endless_git_request_keeps_its_place() {
     let limits = Limits {
         git: 1,
         head_time: Duration::from_millis(200),
-        body_time: Duration::from_millis(200),
+        // Enough for the megabytes of the endless one.
+        body_time: Duration::from_secs(3),
         git_idle: Duration::from_millis(200),
         ..Limits::PRODUCT
     };
@@ -603,7 +604,31 @@ async fn cp06_silent_git_request_keeps_its_place() {
         let _left = read_request(&mut stream).await;
     })
     .await;
+    // And one that says nothing at all.
+    let mute = tls_server(authority.server("github.com"), |mut stream| async move {
+        let _request = read_request(&mut stream).await;
+        let _left = read_request(&mut stream).await;
+    })
+    .await;
+    let (world, _questions) = World::asking(LISTED, only_github(&authority, mute), limits).await;
+    let reply = timeout(Duration::from_secs(20), world.ask_git(REFS, &[], b"")).await;
+    let reply = reply.expect("a server that says nothing keeps its place");
+    assert_eq!(reply.body, "PieCrust: GitHub could not be reached\n");
     let (world, _questions) = World::asking(LISTED, only_github(&authority, github), limits).await;
+    // More than a fetch may have, and no end.
+    let mut endless = world.connect().await;
+    let head = world.git_request(FETCH, &[("Transfer-Encoding", "chunked")], b"");
+    let (size, zeros) = (format!("{:x}\r\n", 9 << 20), vec![b'0'; 9 << 20]);
+    let sent = [&head, size.as_bytes(), &zeros].concat();
+    endless.write_all(&sent).await.unwrap();
+    let reply = timeout(Duration::from_secs(20), Reply::read(&mut endless)).await;
+    let reply = reply.expect("an endless body is read on and on");
+    assert!(
+        reply
+            .body
+            .contains("ERR the request or the list of refs is too long"),
+        "{reply:?}"
+    );
     // A body that does not come.
     let mut slow = world.connect().await;
     let head = world.git_request(FETCH, &[("Content-Length", "100")], b"");

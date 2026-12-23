@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::{fs, thread};
 
+use piecrust_testkit::{feed, git_backend};
+
 /// The server's repository in a [`Place`].
 pub(crate) const SERVER: &str = "server/owner/name.git";
 /// The same repository as the user knows it.
@@ -97,7 +99,7 @@ fn read(client: &TcpStream) -> Option<Request> {
 pub(crate) fn tool(name: &str, arguments: &[&str], input: &[u8]) -> Vec<u8> {
     let mut tool = Command::new(name);
     tool.args(arguments);
-    let output = feed(tool, input);
+    let output = feed(tool, input).unwrap();
     assert!(output.status.success(), "{output:?}");
     output.stdout
 }
@@ -213,34 +215,7 @@ impl Place {
         header: Option<&str>,
         body: &[u8],
     ) -> Answer {
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        let service = path.rsplit('/').next().unwrap();
-        let mut server = self.git(".", &["http-backend"]);
-        server
-            .env("GIT_PROJECT_ROOT", self.path("server"))
-            .env("GIT_HTTP_EXPORT_ALL", "1")
-            .env("GIT_PROTOCOL", header.unwrap_or(""))
-            .env("REMOTE_USER", "someone")
-            .env("REQUEST_METHOD", method)
-            .env("PATH_INFO", path)
-            .env("QUERY_STRING", query)
-            .env("CONTENT_TYPE", format!("application/x-{service}-request"));
-        let output = feed(server, body);
-        assert!(output.status.success(), "{output:?}");
-        let end = output
-            .stdout
-            .windows(4)
-            .position(|end| end == b"\r\n\r\n")
-            .unwrap();
-        let (head, body) = output.stdout.split_at(end + 4);
-        let head = String::from_utf8(head.to_vec()).unwrap();
-        let header = |name: &str| head.lines().find_map(|line| line.strip_prefix(name));
-        let status = header("Status: ").map_or(200, |status| {
-            let (code, _) = status.split_once(' ').unwrap();
-            code.parse().unwrap()
-        });
-        let content_type = header("Content-Type: ").unwrap_or("text/plain");
-        (status, content_type.to_owned(), body.to_vec())
+        git_backend(&self.path("server"), method, target, header, body).unwrap()
     }
 
     /// Adds a commit to `main` on the server that `work` does not have.
@@ -267,20 +242,4 @@ impl Place {
         let refs = self.done(repository, &["for-each-ref", format]);
         refs.lines().map(str::to_owned).collect()
     }
-}
-
-/// Runs a program on this input.
-pub(crate) fn feed(mut program: Command, input: &[u8]) -> Output {
-    let program = program
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = program.spawn().unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let input = input.to_vec();
-    // git may answer before it has read everything, or leave without reading the rest.
-    let writer = thread::spawn(move || stdin.write_all(&input));
-    let output = child.wait_with_output().unwrap();
-    drop(writer.join().unwrap());
-    output
 }

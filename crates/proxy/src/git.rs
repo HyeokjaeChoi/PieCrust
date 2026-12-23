@@ -278,7 +278,8 @@ fn post<Content: hyper::body::Body>(
     Ok(())
 }
 
-/// Passes on GitHub's answer as it arrives, and remembers what it lists.
+/// Passes on GitHub's answer as it arrives, and remembers what it lists. A client that stops
+/// reading keeps its place, which costs nobody but the next git in the sandbox.
 async fn pass(
     shared: Arc<Shared>,
     mut from: Incoming,
@@ -308,8 +309,7 @@ async fn pass(
         if passed.is_empty() {
             continue;
         }
-        let sent = timeout(idle, to.send_data(passed.into())).await;
-        if ends || !matches!(sent, Ok(Ok(()))) {
+        if to.send_data(passed.into()).await.is_err() || ends {
             return;
         }
     }
