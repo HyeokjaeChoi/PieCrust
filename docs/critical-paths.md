@@ -260,6 +260,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-04 | `cp04_program_inside_gets_the_raised_descriptor_limit` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
+| CP-05 | `cp05_refusal_does_not_say_what_is_in_the_way` | windows |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |
 | CP-07 | `cp07_fat_trailing_dot_or_short_name_reaches_denied_path` | all |
 | CP-07 | `cp07_macos_symlinked_root_gives_a_rule_that_never_applies` | all |

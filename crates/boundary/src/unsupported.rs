@@ -3,6 +3,8 @@
 use std::convert::Infallible;
 use std::io;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
+#[cfg(not(unix))]
+use std::time::Duration;
 
 use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
@@ -20,6 +22,10 @@ pub struct Commits(Infallible);
 #[cfg(not(unix))]
 impl Commits {
     pub fn bring_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
+        match self.0 {}
+    }
+
+    pub fn changes(&self, _patience: Duration) -> Result<piecrust_protocol::Changes, String> {
         match self.0 {}
     }
 

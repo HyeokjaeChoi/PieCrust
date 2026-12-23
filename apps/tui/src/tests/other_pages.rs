@@ -170,9 +170,9 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
     ui.key(KeyCode::Home, CTRL);
     assert!(ui.rows()[2].contains("a/src/file0.rs"));
     ui.write("]]");
-    assert_eq!(ui.rows()[1].trim_start().find("@@ -"), Some(0));
+    assert_eq!(ui.rows()[2].trim_start().find("@@ -"), Some(0));
     ui.write("[");
-    assert!(ui.rows()[1].contains("@@ -"));
+    assert!(ui.rows()[2].contains("@@ -"));
 
     ui.key(KeyCode::Esc, NONE);
     ui.events([Event::Notice("대화로 돌아옴".into())]);
