@@ -17,7 +17,8 @@ use tokio_rustls::rustls::version::{TLS12, TLS13};
 use tokio_rustls::rustls::{ALL_VERSIONS, ClientConfig, RootCertStore, SupportedProtocolVersion};
 
 use super::{
-    Authority, Fake, Limits, OK, Reply, TARGET, World, find, llm, parsed, provider, render,
+    Authority, BODY, Fake, Limits, OK, Reply, TARGET, World, find, llm, outside, parsed, provider,
+    render,
 };
 
 /// Public addresses. Nothing is sent to them: the fake outside routes them to the test.
@@ -856,7 +857,7 @@ async fn cp07_tunnel_of_a_real_tls_client_is_refused() {
 
 /// Room for one tunnel, which ends soon after one of its sides has.
 const ONE_TUNNEL: Limits = Limits {
-    connections: 1,
+    tunnels: 1,
     tunnel_grace: Duration::from_millis(100),
     ..Limits::PRODUCT
 };
@@ -883,6 +884,35 @@ async fn cp07_tunnel_lives_on_after_its_client_has_left() {
     drop(host);
     assert_eq!(rest(&mut client).await, b"last");
     greeted(&world, &listener).await;
+}
+
+#[tokio::test]
+async fn cp06_open_tunnels_shut_the_way_to_the_llm() {
+    let authority = Authority::new();
+    let (llm, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let at = host("").await;
+    let mut fake = outside(&authority, llm);
+    let allowed = names(&[("allowed.example.", &[A])], at);
+    fake.names.extend(allowed.names);
+    fake.routes.extend(allowed.routes);
+    let limits = Limits {
+        tunnels: 2,
+        head_time: Duration::from_millis(300),
+        ..Limits::PRODUCT
+    };
+    let world = World::with(POLICY, fake, limits).await;
+    // Every place for a tunnel is taken, and one more is asked for.
+    let request = connect(&world, "allowed.example:443");
+    let _open = [
+        open(&world, &request, "allowed.example").await,
+        open(&world, &request, "allowed.example").await,
+    ];
+    let busy = "PieCrust refused this request: too many others are open";
+    refused(&world, &request, 503, busy).await;
+    assert_eq!(world.dialed().len(), 2);
+    // pi does not notice.
+    assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
+    assert!(requests.recv().await.is_some());
 }
 
 #[tokio::test]

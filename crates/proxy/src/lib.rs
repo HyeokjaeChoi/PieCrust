@@ -124,11 +124,18 @@ pub struct Proxy {
 /// Bounds on what one session's sandbox can make this process hold.
 #[derive(Debug, Clone, Copy)]
 struct Limits {
-    /// Connections served at once, tunnels included. More wait in the system's queue.
-    connections: usize,
+    /// Connections that have not shown the token yet. More wait in the system's queue. Any
+    /// program on this machine can take one of these places, for `head_time` at most.
+    pending: usize,
+    /// Tunnels at once, and requests to the LLM API at once. They do not share their places,
+    /// so that a tool with many connections cannot keep pi from the LLM. One more waits for
+    /// `head_time` and is then refused.
+    tunnels: usize,
+    requests: usize,
     /// The request line and all headers.
     head_bytes: usize,
     headers: usize,
+    /// For the head to arrive, for a place, and for a client to leave after its answer.
     head_time: Duration,
     /// From the head to the last byte of the body, waiting for memory included.
     body_time: Duration,
@@ -145,11 +152,16 @@ struct Limits {
 }
 
 impl Limits {
+    /// A connection takes one descriptor, and one more to the outside once it has a place:
+    /// 16 + 2 * (64 + 16) = 176. That fits in the 256 which macOS gives a process for
+    /// everything, and `piecrust_sandbox::harden_process` raises them to 1024.
     const PRODUCT: Self = Self {
-        connections: 128,
+        pending: 16,
+        tunnels: 64,
+        requests: 16,
         head_bytes: 16 << 10,
         headers: 64,
-        head_time: Duration::from_secs(10),
+        head_time: Duration::from_secs(3),
         body_time: Duration::from_secs(60),
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
@@ -168,7 +180,19 @@ struct Shared {
     outside: Outside,
     tls: TlsConnector,
     limits: Limits,
+    tunnels: Arc<Semaphore>,
+    requests: Arc<Semaphore>,
     bodies: Semaphore,
+}
+
+/// What a connection holds while its one request is answered.
+struct Connection {
+    /// Its place among those that have yet to show the token, and then among the others.
+    place: OwnedSemaphorePermit,
+    /// Whether it has shown the token and has got its place for that.
+    admitted: bool,
+    /// What it carries once it has its answer.
+    tunnel: Option<Tunnel>,
 }
 
 /// An answer to the client: made here, or the LLM API's passed on.
@@ -218,6 +242,8 @@ impl Proxy {
             outside: config.outside,
             tls: TlsConnector::from(Arc::new(tls)),
             limits,
+            tunnels: Arc::new(Semaphore::new(limits.tunnels)),
+            requests: Arc::new(Semaphore::new(limits.requests)),
             bodies: Semaphore::new(limits.bodies_kib),
         });
         let mut accepting = JoinSet::new();
@@ -257,16 +283,16 @@ impl Proxy {
 }
 
 async fn accept(listener: TcpListener, shared: Arc<Shared>) {
-    let slots = Arc::new(Semaphore::new(shared.limits.connections));
+    let places = Arc::new(Semaphore::new(shared.limits.pending));
     let mut connections = JoinSet::new();
     loop {
-        // A slot first: without one, a client waits in the system's queue and costs nothing.
-        let Ok(slot) = slots.clone().acquire_owned().await else {
+        // A place first: without one, a client waits in the system's queue and costs nothing.
+        let Ok(place) = places.clone().acquire_owned().await else {
             return;
         };
         while connections.try_join_next().is_some() {}
         match listener.accept().await {
-            Ok((stream, _)) => drop(connections.spawn(serve(shared.clone(), stream, slot))),
+            Ok((stream, _)) => drop(connections.spawn(serve(shared.clone(), stream, place))),
             // Out of file descriptors, most likely. One comes back when a connection ends;
             // with none open, the listener itself is broken and the sandbox has no way out.
             Err(_) => {
@@ -279,9 +305,13 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
 }
 
 /// One connection, one request. A second request on the same connection is never read.
-async fn serve(shared: Arc<Shared>, stream: TcpStream, _slot: OwnedSemaphorePermit) {
-    let tunnel = Mutex::new(None);
-    let service = service_fn(|request| Box::pin(answer(&shared, &tunnel, request)));
+async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePermit) {
+    let state = Mutex::new(Connection {
+        place,
+        admitted: false,
+        tunnel: None,
+    });
+    let service = service_fn(|request| Box::pin(answer(&shared, &state, request)));
     let mut connection = http1::Builder::new()
         .keep_alive(false)
         .max_buf_size(shared.limits.head_bytes)
@@ -294,11 +324,17 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, _slot: OwnedSemaphorePerm
     let Parts { io, read_buf, .. } = connection.into_parts();
     let client = io.into_inner();
 
-    let tunnel = tunnel.lock().ok().and_then(|mut tunnel| tunnel.take());
-    if let Some(tunnel) = tunnel {
-        return tunnel.carry(&shared, client, &read_buf).await;
+    // The place is held until this function returns. A client without the token is not worth
+    // waiting for: any program could sit on the places for asking.
+    let Ok(state) = state.into_inner() else {
+        return;
+    };
+    if let Some(tunnel) = state.tunnel {
+        tunnel.carry(&shared, client, &read_buf).await;
+    } else if state.admitted {
+        leave(&shared.limits, client).await;
     }
-    leave(&shared.limits, client).await;
+    drop(state.place);
 }
 
 /// Closing while the client still sends resets the connection, and the answer can be lost
@@ -314,17 +350,17 @@ async fn leave(limits: &Limits, mut client: TcpStream) {
 
 async fn answer(
     shared: &Shared,
-    tunnel: &Mutex<Option<Tunnel>>,
+    connection: &Mutex<Connection>,
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
-    Ok(route(shared, tunnel, request)
+    Ok(route(shared, connection, request)
         .await
         .unwrap_or_else(|refused| refused))
 }
 
 async fn route(
     shared: &Shared,
-    tunnel: &Mutex<Option<Tunnel>>,
+    connection: &Mutex<Connection>,
     request: Request<Incoming>,
 ) -> Result<Answer, Answer> {
     // A browser adds `Origin` to what a page makes it send. Nothing in the sandbox does.
@@ -369,17 +405,10 @@ async fn route(
             let message = "PieCrust needs the session token as Proxy-Authorization";
             return Err(refusal(StatusCode::PROXY_AUTHENTICATION_REQUIRED, message));
         }
+        admit(shared, connection, &shared.tunnels).await?;
         let opened = tunnel::connect(shared, &authority).await?;
         // The tunnel runs on this connection once hyper has written the answer.
-        match tunnel.lock() {
-            Ok(mut tunnel) => *tunnel = Some(opened),
-            Err(_) => {
-                return Err(refusal(
-                    StatusCode::BAD_GATEWAY,
-                    "PieCrust could not reach the host",
-                ));
-            }
-        }
+        connection.lock().map_err(|_| busy())?.tunnel = Some(opened);
         return Ok(Response::new(Either::Left(Full::default())));
     }
 
@@ -396,7 +425,29 @@ async fn route(
             "PieCrust needs the session token as x-api-key",
         ));
     }
+    admit(shared, connection, &shared.requests).await?;
     llm::forward(shared, request).await
+}
+
+/// Moves a connection that has shown the token to one of `places`.
+async fn admit(
+    shared: &Shared,
+    connection: &Mutex<Connection>,
+    places: &Arc<Semaphore>,
+) -> Result<(), Answer> {
+    let place = timeout(shared.limits.head_time, places.clone().acquire_owned()).await;
+    let place = place.map_err(|_| busy())?.map_err(|_| busy())?;
+    let mut connection = connection.lock().map_err(|_| busy())?;
+    connection.place = place;
+    connection.admitted = true;
+    Ok(())
+}
+
+fn busy() -> Answer {
+    refusal(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "PieCrust refused this request: too many others are open",
+    )
 }
 
 /// TLS and random bytes from ring.
