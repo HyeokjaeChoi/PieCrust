@@ -5,6 +5,11 @@
 //! so a name that differs from it fails here too. `scripts/spec-traces.mjs` makes the traces;
 //! those in `specs/traces` need no Quint. Set `TRACE_DIR` to replay others.
 
+#![expect(
+    clippy::indexing_slicing,
+    reason = "a trace without the expected fields has to fail the test"
+)]
+
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};

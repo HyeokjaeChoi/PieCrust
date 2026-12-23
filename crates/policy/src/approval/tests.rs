@@ -89,6 +89,33 @@ fn running(action: Action) -> (Approvals, RequestId) {
     (state, id)
 }
 
+/// What this effect carries out, taken from the value it was granted for.
+fn carried_out(effect: Effect) -> Option<(RequestId, Action)> {
+    match effect {
+        Effect::StartPush(approved) => {
+            let (id, push) = approved.into_parts();
+            Some((id, Action::Push(push)))
+        }
+        Effect::StartHostCommand(approved) => {
+            let (id, command) = approved.into_parts();
+            Some((id, Action::HostCommand(command)))
+        }
+        Effect::AllowHost(approved) => {
+            let (id, host) = approved.into_parts();
+            Some((id, Action::OpenHost(host)))
+        }
+        Effect::Respond(_)
+        | Effect::StartTimer(_)
+        | Effect::Show { .. }
+        | Effect::Withdraw(_)
+        | Effect::RecordIntent { .. }
+        | Effect::RecordResult { .. }
+        | Effect::Announce { .. }
+        | Effect::AbortTooLate(_)
+        | Effect::RepairRecording => None,
+    }
+}
+
 fn starts(effects: &[Effect]) -> bool {
     effects.iter().any(|effect| {
         matches!(
@@ -145,21 +172,7 @@ fn cp01_approval_starts_another_action_than_the_one_stored() {
             };
             assert!(step(&mut state, yes(TUI, id)).contains(&intent));
             let effects = step(&mut state, Event::IntentRecorded(id));
-            let started = effects.into_iter().find_map(|effect| match effect {
-                Effect::StartPush(approved) => {
-                    let (id, push) = approved.into_parts();
-                    Some((id, Action::Push(push)))
-                }
-                Effect::StartHostCommand(approved) => {
-                    let (id, command) = approved.into_parts();
-                    Some((id, Action::HostCommand(command)))
-                }
-                Effect::AllowHost(approved) => {
-                    let (id, host) = approved.into_parts();
-                    Some((id, Action::OpenHost(host)))
-                }
-                _ => None,
-            });
+            let started = effects.into_iter().find_map(carried_out);
             assert_eq!(started, Some((id, action)));
         }
     }

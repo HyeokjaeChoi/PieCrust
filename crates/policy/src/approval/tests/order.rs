@@ -60,57 +60,40 @@ proptest! {
         for event in events {
             let mut submitted = None;
             let mut recorded = None;
-            match &event {
-                Event::Submitted(action) => submitted = Some(action.clone()),
-                Event::Answered { ui, id, answer: Answer::Approve }
-                    if seen.screens.get(ui) == Some(id) => seen.approved.push(*id),
-                Event::UiDetached(ui) => { seen.screens.remove(ui); }
-                Event::IntentRecorded(id) => recorded = Some(*id),
-                _ => {}
+            if let Event::Submitted(action) = &event {
+                submitted = Some(action.clone());
+            } else if let Event::Answered { ui, id, answer: Answer::Approve } = &event {
+                if seen.screens.get(ui) == Some(id) {
+                    seen.approved.push(*id);
+                }
+            } else if let Event::UiDetached(ui) = &event {
+                seen.screens.remove(ui);
+            } else if let Event::IntentRecorded(id) = &event {
+                recorded = Some(*id);
             }
             for effect in step(&mut state, event) {
-                let start = match effect {
-                    Effect::Respond(Reply::Waiting(id)) => {
-                        let action = submitted.clone();
-                        prop_assert_eq!(&action, &Some(seen.asked.entry(id).or_insert(action.clone().unwrap()).clone()));
-                        continue;
-                    }
-                    Effect::Show { ui, id, action, .. } => {
-                        prop_assert_eq!(seen.asked.get(&id), Some(&action));
-                        seen.screens.insert(ui, id);
-                        continue;
-                    }
-                    Effect::Withdraw(id) => {
-                        seen.screens.retain(|_, shown| *shown != id);
-                        continue;
-                    }
-                    Effect::Announce { id, .. } => {
-                        prop_assert!(!seen.ended.contains(&id), "ends twice");
-                        seen.screens.retain(|_, shown| *shown != id);
-                        seen.ended.push(id);
-                        continue;
-                    }
-                    Effect::StartPush(approved) => {
-                        let (id, push) = approved.into_parts();
-                        (id, Action::Push(push))
-                    }
-                    Effect::StartHostCommand(approved) => {
-                        let (id, command) = approved.into_parts();
-                        (id, Action::HostCommand(command))
-                    }
-                    Effect::AllowHost(approved) => {
-                        let (id, host) = approved.into_parts();
-                        (id, Action::OpenHost(host))
-                    }
-                    _ => continue,
-                };
-                let (id, action) = start;
-                prop_assert_eq!(recorded, Some(id), "without its intent on the disk");
-                prop_assert_eq!(seen.asked.get(&id), Some(&action));
-                prop_assert!(seen.approved.contains(&id), "without an approval");
-                prop_assert!(!seen.ended.contains(&id), "after its end");
-                prop_assert!(!seen.started.contains(&id), "twice");
-                seen.started.push(id);
+                if let Effect::Respond(Reply::Waiting(id)) = &effect {
+                    let action = submitted.clone().unwrap();
+                    let first = seen.asked.entry(*id).or_insert_with(|| action.clone());
+                    prop_assert_eq!(&*first, &action, "an ID for two actions");
+                } else if let Effect::Show { ui, id, action, .. } = &effect {
+                    prop_assert_eq!(seen.asked.get(id), Some(action));
+                    seen.screens.insert(*ui, *id);
+                } else if let Effect::Withdraw(id) = &effect {
+                    seen.screens.retain(|_, shown| shown != id);
+                } else if let Effect::Announce { id, .. } = &effect {
+                    prop_assert!(!seen.ended.contains(id), "ends twice");
+                    seen.screens.retain(|_, shown| shown != id);
+                    seen.ended.push(*id);
+                }
+                if let Some((id, action)) = carried_out(effect) {
+                    prop_assert_eq!(recorded, Some(id), "without its intent on the disk");
+                    prop_assert_eq!(seen.asked.get(&id), Some(&action));
+                    prop_assert!(seen.approved.contains(&id), "without an approval");
+                    prop_assert!(!seen.ended.contains(&id), "after its end");
+                    prop_assert!(!seen.started.contains(&id), "twice");
+                    seen.started.push(id);
+                }
             }
         }
     }
