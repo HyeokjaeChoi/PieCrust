@@ -1,0 +1,168 @@
+//! What a UI uses to find, start, attach to and leave a session process.
+//!
+//! ```no_run
+//! use piecrust_client::{Command, Config, Link, Open, Update, connect};
+//! use piecrust_core::{Session, step};
+//!
+//! let config = Config::beside_this_program()?;
+//! let Link { updates, commands } = connect(config, Open::New("/work/project".into()));
+//! let mut session = Session::default();
+//! // A thread of the UI. `commands` may be used from any other.
+//! for update in updates {
+//!     match update {
+//!         Update::Attached { session: whole, .. } => session = *whole,
+//!         Update::Event(event) => drop(step(&mut session, event)),
+//!         Update::Returned(prompt) => { /* back into the input box */ }
+//!         Update::Sessions(entries) => { /* draw the list */ }
+//!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
+//!         Update::Problem(sentence) => eprintln!("{}", sentence.as_str()),
+//!     }
+//! }
+//! // `updates` has ended: the session process was lost, or there never was one.
+//! # Ok::<(), String>(())
+//! ```
+//!
+//! Dropping [`Link::commands`] and [`Link::updates`], or dying, leaves the session: its process
+//! finishes what runs and ends by itself. [`Command::End`] ends it at once.
+//!
+//! The session process is a process of its own. It starts from the program `piecrust-session`
+//! beside the UI, outlives the UI, and serves any number of UIs up to eight. Which one started
+//! it makes no difference.
+//!
+//! macOS only so far, like the sandbox. Elsewhere every link says so and ends.
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing)]
+
+#[cfg(target_os = "macos")]
+mod link;
+#[cfg(target_os = "macos")]
+mod reach;
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::SessionEntry;
+
+/// Updates and commands that wait for the other side. A UI that does not take its updates is cut
+/// by the session process at some point, attaches again and gets the whole session.
+const WAITING: usize = 256;
+
+/// Which programs and which files.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// `piecrust-session`.
+    pub program: PathBuf,
+    /// The user's home. PieCrust's files lie below it, for the session process too.
+    pub home: PathBuf,
+}
+
+impl Config {
+    /// The programs beside the running one, and the home of this user. The error says what to
+    /// build if they are not there.
+    pub fn beside_this_program() -> Result<Self, String> {
+        let own = std::env::current_exe().map_err(|error| error.to_string())?;
+        let program = |name: &str| {
+            let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+            let program = own.with_file_name(name);
+            if program.is_file() {
+                Ok(program)
+            } else {
+                Err(missing(&program))
+            }
+        };
+        program("piecrust-inside")?;
+        Ok(Self {
+            program: program("piecrust-session")?,
+            home: std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?,
+        })
+    }
+}
+
+fn missing(program: &std::path::Path) -> String {
+    let release = if cfg!(debug_assertions) {
+        ""
+    } else {
+        " --release"
+    };
+    format!(
+        "{}이(가) 없습니다. 저장소에서 이렇게 빌드하세요: cargo build --workspace{release}",
+        program.display()
+    )
+}
+
+/// Which session a link begins with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Open {
+    /// A new one in this workspace.
+    New(PathBuf),
+    /// One of the list, by its id. If it runs, this attaches; otherwise it continues.
+    Existing(String),
+}
+
+/// From the session process, in this order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Update {
+    /// The whole session. It comes first, after [`Command::Open`], and again whenever the
+    /// connection had to be made anew. It replaces what the UI holds.
+    Attached {
+        id: String,
+        workspace: Text,
+        session: Box<Session>,
+    },
+    /// For `piecrust_core::step`, in the order in which the session process took them. The UI's
+    /// own [`Command::Submit`] and [`Command::Abort`] come back this way too, so it changes
+    /// nothing before.
+    Event(Event),
+    /// A prompt that the session did not take: it is stopping or over, or the prompt is too long.
+    Returned(String),
+    /// The answer to [`Command::ListSessions`], the last used first.
+    Sessions(Vec<SessionEntry>),
+    /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
+    /// ends that process with everything that runs in it, and continues in a new one.
+    OtherBuild,
+    /// A sentence for the user. If the link ends now, it says why.
+    Problem(Text),
+}
+
+/// From the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Submit(String),
+    Abort,
+    /// Ends the session, whatever runs. `Turn::Ended` follows, and the link stays: another
+    /// session can be opened.
+    End,
+    /// [`End`](Self::End), and then the same session in a new process.
+    Restart,
+    ListSessions,
+    /// Leaves this session and shows another one. If that fails, this one stays.
+    Open(Open),
+}
+
+/// Both ends that a UI holds, for its own threads.
+#[derive(Debug)]
+pub struct Link {
+    pub updates: Receiver<Update>,
+    /// Full only when the session process does not answer: use `try_send` and say so.
+    pub commands: SyncSender<Command>,
+}
+
+/// Opens a session on threads of its own. It returns at once; the first update says how it went.
+pub fn connect(config: Config, open: Open) -> Link {
+    let (updates_in, updates) = sync_channel(WAITING);
+    let (commands, commands_out) = sync_channel(WAITING);
+    start(config, open, commands_out, updates_in);
+    Link { updates, commands }
+}
+
+#[cfg(target_os = "macos")]
+use link::start;
+
+/// Refuses: this system has no sandbox yet, and so no session process.
+#[cfg(not(target_os = "macos"))]
+fn start(_: Config, _: Open, _: Receiver<Command>, updates: SyncSender<Update>) {
+    let sentence = "이 운영체제에서는 아직 세션을 열 수 없습니다";
+    // There is room for one, and nobody to tell if the UI has gone.
+    drop(updates.try_send(Update::Problem(Text::new(sentence))));
+}
