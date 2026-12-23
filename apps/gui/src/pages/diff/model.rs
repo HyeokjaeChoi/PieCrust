@@ -1,6 +1,6 @@
 use piecrust_core::Text;
 
-use crate::shared::kit::{DiffMode, DiffState, FileDiff, LineKind, PreparedDiff, parse};
+use crate::shared::kit::{DiffMode, DiffState, FileDiff, LineKind, PreparedDiff, Side, parse};
 
 /// `MAX_LINE` of `piecrust_policy::display`: a longer line arrives broken into pieces of this
 /// many characters.
@@ -17,6 +17,15 @@ pub(crate) struct Diff {
     pub(super) removed: usize,
     /// Bytes that did not fit.
     pub(super) dropped: usize,
+    /// What arrived, to tell whether the next one is any different.
+    text: Text,
+    /// The numbers of the changed lines of each file, in order.
+    changed: Vec<Changed>,
+}
+
+struct Changed {
+    removed: Vec<u32>,
+    added: Vec<u32>,
 }
 
 impl Diff {
@@ -29,7 +38,12 @@ impl Diff {
         self.waits = true;
     }
 
-    pub(crate) fn arrived(&mut self, text: &Text) {
+    pub(crate) fn arrived(&mut self, text: Text) {
+        self.waits = false;
+        if self.arrived && text == self.text {
+            // Where the reader is, and what is unfolded, stays.
+            return;
+        }
         let files = parse(&whole_lines(text.as_str()));
         *self = Self {
             arrived: true,
@@ -38,6 +52,8 @@ impl Diff {
             added: count(&files, LineKind::Added),
             removed: count(&files, LineKind::Removed),
             dropped: text.dropped(),
+            changed: files.iter().map(changed).collect(),
+            text,
             // Long lines wrap.
             state: PreparedDiff::with_options(files, self.state.mode(), true, None).into_state(),
         };
@@ -49,6 +65,35 @@ impl Diff {
         } else {
             DiffMode::Unified
         });
+    }
+
+    /// Whether this line of the file is on that side only.
+    pub(super) fn is_changed(&self, file: usize, side: Side, line: Option<u32>) -> bool {
+        let changed = self.changed.get(file).map(|changed| match side {
+            Side::Old => &changed.removed,
+            Side::New => &changed.added,
+        });
+        let found = line.and_then(|line| changed?.binary_search(&line).ok());
+        found.is_some()
+    }
+}
+
+fn changed(file: &FileDiff) -> Changed {
+    let on = |side| {
+        let kind = match side {
+            Side::Old => LineKind::Removed,
+            Side::New => LineKind::Added,
+        };
+        let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
+        let lines = lines.filter(|line| line.kind == kind);
+        let mut lines: Vec<u32> = lines.filter_map(|line| line.number(side)).collect();
+        // The text says where a hunk starts, so nothing is sure to be in order.
+        lines.sort_unstable();
+        lines
+    };
+    Changed {
+        removed: on(Side::Old),
+        added: on(Side::New),
     }
 }
 

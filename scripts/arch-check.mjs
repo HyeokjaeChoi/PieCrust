@@ -14,7 +14,7 @@ const CRATES = {
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
-  'piecrust-gui': { deps: ['piecrust-core', 'rune', 'rune-kit'], dev: ['piecrust-testkit'] },
+  'piecrust-gui': { deps: ['piecrust-core', 'rune', 'rune-kit', 'serde_json'], dev: ['piecrust-testkit'] },
   'piecrust-tui': {
     deps: [
       'piecrust-core',

@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use piecrust_core::{Event, Item, ItemId, Session, Text, Turn, step};
+use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
 
+use super::call::{Part, parts};
 use crate::shared::kit::{TextEdit, Tx, starts};
 use crate::shared::link::Command;
 
@@ -20,9 +21,18 @@ pub(crate) enum Connection {
 /// What an unfolded item needs beside its text.
 #[derive(Clone)]
 pub(super) struct Unfolded {
+    /// The arguments of a tool.
+    pub(super) parts: Rc<[Part]>,
     /// The lines of a tool's output.
     pub(super) starts: Rc<[usize]>,
     changes: bool,
+}
+
+/// A prompt that the harness has not repeated yet.
+pub(super) struct Sent {
+    pub(super) text: Text,
+    /// Nothing until the harness answers, then whether it waits for the run before it.
+    waits: Option<bool>,
 }
 
 #[derive(Default)]
@@ -37,6 +47,10 @@ pub(crate) struct Chat {
     /// Counts the sessions shown so far, so that no row is taken for one of another session.
     pub(super) attached: u32,
     pub(super) unfolded: BTreeMap<ItemId, Unfolded>,
+    /// Oldest first.
+    sent: VecDeque<Sent>,
+    /// The end of the conversation is out of sight.
+    pub(super) behind: bool,
     pub(super) draft: TextEdit,
     /// Said under the input until the next key or answer.
     pub(super) note: Option<&'static str>,
@@ -88,8 +102,49 @@ impl Chat {
 
     /// The effects belong to the session process, which carried them out.
     pub(crate) fn apply(&mut self, event: Event) {
+        self.follow_prompts(&event);
         step(&mut self.session, event);
+        if matches!(self.session.turn(), Turn::Idle | Turn::Ended) {
+            self.sent.clear();
+        }
         self.follow();
+    }
+
+    /// The transcript has a prompt only once the harness repeats it, which can take a whole run.
+    fn follow_prompts(&mut self, event: &Event) {
+        match event {
+            Event::Submit(text) if !matches!(self.session.turn(), Turn::Stopping | Turn::Ended) => {
+                self.sent.push_back(Sent {
+                    text: Text::new(text),
+                    waits: None,
+                });
+            }
+            // The answers come in the order of the prompts.
+            Event::PromptAnswered(answer) => {
+                let asked = self.sent.iter().position(|sent| sent.waits.is_none());
+                let Some(asked) = asked else { return };
+                match answer {
+                    PromptAnswer::Started | PromptAnswer::Queued => {
+                        if let Some(sent) = self.sent.get_mut(asked) {
+                            sent.waits = Some(*answer == PromptAnswer::Queued);
+                        }
+                    }
+                    PromptAnswer::Handled | PromptAnswer::Refused(_) => {
+                        self.sent.remove(asked);
+                    }
+                }
+            }
+            Event::UserMessage(_) => {
+                self.sent.pop_front();
+            }
+            _ => {}
+        }
+    }
+
+    /// The prompts that wait for the end of this run.
+    pub(super) fn waiting(&self) -> impl Iterator<Item = &Text> {
+        let waiting = self.sent.iter().filter(|sent| sent.waits == Some(true));
+        waiting.map(|sent| &sent.text)
     }
 
     /// Costs what is new, not what is there.
@@ -125,6 +180,13 @@ impl Chat {
             Some(Item::Tool(tool)) => tool.output.as_str(),
             _ => "",
         }
+    }
+
+    /// The text of an argument of an unfolded tool.
+    pub(super) fn argument(&self, id: ItemId, nth: usize) -> &str {
+        let unfolded = self.unfolded.get(&id);
+        let part = unfolded.and_then(|unfolded| unfolded.parts.get(nth));
+        part.map_or("", |part| part.text.as_str())
     }
 
     pub(super) fn toggle(&mut self, id: ItemId) {
@@ -164,7 +226,7 @@ impl Chat {
     pub(super) fn submit(&mut self) -> Option<Command> {
         self.note = match (self.connection, self.session.turn()) {
             (Connection::Starting, _) => Some("아직 세션에 연결하는 중입니다"),
-            (Connection::Lost, _) => Some("세션 프로세스와 연결이 끊겼습니다"),
+            (Connection::Lost, _) => Some("보내지 못했습니다. 쓴 글은 그대로 있습니다"),
             (_, Turn::Stopping) => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
             (_, Turn::Ended) => Some("끝난 세션에는 보낼 수 없습니다"),
             (_, Turn::Idle | Turn::Waiting | Turn::Running) => None,
@@ -184,11 +246,13 @@ impl Chat {
 }
 
 fn unfold(item: &Item) -> Unfolded {
+    let (parts, starts) = match item {
+        Item::Tool(tool) => (parts(&tool.input), starts(tool.output.as_str())),
+        _ => (Rc::from([]), Rc::from([])),
+    };
     Unfolded {
-        starts: match item {
-            Item::Tool(tool) => starts(tool.output.as_str()),
-            _ => Rc::new([]),
-        },
+        parts,
+        starts,
         changes: item.is_open(),
     }
 }

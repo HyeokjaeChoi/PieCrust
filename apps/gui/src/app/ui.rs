@@ -2,16 +2,21 @@ use std::rc::Rc;
 
 use super::{App, Dialog};
 use crate::pages::{chat, diff, sessions};
-use crate::shared::kit::theme::{self, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, ButtonVariant, Cx, Dialog as Card, El, Kit, SIDEBAR, Tx, col, el, icon_button, kit,
-    label, paragraph, row, tag,
+    Button, ButtonVariant, Cx, Dialog as Card, El, Kit, SIDEBAR, Tx, button, col, el, icon_button,
+    keycaps, kit, label, panel, paragraph, row, tag,
 };
 
 #[cfg(target_os = "macos")]
-const KEYS: [&str; 3] = ["⌘B", "⇧⌘D", "⌘/"];
+const KEYS: [&[&str]; 3] = [&["⌘", "B"], &["⇧", "⌘", "D"], &["⌘", "/"]];
 #[cfg(not(target_os = "macos"))]
-const KEYS: [&str; 3] = ["Ctrl+B", "Ctrl+Shift+D", "Ctrl+/"];
+const KEYS: [&[&str]; 3] = [&["Ctrl", "B"], &["Ctrl", "Shift", "D"], &["Ctrl", "/"]];
+
+/// A shortcut in one word, as the system writes it.
+fn keys(caps: &[&str]) -> String {
+    caps.join(if cfg!(target_os = "macos") { "" } else { "+" })
+}
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = &kit(cx);
@@ -35,28 +40,24 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let first = if sidebar { theme::S3 } else { inset };
 
     let mut columns = Vec::new();
-    if sidebar || (narrow && app.layout.list) {
-        let list = list(app, k, inset);
-        columns.push(if sidebar {
-            list.w(theme::SIDEBAR)
-        } else {
-            list.w_full()
-        });
+    if !narrow {
+        let list = sidebar.then(|| list(app, k, inset));
+        columns.push(panel("sessions", theme::SIDEBAR, list));
     }
     if narrow && app.layout.list {
-        // It is the only page.
+        columns.push(list(app, k, inset).w_full());
+    } else if diff && !both {
+        columns.push(changes(app, k, rest, Some(first)));
     } else {
-        if both || !diff {
-            columns.push(conversation(app, k, first, !sidebar).grow(1.0).min_w(0.0));
-        }
-        if diff {
-            let width = if both {
-                (rest * theme::DIFF_SHARE).floor()
-            } else {
-                rest
-            };
-            columns.push(changes(app, k, width, (!both).then_some(first)));
-        }
+        let conversation = conversation(app, k, first, !sidebar)
+            .grow(1.0)
+            .min_w(0.0)
+            // It wraps once, not on every frame of a panel beside it.
+            .hold_landing_width();
+        columns.push(conversation);
+        let width = (rest * theme::DIFF_SHARE).floor();
+        let changes = both.then(|| changes(app, k, width, None));
+        columns.push(panel("diff", width, changes));
     }
     let mut layers = Vec::new();
     match &app.dialog {
@@ -86,22 +87,24 @@ fn bar(inset: f32) -> El {
 fn sidebar_button(app: &App, k: &Kit) -> El {
     let narrow = app.width.get() < theme::TWO_COLUMNS;
     icon_button(&SIDEBAR, "세션 목록")
-        .shortcut(KEYS[0])
+        .shortcut(keys(KEYS[0]))
+        .press_on_return(true)
+        .on_press(App::show_sessions)
+        .build(k)
+        // The list itself shows that it is open. The button needs no ground of its own.
         .expanded(if narrow {
             app.layout.list
         } else {
             app.layout.sidebar
         })
-        .press_on_return(true)
-        .on_press(App::show_sessions)
-        .build(k)
 }
 
 fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
     let title = tag("세션", theme::UI_STRONG, k.c.text_base);
-    let help = quiet("도움말")
+    let help = Button::new("도움말")
         .variant(ButtonVariant::Ghost)
-        .shortcut(KEYS[2])
+        .press_on_return(true)
+        .shortcut(keys(KEYS[2]))
         .on_press(|app: &mut App| app.dialog = Some(Dialog::Shortcuts));
     col()
         .key("sidebar")
@@ -112,23 +115,33 @@ fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
                 .child(sidebar_button(app, k))
                 .child(title.role("heading").level(1)),
         )
-        .child(sessions::view(&app.sessions, k, App::sessions_port()))
-        .child(row().w_full().px(S2).py(S2).child(help.build(k)))
+        .child(sessions::view(
+            &app.sessions,
+            app.waited,
+            k,
+            App::sessions_port(),
+        ))
+        .child(row().w_full().px(S1).py(S2).child(help.build(k)))
 }
 
-fn conversation(app: &App, k: &Rc<Kit>, inset: f32, button: bool) -> El {
+fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
     let title = app.chat.title().unwrap_or("새 대화");
     let title = label(title, theme::UI_STRONG, k.c.text_base)
         .role("heading")
         .level(1);
-    let workspace = label(app.chat.workspace(), theme::SMALL, k.c.text_muted);
+    // A narrow bar has room for one of them, and the title tells sessions apart.
+    let workspace = if app.width.get() < theme::TWO_COLUMNS {
+        el()
+    } else {
+        label(app.chat.workspace(), theme::SMALL, k.c.text_muted)
+    };
     let shown = app.layout.diff;
-    let diff = Button::new("바뀐 내용")
-        .variant(ButtonVariant::Ghost)
-        .shortcut(KEYS[1])
+    let diff = button("바뀐 내용", k)
+        .shortcut(keys(KEYS[1]))
         .pressed(shown)
-        .press_on_return(true)
-        .on_press(move |app: &mut App, tx: &mut Tx| app.show_diff(!shown, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| app.show_diff(!shown, tx))
+        .build(k);
+    let diff = if shown { diff.fill(k.c.pressed) } else { diff };
     col()
         .key("conversation")
         .h_full()
@@ -136,12 +149,12 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, button: bool) -> El {
         .fill(k.c.bg_base)
         .child(
             bar(inset)
-                .children(button.then(|| sidebar_button(app, k)))
+                .children(alone.then(|| sidebar_button(app, k)))
                 .child(title)
                 .child(workspace.grow(1.0))
-                .child(diff.build(k)),
+                .child(diff),
         )
-        .child(chat::view(&app.chat, k, App::chat_port()).grow(1.0))
+        .child(chat::view(&app.chat, app.waited, k, App::chat_port()).grow(1.0))
 }
 
 fn changes(app: &App, k: &Rc<Kit>, width: f32, covers: Option<f32>) -> El {
@@ -151,10 +164,6 @@ fn changes(app: &App, k: &Rc<Kit>, width: f32, covers: Option<f32>) -> El {
         .min_h(0.0)
         .w(width)
         .child(diff::view(app, k, App::diff_port(), width, covers))
-}
-
-fn quiet(name: &str) -> Button {
-    Button::new(name).press_on_return(true)
 }
 
 fn close(app: &mut App, tx: &mut Tx) {
@@ -170,9 +179,9 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .w_full()
         .gap(S2)
         .child(el().grow(1.0))
-        .child(quiet("취소").on_press(close).build(k).autofocus())
+        .child(button("취소", k).on_press(close).build(k).autofocus())
         .child(
-            quiet("브라우저에서 열기")
+            button("브라우저에서 열기", k)
                 .on_press(move |app: &mut App, tx: &mut Tx| {
                     close(app, tx);
                     if tx.open_url(&target).is_err() {
@@ -212,19 +221,21 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
 
 fn shortcuts(k: &Kit, layers: &mut Vec<El>) {
     let rows = [
-        ("Enter", "보내기"),
-        ("Shift+Enter", "줄바꿈"),
-        ("Esc", "작업 중단"),
-        ("Page Up, Page Down", "대화 넘기기"),
+        (&["Enter"][..], "보내기"),
+        (&["Shift", "Enter"], "줄바꿈"),
+        (&["Esc"], "작업 중단, 돌아가기"),
+        (&["Page Up"], "대화를 위로"),
+        (&["Page Down"], "대화를 아래로"),
         (KEYS[0], "세션 목록"),
         (KEYS[1], "바뀐 내용"),
         (KEYS[2], "도움말"),
     ];
-    let rows = rows.map(|(keys, does)| {
+    let rows = rows.map(|(caps, does)| {
         row()
             .w_full()
             .gap(S3)
-            .child(tag(keys, theme::UI, k.c.text_muted).w(theme::KEYS))
+            .center_y()
+            .child(row().w(theme::KEYS).child(keycaps(caps, k)))
             .child(label(does, theme::UI, k.c.text_base))
     });
     Card::new("shortcuts", "도움말")

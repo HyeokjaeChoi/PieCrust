@@ -22,6 +22,8 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b
   "x11",           # Wayland needs no feature
 ] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = ["markdown"] }
+# The arguments of a tool call.
+serde_json = "1.0.157"
 
 [dev-dependencies]
 piecrust-testkit = { path = "../../crates/testkit", version = "0.0.0" }

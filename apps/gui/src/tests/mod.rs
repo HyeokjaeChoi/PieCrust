@@ -9,11 +9,11 @@ mod untrusted;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, SystemTime};
 
-use piecrust_core::{Block, Event, Session, Text};
+use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
 use piecrust_testkit::{CountingAllocator, fixtures};
 
 use crate::app::{App, Inbox, window};
-use crate::shared::kit::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime, clipboard};
+use crate::shared::kit::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime, clipboard, over};
 use crate::shared::link::{Command, SessionEntry, Update};
 
 #[global_allocator]

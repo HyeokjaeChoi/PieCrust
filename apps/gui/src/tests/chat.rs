@@ -25,7 +25,7 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     assert!(!ui.shows("running 3 tests"));
     // Unfolded: everything.
     ui.click("button", "생각");
-    ui.click("button", r#"bash {"command":"cargo test -p parser"}, 실패"#);
+    ui.click("button", "bash cargo test -p parser, 실패");
     for expected in [
         "그다음 파서의 줄 나누기를 확인한다.",
         "running 3 tests",
@@ -67,16 +67,17 @@ fn cp12_gui_new_text_pulls_the_reader_away() {
     for _ in 0..5 {
         ui.press(Key::PageUp);
     }
-    let before = ui.texts();
-    ui.events(fixtures::stream_without_breaks(50));
-    // The names of what surrounds the conversation change with the turn.
-    let answers = |texts: Vec<String>| -> Vec<String> {
-        texts
-            .into_iter()
-            .filter(|text| text.contains("한글과 English"))
+    let in_sight = |ui: &Ui| -> Vec<(String, f32)> {
+        let elements = ui.window.elements().into_iter();
+        elements
+            .filter_map(|element| Some((element.text?, element.rect[1])))
+            .filter(|(text, y)| text.contains("한글과 English") && (0.0..ui.size.1).contains(y))
             .collect()
     };
-    assert_eq!(answers(ui.texts()), answers(before));
+    let before = in_sight(&ui);
+    assert!(!before.is_empty());
+    ui.events(fixtures::stream_without_breaks(50));
+    assert_eq!(in_sight(&ui), before);
     // Who sends something wants to see the answer.
     ui.write("다음");
     ui.press(Key::Enter);
@@ -224,4 +225,88 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
          원인은 split('\\n')이 Windows 줄바꿈의 \\r을 남긴 것입니다.\n\n\
          src/parser.rs에서 lines()로 바꿨고, 이제 테스트 셋이 모두 통과합니다."
     );
+}
+
+#[test]
+fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
+    let mut events = fixtures::message(&[
+        fixtures::call(
+            "1",
+            "bash",
+            r#"{"timeout":120,"command":"cargo test\ncargo clippy"}"#,
+        ),
+        fixtures::call("2", "read", r#"{"path":"src/parser.rs","offset":40}"#),
+        // What nobody knows is shown as it came, once all of it is there.
+        fixtures::call("3", "tracker", r#"{"issue":42}"#),
+        fixtures::call("4", "bash", r#"{"command":"cargo be"#),
+    ]);
+    events.push(Event::ToolStarted {
+        call: "3".into(),
+        name: "tracker".into(),
+        input: r#"{"issue":42}"#.into(),
+    });
+    let mut ui = Ui::after(USUAL, events);
+    let lines = ui.names("button");
+    for expected in [
+        "bash cargo test …, 준비 중",
+        "read src/parser.rs, 준비 중",
+        r#"tracker {"issue":42}, 실행 중"#,
+        "bash, 준비 중",
+    ] {
+        assert!(lines.contains(&expected.into()), "{expected}: {lines:#?}");
+    }
+    // Nothing of the call is left out below its line.
+    ui.click("button", "bash cargo test …, 준비 중");
+    for expected in ["cargo clippy", "timeout", "120"] {
+        assert!(ui.shows(expected), "{expected}");
+    }
+}
+
+#[test]
+fn cp12_gui_reader_finds_no_way_back_to_the_newest_text() {
+    let mut ui = Ui::after(USUAL, fixtures::long_session(40));
+    assert!(!ui.shows("맨 아래로"));
+    for _ in 0..5 {
+        ui.press(Key::PageUp);
+    }
+    assert!(!ui.shows("답 39.11"));
+    // `click` would first finish all motion, and for rune that includes the way back.
+    let elements = ui.window.elements();
+    let found = elements.iter().find(|element| {
+        element.role == "button" && element.accessible_name.as_deref() == Some("맨 아래로")
+    });
+    let [x, y, w, h] = found.unwrap().rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    ui.window.pointer_move(x, y);
+    ui.window.pointer_down(x, y);
+    ui.window.pointer_up(x, y);
+    ui.settle();
+    assert!(ui.shows("답 39.11"));
+    assert!(!ui.shows("맨 아래로"));
+}
+
+#[test]
+fn cp12_gui_waiting_prompt_is_gone_from_the_window() {
+    let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    ui.events([
+        Event::Submit("테스트도 고쳐 줘".into()),
+        Event::PromptAnswered(PromptAnswer::Queued),
+    ]);
+    assert!(ui.shows("다음 차례") && ui.shows("테스트도 고쳐 줘"));
+    // Its turn has come, and it is part of the conversation.
+    ui.events([Event::UserMessage("테스트도 고쳐 줘".into())]);
+    assert!(!ui.shows("다음 차례"));
+    assert!(ui.shows("테스트도 고쳐 줘"));
+}
+
+#[test]
+fn cp12_gui_error_does_not_say_what_to_do_next() {
+    let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
+    ui.events([Event::Problem("429".into()), Event::RunSettled]);
+    assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
+    ui.write("쓰던 글");
+    ui.updates.try_send(None).unwrap();
+    ui.settle();
+    assert!(ui.shows("PieCrust를 다시 열고 세션 목록에서 이 대화를 고르면 이어집니다."));
+    assert!(ui.shows("쓰던 글은 복사해 두세요."));
 }

@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use rune::{Color, TextStyle};
-use rune_kit::{Kit, KitEnv, KitTheme};
+use rune::{Color, Spring, SpringPair, TextStyle};
+use rune_kit::{Kit, KitEnv, KitTheme, TextAreaMetrics};
 
 use super::Cx;
 
@@ -24,6 +24,11 @@ pub(crate) const SPLIT_DIFF: f32 = 880.0;
 pub(crate) const DIALOG: f32 = 440.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 120.0;
+/// The widest a message of the user gets. The empty side says whose it is.
+pub(crate) const PROMPT: f32 = 600.0;
+/// How far the button of the input reaches into the space around the text, so that a single line
+/// is as high as the button.
+pub(crate) const BUTTON_REACH: f32 = 3.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);
 
 /// The ring around what has the keyboard, and the gap to it.
@@ -43,8 +48,37 @@ pub(crate) const ICON: f32 = 16.0;
 pub(crate) const DOT: f32 = 6.0;
 /// The output of a tool scrolls inside this height.
 pub(crate) const OUTPUT: f32 = 324.0;
+/// As many lines of code as fit in it.
+pub(crate) const OUTPUT_LINES: usize = 17;
+/// How soft the edge is under which a list goes on.
+pub(crate) const FADE: f32 = 16.0;
+/// The most of a line that the name of a tool takes.
+pub(crate) const TOOL_NAME: f32 = 200.0;
+/// How much ink is in the ground of the open session. More would leave its faint words unreadable.
+pub(crate) const OPEN: f32 = 0.08;
+/// This far from the end the way back to it shows.
+pub(crate) const BEHIND: f32 = 120.0;
+/// Where the sign of a changed line is, from the end of the numbers and from the top.
+pub(crate) const DIFF_SIGN: (f32, f32) = (2.0, 0.0);
 /// A guess for rows that were never drawn.
 pub(crate) const MESSAGE_GUESS: f32 = 96.0;
+
+/// Motions as seconds in and out, without a bounce. rune turns a move into a short fade, or
+/// leaves it out, when the system asks for less motion.
+pub(crate) const UNFOLD: SpringPair =
+    SpringPair::new(Spring::new(0.3, 0.0), Spring::new(0.24, 0.0));
+pub(crate) const PANEL: SpringPair =
+    SpringPair::new(Spring::new(0.32, 0.0), Spring::new(0.26, 0.0));
+/// Another session, or another sign on the button.
+pub(crate) const SWAP: SpringPair = SpringPair::new(Spring::new(0.18, 0.0), Spring::new(0.12, 0.0));
+/// How small a sign starts and ends when another takes its place.
+pub(crate) const SWAP_SCALE: f32 = 0.5;
+/// Seconds before a note says that something is on its way.
+pub(crate) const PATIENCE: f32 = 0.4;
+
+pub(crate) fn spring(pair: SpringPair, enters: bool) -> Spring {
+    if enters { pair.enter } else { pair.exit }
+}
 
 const REGULAR: f32 = 400.0;
 const STRONG: f32 = 600.0;
@@ -96,5 +130,9 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.ty.text_xsmall = SMALL;
     k.ty.text_xsmall_medium = SMALL_STRONG;
     k.ty.mono = CODE;
+    k.metrics.text_area = Some(TextAreaMetrics {
+        style: BODY,
+        padding: S3,
+    });
     k
 }

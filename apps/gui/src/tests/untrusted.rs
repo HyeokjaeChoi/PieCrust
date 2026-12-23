@@ -78,10 +78,19 @@ fn cp10_gui_hostile_text_stops_the_window_or_gets_through_raw() {
         fixtures::message(&[Block::Answer(
             "- ".repeat(2_000) + "\n```\n" + &"\t".repeat(9_000),
         )]),
+        // JSON hides them from whoever looks at the text of the call.
+        fixtures::message(&[
+            Block::Answer("이제 실행".into()),
+            fixtures::call(
+                "1",
+                "bash",
+                r#"{"command":"\u001b[2J\u202erm","\u001b]0;\u0007":"\u009b1m"}"#,
+            ),
+        ]),
     ];
     let mut hidden_parts = 0;
     for (nth, events) in hostile.into_iter().enumerate() {
-        // Only the first one has parts to unfold.
+        // Only the first one has parts to unfold on several pages.
         let pages = if nth == 0 { 10 } else { 2 };
         for size in [SMALL, WIDE] {
             let mut ui = Ui::after(size, events.clone());
@@ -102,7 +111,7 @@ fn cp10_gui_hostile_text_stops_the_window_or_gets_through_raw() {
             hidden_parts += unfolded.len();
         }
     }
-    assert!(hidden_parts >= 4, "found only {hidden_parts}");
+    assert!(hidden_parts >= 6, "found only {hidden_parts}");
 }
 
 /// Whether there was another one to unfold.

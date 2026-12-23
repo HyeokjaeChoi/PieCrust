@@ -7,7 +7,10 @@ use crate::shared::link::SessionEntry;
 pub(super) enum Line {
     /// The workspace of the entries below it, which this entry names.
     Workspace(usize),
+    /// Below its workspace.
     Entry(usize),
+    /// The only one of its workspace, so it names the workspace itself.
+    Single(usize),
 }
 
 #[derive(Default)]
@@ -15,6 +18,11 @@ pub(crate) struct Sessions {
     /// Nothing until the list arrives.
     pub(super) entries: Option<Vec<SessionEntry>>,
     pub(super) lines: Vec<Line>,
+    /// The entry of the session that the window shows.
+    pub(super) open: Option<usize>,
+    /// What the user asked for last, until it is there, and what came.
+    asked: Option<String>,
+    came: Option<String>,
     /// Counts the lists, so that rows know when they changed.
     pub(super) version: u32,
     /// When the list arrived. Ages count from here, so that a still window stays true.
@@ -24,9 +32,42 @@ pub(crate) struct Sessions {
 impl Sessions {
     pub(crate) fn arrived(&mut self, entries: Vec<SessionEntry>, now: SystemTime) {
         self.lines = by_workspace(&entries);
+        self.open = None;
         self.entries = Some(entries);
         self.version = self.version.wrapping_add(1);
         self.arrived = Some(now);
+    }
+
+    pub(crate) fn asked_for(&mut self, id: &str) {
+        self.asked = Some(id.to_owned());
+    }
+
+    /// Another session is shown.
+    pub(crate) fn attached(&mut self) {
+        self.came = self.asked.take();
+    }
+
+    /// Finds the entry of the session with this workspace and first line. `Link` does not say
+    /// which one it is, so two that look the same are told apart by what the user asked for, and
+    /// otherwise not at all.
+    pub(crate) fn mark(&mut self, workspace: &str, title: Option<&str>) {
+        let entries = self.entries.iter().flatten().enumerate();
+        let alike: Vec<(usize, &SessionEntry)> = entries
+            .filter(|(_, entry)| {
+                entry.workspace.as_str() == workspace && first_line(entry) == title
+            })
+            .collect();
+        let open = match alike[..] {
+            [(only, _)] => Some(only),
+            _ => alike
+                .iter()
+                .find(|(_, entry)| Some(&entry.id) == self.came.as_ref())
+                .map(|(at, _)| *at),
+        };
+        if self.open != open {
+            self.open = open;
+            self.version = self.version.wrapping_add(1);
+        }
     }
 
     pub(super) fn entry(&self, at: usize) -> Option<&SessionEntry> {
@@ -51,10 +92,19 @@ fn by_workspace(entries: &[SessionEntry]) -> Vec<Line> {
         }
     }
     let lines = groups.into_iter().flat_map(|(_, members)| {
-        let head = members.first().copied().map(Line::Workspace);
-        head.into_iter().chain(members.into_iter().map(Line::Entry))
+        let (head, line): (_, fn(usize) -> Line) = match members[..] {
+            [_] => (None, Line::Single),
+            _ => (members.first().copied().map(Line::Workspace), Line::Entry),
+        };
+        head.into_iter().chain(members.into_iter().map(line))
     });
     lines.collect()
+}
+
+/// What was asked first, which names a session.
+pub(super) fn first_line(entry: &SessionEntry) -> Option<&str> {
+    let mut lines = entry.first_prompt.as_str().lines();
+    lines.find(|line| !line.trim().is_empty())
 }
 
 fn age_text(age: Duration) -> String {

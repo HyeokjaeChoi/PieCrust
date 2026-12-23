@@ -1,8 +1,10 @@
 use std::rc::Rc;
 
-use super::model::{Line, Sessions};
-use crate::shared::kit::theme::{self, S1, S2, S3};
-use crate::shared::kit::{El, GrowthSpec, Kit, ScrollSpec, Tx, col, el, label, row};
+use super::model::{Line, Sessions, first_line};
+use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::{
+    El, GrowthSpec, Kit, ScrollSpec, Tx, col, el, label, paragraph, row, tag,
+};
 use crate::shared::link::{Command, SessionEntry};
 use crate::shared::{Port, Request};
 
@@ -12,7 +14,13 @@ pub(crate) fn focus(tx: &mut Tx) {
     tx.focus_next_in(LIST, true);
 }
 
-pub(crate) fn view<S: 'static>(sessions: &Sessions, k: &Rc<Kit>, port: Port<S, Sessions>) -> El {
+/// `waited` is whether the start already took longer than anyone overlooks.
+pub(crate) fn view<S: 'static>(
+    sessions: &Sessions,
+    waited: bool,
+    k: &Rc<Kit>,
+    port: Port<S, Sessions>,
+) -> El {
     let page = col()
         .key(LIST)
         .role("navigation")
@@ -20,16 +28,23 @@ pub(crate) fn view<S: 'static>(sessions: &Sessions, k: &Rc<Kit>, port: Port<S, S
         .w_full()
         .grow(1.0)
         .min_h(0.0);
+    let note = |words: &str, color| paragraph(words, theme::SMALL, color);
     let note = match &sessions.entries {
-        None => Some("세션 목록을 불러오는 중입니다"),
-        Some(entries) if entries.is_empty() => Some("저장된 세션이 없습니다"),
+        None if waited => Some(note("세션 목록을 불러오는 중입니다", k.c.text_muted)),
+        None => return page,
+        Some(entries) if entries.is_empty() => Some(
+            col()
+                .gap(S1)
+                .child(note("저장된 세션이 없습니다", k.c.text_base))
+                .child(note(
+                    "메시지를 보내면 그 대화가 여기에 남습니다.",
+                    k.c.text_muted,
+                )),
+        ),
         Some(_) => None,
     };
     if let Some(note) = note {
-        return page
-            .px(S3)
-            .py(S2)
-            .child(label(note, theme::SMALL, k.c.text_muted));
+        return page.px(S4).py(S2).child(note);
     }
     let of_row = k.clone();
     let rows = col()
@@ -42,34 +57,41 @@ pub(crate) fn view<S: 'static>(sessions: &Sessions, k: &Rc<Kit>, port: Port<S, S
             theme::LIST_ROW,
             move |state, at| {
                 let sessions = (port.get)(state);
+                let id = |at: usize| sessions.entry(at).map_or("", |entry| entry.id.as_str());
                 match sessions.lines.get(at) {
-                    Some(Line::Workspace(first)) => format!("workspace {first}").into(),
-                    Some(Line::Entry(at)) => {
-                        let id = sessions.entry(*at).map_or("", |entry| entry.id.as_str());
-                        format!("session {id}").into()
+                    Some(Line::Workspace(first)) => format!("workspace {}", id(*first)).into(),
+                    Some(Line::Entry(at) | Line::Single(at)) => {
+                        format!("session {}", id(*at)).into()
                     }
                     None => "".into(),
                 }
             },
             move |state, at| {
                 let (k, sessions) = (&*of_row, (port.get)(state));
+                // A session of its own does not belong to the workspace above it.
+                let apart = at > 0 && matches!(sessions.lines.get(at - 1), Some(Line::Entry(_)));
                 match sessions.lines.get(at) {
                     Some(Line::Workspace(first)) => sessions
                         .entry(*first)
                         .map_or_else(el, |entry| workspace(k, entry)),
-                    Some(Line::Entry(at)) => sessions.entry(*at).map_or_else(el, |entry| {
-                        self::entry(k, entry, &sessions.age(entry), port)
-                    }),
+                    Some(Line::Entry(at)) => entry(k, sessions, *at, false, port),
+                    Some(Line::Single(at)) if apart => col()
+                        .w_full()
+                        .pt(S4)
+                        .child(entry(k, sessions, *at, true, port)),
+                    Some(Line::Single(at)) => entry(k, sessions, *at, true, port),
                     None => el(),
                 }
             },
         )
         .virtual_rows_version(sessions.version);
-    page.scroll(ScrollSpec::default()).child(rows)
+    page.scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .child(rows)
 }
 
 fn workspace(k: &Kit, entry: &SessionEntry) -> El {
-    row().w_full().px(S2).pt(S3).pb(S1).child(
+    row().w_full().px(S2).pt(S4).pb(S1).child(
         label(
             entry.workspace.as_str(),
             theme::SMALL_STRONG,
@@ -80,19 +102,42 @@ fn workspace(k: &Kit, entry: &SessionEntry) -> El {
     )
 }
 
-fn entry<S: 'static>(k: &Kit, entry: &SessionEntry, age: &str, port: Port<S, Sessions>) -> El {
-    let prompt = entry.first_prompt.as_str();
-    let prompt = prompt.lines().find(|line| !line.trim().is_empty());
-    let prompt = prompt.unwrap_or("(빈 대화)");
-    let (state, color) = if entry.running {
-        ("실행 중", k.c.info.fg)
-    } else {
-        ("끝남", k.c.text_muted)
+fn entry<S: 'static>(
+    k: &Kit,
+    sessions: &Sessions,
+    at: usize,
+    names_workspace: bool,
+    port: Port<S, Sessions>,
+) -> El {
+    let Some(entry) = sessions.entry(at) else {
+        return el();
     };
+    let prompt = first_line(entry).unwrap_or("(빈 대화)");
+    let age = sessions.age(entry);
+    let open = sessions.open == Some(at);
+    let workspace = entry.workspace.as_str();
+    let folder = names_workspace.then(|| workspace.rsplit(['/', '\\']).next().unwrap_or(workspace));
+    let mut name = prompt.to_owned();
+    for part in [
+        names_workspace.then_some(workspace),
+        open.then_some("지금 열린 세션"),
+        Some(if entry.running {
+            "실행 중"
+        } else {
+            "끝남"
+        }),
+        Some(&age),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        name = format!("{name}, {part}");
+    }
+    let small = |words: &str| label(words, theme::SMALL, k.c.text_muted);
     let id = entry.id.clone();
-    col()
+    let row = col()
         .role("button")
-        .label(format!("{prompt}, {state}, {age}"))
+        .label(name)
         .focusable(true)
         .press_on_return()
         .w_full()
@@ -102,19 +147,34 @@ fn entry<S: 'static>(k: &Kit, entry: &SessionEntry, age: &str, port: Port<S, Ses
         .items_start()
         .radius(k.radius.md)
         .hover(k.c.hover)
-        .child(label(prompt, theme::UI, k.c.text_base))
+        .child(if open {
+            label(prompt, theme::UI_STRONG, k.c.text_base)
+        } else {
+            label(prompt, theme::UI, k.c.text_base)
+        })
         // The count of waiting approvals goes to the end of this line (M3).
         .child(
             row()
                 .w_full()
                 .gap(S1)
+                .children(folder.map(|folder| small(folder).help(workspace)))
+                .children(folder.map(|_| tag("·", theme::SMALL, k.c.text_muted)))
                 .children(entry.running.then(|| running(k)))
-                .child(label(state, theme::SMALL, color))
-                .child(label(format!("· {age}"), theme::SMALL, k.c.text_muted)),
+                .children(
+                    entry
+                        .running
+                        .then(|| tag("실행 중 ·", theme::SMALL, k.c.info.fg)),
+                )
+                .child(tag(age, theme::SMALL, k.c.text_muted)),
         )
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::Send(Command::OpenSession(id.clone())), tx);
-        })
+        });
+    if open {
+        row.fill(k.alpha(k.c.text_base, theme::OPEN))
+    } else {
+        row
+    }
 }
 
 fn running(k: &Kit) -> El {

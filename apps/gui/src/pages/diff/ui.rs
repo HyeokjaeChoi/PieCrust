@@ -1,8 +1,10 @@
+use std::rc::Rc;
+
 use super::model::Diff;
 use crate::shared::kit::theme::{self, S2, S3};
 use crate::shared::kit::{
-    Button, ButtonVariant, DiffLabel, DiffLook, DiffMode, DiffView, El, FileStatus, Kit, LineKind,
-    Tx, col, label, paragraph, row, tag,
+    DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, Kit, LineKind, Side, Tx,
+    button, col, label, paragraph, row, tag,
 };
 use crate::shared::link::Command;
 use crate::shared::{Port, Request};
@@ -18,7 +20,7 @@ pub(crate) fn focus(tx: &mut Tx) {
 /// conversation: it needs a way back, and its bar starts that far from the edge.
 pub(crate) fn view<S: 'static>(
     state: &S,
-    k: &Kit,
+    k: &Rc<Kit>,
     port: Port<S, Diff>,
     width: f32,
     covers: Option<f32>,
@@ -49,32 +51,66 @@ pub(crate) fn view<S: 'static>(
                 })),
         );
     if diff.files == 0 {
+        let note = |words: &str| label(words, theme::UI, k.c.text_muted);
         let note = if diff.arrived {
-            "바뀐 것이 없습니다"
+            note("바뀐 것이 없습니다")
         } else {
-            "바뀐 내용을 불러오는 중입니다"
+            // Most of them arrive before anyone could read this.
+            note("바뀐 내용을 불러오는 중입니다").enter_delay(theme::PATIENCE)
         };
-        let note = label(note, theme::UI, k.c.text_muted);
         return page.child(col().w_full().grow(1.0).center().child(note));
     }
-    let (get, get_mut) = (port.get, port.get_mut);
-    let lines = DiffView::new(
-        move |state: &S| &get(state).state,
-        move |state: &mut S| &mut get_mut(state).state,
-    )
-    .key("diff")
-    .focusable(true)
-    .header_height(theme::BAR)
-    .labels(|label| korean(&label))
-    // rune mixes in the hue of the line and gets to 4.45:1.
-    .look(
-        DiffLook::from_kit(k)
-            .added_number(k.c.text_muted)
-            .removed_number(k.c.text_muted),
-    )
-    .build(state, k)
-    .label("바뀐 줄");
+    let lines = signed(rows(port), k, port, width)
+        .key("diff")
+        .focusable(true)
+        .header_height(theme::BAR)
+        .labels(|label| korean(&label))
+        .look(look(k))
+        .build(state, k)
+        .label("바뀐 줄");
     page.child(col().w_full().grow(1.0).min_h(0.0).child(lines))
+}
+
+fn rows<S: 'static>(port: Port<S, Diff>) -> DiffView<S> {
+    DiffView::new(
+        move |state: &S| &(port.get)(state).state,
+        move |state: &mut S| &mut (port.get_mut)(state).state,
+    )
+}
+
+fn look(k: &Kit) -> DiffLook {
+    // rune mixes in the hue of the line and gets to 4.45:1.
+    DiffLook::from_kit(k)
+        .added_number(k.c.text_muted)
+        .removed_number(k.c.text_muted)
+}
+
+/// Puts `+` and `−` before the changed lines. rune only colours them.
+fn signed<S: 'static>(
+    view: DiffView<S>,
+    k: &Rc<Kit>,
+    port: Port<S, Diff>,
+    width: f32,
+) -> DiffView<S> {
+    let k = k.clone();
+    let measure = rows(port).look(look(&k));
+    view.decorate_row(move |state, line: DiffRowMeta, drawn| {
+        let diff = (port.get)(state);
+        let numbers = measure.annotation_gutter_w(&diff.state, line.file);
+        let halves =
+            diff.state.mode() == DiffMode::Split && diff.state.single_column(line.file).is_none();
+        let right = if halves { (width / 2.0).ceil() } else { 0.0 };
+        let sign = |sign: &str, column: f32| {
+            tag(sign, theme::CODE, k.c.text_base)
+                .absolute(column + numbers + theme::DIFF_SIGN.0, theme::DIFF_SIGN.1)
+                .a11y_hidden()
+        };
+        let removed = diff.is_changed(line.file, Side::Old, line.old_line);
+        let added = diff.is_changed(line.file, Side::New, line.new_line);
+        drawn
+            .children(removed.then(|| sign("−", 0.0)))
+            .children(added.then(|| sign("+", right)))
+    })
 }
 
 fn head<S: 'static>(
@@ -84,21 +120,19 @@ fn head<S: 'static>(
     width: f32,
     covers: Option<f32>,
 ) -> El {
-    let quiet = |name: &str| {
-        Button::new(name)
-            .variant(ButtonVariant::Ghost)
-            .press_on_return(true)
-    };
-    let back = quiet("돌아가기")
+    let back = button("돌아가기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Leave, tx));
     let split = diff.state.mode() == DiffMode::Split;
-    let columns = quiet(if split {
-        "한 열로 보기"
-    } else {
-        "두 열로 보기"
-    })
+    let columns = button(
+        if split {
+            "한 열로 보기"
+        } else {
+            "두 열로 보기"
+        },
+        k,
+    )
     .on_press(move |state: &mut S| (port.get_mut)(state).split(!split));
-    let again = quiet("다시 읽기").on_press(move |state: &mut S, tx: &mut Tx| {
+    let again = button("다시 읽기", k).on_press(move |state: &mut S, tx: &mut Tx| {
         (port.ask)(state, Request::Send(Command::ShowDiff), tx);
     });
     let summary = match diff.files {

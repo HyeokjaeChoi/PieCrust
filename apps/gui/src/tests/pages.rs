@@ -14,11 +14,44 @@ fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
         [
             "파서를 고쳐 줘, 실행 중, 5분 전",
             "(빈 대화), 끝남, 2일 전",
-            "문구를 다듬어 줘, 끝남, 3시간 전",
+            "문구를 다듬어 줘, ~/work/site, 끝남, 3시간 전",
         ]
     );
-    ui.click("button", "문구를 다듬어 줘, 끝남, 3시간 전");
+    ui.click("button", "문구를 다듬어 줘, ~/work/site, 끝남, 3시간 전");
     assert_eq!(ui.sent(), [Command::OpenSession("b".into())]);
+}
+
+#[test]
+fn cp12_gui_open_session_looks_like_the_others() {
+    let open = |ui: &Ui| -> Vec<String> {
+        let names = ui.names("button").into_iter();
+        names.filter(|name| name.contains("지금 열린")).collect()
+    };
+    let session = |prompt: &str| {
+        let mut session = Session::default();
+        for event in fixtures::prompt(prompt) {
+            piecrust_core::step(&mut session, event);
+        }
+        Update::Attached {
+            workspace: Text::new("~/work/parser"),
+            session: Box::new(session),
+        }
+    };
+    let mut ui = Ui::new(USUAL);
+    ui.update(Update::Sessions(sessions()));
+    assert_eq!(open(&ui), Vec::<String>::new());
+    ui.update(session("파서를 고쳐 줘\n그리고 테스트도"));
+    let expected = "파서를 고쳐 줘, 지금 열린 세션, 실행 중, 5분 전";
+    assert_eq!(open(&ui), [expected]);
+
+    // Two that begin alike are told apart by what was asked for. Otherwise neither is marked.
+    let mut alike = sessions();
+    alike[2].first_prompt = Text::new("파서를 고쳐 줘");
+    ui.update(Update::Sessions(alike));
+    assert_eq!(open(&ui), Vec::<String>::new());
+    ui.click("button", "파서를 고쳐 줘, 끝남, 2일 전");
+    ui.update(session("파서를 고쳐 줘"));
+    assert_eq!(open(&ui), ["파서를 고쳐 줘, 지금 열린 세션, 끝남, 2일 전"]);
 }
 
 #[test]
@@ -66,6 +99,93 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
 
     ui.update(Update::Diff(Text::new("")));
     assert!(ui.shows("바뀐 것이 없습니다"));
+}
+
+#[test]
+fn cp12_gui_diff_tells_added_from_removed_only_by_color() {
+    // One column, then two.
+    for two_columns in [false, true] {
+        let mut ui = Ui::new(USUAL);
+        ui.click("button", "바뀐 내용");
+        ui.update(Update::Diff(Text::new(&fixtures::large_diff(1, 3))));
+        if two_columns {
+            ui.click("button", "두 열로 보기");
+        }
+        let elements = ui.window.elements();
+        let tops = |sign: &str| -> Vec<f32> {
+            let signs = elements
+                .iter()
+                .filter(|element| element.text.as_deref() == Some(sign));
+            signs.map(|element| element.rect[1].floor()).collect()
+        };
+        let line = |words: &str| {
+            let found = elements.iter().find(|element| {
+                let name = element.accessible_name.as_deref().unwrap_or_default();
+                element.role == "listitem" && name.contains(words)
+            });
+            let [_, y, _, h] = found
+                .unwrap_or_else(|| panic!("{words}: {elements:#?}"))
+                .rect;
+            y..y + h
+        };
+        let beside = |sign: &str, words: &str| tops(sign).iter().any(|y| line(words).contains(y));
+        assert!(beside("−", "삭제: 옛 줄 0.0"));
+        assert!(beside("+", "추가: 새 줄 0.2"));
+        assert!(!beside("−", "그대로: 그대로 0") && !beside("+", "그대로: 그대로 0"));
+        assert_eq!((tops("−").len(), tops("+").len()), (5, 5));
+    }
+}
+
+#[test]
+fn cp12_gui_open_diff_stays_behind_the_run() {
+    let mut ui = Ui::after(WIDE, fixtures::prompt("고쳐 줘"));
+    ui.open_all();
+    ui.events([Event::RunSettled]);
+    assert_eq!(ui.sent(), [Command::ShowDiff]);
+    // It is not asked for when nobody sees it.
+    ui.click("button", "바뀐 내용");
+    ui.events(fixtures::prompt("더"));
+    ui.events([Event::RunSettled]);
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp12_gui_escape_stops_work_that_is_out_of_sight() {
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::after(size, fixtures::stream_without_breaks(3));
+        ui.open_all();
+        assert!(inputs(&ui).is_empty());
+        ui.press(Key::Escape);
+        assert_eq!(ui.sent(), []);
+        assert_eq!(inputs(&ui), ["메시지"]);
+        ui.press(Key::Escape);
+        assert_eq!(ui.sent(), [Command::Abort]);
+    }
+}
+
+#[test]
+fn cp12_gui_wish_for_less_motion_is_ignored() {
+    let width_at_once = |reduced_motion| {
+        let mut ui = Ui::new(WIDE);
+        ui.window.set_system_reduced_motion(reduced_motion);
+        ui.window.key(KeyEvent {
+            key: Key::Command('b'),
+            mods: COMMAND,
+        });
+        ui.window.frame(FRAME);
+        ui.window.frame(FRAME);
+        let input = |ui: &Ui| {
+            let elements = ui.window.elements().into_iter();
+            let mut inputs = elements.filter(|element| element.role == "main");
+            inputs.next().unwrap().rect
+        };
+        let at_once = input(&ui);
+        ui.settle();
+        at_once == input(&ui)
+    };
+    assert!(width_at_once(true));
+    // Otherwise this test shows nothing.
+    assert!(!width_at_once(false));
 }
 
 #[test]
@@ -129,14 +249,20 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
 fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
     for dark in [false, true] {
         let mut session = Session::default();
-        let mut events = fixtures::short_session();
+        let mut events = fixtures::prompt("파서를 고쳐 줘");
+        events.extend(fixtures::short_session());
         events.push(Event::Problem("안 됐습니다".into()));
         events.push(Event::Notice("알립니다".into()));
         for event in events {
             piecrust_core::step(&mut session, event);
         }
-        let mut ui = Ui::with(WIDE, dark, session);
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.update(Update::Attached {
+            workspace: Text::new("~/work/parser"),
+            session: Box::new(session),
+        });
         ui.open_all();
+        assert!(ui.shows("지금 열린 세션"));
         let elements = ui.window.elements();
         // Everything below, from the window up. Its tints are translucent.
         let ground = |path: &str| {
@@ -148,7 +274,7 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
             below
                 .into_iter()
                 .map(|other| other.fill)
-                .reduce(over)
+                .reduce(|below, top| over(top, below))
                 .unwrap()
         };
         let (mut checked, mut faint) = (0, Vec::new());
@@ -178,16 +304,6 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
 fn inputs(ui: &Ui) -> Vec<String> {
     let names = ui.names("textbox");
     names.into_iter().filter(|name| !name.is_empty()).collect()
-}
-
-fn over(below: Color, top: Color) -> Color {
-    let mix = |below: f32, top_lane: f32| below + (top_lane - below) * top.a;
-    Color {
-        r: mix(below.r, top.r),
-        g: mix(below.g, top.g),
-        b: mix(below.b, top.b),
-        a: 1.0,
-    }
 }
 
 fn contrast(a: Color, b: Color) -> f32 {
