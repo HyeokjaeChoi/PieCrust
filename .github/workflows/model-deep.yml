@@ -6,8 +6,6 @@ on:
   schedule:
     - cron: "43 3 * * 2"
   workflow_dispatch:
-  push: # temporary
-    branches: [m3/approval]
   pull_request:
     paths:
       - specs/**

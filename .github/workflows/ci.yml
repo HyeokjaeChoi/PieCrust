@@ -5,7 +5,7 @@ on:
   pull_request:
   # Fills the cache that PRs read.
   push:
-    branches: [main, m3/approval] # temporary
+    branches: [main]
 
 permissions:
   contents: read
