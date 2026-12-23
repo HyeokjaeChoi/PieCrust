@@ -10,7 +10,9 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_policy::push::{CommandReader, Outcome, Push, Sending, Upload};
 use piecrust_policy::recovery::{read, recover};
 
-use crate::harness::{Answer, Place, Request, serve};
+use piecrust_testkit::Place;
+
+use crate::harness::{Answer, Request, serve};
 use crate::recording::Scenario;
 
 /// What the policy lists in most tests.

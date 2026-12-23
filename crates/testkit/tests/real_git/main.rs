@@ -20,10 +20,10 @@ use std::{fs, thread};
 
 use piecrust_policy::git::{Progress, Refusal, Request};
 use piecrust_policy::push::{CommandReader, Outcome, Push};
-use piecrust_testkit::feed;
+use piecrust_testkit::{GITHUB, Place, SERVER, feed};
 use serde_json::Value;
 
-use harness::{GITHUB, Place, SERVER};
+use harness::place;
 use recording::Scenario;
 use session::ONE;
 
@@ -186,7 +186,7 @@ fn cp03_server_is_believed_to_refuse_every_second_push() {
 /// Two repositories are listed. The one that is asked about is the one that moves.
 #[test]
 fn cp01_push_goes_to_another_repository_than_shown() {
-    let place = Place::new("two", "sha1");
+    let place = place("two", "sha1");
     let other = "server/owner/other.git";
     place.done(".", &["clone", "-q", "--bare", SERVER, other]);
     let both = "'github.com/owner/name', 'github.com/owner/other'";
@@ -334,7 +334,7 @@ fn cp06_ordinary_fetch_is_refused_or_incomplete() {
     thread::scope(|scope| {
         for version in ["protocol.version=0", "protocol.version=2"] {
             scope.spawn(move || {
-                let place = Place::new(&format!("fetch_{version}"), "sha1");
+                let place = place(&format!("fetch_{version}"), "sha1");
                 for number in 0..40 {
                     place.commit_on_the_server();
                     let branch = format!("refs/heads/branch-{number}");
@@ -377,7 +377,7 @@ fn cp06_ordinary_fetch_is_refused_or_incomplete() {
 /// tells of the neighbour's commits and hands them out, which is checked here too.
 #[test]
 fn cp06_neighbour_of_a_listed_repository_is_read() {
-    let place = Place::new("neighbour", "sha1");
+    let place = place("neighbour", "sha1");
     let fork = "server/owner/fork.git";
     place.done(".", &["clone", "-q", "--bare", "--shared", SERVER, fork]);
     place.commit_on_the_server();
@@ -461,7 +461,7 @@ fn names() -> BTreeSet<Vec<u8>> {
 
 #[test]
 fn cp01_rule_for_ref_names_differs_from_the_one_of_git() {
-    let place = Place::new("names", "sha1");
+    let place = place("names", "sha1");
     // git judges the name first. What passes is then refused for this, before anything runs.
     place.done(SERVER, &["config", "receive.denyDeletes", "true"]);
     let packet = |line: &[u8]| [format!("{:04x}", line.len() + 4).as_bytes(), line].concat();
@@ -501,7 +501,7 @@ fn cp01_rule_for_ref_names_differs_from_the_one_of_git() {
 /// git makes no branch with these names, though they are fine as the end of a ref.
 #[test]
 fn cp01_name_that_git_takes_for_no_branch_is_asked_about() {
-    let place = Place::new("branches", "sha1");
+    let place = place("branches", "sha1");
     for (name, is_branch) in [
         ("main", true),
         ("HEAD", false),

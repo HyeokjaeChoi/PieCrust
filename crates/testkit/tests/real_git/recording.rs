@@ -9,7 +9,9 @@ use std::{fs, thread};
 
 use serde_json::{Value, json};
 
-use crate::harness::{GITHUB, Place, Request, SERVER, serve};
+use piecrust_testkit::{GITHUB, Place, SERVER};
+
+use crate::harness::{Request, place, serve};
 
 /// Enough of a body to see where its pack begins.
 const KEPT: usize = 768;
@@ -202,7 +204,7 @@ impl Scenario {
     }
 
     pub(crate) fn place(&self, test: &str) -> Place {
-        let place = Place::new(&format!("{test}_{}", self.name), self.object_format);
+        let place = place(&format!("{test}_{}", self.name), self.object_format);
         place.done(SERVER, &["config", "receive.advertisePushOptions", "true"]);
         (self.prepare)(&place);
         place
@@ -298,7 +300,7 @@ pub(crate) fn record() -> Value {
             .map(|(name, push)| (name.to_owned(), push.join().unwrap()));
         done.collect()
     });
-    let git = Place::new("version", "sha1").done(".", &["version"]);
+    let git = place("version", "sha1").done(".", &["version"]);
     json!({ "git": git, "pushes": pushes })
 }
 
