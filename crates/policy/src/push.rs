@@ -640,14 +640,15 @@ impl ReportReader {
     /// Says what became of the push, once the answer has ended or the connection has. The
     /// second value is GitHub's text for the user, for [`Answer::write`].
     ///
-    /// A status is no outcome: git's server answers 200 to a push that it refuses. A status
-    /// from 400 to 499 says that the request was not accepted; after any other, nobody knows.
+    /// A status is no outcome: git's server answers 200 to a push that it refuses. GitHub says
+    /// 401, 403 and 404 about the token and the repository, before it takes a push. After any
+    /// other, nobody knows: a 408, say, may come from a machine in between when GitHub has begun.
     pub fn finish(self, status: u16) -> (Outcome, Vec<u8>) {
         let outcome = match status {
             200 if self.state == State::Ended && self.packets.is_between() => {
                 self.outcome().unwrap_or(Outcome::Unknown)
             }
-            400..=499 => Outcome::Refused(format!("GitHub answered with status {status}")),
+            401 | 403 | 404 => Outcome::Refused(format!("GitHub answered with status {status}")),
             _ => Outcome::Unknown,
         };
         (outcome, self.messages)
