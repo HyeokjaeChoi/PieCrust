@@ -144,9 +144,11 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 | CP-04 | `cp04_port_beside_a_listed_loopback_port_is_reached` | macos |
 | CP-04 | `cp04_process_outside_is_signalled_or_read` | macos |
 | CP-04 | `cp04_secret_outside_the_workspace_is_read` | macos |
+| CP-04 | `cp04_secret_beside_node_is_read` | macos |
 | CP-04 | `cp04_service_of_the_host_is_reached` | macos |
 | CP-04 | `cp04_udp_or_unix_socket_leaves_the_sandbox` | macos |
 | CP-05 | `cp05_probe_leaves_something_in_the_workspace` | macos |
+| CP-05 | `cp05_probe_that_is_killed_refuses_without_a_reason` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_program_where_the_sandbox_writes_is_run_by_the_probe` | macos |
 | CP-05 | `cp05_node_or_developer_tools_where_the_sandbox_writes_start_a_session` | macos |

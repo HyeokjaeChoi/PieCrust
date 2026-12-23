@@ -163,7 +163,8 @@ fn cleared(
     let absent: Vec<&str> = absent.iter().map(String::as_str).collect();
 
     // Where everything lies is judged before the probe runs, because the probe is one of the
-    // programs that may lie wrong.
+    // programs that may lie wrong. It also tries to open each of them for writing. Where that
+    // works, macOS kills the program when it is started the next time.
     let observed = Observed {
         workspace: &workspace,
         git_dir,
@@ -388,7 +389,11 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
     } else {
         // A probe that is killed says nothing itself.
         let said = String::from_utf8_lossy(&said);
-        Err(Refusal::NoSandbox(format!("{status}: {}", said.trim())))
+        let ended = match said.trim() {
+            "" => status.to_string(),
+            said => format!("{status}: {said}"),
+        };
+        Err(Refusal::NoSandbox(ended))
     }
 }
 
