@@ -1,1 +1,201 @@
+//! What may not grow with the length of a conversation, and what may not happen on a still
+//! screen (plan, 7.4).
 
+use std::io::{self, Write};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, sync_channel};
+use std::thread;
+
+use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind};
+use piecrust_core::{Block, Event, Session, Text};
+use piecrust_testkit::{CountingAllocator, fixtures};
+use ratatui::Viewport;
+use ratatui::layout::Rect;
+
+use super::{NONE, Ui};
+use crate::app::{App, Message, drive};
+use crate::shared::link::{Command, Update};
+
+/// Allocations of one more piece of an open answer after `turns` turns, with the frame.
+fn cost_of_one_piece(turns: usize, scrolled_up: bool) -> usize {
+    let mut events = fixtures::long_session(turns);
+    events.extend(fixtures::prompt("다음"));
+    events.push(Event::MessageStarted);
+    events.push(Event::BlockStarted {
+        block: 0,
+        content: Block::Answer("시작 ".into()),
+    });
+    let mut ui = Ui::after(80, 24, events);
+    if scrolled_up {
+        ui.key(KeyCode::PageUp, NONE);
+    }
+    let piece = |ui: &mut Ui| {
+        ui.events([Event::BlockGrew {
+            block: 0,
+            text: "조각 ".into(),
+        }]);
+    };
+    // The first ones may still grow a buffer that is kept.
+    (0..20).for_each(|_| piece(&mut ui));
+    let before = CountingAllocator::calls();
+    (0..20).for_each(|_| piece(&mut ui));
+    CountingAllocator::calls() - before
+}
+
+#[test]
+fn budget_piece_of_text_costs_more_in_a_longer_conversation() {
+    for scrolled_up in [false, true] {
+        let short = cost_of_one_piece(20, scrolled_up);
+        let long = cost_of_one_piece(200, scrolled_up);
+        assert!(short > 0);
+        assert!(long <= short, "{long} allocations instead of {short}");
+    }
+}
+
+/// The transcript in core holds at most 16 MiB of text. Measured: 27.1 MB, because a text
+/// that grew keeps the room it grew into.
+#[test]
+fn budget_long_conversation_fills_memory() {
+    const LIMIT: isize = 28 << 20;
+    let before = CountingAllocator::live();
+    let mut ui = Ui::new(80, 24);
+    for _ in 0..160 {
+        ui.events([
+            Event::MessageStarted,
+            Event::BlockStarted {
+                block: 0,
+                content: Block::Answer(String::new()),
+            },
+        ]);
+        // In pieces, so that the text keeps the room it grew into.
+        ui.events((0..40).map(|_| Event::BlockGrew {
+            block: 0,
+            text: "긴 답의 한 줄입니다. ".repeat(100),
+        }));
+    }
+    let live = CountingAllocator::live() - before;
+    assert!(live > 16 << 20, "the transcript was not full: {live}");
+    assert!(live < LIMIT, "{live} bytes are live");
+}
+
+/// Takes frames, and can be told to stop taking them.
+struct Output {
+    frames: Sender<Vec<u8>>,
+    /// Each frame waits for one of these.
+    may_write: Receiver<()>,
+}
+
+impl Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.may_write.recv().map_err(io::Error::other)?;
+        self.frames.send(bytes.to_vec()).map_err(io::Error::other)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The real loop with its threads, without a terminal.
+struct Running {
+    messages: SyncSender<Message>,
+    commands: Receiver<Command>,
+    frames: Receiver<Vec<u8>>,
+    may_write: SyncSender<()>,
+    ui: thread::JoinHandle<u8>,
+}
+
+impl Running {
+    fn start() -> Self {
+        let (messages, to_loop) = sync_channel(256);
+        let (commands, from_ui) = sync_channel(16);
+        #[expect(clippy::disallowed_methods, reason = "a test reads every frame")]
+        let (frames, written) = std::sync::mpsc::channel();
+        let (may_write, wait) = sync_channel(1000);
+        let output = Output {
+            frames,
+            may_write: wait,
+        };
+        let sender = messages.clone();
+        let ui = thread::spawn(move || {
+            let viewport = Viewport::Fixed(Rect::new(0, 0, 80, 24));
+            drive(App::new(commands), &to_loop, sender, viewport, output).unwrap()
+        });
+        let running = Self {
+            messages,
+            commands: from_ui,
+            frames: written,
+            may_write,
+            ui,
+        };
+        running.send(Message::Update(Update::Attached {
+            workspace: Text::default(),
+            session: Box::new(Session::default()),
+        }));
+        running
+    }
+
+    fn send(&self, message: Message) {
+        assert!(self.messages.send(message).is_ok());
+    }
+
+    fn key(&self, code: KeyCode) {
+        self.send(Message::Input(Input::Key(KeyEvent::new(code, NONE))));
+    }
+
+    /// Waits for a frame that holds `text`, and returns how many came until then.
+    fn frames_until(&self, text: &str) -> usize {
+        let mut count = 0;
+        loop {
+            let frame = String::from_utf8(self.frames.recv().unwrap()).unwrap();
+            count += 1;
+            if frame.contains(text) {
+                return count;
+            }
+        }
+    }
+}
+
+#[test]
+fn budget_still_screen_draws_frames() {
+    let running = Running::start();
+    (0..500).for_each(|_| running.may_write.send(()).unwrap());
+    running.key(KeyCode::Char('1'));
+    running.frames_until("1");
+    // None of these changes anything that is on the screen.
+    for _ in 0..50 {
+        running.key(KeyCode::F(9));
+        running.key(KeyCode::Down);
+        running.key(KeyCode::PageUp);
+        running.send(Message::Update(Update::Diff(Text::new("없음"))));
+        running.send(Message::Input(Input::FocusGained));
+        running.send(Message::Input(Input::Key(KeyEvent::new_with_kind(
+            KeyCode::Char('x'),
+            NONE,
+            KeyEventKind::Release,
+        ))));
+    }
+    running.key(KeyCode::Char('2'));
+    assert_eq!(running.frames_until("2"), 1);
+    running.send(Message::Stop(0));
+    assert_eq!(running.ui.join().unwrap(), 0);
+}
+
+#[test]
+fn cp08_stop_key_waits_for_a_terminal_that_takes_no_output() {
+    let running = Running::start();
+    for event in fixtures::prompt("시작") {
+        running.send(Message::Update(Update::Event(event)));
+    }
+    // More than the queue holds, while no frame can leave.
+    for _ in 0..1000 {
+        running.send(Message::Update(Update::Event(Event::Notice(
+            "쌓인다".into(),
+        ))));
+    }
+    running.key(KeyCode::Esc);
+    assert_eq!(running.commands.recv().unwrap(), Command::Abort);
+    // Leaving gives up on the frame as well.
+    running.send(Message::Stop(7));
+    assert_eq!(running.ui.join().unwrap(), 7);
+}

@@ -6,6 +6,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::shared::{keys, text};
 
+/// Added by the conversion before a mark that has no letter.
+const CIRCLE: char = '◌';
+
 /// The cursor is a byte position between two characters as a person sees them.
 #[derive(Default)]
 pub(super) struct Draft {
@@ -36,10 +39,16 @@ impl Draft {
     /// at its length limit, which would change a long line that was pasted.
     pub(super) fn insert(&mut self, typed: &str) {
         let typed = typed.replace("\r\n", "\n").replace('\r', "\n");
-        let clean: String = typed
+        let mut clean: String = typed
             .graphemes(true)
             .map(|grapheme| Text::new(grapheme).as_str().to_owned())
             .collect();
+        // A mark alone gets a circle to stand on. Typed after a letter it stands on that: some
+        // input methods send a Korean syllable as its parts.
+        let on_letter = self.cursor > self.line_start();
+        if on_letter && !typed.starts_with(CIRCLE) && clean.starts_with(CIRCLE) {
+            clean.remove(0);
+        }
         self.text.insert_str(self.cursor, &clean);
         self.cursor += clean.len();
         // A mark joins the character before it, so the cursor may now be inside of one.

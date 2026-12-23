@@ -10,7 +10,7 @@ use crate::shared::{Reply, keys};
 /// sign. (`MAX_LINE` of `piecrust_policy::display`.)
 const PIECE: usize = 4096;
 /// Columns that one key press moves sideways.
-const STEP: usize = 8;
+const STEP: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {

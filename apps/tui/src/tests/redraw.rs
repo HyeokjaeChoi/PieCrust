@@ -73,8 +73,16 @@ fn shown_after(frames: &[Screen]) -> Vec<(String, vt100::Color, bool)> {
 
 fn screen() -> impl Strategy<Value = Screen> {
     let style = prop_oneof![Just(Style::new()), Just(Style::new().bg(Color::Blue))];
-    let text = vec(prop_oneof!["[가-힣]", "[a-c ]", Just("ᄒ\u{1161}ᆫ".to_owned())], 0..8);
-    let text = (0..12_u16, 0..2_u16, text.prop_map(|parts| parts.concat()), style);
+    let text = vec(
+        prop_oneof!["[가-힣]", "[a-c ]", Just("ᄒ\u{1161}ᆫ".to_owned())],
+        0..8,
+    );
+    let text = (
+        0..12_u16,
+        0..2_u16,
+        text.prop_map(|parts| parts.concat()),
+        style,
+    );
     vec(text, 0..4)
 }
 

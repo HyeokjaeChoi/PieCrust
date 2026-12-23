@@ -1,1 +1,147 @@
+//! The list of sessions and the diff.
 
+use std::time::{Duration, SystemTime};
+
+use crossterm::event::{KeyCode, KeyModifiers};
+use piecrust_core::{Event, Session, Text};
+use piecrust_testkit::fixtures;
+
+use super::{CTRL, NONE, Ui};
+use crate::shared::link::{Command, SessionEntry, Update};
+
+fn entry(id: &str, prompt: &str, minutes: u64, running: bool) -> SessionEntry {
+    SessionEntry {
+        id: id.into(),
+        workspace: Text::new(&format!("~/work/{id}")),
+        first_prompt: Text::new(prompt),
+        last_used: SystemTime::now() - Duration::from_secs(minutes * 60),
+        running,
+    }
+}
+
+#[test]
+fn cp12_session_cannot_be_found_or_another_one_opens() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("쓰던 글");
+    ui.ctrl('r');
+    assert_eq!(ui.sent(), [Command::ListSessions]);
+    ui.app.update(Update::Sessions(
+        (0..20)
+            .map(|n| entry(&format!("s{n}"), &format!("\n질문 {n}\n더"), n * 61, n == 1))
+            .collect(),
+    ));
+    ui.draw();
+    let (row, _) = ui.find("질문 1").unwrap();
+    let about = &ui.rows()[row + 1];
+    assert!(about.contains("실행 중") && about.contains("1시간 전") && about.contains("~/work/s1"));
+    let (row, _) = ui.find("질문 0").unwrap();
+    assert!(!ui.rows()[row + 1].contains("실행 중"));
+
+    // The picked one is on the screen, however long the list is.
+    for n in 1..20 {
+        ui.key(KeyCode::Down, NONE);
+        assert!(
+            ui.screen().contains(&format!("질문 {n}")),
+            "{}",
+            ui.screen()
+        );
+    }
+    ui.key(KeyCode::Down, NONE);
+    ui.key(KeyCode::Up, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::OpenSession("s18".into())]);
+
+    let mut session = Session::default();
+    for event in fixtures::short_session() {
+        piecrust_core::step(&mut session, event);
+    }
+    ui.app.update(Update::Attached {
+        workspace: Text::new("~/work/s18"),
+        session: Box::new(session),
+    });
+    ui.draw();
+    let screen = ui.screen();
+    assert!(screen.contains("~/work/s18") && screen.contains("이제 테스트 셋이"));
+    assert!(screen.contains("쓰던 글"));
+}
+
+#[test]
+fn cp12_diff_shows_other_lines_than_git() {
+    let diff = "diff --git a/가.rs b/가.rs\nindex 1..2 100644\n--- a/가.rs\n+++ b/가.rs\n\
+                @@ -1,3 +1,3 @@ fn f()\n 같은 줄\n--- 옛 주석\n-\told\n+++ 새 주석\n+새 줄\u{1b}[2J\n\
+                \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('g');
+    assert_eq!(ui.sent(), [Command::ShowDiff]);
+    ui.app.update(Update::Diff(Text::new(diff)));
+    ui.draw();
+    let rows = ui.rows();
+    let start = rows.iter().position(|row| row.contains("a/가.rs b/가.rs"));
+    let shown: Vec<&str> = rows[start.unwrap()..][..13]
+        .iter()
+        .map(|row| row.as_str())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "  diff --git a/가.rs b/가.rs",
+            "  index 1..2 100644",
+            "  --- a/가.rs",
+            "  +++ b/가.rs",
+            "  @@ -1,3 +1,3 @@ fn f()",
+            "  같은 줄",
+            "- -- 옛 주석",
+            "-     old",
+            "+ ++ 새 주석",
+            "+ 새 줄␛[2J",
+            "  \\ No newline at end of file",
+            "  diff --git a/b b/b",
+            "  Binary files differ",
+        ]
+    );
+    // The removed comment is not taken for a file.
+    assert!(
+        ui.screen().contains("파일 1/2 · 추가 2줄 · 삭제 2줄"),
+        "{}",
+        ui.screen()
+    );
+
+    ui.app.update(Update::Diff(Text::new("")));
+    ui.draw();
+    assert!(ui.screen().contains("바뀐 것이 없습니다"));
+}
+
+#[test]
+fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('g');
+    ui.app
+        .update(Update::Diff(Text::new(&fixtures::large_diff(5, 100))));
+    ui.draw();
+    assert!(
+        ui.screen().contains("파일 1/5 · 추가 510줄 · 삭제 510줄"),
+        "{}",
+        ui.screen()
+    );
+    for file in 1..5 {
+        ui.key(KeyCode::Tab, NONE);
+        assert!(ui.rows()[2].contains(&format!("a/src/file{file}.rs")));
+    }
+    ui.key(KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert!(ui.rows()[2].contains("a/src/file3.rs"));
+    ui.key(KeyCode::End, CTRL);
+    assert!(ui.screen().contains("짧은 끝 4"), "{}", ui.screen());
+    // A line of 8,000 characters comes in two pieces, and both are part of the added line.
+    let mut presses = 0;
+    while !ui.screen().contains("끝4") {
+        ui.key(KeyCode::Right, NONE);
+        presses += 1;
+        assert!(presses < 2000, "{}", ui.screen());
+    }
+    ui.key(KeyCode::Home, CTRL);
+    assert!(ui.rows()[2].contains("a/src/file0.rs"));
+
+    ui.key(KeyCode::Esc, NONE);
+    ui.events([Event::Notice("대화로 돌아옴".into())]);
+    assert!(ui.screen().contains("대화로 돌아옴"));
+}

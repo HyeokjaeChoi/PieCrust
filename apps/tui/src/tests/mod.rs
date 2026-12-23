@@ -86,7 +86,8 @@ impl Ui {
 
     fn write(&mut self, text: &str) {
         for c in text.chars() {
-            self.app.input(Input::Key(KeyEvent::new(KeyCode::Char(c), NONE)));
+            self.app
+                .input(Input::Key(KeyEvent::new(KeyCode::Char(c), NONE)));
         }
         self.draw();
     }

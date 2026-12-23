@@ -59,6 +59,9 @@ impl Diff {
         if text.dropped() > 0 {
             about += &format!(" · 너무 길어서 뒤의 {}바이트를 버렸습니다", text.dropped());
         }
+        if self.left > 0 {
+            about += &format!(" · 왼쪽 {}칸 가려짐", self.left);
+        }
         paint_clipped(
             buffer,
             indent(row(area, 0), theme::INDENT),

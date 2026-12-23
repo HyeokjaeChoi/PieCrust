@@ -69,8 +69,8 @@ impl Chat {
             let place = indent(input(0), theme::INDENT);
             paint_clipped(buffer, place, hint, theme::QUIET);
         }
-        if self.picked.is_none() && area.height > 1 {
-            let place = indent(input(shape.cursor_row - first), theme::INDENT);
+        let place = indent(input(shape.cursor_row - first), theme::INDENT);
+        if self.picked.is_none() && !place.is_empty() {
             let column = u16::try_from(shape.cursor_column).unwrap_or(u16::MAX);
             let last = area.right().saturating_sub(1);
             // The input method draws the syllable that is being composed at the cursor.
