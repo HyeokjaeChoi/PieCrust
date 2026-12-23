@@ -1,17 +1,14 @@
 //! The terminal UI of PieCrust: it draws a `Session` and turns keys into commands.
 //!
 //! It is a client of the session process and holds nothing of its own but what is on the screen.
-//! [`Link`] is the only way in and out: [`Update`]s come in, [`Command`]s go out.
+//! A `piecrust_client::Link` is the only way in and out: updates come in, commands go out.
 //!
 //! ```no_run
-//! use std::sync::mpsc::sync_channel;
-//! use piecrust_tui::{Link, run};
+//! use piecrust_client::{Open, connect_beside_this_program};
 //!
-//! let (to_ui, updates) = sync_channel(256);
-//! let (commands, from_ui) = sync_channel(16);
-//! // Hand `to_ui` and `from_ui` to the thread that talks to the session process. Then:
-//! let status = run(Link { updates, commands })?;
-//! # drop((to_ui, from_ui, status));
+//! let open = Open::New("/work/project".into());
+//! let status = piecrust_tui::run(connect_beside_this_program, Some(open))?;
+//! # drop(status);
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
@@ -27,4 +24,3 @@ mod shared;
 mod tests;
 
 pub use app::run;
-pub use shared::link::{Command, Link, SessionEntry, Update};

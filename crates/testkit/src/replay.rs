@@ -1,0 +1,357 @@
+//! The other end of a UI's link, made up: for the tests of a UI, and to look at one without a
+//! session process.
+
+use std::collections::VecDeque;
+use std::io;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, SyncSender, sync_channel};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use piecrust_client::{Command, Link, Open, SessionEntry, Update};
+use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Text, step};
+
+use crate::fixtures;
+
+const PIECE_EVERY: Duration = Duration::from_millis(40);
+
+/// What a session process would hold of a link.
+pub struct FarEnd {
+    pub updates: SyncSender<Update>,
+    commands: tokio::sync::mpsc::Receiver<Command>,
+}
+
+impl FarEnd {
+    /// The commands so far.
+    pub fn sent(&mut self) -> Vec<Command> {
+        std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+    }
+
+    /// Waits for the next command. Nothing if the UI is gone.
+    pub fn wait(&mut self) -> Option<Command> {
+        self.commands.blocking_recv()
+    }
+}
+
+/// A link with room for this many commands, and nobody at the other end but the caller.
+pub fn link(commands: usize) -> (Link, FarEnd) {
+    let (to_ui, updates) = sync_channel(256);
+    let (commands, from_ui) = tokio::sync::mpsc::channel(commands);
+    let far = FarEnd {
+        updates: to_ui,
+        commands: from_ui,
+    };
+    (Link { updates, commands }, far)
+}
+
+/// A line in the list of sessions, with the id that [`id`] makes of the number.
+#[expect(clippy::expect_used, reason = "16 digits are an id")]
+pub fn entry(
+    number: u64,
+    workspace: &str,
+    prompt: &str,
+    minutes: u64,
+    running: bool,
+) -> SessionEntry {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    SessionEntry {
+        id: id(number).parse().expect("16 digits"),
+        workspace: Text::new(workspace),
+        first_prompt: Text::new(prompt),
+        last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
+        running,
+        approvals: 0,
+    }
+}
+
+pub fn id(number: u64) -> String {
+    format!("{number:016x}")
+}
+
+/// A session process that makes everything up. A prompt gets an answer piece by piece, that an
+/// abort stops. The prompt `panic` makes its thread panic, `quit` makes it go away, `refuse` comes
+/// back, and `say` makes `PieCrust` say something.
+#[derive(Clone)]
+pub struct Replay {
+    name: String,
+    address: String,
+    /// Called when a UI asks for the list.
+    pub on_list: Option<fn()>,
+}
+
+impl Replay {
+    /// `short`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`, `empty`,
+    /// `first` (no session was ever saved), `connecting` (none ever comes), `refused` (none starts)
+    /// or `build` (it runs in a process of another build).
+    pub fn new(name: &str) -> io::Result<Self> {
+        let (name, address) = name.split_once(' ').unwrap_or((name, ""));
+        let replay = Self {
+            name: name.to_owned(),
+            address: address.to_owned(),
+            on_list: None,
+        };
+        let known = replay.events().is_some();
+        known
+            .then_some(replay)
+            .ok_or_else(|| io::Error::other(format!("no such fixture: {name}")))
+    }
+
+    fn events(&self) -> Option<Vec<Event>> {
+        Some(match self.name.as_str() {
+            "short" => fixtures::short_session(),
+            "long" => fixtures::long_session(500),
+            "line" => fixtures::long_line(20_000),
+            "stream" => fixtures::stream_without_breaks(20_000),
+            "links" => fixtures::images_and_links(&self.address),
+            "hostile" => fixtures::hostile_session(),
+            "tools" => fixtures::tools(),
+            "problem" => {
+                let mut events = fixtures::tools();
+                events.push(Event::Problem("모델이 요청을 받지 않았습니다 (429)".into()));
+                events.push(Event::RunSettled);
+                events
+            }
+            "empty" | "first" | "connecting" | "refused" | "build" => Vec::new(),
+            _ => return None,
+        })
+    }
+
+    /// In place of `piecrust_client::connect`.
+    pub fn connect(&self, open: Option<Open>) -> Link {
+        let (link, mut far) = link(16);
+        let (forward, commands) = sync_channel(16);
+        thread::spawn(move || {
+            while let Some(command) = far.commands.blocking_recv() {
+                if forward.send(command).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut process = Process {
+            session: Session::default(),
+            to_ui: far.updates,
+            answer: Vec::new(),
+            said: String::new(),
+            queued: VecDeque::new(),
+            first: self.name == "first",
+            on_list: self.on_list,
+        };
+        let replay = self.clone();
+        thread::spawn(move || {
+            // It ends when the UI is gone.
+            let _gone = process.begin(&replay, open, &commands);
+        });
+        link
+    }
+}
+
+struct Process {
+    session: Session,
+    to_ui: SyncSender<Update>,
+    /// What is left of the answer, last piece first.
+    answer: Vec<String>,
+    said: String,
+    queued: VecDeque<String>,
+    first: bool,
+    on_list: Option<fn()>,
+}
+
+type Sent<T = ()> = Result<T, SendError<Update>>;
+
+impl Process {
+    fn begin(&mut self, replay: &Replay, open: Option<Open>, commands: &Receiver<Command>) -> Sent {
+        match (replay.name.as_str(), open) {
+            ("connecting", _) | (_, None) => {}
+            ("refused", _) => {
+                let why = "node가 PATH에 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다";
+                return self.to_ui.send(Update::Problem(Text::new(why)));
+            }
+            ("build", _) => self.to_ui.send(Update::OtherBuild)?,
+            (_, Some(_)) => {
+                let events = replay.events().unwrap_or_default();
+                self.attach(1, "~/work/parser", events)?;
+            }
+        }
+        self.serve(commands)
+    }
+
+    fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
+        let mut session = Session::default();
+        for event in events {
+            step(&mut session, event);
+        }
+        self.session = session.clone();
+        self.answer.clear();
+        self.queued.clear();
+        self.said.clear();
+        self.to_ui.send(Update::Attached {
+            id: id(number),
+            workspace: Text::new(workspace),
+            session: Box::new(session),
+        })
+    }
+
+    fn event(&mut self, event: Event) -> Sent<Vec<Effect>> {
+        let effects = step(&mut self.session, event.clone());
+        self.to_ui.send(Update::Event(event))?;
+        Ok(effects)
+    }
+
+    #[expect(clippy::panic, reason = "a prompt asks for it")]
+    fn serve(&mut self, commands: &Receiver<Command>) -> Sent {
+        loop {
+            let command = if self.answer.is_empty() {
+                commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                commands.recv_timeout(PIECE_EVERY)
+            };
+            match command {
+                Ok(Command::Submit(text)) => match text.as_str() {
+                    "quit" => return Ok(()),
+                    "panic" => panic!("asked to panic"),
+                    "refuse" => self.to_ui.send(Update::Returned(text))?,
+                    "say" => {
+                        self.event(Event::Announced("PieCrust가 하는 말입니다.".into()))?;
+                    }
+                    _ => self.submit(text)?,
+                },
+                Ok(Command::Abort) => self.abort()?,
+                Ok(Command::End) => {
+                    self.answer.clear();
+                    self.event(Event::HarnessExited)?;
+                }
+                Ok(Command::Restart) => self.attach(1, "~/work/parser", Vec::new())?,
+                Ok(Command::ListSessions) => {
+                    if let Some(on_list) = self.on_list {
+                        on_list();
+                    }
+                    let sessions = if self.first { Vec::new() } else { sessions() };
+                    self.to_ui.send(Update::Sessions(sessions))?;
+                }
+                Ok(Command::Open(Open::New(workspace))) => {
+                    self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
+                }
+                Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Err(RecvTimeoutError::Timeout) => self.answer_on()?,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+    }
+
+    fn open(&mut self, id: &str) -> Sent {
+        let sessions = sessions();
+        let found = sessions
+            .iter()
+            .zip(1..)
+            .find(|(entry, _)| entry.id.as_str() == id);
+        let Some((entry, number)) = found else {
+            let why = format!("{id}: 그런 세션이 없습니다");
+            return self.to_ui.send(Update::Problem(Text::new(&why)));
+        };
+        let prompt = entry.first_prompt.as_str();
+        let events = match number {
+            1 => fixtures::short_session(),
+            2 => fixtures::long_session(500),
+            _ if prompt.is_empty() => Vec::new(),
+            _ => {
+                let mut events = fixtures::prompt(prompt);
+                events.extend(fixtures::message(&[Block::Answer("끝냈습니다.".into())]));
+                events.push(Event::RunSettled);
+                events
+            }
+        };
+        self.attach(number, entry.workspace.as_str(), events)
+    }
+
+    fn submit(&mut self, text: String) -> Sent {
+        if self.event(Event::Submit(text.clone()))?.is_empty() {
+            return Ok(());
+        }
+        if !self.answer.is_empty() {
+            self.queued.push_back(text);
+            self.event(Event::PromptAnswered(PromptAnswer::Queued))?;
+            return Ok(());
+        }
+        self.event(Event::PromptAnswered(PromptAnswer::Started))?;
+        self.event(Event::RunStarted)?;
+        self.answer_to(&text)
+    }
+
+    fn answer_to(&mut self, text: &str) -> Sent {
+        self.event(Event::UserMessage(text.to_owned()))?;
+        self.event(Event::MessageStarted)?;
+        self.event(Event::BlockStarted {
+            block: 0,
+            content: Block::Answer(String::new()),
+        })?;
+        let answer = format!(
+            "보낸 글은 이렇습니다: {text}\n\n이 답은 지어낸 것이고 Esc로 멈출 수 있습니다. "
+        )
+        .repeat(4);
+        let words = answer.split_inclusive(' ').rev().map(str::to_owned);
+        self.answer = words.collect();
+        Ok(())
+    }
+
+    fn answer_on(&mut self) -> Sent {
+        if let Some(text) = self.answer.pop() {
+            self.said += &text;
+            self.event(Event::BlockGrew { block: 0, text })?;
+        }
+        if self.answer.is_empty() {
+            let said = std::mem::take(&mut self.said);
+            self.event(Event::MessageFinished {
+                blocks: vec![Block::Answer(said)],
+                end: MessageEnd::Complete,
+            })?;
+            if let Some(next) = self.queued.pop_front() {
+                return self.answer_to(&next);
+            }
+            self.event(Event::RunSettled)?;
+        }
+        Ok(())
+    }
+
+    fn abort(&mut self) -> Sent {
+        self.event(Event::Abort)?;
+        self.answer.clear();
+        self.queued.clear();
+        self.said.clear();
+        self.event(Event::AbortConfirmed)?;
+        self.event(Event::RunSettled)?;
+        Ok(())
+    }
+}
+
+/// The last used first. The first two have more to show than the others.
+fn sessions() -> Vec<SessionEntry> {
+    const DAY: u64 = 1440;
+    let entries = [
+        ("parser", "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.", 0),
+        ("notes", "질문 0", 12),
+        ("site", "랜딩 페이지의 문구를 다듬어 줘", 190),
+        ("parser", "빈 줄이 있으면 줄 번호가 하나씩 밀려", DAY),
+        ("parser", "큰 파일을 읽는 시간을 재 줘", 2 * DAY),
+        ("notes", "날짜를 한국어로 보여 줘", 3 * DAY),
+        ("scratch", "", 4 * DAY),
+        (
+            "infra",
+            "백업 스크립트가 조용히 실패하지 않게 해 줘",
+            6 * DAY,
+        ),
+        ("infra", "로그를 하루에 한 번 돌려 줘", 9 * DAY),
+        ("site", "글꼴 파일을 줄여 줘", 12 * DAY),
+        ("notes", "검색이 한글을 못 찾아", 15 * DAY),
+        ("tools", "CSV를 JSON으로 바꾸는 도구를 만들어 줘", 21 * DAY),
+        ("tools", "의존성의 라이선스를 모아 줘", 30 * DAY),
+    ];
+    let entry = |(number, (folder, prompt, minutes))| {
+        entry(
+            number,
+            &format!("~/work/{folder}"),
+            prompt,
+            minutes,
+            number < 3,
+        )
+    };
+    (1..).zip(entries).map(entry).collect()
+}

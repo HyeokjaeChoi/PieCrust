@@ -36,6 +36,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+mod asked;
+mod desk;
 #[cfg(target_os = "macos")]
 mod link;
 #[cfg(target_os = "macos")]
@@ -44,6 +46,8 @@ mod reach;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
+pub use asked::{Asked, asked, usage};
+pub use desk::{Desk, Dial, State};
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::SessionEntry;
 use tokio::sync::mpsc;
@@ -65,7 +69,9 @@ impl Config {
     /// The programs beside the running one, and the home of this user. The error says what to
     /// build if they are not there.
     pub fn beside_this_program() -> Result<Self, String> {
-        let own = std::env::current_exe().map_err(|error| error.to_string())?;
+        let own = std::env::current_exe().and_then(std::fs::canonicalize);
+        // A link to the UI, in ~/bin for example, has none of them beside it.
+        let own = own.map_err(|error| error.to_string())?;
         let program = |name: &str| {
             let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
             let program = own.with_file_name(name);
@@ -147,13 +153,15 @@ pub enum Command {
     Open(Open),
 }
 
+/// For any thread: `try_send` never waits. A command that does not fit, or comes after the link has
+/// ended, is in the error.
+pub type Commands = mpsc::Sender<Command>;
+
 /// Both ends that a UI holds, for its own threads.
 #[derive(Debug)]
 pub struct Link {
     pub updates: Receiver<Update>,
-    /// For any thread: `try_send` never waits. A command that does not fit, or comes after the
-    /// link has ended, is in the error.
-    pub commands: mpsc::Sender<Command>,
+    pub commands: Commands,
 }
 
 /// Opens a session on threads of its own. It returns at once; the first update says how it went,
@@ -164,6 +172,21 @@ pub fn connect(config: Config, open: Option<Open>) -> Link {
     let (commands, commands_out) = mpsc::channel(WAITING);
     start(config, open, commands_out, updates_in);
     Link { updates, commands }
+}
+
+/// [`connect`] with the programs beside the running one. If they are not there, the link says so and
+/// ends.
+pub fn connect_beside_this_program(open: Option<Open>) -> Link {
+    match Config::beside_this_program() {
+        Ok(config) => connect(config, open),
+        Err(problem) => {
+            let (updates_in, updates) = sync_channel(1);
+            // There is room for one.
+            drop(updates_in.try_send(Update::Problem(Text::new(&problem))));
+            let (commands, _) = mpsc::channel(1);
+            Link { updates, commands }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

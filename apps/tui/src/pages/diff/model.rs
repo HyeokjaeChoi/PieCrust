@@ -55,8 +55,8 @@ pub(crate) struct Diff {
 }
 
 impl Diff {
-    /// The old one is out of date.
-    pub(crate) fn requested(&mut self) {
+    /// The page is opened. The old text is out of date.
+    pub(crate) fn opened(&mut self) {
         *self = Self::default();
     }
 

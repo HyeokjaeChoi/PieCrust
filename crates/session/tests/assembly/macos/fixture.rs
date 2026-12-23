@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -17,12 +17,13 @@ use piecrust_testkit::{Block, FakeAnthropic, Reply};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use super::program::world;
+
 /// A broken fixture fails the test through `?`.
 pub(crate) type Tried<T = ()> = Result<T, String>;
 
 /// Longer than anything here takes. Only a broken test waits this long.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
-const LLM_ADDRESS: [u8; 4] = [160, 79, 104, 10];
 
 pub(crate) fn said(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
@@ -233,16 +234,6 @@ impl Place {
             Ok(_) => Err("the session started".to_owned()),
             Err(refusal) => Ok(refusal),
         }
-    }
-}
-
-/// A world with nothing in it but the model at this address.
-pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
-    Fake {
-        names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
-        routes: [((LLM_ADDRESS, 443).into(), model)].into(),
-        root,
-        ..Fake::default()
     }
 }
 

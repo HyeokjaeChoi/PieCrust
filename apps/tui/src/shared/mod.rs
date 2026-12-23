@@ -1,18 +1,21 @@
 //! What every page uses. Knows no page.
 
 pub(crate) mod keys;
-pub(crate) mod link;
 pub(crate) mod text;
 pub(crate) mod theme;
 
-use crate::shared::link::Command;
+use piecrust_client::Command;
 
-/// A page to open over the conversation.
+/// Where to go from the conversation.
 #[derive(Clone, Copy)]
 pub(crate) enum Place {
     Sessions,
     Diff,
     Help,
+    /// A new session in the folder of this one.
+    New,
+    /// The question whether to end the session.
+    End,
 }
 
 /// What a page asks of the app after a key.

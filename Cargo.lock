@@ -922,11 +922,16 @@ dependencies = [
 name = "piecrust-testkit"
 version = "0.0.0"
 dependencies = [
+ "piecrust-client",
  "piecrust-core",
  "piecrust-pi",
+ "pty-process",
  "rcgen",
+ "rustix",
  "rustls",
  "serde_json",
+ "tokio",
+ "vt100",
 ]
 
 [[package]]
@@ -934,12 +939,11 @@ name = "piecrust-tui"
 version = "0.0.0"
 dependencies = [
  "crossterm",
+ "piecrust-client",
  "piecrust-core",
  "piecrust-testkit",
  "proptest",
- "pty-process",
  "ratatui",
- "rustix",
  "serde_json",
  "signal-hook",
  "unicode-segmentation",

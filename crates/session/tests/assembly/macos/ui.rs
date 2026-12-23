@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command as Program, ExitCode, Stdio};
+use std::process::{Child, Command as Program, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
@@ -15,11 +15,10 @@ use piecrust_protocol::{
     Hello, Incoming, MAX_TO_UI, PROTOCOL, Places, SessionEntry, SessionId, ToSession, ToUi, Token,
     build, encode,
 };
-use piecrust_session::World;
 use piecrust_testkit::Reply;
 use tokio::sync::mpsc::Sender;
 
-use super::fixture::{PATIENCE, Place, Root, Tried, said, world};
+use super::fixture::{PATIENCE, Place, Root, Tried, said};
 
 /// The first argument of a UI that a test kills.
 pub(crate) const UI_PROCESS: &str = "be-a-ui";
@@ -93,38 +92,6 @@ impl Home {
 
 fn hex(byte: &u8) -> String {
     format!("{byte:02x}")
-}
-
-/// What the program `piecrust-session` does, with the world that the test wrote down.
-pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
-    piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
-    let home = std::env::home_dir().ok_or("no home")?;
-    let own = std::env::current_exe().map_err(said)?;
-    let read = |name: &str| fs::read_to_string(home.join(name));
-    let (node, unattended) = (read("world.node"), read("world.unattended"));
-    let model = read("world").map_err(said)?;
-    let world = move || {
-        let (address, root) = model.split_once(' ').ok_or("no world")?;
-        let byte = |at| u8::from_str_radix(root.get(at..at + 2)?, 16).ok();
-        let mut programs = piecrust_session::programs(own, Vec::new())?;
-        if let Ok(node) = node {
-            programs.node = node.into();
-        }
-        Ok(World {
-            programs,
-            llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
-            outside: world(
-                address.parse().map_err(said)?,
-                (0..root.len()).step_by(2).filter_map(byte).collect(),
-            )
-            .into(),
-            unattended: match unattended {
-                Ok(millis) => Duration::from_millis(millis.parse().map_err(said)?),
-                Err(_) => piecrust_session::UNATTENDED,
-            },
-        })
-    };
-    piecrust_session::run(&Places::new(&home), arguments, world)
 }
 
 /// A UI that opens a new session, writes the id to stdout, sends a prompt and reads until it is

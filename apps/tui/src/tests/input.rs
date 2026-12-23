@@ -1,11 +1,11 @@
 //! Typing, sending and stopping.
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use piecrust_client::Command;
 use piecrust_core::Event;
 use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
-use crate::shared::link::Command;
 
 fn submitted(text: &str) -> Vec<Command> {
     vec![Command::Submit(text.into())]
@@ -126,7 +126,7 @@ fn cp08_stop_key_does_not_reach_the_session() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
     ui.ctrl('t');
     ui.ctrl('c');
-    assert_eq!(ui.sent(), [Command::ShowDiff, Command::Abort]);
+    assert_eq!(ui.sent(), [Command::Abort]);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn cp12_one_key_press_closes_the_app_and_loses_the_input() {
 fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
     let mut ui = Ui::new(80, 24);
     for (command, sent) in [
-        ("/변경", vec![Command::ShowDiff]),
+        ("/변경", vec![]),
         ("/sessions ", vec![Command::ListSessions]),
         ("/도움말", vec![]),
     ] {

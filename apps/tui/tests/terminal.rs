@@ -1,153 +1,36 @@
 //! The UI in a real terminal: its own process with a PTY, read through a terminal emulator.
 //!
 //! The process is the `replay` example, which runs the whole UI and makes up the other end of
-//! the link. The product's program has nothing to talk to before M2a.
+//! the link. `real.rs` runs the product with a real session.
 #![cfg(unix)]
 #![expect(
     clippy::unwrap_used,
-    clippy::panic,
     reason = "clippy exempts test functions, but not the helpers they share"
 )]
 
-use std::io::{ErrorKind, Read, Write};
-use std::num::NonZeroU16;
+use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, sync_channel};
-use std::thread;
-use std::time::Duration;
 
-use pty_process::blocking::{Command, Pty, open};
-use rustix::process::{Pid, Signal, kill_process};
+use piecrust_testkit::{Shell, Signal};
 
-/// A frame that has not come by now never will.
-const PATIENCE: Duration = Duration::from_secs(20);
-/// Shows the terminal's settings before and after, and the exit status between them.
-const SCRIPT: &str = r#"
-echo "before=$(stty -g)."
-sh -c 'echo "pid=$$."; exec "$0" "$@"' "$@"
-echo "exit=$?."
-echo "after=$(stty -g)."
-"#;
 const ESC: &str = "\u{1b}";
 
-struct Shell {
-    pty: Arc<Pty>,
-    output: Receiver<Vec<u8>>,
-    /// Everything that the terminal got.
-    raw: Vec<u8>,
-    terminal: vt100::Parser,
-    child: std::process::Child,
+fn replay(arguments: &[&str]) -> Shell {
+    with_colour(arguments, true)
 }
 
-fn cells(count: u16) -> NonZeroU16 {
-    NonZeroU16::new(count).unwrap()
-}
-
-impl Shell {
-    fn replay(arguments: &[&str]) -> Self {
-        Self::with_colour(arguments, true)
-    }
-
-    fn with_colour(arguments: &[&str], colour: bool) -> Self {
-        // Cargo builds the examples with the tests, unless told which targets to build.
-        let program = Path::new(env!("CARGO_BIN_EXE_piecrust-tui"));
-        let program = program.with_file_name("examples").join("replay");
-
-        let (pty, pts) = open().unwrap();
-        pty.resize(pty_process::Size::new(24, 80)).unwrap();
-        let child = Command::new("/bin/sh")
-            .args(["-c", SCRIPT, "sh"])
-            .arg(program)
-            .args(arguments)
-            .env("TERM", "xterm-256color")
-            .env("RUST_BACKTRACE", "0")
-            .env("NO_COLOR", if colour { "" } else { "1" })
-            .spawn(pts)
-            .unwrap();
-        let pty = Arc::new(pty);
-        let reader = Arc::clone(&pty);
-        let (to_test, output) = sync_channel(1024);
-        thread::spawn(move || {
-            let mut buffer = [0; 4096];
-            // Linux reports an error at the end and macOS nothing.
-            while let Ok(length @ 1..) = (&*reader).read(&mut buffer) {
-                if to_test.send(buffer[..length].to_vec()).is_err() {
-                    return;
-                }
-            }
-        });
-        Self {
-            pty,
-            output,
-            raw: Vec::new(),
-            terminal: vt100::Parser::new(cells(24), cells(80), 0),
-            child,
-        }
-    }
-
-    fn write(&mut self, keys: &str) {
-        (&*self.pty).write_all(keys.as_bytes()).unwrap();
-    }
-
-    fn screen(&self) -> String {
-        self.terminal.screen().contents()
-    }
-
-    fn until(&mut self, what: &str, holds: impl Fn(&vt100::Screen) -> bool) {
-        while !holds(self.terminal.screen()) {
-            self.read(what);
-        }
-    }
-
-    fn read(&mut self, what: &str) {
-        let Ok(bytes) = self.output.recv_timeout(PATIENCE) else {
-            panic!("never: {what}\n{}", self.screen());
-        };
-        self.terminal.process(&bytes);
-        self.raw.extend(bytes);
-    }
-
-    fn until_shows(&mut self, text: &str) {
-        self.until(text, |screen| screen.contents().contains(text));
-    }
-
-    /// What the shell printed as `name=value.`
-    fn said(&self, name: &str) -> Option<String> {
-        let raw = String::from_utf8_lossy(&self.raw);
-        let (_, value) = raw.rsplit_once(&format!("{name}="))?;
-        Some(value.split_once(".\r\n")?.0.to_owned())
-    }
-
-    /// Checks that the terminal is as it was, and returns the exit status.
-    fn ended(mut self) -> (String, Vec<u8>) {
-        while self.said("after").is_none() {
-            self.read("the end");
-        }
-        assert!(self.child.wait().unwrap().success());
-        let screen = self.terminal.screen();
-        assert!(!screen.alternate_screen(), "the UI stays on the screen");
-        assert!(!screen.hide_cursor(), "the cursor stays hidden");
-        assert!(!screen.bracketed_paste(), "pasting stays marked");
-        assert_eq!(screen.fgcolor(), vt100::Color::Default);
-        let raw = String::from_utf8_lossy(&self.raw);
-        let before = raw.split_once("before=").unwrap().1.split_once(".\r\n");
-        assert_eq!(
-            self.said("after").as_deref(),
-            before.map(|(value, _)| value)
-        );
-        (self.said("exit").unwrap(), self.raw)
-    }
-
-    /// The process of the UI.
-    fn pid(&self) -> Pid {
-        Pid::from_raw(self.said("pid").unwrap().parse().unwrap()).unwrap()
-    }
+fn with_colour(arguments: &[&str], colour: bool) -> Shell {
+    // Cargo builds the examples with the tests, unless told which targets to build.
+    let program = Path::new(env!("CARGO_BIN_EXE_piecrust"));
+    let program = program.with_file_name("examples").join("replay");
+    let colour = OsStr::new(if colour { "" } else { "1" });
+    Shell::run(&program, arguments, Path::new("/"), &[("NO_COLOR", colour)])
 }
 
 #[test]
 fn cp12_conversation_in_a_real_terminal_breaks() {
-    let mut shell = Shell::replay(&["empty"]);
+    let mut shell = replay(&["empty"]);
     shell.until("the input", |screen| {
         screen.alternate_screen() && screen.contents().contains("새 대화입니다")
     });
@@ -170,19 +53,18 @@ fn cp12_conversation_in_a_real_terminal_breaks() {
         text.contains("여기서 끊겼습니다") && !text.contains("작업 중")
     });
 
-    shell.terminal.screen_mut().set_size(cells(16), cells(30));
-    shell.pty.resize(pty_process::Size::new(16, 30)).unwrap();
+    shell.resize(16, 30);
     shell.until("the new size", |screen| {
         let rows: Vec<String> = screen.rows(0, 30).collect();
         rows[13] == "─".repeat(30) && rows[14].starts_with('▸')
     });
 
     shell.write("\u{13}");
-    shell.until_shows("긴 대화를 이어서 하자");
+    shell.until_shows("질문 0");
     shell.write(&format!("{ESC}[B\r"));
     shell.until_shows("답 499.11");
     shell.write("\u{14}");
-    shell.until_shows("diff --git a/src/file0.rs");
+    shell.until_shows("아직 여기서 볼");
     shell.write(ESC);
     shell.until_shows("답 499.11");
     shell.write("\u{4}");
@@ -197,13 +79,13 @@ fn cp12_signal_or_panic_leaves_the_terminal_broken() {
         (Signal::HUP, "129"),
         (Signal::QUIT, "131"),
     ] {
-        let mut shell = Shell::replay(&["short"]);
+        let mut shell = replay(&["short"]);
         shell.until_shows("이제 테스트 셋이");
-        kill_process(shell.pid(), signal).unwrap();
+        shell.kill(signal);
         assert_eq!(shell.ended().0, status);
     }
 
-    let mut shell = Shell::replay(&["short"]);
+    let mut shell = replay(&["short"]);
     shell.until_shows("이제 테스트 셋이");
     shell.write("panic\r");
     // The message is on the normal screen, where it can be read.
@@ -216,15 +98,22 @@ fn cp12_signal_or_panic_leaves_the_terminal_broken() {
 
 #[test]
 fn cp12_lost_session_process_goes_unnoticed_or_takes_the_text_with_it() {
-    let mut shell = Shell::replay(&["short"]);
+    let mut shell = replay(&["short"]);
     shell.until_shows("이제 테스트 셋이");
     shell.write("quit\r");
     shell.until_shows("연결 끊김");
-    assert!(shell.screen().contains("이제 테스트 셋이"));
+    assert!(shell.text().contains("이제 테스트 셋이"));
+    // Enter connects again, and what was typed is still there to send.
     shell.write("다음\r");
-    shell.until_shows("세션 프로세스와 연결이 끊겼습니다");
-    assert!(shell.screen().contains("▸ 다음"));
-    shell.write("\u{3}\u{3}\u{3}");
+    shell.until("connected again", |screen| {
+        let text = screen.contents();
+        text.contains("샌드박스 안") && text.contains("▸ 다음")
+    });
+    shell.write("\r");
+    shell.until_shows("보낸 글은 이렇습니다: 다음");
+    shell.write("\u{3}");
+    shell.until_shows("여기서 끊겼습니다");
+    shell.write("\u{3}\u{3}");
     assert_eq!(shell.ended().0, "0");
 }
 
@@ -264,7 +153,7 @@ fn cp10_link_or_image_is_fetched_or_becomes_an_escape_sequence() {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let address = format!("http://{}", server.local_addr().unwrap());
-    let mut shell = Shell::replay(&["links", &address]);
+    let mut shell = replay(&["links", &address]);
     // All of it was on the screen, as text.
     for place in [
         "image.png",
@@ -290,7 +179,7 @@ fn cp10_link_or_image_is_fetched_or_becomes_an_escape_sequence() {
 
 #[test]
 fn cp10_hostile_text_reaches_the_terminal_as_an_escape_sequence() {
-    let mut shell = Shell::replay(&["hostile"]);
+    let mut shell = replay(&["hostile"]);
     shell.until_shows("가짜 입력");
     // Page through all of it, and unfold what is folded.
     shell.write("\u{1b}[1;5H");
@@ -309,7 +198,7 @@ fn cp10_hostile_text_reaches_the_terminal_as_an_escape_sequence() {
 
 #[test]
 fn cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal() {
-    let mut shell = Shell::replay(&["empty"]);
+    let mut shell = replay(&["empty"]);
     shell.until_shows("새 대화입니다");
     shell.write("안녕\r");
     shell.until_shows("▸ 안녕");
@@ -325,10 +214,10 @@ fn cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal() {
 #[test]
 fn cp12_no_color_is_ignored_or_takes_bold_with_it() {
     let styles = |colour| {
-        let mut shell = Shell::with_colour(&["short"], colour);
+        let mut shell = with_colour(&["short"], colour);
         shell.until_shows("이제 테스트 셋이");
         let cells = (0..24).flat_map(|row| (0..80).map(move |column| (row, column)));
-        let screen = shell.terminal.screen().clone();
+        let screen = shell.screen().clone();
         let cells = cells.filter_map(|(row, column)| screen.cell(row, column).cloned());
         let cells: Vec<_> = cells.collect();
         shell.write("\u{4}");

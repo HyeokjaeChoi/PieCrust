@@ -6,11 +6,14 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::model::{Diff, Kind};
 use crate::shared::keys::Key;
-use crate::shared::text::{from, indent, paint, paint_clipped, row, width};
+use crate::shared::text::{from, indent, paint, paint_clipped, paint_wrapped, row, width};
 use crate::shared::{keys, theme};
 
 impl Diff {
     pub(crate) fn hints(&self) -> Vec<Key> {
+        if self.lines.is_empty() {
+            return vec![keys::ESCAPE.to("돌아가기")];
+        }
         let mut hints = vec![keys::NEXT_FILE, keys::NEXT_HUNK, keys::PAGE_DOWN];
         if self.left > 0 {
             hints.push(keys::LEFT.to("왼쪽으로"));
@@ -46,13 +49,18 @@ impl Diff {
         self.height = area.height.into();
         let buffer = frame.buffer_mut();
         if self.lines.is_empty() {
-            let note = if self.text.is_some() {
-                "바뀐 것이 없습니다"
+            let notes: &[&str] = if self.text.is_some() {
+                &["바뀐 것이 없습니다"]
             } else {
-                "바뀐 내용을 불러오는 중입니다"
+                &[
+                    "바뀐 내용은 아직 여기서 볼 수 없습니다",
+                    "지금은 대화에서 에이전트에게 git diff를 보여 달라고 하세요.",
+                ]
             };
-            let place = indent(row(area, 1), theme::INDENT);
-            paint_clipped(buffer, place, note, theme::QUIET);
+            let mut at = 1;
+            for note in notes {
+                at = paint_wrapped(buffer, indent(area, theme::INDENT), at, note, theme::QUIET);
+            }
             return;
         }
         let shown = || self.lines.iter().skip(self.top).take(self.height);

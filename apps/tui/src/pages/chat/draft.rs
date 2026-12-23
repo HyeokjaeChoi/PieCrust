@@ -37,6 +37,15 @@ impl Draft {
         self.insert(text);
     }
 
+    /// Adds a text on lines of its own at the end.
+    pub(super) fn append(&mut self, text: &str) {
+        self.cursor = self.text.len();
+        if !self.text.is_empty() {
+            self.insert("\n");
+        }
+        self.insert(text);
+    }
+
     /// What is typed or pasted is shown and sent the same, so what cannot be shown becomes
     /// visible here: an escape character turns into its picture, a tab into spaces.
     ///

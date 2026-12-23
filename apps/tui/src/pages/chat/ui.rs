@@ -9,8 +9,19 @@ use ratatui::style::Style;
 use super::layout::{Part, Row};
 use super::model::{Chat, draft_width};
 use crate::shared::keys::Key;
-use crate::shared::text::{indent, paint, paint_clipped, row};
+use crate::shared::text::{indent, paint, paint_clipped, paint_wrapped, row};
 use crate::shared::{keys, theme};
+
+/// What the page says where the conversation cannot speak for itself.
+pub(crate) struct About<'a> {
+    /// In place of a conversation that has not begun.
+    pub(crate) title: &'a str,
+    pub(crate) below: &'a str,
+    /// In the empty input. Without one the state of the work gives it.
+    pub(crate) input: Option<&'a str>,
+    /// How long the work has gone on, if that is known.
+    pub(crate) seconds: Option<u64>,
+}
 
 impl Chat {
     pub(crate) fn hints(&self, session: &Session) -> Vec<Key> {
@@ -38,15 +49,7 @@ impl Chat {
         hints
     }
 
-    /// `seconds` says how long the work has gone on, if that is known.
-    pub(crate) fn draw(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        session: &Session,
-        workspace: &str,
-        seconds: Option<u64>,
-    ) {
+    pub(crate) fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session, about: &About) {
         self.width = area.width.into();
         let shape = self.draft.shape(draft_width(area.width.into()));
         let most = (area.height / theme::INPUT_SHARE).max(1);
@@ -59,8 +62,8 @@ impl Chat {
         self.resize(session, transcript.width.into(), above);
 
         let buffer = frame.buffer_mut();
-        self.draw_transcript(buffer, transcript, session, workspace);
-        self.draw_divider(buffer, row(area, above), session, seconds);
+        self.draw_transcript(buffer, transcript, session, about);
+        self.draw_divider(buffer, row(area, above), session, about.seconds);
         // M3: while there is a draft, a waiting approval takes one reversed row here, from
         // column 0 on.
 
@@ -72,16 +75,12 @@ impl Chat {
             paint(buffer, indent(input(at), theme::INDENT), text, theme::PLAIN);
         }
         if !self.has_draft() {
-            let ended = format!(
-                "끝난 세션입니다. {}로 다른 세션을 고르세요",
-                keys::SESSIONS.label
-            );
-            let hint = match session.turn() {
+            let hint = about.input.unwrap_or(match session.turn() {
                 Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
                 Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
                 Turn::Stopping => "멈추는 중입니다",
-                Turn::Ended => &ended,
-            };
+                Turn::Ended => "끝난 세션입니다. Ctrl+S에서 고르면 이어집니다",
+            });
             let place = indent(input(0), theme::INDENT);
             paint_clipped(buffer, place, hint, theme::QUIET);
         }
@@ -160,7 +159,7 @@ impl Chat {
         buffer: &mut Buffer,
         area: Rect,
         session: &Session,
-        workspace: &str,
+        about: &About,
     ) {
         // While there is room, the first item keeps away from the header.
         let rows: usize = self.shown.iter().map(|shown| shown.to - shown.from).sum();
@@ -183,10 +182,9 @@ impl Chat {
             }
         }
         if session.transcript().iter().next().is_none() {
-            let place = |at| indent(row(area, at), theme::INDENT);
-            paint_clipped(buffer, place(1), "새 대화입니다", theme::STRONG);
-            let workspace = format!("{workspace}에서 할 일을 적어 보내세요.");
-            paint_clipped(buffer, place(2), &workspace, theme::QUIET);
+            let inner = indent(area, theme::INDENT);
+            paint_clipped(buffer, row(inner, 1), about.title, theme::STRONG);
+            paint_wrapped(buffer, inner, 2, about.below, theme::QUIET);
         }
     }
 }

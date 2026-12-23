@@ -19,6 +19,15 @@
 mod allocations;
 mod anthropic;
 pub mod fixtures;
+#[cfg(target_os = "macos")]
+mod real;
+pub mod replay;
+#[cfg(unix)]
+mod shell;
 
 pub use allocations::CountingAllocator;
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};
+#[cfg(target_os = "macos")]
+pub use real::RealHome;
+#[cfg(unix)]
+pub use shell::{Shell, Signal};

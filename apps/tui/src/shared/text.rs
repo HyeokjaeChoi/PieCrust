@@ -118,6 +118,42 @@ pub(crate) fn paint_clipped(buffer: &mut Buffer, area: Rect, text: &str, style: 
     paint(buffer, last, theme::ELLIPSIS, style)
 }
 
+/// Paints a text over as many rows as it takes, from the row `at` on. Returns the row after it.
+pub(crate) fn paint_wrapped(
+    buffer: &mut Buffer,
+    area: Rect,
+    mut at: usize,
+    text: &str,
+    style: Style,
+) -> usize {
+    wrap(text, 0, area.width.into(), |start, end| {
+        let words = text.get(start..end).unwrap_or_default();
+        paint(buffer, row(area, at), words, style);
+        at += 1;
+    });
+    at
+}
+
+/// Paints a path. If it does not fit, its beginning is left out: the end names the folder.
+pub(crate) fn paint_path(buffer: &mut Buffer, area: Rect, path: &str, style: Style) -> u16 {
+    let mut left = usize::from(area.width);
+    if width(path) <= left {
+        return paint(buffer, area, path, style);
+    }
+    left = left.saturating_sub(width(theme::ELLIPSIS));
+    let mut start = path.len();
+    for (at, grapheme) in path.grapheme_indices(true).rev() {
+        let columns = width(grapheme);
+        if columns > left {
+            break;
+        }
+        left -= columns;
+        start = at;
+    }
+    let end = format!("{}{}", theme::ELLIPSIS, from(path, start));
+    paint(buffer, area, &end, style)
+}
+
 /// Paints as many hints as fit, the first ones first.
 pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) {
     let mut x = area.x;

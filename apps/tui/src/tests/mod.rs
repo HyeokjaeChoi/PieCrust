@@ -3,21 +3,24 @@
 
 mod budget;
 mod chat;
+mod connection;
 mod input;
 mod other_pages;
 mod redraw;
 
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
+use piecrust_client::{Command, Desk, Open, Update};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::CountingAllocator;
+use piecrust_testkit::replay::{FarEnd, id, link};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Position;
 
 use crate::app::App;
-use crate::shared::link::{Command, Update};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -28,27 +31,58 @@ const CTRL: KeyModifiers = KeyModifiers::CONTROL;
 struct Ui {
     app: App,
     terminal: Terminal<TestBackend>,
-    commands: Receiver<Command>,
+    links: Links,
+}
+
+/// The links that the UI has made, with what each began with.
+type Links = Rc<RefCell<Vec<(Option<Open>, FarEnd)>>>;
+
+/// With room for four commands on each link.
+fn desk(open: Option<Open>) -> (Desk, Links) {
+    let links = Links::default();
+    let made = Rc::clone(&links);
+    let dial = move |open| {
+        let (link, far) = link(4);
+        made.borrow_mut().push((open, far));
+        link.commands
+    };
+    (Desk::new(Box::new(dial), open), links)
+}
+
+fn attached(number: u64, workspace: &str, session: Session) -> Update {
+    Update::Attached {
+        id: id(number),
+        workspace: Text::new(workspace),
+        session: Box::new(session),
+    }
 }
 
 impl Ui {
-    /// Attached to a new session.
+    /// Before anything came over the link.
+    fn begin(width: u16, height: u16, open: Option<Open>) -> Self {
+        let (desk, links) = desk(open);
+        let mut ui = Self {
+            app: App::new(desk, true),
+            terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
+            links,
+        };
+        ui.draw();
+        ui
+    }
+
+    fn update(&mut self, update: Update) {
+        self.app.update(update);
+        self.draw();
+    }
+
+    /// Attached to a session without a prompt.
     fn new(width: u16, height: u16) -> Self {
         Self::with(width, height, Session::default())
     }
 
     fn with(width: u16, height: u16, session: Session) -> Self {
-        let (sender, commands) = sync_channel(4);
-        let mut ui = Self {
-            app: App::new(sender, true),
-            terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
-            commands,
-        };
-        ui.app.update(Update::Attached {
-            workspace: Text::new("~/work"),
-            session: Box::new(session),
-        });
-        ui.draw();
+        let mut ui = Self::begin(width, height, Some(Open::Existing(id(1))));
+        ui.update(attached(1, "~/work", session));
         ui
     }
 
@@ -98,7 +132,8 @@ impl Ui {
     }
 
     fn sent(&self) -> Vec<Command> {
-        self.commands.try_iter().collect()
+        let mut links = self.links.borrow_mut();
+        links.last_mut().unwrap().1.sent()
     }
 
     /// The rows as text. The cell behind a wide character is left out, as on a terminal.

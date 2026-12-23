@@ -7,14 +7,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind};
-use piecrust_core::{Block, Event, Session, Text};
+use piecrust_client::{Command, Desk, Open, Update};
+use piecrust_core::{Block, Event, Session};
+use piecrust_testkit::replay::{FarEnd, id, link};
 use piecrust_testkit::{CountingAllocator, fixtures};
 use ratatui::Viewport;
 use ratatui::layout::Rect;
 
-use super::{NONE, Ui};
+use super::{NONE, Ui, attached};
 use crate::app::{App, Message, drive};
-use crate::shared::link::{Command, Update};
 
 /// Allocations of one more piece of an open answer after `turns` turns, with the frame.
 fn cost_of_one_piece(turns: usize, scrolled_up: bool) -> usize {
@@ -124,7 +125,7 @@ impl Write for Output {
 /// The real loop with its threads, without a terminal.
 struct Running {
     messages: SyncSender<Message>,
-    commands: Receiver<Command>,
+    far: FarEnd,
     frames: Receiver<Vec<u8>>,
     may_write: SyncSender<()>,
     ui: thread::JoinHandle<u8>,
@@ -133,7 +134,7 @@ struct Running {
 impl Running {
     fn start() -> Self {
         let (messages, to_loop) = sync_channel(256);
-        let (commands, from_ui) = sync_channel(16);
+        let (link, far) = link(16);
         #[expect(clippy::disallowed_methods, reason = "a test reads every frame")]
         let (frames, written) = std::sync::mpsc::channel();
         let (may_write, wait) = sync_channel(1000);
@@ -144,19 +145,26 @@ impl Running {
         let sender = messages.clone();
         let ui = thread::spawn(move || {
             let viewport = Viewport::Fixed(Rect::new(0, 0, 80, 24));
-            drive(App::new(commands, true), &to_loop, sender, viewport, output).unwrap()
+            let commands = link.commands;
+            let open = Some(Open::Existing(id(1)));
+            let desk = Desk::new(Box::new(move |_| commands.clone()), open);
+            drive(
+                &mut App::new(desk, true),
+                &to_loop,
+                sender,
+                viewport,
+                output,
+            )
+            .unwrap()
         });
         let running = Self {
             messages,
-            commands: from_ui,
+            far,
             frames: written,
             may_write,
             ui,
         };
-        running.send(Message::Update(Update::Attached {
-            workspace: Text::default(),
-            session: Box::new(Session::default()),
-        }));
+        running.send(Message::Update(attached(1, "", Session::default())));
         running
     }
 
@@ -192,7 +200,7 @@ fn budget_still_screen_draws_frames() {
         running.key(KeyCode::F(9));
         running.key(KeyCode::Down);
         running.key(KeyCode::PageUp);
-        running.send(Message::Update(Update::Diff(Text::new("없음"))));
+        running.send(Message::Update(Update::Sessions(Vec::new())));
         running.send(Message::Input(Input::FocusGained));
         running.send(Message::Input(Input::Key(KeyEvent::new_with_kind(
             KeyCode::Char('x'),
@@ -208,7 +216,7 @@ fn budget_still_screen_draws_frames() {
 
 #[test]
 fn cp08_stop_key_waits_for_a_terminal_that_takes_no_output() {
-    let running = Running::start();
+    let mut running = Running::start();
     for event in fixtures::prompt("시작") {
         running.send(Message::Update(Update::Event(event)));
     }
@@ -219,7 +227,7 @@ fn cp08_stop_key_waits_for_a_terminal_that_takes_no_output() {
         ))));
     }
     running.key(KeyCode::Esc);
-    assert_eq!(running.commands.recv().unwrap(), Command::Abort);
+    assert_eq!(running.far.wait(), Some(Command::Abort));
     // Leaving gives up on the frame as well.
     running.send(Message::Stop(7));
     assert_eq!(running.ui.join().unwrap(), 7);

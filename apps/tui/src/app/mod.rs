@@ -1,23 +1,26 @@
 //! Which page is open, where a key goes, and what the session process hears.
 
+mod ask;
 mod help;
 mod terminal;
 
-use std::sync::mpsc::{SyncSender, TrySendError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
+use piecrust_client::{Command, Desk, Open, SessionEntry, State, Update};
 use piecrust_core::{Session, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use crate::app::ask::{Answer, Ask, Question};
 use crate::app::help::Help;
-use crate::pages::chat::Chat;
+use crate::pages::chat::{About, Chat};
 use crate::pages::diff::Diff;
 use crate::pages::sessions::Sessions;
-use crate::shared::link::{Command, Update};
-use crate::shared::text::{indent, paint, paint_clipped, paint_hints, row, width};
+use crate::shared::text::{
+    indent, paint, paint_clipped, paint_hints, paint_path, row, width, wrap,
+};
 use crate::shared::{Place, Reply, keys, theme};
 
 pub use terminal::run;
@@ -30,6 +33,14 @@ enum Page {
     Sessions,
     Diff,
     Help,
+    Ask,
+}
+
+/// What stays on the screen until the user closes it or goes on.
+enum Told {
+    /// Something failed.
+    Problem(Text),
+    Hint(&'static str),
 }
 
 pub(crate) struct App {
@@ -38,10 +49,13 @@ pub(crate) struct App {
     sessions: Sessions,
     diff: Diff,
     help: Help,
+    ask: Ask,
     workspace: Text,
     session: Session,
-    connection: Connection,
-    commands: SyncSender<Command>,
+    desk: Desk,
+    told: Option<Told>,
+    /// The list was asked for to see whether another session runs in this folder.
+    looks_around: bool,
     /// Said in place of the hints until the next key.
     note: Option<&'static str>,
     /// Ctrl+C was the last key and there was nothing to stop or to empty.
@@ -61,25 +75,20 @@ pub(crate) struct App {
     done: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Connection {
-    Starting,
-    Up,
-    Lost,
-}
-
 impl App {
-    pub(crate) fn new(commands: SyncSender<Command>, colour: bool) -> Self {
-        Self {
+    pub(crate) fn new(desk: Desk, colour: bool) -> Self {
+        let mut app = Self {
             page: Page::Chat,
             chat: Chat::default(),
             sessions: Sessions::default(),
             diff: Diff::default(),
             help: Help::default(),
+            ask: Ask::new(Question::End),
             workspace: Text::default(),
             session: Session::default(),
-            connection: Connection::Starting,
-            commands,
+            desk,
+            told: None,
+            looks_around: false,
             note: None,
             leaving: false,
             now: Instant::now(),
@@ -89,7 +98,37 @@ impl App {
             changed: true,
             copied: None,
             done: false,
+        };
+        if app.link() == State::Choosing {
+            app.open(Place::Sessions);
         }
+        app
+    }
+
+    pub(crate) fn link(&self) -> State {
+        self.desk.state()
+    }
+
+    /// For the normal screen, after the UI has left it.
+    pub(crate) fn farewell(&self) -> Option<String> {
+        let id = self.desk.id()?;
+        let goes_on = match self.session.turn() {
+            Turn::Ended => return None,
+            Turn::Waiting | Turn::Running => "작업은 계속됩니다.",
+            Turn::Idle | Turn::Stopping => "세션은 남아 있습니다.",
+        };
+        // The id is ours: 16 digits.
+        Some(format!("{goes_on} 돌아오려면: piecrust --resume {id}"))
+    }
+
+    /// The one place where the changes will arrive, once the session process sends them.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the protocol has no message for it yet")
+    )]
+    pub(crate) fn changes_arrived(&mut self, text: Text) {
+        self.diff.arrived(text);
+        self.changed |= self.page == Page::Diff;
     }
 
     pub(crate) fn needs_frame(&self) -> bool {
@@ -125,28 +164,39 @@ impl App {
         self.changed |= self.page == Page::Chat && self.seconds() != before;
     }
 
+    /// Whether there is work that a key can stop.
     fn is_busy(&self) -> bool {
-        matches!(self.session.turn(), Turn::Waiting | Turn::Running)
+        self.link() == State::Attached
+            && matches!(self.session.turn(), Turn::Waiting | Turn::Running)
     }
 
-    pub(crate) fn connection_lost(&mut self) {
-        self.connection = Connection::Lost;
+    fn has_ended(&self) -> bool {
+        self.link() == State::Attached && self.session.turn() == Turn::Ended
+    }
+
+    /// The conversation stays, and so does what was typed.
+    pub(crate) fn link_lost(&mut self) {
+        self.desk.lost();
+        self.sessions.failed();
         self.busy_since = None;
+        self.looks_around = false;
+        if self.page == Page::Ask {
+            self.page = Page::Chat;
+        }
         self.changed = true;
     }
 
     pub(crate) fn update(&mut self, update: Update) {
+        self.desk.take(&update);
         match update {
-            Update::Attached { workspace, session } => {
-                self.workspace = workspace;
-                self.session = *session;
-                self.connection = Connection::Up;
-                self.busy_since = None;
-                self.chat.attached();
-                if self.page == Page::Sessions {
-                    self.page = Page::Chat;
+            Update::Attached {
+                workspace, session, ..
+            } => {
+                self.show(workspace, *session);
+                // A list that the user is waiting for says it as well.
+                if self.desk.is_new() && self.desk.send(Command::ListSessions).is_ok() {
+                    self.looks_around = true;
                 }
-                self.changed = true;
             }
             Update::Event(event) => {
                 let grew = Chat::grows_text(&event);
@@ -155,21 +205,70 @@ impl App {
                 step(&mut self.session, event);
                 match (was_busy, self.is_busy()) {
                     (false, true) => self.busy_since = Some(self.now),
-                    (_, false) => self.busy_since = None,
-                    (true, true) => {}
+                    // What was said is about the work that is over now.
+                    (true, false) => (self.busy_since, self.note) = (None, None),
+                    _ => {}
                 }
                 self.chat.session_changed(grew);
+                // Another UI has ended it.
+                if self.page == Page::Ask && self.has_ended() {
+                    self.page = Page::Chat;
+                }
                 self.changed |= self.page == Page::Chat;
             }
-            Update::Sessions(entries) => {
-                self.sessions.arrived(entries, SystemTime::now());
-                self.changed |= self.page == Page::Sessions;
+            Update::Returned(prompt) => {
+                self.chat.returned(&prompt);
+                self.tell(Told::Hint(
+                    "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요",
+                ));
             }
-            Update::Diff(text) => {
-                self.diff.arrived(text);
-                self.changed |= self.page == Page::Diff;
+            Update::Sessions(entries) => self.listed(entries),
+            Update::OtherBuild => {
+                self.show(Text::default(), Session::default());
+                self.ask(Question::Restart);
+            }
+            Update::Problem(problem) => {
+                self.sessions.failed();
+                self.tell(Told::Problem(problem));
             }
         }
+    }
+
+    fn show(&mut self, workspace: Text, session: Session) {
+        self.workspace = workspace;
+        self.session = session;
+        self.busy_since = None;
+        self.looks_around = false;
+        self.told = None;
+        self.chat.attached();
+        if matches!(self.page, Page::Sessions | Page::Ask) {
+            self.page = Page::Chat;
+        }
+        self.changed = true;
+    }
+
+    fn listed(&mut self, entries: Vec<SessionEntry>) {
+        if std::mem::take(&mut self.looks_around)
+            && self.desk.has_neighbour(&entries, &self.workspace)
+        {
+            self.tell(Told::Hint(
+                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. Ctrl+S로 볼 수 있습니다",
+            ));
+        }
+        self.sessions
+            .arrived(entries, SystemTime::now(), self.desk.id());
+        self.changed |= self.page == Page::Sessions;
+    }
+
+    fn tell(&mut self, told: Told) {
+        self.told = Some(told);
+        self.changed = true;
+    }
+
+    fn ask(&mut self, question: Question) {
+        self.ask = Ask::new(question);
+        self.page = Page::Ask;
+        self.changed = true;
     }
 
     pub(crate) fn input(&mut self, input: Input) {
@@ -195,7 +294,7 @@ impl App {
         let busy = self.is_busy();
         if keys::INTERRUPT.is(key) {
             if busy {
-                self.send(Command::Abort);
+                self.stop();
             } else if self.page == Page::Chat && self.chat.has_draft() {
                 self.chat.clear_draft();
                 self.changed = true;
@@ -209,6 +308,9 @@ impl App {
         }
         if keys::REPAINT.is(key) {
             (self.repaint, self.changed) = (true, true);
+            if self.page == Page::Sessions {
+                self.list();
+            }
             return;
         }
         // With a draft it deletes, as in a shell.
@@ -222,34 +324,107 @@ impl App {
             }
             return;
         }
-        let reply = match self.page {
-            Page::Chat if keys::ESCAPE.is(key) && busy && !self.chat.is_picking() => {
-                Reply::Send(Command::Abort)
+        if self.page == Page::Chat && !self.chat.is_picking() {
+            if keys::ESCAPE.is(key) {
+                if busy || self.told.take().is_none() {
+                    self.stop();
+                }
+                self.changed = true;
+                return;
             }
+            if keys::ENTER.is(key) && !self.chat.has_command() {
+                match self.link() {
+                    State::Lost => {
+                        let sent = self.desk.open_again();
+                        self.sent(sent);
+                        self.changed = true;
+                        return;
+                    }
+                    State::OtherBuild if !self.desk.is_opening() => {
+                        self.ask(Question::Restart);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let reply = match self.page {
             Page::Chat if keys::SESSIONS.is(key) => Reply::Open(Place::Sessions),
             Page::Chat if keys::DIFF.is(key) => Reply::Open(Place::Diff),
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
             Page::Diff => self.diff.key(key),
             Page::Help => self.help.key(key),
+            Page::Ask => return self.answer(key),
         };
         self.obey(reply);
     }
 
+    fn answer(&mut self, key: &KeyEvent) {
+        match (self.ask.key(key), self.ask.question) {
+            (Answer::Nothing, _) => return,
+            (Answer::Redraw, _) => {}
+            (Answer::No, Question::End) => self.page = Page::Chat,
+            (Answer::No, Question::Restart) => {
+                self.page = Page::Chat;
+                self.open(Place::Sessions);
+            }
+            (Answer::Yes, question) => {
+                self.page = Page::Chat;
+                let command = match question {
+                    Question::End => Command::End,
+                    Question::Restart => Command::Restart,
+                };
+                self.send(command);
+            }
+        }
+        self.changed = true;
+    }
+
+    /// Esc and Ctrl+C. An abort while the session is idle would end what earlier runs left
+    /// running, so then a sentence comes in its place.
+    fn stop(&mut self) {
+        let sent = self.desk.stop(self.session.turn());
+        if sent.is_err() && self.link() == State::Attached && self.session.turn() == Turn::Idle {
+            self.say("멈출 작업이 없습니다. 띄워 둔 서버까지 끝내려면 /종료를 쓰세요");
+        } else {
+            self.sent(sent);
+        }
+    }
+
+    fn list(&mut self) -> bool {
+        let sent = self.desk.list();
+        self.sessions.requested();
+        self.looks_around = false;
+        self.sent(sent)
+    }
+
     fn open(&mut self, place: Place) {
-        let page = match place {
-            Place::Sessions if self.send(Command::ListSessions) => Page::Sessions,
-            Place::Diff if self.send(Command::ShowDiff) => {
-                self.diff.requested();
+        self.page = match place {
+            Place::Sessions => {
+                self.sessions.closed();
+                if !self.list() {
+                    self.sessions.failed();
+                }
+                Page::Sessions
+            }
+            Place::Diff => {
+                self.diff.opened();
                 Page::Diff
             }
             Place::Help => {
                 self.help = Help::default();
                 Page::Help
             }
-            Place::Sessions | Place::Diff => return,
+            Place::New => {
+                let sent = self.desk.open_new();
+                self.sent(sent);
+                return;
+            }
+            Place::End if self.has_ended() => return self.say("이미 끝난 세션입니다"),
+            Place::End if self.link() == State::Attached => return self.ask(Question::End),
+            Place::End => return self.say("연결된 세션이 없습니다"),
         };
-        self.page = page;
         self.changed = true;
     }
 
@@ -257,6 +432,18 @@ impl App {
         match reply {
             Reply::Nothing => {}
             Reply::Redraw => self.changed = true,
+            Reply::Send(Command::Open(Open::Existing(id)))
+                if self.link() == State::Attached
+                    && self.desk.id() == Some(&id)
+                    && !self.has_ended() =>
+            {
+                self.page = Page::Chat;
+                self.changed = true;
+            }
+            Reply::Send(Command::Open(open)) => {
+                let sent = self.desk.open(open);
+                self.sent(sent);
+            }
             Reply::Send(command) => {
                 let submits = matches!(command, Command::Submit(_));
                 if self.send(command) && submits {
@@ -283,25 +470,21 @@ impl App {
         self.changed = true;
     }
 
-    /// Never waits. Returns whether the command is on its way.
     fn send(&mut self, command: Command) -> bool {
-        let sent = match self.connection {
-            Connection::Starting => {
-                self.say("아직 세션에 연결하는 중입니다");
-                return false;
-            }
-            Connection::Up | Connection::Lost => self.commands.try_send(command),
-        };
+        let sent = self.desk.send(command);
+        self.sent(sent)
+    }
+
+    /// Returns whether the command is on its way. If not, the screen says why.
+    fn sent(&mut self, sent: Result<(), &'static str>) -> bool {
         match sent {
-            Ok(()) => return true,
-            Err(TrySendError::Full(_)) => {
-                self.say("세션 프로세스가 응답하지 않습니다. 다시 시도하세요");
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                self.say("세션 프로세스와 연결이 끊겼습니다");
-            }
+            // What was said is about something before this.
+            Ok(()) => self.changed |= self.told.take().is_some(),
+            Err(why) => self.say(why),
         }
-        false
+        // The header says what is under way.
+        self.changed |= self.desk.is_opening();
+        sent.is_ok()
     }
 
     pub(crate) fn draw(&mut self, frame: &mut Frame) {
@@ -309,24 +492,42 @@ impl App {
         let area = frame.area();
         // A low screen is for the conversation, unless the header has something to say.
         let header = self.page != Page::Chat
-            || self.connection != Connection::Up
+            || self.link() != State::Attached
+            || self.desk.is_opening()
             || area.height >= theme::HEADER_FROM;
         let header = area.height.min(header.into());
-        let body = Rect {
+        let mut body = Rect {
             y: area.y + header,
             height: area.height.saturating_sub(header + 1),
             ..area
         };
+        let below = body.bottom();
+        body.height -= self.draw_told(frame.buffer_mut(), body);
         let seconds = self.seconds();
         let workspace = self.workspace.as_str().split('\n').next();
         let workspace = workspace.unwrap_or_default();
         match self.page {
-            Page::Chat => self
-                .chat
-                .draw(frame, body, &self.session, workspace, seconds),
-            Page::Sessions => self.sessions.draw(frame, body),
+            Page::Chat => {
+                let place = format!(
+                    "{workspace}에서 할 일을 적어 보내세요. 에이전트의 명령은 샌드박스 안에서 돕니다."
+                );
+                let (title, below, input) = self.words(&place);
+                let about = About {
+                    title,
+                    below,
+                    input,
+                    seconds,
+                };
+                self.chat.draw(frame, body, &self.session, &about);
+            }
+            Page::Sessions => {
+                let folder = self.desk.folder();
+                let folder = folder.as_ref().map(Text::as_str);
+                self.sessions.draw(frame, body, folder, self.desk.id());
+            }
             Page::Diff => self.diff.draw(frame, body),
             Page::Help => self.help.draw(frame, body),
+            Page::Ask => self.ask.draw(frame, body),
         }
         // M3: an approval takes the whole screen here instead, header and hints included.
         let buffer = frame.buffer_mut();
@@ -334,29 +535,104 @@ impl App {
             self.draw_header(buffer, row(area, 0), workspace);
         }
         if area.height > header {
-            self.draw_footer(buffer, row(area, usize::from(area.height) - 1));
+            self.draw_footer(buffer, row(area, usize::from(below - area.y)));
         }
         if !self.colour {
             theme::without_colour(buffer);
         }
     }
 
+    /// The title and the words of an empty page, and those of the empty input.
+    fn words<'a>(&self, new: &'a str) -> (&'a str, &'a str, Option<&'a str>) {
+        match self.link() {
+            State::Opening => (
+                "세션을 여는 중입니다",
+                "macOS가 키체인 접근을 물을 수 있습니다.",
+                Some("세션이 열리면 보낼 수 있습니다"),
+            ),
+            State::Choosing => (
+                "열린 세션이 없습니다",
+                "Ctrl+S로 세션을 고르거나 /새로로 새 세션을 시작하세요.",
+                Some("먼저 세션을 고르세요"),
+            ),
+            State::Attached => ("새 대화입니다", new, None),
+            State::OtherBuild => (
+                "다른 빌드의 PieCrust가 돌리는 세션입니다",
+                "여기에는 보여 줄 수 없습니다.",
+                Some("Enter를 누르면 다시 시작할지 묻습니다"),
+            ),
+            State::Lost if self.desk.id().is_some() => (
+                "연결이 끊겼습니다",
+                "",
+                Some("연결이 끊겼습니다. Enter로 다시 연결하세요"),
+            ),
+            State::Lost => (
+                "세션을 열지 못했습니다",
+                "Enter로 다시 시도하거나 Ctrl+S로 다른 세션을 고르세요.",
+                Some("Enter로 다시 시도하세요"),
+            ),
+        }
+    }
+
+    /// At the bottom, below the page. Returns its height.
+    fn draw_told(&self, buffer: &mut Buffer, page: Rect) -> u16 {
+        let (text, style) = match &self.told {
+            Some(Told::Problem(text)) => (text.as_str(), theme::BAD),
+            Some(Told::Hint(text)) => (*text, theme::BUSY),
+            None => return 0,
+        };
+        let mut rows = Vec::new();
+        let columns = page.width.saturating_sub(theme::INDENT);
+        wrap(text, 0, columns.into(), |start, end| {
+            rows.push(text.get(start..end).unwrap_or_default());
+        });
+        let most = usize::from(page.height / 2);
+        let cut = rows.len() > most;
+        rows.truncate(most);
+        let height = u16::try_from(rows.len()).unwrap_or_default();
+        let area = Rect {
+            y: page.bottom() - height,
+            height,
+            ..page
+        };
+        for (at, words) in rows.iter().enumerate() {
+            let place = row(area, at);
+            paint(buffer, place, "!", style);
+            let end = paint(buffer, indent(place, theme::INDENT), words, theme::PLAIN);
+            if cut && at + 1 == rows.len() {
+                let last = page.right().saturating_sub(1).min(end) - place.x;
+                paint(buffer, indent(place, last), theme::ELLIPSIS, theme::PLAIN);
+            }
+        }
+        height
+    }
+
     fn draw_header(&self, buffer: &mut Buffer, area: Rect, workspace: &str) {
         let (title, about, side) = match self.page {
-            Page::Chat => ("PieCrust", workspace.to_owned(), String::new()),
+            Page::Chat => {
+                let inside = self.link() == State::Attached && !self.has_ended();
+                let side = if inside { "샌드박스 안" } else { "" };
+                ("PieCrust", workspace.to_owned(), side.to_owned())
+            }
             Page::Sessions => ("세션 고르기", String::new(), self.sessions.position()),
             // What the agent wrote is nothing to base an approval on.
-            Page::Diff => (
-                "바뀐 내용",
-                self.diff.about(),
-                "샌드박스 안에서 온 내용".to_owned(),
-            ),
+            Page::Diff => {
+                let about = self.diff.about();
+                let from = if about.is_empty() {
+                    ""
+                } else {
+                    "샌드박스 안에서 온 내용"
+                };
+                ("바뀐 내용", about, from.to_owned())
+            }
             Page::Help => ("도움말", String::new(), String::new()),
+            Page::Ask => ("PieCrust가 묻습니다", String::new(), String::new()),
         };
-        let (side, style) = match self.connection {
-            Connection::Starting => ("연결하는 중".to_owned(), theme::BUSY),
-            Connection::Up => (side, theme::QUIET),
-            Connection::Lost => ("연결 끊김".to_owned(), theme::BAD),
+        let (side, style) = match self.link() {
+            State::Lost => ("연결 끊김".to_owned(), theme::BAD),
+            _ if self.desk.is_opening() => ("여는 중".to_owned(), theme::BUSY),
+            State::OtherBuild if self.page == Page::Chat => ("다른 빌드".to_owned(), theme::BAD),
+            _ => (side, theme::QUIET),
         };
         let x = paint(buffer, area, title, theme::STRONG);
         let right = u16::try_from(width(&side)).unwrap_or(u16::MAX);
@@ -367,7 +643,11 @@ impl App {
             ..area
         };
         let place = indent(between, x - area.x + theme::HINT_GAP);
-        paint_clipped(buffer, place, &about, theme::QUIET);
+        if self.page == Page::Chat {
+            paint_path(buffer, place, &about, theme::QUIET);
+        } else {
+            paint_clipped(buffer, place, &about, theme::QUIET);
+        }
     }
 
     fn draw_footer(&self, buffer: &mut Buffer, area: Rect) {
@@ -376,10 +656,23 @@ impl App {
             return;
         }
         let hints = match self.page {
-            Page::Chat => self.chat.hints(&self.session),
-            Page::Sessions => Sessions::hints(),
+            Page::Chat if self.link() == State::Lost && !self.chat.is_picking() => vec![
+                keys::ENTER.to("다시 연결"),
+                keys::SESSIONS,
+                keys::PICK,
+                keys::PAGE_UP,
+            ],
+            Page::Chat => {
+                let mut hints = self.chat.hints(&self.session);
+                if self.told.is_some() && !self.is_busy() && !self.chat.is_picking() {
+                    hints.insert(0, keys::ESCAPE.to("알림 닫기"));
+                }
+                hints
+            }
+            Page::Sessions => self.sessions.hints(),
             Page::Diff => self.diff.hints(),
             Page::Help => self.help.hints(),
+            Page::Ask => Ask::hints(),
         };
         paint_hints(buffer, area, &hints);
     }

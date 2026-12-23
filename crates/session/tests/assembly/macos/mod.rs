@@ -6,6 +6,7 @@ mod cp08;
 mod cp09;
 mod cp11;
 mod fixture;
+mod program;
 mod ui;
 
 use std::io::{self, Write};
@@ -84,7 +85,7 @@ pub(crate) fn main() -> ExitCode {
     let done = match *arguments {
         ["try" | "watch", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
-        ["serve", ..] | ["--list"] => ui::be_the_program(&own),
+        ["serve", ..] | ["--list"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
             ui::be_a_ui(home, workspace).map(|()| ExitCode::SUCCESS)
         }

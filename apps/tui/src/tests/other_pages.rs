@@ -1,23 +1,12 @@
 //! The list of sessions and the diff.
 
-use std::time::{Duration, SystemTime};
-
 use crossterm::event::{KeyCode, KeyModifiers};
+use piecrust_client::{Command, Open, Update};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
+use piecrust_testkit::replay::{entry, id};
 
-use super::{CTRL, NONE, Ui};
-use crate::shared::link::{Command, SessionEntry, Update};
-
-fn entry(id: &str, prompt: &str, minutes: u64, running: bool) -> SessionEntry {
-    SessionEntry {
-        id: id.into(),
-        workspace: Text::new(&format!("~/work/{id}")),
-        first_prompt: Text::new(prompt),
-        last_used: SystemTime::now() - Duration::from_secs(minutes * 60),
-        running,
-    }
-}
+use super::{CTRL, NONE, Ui, attached};
 
 #[test]
 fn cp12_session_cannot_be_found_or_another_one_opens() {
@@ -27,7 +16,15 @@ fn cp12_session_cannot_be_found_or_another_one_opens() {
     assert_eq!(ui.sent(), [Command::ListSessions]);
     ui.app.update(Update::Sessions(
         (0..20)
-            .map(|n| entry(&format!("s{n}"), &format!("\n질문 {n}\n더"), n * 61, n == 1))
+            .map(|n| {
+                entry(
+                    n,
+                    &format!("~/work/s{n}"),
+                    &format!("\n질문 {n}\n더"),
+                    n * 61,
+                    n == 1,
+                )
+            })
             .collect(),
     ));
     ui.draw();
@@ -38,7 +35,7 @@ fn cp12_session_cannot_be_found_or_another_one_opens() {
     assert!(!ui.rows()[row + 1].contains("실행 중"));
 
     // The picked one is on the screen, however long the list is.
-    for n in 1..20 {
+    for n in 2..20 {
         ui.key(KeyCode::Down, NONE);
         assert!(
             ui.screen().contains(&format!("질문 {n}")),
@@ -49,17 +46,13 @@ fn cp12_session_cannot_be_found_or_another_one_opens() {
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Up, NONE);
     ui.key(KeyCode::Enter, NONE);
-    assert_eq!(ui.sent(), [Command::OpenSession("s18".into())]);
+    assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(18)))]);
 
     let mut session = Session::default();
     for event in fixtures::short_session() {
         piecrust_core::step(&mut session, event);
     }
-    ui.app.update(Update::Attached {
-        workspace: Text::new("~/work/s18"),
-        session: Box::new(session),
-    });
-    ui.draw();
+    ui.update(attached(18, "~/work/s18", session));
     let screen = ui.screen();
     assert!(screen.contains("~/work/s18") && screen.contains("이제 테스트 셋이"));
     assert!(screen.contains("쓰던 글"));
@@ -72,8 +65,10 @@ fn cp12_diff_shows_other_lines_than_git() {
                 \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
-    assert_eq!(ui.sent(), [Command::ShowDiff]);
-    ui.app.update(Update::Diff(Text::new(diff)));
+    // Until the protocol has them, the page says so and asks nobody.
+    assert_eq!(ui.sent(), []);
+    assert!(ui.screen().contains("아직 여기서 볼 수 없습니다"));
+    ui.app.changes_arrived(Text::new(diff));
     ui.draw();
     let rows = ui.rows();
     let start = rows.iter().position(|row| row.contains("a/가.rs b/가.rs"));
@@ -106,7 +101,7 @@ fn cp12_diff_shows_other_lines_than_git() {
         ui.screen()
     );
 
-    ui.app.update(Update::Diff(Text::new("")));
+    ui.app.changes_arrived(Text::new(""));
     ui.draw();
     assert!(ui.screen().contains("바뀐 것이 없습니다"));
 }
@@ -116,7 +111,7 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
     ui.app
-        .update(Update::Diff(Text::new(&fixtures::large_diff(5, 100))));
+        .changes_arrived(Text::new(&fixtures::large_diff(5, 100)));
     ui.draw();
     assert!(
         ui.screen().contains("파일 1/5 · 추가 510줄 · 삭제 510줄"),

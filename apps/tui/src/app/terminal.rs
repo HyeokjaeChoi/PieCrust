@@ -22,21 +22,21 @@ use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{execute, queue};
+use piecrust_client::{Desk, Link, Open, State, Update};
 use ratatui::backend::CrosstermBackend;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 
 use crate::app::App;
-use crate::shared::link::{Link, Update};
 
 /// Messages that wait for the loop. It handles all of them before it draws once.
 const WAITING: usize = 256;
-/// How long leaving waits for the last frame to be written.
+/// How long leaving waits for the last frame to be written, and then for the last command.
 const LAST_FRAME: Duration = Duration::from_secs(1);
 
 pub(crate) enum Message {
     Input(Input),
     Update(Update),
-    /// The session process is gone.
+    /// The link has ended.
     Lost,
     /// The frame is written.
     Written,
@@ -52,11 +52,13 @@ const WHEEL_AS_BEFORE: &str = "\u{1b}[?1007r";
 /// Whether the terminal is ours to write to, and to restore.
 static ENTERED: AtomicBool = AtomicBool::new(false);
 
-/// Shows the UI until the user leaves, and returns the exit status for the process.
+/// Shows the UI until the user leaves, and returns the exit status for the process. `connect` makes
+/// a link that begins with a session, as `piecrust_client::connect` does: with `open` at first, and
+/// again after a link was lost.
 ///
 /// The terminal is as it was when this returns, also after an error, a panic in any thread, or
 /// SIGTERM, SIGINT, SIGHUP and SIGQUIT.
-pub fn run(link: Link) -> io::Result<u8> {
+pub fn run(connect: impl Fn(Option<Open>) -> Link + 'static, open: Option<Open>) -> io::Result<u8> {
     let (sender, messages) = sync_channel(WAITING);
     #[cfg(unix)]
     stop_on_signals(sender.clone())?;
@@ -75,27 +77,46 @@ pub fn run(link: Link) -> io::Result<u8> {
         drop(to_loop.send(Message::Stop(1)));
     });
     let to_loop = sender.clone();
-    let updates = link.updates;
-    thread::spawn(move || {
-        for update in updates {
-            if to_loop.send(Message::Update(update)).is_err() {
-                return;
+    let dial = move |open| {
+        let Link { updates, commands } = connect(open);
+        let to_loop = to_loop.clone();
+        thread::spawn(move || {
+            for update in updates {
+                if to_loop.send(Message::Update(update)).is_err() {
+                    return;
+                }
             }
-        }
-        drop(to_loop.send(Message::Lost));
-    });
+            drop(to_loop.send(Message::Lost));
+        });
+        commands
+    };
 
     #[expect(clippy::disallowed_methods, reason = "the one place that reads it")]
     let colour = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
-    let app = App::new(link.commands, colour);
-    let status = drive(app, &messages, sender, Viewport::Fullscreen, Screen);
+    let mut app = App::new(Desk::new(Box::new(dial), open), colour);
+    let status = drive(&mut app, &messages, sender, Viewport::Fullscreen, Screen);
+    // Otherwise the terminal takes no output, or a panic has restored it.
+    let ours = ENTERED.load(Ordering::SeqCst);
     drop(restore);
+    let farewell = app.farewell().filter(|_| ours);
+    let linked = app.link() != State::Lost;
+    drop(app);
+    // An abort or a prompt may still be on its way. The link ends when all of it is written.
+    let deadline = Instant::now() + LAST_FRAME;
+    while linked
+        && let Ok(message) =
+            messages.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        && !matches!(message, Message::Lost)
+    {}
+    if let Some(farewell) = farewell {
+        writeln!(io::stdout(), "{farewell}")?;
+    }
     status
 }
 
 /// The loop. Returns when the app is done or a message says so.
 pub(crate) fn drive(
-    mut app: App,
+    app: &mut App,
     messages: &Receiver<Message>,
     sender: SyncSender<Message>,
     viewport: Viewport,
@@ -132,7 +153,7 @@ pub(crate) fn drive(
             match message {
                 Message::Input(input) => app.input(input),
                 Message::Update(update) => app.update(update),
-                Message::Lost => app.connection_lost(),
+                Message::Lost => app.link_lost(),
                 Message::Written => writing = false,
                 Message::Stop(code) => status = Some(code),
             }

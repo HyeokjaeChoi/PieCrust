@@ -7,6 +7,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The link of a UI, to play the session process at its other end.
+piecrust-client = { path = "../client", version = "0.0.0" }
 piecrust-core = { path = "../core", version = "0.0.0" }
 serde_json = "1.0.157"
 # The proxy speaks TLS to the LLM host and to nothing else, so the fake model can be that host.
@@ -14,6 +16,14 @@ serde_json = "1.0.157"
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 # A certificate authority that lives as long as one fake model.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
+# The commands of a link come out of one of its channels.
+tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
+
+# A program in a real terminal.
+[target.'cfg(unix)'.dependencies]
+pty-process = "0.5.4"
+rustix = { version = "1.1.6", features = ["process"] }
+vt100 = "0.18.1"
 
 [dev-dependencies]
 piecrust-pi = { path = "../pi", version = "0.0.0" }

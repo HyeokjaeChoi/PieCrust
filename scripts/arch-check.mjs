@@ -9,16 +9,30 @@ const CRATES = {
   'piecrust-pi': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
   'piecrust-protocol': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
   'piecrust-client': { deps: ['piecrust-core', 'piecrust-protocol', 'serde_json', 'tokio'], dev: [] },
-  'piecrust-testkit': { deps: ['piecrust-core', 'serde_json', 'rustls', 'rcgen'], dev: ['piecrust-pi'] },
+  'piecrust-testkit': {
+    deps: [
+      'piecrust-client',
+      'piecrust-core',
+      'serde_json',
+      'rustls',
+      'rcgen',
+      'tokio',
+      'pty-process',
+      'rustix',
+      'vt100',
+    ],
+    dev: ['piecrust-pi'],
+  },
   'piecrust-policy': { deps: ['toml', 'unicode-normalization'], dev: ['proptest', 'serde_json'] },
   'piecrust-proxy': {
     deps: ['piecrust-policy', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
-  'piecrust-gui': { deps: ['piecrust-core', 'rune', 'rune-kit', 'serde_json'], dev: ['piecrust-testkit'] },
+  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'rune', 'rune-kit', 'serde_json'], dev: ['piecrust-testkit'] },
   'piecrust-tui': {
     deps: [
+      'piecrust-client',
       'piecrust-core',
       'ratatui',
       'crossterm',
@@ -26,7 +40,7 @@ const CRATES = {
       'unicode-segmentation',
       'signal-hook',
     ],
-    dev: ['piecrust-testkit', 'proptest', 'vt100', 'pty-process', 'rustix'],
+    dev: ['piecrust-testkit', 'proptest', 'vt100'],
   },
   'piecrust-boundary': {
     deps: [

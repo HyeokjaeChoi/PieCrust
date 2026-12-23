@@ -220,3 +220,66 @@ fn ran(call: Block, output: &str, failed: bool) -> Vec<Event> {
         },
     ]
 }
+
+/// A tool in every state, with arguments as pi's own tools have them, one tool that nobody knows,
+/// and a problem at the end.
+pub fn tools() -> Vec<Event> {
+    let calls = [
+        (
+            "1",
+            "read",
+            r#"{"path":"src/parser.rs","offset":40}"#,
+            "fn lines() {}",
+            Some(false),
+        ),
+        (
+            "2",
+            "grep",
+            r#"{"pattern":"split\\(","path":"src"}"#,
+            "src/parser.rs:12",
+            Some(false),
+        ),
+        (
+            "3",
+            "bash",
+            r#"{"command":"cargo test -p parser\ncargo clippy","timeout":120}"#,
+            "running 3 tests\ntest crlf ... FAILED\n",
+            Some(true),
+        ),
+        (
+            "4",
+            "edit",
+            r#"{"path":"src/parser.rs","edits":[{"oldText":"split('\\n')","newText":"lines()"},{"oldText":"3","newText":"4"}]}"#,
+            "2곳을 바꿨습니다.",
+            Some(false),
+        ),
+        ("5", "issue_tracker", r#"{"number":42}"#, "", Some(false)),
+        (
+            "6",
+            "bash",
+            r#"{"command":"cargo bench --bench read_large_file_with_many_lines -- --save-baseline before --measurement-time 30"}"#,
+            "",
+            None,
+        ),
+    ];
+    let mut events = prompt("파서가 Windows 줄바꿈을 못 읽어. 고치고 시간도 재 줘.");
+    for (call, name, input, output, failed) in calls {
+        let (call, name, input) = (call.to_owned(), name.to_owned(), input.to_owned());
+        events.extend(message(&[Block::Tool {
+            call: call.clone(),
+            name: name.clone(),
+            input: input.clone(),
+        }]));
+        events.push(Event::ToolStarted {
+            call: call.clone(),
+            name,
+            input,
+        });
+        events.extend(failed.map(|failed| Event::ToolFinished {
+            call,
+            output: output.into(),
+            failed,
+        }));
+    }
+    events
+}

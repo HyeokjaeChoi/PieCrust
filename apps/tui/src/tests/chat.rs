@@ -349,7 +349,7 @@ fn cp12_text_runs_across_the_whole_of_a_wide_screen() {
 fn cp12_low_screen_hides_that_the_connection_is_lost() {
     let mut ui = Ui::after(80, 10, fixtures::short_session());
     assert!(!ui.screen().contains("PieCrust"));
-    ui.app.connection_lost();
+    ui.app.link_lost();
     ui.draw();
     assert!(ui.screen().contains("연결 끊김"));
 }

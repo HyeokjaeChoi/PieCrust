@@ -1,11 +1,11 @@
 //! Where the reader is in the conversation, and what the keys do.
 
 use crossterm::event::KeyEvent;
+use piecrust_client::Command;
 use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 
 use super::draft::Draft;
 use super::layout::{Row, Shelf, can_unfold};
-use crate::shared::link::Command;
 use crate::shared::{Place as Page, Reply, keys, theme};
 
 /// A row of an item.
@@ -40,6 +40,10 @@ pub(crate) struct Chat {
 }
 
 impl Chat {
+    pub(crate) fn has_command(&self) -> bool {
+        self.draft.text().starts_with('/')
+    }
+
     /// Another session is shown. The input stays.
     pub(crate) fn attached(&mut self) {
         *self = Self {
@@ -86,6 +90,12 @@ impl Chat {
     pub(crate) fn sent(&mut self) {
         self.clear_draft();
         self.anchor = None;
+    }
+
+    /// A prompt that the session did not take is in the input again, behind what is there.
+    pub(crate) fn returned(&mut self, prompt: &str) {
+        self.recalled = None;
+        self.draft.append(prompt);
     }
 
     pub(crate) fn has_draft(&self) -> bool {
@@ -179,10 +189,12 @@ impl Chat {
             "변경" | "diff" => Page::Diff,
             "세션" | "sessions" => Page::Sessions,
             "도움말" | "help" => Page::Help,
+            "새로" | "new" => Page::New,
+            "종료" | "end" => Page::End,
             _ if name.split(char::is_whitespace).next()?.contains('/') => return None,
             _ => {
                 return Some(Reply::Say(
-                    "없는 명령이라 보내지 않았습니다. /변경 /세션 /도움말이 있습니다",
+                    "없는 명령이라 보내지 않았습니다. /세션 /새로 /종료 /변경 /도움말이 있습니다",
                 ));
             }
         };
@@ -202,7 +214,7 @@ impl Chat {
                 Reply::Send(Command::Submit(self.draft.text().to_owned()))
             }
             Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
-            Turn::Ended => Reply::Say("끝난 세션에는 보낼 수 없습니다"),
+            Turn::Ended => Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다"),
         }
     }
 
