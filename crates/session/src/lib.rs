@@ -179,6 +179,8 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
+    /// Set when pi has come to rest, until the sandbox has settled. True if an abort did it.
+    rested: Option<bool>,
     logged: usize,
 }
 
@@ -219,6 +221,7 @@ fn begin(
         commands,
         records,
         to_harness,
+        rested: None,
         logged: 0,
     };
     (handle, tokio::spawn(running.run(started, said)))
@@ -379,9 +382,10 @@ impl Loop {
             if !told.is_empty() && self.to_harness.try_send(told).is_err() {
                 return Reason::DoesNotRead;
             }
-            // Before the next command is taken, so that nothing of a new run is hit.
-            let rests = turn != Turn::Idle && self.session.borrow().turn() == Turn::Idle;
-            if rests && started.settle(turn == Turn::Stopping).await.is_err() {
+            // Before the next command is taken, so that nothing of a run that was asked for is hit.
+            if let Some(stopped) = self.rested.take()
+                && started.settle(stopped).await.is_err()
+            {
                 return Reason::Unwatched;
             }
         }
@@ -403,10 +407,16 @@ impl Loop {
         if let Some(served) = &mut self.served {
             events = served.send(events);
         }
+        let rested = &mut self.rested;
         self.session.send_modify(|session| {
             for event in events {
+                let before = session.turn();
                 for effect in step(session, event) {
                     told.extend(encode(&effect));
+                }
+                // Here, because the next event may say that pi runs again.
+                if before != Turn::Idle && session.turn() == Turn::Idle {
+                    *rested = Some(before == Turn::Stopping || *rested == Some(true));
                 }
             }
         });
