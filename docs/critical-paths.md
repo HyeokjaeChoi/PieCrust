@@ -42,6 +42,7 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 
 M3의 `policy::git`과 `policy::push`가 더한 것은 git의 요청과 GitHub의 답에서 정해지는 부분이다. 화면의 값과 새로 쓴 요청의 일치(CP-01), 묻지 않고 거부하는 push(CP-02), 답에서 읽는 결과와 같은 push를 두 번 보냈을 때(CP-03), 자격 증명으로 읽을 수 있는 저장소와 object(CP-06)를 본다. `crates/policy/tests/push`는 순수 함수라 모든 OS에서 돌고, git 2.54.0의 client와 서버가 주고받은 것을 기록해 두고 비교한다. `crates/testkit/tests/real_git`은 설치된 git의 client와 `git http-backend`를 같은 판정에 물려 본다. GitHub에는 접속하지 않고, Windows는 M4에 더한다. 승인 상태기계와 proxy를 거친 전달은 여기 없다. 그 줄은 각각을 만드는 PR이 더한다.
 M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `boundary::journal`이 정하는 부분이다. 저장된 `Action`과 수행하라고 내보낸 `Action`이 같은지(CP-01), 승인과 디스크의 의도 기록 없이 수행하라고 하지 않는지(CP-02), 죽은 뒤 다시 하지 않는지(CP-03), 중단과 승인의 경합(CP-08), 두 UI의 답과 재시작 전의 답(CP-11), 질문이 바뀌었을 때 화면에 적을 것과 승인을 받지 않는 시간의 값(CP-13)이다. 세션 프로세스를 실제로 죽이는 줄은 `cp03_action_runs_again_`과 `cp03_killed_process_`이고, 수행은 파일에 한 줄을 적는 가짜다. 실제 push와 호스트 명령, 화면에 그린 필드, 만료 시계, UI 연결, 그 시간 동안 누른 키를 버리는 일(CP-13)은 그것을 만드는 PR이 더한다. 기록 쓰기가 도중에 실패하는 줄은 파일 크기 제한을 쓰므로 Windows에는 없다.
+M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분이다. `proxy`의 테스트는 요청 하나하나를 본다. 기다리는 push가 LLM 요청을 막지 않는지, 저장한 pack의 상한과 수명, 침묵하거나 끝없이 말하는 상대, 물어보기 전에 열리는 host다. `boundary::approvals`의 테스트는 순서를 본다. 진짜 git client와 `git http-backend` 사이에 실제 proxy, 실제 승인 기록, 실제 상태기계를 두고, TLS와 host 이름만 가짜다. 의도 기록, 전송, 결과 기록, 알림의 순서(CP-02), 다섯 시점에서 죽인 세션 프로세스와 그다음 프로세스(CP-03), 승인 앞뒤에 떠난 client와 중단(CP-02, CP-03), 꽉 찬 디스크(CP-02), 표식 token(CP-06), host 질문(CP-07), 늦거나 읽지 않는 UI(CP-11)를 본다. git과 프로세스 그룹을 쓰므로 Windows는 M4에 더한다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -480,3 +481,41 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 | CP-03 | `cp03_journal_is_opened_through_a_symlink` | linux |
 | CP-04 | `cp04_other_users_can_read_the_journal` | macos |
 | CP-04 | `cp04_other_users_can_read_the_journal` | linux |
+| CP-02 | `cp02_push_comes_before_its_intent_or_the_news_before_its_result` | macos |
+| CP-02 | `cp02_push_comes_before_its_intent_or_the_news_before_its_result` | linux |
+| CP-02 | `cp02_push_that_was_not_approved_is_sent_or_leaves_its_pack_or_says_no_reason` | macos |
+| CP-02 | `cp02_push_that_was_not_approved_is_sent_or_leaves_its_pack_or_says_no_reason` | linux |
+| CP-02 | `cp02_push_starts_after_its_client_left_or_after_the_abort` | macos |
+| CP-02 | `cp02_push_starts_after_its_client_left_or_after_the_abort` | linux |
+| CP-02 | `cp02_push_goes_out_without_an_intent_on_the_disk` | macos |
+| CP-02 | `cp02_push_goes_out_without_an_intent_on_the_disk` | linux |
+| CP-02 | `cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again` | macos |
+| CP-02 | `cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again` | linux |
+| CP-03 | `cp03_push_that_started_ends_with_its_client_or_the_abort` | macos |
+| CP-03 | `cp03_push_that_started_ends_with_its_client_or_the_abort` | linux |
+| CP-03 | `cp03_push_with_a_lost_answer_is_called_failed_or_forgotten` | macos |
+| CP-03 | `cp03_push_with_a_lost_answer_is_called_failed_or_forgotten` | linux |
+| CP-03 | `cp03_refusal_of_github_is_called_done_or_unknown` | macos |
+| CP-03 | `cp03_refusal_of_github_is_called_done_or_unknown` | linux |
+| CP-03 | `cp03_killed_session_process_pushes_twice_or_forgets_what_it_did` | macos |
+| CP-03 | `cp03_killed_session_process_pushes_twice_or_forgets_what_it_did` | linux |
+| CP-06 | `cp06_git_token_is_in_a_question_or_a_file_or_reaches_git` | macos |
+| CP-06 | `cp06_git_token_is_in_a_question_or_a_file_or_reaches_git` | linux |
+| CP-07 | `cp07_host_is_asked_about_twice_or_opened_without_a_yes` | macos |
+| CP-07 | `cp07_host_is_asked_about_twice_or_opened_without_a_yes` | linux |
+| CP-07 | `cp07_refused_host_is_asked_about_again_or_opened` | macos |
+| CP-07 | `cp07_refused_host_is_asked_about_again_or_opened` | linux |
+| CP-07 | `cp07_expired_or_stopped_question_about_a_host_decides_about_it` | macos |
+| CP-07 | `cp07_expired_or_stopped_question_about_a_host_decides_about_it` | linux |
+| CP-07 | `cp07_host_that_takes_pushes_is_asked_about_without_the_warning` | macos |
+| CP-07 | `cp07_host_that_takes_pushes_is_asked_about_without_the_warning` | linux |
+| CP-07 | `cp07_request_beyond_the_queue_waits_or_hears_nothing` | macos |
+| CP-07 | `cp07_request_beyond_the_queue_waits_or_hears_nothing` | linux |
+| CP-08 | `cp08_push_outlives_its_session` | macos |
+| CP-08 | `cp08_push_outlives_its_session` | linux |
+| CP-11 | `cp11_question_needs_a_ui_that_is_there_or_is_answered_twice` | macos |
+| CP-11 | `cp11_question_needs_a_ui_that_is_there_or_is_answered_twice` | linux |
+| CP-11 | `cp11_ui_that_does_not_read_holds_up_the_others` | macos |
+| CP-11 | `cp11_ui_that_does_not_read_holds_up_the_others` | linux |
+| CP-13 | `cp13_question_takes_the_place_of_another_one_without_a_word` | macos |
+| CP-13 | `cp13_question_takes_the_place_of_another_one_without_a_word` | linux |

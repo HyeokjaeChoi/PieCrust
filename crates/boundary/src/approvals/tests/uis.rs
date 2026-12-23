@@ -1,0 +1,107 @@
+//! Screens that come late, leave early, answer twice or do not listen.
+
+use super::*;
+
+/// The question waits without any UI, and the first yes or no counts.
+#[tokio::test]
+async fn cp11_question_needs_a_ui_that_is_there_or_is_answered_twice() {
+    let outer = Outer::new("uis", at_once);
+    let session = outer.session().await;
+    let mut early = session.approvals.attach().await;
+    let git = outer.git(&PUSH);
+    let shown = asked(&mut early).await;
+    drop(early);
+
+    let mut tui = session.approvals.attach().await;
+    let mut gui = session.approvals.attach().await;
+    let question = asked(&mut tui).await;
+    assert_eq!(question, shown);
+    assert_eq!(asked(&mut gui).await, question);
+    tui.answer(question.id, 0, Answer::Approve).await;
+    assert_eq!(next(&mut gui).await, Event::Approved(question.id));
+    gui.answer(question.id, 0, Answer::Deny).await;
+    let (id, ending) = (question.id, Ending::Done);
+    assert_eq!(next(&mut gui).await, Event::Ended { id, ending });
+    assert_eq!(ended(&mut tui).await, Ending::Done);
+    let (succeeded, said) = git.end().await;
+    assert!(succeeded, "{said}");
+    assert_eq!(outer.sent(), 1);
+}
+
+/// Another question comes in the place of one that nobody answered. The screen has to say so.
+#[tokio::test]
+async fn cp13_question_takes_the_place_of_another_one_without_a_word() {
+    let outer = Outer::new("replaced", at_once);
+    let (session, mut relay) = Relay::session(&outer).await;
+    let mut ui = session.approvals.attach().await;
+    let git = outer.git(&PUSH);
+    relay.pass(1).await;
+    let first = asked(&mut ui).await;
+    let _tool = connect(&session, "new.example");
+    relay.pass(1).await;
+    git.kill().await;
+    let (id, ending) = (first.id, Ending::Left);
+    assert_eq!(next(&mut ui).await, Event::Ended { id, ending });
+    let second = asked(&mut ui).await;
+    assert_eq!(second.what, What::Host("new.example".to_owned()));
+    assert_eq!(second.unanswered, Some(Ending::Left));
+}
+
+/// A UI that does not read is cut off. The others and the requests go on.
+#[tokio::test]
+async fn cp11_ui_that_does_not_read_holds_up_the_others() {
+    let outer = Outer::new("deaf", at_once);
+    let session = outer.session().await;
+    let mut deaf = session.approvals.attach().await;
+    let mut ui = session.approvals.attach().await;
+    for _ in 0..UI_QUEUE {
+        let _tool = connect(&session, "new.example");
+        asked(&mut ui).await;
+        session.approvals.abort().await;
+        assert_eq!(ended(&mut ui).await, Ending::Aborted);
+    }
+    let mut seen = 0;
+    while timeout(PATIENCE, deaf.next()).await.unwrap().is_some() {
+        seen += 1;
+    }
+    assert_eq!(seen, UI_QUEUE);
+    // It may come back.
+    let mut back = session.approvals.attach().await;
+    let _tool = connect(&session, "new.example");
+    assert_eq!(asked(&mut back).await, asked(&mut ui).await);
+}
+
+/// The disk is full for a while. The crash tests have a real one, which stays full.
+#[tokio::test]
+async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again() {
+    let outer = Outer::new("repair", at_once);
+    let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
+    let (journal, state) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
+    let journal = Arc::new(Mutex::new(journal));
+    let hold = hold(&journal);
+    let mut hands = Hands::new(Arc::clone(&journal), Arc::new(Mutex::new(policy)), WAIT);
+    let (fail, failed) = oneshot::channel();
+    hands.tasks.spawn(async {
+        failed.await.unwrap();
+        Report::Repair {
+            number: 0,
+            pause: Duration::ZERO,
+            result: Err(io::Error::other("no space\u{202e} left")),
+        }
+    });
+    let (_questions, asked) = mpsc::channel(1);
+    let (approvals, _driver) = drive(state, hands, asked);
+    let mut ui = approvals.attach().await;
+    fail.send(()).unwrap();
+    let Event::CannotRecord(reason) = next(&mut ui).await else {
+        panic!("it did not say so");
+    };
+    assert!(reason.contains("no space") && !reason.contains('\u{202e}'));
+    // One that comes now hears it too.
+    let mut late = approvals.attach().await;
+    assert_eq!(next(&mut late).await, Event::CannotRecord(reason));
+    drop(hold);
+    for ui in [&mut ui, &mut late] {
+        assert_eq!(next(ui).await, Event::Records);
+    }
+}

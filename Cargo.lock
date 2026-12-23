@@ -447,6 +447,7 @@ dependencies = [
  "piecrust-policy",
  "piecrust-proxy",
  "piecrust-sandbox",
+ "piecrust-testkit",
  "secrecy",
  "security-framework",
  "tokio",

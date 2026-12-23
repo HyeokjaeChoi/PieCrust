@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+pub mod approvals;
 pub mod journal;
 #[cfg(target_os = "macos")]
 mod macos;

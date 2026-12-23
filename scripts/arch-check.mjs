@@ -14,7 +14,7 @@ const CRATES = {
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
   'piecrust-boundary': {
     deps: ['piecrust-policy', 'piecrust-proxy', 'piecrust-sandbox', 'secrecy', 'tokio', 'security-framework'],
-    dev: [],
+    dev: ['piecrust-proxy', 'piecrust-testkit'],
   },
   'piecrust-session': {
     deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'tokio'],
