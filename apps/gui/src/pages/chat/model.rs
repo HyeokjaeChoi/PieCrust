@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
-use piecrust_client::{Command, State};
+use piecrust_client::{Ask, Command, Naming, State};
 use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
 
 use super::call::{Part, parts};
@@ -73,6 +74,10 @@ pub(crate) struct Chat {
     /// What the window does itself when it is written behind a `/`.
     own: Rc<[Own]>,
     slash: slash::Menu,
+    /// The files behind an `@`.
+    pub(super) naming: Naming,
+    /// How wide the row below the input was drawn.
+    pub(super) row: f32,
 }
 
 impl Chat {
@@ -92,6 +97,8 @@ impl Chat {
             attached: self.attached.wrapping_add(1),
             draft: std::mem::take(&mut self.draft),
             own: self.own.clone(),
+            // It is told only when it changes.
+            row: self.row,
             ..Self::default()
         };
         self.follow();
@@ -376,6 +383,43 @@ impl Chat {
     /// As it is on the screen, with the syllable that is being composed.
     fn written(&self) -> String {
         self.draft.display().0
+    }
+
+    /// Call it with each frame: nobody is told of a syllable that is being composed.
+    pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.follow_naming();
+        self.naming.ask()
+    }
+
+    pub(super) fn follow_naming(&mut self) {
+        let (written, composed) = self.draft.display();
+        let caret = match composed {
+            Some((_, end)) => end,
+            None if self.draft.anchor == self.draft.focus => self.draft.focus,
+            None => 0,
+        };
+        self.naming.follow(written.get(..caret).unwrap_or_default())
+    }
+
+    /// Whether the files that it asked for have not come.
+    pub(crate) fn waits_for_files(&self) -> bool {
+        self.naming.waits()
+    }
+
+    pub(crate) fn files_arrived(&mut self, files: Result<Files, Text>) {
+        self.naming.arrived(files);
+    }
+
+    /// Writes the file in place of the `@` and what is typed behind it. Returns whether there was
+    /// one.
+    pub(super) fn name(&mut self, at: usize) -> bool {
+        let Some((from, file)) = self.naming.take(at) else {
+            return false;
+        };
+        self.draft.finish_composition();
+        self.draft.set_selection(from, self.draft.focus);
+        self.draft.insert(&file);
+        true
     }
 
     /// The commands that fit what is written, and the one that Enter takes. Nothing while there

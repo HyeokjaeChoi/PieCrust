@@ -1,8 +1,9 @@
 //! How the conversation looks.
 
+use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
 use piecrust_core::find::Words;
-use piecrust_core::{Item, Session, ToolState, Turn};
+use piecrust_core::{Item, Session, Sourced, ToolState, Turn};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -14,7 +15,7 @@ use super::layout::{Part, Row};
 use super::model::{Chat, draft_width};
 use crate::shared::keys::Key;
 use crate::shared::text::{
-    indent, mark, paint, paint_clipped, paint_right, paint_rule, paint_wrapped, row,
+    indent, mark, paint, paint_clipped, paint_path, paint_right, paint_rule, paint_wrapped, row,
 };
 use crate::shared::{keys, theme};
 
@@ -49,7 +50,7 @@ impl Chat {
                 keys::ESCAPE.to("입력으로"),
             ];
         }
-        if self.open_menu(session).is_some() {
+        if self.open_menu(session).is_some() || self.open_naming().is_some() {
             return vec![
                 keys::ENTER.to("고르기"),
                 keys::UP.to("위로"),
@@ -96,6 +97,7 @@ impl Chat {
             ..area
         };
         self.draw_menu(buffer, space, session);
+        self.draw_naming(buffer, space);
 
         let input = |at| row(area, above + 1 + at);
         if let Some(find) = &self.find {
@@ -136,17 +138,8 @@ impl Chat {
         let Some((offers, picked)) = self.open_menu(session) else {
             return;
         };
-        let rows = offers.len().min(theme::COMMANDS);
-        let height = u16::try_from(rows + 1)
-            .unwrap_or(u16::MAX)
-            .min(space.height);
-        let area = Rect {
-            y: space.bottom() - height,
-            height,
-            ..space
-        };
-        Clear.render(area, buffer);
-        paint_rule(buffer, row(area, 0));
+        let area = menu_area(buffer, space, offers.len());
+        let height = area.height;
         self.menu_scroll
             .fit(offers.len(), usize::from(height).saturating_sub(1));
         self.menu_scroll.show(picked);
@@ -174,6 +167,37 @@ impl Chat {
             let end = paint_clipped(buffer, half, &format!("/{name}"), theme::PLAIN);
             let about_from = (end - place.x + theme::HINT_GAP).max(theme::COMMAND);
             paint_clipped(buffer, indent(place, about_from), &about, theme::QUIET);
+        }
+    }
+
+    /// The files behind an `@`, over the end of the transcript.
+    fn draw_naming(&mut self, buffer: &mut Buffer, space: Rect) {
+        if self.open_naming().is_none() {
+            return;
+        }
+        let naming = &self.naming;
+        let (found, picked) = (naming.open().unwrap_or_default(), naming.picked());
+        let note = naming.note();
+        let area = menu_area(buffer, space, found.len() + usize::from(note.is_some()));
+        let title = format!(" 파일 · {} ", Files::SOURCE.label());
+        paint_clipped(buffer, indent(area, theme::INDENT), &title, theme::QUIET);
+        let rows = usize::from(area.height).saturating_sub(1 + usize::from(note.is_some()));
+        self.menu_scroll.fit(found.len(), rows);
+        self.menu_scroll.show(picked);
+        let shown: Vec<_> = found.iter().enumerate().collect();
+        for (at, (index, named)) in self.menu_scroll.shown(&shown) {
+            let place = row(area, at + 1);
+            if *index == picked {
+                paint(buffer, place, theme::PICKED, theme::ACCENT);
+            }
+            let place = indent(place, theme::INDENT);
+            let mark = named.mark.map_or("", Mark::words);
+            let place = paint_right(buffer, place, mark);
+            paint_path(buffer, place, named.path.shown().as_str(), theme::PLAIN);
+        }
+        if let Some(note) = note {
+            let last = indent(row(area, rows + 1), theme::INDENT);
+            paint_clipped(buffer, last, note, theme::QUIET);
         }
     }
 
@@ -268,6 +292,20 @@ impl Chat {
             paint_wrapped(buffer, inner, 2, about.below, theme::QUIET);
         }
     }
+}
+
+/// Room for a list of so many rows below a line, at the end of `space`.
+fn menu_area(buffer: &mut Buffer, space: Rect, rows: usize) -> Rect {
+    let rows = u16::try_from(rows.min(theme::COMMANDS) + 1).unwrap_or(u16::MAX);
+    let height = rows.min(space.height);
+    let area = Rect {
+        y: space.bottom() - height,
+        height,
+        ..space
+    };
+    Clear.render(area, buffer);
+    paint_rule(buffer, row(area, 0));
+    area
 }
 
 fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: &str) {

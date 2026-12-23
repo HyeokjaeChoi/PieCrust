@@ -76,6 +76,10 @@ pub(crate) const BUTTON: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;
+/// From this width on the row below the input has room for all of its buttons, and the most
+/// letters of the folder that it names.
+pub(crate) const ROOMY: f32 = 480.0;
+pub(crate) const FOLDER: usize = 24;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;

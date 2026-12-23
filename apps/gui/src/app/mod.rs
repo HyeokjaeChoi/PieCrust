@@ -181,6 +181,10 @@ impl App {
             });
         }
         changed |= self.beside.follow();
+        if let Some(ask) = self.chat.asks() {
+            changed = true;
+            self.look(ask);
+        }
         self.chat.tick(now, tx) || changed
     }
 
@@ -253,7 +257,7 @@ impl App {
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
-            Update::Found(_, found) => self.beside.arrived(found),
+            Update::Found(_, found) => self.found(found),
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
@@ -540,9 +544,18 @@ impl App {
     fn look(&mut self, ask: Ask) -> bool {
         let sent = self.desk.send(Command::Ask(ask.clone()));
         if let Err(why) = sent {
-            self.beside.arrived(Found::failed(&ask, Text::new(why)));
+            self.found(Found::failed(&ask, Text::new(why)));
         }
         sent.is_ok()
+    }
+
+    fn found(&mut self, found: Found) {
+        if let Found::Files(files) = &found
+            && self.chat.waits_for_files()
+        {
+            self.chat.files_arrived(files.clone());
+        }
+        self.beside.arrived(found);
     }
 
     /// What the open panel on the right shows, and what the icons there say.

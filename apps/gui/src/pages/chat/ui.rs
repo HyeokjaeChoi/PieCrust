@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use piecrust_client::State;
+use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
+use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::call::about;
 use super::find::{self, Part, To, marks};
@@ -577,7 +578,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             (port.ask)(state, request, tx);
         }
     };
-    let active = commands(chat, k, port, layers);
+    let active = commands(chat, k, port, layers).or_else(|| files(chat, k, port, layers));
     let get_mut = port.get_mut;
     let nothing = chat.draft.text.trim().is_empty();
     let button = if chat.is_busy() && nothing {
@@ -688,6 +689,77 @@ fn commands<S: 'static>(
     Some(format!("{COMMANDS}-option-{picked}"))
 }
 
+/// The files behind an `@`, in the same place as the commands.
+fn files<S: 'static>(
+    chat: &Chat,
+    k: &Kit,
+    port: Port<S, Chat>,
+    layers: &mut Vec<El>,
+) -> Option<String> {
+    const NAMES: &str = "names";
+    let found = chat.naming.open()?;
+    let items = found.iter().enumerate().map(|(at, named)| {
+        let mark = named.mark.map(Mark::words);
+        let shown = named.path.shown();
+        // What is read aloud is the whole of it, and what is seen its end.
+        PopupItem::new(at.to_string(), shown.as_str())
+            .label_with(path(shown.as_str(), theme::UI, k.c.text_base))
+            .trailing(tag(mark.unwrap_or(""), theme::SMALL, k.c.text_muted))
+    });
+    let note = chat.naming.note().map(str::to_owned);
+    let (empty, note) = if found.is_empty() {
+        (note, None)
+    } else {
+        (None, note)
+    };
+    let words = [note.as_deref(), Some(Files::SOURCE.label())];
+    let foot = words.into_iter().flatten().map(|words| {
+        let words = paragraph(words, theme::SMALL, k.c.text_muted);
+        words.selectable(false)
+    });
+    let get_mut = port.get_mut;
+    PopupList::new(NAMES, PROMPT)
+        .placement(Placement::TopStart)
+        .width(theme::COMMANDS.0)
+        .max_height(theme::COMMANDS.1)
+        .label("파일")
+        .items(items)
+        .empty_message(empty.unwrap_or_default())
+        .footer(col().w_full().px(S3).py(S2).children(foot))
+        .active((!found.is_empty()).then(|| chat.naming.picked()))
+        .on_active(move |state: &mut S, at| get_mut(state).naming.pick(at))
+        .on_choose(move |state: &mut S, at, _: &mut Tx| {
+            if let Ok(at) = at.parse() {
+                get_mut(state).name(at);
+            }
+        })
+        .non_blocking_dismiss(true)
+        .exclude_anchor_press(true)
+        .on_close(move |state: &mut S| get_mut(state).naming.close())
+        .build(k, layers);
+    (!found.is_empty()).then(|| format!("{NAMES}-option-{}", chat.naming.picked()))
+}
+
+/// The same keys for the files as for the commands.
+fn naming_key(chat: &mut Chat, key: &KeyEvent) -> bool {
+    // This may come before the frame that would follow what was typed.
+    chat.follow_naming();
+    if chat.naming.open().is_none() {
+        return false;
+    }
+    let picked = chat.naming.picked();
+    match key.key {
+        Key::Up => chat.naming.pick(picked.saturating_sub(1)),
+        Key::Down => chat.naming.pick(picked + 1),
+        _ if chat.draft.is_composing() => return false,
+        Key::Escape => chat.naming.close(),
+        // Whoever is faster than the list does not mean to send half of a name.
+        Key::Enter if !key.mods.shift => return chat.name(picked) || chat.naming.waits(),
+        _ => return false,
+    }
+    true
+}
+
 /// Returns whether there was something to take.
 fn take<S: 'static>(state: &mut S, port: Port<S, Chat>, at: usize, tx: &mut Tx) -> bool {
     match (port.get_mut)(state).take(at) {
@@ -698,11 +770,11 @@ fn take<S: 'static>(state: &mut S, port: Port<S, Chat>, at: usize, tx: &mut Tx) 
     true
 }
 
-/// While the menu of the commands is open, some keys of the input are for it.
+/// While a menu above the input is open, some keys of the input are for it.
 fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) -> bool {
     let chat = (port.get_mut)(state);
     let Some((offers, picked)) = chat.open_menu() else {
-        return false;
+        return naming_key(chat, key);
     };
     let last = offers.len() - 1;
     match key.key {
@@ -864,12 +936,21 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
     } else {
         ""
     };
-    let place = path(place, theme::SMALL, k.c.text_muted);
+    let narrow = chat.row > 0.0 && chat.row < theme::ROOMY;
+    // The name of the folder stays when the rest of the path has no room.
+    let cut = place.rfind('/').map_or(0, |at| at + 1);
+    let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
+    let parent = if narrow { "" } else { parent };
+    let place = row()
+        .child(path(parent, theme::SMALL, k.c.text_muted))
+        .child(tag(folder(name), theme::SMALL, k.c.text_muted));
+    let get_mut = port.get_mut;
     row()
         .w_full()
         .h(theme::STATUS_ROW)
         .px(S4)
         .center_y()
+        .on_layout(move |state: &mut S, [_, _, width, _]| get_mut(state).row = width)
         .child(
             row()
                 .role("status")
@@ -878,8 +959,19 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
                 .min_w(0.0)
                 .child(label(words, theme::SMALL, color)),
         )
-        // It has only what the others leave.
-        .child(place.w(0.0).grow(1.0).min_w(S2))
-        .children((inside && chat.note.is_none()).then(|| harness::buttons(chat, k, port, layers)))
+        // It has only what the others leave, but never less than the name of the folder.
+        .child(place.w(0.0).grow(1.0))
+        .children(
+            (inside && chat.note.is_none())
+                .then(|| harness::buttons(chat, narrow, k, port, layers)),
+        )
         .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted)))
+}
+
+/// A folder whose name would push everything else out of the row is shortened.
+fn folder(name: &str) -> String {
+    match name.char_indices().nth(theme::FOLDER) {
+        Some((at, _)) => format!("{}…", name.get(..at).unwrap_or_default()),
+        None => name.to_owned(),
+    }
 }

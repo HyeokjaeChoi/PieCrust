@@ -53,6 +53,7 @@ mod kept;
 mod layout;
 #[cfg(target_os = "macos")]
 mod link;
+mod naming;
 #[cfg(target_os = "macos")]
 mod reach;
 pub mod slash;
@@ -66,6 +67,7 @@ pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
 pub use layout::LayoutFile;
+pub use naming::{Named, Naming};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{

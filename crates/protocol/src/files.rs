@@ -2,7 +2,8 @@
 //! prompt. All of it was read outside, by a program in a sandbox that writes nothing, but the files
 //! and their names are what the agent made of them.
 
-use piecrust_core::{FilePath, Source, Sourced, Text};
+use piecrust_core::find::strokes;
+use piecrust_core::{FilePath, Source, Sourced, Text, composed};
 use serde::{Deserialize, Serialize};
 
 /// Folders that one question may name.
@@ -129,14 +130,24 @@ impl Files {
 
     /// At most so many files whose path has these letters, in any case. First those that begin
     /// with them, then those that have them in their name, the ones near the workspace before the
-    /// others.
+    /// others. A syllable that is still being composed counts as the keys pressed so far.
     pub fn matching(&self, typed: &str, most: usize) -> Vec<&FilePath> {
-        let typed = piecrust_core::composed(typed.trim()).to_lowercase();
+        let typed = typed.trim();
+        // Taking every name apart costs more, and only these need it.
+        let by_keys = !typed.is_ascii();
+        let form = |text: &str| {
+            if by_keys {
+                strokes(&composed(text))
+            } else {
+                text.to_lowercase()
+            }
+        };
+        let typed = form(typed);
         if typed.is_empty() {
             return Vec::new();
         }
         let rank = |path: &FilePath| {
-            let whole = path.as_str().to_lowercase();
+            let whole = form(path.as_str());
             let name = whole.rsplit('/').next().unwrap_or_default();
             let place = match (name.find(&typed), whole.contains(&typed)) {
                 (Some(0), _) => 0,
@@ -222,7 +233,11 @@ mod tests {
         assert_eq!(found(" MAIN ", 9), all);
         assert_eq!(found("main", 2), all[..2]);
         assert_eq!(found("src/ma", 9), ["src/main.rs"]);
-        assert_eq!(found("\u{1106}\u{116e}\u{11ab}", 9), ["문서"]);
+        // What an input shows while `문서` is typed key by key, and a syllable in its parts.
+        for typed in ["ㅁ", "무", "문", "문ㅅ", "문서", "\u{1106}\u{116e}\u{11ab}"] {
+            assert_eq!(found(typed, 9), ["문서"], "{typed}");
+        }
+        assert_eq!(found("뭇", 9), [""; 0]);
         assert_eq!(found(" ", 9), [""; 0]);
         assert_eq!(found("nothing", 9), [""; 0]);
     }

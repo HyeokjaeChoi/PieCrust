@@ -159,6 +159,12 @@ impl App {
     }
 
     pub(crate) fn found(&mut self, found: Found) {
+        if let Found::Files(files) = &found
+            && self.chat.waits_for_files()
+        {
+            self.chat.files_arrived(files.clone());
+            self.changed = true;
+        }
         if let Some(over) = self.over() {
             over.arrived(found);
             self.changed = true;
@@ -422,6 +428,9 @@ impl App {
             | Input::Mouse(_)
             | Input::FocusGained
             | Input::FocusLost => {}
+        }
+        if let Some(ask) = self.chat.asks() {
+            self.look_for(ask);
         }
     }
 

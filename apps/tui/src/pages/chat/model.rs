@@ -1,8 +1,9 @@
 //! Where the reader is in the conversation, and what the keys do.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::Command;
+use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
+use piecrust_client::{Ask, Command, Naming};
 use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 
 use super::find::Find;
@@ -33,6 +34,9 @@ pub(crate) struct Chat {
     /// What the UI does itself when it is written behind a `/`.
     commands: &'static [Entry],
     menu: slash::Menu,
+    /// The files behind an `@`.
+    pub(super) naming: Naming,
+    /// Of the one list that is open.
     pub(super) menu_scroll: Scroll,
     pub(super) shelf: Shelf,
     /// The first row on the screen. Without one the screen follows the end.
@@ -75,6 +79,21 @@ impl Chat {
     /// Call it after each event of the session.
     pub(crate) fn session_changed(&mut self, event_grew_text: bool) {
         self.shelf.session_changed(event_grew_text);
+    }
+
+    /// Call it after each input. The app asks the session.
+    pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.naming.follow(self.draft.before());
+        self.naming.ask()
+    }
+
+    /// Whether the files that it asked for have not come.
+    pub(crate) fn waits_for_files(&self) -> bool {
+        self.naming.waits()
+    }
+
+    pub(crate) fn files_arrived(&mut self, files: Result<Files, Text>) {
+        self.naming.arrived(files);
     }
 
     pub(crate) fn grows_text(event: &Event) -> bool {
@@ -233,17 +252,49 @@ impl Chat {
         Some((offers, picked.min(last)))
     }
 
-    /// Returns whether it was open.
+    /// The files that fit the name behind an `@`, while the keys go to the input.
+    pub(super) fn open_naming(&self) -> Option<&Naming> {
+        let writes = self.picked.is_none() && self.find.is_none();
+        (writes && self.naming.open().is_some()).then_some(&self.naming)
+    }
+
+    /// Returns whether one was open.
     pub(crate) fn close_menu(&mut self, session: &Session) -> bool {
-        let open = self.open_menu(session).is_some();
-        if open {
+        if self.open_menu(session).is_some() {
             self.menu.close(self.draft.text());
+        } else if self.open_naming().is_some() {
+            self.naming.close();
+        } else {
+            return false;
         }
-        open
+        true
+    }
+
+    fn naming_key(&mut self, key: &KeyEvent) -> Option<Reply> {
+        let naming = self.open_naming()?;
+        let picked = naming.picked();
+        let next = if keys::UP.is(key) {
+            picked.saturating_sub(1)
+        } else if keys::DOWN.is(key) {
+            picked + 1
+        } else if keys::ENTER.is(key) {
+            if let Some((at, file)) = naming.take(picked) {
+                self.draft.rewrite(at, &file);
+                return Some(Reply::Redraw);
+            }
+            // Whoever is faster than the list does not mean to send half of a name.
+            return naming.waits().then_some(Reply::Nothing);
+        } else {
+            return None;
+        };
+        self.naming.pick(next);
+        Some(Reply::redraw_if(self.naming.picked() != picked))
     }
 
     fn menu_key(&mut self, key: &KeyEvent, session: &Session) -> Option<Reply> {
-        let (offers, picked) = self.open_menu(session)?;
+        let Some((offers, picked)) = self.open_menu(session) else {
+            return self.naming_key(key);
+        };
         let next = if keys::UP.is(key) {
             picked.saturating_sub(1)
         } else if keys::DOWN.is(key) {
