@@ -407,6 +407,8 @@ M5의 GUI가 더한 것은 연결 없이 볼 수 있는 CP-10과 CP-12의 부분
 | CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | linux |
 | CP-12 | `cp12_gui_diff_tells_added_from_removed_only_by_color` | macos |
 | CP-12 | `cp12_gui_diff_tells_added_from_removed_only_by_color` | linux |
+| CP-12 | `cp12_gui_korean_word_breaks_at_the_end_of_a_line` | macos |
+| CP-12 | `cp12_gui_korean_word_breaks_at_the_end_of_a_line` | linux |
 | CP-12 | `cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read` | macos |
 | CP-12 | `cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read` | linux |
 | CP-12 | `cp12_gui_error_does_not_say_what_to_do_next` | macos |

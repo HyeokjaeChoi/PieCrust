@@ -310,7 +310,7 @@ mod tests {
     /// A line that is broken inside a word reads badly, and one that cannot break runs over the
     /// edge.
     #[test]
-    fn korean_words_stay_whole_unless_they_are_long() {
+    fn cp12_gui_korean_word_breaks_at_the_end_of_a_line() {
         let long = "가".repeat(theme::WHOLE_WORD + 1);
         let text = format!("목록에서\u{3000}다시, cargo {long} 봐요\n끝");
         let whole: Vec<_> = korean_words(&text)
