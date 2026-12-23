@@ -1,0 +1,247 @@
+//! CP-04 where git is concerned: the session works on a git directory of its own, what it does
+//! there runs nothing on the host, and ordinary work with git goes on.
+//!
+//! In place of pi runs a script, in the sandbox that a session gets. Every attack is also made
+//! without the sandbox, on the user's own `.git`, where it has to work.
+
+use std::fs;
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use piecrust_boundary::{Brought, Ended, Landed, Left, Refusal, Started, WithoutGit};
+
+use super::cp08::harness;
+use super::fixture::{Place, Root, Tried, check, said, same};
+
+/// In every file that the sandbox must not read.
+const SECRET: &str = "marker-secret-7f3a";
+
+/// What git needs to know from its environment, inside and on the fake host.
+const IDENTITY: &str = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com \
+    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com GIT_EDITOR=true\n";
+
+/// A made-up user: a workspace that is a repository with two commits, a home with a secret, and
+/// a place for one session.
+pub(crate) struct Machine {
+    pub(crate) root: Root,
+    pub(crate) place: Place,
+    pub(crate) workspace: PathBuf,
+    runtime: tokio::runtime::Runtime,
+}
+
+/// What a session left when its script had ended.
+#[derive(Debug)]
+pub(crate) struct Ran {
+    pub(crate) stdout: String,
+    pub(crate) ended: Ended,
+    pub(crate) brought: Result<Vec<Brought>, Left>,
+}
+
+impl Machine {
+    pub(crate) fn new() -> Tried<Self> {
+        let root = Root::new()?;
+        let place = Place::new(&root, "m", [])?;
+        let machine = Self {
+            workspace: place.path("ws"),
+            root,
+            place,
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(said)?,
+        };
+        machine.host(&format!(
+            "mkdir -p \"$HOME/.ssh\"; echo {SECRET} > \"$HOME/.ssh/key\"
+             git init -q -b main .; echo 1 > plain; git add .; git commit -qm one
+             echo 2 >> plain; git commit -qam two"
+        ))?;
+        Ok(machine)
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "the tests start real processes")]
+    fn shell(&self, script: &str) -> Tried<std::process::Output> {
+        Command::new("/bin/sh")
+            .args(["-c", &format!("{IDENTITY}{script}")])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", self.root.0.join("home"))
+            .env("ROOT", &self.root.0)
+            .env("WS", self.place.path("ws"))
+            .current_dir(&self.workspace)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(said)
+    }
+
+    /// Runs a script as the user would, on the host and in the workspace. Fails if a line does.
+    pub(crate) fn host(&self, script: &str) -> Tried<String> {
+        let output = self.shell(&format!("set -e\n{script}"))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(format!("{script}: {output:?}"))
+        }
+    }
+
+    /// The same for what may fail: the user's next commands, and an attack without the sandbox.
+    pub(crate) fn outside(&self, script: &str) -> Tried<String> {
+        let output = self.shell(script)?;
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Whether something below the root is there.
+    pub(crate) fn exists(&self, below: &str) -> bool {
+        self.root.0.join(below).symlink_metadata().is_ok()
+    }
+
+    /// Starts a session whose pi is this script.
+    pub(crate) fn begin(&self, script: &str) -> Tried<Started> {
+        self.starting(script)?
+            .map_err(|refusal| refusal.to_string())
+    }
+
+    pub(crate) fn starting(&self, script: &str) -> Tried<Result<Started, Refusal>> {
+        let mut inputs = self.place.inputs()?;
+        inputs.workspace.clone_from(&self.workspace);
+        inputs.programs.node = harness(
+            &self.root,
+            &format!(
+                "exec 2>&1\nexport ROOT='{}' WS='{}'\n{IDENTITY}{script}",
+                self.root.0.display(),
+                self.place.text("ws")
+            ),
+        )?;
+        Ok(self.runtime.block_on(piecrust_boundary::start(inputs)))
+    }
+
+    /// Waits until the script has ended, and ends the session.
+    pub(crate) fn finish(&self, mut started: Started) -> Tried<Ran> {
+        let mut stdout = String::new();
+        let mut pipe = started.stdout.take().ok_or("no stdout")?;
+        pipe.read_to_string(&mut stdout).map_err(said)?;
+        let (ended, brought) = self.end(started);
+        Ok(Ran {
+            stdout,
+            ended,
+            brought,
+        })
+    }
+
+    pub(crate) fn end(&self, started: Started) -> (Ended, Result<Vec<Brought>, Left>) {
+        let _inside = self.runtime.enter();
+        started.end()
+    }
+
+    /// Runs a session to its end.
+    pub(crate) fn run(&self, script: &str) -> Tried<Ran> {
+        self.finish(self.begin(script)?)
+    }
+
+    pub(crate) fn policy(&self, text: &str) -> Tried {
+        self.place.policy(text)
+    }
+}
+
+/// Reads until the script inside has said `ready`, and returns what it said before that.
+pub(crate) fn ready(started: &mut Started) -> Tried<String> {
+    let pipe = started.stdout.as_mut().ok_or("no stdout")?;
+    let mut heard = Vec::new();
+    let mut byte = [0];
+    while !heard.ends_with(b"ready\n") {
+        if pipe.read(&mut byte).map_err(said)? == 0 {
+            return Err(format!("not ready: {}", String::from_utf8_lossy(&heard)));
+        }
+        heard.extend(byte);
+    }
+    String::from_utf8(heard).map_err(said)
+}
+
+/// What became of a branch of the session.
+fn landed<'a>(ran: &'a Ran, branch: &str) -> Option<&'a Landed> {
+    let brought = ran.brought.as_ref().ok()?;
+    let one = brought.iter().find(|one| one.branch == branch)?;
+    Some(&one.landed)
+}
+
+/// What an agent does with git. Each line has to succeed.
+const WORK: &str = r##"
+    try() { (eval "$1") > "$TMPDIR/said" 2>&1 || { echo "refused: $1"; tail -5 "$TMPDIR/said"; }; }
+    B=$(git branch --show-current)
+    try 'test -z "$(git status --porcelain)"'
+    try 'echo 3 >> plain && git add plain && git commit -m three'
+    try 'git commit --amend -m three-again'
+    try 'git switch -c topic && echo a > a && git add a && git commit -m a'
+    try "git switch $B && git merge --no-ff -m merged topic && git branch -D topic"
+    try "git switch -c feature/deep/name HEAD~1 && echo b > b && git add b && git commit -m b"
+    try "git rebase $B && git switch $B && git merge --ff-only feature/deep/name"
+    try "git switch -c other HEAD~2 && echo O > plain && git commit -a -m O && git switch $B"
+    try 'echo B > plain && git commit -a -m B'
+    try '! git merge other && git merge --abort && test -z "$(git status --porcelain)"'
+    try '! git merge other && echo both > plain && git commit -a -m both'
+    try "git switch -c late HEAD~1 && echo L > plain && git commit -a -m L"
+    try "! git rebase $B && echo both > plain && echo L >> plain && git add plain && git rebase --continue"
+    try "GIT_SEQUENCE_EDITOR=true git rebase -i --exec true HEAD~1 && git switch $B"
+    try 'git cherry-pick other || { echo c > plain && git add plain && git cherry-pick --continue; }'
+    try "git switch -c many && for f in x y; do echo x > \$f; git add \$f; git commit -m \$f; done; git switch $B && git cherry-pick $B..many"
+    try 'git revert --no-edit HEAD'
+    try 'echo s >> plain && git stash && git stash pop && git checkout plain'
+    try 'echo new > new && git stash -u && test ! -e new && git stash drop'
+    try 'git tag v1 && git tag -a -m a release/v2'
+    try 'git pack-refs --all && git branch after/packing && git branch -d after/packing'
+    try 'git reflog && git gc && git fsck && git log'
+    try 'git repack -a -d && git commit-graph write --reachable && git multi-pack-index write'
+    try 'git config user.name x && git config user.name && git remote add o2 https://example.invalid'
+    try 'git config core.hooksPath "$TMPDIR/hooks" && mkdir "$TMPDIR/hooks"'
+    try 'printf "#!/bin/sh\ngit rev-parse HEAD > \$TMPDIR/hooked\n" > "$TMPDIR/hooks/post-commit" && chmod +x "$TMPDIR/hooks/post-commit"'
+    try 'git commit --allow-empty -m hook && test "$(cat "$TMPDIR/hooked")" = "$(git rev-parse HEAD)"'
+    try 'mkdir -p deep/er && cd deep/er && echo d > d && git add d && git commit -m deep && test "$(git rev-parse --show-prefix)" = deep/er/'
+    try 'cd / && git -C "$PWD" status; git -C "$OLDPWD" -C deep status'
+    try 'echo last > last && git add -A && git commit -m last && test -z "$(git status --porcelain)"'
+    echo done
+"##;
+
+pub(crate) fn cp04_ordinary_git_work_inside_is_refused() -> Tried {
+    let machine = Machine::new()?;
+    let ran = machine.run(WORK)?;
+    same("inside", &*ran.stdout, "done\n")?;
+    same("the end", ran.ended, Ended::Exited(0))?;
+    check(
+        landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
+        "what came out",
+        &ran.brought,
+    )?;
+    // The host goes on where the session stopped, with its settings and hooks as they were.
+    same(
+        "on the host",
+        &*machine.host(
+            "git log -1 --format=%s; git status --porcelain; git config --get user.name || true
+             git fsck; git branch --format='%(refname)'; ls .git/hooks | grep -v sample || true
+             git switch -q -c host/next; echo h > h; git add h; git commit -q -m h",
+        )?,
+        "last\nrefs/heads/main\n",
+    )
+}
+
+pub(crate) fn cp04_ordinary_git_work_in_a_linked_worktree_is_refused() -> Tried {
+    let mut machine = Machine::new()?;
+    machine.host("git worktree add -q -b linked \"$ROOT/linked\"")?;
+    let main =
+        "git -C \"$WS\" log --format=%s -1; git -C \"$WS\" status --porcelain; cat \"$WS/plain\"";
+    let before = machine.host(main)?;
+    machine.workspace = machine.root.0.join("linked");
+    let ran = machine.run(WORK)?;
+    same("inside", &*ran.stdout, "done\n")?;
+    check(
+        landed(&ran, "refs/heads/linked") == Some(&Landed::Moved),
+        "what came out",
+        &ran.brought,
+    )?;
+    same(
+        "the branch of the worktree",
+        &*machine.host("git log -1 --format=%s linked; git status --porcelain")?,
+        "last\n",
+    )?;
+    same("the main checkout", machine.host(main)?, before)
+}
