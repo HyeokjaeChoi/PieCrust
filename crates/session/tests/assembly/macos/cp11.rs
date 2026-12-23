@@ -13,7 +13,7 @@ use piecrust_core::{Event, Item, Session, Text, Turn, step};
 use piecrust_protocol::{Attached, MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
 use piecrust_testkit::{Block, Reply};
 
-use super::cp08::{go, harness};
+use super::cp08::harness;
 use super::fixture::{
     PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
 };
@@ -397,11 +397,12 @@ pub(crate) fn cp11_process_of_another_build_is_not_noticed() -> Tried {
 const BURST: usize = 500;
 
 /// Gives the home a harness that counts aloud, each number in a write of its own, and waits for
-/// [`go`] before each burst. After `quiet` it takes a prompt, says one last thing and rests.
+/// a word on the named pipe `go` before each burst. After `quiet` it takes a prompt, says one last
+/// thing and rests.
 fn counting(home: &Home, root: &Root) -> Tried {
     named_pipe(&home.place.path("ws/go"))?;
     let script = r#"say() { echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"'"$1"'"}'; }
-        i=0; while read -r word < go && [ "$word" != quiet ]; do
+        i=0; exec 3< go; while read -r word <&3 && [ "$word" != quiet ]; do
             for _ in $(seq BURST); do i=$((i + 1)); say $i; done
         done
         read -r prompt
@@ -419,9 +420,16 @@ fn counting(home: &Home, root: &Root) -> Tried {
 /// Reads more messages than any UI may be behind, with all that the system and the client keep of
 /// a connection. Then the counting is over.
 fn read_past_the_limit(home: &Home, raw: &mut Raw) -> Tried {
+    // Open for both, so that no opening waits for the other side and no word is lost.
+    let go = home.place.path("ws/go");
+    let mut go = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(go)
+        .map_err(said)?;
     let (mut messages, mut number) = (0, 0);
     while messages < 6000 {
-        go(home)?;
+        go.write_all(b"go\n").map_err(said)?;
         number += BURST;
         let last = Event::Notice(number.to_string());
         loop {
@@ -434,7 +442,7 @@ fn read_past_the_limit(home: &Home, raw: &mut Raw) -> Tried {
             }
         }
     }
-    fs::write(home.place.path("ws/go"), "quiet\n").map_err(said)
+    go.write_all(b"quiet\n").map_err(said)
 }
 
 pub(crate) fn cp11_ui_that_does_not_read_holds_the_session() -> Tried {
