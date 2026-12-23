@@ -14,7 +14,7 @@ use crate::shared::text::{indent, paint, row, wrap};
 use crate::shared::{Reply, keys, theme};
 
 pub(crate) const ENTRY: Entry = Entry {
-    names: ["환경", "environment"],
+    names: ["실행 환경", "environment"],
     key: Some(keys::ENVIRONMENT),
     about: "샌드박스가 여는 곳",
     does: Does::Open(|| Box::<Page>::default()),

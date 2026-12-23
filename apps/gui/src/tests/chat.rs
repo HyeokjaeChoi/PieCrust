@@ -144,7 +144,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     };
     ui.write("/");
     let all = [
-        "세션 목록",
+        "세션",
         "바뀐 내용",
         "실행 환경",
         "파일",

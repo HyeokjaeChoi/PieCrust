@@ -77,24 +77,38 @@ pub fn offers<'own, 'a, T: Own>(
         let name = command.name.as_str();
         fits(name) && named(own, name).is_none()
     });
-    let own = own.iter().filter(|own| own.names().into_iter().any(fits));
+    let own = own.iter().filter(|own| names(*own).any(fits));
     let mut offers: Vec<_> = own
         .map(Offer::Own)
         .chain(prompts.map(Offer::Prompt))
         .collect();
     // Whoever writes a whole name means that one.
     offers.sort_by_key(|offer| match offer {
-        Offer::Own(own) => !own.names().into_iter().any(|name| strokes(name) == typed),
+        Offer::Own(own) => !names(*own).any(|name| strokes(name) == typed),
         Offer::Prompt(command) => strokes(command.name.as_str()) != typed,
     });
     offers
+}
+
+/// Also what a panel was called before, for those who are used to it.
+fn names(own: &impl Own) -> impl Iterator<Item = &'static str> {
+    const BEFORE: [(&str, &str); 3] = [
+        ("바뀐 내용", "변경"),
+        ("세션", "세션 목록"),
+        ("실행 환경", "환경"),
+    ];
+    let names = own.names();
+    let before = BEFORE
+        .into_iter()
+        .filter(move |(now, _)| names.contains(now));
+    names.into_iter().chain(before.map(|(_, before)| before))
 }
 
 /// None of the harness can take the name of one of these.
 fn named<'a, T: Own>(own: &'a [T], name: &str) -> Option<&'a T> {
     let name = strokes(name);
     own.iter()
-        .find(|own| own.names().into_iter().any(|own| strokes(own) == name))
+        .find(|own| names(*own).any(|own| strokes(own) == name))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -260,6 +274,8 @@ mod tests {
         // One of ours, whatever the harness calls the same.
         assert_eq!(means("/new"), Meaning::Own(&OWN[2]));
         assert_eq!(means("/HELP \n"), Meaning::Own(&OWN[3]));
+        // Its name of before.
+        assert_eq!(means("/환경"), Meaning::Own(&OWN[0]));
         for prompt in [
             "",
             "new",

@@ -8,8 +8,8 @@ use crate::shared::keys;
 use crate::shared::menu::{Does, Entry};
 
 pub(crate) const ENTRY: Entry = Entry {
-    names: ["변경", "diff"],
+    names: ["바뀐 내용", "diff"],
     key: Some(keys::DIFF),
-    about: "바뀐 내용 보기",
+    about: "파일마다 바뀐 줄",
     does: Does::Open(|| Box::<model::Diff>::default()),
 };

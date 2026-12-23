@@ -142,7 +142,7 @@ fn cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation() {
     assert_eq!(opened(&ui).len(), 3);
 
     let mut ui = Ui::after(SMALL, fixtures::short_session());
-    ui.click("button", "세션 목록");
+    ui.click("button", "세션");
     ui.update(problem("세션 목록을 읽지 못했습니다: 권한 없음"));
     assert!(ui.shows("아직 없습니다. 다시 읽기를"));
     ui.sent();

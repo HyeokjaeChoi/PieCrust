@@ -498,7 +498,7 @@ fn cp12_gui_panel_does_not_follow_its_icon_or_its_edge() {
         }
         panic!("{name}");
     };
-    reach("세션 목록 너비");
+    reach("세션 너비");
     ui.press(Key::Right);
     assert!(page(&ui).0 > left);
     ui.press(Key::Left);
@@ -506,14 +506,14 @@ fn cp12_gui_panel_does_not_follow_its_icon_or_its_edge() {
     // The same icon closes it.
     ui.click("button", "바뀐 내용");
     assert_eq!(page(&ui), (left, right));
-    ui.click("button", "세션 목록");
+    ui.click("button", "세션");
     assert!(page(&ui).0 < left);
 
     // Another session waits. The icon says so while the list is closed.
     let mut waiting = sessions();
     waiting[0].approvals = 1;
     ui.update(Update::Sessions(waiting));
-    ui.click("button", "세션 목록, 승인 대기 1");
+    ui.click("button", "세션, 승인 대기 1");
     assert_eq!(page(&ui).0, left);
 }
 
@@ -533,7 +533,7 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
         reached.push(focused.accessible_name.unwrap_or_default());
     }
     for name in [
-        "세션 목록",
+        "세션",
         "파서를 고쳐 줘, 실행 중, 5분 전",
         "더 보기",
         "바뀐 내용, 파일 3개",
@@ -544,7 +544,7 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
         "작업 3단계, 실패 1",
         "새 세션",
         "바뀐 줄",
-        "세션 목록 너비",
+        "세션 너비",
         "바뀐 내용 너비",
     ] {
         assert!(reached.contains(&name.into()), "{name}: {reached:#?}");

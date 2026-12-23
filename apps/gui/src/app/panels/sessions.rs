@@ -6,7 +6,7 @@ use crate::shared::kit::{SIDEBAR, Sign};
 pub(super) const PANEL: Panel = Panel {
     id: "sessions",
     side: Side::Left,
-    name: "세션 목록",
+    name: "세션",
     icon: &SIDEBAR,
     key: ("B", false),
     width: (208.0, 256.0, 400.0),
