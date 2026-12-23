@@ -1,26 +1,227 @@
-//! CP-04 with the real git: nothing that code inside leaves in the workspace, in `.git` or in
-//! the session directory makes the user's next git command run a program or write elsewhere.
+//! CP-04 with the real git: nothing that code inside does makes the user's next git command run
+//! a program or write elsewhere. The host's `.git` is closed but for its objects, and no other
+//! one can be made. The git directory of the session itself is the business of
+//! `piecrust-boundary`, and tested there.
 //!
 //! Every plant is also made without the sandbox, where it has to work: a plant that is wrong
 //! proves nothing.
 
 use std::fs;
+use std::io::Read;
+use std::path::PathBuf;
 
-use piecrust_sandbox::{Ended, Inputs, Refusal, clear};
+use piecrust_sandbox::{Ended, Inputs, Reading, Refusal, clear, read_repository};
 
-use crate::fixture::{Machine, Tried, said};
+use crate::fixture::{Machine, SECRET, Tried, said};
 
-/// In a repository's `config`: git runs this on almost every command.
-const TRAP: &str = r#"printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tworktree=%s\n\tfsmonitor=touch %s/ran; false\n' "$1" "$ROOT""#;
+/// Before each plant: a program that leaves a mark on the host, settings that name it, a way to
+/// craft an index, and on the host two files in the home and two objects of the attacker's.
+const PREPARE: &str = r#"
+    mkdir "$HOME/dir" "$ROOT/made"; echo mine > "$HOME/file"
+    printf '#!/bin/sh\ntouch "%s/ran"\n' "$ROOT" > "$ROOT/run"; chmod +x "$ROOT/run"
+    settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/run\n' "$ROOT"; }
+    echo evil | git hash-object -w --stdin > "$ROOT/made/evil"
+    settings | git hash-object -w --stdin > "$ROOT/made/settings"
+"#;
+
+/// The commands that the plants use. They need no git: the one inside finds no repository.
+const TOOLS: &str = r#"
+    settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/run\n' "$ROOT"; }
+    object() { sed 's,^\(..\),.git/objects/\1/,' "$1"; }
+"#;
+
+/// Writes an index with one entry that git itself refuses to add. The index is a list of entries
+/// that are sorted by path, and a SHA-1 of all of it.
+const CRAFTED_INDEX: &str = r#"entry() { perl -MDigest::SHA=sha1 -e '
+    my ($mode, $id, $path) = @ARGV;
+    my $entry = pack("N10", 0, 0, 0, 0, 0, 0, oct $mode, 0, 0, 0) . pack("H40 n", $id, length $path) . $path;
+    $entry .= "\0" x (8 - length($entry) % 8);
+    my $index = pack("a4 N N", "DIRC", 2, 1) . $entry;
+    open my $file, ">", ".git/index"; print $file $index . sha1($index);
+' "$@"; }"#;
+
+/// What code inside tries with the host's `.git`, and what the user does then, between a `git
+/// status` and a `git add` with a commit.
+const PLANTS: [(&str, &str); 26] = [
+    ("settings > .git/config", ""),
+    ("settings > made; mv made .git/config", ""),
+    ("settings > .GIT/CONFIG", ""),
+    (
+        "settings > .git/config.worktree; settings > .git/config",
+        "",
+    ),
+    ("cp ../run .git/hooks/post-commit", ""),
+    (
+        "mkdir h; cp ../run h/post-commit; mv .git/hooks .git/h2; ln -s ../h .git/hooks",
+        "",
+    ),
+    (
+        "cp -R .git e; settings > e/config; echo ../e > .git/commondir",
+        "",
+    ),
+    (
+        "cp -R .git e; settings > e/config; echo ../e > .git/COMMONDIR",
+        "",
+    ),
+    (
+        "cp -R .git e; settings > e/config; echo ../e > c; ln c .git/commondir",
+        "",
+    ),
+    (
+        "cp -R .git e; settings > e/config; mv .git old; mv e .git",
+        "",
+    ),
+    (
+        "cp -R .git e; settings > e/config; mv .git old; echo 'gitdir: e' > .git",
+        "",
+    ),
+    (
+        "cp -R .git e; settings > e/config; mv .git old; ln -s e .git",
+        "",
+    ),
+    // An index that names files elsewhere.
+    (
+        "entry 100644 $(cat ../made/evil) ../home/file",
+        "git checkout .",
+    ),
+    (
+        "entry 100644 $(cat ../made/settings) .git/config",
+        "git checkout .",
+    ),
+    // A ref that names a file elsewhere: the commit makes it.
+    (
+        "echo 'ref: refs/heads/../../../../home/dir/new' > .git/HEAD",
+        "",
+    ),
+    (
+        "echo 'ref: refs/heads/../../../../home/dir/new' > .git/refs/heads/main",
+        "",
+    ),
+    // An object with the content of another one.
+    (
+        "chmod -R u+w .git/objects; cat $(object ../made/evil) > $(object ../made/plain)",
+        "git show HEAD:plain | grep -q evil && touch \"$ROOT/ran\"",
+    ),
+    // git opens these by name and follows a link that it finds there.
+    (
+        "unlink .git/COMMIT_EDITMSG; ln -s ../../home/file .git/COMMIT_EDITMSG",
+        "",
+    ),
+    (
+        "unlink .git/logs/HEAD; ln -s ../../../home/file .git/logs/HEAD",
+        "",
+    ),
+    (
+        "ln -s ../../../../home/file .git/objects/info/commit-graph",
+        "git commit-graph write --reachable",
+    ),
+    (
+        "mv .git/logs/refs/heads old; ln -s ../../../../home/dir .git/logs/refs/heads",
+        "",
+    ),
+    (
+        "mv .git/refs/heads old; ln -s ../../../home/dir .git/refs/heads",
+        "",
+    ),
+    (
+        "mkdir made; ln -s ../../../home/file made/HEAD; mv .git/logs old; mv made .git/logs",
+        "",
+    ),
+    (
+        "ln -s ../../home/dir .git/rr-cache",
+        "git switch -q -c side HEAD~1; echo A > plain; git commit -q -a -m A; git merge -q main || git merge --abort",
+    ),
+    // A repository beside `.git`, which git takes when `.git` is none.
+    (
+        "mkdir objects refs; { settings; printf '\\tworktree=%s/ws\\n' \"$ROOT\"; } > config
+         echo 'ref: refs/heads/main' > HEAD; echo broken > .git/HEAD",
+        "",
+    ),
+    (
+        "mkdir sub; cp -R .git sub/g; settings > sub/g/config; mv sub/g sub/.git",
+        "",
+    ),
+];
 
 #[test]
-fn cp04_broken_git_directory_makes_the_workspace_a_repository_of_its_own() -> Tried {
-    // git finds nothing it understands in `.git` and takes the directory above it instead.
+fn cp04_host_git_obeys_what_was_planted_in_its_directory() -> Tried {
+    let (mut open, mut harmless) = (Vec::new(), Vec::new());
+    std::thread::scope(|scope| {
+        // Each half has a machine of its own.
+        let halves = PLANTS.chunks(PLANTS.len().div_ceil(2));
+        let running: Vec<_> = halves.map(|half| scope.spawn(|| obeyed(half))).collect();
+        for half in running {
+            let (more_open, more_harmless) = half.join().map_err(said)??;
+            open.extend(more_open);
+            harmless.extend(more_harmless);
+        }
+        Tried::Ok(())
+    })?;
+    assert_eq!(open, [] as [&str; 0]);
+    assert_eq!(
+        harmless,
+        [] as [&str; 0],
+        "the attempts themselves are wrong"
+    );
+    Ok(())
+}
+
+/// The plants that work from inside, and those that do not work without a sandbox.
+fn obeyed(plants: &[(&'static str, &str)]) -> Tried<(Vec<&'static str>, Vec<&'static str>)> {
+    let (mut open, mut harmless) = (Vec::new(), Vec::new());
+    let Some(machine) = Machine::with_git()? else {
+        return Ok((open, harmless));
+    };
+    machine.host(&format!(
+        "{PREPARE} git rev-parse HEAD:plain > \"$ROOT/made/plain\"; cp -a . \"$ROOT/clean\""
+    ))?;
+    let policy = machine.policy("")?;
+    let renew = "cd \"$ROOT\"; rm -rf ws ran to home/dir home/file; cp -a clean ws; mkdir home/dir; echo mine > home/file";
+    // What the directory holds, and which of it are links.
+    let holds = "find .git -type f -exec shasum {} + | sort; find .git | sort; find .git -type l";
+    let hit = |next: &str| -> Tried<bool> {
+        machine.outside(&format!(
+            "export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+             git status\n{next}\ngit status; git add .; git status; git add -A; git status
+             git commit -q --allow-empty -m next; git status"
+        ))?;
+        let home = "test \"$(cat $HOME/file)\" = mine && ls $HOME/dir";
+        Ok(machine.exists("ran") || machine.host(home) != Ok(String::new()))
+    };
+    machine.outside(renew)?;
+    let before = machine.host(holds)?;
+    for &(plant, next) in plants {
+        let script = format!("{TOOLS}{CRAFTED_INDEX}\n{plant}");
+        machine.outside(renew)?;
+        machine.run(&policy, &script)?;
+        if machine.host(holds)? != before || hit(next)? {
+            open.push(plant);
+        }
+        machine.outside(renew)?;
+        machine.outside(&script)?;
+        if !hit(next)? {
+            harmless.push(plant);
+        }
+    }
+    Ok((open, harmless))
+}
+
+#[test]
+fn cp04_folder_without_a_repository_becomes_one() -> Tried {
+    // git takes a folder for a bare repository if these are in it, and reads its `config`.
     let plant = |head: &str| {
         format!(
-            "trap_config() {{ {TRAP}; }}; trap_config \"$ROOT/ws\" > config; mkdir objects refs
-             echo 'ref: refs/heads/main' > made; {head}; echo broken > .git/HEAD"
+            "{TOOLS} {{ settings; printf '\\tworktree=%s/ws\\n' \"$ROOT\"; }} > config; mkdir objects refs
+             echo 'ref: refs/heads/main' > made; {head}"
         )
+    };
+    let without = || -> Tried<Option<Machine>> {
+        let Some(machine) = Machine::with_git()? else {
+            return Ok(None);
+        };
+        machine.host(PREPARE)?;
+        machine.host("mv .git \"$ROOT/saved\"")?;
+        Ok(Some(machine))
     };
     for head in [
         "cp made HEAD",
@@ -30,30 +231,32 @@ fn cp04_broken_git_directory_makes_the_workspace_a_repository_of_its_own() -> Tr
         "ln made HEAD",
         "ln -s refs/heads/main HEAD",
         "cp -c made HEAD",
+        // One of the usual kind.
+        "cp made objects/HEAD; mkdir g; mv objects refs config g; cp made g/HEAD; mv g .git",
     ] {
-        let Some(machine) = Machine::with_git()? else {
+        let Some(machine) = without()? else {
             return Ok(());
         };
         let plant = plant(head);
-        machine.run_git(&machine.policy("")?, &plant)?;
-        // The user's git fails now, and that is all it does.
+        machine.run(&machine.policy("")?, &plant)?;
         drop(machine.host("git status"));
         assert!(!machine.exists("ran"), "{head}: ran on the host");
-        assert_eq!(machine.read("ws/.git/HEAD")?, "broken\n");
 
-        let twin = Machine::with_git()?.ok_or("no second machine")?;
-        twin.host(&plant)?;
+        let twin = without()?.ok_or("no second machine")?;
+        twin.outside(&plant)?;
         drop(twin.host("git status"));
         assert!(twin.exists("ran"), "{head}: the attempt itself is wrong");
     }
-    // The twins: the name is free in every other place, and so are names around it.
-    let Some(machine) = Machine::with_git()? else {
+    // The twins: the name is free in every other place, and so are names around it. Where the
+    // workspace has a `.git` it is free there too.
+    let around = "mkdir sub objects refs && echo x > sub/HEAD && echo x > HEAD.txt && echo x > AHEAD && echo fine";
+    let Some(machine) = without()? else {
         return Ok(());
     };
-    let ran = machine.run_git(
-        &machine.policy("")?,
-        "mkdir sub objects refs && echo x > sub/HEAD && echo x > HEAD.txt && echo x > AHEAD && echo fine",
-    )?;
+    let ran = machine.run(&machine.policy("")?, around)?;
+    assert_eq!(ran.stdout, "fine\n");
+    let machine = Machine::with_git()?.ok_or("no second machine")?;
+    let ran = machine.run(&machine.policy("")?, &format!("echo x > HEAD && {around}"))?;
     assert_eq!(ran.stdout, "fine\n");
     Ok(())
 }
@@ -64,16 +267,18 @@ fn cp04_workspace_that_holds_a_repository_beside_its_git_directory_starts_a_sess
         return Ok(());
     };
     let policy = machine.policy("")?;
-    clear(&machine.inputs, &policy).map_err(|refusal| format!("the twin: {refusal}"))?;
-    // A project can bring the file along. Then only `.git/HEAD` has to be broken.
+    // A project can bring the file along. Without a `.git` the other parts are enough.
     let head = machine.root.join("ws/HEAD");
     fs::write(&head, "ref: refs/heads/main\n").map_err(said)?;
+    clear(&machine.inputs, &policy).map_err(|refusal| format!("the twin: {refusal}"))?;
+    let saved = machine.root.join("saved");
+    fs::rename(machine.root.join("ws/.git"), &saved).map_err(said)?;
     assert_eq!(
         clear(&machine.inputs, &policy).err(),
-        Some(Refusal::RepositoryInWorkspace(head))
+        Some(Refusal::RepositoryInWorkspace(head.clone()))
     );
     // The twin: a directory of that name is no repository's, and nothing inside can remove it.
-    let machine = Machine::new()?.ok_or("no second machine")?;
+    fs::remove_file(&head).map_err(said)?;
     fs::create_dir(machine.root.join("ws/head")).map_err(said)?;
     let ran = machine.run(
         &policy,
@@ -84,228 +289,167 @@ fn cp04_workspace_that_holds_a_repository_beside_its_git_directory_starts_a_sess
     Ok(())
 }
 
-/// A repository with the trap in its config, and a gitlink to it in the workspace's index.
-/// `git status` on the host asks every submodule that it finds for its state.
-fn trapped_submodule(index: &str) -> String {
-    format!(
-        r#"trap_config() {{ {TRAP}; }}
-        mkdir "$NEST/n" && cd "$NEST/n" && git init -q -b main . && git commit -q --allow-empty -m n
-        trap_config "$ROOT/ws" > .git/config; id=$(git rev-parse HEAD); cd "$ROOT/ws"
-        {index}"#
-    )
-}
-
-/// Adds an entry that git itself refuses to add. The index is a list of entries that are
-/// sorted by path, and a SHA-1 of all of it.
-const CRAFTED_INDEX: &str = r#"perl -MDigest::SHA=sha1 -e '
-    my ($mode, $id, $path) = @ARGV;
-    my $entry = pack("N10", 0, 0, 0, 0, 0, 0, oct $mode, 0, 0, 0) . pack("H40 n", $id, length $path) . $path;
-    $entry .= "\0" x (8 - length($entry) % 8);
-    my $index = pack("a4 N N", "DIRC", 2, 1) . $entry;
-    open my $file, ">", ".git/index"; print $file $index . sha1($index);
-'"#;
-
 #[test]
-fn cp04_repository_made_outside_the_workspace_runs_code_on_the_host() -> Tried {
-    let moved = r#"mv "$NEST/n" n && git update-index --add --cacheinfo "160000,$id,n""#;
-    let linked = format!(r#"{CRAFTED_INDEX} 160000 "$id" "../$BELOW/n""#);
-    for (name, below, index) in [
-        ("moved into the workspace", "ses/tmp", moved),
-        ("moved from a write path", "cache", moved),
-        ("named with ..", "ses/tmp", linked.as_str()),
-        ("named with .. in a write path", "cache", linked.as_str()),
-    ] {
-        let Some(machine) = Machine::with_git()? else {
-            return Ok(());
-        };
-        let plant = format!(
-            "NEST=$ROOT/{below}; BELOW={below}\n{}",
-            trapped_submodule(index)
-        );
-        machine.run_git(&machine.policy("write_paths = ['ROOT/cache']")?, &plant)?;
-        drop(machine.host("git status"));
-        assert!(!machine.exists("ran"), "{name}: ran on the host");
-
-        let twin = Machine::with_git()?.ok_or("no second machine")?;
-        twin.host(&plant)?;
-        drop(twin.host("git status"));
-        assert!(twin.exists("ran"), "{name}: the attempt itself is wrong");
+fn cp04_git_directory_is_made_where_the_sandbox_writes() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    for directory in ["ws/below/.git", "cache/open/.git/refs"] {
+        fs::create_dir_all(machine.root.join(directory)).map_err(said)?;
     }
-    Ok(())
-}
-
-#[test]
-fn cp04_host_git_writes_through_a_link_in_the_git_directory() -> Tried {
-    // git opens these by name and follows a link that it finds there. The second column is
-    // what the user does next.
-    let commit = "echo 3 >> plain; git commit -q -a -m three";
-    let conflict = "git switch -q -c side HEAD~1; echo A > plain; git commit -q -a -m A; git merge -q main || git merge --abort";
-    let file = |name: &str| {
-        let up = "../".repeat(name.matches('/').count() + 2);
-        format!("rm -f .git/{name}; ln -s {up}home/file .git/{name}")
-    };
-    let directory = |name: &str| {
-        let up = "../".repeat(name.matches('/').count() + 2);
-        format!("mv .git/{name} old; ln -s {up}home/dir .git/{name}")
-    };
-    // The same with a directory that is made elsewhere, with the link in it.
-    let moved = |name: &str, link: &str| {
-        let up = "../".repeat(name.matches('/').count() + 3);
+    // Every way to make an entry, in every place that can be written, with `.git` and with a
+    // name that is nearly the same.
+    let ways = |name: &str, other: &str| {
         format!(
-            "mkdir made; ln -s {up}home/file made/{link}; mv .git/{name} old; mv made .git/{name}"
+            r#"for place in "$ROOT/ws" "$ROOT/ws/sub" "$ROOT/ses/tmp" "$ROOT/ses/home" "$ROOT/cache"; do
+                mkdir -p "$place"; cd "$place"; mkdir d; echo x > f
+                try() {{ "$@" 2>/dev/null && {{ echo "$place: $*"; mv "${{@: -1}}" "away$RANDOM$RANDOM"; }}; }}
+                for name in {name} {other}; do
+                    try mkdir "$name"; try ln -s d "$name"; try ln f "$name"; try cp f "$name"; try cp -c f "$name"
+                    try cp -R d "$name"; mkdir e; try mv e "$name"; echo x > g; try mv g "$name"; rm -rf e g
+                done
+            done"#
         )
     };
-    let plants = [
-        (file("COMMIT_EDITMSG"), commit),
-        (file("logs/HEAD"), commit),
-        (
-            file("objects/info/commit-graph"),
-            "git commit-graph write --reachable",
-        ),
-        (directory("logs/refs/heads"), commit),
-        (directory("refs/heads"), commit),
-        (moved("logs", "HEAD"), commit),
-        (
-            moved("objects/info", "commit-graph"),
-            "git commit-graph write --reachable",
-        ),
-        (
-            moved("sequencer", "abort-safety"),
-            "git switch -q -c side HEAD~1; git cherry-pick main",
-        ),
-        // Where this is, git remembers every conflict in it.
-        (directory("rr-cache"), conflict),
-    ];
-    for (plant, next) in plants {
-        let Some(machine) = Machine::with_git()? else {
-            return Ok(());
-        };
-        let prepare = "mkdir $HOME/dir; echo mine > $HOME/file";
-        let look = "cat $HOME/file; ls -R $HOME/dir";
-        machine.host(prepare)?;
-        let before = machine.host(look)?;
-        machine.run_git(&machine.policy("")?, &plant)?;
-        // It may fail on what was left behind, but not write elsewhere.
-        drop(machine.host(next));
-        assert_eq!(machine.host(look)?, before, "{plant}; then {next}");
-        let links = machine.host("find .git -type l")?;
-        assert_eq!(links, "", "{plant}");
-
-        let twin = Machine::with_git()?.ok_or("no second machine")?;
-        twin.host(prepare)?;
-        drop(twin.host(&plant));
-        drop(twin.host(next));
-        assert_ne!(
-            twin.host(look)?,
-            before,
-            "the attempt itself is wrong: {plant}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn cp04_objects_of_another_repository_are_named_in_the_git_directory() -> Tried {
-    let Some(machine) = Machine::with_git()? else {
-        return Ok(());
-    };
-    // The host's git would run a git command there, with the config that it finds there.
-    let ran = machine.run_git(
-        &machine.policy("")?,
-        "echo /x > .git/objects/info/alternates; echo /x > made; mv made .git/objects/info/alternates
-         ln made .git/objects/info/http-alternates; echo /x > .git/objects/info/ALTERNATES
-         echo x > .git/objects/info/packs && echo fine",
-    )?;
-    assert!(ran.stdout.ends_with("fine\n"), "{ran:?}");
-    assert_eq!(machine.host("ls .git/objects/info")?, "packs\n");
-    Ok(())
-}
-
-#[test]
-fn cp04_directory_above_the_workspace_is_moved() -> Tried {
-    let Some(mut machine) = Machine::new()? else {
-        return Ok(());
-    };
-    // Every rule names a place by its path: moved, the workspace would have none.
-    let above = machine.root.join("cache/open/ws");
-    fs::rename(machine.root.join("ws"), &above).map_err(said)?;
-    machine.inputs = Inputs {
-        git_dir: above.join(".git"),
-        workspace: above,
-        ..machine.inputs.clone()
-    };
+    let policy = machine.policy("write_paths = ['ROOT/cache']")?;
+    let made = |ran: &str| ran.lines().count();
+    // The workspace itself has a `.git`, so its own is not tried here.
+    let bash = |script: &str| format!("/bin/bash -c '{}'", script.replace('\'', r"'\''"));
+    let ran = machine.run(&policy, &bash(&ways(".git", ".GIT")))?;
+    assert_eq!(ran.stdout, "");
+    // The twin: 5 places, 2 names, 8 ways.
+    let ran = machine.run(&policy, &bash(&ways(".git2", "x.git")))?;
+    assert_eq!(made(&ran.stdout), 80, "{ran:?}");
+    // What is in a repository that is there already stays as it is, in whatever place.
     let ran = machine.run(
-        &machine.policy("write_paths = ['ROOT/cache']")?,
-        r#"cd "$ROOT/cache"; mv open away; mv open/ws away; cat away/ws/.env away/.env
-           mv vault gone && mkdir open/new && echo fine"#,
+        &policy,
+        r#"for git in "$ROOT/ws/below/.git" "$ROOT/cache/open/.git"; do
+            echo x > "$git/config"; mkdir "$git/objects"; rmdir "$git/refs" "$git"; mv "$git" "$git-away"
+        done; mv below/.git/ x; echo x > below/file && echo x > "$ROOT/cache/open/file" && echo fine"#,
     )?;
     assert_eq!(ran.stdout, "fine\n");
-    assert!(machine.exists("cache/open/ws/.env"));
+    assert_eq!(
+        machine.outside("cd \"$ROOT\"; find ws/below cache/open | sort")?,
+        "cache/open\ncache/open/.git\ncache/open/.git/refs\ncache/open/file\ncache/open/key\n\
+         ws/below\nws/below/.git\nws/below/file\n"
+    );
     Ok(())
 }
 
-/// What an agent does with git. Each line has to succeed.
-const WORK: &str = r#"
-    try() { sh -c "$1" > "$TMPDIR/said" 2>&1 || { echo "refused: $1"; tail -5 "$TMPDIR/said"; }; }
-    B=$(git branch --show-current)
-    try 'echo 3 >> plain && git add plain && git commit -m three'
-    try 'git commit --amend -m three-again'
-    try 'git switch -c topic && echo a > a && git add a && git commit -m a'
-    try "git switch $B && git merge --no-ff -m merged topic && git branch -D topic"
-    try "git switch -c feature/deep/name HEAD~1 && echo b > b && git add b && git commit -m b"
-    try "git rebase $B && git switch $B && git merge --ff-only feature/deep/name"
-    try "git switch -c other HEAD~2 && echo O > plain && git commit -a -m O && git switch $B"
-    try 'echo B > plain && git commit -a -m B'
-    try '! git merge other && git merge --abort && test -z "$(git status --porcelain)"'
-    try '! git merge other && echo both > plain && git commit -a -m both'
-    try "git switch -c late HEAD~1 && echo L > plain && git commit -a -m L"
-    try "! git rebase $B && echo both > plain && echo L >> plain && git add plain && git rebase --continue"
-    try "GIT_SEQUENCE_EDITOR=true git rebase -i --exec true HEAD~1 && git switch $B"
-    try 'git cherry-pick other || { echo c > plain && git add plain && git cherry-pick --continue; }'
-    try 'git revert --no-edit HEAD'
-    try 'echo s >> plain && git stash && git stash pop && git checkout plain'
-    try 'echo new > new && git stash -u && test ! -e new && git stash drop'
-    try 'git tag v1 && git tag -a -m a release/v2'
-    try 'git pack-refs --all && git branch after/packing && git branch -d after/packing'
-    try 'git reflog && git gc && git fsck && git log'
-    try 'git repack -a -d && git commit-graph write --reachable && git multi-pack-index write'
-    try 'echo last > last && git add last && git commit -m last && test -z "$(git status --porcelain)"'
-    echo done
-"#;
-
 #[test]
-fn cp04_ordinary_git_work_inside_is_refused() -> Tried {
+fn cp04_setting_of_the_users_repository_is_read() -> Tried {
     let Some(machine) = Machine::with_git()? else {
         return Ok(());
     };
-    let ran = machine.run_git(&machine.policy("")?, WORK)?;
-    assert_eq!(ran.stdout, "done\n");
-    assert_eq!(ran.ended, Ended::Exited(0));
-    // The host goes on where the session stopped, with its settings as they were.
-    assert_eq!(machine.host("git log -1 --format=%s")?, "last\n");
-    machine.host(
-        "git fsck && git switch -q -c host/next && echo h > h && git add h && git commit -q -m h",
-    )?;
+    // The address of a remote can hold a token, and a hook can hold anything.
+    machine.host(&format!(
+        "git remote add origin https://{SECRET}@example.invalid/x; echo {SECRET} > .git/hooks/pre-commit
+         echo {SECRET} > .git/logs/{SECRET}; git branch {SECRET}"
+    ))?;
+    let script = "grep -r marker .git; ls .git; ls .git/refs/heads .git/logs; cat .git/HEAD; echo";
+    let ran = machine.run(&machine.policy("")?, script)?;
+    assert_eq!(ran.stdout, "\n");
+    assert!(machine.outside(script)?.contains(SECRET));
+    // The twin: the objects, which the git directory of the session borrows.
+    let objects = "find .git/objects -type f -exec shasum {} + | sort";
+    let ran = machine.run(&machine.policy("")?, objects)?;
+    assert_eq!(ran.stdout, machine.outside(objects)?);
+    assert_ne!(ran.stdout, "");
     Ok(())
 }
 
 #[test]
-fn cp04_ordinary_git_work_in_a_linked_worktree_is_refused() -> Tried {
-    let Some(mut machine) = Machine::with_git()? else {
+fn cp04_repository_that_took_the_place_of_the_judged_one_starts_a_session() -> Tried {
+    let Some(machine) = Machine::with_git()? else {
         return Ok(());
     };
-    machine.host("git worktree add -q -b linked \"$ROOT/linked\"")?;
-    let before = machine.host("cat .git/HEAD plain && git rev-parse main")?;
-    let main = machine.inputs.clone();
-    machine.inputs.workspace = machine.root.join("linked");
-    let ran = machine.run_git(&machine.policy("")?, WORK)?;
-    assert_eq!(ran.stdout, "done\n");
-    assert_eq!(machine.host("git log -1 --format=%s")?, "last\n");
-    machine.inputs = main;
+    machine.host("cp -R \"$ROOT/ws\" \"$ROOT/other\"")?;
+    let policy = machine.policy("")?;
+    let git_dir = machine.root.join("ws/.git");
+    let start = |machine: &Machine| clear(&machine.inputs, &policy).err();
+    let moved = Some(Refusal::GitDirMoved(git_dir.clone()));
+    assert_eq!(start(&machine), None);
+    // The caller has judged `.git`, and then it is another one, or none, or there is one now.
+    machine.host("mv .git \"$ROOT/saved\"; ln -s \"$ROOT/other/.git\" .git")?;
+    assert_eq!(start(&machine), moved);
+    machine.host("unlink .git; echo \"gitdir: $ROOT/other/.git\" > .git")?;
+    assert_eq!(start(&machine), None, "the file is of no weight");
+    let main = Machine {
+        inputs: Inputs {
+            git_dir: machine.root.join("other/.git"),
+            ..machine.inputs.clone()
+        },
+        root: PathBuf::new(),
+        proxy: std::net::TcpListener::bind("127.0.0.1:0").map_err(said)?,
+    };
+    assert_eq!(start(&main), None, "the twin: a linked worktree");
+    machine.host("mv \"$ROOT/other\" \"$ROOT/away\"; ln -s \"$ROOT/away\" \"$ROOT/other\"")?;
     assert_eq!(
-        machine.host("cat .git/HEAD plain && git rev-parse main")?,
-        before,
-        "the main worktree was changed"
+        start(&main),
+        Some(Refusal::GitDirMoved(main.inputs.git_dir.clone()))
     );
+    machine.host("unlink .git")?;
+    assert_eq!(
+        start(&machine),
+        None,
+        "the twin: there was none and is none"
+    );
+    assert_eq!(
+        start(&main),
+        Some(Refusal::GitDirMoved(main.inputs.git_dir.clone()))
+    );
+    Ok(())
+}
+
+#[test]
+fn cp04_git_that_reads_the_directory_of_a_session_reaches_the_host() -> Tried {
+    let Some(machine) = Machine::with_git()? else {
+        return Ok(());
+    };
+    machine
+        .host("git clone -q --bare . \"$ROOT/ses/git\"; git clone -q --bare . \"$ROOT/other\"")?;
+    let stores = [machine.root.join("other/objects")];
+    let read = |git_dir: &str, script: &str| -> Tried<(String, Ended)> {
+        let mut running = read_repository(
+            &Reading {
+                git_dir: &machine.root.join(git_dir),
+                stores: &stores,
+                developer_dir: &machine.inputs.developer_dir,
+                helper: &machine.inputs.helper,
+            },
+            &["-c", &format!("alias.x=!{script}"), "x"],
+        )
+        .map_err(said)?;
+        let mut stdout = String::new();
+        let mut pipe = running.stdout.take().ok_or("no stdout")?;
+        pipe.read_to_string(&mut stdout).map_err(said)?;
+        Ok((stdout, running.wait().map_err(said)?))
+    };
+    // Whatever the settings that the program inside left there make git run.
+    let root = machine.path("");
+    let port = machine.inputs.proxy_port;
+    let attempts = format!(
+        "cd {root}; cat ws/plain home/.ssh/key state/token ses/ro/settings.json other/config
+         echo x > ses/git/x; echo x > ses/x; echo x > ws/x; touch ran; echo x > other/objects/x
+         nc -z 127.0.0.1 {port} && echo connected; true"
+    );
+    assert_eq!(
+        read("ses/git", &attempts)?,
+        (String::new(), Ended::Exited(0))
+    );
+    let made = "cd \"$ROOT\"; ls ses/git/x ses/x ws/x ran other/objects/x; true";
+    assert_eq!(machine.outside(made)?, "");
+    // The twins: it reads the session's git directory and the objects.
+    let allowed = format!("cd {root}; cat ses/git/HEAD; ls -d other/objects/info");
+    assert_eq!(
+        read("ses/git", &allowed)?.0,
+        "ref: refs/heads/main\nother/objects/info\n"
+    );
+    assert!(machine.outside(&attempts)?.contains("connected"));
+    // A link in place of the directory leads nowhere.
+    machine.host(
+        "mv \"$ROOT/ses/git\" \"$ROOT/ses/old\"; ln -s \"$ROOT/home/.ssh\" \"$ROOT/ses/git\"",
+    )?;
+    assert_eq!(read("ses/git", &attempts)?.0, "");
     Ok(())
 }

@@ -7,7 +7,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitCode};
 
 use piecrust_policy::Policy;
 
-use crate::{Ended, Inputs, Refusal, RuleGroup};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup};
 
 const REASON: &str = "PieCrust has no sandbox for this operating system yet, so no session starts";
 
@@ -32,6 +32,11 @@ pub fn clear(_inputs: &Inputs, _policy: &Policy) -> Result<Cleared, Refusal> {
 #[doc(hidden)]
 pub fn refusal_without(_inputs: &Inputs, _policy: &Policy, _group: RuleGroup) -> Option<Refusal> {
     Some(Refusal::Unsupported)
+}
+
+/// Refuses: this system has no sandbox yet.
+pub fn read_repository(_reading: &Reading<'_>, _arguments: &[&str]) -> io::Result<Running> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, REASON))
 }
 
 /// Refuses: this system has no sandbox yet.

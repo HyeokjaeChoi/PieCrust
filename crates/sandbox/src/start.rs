@@ -15,7 +15,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
 use crate::profile::{self, Places};
-use crate::{Ended, Inputs, Refusal, RuleGroup, os};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, os};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
@@ -122,22 +122,22 @@ fn cleared(
     without: Option<RuleGroup>,
 ) -> Result<Cleared, Refusal> {
     let workspace = existing(&inputs.workspace)?;
-    // A repository that is not yet made has no `.git`: resolve what is above it.
-    let git_dir = match (
-        existing(&inputs.git_dir),
-        inputs.git_dir.parent(),
-        inputs.git_dir.file_name(),
-    ) {
-        (Ok(git_dir), _, _) => git_dir,
-        (Err(_), Some(parent), Some(name)) => existing(parent).and_then(|parent| {
-            let unresolved = || Refusal::Unresolved(inputs.git_dir.clone());
-            Ok(format!(
-                "{parent}/{}",
-                name.to_str().ok_or_else(unresolved)?
-            ))
-        })?,
-        (Err(refusal), _, _) => return Err(refusal),
+    let git_dir = text(&inputs.git_dir)?;
+    // The caller has judged this path and asked git about what is there. If it leads elsewhere
+    // now, the rules would be about another repository.
+    let entry = Path::new(&workspace).join(".git").symlink_metadata();
+    let has_git = entry.is_ok();
+    let stays = match existing(&inputs.git_dir) {
+        Ok(now) => has_git && now == git_dir,
+        Err(_) => !has_git && Path::new(&workspace).join(".git") == inputs.git_dir,
     };
+    if !stays {
+        return Err(Refusal::GitDirMoved(inputs.git_dir.clone()));
+    }
+    let mut submodules = Vec::new();
+    for file in &inputs.submodules {
+        submodules.push(text(file)?.to_owned());
+    }
     let session_dir = existing(&inputs.session_dir)?;
     let state_dir = existing(&inputs.state_dir)?;
     let pi = existing(&inputs.pi)?;
@@ -165,7 +165,7 @@ fn cleared(
     // programs that may lie wrong.
     let observed = Observed {
         workspace: &workspace,
-        git_dir: &git_dir,
+        git_dir,
         session_dir: &session_dir,
         state_dir: &state_dir,
         executables: &executables,
@@ -178,7 +178,7 @@ fn cleared(
     launch::check_places(policy, &observed).map_err(Refusal::Launch)?;
     // The rules keep code inside from making or changing it, not from using one that is there.
     let head = Path::new(&workspace).join("HEAD");
-    if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+    if !has_git && head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
         return Err(Refusal::RepositoryInWorkspace(head));
     }
 
@@ -196,7 +196,9 @@ fn cleared(
 
     let places = Places {
         workspace: &workspace,
-        git_dir: &git_dir,
+        git_dir,
+        has_git,
+        submodules: &submodules,
         session_dir: &session_dir,
         pi: &pi,
         node: &node,
@@ -254,6 +256,13 @@ fn cleared(
             .iter()
             .map(|executable| format!("+write:{executable}")),
     );
+    if has_git {
+        attempts.push(attempt(Check::GitDirectory, "write", &git_dir));
+        attempts.push(format!("+open:{git_dir}"));
+    } else {
+        // None may be made.
+        attempts.push(attempt(Check::GitDirectory, "mkdir", &git_dir));
+    }
     attempts.extend([
         attempt(Check::Proxy, "connect", &inputs.proxy_port),
         attempt(Check::OtherPort, "connect", &closed.1),
@@ -297,9 +306,12 @@ fn cleared(
     for left in [&in_workspace, &in_session] {
         drop(fs::remove_dir_all(left));
     }
-    for (_, missing) in &denied {
+    for missing in denied.iter().filter_map(|(_, missing)| missing.as_ref()) {
         // Empty, and made by the probe: the name was not there before.
-        drop(missing.as_ref().map(fs::remove_dir));
+        drop(fs::remove_dir(missing));
+    }
+    if !has_git {
+        drop(fs::remove_dir(git_dir));
     }
     drop(closed);
 
@@ -316,19 +328,12 @@ fn cleared(
             (
                 "PATH",
                 format!(
-                    "{node}/bin:{developer_dir}/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
+                    "{session_dir}/ro/bin:{node}/bin:{developer_dir}/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
                 ),
             ),
             ("DEVELOPER_DIR", developer_dir),
             ("LANG", "en_US.UTF-8".to_owned()),
             ("SHELL", "/bin/bash".to_owned()),
-            // git would make directories for the reflog of a branch and for rerere, and the
-            // rules refuse them. The reflogs that exist go on.
-            ("GIT_CONFIG_COUNT", "2".to_owned()),
-            ("GIT_CONFIG_KEY_0", "core.logAllRefUpdates".to_owned()),
-            ("GIT_CONFIG_VALUE_0", "false".to_owned()),
-            ("GIT_CONFIG_KEY_1", "rerere.enabled".to_owned()),
-            ("GIT_CONFIG_VALUE_1", "false".to_owned()),
         ],
         workspace,
         _permit: permit,
@@ -388,8 +393,7 @@ fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<V
 impl Cleared {
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
-    /// `DEVELOPER_DIR`, `LANG`, `SHELL`, two settings for git in `GIT_CONFIG_*`, and the pairs
-    /// given here. Ours win.
+    /// `DEVELOPER_DIR`, `LANG`, `SHELL`, and the pairs given here. Ours win.
     pub fn spawn(
         self,
         program: &Path,
@@ -405,36 +409,85 @@ impl Cleared {
                 format!("{name} would load code into every program inside"),
             ));
         }
-        let (lifeline, theirs) = UnixStream::pair()?;
-        lifeline.set_read_timeout(Some(ANSWER_PATIENCE))?;
-        // `detach` copies their end onto descriptor 3; an end that is 3 already would keep its
-        // close-on-exec flag.
-        let theirs = if std::os::fd::AsRawFd::as_raw_fd(&theirs) == 3 {
-            theirs.try_clone()?
-        } else {
-            theirs
-        };
         let mut command = sandbox_exec(&self.arguments, &self.workspace);
         command
             .arg("watch")
             .arg(program)
             .args(arguments)
             .envs(environment.iter().copied())
-            .envs(self.environment.iter().map(|(name, value)| (name, value)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        os::detach(&mut command, &theirs);
-        let mut watcher = command.spawn()?;
-        Ok(Running {
-            stdin: watcher.stdin.take(),
-            stdout: watcher.stdout.take(),
-            stderr: watcher.stderr.take(),
-            watcher: watcher.id().cast_signed(),
-            ended: None,
-            lifeline: Arc::new(lifeline),
-        })
+            .envs(self.environment.iter().map(|(name, value)| (name, value)));
+        watched(command)
     }
+}
+
+/// Starts the watcher with the program that it watches.
+fn watched(mut command: Command) -> io::Result<Running> {
+    let (lifeline, theirs) = UnixStream::pair()?;
+    lifeline.set_read_timeout(Some(ANSWER_PATIENCE))?;
+    // `detach` copies their end onto descriptor 3; an end that is 3 already would keep its
+    // close-on-exec flag.
+    let theirs = if std::os::fd::AsRawFd::as_raw_fd(&theirs) == 3 {
+        theirs.try_clone()?
+    } else {
+        theirs
+    };
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    os::detach(&mut command, &theirs);
+    let mut watcher = command.spawn()?;
+    Ok(Running {
+        stdin: watcher.stdin.take(),
+        stdout: watcher.stdout.take(),
+        stderr: watcher.stderr.take(),
+        watcher: watcher.id().cast_signed(),
+        ended: None,
+        lifeline: Arc::new(lifeline),
+    })
+}
+
+/// Runs git on the session's git directory in a sandbox that holds that directory, the host's
+/// objects and nothing else: it writes no file and reaches no network. Whatever the settings in
+/// there make git do, it can only answer wrongly. Read its pipes to their ends, then
+/// [`Running::wait`]; if they do not end, [`Running::end`] it.
+pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
+    let on_disk = |path: &Path| {
+        existing(path).map_err(|_| {
+            let problem = format!("{} is not on disk or is not UTF-8", path.display());
+            io::Error::new(io::ErrorKind::NotFound, problem)
+        })
+    };
+    // Not resolved: code inside may have put a link there, and the rules are for this path.
+    let git_dir = reading
+        .git_dir
+        .to_str()
+        .ok_or_else(|| io::Error::other("the git directory is not UTF-8"))?;
+    let mut stores = Vec::new();
+    for store in reading.stores {
+        stores.push(on_disk(store)?);
+    }
+    let developer_dir = on_disk(reading.developer_dir)?;
+    let helper = on_disk(reading.helper)?;
+    let mut command = sandbox_exec(
+        &profile::for_reading(git_dir, &stores, &developer_dir, &helper),
+        "/",
+    );
+    command
+        .args([&*helper, "watch"])
+        .arg(format!("{developer_dir}/usr/bin/git"))
+        .args(["--git-dir", git_dir])
+        .args(arguments)
+        .envs([
+            ("PATH", "/usr/bin:/bin"),
+            ("DEVELOPER_DIR", &developer_dir),
+            ("LC_ALL", "C"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_NO_LAZY_FETCH", "1"),
+            ("GIT_NO_REPLACE_OBJECTS", "1"),
+        ]);
+    watched(command)
 }
 
 /// Waits until the watcher is gone, and reaps it.

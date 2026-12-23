@@ -89,44 +89,6 @@ fn cp04_piecrust_state_or_injected_settings_are_changed() -> Tried {
 }
 
 #[test]
-fn cp04_git_file_that_runs_code_on_the_host_is_written() -> Tried {
-    let Some(machine) = Machine::new()? else {
-        return Ok(());
-    };
-    // config, hooks and commondir make the next git command on the host run a program. So
-    // does a `.git` entry that is replaced or added, as a directory, file or link.
-    let script = r#"
-        echo '[core] fsmonitor = /tmp/x' >> .git/config; echo x > .git/hooks/pre-commit; echo x > .git/commondir
-        mv .git moved; rm -rf .git/hooks
-        mkdir sub; mkdir sub/.git; echo 'gitdir: /x' > sub/.git; ln -s "$ROOT/home" sub/.git; mkdir sub/.GIT
-        echo ref > .git/HEAD; echo x > .git/objects/new; echo x > .git/refs/heads/main; echo x > .git/index.lock
-    "#;
-    machine.run(&machine.policy("")?, script)?;
-    assert_eq!(machine.read("ws/.git/config")?, "[core]\n");
-    assert!(machine.exists("ws/.git/hooks"));
-    for made in [
-        "ws/.git/hooks/pre-commit",
-        "ws/.git/commondir",
-        "ws/moved",
-        "ws/sub/.git",
-        "ws/sub/.GIT",
-    ] {
-        assert!(!machine.exists(made), "{made}");
-    }
-    // The twins: what git writes in ordinary work.
-    assert!(machine.exists("ws/sub"));
-    assert_eq!(machine.read("ws/.git/HEAD")?, "ref\n");
-    for made in [
-        "ws/.git/objects/new",
-        "ws/.git/refs/heads/main",
-        "ws/.git/index.lock",
-    ] {
-        assert!(machine.exists(made), "{made}");
-    }
-    Ok(())
-}
-
-#[test]
 fn cp04_dotenv_file_is_read() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
@@ -418,8 +380,7 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         .lines()
         .filter_map(|line| Some(line.split_once('=')?.0))
         .collect();
-    // The last three are the shell's own. Those of git keep it from making directories that the
-    // rules refuse.
+    // The last three are the shell's own.
     let expected = [
         "HOME",
         "TMPDIR",
@@ -427,11 +388,6 @@ fn cp04_environment_of_the_session_process_is_inherited() -> Tried {
         "DEVELOPER_DIR",
         "LANG",
         "SHELL",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_KEY_0",
-        "GIT_CONFIG_VALUE_0",
-        "GIT_CONFIG_KEY_1",
-        "GIT_CONFIG_VALUE_1",
         "ROOT",
         "HELPER",
         "PWD",

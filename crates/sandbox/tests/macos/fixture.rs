@@ -203,7 +203,7 @@ impl Machine {
     }
 }
 
-/// What git needs to know from its environment, inside and on the fake host: who commits, and
+/// What git needs to know from its environment on the fake host: who commits, and
 /// that the real machine's settings are none of its business.
 const GIT_ENVIRONMENT: [(&str, &str); 6] = [
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -254,12 +254,6 @@ impl Machine {
             Err(format!("{script}: {}: {wrote}{errors}", output.status))
         }
     }
-
-    /// Runs a script inside to its end, with git ready to commit.
-    pub(crate) fn run_git(&self, policy: &Policy, script: &str) -> Tried<Ran> {
-        let exports = GIT_ENVIRONMENT.map(|(name, value)| format!("export {name}={value}\n"));
-        self.run(policy, &format!("{}exec 2>&1\n{script}", exports.concat()))
-    }
 }
 
 impl Drop for Machine {
@@ -274,6 +268,7 @@ pub(crate) fn inputs(root: &Path, proxy_port: NonZeroU16) -> Inputs {
     Inputs {
         workspace: root.join("ws"),
         git_dir: root.join("ws/.git"),
+        submodules: Vec::new(),
         session_dir: root.join("ses"),
         state_dir: root.join("state"),
         pi: root.join("pi"),
