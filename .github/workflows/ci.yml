@@ -127,6 +127,14 @@ jobs:
           corepack enable
           pnpm install --frozen-lockfile --prod
       - run: scripts/gate.sh full
+      - name: TEMPORARY compare the start
+        if: always() && matrix.os == 'ubuntu-26.04'
+        run: |
+          git fetch -q --depth 1 https://github.com/HyeokjaeChoi/PieCrust ba38dabe74e0f58982a8d49fa7323f7fcd8b0538
+          git worktree add -q ../old FETCH_HEAD
+          for round in 1 2 3; do for place in ../old "$PWD"; do
+            (cd "$place" && CI=1 cargo test --locked -q -p piecrust-sandbox --test linux -- --exact review::budget_time_of_a_start 2>&1 </dev/null | grep TIMING | sed "s|^|$place |") || true
+          done; done
 
   deps:
     needs: changes
@@ -233,6 +241,17 @@ jobs:
           cd ~/piecrust
           # One at a time: a test that stops everything it has started may not meet another.
           CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -- --test-threads=1 </dev/null
+          EOF
+      - name: TEMPORARY compare the start
+        if: always()
+        run: |
+          wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
+          cd ~/piecrust
+          git fetch -q --depth 1 https://github.com/HyeokjaeChoi/PieCrust ba38dabe74e0f58982a8d49fa7323f7fcd8b0538
+          git worktree add -q ../old FETCH_HEAD
+          for round in 1 2 3; do for place in ../old "$PWD"; do
+            (cd "$place" && CI=1 cargo test --locked -q -p piecrust-sandbox --test linux -- --exact review::budget_time_of_a_start 2>&1 </dev/null | grep TIMING | sed "s|^|$place |") || true
+          done; done
           EOF
       - name: Start a session as root
         if: always()
