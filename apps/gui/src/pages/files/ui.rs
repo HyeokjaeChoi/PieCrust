@@ -79,8 +79,8 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
         })
         .on_key_preview(move |state: &mut S, key: &KeyEvent, _: &mut Tx| {
             let page = get_mut(state);
-            let clears =
-                key.key == Key::Escape && !page.typed.text.is_empty() && !page.typed.is_composing();
+            // While a letter is being composed, the key does not come here.
+            let clears = key.key == Key::Escape && !page.typed.text.is_empty();
             if clears {
                 page.typed.replace_text("");
             }
