@@ -1,6 +1,6 @@
 //! Observes, lets `policy::launch` decide, and starts the program.
 
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
@@ -190,6 +190,18 @@ fn find(inputs: &Inputs, policy: &Policy) -> Result<Found, Refusal> {
         submodules.push(text(file)?.to_owned());
     }
     let session_dir = existing(&inputs.session_dir)?;
+    let written = policy.write_paths().iter().map(ToString::to_string);
+    for place in [workspace.clone(), session_dir.clone()]
+        .into_iter()
+        .chain(written)
+    {
+        let kind = CString::new(&*place).map(|path| os::file_system(&path).ok());
+        match kind.ok().flatten().as_deref() {
+            Some("apfs") => {}
+            Some(kind) => return Err(Refusal::FileSystem(place.into(), kind.to_owned())),
+            None => return Err(Refusal::Unresolved(place.into())),
+        }
+    }
     let state_dir = existing(&inputs.state_dir)?;
     let run_dir = existing(&inputs.run_dir)?;
     let pi = existing(&inputs.pi)?;

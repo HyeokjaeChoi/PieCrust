@@ -325,6 +325,7 @@ fn cp04_git_directory_is_made_where_the_sandbox_writes() -> Tried {
         &policy,
         r#"for git in "$ROOT/ws/below/.git" "$ROOT/cache/open/.git"; do
             echo x > "$git/config"; mkdir "$git/objects"; rmdir "$git/refs" "$git"; mv "$git" "$git-away"
+            chmod 0 "$git" "$git/refs"; chflags hidden "$git"
         done; mv below/.git/ x; echo x > below/file && echo x > "$ROOT/cache/open/file" && echo fine"#,
     )?;
     assert_eq!(ran.stdout, "fine\n");
@@ -333,6 +334,70 @@ fn cp04_git_directory_is_made_where_the_sandbox_writes() -> Tried {
         "cache/open\ncache/open/.git\ncache/open/.git/refs\ncache/open/file\ncache/open/key\n\
          ws/below\nws/below/.git\nws/below/file\n"
     );
+    let modes =
+        "cd \"$ROOT\"; stat -f '%Sp %Sf' ws/below/.git cache/open/.git cache/open/.git/refs";
+    assert_eq!(machine.outside(modes)?, "drwxr-xr-x -\n".repeat(3));
+    Ok(())
+}
+
+/// A disk image, mounted where a test needs a disk of another kind.
+struct Disk(PathBuf);
+
+impl Drop for Disk {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test mounts a real disk image"
+    )]
+    fn drop(&mut self) {
+        let detach = ["detach", "-force", "-quiet"];
+        let mut command = std::process::Command::new("/usr/bin/hdiutil");
+        drop(command.args(detach).arg(&self.0).status());
+    }
+}
+
+#[test]
+fn cp04_session_starts_on_a_disk_with_other_names_for_git() -> Tried {
+    let Some(mut machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let own = machine.inputs.clone();
+    for kind in ["HFS+", "APFS"] {
+        let disk = Disk(machine.root.join(format!("disk-{kind}")));
+        machine.inputs = own.clone();
+        machine.host(&format!(
+            "cd \"$ROOT\"; mkdir 'disk-{kind}'
+             hdiutil create -quiet -size 20m -fs {kind} 'image-{kind}.dmg'
+             hdiutil attach -quiet -nobrowse -mountpoint 'disk-{kind}' 'image-{kind}.dmg'
+             cp -R ws ses 'disk-{kind}/'; mkdir 'disk-{kind}/written'"
+        ))?;
+        // The attempt itself: to git and to this disk, it is a repository.
+        let odd = machine.outside(&format!(
+            "cd '{}'; mkdir \"$(printf '.g\\342\\200\\214it')\"; test -e .git && echo there",
+            disk.0.join("written").display()
+        ))?;
+        assert_eq!(odd, if kind == "HFS+" { "there\n" } else { "" });
+
+        let written = format!("write_paths = ['ROOT/disk-{kind}/written']");
+        let on_disk = Inputs {
+            workspace: disk.0.join("ws"),
+            git_dir: disk.0.join("ws/.git"),
+            ..own.clone()
+        };
+        let session = Inputs {
+            session_dir: disk.0.join("ses"),
+            ..own.clone()
+        };
+        for (inputs, policy, place) in [
+            (own.clone(), &*written, "written"),
+            (on_disk, "", "ws"),
+            (session, "", "ses"),
+        ] {
+            let refused = clear(&inputs, &machine.policy(policy)?).err();
+            let expected =
+                (kind == "HFS+").then(|| Refusal::FileSystem(disk.0.join(place), "hfs".to_owned()));
+            assert_eq!(refused, expected, "{place}");
+        }
+    }
     Ok(())
 }
 

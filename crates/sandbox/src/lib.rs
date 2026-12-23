@@ -58,6 +58,12 @@
 //!
 //! # What still gets through
 //!
+//! - What git has stored, in the objects of the host: every version of a file that was committed or
+//!   staged, a tracked `.env` and a stash included. git inside needs them.
+//! - The settings of repositories, and `.env` files, in the policy's `read_paths` and
+//!   `write_paths`: the user has listed those places.
+//! - A disk that is not APFS and mounted below the workspace: only the workspace itself, the
+//!   session directory and the write paths are looked at.
 //! - A hard link to a denied file that was made before the session, under a name the sandbox
 //!   may read: the rules know paths, not files.
 //! - A bare repository in a folder below the workspace or in a write path: it runs code when the
@@ -72,8 +78,8 @@
 //!
 //! No `.git` can be made in any place that the sandbox writes: `git init`, `git clone`, `git
 //! worktree add`, git dependencies of package managers and tests that make repositories fail,
-//! `TMPDIR` included. Repositories that lie below the workspace can be read and not changed, and
-//! submodules of the workspace's repository have no git at all.
+//! `TMPDIR` included. git does not work in other repositories below the workspace, submodules
+//! included: their settings can hold a token and are closed.
 
 use std::fmt;
 use std::io;
@@ -137,7 +143,7 @@ pub struct Inputs {
     /// worktree. Resolved by whoever judged that this is the workspace's: [`clear`] refuses if
     /// it has become another. `<workspace>/.git`, with the workspace resolved, if there is none.
     pub git_dir: PathBuf,
-    /// The `.git` files of the submodules that are checked out, resolved up to that name. git
+    /// The `.git` of each submodule that is checked out, resolved up to that name. git
     /// inside does not see them.
     pub submodules: Vec<PathBuf>,
     pub session_dir: PathBuf,
@@ -187,6 +193,9 @@ pub enum Refusal {
     /// The workspace has no `.git` and holds a file `HEAD`. With a few more files from inside,
     /// git on the host would take it for a repository, and run what its `config` says.
     RepositoryInWorkspace(PathBuf),
+    /// A place that the sandbox writes lies on a disk of this kind. The rules compare names, and
+    /// were checked only where nothing but `.git` in some case of letters is `.git`.
+    FileSystem(PathBuf, String),
     Launch(piecrust_policy::launch::Refusal),
 }
 
@@ -209,6 +218,12 @@ impl fmt::Display for Refusal {
                 f,
                 "{} could make git take the workspace itself for a repository: rename it",
                 head.display()
+            ),
+            Self::FileSystem(place, kind) => write!(
+                f,
+                "{} is on a disk of the kind {kind}. There, code inside could make a repository \
+                 that PieCrust does not notice. Move it to an APFS disk",
+                place.display()
             ),
             Self::Launch(refusal) => write!(f, "the session may not start: {refusal:?}"),
         }

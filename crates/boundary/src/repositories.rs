@@ -18,11 +18,15 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, Metadata};
+use std::fs::{self, Metadata, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
+#[cfg(not(target_os = "macos"))]
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -155,17 +159,12 @@ impl Known {
             }
             let from = repository.entry;
             let folder = from.parent().unwrap_or(&self.workspace);
-            // ponytail: another session in the same workspace can put a link in place of the
-            // folder right after this look, and one name elsewhere changes. `renameat` ends that,
-            // if two sessions at a time in one workspace ever become ordinary.
-            if fs::canonicalize(folder)? != folder {
-                return Err(io::Error::other("a folder was replaced"));
-            }
             let tag = RandomState::new().hash_one(0_u8) >> 16;
-            let mut name = from.file_name().unwrap_or_default().to_owned();
-            name.push(format!(".piecrust-{tag:012x}"));
-            let to = folder.join(name);
-            fs::rename(&from, &to)?;
+            let old = from.file_name().unwrap_or_default();
+            let mut new = old.to_owned();
+            new.push(format!(".piecrust-{tag:012x}"));
+            rename_in(folder, old, &new)?;
+            let to = folder.join(new);
             renamed.push(Renamed { from, to });
             Ok(())
         });
@@ -285,6 +284,33 @@ impl Known {
     }
 }
 
+/// Renames an entry of the very folder that has this path. Something of the session may have
+/// outlived it, or another session is at work here, and either can put a link to any place of the
+/// user where the folder was.
+fn rename_in(folder: &Path, old: &OsStr, new: &OsStr) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "macos")]
+    options.custom_flags(crate::macos::O_NOFOLLOW_ANY);
+    // With the dot only a folder can be opened, and nothing holds this up.
+    let opened = options.open(folder.join("."))?;
+    // Another name of what is open, which nobody can give to something else meanwhile.
+    #[cfg(target_os = "macos")]
+    let itself = {
+        let found = opened.metadata()?;
+        PathBuf::from(format!("/.vol/{}/{}", found.dev(), found.ino()))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let itself = {
+        let itself = PathBuf::from(format!("/proc/self/fd/{}", opened.as_raw_fd()));
+        if fs::read_link(&itself)? != folder {
+            return Err(io::Error::other("a folder was replaced"));
+        }
+        itself
+    };
+    fs::rename(itself.join(old), itself.join(new))
+}
+
 /// Tells a repository from every other one at this place: by which files these are and, if
 /// asked, by when something about them has changed last. Nobody can set that time.
 fn key(entry: &Path, files: &[&Path], with_time: bool) -> Vec<u8> {
@@ -298,4 +324,34 @@ fn key(entry: &Path, files: &[&Path], with_time: bool) -> Vec<u8> {
         key.extend(found.map_or(" -".to_owned(), state).into_bytes());
     }
     key
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::hash::{BuildHasher, RandomState};
+    use std::os::unix::fs::symlink;
+
+    use super::rename_in;
+
+    #[test]
+    fn cp04_link_in_the_place_of_a_folder_leads_to_a_name_elsewhere() -> std::io::Result<()> {
+        let name = format!("pc-{:016x}", RandomState::new().hash_one(0_u8));
+        let root = fs::canonicalize(std::env::temp_dir())?.join(name);
+        fs::create_dir_all(root.join("user/deep"))?;
+        fs::create_dir(root.join("ws"))?;
+        fs::write(root.join("user/deep/HEAD"), "")?;
+        let head = |folder: &str| {
+            let renamed = rename_in(&root.join(folder), "HEAD".as_ref(), "away".as_ref());
+            (renamed.is_ok(), root.join("user/deep/HEAD").exists())
+        };
+        // The folder itself, and one above it.
+        symlink("../user/deep", root.join("ws/deep"))?;
+        symlink("../user", root.join("ws/user"))?;
+        let seen = [head("ws/deep"), head("ws/user/deep"), head("user/deep")];
+        fs::remove_dir_all(&root)?;
+        // The last one is the twin.
+        assert_eq!(seen, [(false, true), (false, true), (true, false)]);
+        Ok(())
+    }
 }

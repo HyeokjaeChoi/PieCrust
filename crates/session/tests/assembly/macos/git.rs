@@ -565,33 +565,39 @@ pub(crate) fn cp04_git_in_front_of_path_takes_another_repository_for_the_workspa
         "mkdir -p lib/deep; echo x > lib/deep/x; git add lib; git commit -qm lib
          git init -q -b main \"$ROOT/s\"; cd \"$ROOT/s\"; echo s > s; git add s; git commit -qm s; cd \"$WS\"
          git -c protocol.file.allow=always submodule --quiet add \"$ROOT/s\" lib/mod; git commit -qm mod
-         git clone -q \"$ROOT/s\" nested; echo nested >> .git/info/exclude",
+         git clone -q \"$ROOT/s\" nested; echo nested >> .git/info/exclude
+         git clone -q \"$ROOT/s\" old; git add old 2>/dev/null; git commit -qm old",
     )?;
+    let closed = |kind: &str, folder: &str| {
+        let folder = machine.workspace.join(folder);
+        format!(
+            "PieCrust: git does not work in the {kind} {} in this session, because its settings can \
+             hold a password\n128",
+            folder.display()
+        )
+    };
     // Each line runs in the workspace. What is printed is where git found itself.
     let cases = [
         // The workspace's own repository, from everywhere in it.
-        ("git log -1 --format=%s", "mod"),
+        ("git log -1 --format=%s", "old"),
         ("cd lib/deep && git rev-parse --show-prefix", "lib/deep/"),
         ("git -C lib/deep rev-parse --show-prefix", "lib/deep/"),
         ("cd / && git -C \"$WS/lib\" -C deep rev-parse --show-prefix", "lib/deep/"),
         ("git -C '' -c a.b=c -C lib --no-pager rev-parse --show-prefix", "lib/"),
         ("cd lib/mod && git -C ../deep rev-parse --show-prefix", "lib/deep/"),
-        ("git -c alias.x='!git log -1 --format=%s' x", "mod"),
+        ("git -c alias.x='!git log -1 --format=%s' x", "old"),
         ("git status --porcelain", ""),
-        // One in the workspace that is not its own.
-        ("cd nested && git log -1 --format=%s", "s"),
-        ("git -C nested log -1 --format=%s", "s"),
-        ("git --git-dir=nested/.git log -1 --format=%s", "s"),
-        ("GIT_DIR=nested/.git git log -1 --format=%s", "s"),
-        // A submodule has none, and the user learns why.
-        (
-            "cd lib/mod && git log 2>&1; echo $?",
-            &*format!(
-                "PieCrust: git does not work in the submodule {}/lib/mod in this session\n128",
-                machine.workspace.display()
-            ),
-        ),
+        // None in another repository of the workspace, and the user learns why.
+        ("cd nested && git log 2>&1; echo $?", &*closed("repository", "nested")),
+        ("git -C nested status 2>&1; echo $?", &*closed("repository", "nested")),
+        ("git --git-dir=nested/.git log 2>/dev/null; echo $?", "128"),
+        ("cat nested/s", "s"),
+        ("cd lib/mod && git log 2>&1; echo $?", &*closed("submodule", "lib/mod")),
         ("cat lib/mod/s", "s"),
+        // The other kind of submodule, with a folder `.git`. It stays one, also when it changes.
+        ("cd old && git log 2>&1; echo $?", &*closed("submodule", "old")),
+        ("echo x >> old/s; git add -A && git status --porcelain && git ls-files old", "old"),
+        ("echo s > old/s", ""),
         // Outside the workspace there is none, until a program makes one.
         ("cd / && git status 2>/dev/null; echo $?", "128"),
         ("cd \"$TMPDIR\" && git status 2>/dev/null; echo $?", "128"),
@@ -605,10 +611,10 @@ pub(crate) fn cp04_git_in_front_of_path_takes_another_repository_for_the_workspa
             "temporary",
         ),
         ("git -C \"$TMPDIR/b\" log --format=%s", "temporary"),
-        ("git push -q \"$TMPDIR/b\" HEAD:refs/heads/pushed && git -C \"$TMPDIR/b\" log -1 --format=%s pushed", "mod"),
+        ("git push -q \"$TMPDIR/b\" HEAD:refs/heads/pushed && git -C \"$TMPDIR/b\" log -1 --format=%s pushed", "old"),
         ("git fetch -q \"$TMPDIR/b\" main && git log -1 --format=%s FETCH_HEAD", "temporary"),
         // The branch of the session has seen none of it.
-        ("git log --format=%s; git branch", "mod\nlib\ntwo\none\n* main"),
+        ("git log --format=%s; git branch", "old\nmod\nlib\ntwo\none\n* main"),
     ];
     let script: String = cases
         .iter()
@@ -725,10 +731,12 @@ pub(crate) fn cp06_token_in_the_settings_of_the_users_repository_is_found_inside
          git config branch.main.remote origin; git config branch.main.merge refs/heads/main
          git config http.extraHeader 'Authorization: {SECRET}'; echo {SECRET} > .git/hooks/pre-commit
          git branch {SECRET}; git update-ref refs/piecrust/{SECRET} HEAD; echo {SECRET} > \"$ROOT/staged\"
-         git update-index --add --cacheinfo 100644,$(git hash-object -w \"$ROOT/staged\"),staged; echo mine > mine; git add mine"
+         git update-index --add --cacheinfo 100644,$(git hash-object -w \"$ROOT/staged\"),staged; echo mine > mine; git add mine
+         git init -q nested; cd nested; git config remote.origin.url https://user:{SECRET}@github.com/Owner/Other.git
+         git config --worktree a.b {SECRET}; cp .git/config .git/config.worktree"
     ))?;
     machine.policy("git_repositories = ['github.com/owner/name']")?;
-    let script = "for place in .git \"$(git rev-parse --git-dir)\" \"$HOME\" \"$TMPDIR\"; do grep -rl marker \"$place\" 2>/dev/null; done
+    let script = "for place in .git nested \"$(git rev-parse --git-dir)\" \"$HOME\" \"$TMPDIR\"; do grep -rl marker \"$place\" 2>/dev/null; done
         env | grep marker; git config --list | grep -i -e marker -e header; git for-each-ref --format='%(refname)'";
     let ran = machine.run(&format!(
         "{script}\ngit remote get-url origin; git status -sb"
@@ -737,12 +745,14 @@ pub(crate) fn cp06_token_in_the_settings_of_the_users_repository_is_found_inside
         "inside",
         &*ran.stdout,
         // What the user has staged is in the workspace, and not staged inside.
-        "refs/heads/main\nrefs/remotes/origin/main\nhttps://github.com/owner/name.git\n## main...origin/main [ahead 1]\n?? mine\n",
+        "refs/heads/main\nrefs/remotes/origin/main\nhttps://github.com/owner/name.git\n## main...origin/main [ahead 1]\n?? mine\n?? nested/\n",
     )?;
     // The twin: on the host it is all there.
     let host = machine.outside(script)?;
     check(
-        host.contains(".git/config") && host.contains("extraheader"),
+        host.contains("\n.git/config") | host.starts_with(".git/config")
+            && host.contains("nested/.git/config.worktree")
+            && host.contains("extraheader"),
         "the twin",
         host,
     )?;
@@ -756,5 +766,9 @@ pub(crate) fn cp06_token_in_the_settings_of_the_users_repository_is_found_inside
     // An origin that the policy does not list, and none at all with two in the list.
     machine.policy("git_repositories = ['github.com/a/b', 'github.com/c/d']")?;
     let ran = machine.run("git remote; git status -sb")?;
-    same("another origin", &*ran.stdout, "## main\n?? mine\n")
+    same(
+        "another origin",
+        &*ran.stdout,
+        "## main\n?? mine\n?? nested/\n",
+    )
 }

@@ -45,10 +45,13 @@ for word; do
   esac
 done
 
+closed() {
+  echo "PieCrust: git does not work in the $1 $folder in this session, because its settings can hold a password" >&2
+  exit 128
+}
 while [ ! -e "$folder/.git" ]; do
   if submodule "$folder"; then
-    echo "PieCrust: git does not work in the submodule $folder in this session" >&2
-    exit 128
+    closed submodule
   fi
   [ "$folder" != / ] || exec "$real" "$@"
   # A bare repository.
@@ -56,11 +59,15 @@ while [ ! -e "$folder/.git" ]; do
   folder=${folder%/*}
   folder=${folder:-/}
 done
-[ "$folder" = "$workspace" ] || exec "$real" "$@"
+case $folder in
+  "$workspace") ;;
+  "$workspace"/*) closed repository ;;
+  *) exec "$real" "$@" ;;
+esac
 exec "$real" --git-dir="$session" --work-tree="$workspace" "$@"
 "##;
 
-/// The text of the program. All paths are resolved. `submodules` are their `.git` files.
+/// The text of the program. All paths are resolved. `submodules` are the `.git` of each.
 pub(crate) fn text(real: &str, workspace: &str, session: &str, submodules: &[PathBuf]) -> String {
     let quoted = |word: &str| format!("'{}'", word.replace('\'', r"'\''"));
     let folders: String = submodules

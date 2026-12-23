@@ -474,12 +474,9 @@ impl Host {
         Ok(stores)
     }
 
-    /// The `.git` files of the submodules that are checked out in this workspace.
+    /// The `.git` of each submodule that is checked out in this workspace: a file, or a folder where
+    /// a repository was added as it was.
     pub fn submodules(&self, workspace: &Path) -> Result<Vec<PathBuf>, String> {
-        // Reading a large index takes a while, and most repositories have none.
-        if !self.common.join("modules").exists() {
-            return Ok(Vec::new());
-        }
         let listed = self.run(&["ls-files", "--stage", "-z"])?;
         if listed.code != Some(0) {
             return Err(problem(listed.said));
@@ -493,7 +490,7 @@ impl Host {
             // A link on the way would lead to another place than the rules are for.
             .filter(|path| fs::canonicalize(path).is_ok_and(|resolved| resolved == *path))
             .map(|path| path.join(".git"))
-            .filter(|file| file.symlink_metadata().is_ok_and(|found| found.is_file()))
+            .filter(|dot_git| dot_git.symlink_metadata().is_ok())
             .collect())
     }
 

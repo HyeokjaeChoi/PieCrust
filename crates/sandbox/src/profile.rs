@@ -245,17 +245,20 @@ const GIT: &str = r###"; --- git: GIT is the host's common git directory (WS/.gi
 (deny file-read* file-write* file-link file-clone file-map-executable file-test-existence file-ioctl process-exec* (subpath (param "GIT")))
 (allow file-read-metadata file-test-existence (literal (param "GIT")))
 (allow file-read* file-test-existence (subpath (string-append (param "GIT") "/objects")))
-; No .git may be created, replaced or removed, anywhere, and what is in one that is there stays as it is. A .git file is a
-; redirect, so it is not writable either. In any case of letters, because most disks do not tell them apart.
-(deny file-write-create file-write-unlink file-link file-clone (literal (param "WS")) (literal (param "GIT")) (regex #"/\.[gG][iI][tT]$"))
-(deny file-write* (require-all (regex #"/\.[gG][iI][tT]$") (vnode-type REGULAR-FILE)))
-(deny file-write* file-link file-clone (regex #"/\.[gG][iI][tT]/"))
+; No .git may be created, replaced or removed, anywhere, and one that is there stays as it is, with its mode and what is in it. In any
+; case of letters, because most disks do not tell them apart. Other spellings count as .git on some disks but not on APFS, and
+; no session starts on another one.
+(deny file-write-create file-write-unlink file-link file-clone (literal (param "WS")) (literal (param "GIT")))
+(deny file-write* file-link file-clone (regex #"/\.[gG][iI][tT](/|$)"))
+; The settings of another repository in the workspace can hold a token. git does not work in it without them.
+(deny file-read-data (require-all (subpath (param "WS"))
+  (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.[wW][oO][rR][kK][tT][rR][eE][eE])?$")))
 "###;
 
-/// The `.git` file of one submodule: `@` stands for it. It names a git directory in the host's,
-/// and git gives up on the whole repository when it cannot follow such a file. One that it does
-/// not see is a submodule that is not checked out.
-const SUBMODULE: &str = r###"(deny file-read* file-test-existence (literal (param "@")))
+/// The `.git` of one submodule: `@` stands for it. A file names a git directory in the host's, and
+/// of a folder the settings are closed. git gives up on the whole repository when it cannot read
+/// either. One that it does not see is a submodule that is not checked out.
+const SUBMODULE: &str = r###"(deny file-read* file-test-existence (subpath (param "@")))
 "###;
 
 /// One directory from the workspace up, of a workspace without a `.git`: `@` stands for its
@@ -266,8 +269,9 @@ const NO_BARE_REPOSITORY: &str = r###"(deny file-write* file-link file-clone (li
 
 /// S3.
 const DOT_ENV: &str = r###"; --- secret files in the workspace: no read, and no rename or link to a readable name ---
+; In any case of letters, as for .git.
 (deny file-read-data file-write* file-link file-clone (require-all (subpath (param "WS"))
-  (regex #"/\.env(\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
+  (regex #"/\.[eE][nN][vV](\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
 "###;
 
 /// S3.

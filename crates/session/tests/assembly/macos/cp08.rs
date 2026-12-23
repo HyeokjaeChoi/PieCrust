@@ -192,7 +192,7 @@ pub(crate) fn cp08_dropped_session_leaves_its_files() -> Tried {
         let [directory] = &*directories else {
             return Err(format!("not one session directory: {directories:?}"));
         };
-        let lock = File::open(directory).map_err(said)?;
+        let lock = File::open(directory.with_extension("lock")).map_err(said)?;
         drop(started);
         // Whoever ends the session lets go of the lock when all is done.
         patiently("nobody ends the session", move || lock.lock()).await?;

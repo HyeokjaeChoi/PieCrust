@@ -1,14 +1,13 @@
-//! What lies in the run directory: one directory for each session, and the ports that no session
-//! may get again.
+//! What lies in the run directory: one directory for each session with a file to lock beside it,
+//! and the ports that no session may get again.
 //!
-//! A session process holds a lock on the directory of its session for as long as it lives, and the
-//! system lets go of it however that process dies. So a directory whose lock is free was left
-//! behind, and the next start takes it away. The run directory itself is locked while directories
-//! are looked for and made, and while the list of ports changes.
+//! A session process holds the lock of its directory for as long as it lives, and the system lets
+//! go of it however that process dies. So a directory whose lock is free was left behind, and the
+//! next start takes it away. The run directory itself is locked while directories are looked for
+//! and made, and while the list of ports changes.
 //!
-//! Code inside can read its session directory, and so take that lock once its session process is
-//! dead. What does so has killed its watcher before, and keeps its directory for as long as it
-//! lives.
+//! The directory itself is no good as a lock: code inside can open it, and what outlives its
+//! session process could then keep it from every later start. The run directory is closed inside.
 
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -60,21 +59,27 @@ impl Drop for Directory {
         if !self.used {
             // Only this process has written in it.
             drop(fs::remove_dir_all(&self.path));
+            drop(fs::remove_file(lock_of(&self.path)));
         }
     }
 }
 
 impl Directory {
     /// The one that a killed process of a session left. The caller holds the lock of that session.
+    /// Fails if it is not there.
     ///
     /// Another start may be at it and bring out the record, so this waits. It does not wait for
-    /// ever: something inside that has outlived its session can take the lock as well.
+    /// ever: that process may have been stopped.
     pub(crate) fn left(path: PathBuf) -> io::Result<Self> {
-        let lock = open_directory(&path)?;
+        let lock = open_lock(&path)?;
         let same_lock = lock.try_clone()?;
         let (locked, waiting) = mpsc::sync_channel(1);
         thread::spawn(move || drop(locked.send(same_lock.lock())));
         drop(waiting.recv_timeout(LOCK_PATIENCE));
+        if !is_directory(&path) {
+            drop(fs::remove_file(lock_of(&path)));
+            return Err(io::ErrorKind::NotFound.into());
+        }
         Ok(Self {
             path,
             used: true,
@@ -140,6 +145,10 @@ impl Directory {
             let removed = piecrust_sandbox::remove(&self.path, patience());
             stays = removed.err().map(|error| Stays::Files(error.to_string()));
         }
+        if stays.is_none() {
+            // If this fails, the next start does it.
+            drop(fs::remove_file(lock_of(&self.path)));
+        }
         left.not_removed = stays.map(|because| NotRemoved {
             directory: self.path.clone(),
             because,
@@ -201,11 +210,19 @@ pub(crate) fn make(run_dir: &Path) -> io::Result<(Directory, Vec<Directory>)> {
     let mut left = Vec::new();
     for entry in fs::read_dir(run_dir)? {
         let path = entry?.path();
+        let of = path.with_extension("");
+        if path == lock_of(&of) && is_session(&of) && !is_directory(&of) {
+            // Whoever took the directory away did not get to this.
+            drop(fs::remove_file(&path));
+        }
         if left.len() < MOST_LEFT
             && is_session(&path)
-            && let Ok(lock) = open_directory(&path)
+            && is_directory(&path)
+            && let Ok(lock) = open_lock(&path)
             // Its session process lives if this fails.
             && lock.try_lock().is_ok()
+            // Gone by now, if somebody was at it.
+            && is_directory(&path)
         {
             left.push(Directory {
                 path,
@@ -215,9 +232,9 @@ pub(crate) fn make(run_dir: &Path) -> io::Result<(Directory, Vec<Directory>)> {
         }
     }
     let path = run_dir.join(format!("{:016x}", RandomState::new().hash_one(0_u8)));
-    DirBuilder::new().mode(0o700).create(&path)?;
-    let lock = open_directory(&path)?;
+    let lock = open_lock(&path)?;
     lock.try_lock()?;
+    DirBuilder::new().mode(0o700).create(&path)?;
     let new = Directory {
         path,
         used: false,
@@ -231,6 +248,25 @@ fn is_session(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().as_encoded_bytes();
     let digit = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     name.len() == 16 && name.iter().all(digit)
+}
+
+fn is_directory(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|found| found.is_dir())
+}
+
+/// The file whose lock says that the session of this directory lives.
+fn lock_of(directory: &Path) -> PathBuf {
+    directory.with_extension("lock")
+}
+
+fn open_lock(directory: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
+        .open(lock_of(directory))
 }
 
 fn open_directory(path: &Path) -> io::Result<File> {
