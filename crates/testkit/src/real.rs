@@ -49,6 +49,8 @@ impl RealHome {
             certificate.collect::<String>()
         );
         fs::write(made.home.join("world"), world)?;
+        // For a session that a failed test leaves behind.
+        fs::write(made.home.join("world.unattended"), "60000")?;
         Ok(Some(made))
     }
 
@@ -73,6 +75,18 @@ impl RealHome {
         let copy = self.home.join("bin").join(name);
         fs::copy(built(name)?, &copy)?;
         Ok(copy)
+    }
+
+    /// Every session process of this home is gone at once, as after a crash.
+    pub fn kill_sessions(&self) -> io::Result<()> {
+        #[expect(clippy::disallowed_methods, reason = "a test kills what it started")]
+        let killed = Command::new("/usr/bin/pkill")
+            // The name of the home is in no other command line.
+            .args(["-KILL", "-f"])
+            .arg(self.home.join("bin/piecrust-session"))
+            .status()?;
+        let failed = || io::Error::other("no session process runs");
+        killed.success().then_some(()).ok_or_else(failed)
     }
 
     /// Session processes of another build from now on.
