@@ -87,10 +87,14 @@ fn head<S: 'static>(
     let again = quiet("다시 읽기").on_press(move |state: &mut S, tx: &mut Tx| {
         (port.ask)(state, Request::Send(Command::ShowDiff), tx);
     });
-    let count = format!(
-        "파일 {}개 · 추가 {}줄 · 삭제 {}줄",
-        diff.files, diff.added, diff.removed
-    );
+    let summary = match diff.files {
+        0 => String::new(),
+        _ if diff.waits => "다시 불러오는 중".into(),
+        files => format!(
+            "파일 {files}개 · 추가 {}줄 · 삭제 {}줄",
+            diff.added, diff.removed
+        ),
+    };
     row()
         .w_full()
         .h(theme::BAR)
@@ -104,14 +108,7 @@ fn head<S: 'static>(
                 .role("heading")
                 .level(1),
         )
-        .child(
-            label(
-                if diff.files > 0 { count } else { String::new() },
-                theme::SMALL,
-                k.c.text_muted,
-            )
-            .grow(1.0),
-        )
+        .child(label(summary, theme::SMALL, k.c.text_muted).grow(1.0))
         .children((split || width >= theme::SPLIT_DIFF).then(|| columns.build(k)))
         .child(again.build(k))
 }

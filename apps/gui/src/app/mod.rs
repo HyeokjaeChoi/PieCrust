@@ -123,11 +123,13 @@ impl App {
 
     fn send(&mut self, command: Command, tx: &mut Tx) {
         let prompt = matches!(command, Command::Submit(_));
+        let diff = command == Command::ShowDiff;
         match self.commands.try_send(command) {
             Ok(()) if prompt => {
                 self.chat.sent();
                 chat::scroll_to_end(tx);
             }
+            Ok(()) if diff => self.diff.requested(),
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 self.chat

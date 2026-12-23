@@ -5,7 +5,7 @@ use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
 use super::model::{Chat, Connection, LONG_PROMPT};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_UP, Align, Button, ButtonVariant, Color, El, GrowthSpec, Icon, IconButtonVariant, Kit,
+    ARROW_UP, Button, ButtonVariant, Color, El, GrowthSpec, Icon, IconButtonVariant, Kit,
     LiveRegion, STOP, ScrollSpec, TextArea, Tx, col, disclosure, el, glyphs, icon_button, label,
     lines, mark, paragraph, prose, row, tag,
 };
@@ -56,7 +56,7 @@ fn measured(content: El) -> El {
     col()
         .w_full()
         .px(S5)
-        .align(Align::Center)
+        .items_center()
         .child(content.w_full().max_w(theme::MEASURE))
 }
 
@@ -85,7 +85,7 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
     let of_row = Row { k: k.clone(), port };
     let rows = col()
         .w_full()
-        .gap(S4)
+        .gap(S2)
         .selection_group(true)
         .caret_browsing(true)
         .growth(GrowthSpec::default())
@@ -129,6 +129,7 @@ impl<S: 'static> Row<S> {
             Item::User(text) => self.prompt(chat, id, text),
             Item::Answer(text, progress) => col()
                 .gap(S1)
+                .py(S1)
                 .role("article")
                 .label("답")
                 .child(self.prose("answer", text, *progress == Progress::Streaming))
@@ -182,7 +183,8 @@ impl<S: 'static> Row<S> {
                 .on_press(self.toggle(id))
                 .build(k)
         });
-        col().align(Align::End).child(
+        // What was asked starts a part of the conversation.
+        col().pt(S4).items_end().child(
             col()
                 .role("article")
                 .label("내 메시지")
@@ -202,10 +204,9 @@ impl<S: 'static> Row<S> {
         let open = chat.unfolded.contains_key(&id);
         let line = row()
             .gap(S2)
-            .min_w(0.0)
             .center_y()
             .child(tag("생각", theme::UI, k.c.text_muted))
-            .child(label(first_line(text), theme::SMALL, k.c.text_faint));
+            .children((!open).then(|| label(first_line(text), theme::SMALL, k.c.text_faint)));
         col()
             .gap(S1)
             .child(disclosure(k, "생각", open, line).on_press(self.toggle(id)))
@@ -230,11 +231,13 @@ impl<S: 'static> Row<S> {
         let input = first_line(&tool.input);
         let line = row()
             .gap(S2)
-            .w_full()
-            .min_w(0.0)
             .center_y()
             .child(label(name, theme::UI_STRONG, k.c.text_muted))
-            .child(label(input, theme::CODE, k.c.text_muted).grow(1.0))
+            .child(if unfolded.is_some() {
+                el().grow(1.0)
+            } else {
+                label(input, theme::CODE, k.c.text_muted).grow(1.0)
+            })
             .children(sign.map(|sign| mark(sign, color)))
             .child(tag(state, theme::SMALL, color));
         let head = disclosure(
@@ -311,6 +314,8 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
         .on_edit(move |state: &mut S| &mut get_mut(state).draft)
         .on_submit(submit)
         .build(k)
+        // The edge that rune gives it can hardly be seen.
+        .border(1.0, k.c.border_strong)
         .key(PROMPT);
     let button = if chat.is_busy() && chat.draft.text.trim().is_empty() {
         icon_button(&STOP, "작업 멈추기").on_press(move |state: &mut S, tx: &mut Tx| {
@@ -327,7 +332,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
             .child(
                 row()
                     .gap(S2)
-                    .align(Align::End)
+                    .items_end()
                     .child(col().grow(1.0).min_w(0.0).child(input))
                     .child(button.build(k)),
             )

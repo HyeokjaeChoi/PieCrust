@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, Icon, ScrollSpec, TextStyle, col, icon, row, text};
+use rune::{El, GrowthSpec, Icon, ScrollSpec, TextStyle, col, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 use super::theme;
@@ -35,7 +35,7 @@ pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::
 
 /// A sign beside words that say the same, so assistive technology does not hear of it.
 pub(crate) fn mark(sign: &'static Icon, color: rune::Color) -> El {
-    icon(sign, theme::ICON).color(color).hidden(true)
+    icon(sign, theme::ICON).color(color).a11y_hidden()
 }
 
 pub(crate) fn icon_button(sign: &'static Icon, name: &str) -> IconButton {
@@ -67,7 +67,7 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .radius(k.radius.md)
         .hover(k.c.hover)
         .child(mark(sign, k.c.icon_muted))
-        .child(content)
+        .child(content.grow(1.0).shrink().min_w(0.0))
 }
 
 /// Where each line of `output` starts, and its end. A last line break starts no line.
@@ -95,6 +95,7 @@ pub(crate) fn lines<S: 'static>(
     let rows = col()
         .w_full()
         .selection_group(true)
+        .growth(GrowthSpec::default())
         .virtual_rows::<S>(
             count,
             height,

@@ -80,6 +80,7 @@ fn bar(inset: f32) -> El {
         .pr(S3)
         .gap(S2)
         .center_y()
+        .window_drag()
 }
 
 fn sidebar_button(app: &App, k: &Kit) -> El {
@@ -98,6 +99,10 @@ fn sidebar_button(app: &App, k: &Kit) -> El {
 
 fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
     let title = tag("세션", theme::UI_STRONG, k.c.text_base);
+    let help = quiet("단축키")
+        .variant(ButtonVariant::Ghost)
+        .shortcut(KEYS[2])
+        .on_press(|app: &mut App| app.dialog = Some(Dialog::Shortcuts));
     col()
         .key("sidebar")
         .h_full()
@@ -108,6 +113,7 @@ fn list(app: &App, k: &Rc<Kit>, inset: f32) -> El {
                 .child(title.role("heading").level(1)),
         )
         .child(sessions::view(&app.sessions, k, App::sessions_port()))
+        .child(row().w_full().px(S2).py(S2).child(help.build(k)))
 }
 
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, button: bool) -> El {
@@ -178,10 +184,11 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .px(S3)
         .py(S2)
         .radius(k.radius.lg)
-        .fill(k.c.layer_01);
+        .fill(k.c.bg_base);
     Card::alert("link", "이 주소를 열까요?")
         .open(true)
         .fit()
+        .body_padded(true)
         .width(theme::DIALOG)
         .close_label("닫기")
         .on_close_tx(close)
@@ -220,6 +227,7 @@ fn shortcuts(k: &Kit, layers: &mut Vec<El>) {
     Card::new("shortcuts", "단축키")
         .open(true)
         .fit()
+        .body_padded(true)
         .width(theme::DIALOG)
         .close_label("닫기")
         .on_close_tx(close)

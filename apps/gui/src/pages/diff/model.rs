@@ -10,6 +10,7 @@ const PIECE: usize = 4096;
 pub(crate) struct Diff {
     /// The old one stays while a new one is on its way.
     pub(super) arrived: bool,
+    pub(super) waits: bool,
     pub(super) state: DiffState,
     pub(super) files: usize,
     pub(super) added: usize,
@@ -24,10 +25,15 @@ impl Diff {
         *self = Self::default();
     }
 
+    pub(crate) fn requested(&mut self) {
+        self.waits = true;
+    }
+
     pub(crate) fn arrived(&mut self, text: &Text) {
         let files = parse(&whole_lines(text.as_str()));
         *self = Self {
             arrived: true,
+            waits: false,
             files: files.len(),
             added: count(&files, LineKind::Added),
             removed: count(&files, LineKind::Removed),
@@ -54,6 +60,7 @@ fn count(files: &[FileDiff], kind: LineKind) -> usize {
 
 /// Joins the pieces again. A piece has no sign of its own, so a reader of diffs would take it for
 /// something else, and every hunk after it would be off.
+// ponytail: rune draws 4,096 bytes of a line and `…`. Copying gives all of it.
 fn whole_lines(diff: &str) -> String {
     let mut whole = String::with_capacity(diff.len());
     for line in diff.split_inclusive('\n') {

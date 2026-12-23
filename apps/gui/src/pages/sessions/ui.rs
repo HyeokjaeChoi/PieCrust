@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::model::{Line, Sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, col, el, label, row};
+use crate::shared::kit::{El, GrowthSpec, Kit, ScrollSpec, Tx, col, el, label, row};
 use crate::shared::link::{Command, SessionEntry};
 use crate::shared::{Port, Request};
 
@@ -36,6 +36,7 @@ pub(crate) fn view<S: 'static>(sessions: &Sessions, k: &Rc<Kit>, port: Port<S, S
         .w_full()
         .px(S2)
         .focus_group()
+        .growth(GrowthSpec::default())
         .virtual_rows::<S>(
             sessions.lines.len(),
             theme::LIST_ROW,
@@ -97,7 +98,8 @@ fn entry<S: 'static>(k: &Kit, entry: &SessionEntry, age: &str, port: Port<S, Ses
         .w_full()
         .h(theme::LIST_ROW)
         .px(S2)
-        .center_y()
+        .justify_center()
+        .items_start()
         .radius(k.radius.md)
         .hover(k.c.hover)
         .child(label(prompt, theme::UI, k.c.text_base))
