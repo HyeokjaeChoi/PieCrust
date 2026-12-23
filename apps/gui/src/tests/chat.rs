@@ -147,6 +147,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "세션 목록",
         "바뀐 내용",
         "실행 환경",
+        "브랜치",
         "모델",
         "대화 압축",
         "새 세션",
