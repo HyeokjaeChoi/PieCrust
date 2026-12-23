@@ -66,7 +66,7 @@ const EXTENSION: &str = "ro/extension";
 /// the other, and seldom.
 const WAITING_NEWS: usize = 16;
 /// The model of a new session. Without one pi takes a dearer one.
-const MODEL: &str = "claude-sonnet-4-6";
+const MODEL: &str = "claude-sonnet-5-5";
 
 /// A running session. Dropping it ends the session like [`end`](Self::end), without waiting, and
 /// nobody hears where the last commits are. If the process exits meanwhile, the session directory

@@ -1034,3 +1034,5 @@ M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이�
 | CP-12 | `cp12_gui_search_opens_another_session_or_another_place` | all |
 | CP-12 | `cp12_gui_search_without_a_hit_has_no_way_back` | all |
 | CP-16 | `cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten` | macos |
+| CP-16 | `cp16_model_in_the_menu_sends_what_the_proxy_refuses` | macos |
+| CP-16 | `cp16_model_in_the_menu_sends_what_the_proxy_refuses` | linux |

@@ -16,7 +16,7 @@ fn model(session: &Session) -> &str {
 }
 
 pub(crate) fn cp16_chosen_model_or_effort_is_not_used_or_forgotten() -> Tried {
-    const DEFAULT: &str = "claude-sonnet-4-6";
+    const DEFAULT: &str = "claude-sonnet-5-5";
     const CHOSEN: &str = "claude-opus-4-6";
     let root = Root::new()?;
     let busy = Reply::Error(529, "overloaded_error");
