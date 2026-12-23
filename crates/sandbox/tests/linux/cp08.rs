@@ -285,20 +285,23 @@ fn cp08_code_inside_keeps_its_directory_from_being_removed() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
     };
-    // The last one is five times as deep as a path can say.
     let script = r#"
         cd "$ROOT/ses/home"
         mkdir closed; echo x > closed/f; chmod 500 closed
         mkdir -p n/n/n full; echo x > n/n/n/f; mkfifo full/pipe; echo x > "$(printf 'full/a\nb')"
         for d in n/n/n n/n n; do chmod 0 $d; done
         ln -s "$ROOT/app" link; ln -s "$ROOT/app/session" file; ln -s "$ROOT/app" full/link
-        /usr/bin/python3 -c '
-import os
-for _ in range(4000): os.mkdir("deep"); os.chdir("deep")
-open("f", "w").close()'
         ls -1"#;
     let ran = machine.run(&machine.policy("")?, script)?;
-    assert_eq!(ran.stdout, "closed\ndeep\nfile\nfull\nlink\nn\n");
+    assert_eq!(ran.stdout, "closed\nfile\nfull\nlink\nn\n");
+    // Deeper than a path can say. Code inside can do this too, but where AppArmor looks at every
+    // path of it that takes a minute.
+    machine.host(
+        r#"cd "$ROOT/ses/home" && /usr/bin/python3 -c '
+import os
+for _ in range(4000): os.mkdir("deep"); os.chdir("deep")
+open("f", "w").close()'"#,
+    )?;
     let directory = machine.root.join("ses");
     let patience = Duration::from_secs(60);
     // No time at all is too little, and says so.
