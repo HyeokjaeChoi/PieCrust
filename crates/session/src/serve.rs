@@ -78,6 +78,7 @@ fn serve(
             first_prompt: String::new(),
             last_used: now(),
             directory: None,
+            approvals: 0,
         },
         (None, None) => return Err(unknown()),
     };
@@ -103,7 +104,7 @@ fn serve(
             .map_err(|error| format!("{}: {error}", socket.display()))?;
         let held = Arc::new(held);
         let begun = tokio::select! {
-            started = start(places, &held, &about, world) => started?,
+            started = start(places, id, &held, &about, world) => started?,
             // What the start holds goes with it. The next one removes what this process cannot.
             () = &mut stop => return Err("세션이 시작되기 전에 멈췄습니다".to_owned()),
         };
@@ -128,21 +129,26 @@ fn too_long(socket: &Path) -> String {
 struct Begun {
     started: Started,
     unattended: Duration,
+    silence: Duration,
     /// What became of the files of the last process of this session, if it was killed.
     earlier: Vec<String>,
 }
 
 async fn start(
     places: &Places,
+    id: &SessionId,
     held: &Arc<Held>,
     about: &About,
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
 ) -> Result<Begun, String> {
     let World {
         programs,
+        environment,
         llm_key,
+        git_token,
         outside,
         unattended,
+        silence,
     } = spawn_blocking(world)
         .await
         .map_err(|error| error.to_string())??;
@@ -159,13 +165,17 @@ async fn start(
         }
     }
     let start = Start {
+        session: id.clone(),
         workspace: about.workspace.clone(),
         state_dir: places.policy(&about.workspace),
+        journal: held.approvals(),
         run_dir: places.running().to_owned(),
         private: vec![places.kept().to_owned()],
         record: Some(held.record()),
         programs,
+        environment,
         llm_key,
+        git_token,
         outside,
     };
     let started = piecrust_boundary::start(start).await;
@@ -178,6 +188,7 @@ async fn start(
     Ok(Begun {
         started,
         unattended,
+        silence,
         earlier,
     })
 }
@@ -194,6 +205,7 @@ async fn attend(
     let Begun {
         started,
         unattended,
+        silence,
         earlier,
     } = begun;
     let mut session = Session::default();
@@ -224,11 +236,14 @@ async fn attend(
     let name = started.directory().and_then(Path::file_name);
     let name = name.and_then(|name| name.to_str());
     about.directory = name.and_then(|name| name.parse().ok());
+    about.approvals = 0;
     // Without this the next process does not find what a killed one leaves. It can still run.
     drop(held.write_about(&about));
     let id = id.clone();
     let (handle, mut ended) = begin(started, session, |handle| {
-        Some(Served::new(id, about, held, door, unattended, handle))
+        Some(Served::new(
+            id, about, held, door, unattended, silence, handle,
+        ))
     });
     // A task that broke has dropped everything it held, the lock last.
     tokio::select! {

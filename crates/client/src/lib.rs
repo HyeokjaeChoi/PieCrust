@@ -2,6 +2,7 @@
 //!
 //! ```no_run
 //! use piecrust_client::{Command, Config, Link, Open, Update, connect};
+//! use piecrust_client::approval::{Answer, Event};
 //! use piecrust_core::{Session, step};
 //!
 //! let config = Config::beside_this_program()?;
@@ -10,8 +11,15 @@
 //! // A thread of the UI. `commands` may be used from any other.
 //! for update in updates {
 //!     match update {
+//!         // A question on the screen goes too. If it still waits, it comes again.
 //!         Update::Attached { session: whole, .. } => session = *whole,
 //!         Update::Event(event) => drop(step(&mut session, event)),
+//!         Update::Approval(Event::Asked(question)) => {
+//!             // Draw all of it, ask, then:
+//!             let (id, unknown, answer) = (question.id, question.unknown, Answer::Deny);
+//!             commands.try_send(Command::Answer { id, unknown, answer }).ok();
+//!         }
+//!         Update::Approval(other) => { /* see `piecrust_client::approval` */ }
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
@@ -45,7 +53,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 use piecrust_core::{Event, Session, Text};
-pub use piecrust_protocol::SessionEntry;
+pub use piecrust_protocol::{SessionEntry, approval};
 use tokio::sync::mpsc;
 
 /// Updates and commands that wait for the other side. A UI that does not take its updates is cut
@@ -121,6 +129,10 @@ pub enum Update {
     /// A prompt that the session did not take: it is stopping or over, does not keep up, or the
     /// prompt is too long.
     Returned(String),
+    /// What waits for the user's approval and what became of it. [`approval`] says what to do with
+    /// each event. Forget all of it with every [`Attached`](Self::Attached): what still holds comes
+    /// again.
+    Approval(approval::Event),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
@@ -134,9 +146,18 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Submit(String),
-    /// Stops the run and everything queued. While the session is idle it stops what earlier runs
+    /// Stops the run, everything queued and every request that waits for an approval. While the session is idle it stops what earlier runs
     /// left running, a server for example, so do not send it by accident then.
     Abort,
+    /// Answers the question on the screen, with the values that came with it. It is dropped if the
+    /// link was lost since the question came, or this command was sent before a session was open:
+    /// then the question comes again, if it still waits. So is an answer to the question of another
+    /// session. Nothing tells whether the question was drawn, and for its `hold`: only the UI knows.
+    Answer {
+        id: approval::RequestId,
+        unknown: usize,
+        answer: approval::Answer,
+    },
     /// Ends the session, whatever runs. `Turn::Ended` follows, and the link stays: another
     /// session can be opened.
     End,

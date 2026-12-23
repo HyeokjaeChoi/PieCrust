@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use piecrust_boundary::Refusal;
 use piecrust_client::Open;
 use piecrust_protocol::{SessionId, ToSession, Token, encode};
 
@@ -274,6 +275,44 @@ pub(crate) fn cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home() ->
     same("after a file", &*read(&kept)?, "new\n")?;
     let other = home.place.path("private/record.jsonl");
     same("a file of the home", &*read(&other)?, "secret")
+}
+
+/// Code inside that reaches the journal could hide what it did, or answer for the user.
+pub(crate) fn cp04_journal_lies_where_the_sandbox_reaches() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [])?;
+    for folder in ["listed", "beside"] {
+        fs::create_dir(place.path(folder)).map_err(said)?;
+    }
+    place.policy(&format!("read_paths = [{:?}]", place.text("listed")))?;
+    on_runtime(async {
+        for (journal, reached) in [
+            ("ws/approvals", "ws"),
+            ("ws/../ws/approvals", "ws"),
+            ("listed/approvals", "listed"),
+            // Sessions write below it.
+            ("r/approvals", "r"),
+        ] {
+            let mut inputs = place.inputs()?;
+            inputs.journal = place.path(journal);
+            let refused = piecrust_boundary::start(inputs).await;
+            let refusal = refused.err().ok_or(journal)?.refusal;
+            let ours = matches!(&refusal, Refusal::Private { reached: by, .. }
+                if *by == place.path(reached));
+            check(ours, journal, &refusal)?;
+            check(!place.path(journal).exists(), "it was made", journal)?;
+        }
+        // The twin: a folder beside them.
+        let mut inputs = place.inputs()?;
+        inputs.journal = place.path("beside/approvals");
+        let open = place.open_with(inputs).await?;
+        check(
+            place.path("beside/approvals").exists(),
+            "the twin",
+            "no journal",
+        )?;
+        open.end().await.map(drop)
+    })
 }
 
 pub(crate) fn cp04_workspace_or_policy_opens_the_directories_of_piecrust() -> Tried {

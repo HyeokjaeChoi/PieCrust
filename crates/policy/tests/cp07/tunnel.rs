@@ -11,7 +11,7 @@ use std::fmt::Debug;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use piecrust_policy::Policy;
-use piecrust_policy::domain::{Host, HostDenial};
+use piecrust_policy::domain::Host;
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::tunnel::{Denial, is_public, target};
 use proptest::prelude::{Just, Strategy, any};
@@ -19,7 +19,7 @@ use proptest::sample::select;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
-use crate::parse;
+use crate::{approved, parse};
 
 fn forall<S: Strategy>(strategy: S, property: impl Fn(S::Value) -> Result<(), TestCaseError>)
 where
@@ -355,8 +355,8 @@ fn policy() -> Policy {
         "domains = ['allowed.example', '*.wild.example']\ndenied_domains = ['denied.example']";
     let mut policy = parse(text, PathFlavor::Linux).unwrap();
     // The user said yes to the LLM host. It stays closed to tunnels.
-    policy.approve_host(Host::parse("api.anthropic.com").unwrap());
-    policy.approve_host(Host::parse("approved.example").unwrap());
+    policy.approve_host(approved(Host::parse("api.anthropic.com").unwrap()).unwrap());
+    policy.approve_host(approved(Host::parse("approved.example").unwrap()).unwrap());
     policy.refuse_host(Host::parse("refused.example").unwrap());
     policy
 }
@@ -365,6 +365,7 @@ fn policy() -> Policy {
 fn cp07_tunnel_target_is_decided_differently_than_its_rule_says() {
     let policy = policy();
     let open = |name: &str| Ok(Host::parse(name).unwrap());
+    let ask = |name: &str| Err(Denial::NotListed(Host::parse(name).unwrap()));
     for (authority, decision) in [
         ("allowed.example:443", open("allowed.example")),
         ("ALLOWED.Example:443", open("allowed.example")),
@@ -410,34 +411,14 @@ fn cp07_tunnel_target_is_decided_differently_than_its_rule_says() {
         ("api.anthropic.com.:443", Err(Denial::LlmHost)),
         ("API.ANTHROPIC.COM.:443", Err(Denial::LlmHost)),
         ("api.anthropic.com:80", Err(Denial::Port)),
-        (
-            "unlisted.example:443",
-            Err(Denial::Closed(HostDenial::NotListed)),
-        ),
-        (
-            "sub.allowed.example:443",
-            Err(Denial::Closed(HostDenial::NotListed)),
-        ),
-        (
-            "wild.example:443",
-            Err(Denial::Closed(HostDenial::NotListed)),
-        ),
-        (
-            "console.anthropic.com:443",
-            Err(Denial::Closed(HostDenial::NotListed)),
-        ),
-        (
-            "denied.example:443",
-            Err(Denial::Closed(HostDenial::DeniedByPolicy)),
-        ),
-        (
-            "sub.denied.example:443",
-            Err(Denial::Closed(HostDenial::DeniedByPolicy)),
-        ),
-        (
-            "refused.example:443",
-            Err(Denial::Closed(HostDenial::RefusedThisSession)),
-        ),
+        ("unlisted.example:443", ask("unlisted.example")),
+        ("UNLISTED.example.:443", ask("unlisted.example")),
+        ("sub.allowed.example:443", ask("sub.allowed.example")),
+        ("wild.example:443", ask("wild.example")),
+        ("console.anthropic.com:443", ask("console.anthropic.com")),
+        ("denied.example:443", Err(Denial::DeniedByPolicy)),
+        ("sub.denied.example:443", Err(Denial::DeniedByPolicy)),
+        ("refused.example:443", Err(Denial::RefusedThisSession)),
     ] {
         assert_eq!(target(&policy, authority), decision, "{authority}");
     }

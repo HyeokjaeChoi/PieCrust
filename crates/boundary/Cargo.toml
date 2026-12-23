@@ -9,24 +9,32 @@ publish.workspace = true
 
 [dependencies]
 piecrust-policy = { version = "0.0.0", path = "../policy" }
+# Questions and answers are the messages that a UI gets and sends. The list of sessions is made of
+# the protocol's entries, and lies where the UI looks for it.
+piecrust-protocol = { version = "0.0.0", path = "../protocol" }
 piecrust-proxy = { version = "0.0.0", path = "../proxy" }
 piecrust-sandbox = { version = "0.0.0", path = "../sandbox" }
 # The LLM key does not show in `Debug` and is wiped when dropped. The proxy takes it as this type.
 secrecy = "0.10.3"
+# The approvals run on the runtime that the proxy lives on. What blocks, like the journal, the
+# probe and the start of pi, runs beside it.
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros"] }
 
 [target.'cfg(unix)'.dependencies]
-# The list of sessions is made of the protocol's entries, and lies where the UI looks for it.
+# The list of sessions shows texts that the user can draw.
 piecrust-core = { version = "0.0.0", path = "../core" }
-piecrust-protocol = { version = "0.0.0", path = "../protocol" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-# The probe and the start of pi block, so they run beside the runtime that the proxy lives on.
-tokio = { version = "1.54.2", default-features = false, features = ["macros", "rt", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # std cannot read the Keychain, where ADR 0007 keeps the LLM key. This is the safe wrapper
 # around Security.framework that rustls-native-certs and native-tls use.
 security-framework = { version = "3.7.0", default-features = false }
+
+[dev-dependencies]
+# Pushes from a real git through the real proxy to a server on this machine.
+piecrust-proxy = { version = "0.0.0", path = "../proxy", features = ["fake-outside"] }
+piecrust-testkit = { version = "0.0.0", path = "../testkit" }
 
 [lints]
 workspace = true

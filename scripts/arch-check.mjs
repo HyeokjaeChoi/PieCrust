@@ -7,10 +7,10 @@ const CRATES = {
   'piecrust-pi': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
   'piecrust-protocol': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
   'piecrust-client': { deps: ['piecrust-core', 'piecrust-protocol', 'serde_json', 'tokio'], dev: [] },
-  'piecrust-testkit': { deps: ['serde_json', 'rustls', 'rcgen'], dev: ['piecrust-core', 'piecrust-pi'] },
+  'piecrust-testkit': { deps: ['serde_json', 'rustls', 'rcgen'], dev: ['piecrust-core', 'piecrust-pi', 'piecrust-policy'] },
   'piecrust-policy': { deps: ['toml', 'unicode-normalization'], dev: ['proptest', 'serde_json'] },
   'piecrust-proxy': {
-    deps: ['piecrust-policy', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],
+    deps: ['piecrust-policy', 'flate2', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
@@ -27,7 +27,7 @@ const CRATES = {
       'tokio',
       'security-framework',
     ],
-    dev: [],
+    dev: ['piecrust-proxy', 'piecrust-testkit'],
   },
   'piecrust-session': {
     deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'serde_json', 'tokio'],

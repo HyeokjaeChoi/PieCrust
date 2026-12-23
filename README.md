@@ -39,12 +39,23 @@ scripts/gate.sh full
 - **commit의 내용은 확인하지 않는다.** `Makefile`, 편집기 작업, `core.hooksPath=.husky`처럼 워크스페이스를 가리키는 설정은 에이전트가 고친 파일을 사용자 권한으로 돌린다. 돌리기 전에 `git diff`를 본다.
 - **세션이 도는 동안에는 에이전트가 만든 폴더 안에서 git을 부르지 않는다.** 저장소처럼 꾸민 폴더는 그 안의 `git status`만으로 명령을 돌린다. 세션이 끝나면 PieCrust가 워크스페이스에 새로 생긴 그런 폴더를 찾아 `HEAD`의 이름을 바꾸고 알린다. 그사이 사용자가 만든 bare 저장소도 바뀌므로 필요하면 이름을 되돌린다. `write_paths`와 commit 안에 든 것은 찾지 않는다. `git config --global safe.bareRepository explicit`이 모두 막아 준다.
 - **안에서 안 되는 것**: `git init`, `git clone`, `git worktree add`, 그리고 submodule과 워크스페이스 안의 다른 저장소에서 부르는 git. 그 저장소의 설정에 token이 있을 수 있어서 닫는다. 그런 저장소나 linked worktree가 `.gitignore`에 없으면 안에서 `git add .`도 실패한다. Linux에서 세션이 도는 동안 사용자가 워크스페이스 안에 만든 worktree는 막지 못해서, 그 파일이 에이전트의 commit에 들어갈 수 있다. submodule이 가리키는 commit을 바꾼 commit은 나오지 않는다. Linux에서는 앞의 셋이 되지만, 세션이 끝나면 PieCrust가 새 저장소의 `HEAD` 이름을 바꾸고 알린다. macOS에서 `git` 명령을 거치지 않고 `.git`을 직접 읽는 도구는 저장소를 찾지 못한다.
+- **git LFS는 안에서 돌지 않는다.** LFS는 git이 돌리는 프로그램이라서 뺐다. 이미 받은 큰 파일은 그대로 보인다. 하지만 에이전트가 고치거나 더한 큰 파일은 보통 파일로 commit되고, 안에서 `git switch`나 `git stash`로 꺼낸 큰 파일은 워크스페이스에서 짧은 포인터 글로 바뀐다. 세션 밖에서 `git lfs pull`을 돌리면 돌아온다. LFS로 올리는 요청은 거부한다. 그런 저장소면 세션을 시작할 때 알린다.
 - **git 없이 시작하는 때**: 저장소의 뿌리가 아닌 폴더, sparse checkout, 다른 저장소에서 object를 빌리는 저장소, 2.34보다 오래된 git. 시작할 때 까닭을 알린다.
 - **macOS에서는 워크스페이스와 `write_paths`가 APFS 디스크에 있어야 시작한다.** 다른 디스크에서는 `.git`의 다른 철자를 막지 못한다. 워크스페이스 안에 따로 mount한 디스크는 보지 않는다.
 - **`read_paths`와 `write_paths`에 적은 곳은 그대로 열린다.** 거기 있는 `.env`와 저장소 설정도 에이전트가 읽는다.
 - **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 거기서는 새 `.git`도 이름을 바꾸고 알린다.
 - **Linux에는 `bubblewrap`이 필요하다.** 없거나 배포판이 막으면 시작을 거부하고 할 일을 알린다. Windows에서는 WSL2 안에서 쓰고, 워크스페이스도 WSL 안에 둔다. `/mnt/c`의 폴더에서는 시작을 거부한다.
 - **Linux에서 Secret Service가 답하지 않으면 키를 파일에서 읽는다.** `~/.local/share/piecrust/anthropic-api-key`이고, 만드는 명령은 키가 없을 때 PieCrust가 알린다. 키가 평문으로 남아서 세션 밖의 사용자 프로그램이 읽을 수 있고 백업에도 들어간다. 다른 사용자가 닿을 수 있는 파일이면 시작을 거부한다.
+
+## 호스트 명령
+
+에이전트는 `docker`나 `xcrun simctl`처럼 샌드박스 안에서 안 되는 프로그램을 밖에서 돌려 달라고 부탁할 수 있다. **부탁마다 묻는다.** 같은 명령도 다시 묻는다.
+
+- **승인한 명령은 사용자가 할 수 있는 일을 다 한다.** 그 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 도는 동안에도 바뀐다. `make`나 `docker compose up`을 승인하기 전에는 그 파일을 본다.
+- **환경 변수는 `PATH`, `HOME`, `LANG`만 간다.** `DOCKER_HOST`, `DOCKER_CONFIG`, `DEVELOPER_DIR`로 설정을 바꿔 쓰면 명령은 그것을 모른다. Docker는 `docker context use`로, Xcode는 `sudo xcode-select -s`로 바꾸면 통한다.
+- **프로그램은 PieCrust를 시작한 셸의 `PATH`에서 찾는다.** 워크스페이스와 `write_paths` 안에 있는 것은 돌리지 않는다. `git`은 샌드박스 안에서만 돈다.
+- **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
+- **출력은 모델이 읽는다.** 비밀을 찍는 명령은 승인하지 않는다.
 
 ## 저장소 설정 (소유자)
 

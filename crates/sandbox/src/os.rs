@@ -4,12 +4,13 @@ use std::ffi::{CStr, OsString, c_char, c_int};
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// The descriptor on which the watcher finds its lifeline.
 const LIFELINE: c_int = 3;
@@ -129,8 +130,52 @@ pub(crate) fn semaphore(name: &CStr) -> io::Result<()> {
     done(unsafe { libc::sem_unlink(name.as_ptr()) })
 }
 
+/// Waits until the child is dead, and does not reap it: its pid stays its own.
+pub(crate) fn wait_for_death(pid: u32) -> io::Result<()> {
+    // SAFETY: a `siginfo_t` holds integers and a pointer that is never read, so zeros are valid.
+    let mut unused: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let how = libc::WEXITED | libc::WNOWAIT;
+    // SAFETY: `unused` is writable for the one `siginfo_t` that waitid stores.
+    while unsafe { libc::waitid(libc::P_PID, pid, &raw mut unused, how) } == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Waits until one of the two can be read or has no writer left, and says which. One that is
+/// `None` is not waited for. Both answers are `false` when the time is over.
+pub(crate) fn readable(
+    pair: [Option<&dyn AsRawFd>; 2],
+    limit: Option<Duration>,
+) -> io::Result<[bool; 2]> {
+    let mut asked = pair.map(|one| libc::pollfd {
+        // poll passes over a negative descriptor.
+        fd: one.map_or(-1, AsRawFd::as_raw_fd),
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    // One more, so that a rest below a millisecond does not become a busy loop.
+    let limit = limit.map_or(-1, |limit| {
+        c_int::try_from(limit.as_millis() + 1).unwrap_or(c_int::MAX)
+    });
+    // SAFETY: `asked` is an array of the two `pollfd` whose count is passed.
+    let answer = unsafe { libc::poll(asked.as_mut_ptr(), 2, limit) };
+    if answer == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+        return Ok([false; 2]);
+    }
+    Ok(asked.map(|one| one.revents != 0))
+}
+
 /// Makes the child lead a new session, without a controlling terminal, and hands it its end of
-/// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
+/// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs. No other
+/// descriptor above it reaches the program: std marks its own, but a library may not.
 /// The child gets the limit on open descriptors that this process started with.
 pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
     let source = lifeline.as_raw_fd();
@@ -140,6 +185,15 @@ pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
         if unsafe { libc::setsid() } == -1 {
             return Err(io::Error::last_os_error());
         }
+        // Before the limit sinks: a descriptor may lie above the new one. With no limit at all this
+        // is what the system lets one process have, some ten or hundred thousand quick calls.
+        // SAFETY: getdtablesize takes no argument and touches no memory.
+        let limit = unsafe { libc::getdtablesize() };
+        for descriptor in LIFELINE + 1..limit {
+            // SAFETY: F_SETFD takes an integer and touches no memory. Of a number that is not open
+            // it changes nothing.
+            unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
         if let Some(earlier) = earlier {
             // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
             done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const earlier) })?;
@@ -147,9 +201,18 @@ pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
         // SAFETY: dup2 takes two integers and touches no memory.
         done(unsafe { libc::dup2(source, LIFELINE) })
     };
-    // SAFETY: the closure runs in the forked child before exec. It calls only setsid, setrlimit
-    // and dup2, which are system calls that take no lock, and `last_os_error` reads errno
-    // without allocating.
+    // SAFETY: the closure runs in the forked child before exec. It calls only setsid,
+    // getdtablesize, fcntl, setrlimit and dup2, which are system calls that take no lock, and
+    // `last_os_error` reads errno without allocating.
+    unsafe { command.pre_exec(enter) };
+}
+
+/// Makes the child lead a new session, without a controlling terminal.
+pub(crate) fn lead_session(command: &mut Command) {
+    // SAFETY: setsid takes no argument and touches no memory.
+    let enter = || done(unsafe { libc::setsid() });
+    // SAFETY: the closure runs in the forked child before exec. It calls only setsid, a system
+    // call that takes no lock, and `last_os_error` reads errno without allocating.
     unsafe { command.pre_exec(enter) };
 }
 
@@ -165,6 +228,24 @@ pub(crate) fn lifeline() -> io::Result<File> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     inherited.try_clone()
+}
+
+/// The same for a watcher that also answers. It closes every other descriptor above stderr: one
+/// that slipped into this process could be the end of somebody else's lifeline, or a file that
+/// no program outside the sandbox was meant to get. `detach` marks those below the limit alone.
+pub(crate) fn lifeline_with_answer() -> io::Result<UnixStream> {
+    // The list holds the descriptor that reads it, which is closed when this ends.
+    let open: Vec<c_int> = std::fs::read_dir("/dev/fd")?
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    for descriptor in open {
+        if descriptor > LIFELINE {
+            // SAFETY: this is the first thing the watcher does, so nothing in the process owns
+            // a descriptor above 3. One that is closed already gives an error.
+            unsafe { libc::close(descriptor) };
+        }
+    }
+    Ok(UnixStream::from(OwnedFd::from(lifeline()?)))
 }
 
 pub(crate) fn no_core_dumps() -> io::Result<()> {

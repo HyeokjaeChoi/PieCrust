@@ -56,7 +56,7 @@ PieCrust/
 ├── package.json  pnpm-workspace.yaml  pnpm-lock.yaml  biome.json
 ├── .cargo/{config.toml, mutants.toml}      .config/nextest.toml
 ├── crates/                    # UI를 모르는 부분. 일반 feature 모듈
-│   ├── policy/                #   path/ domain/ llm/ push/ host_command/ launch/ approval/ recovery/ display/  순수
+│   ├── policy/                #   path/ domain/ llm/ git/ push/ host_command/ launch/ approval/ recovery/ display/  순수
 │   ├── core/                  #   session/ transcript/ diff/ approval/              순수
 │   ├── pi/                    #   frame/ rpc/(비공개) translate/                    순수
 │   ├── protocol/              #   UI와 세션 프로세스의 메시지, 버전                  순수
@@ -86,7 +86,7 @@ crate로 나누는 기준은 셋이다. 무언가를 못 보게 막아야 하거
 
 | 패키지 | 책임 | 허용된 내부 의존 | 혼자만 쓰는 외부 의존 | `unsafe` | async |
 |---|---|---|---|---|---|
-| `piecrust-policy` | 모든 안전 판정: 경로, 도메인, LLM과 push와 호스트 명령 요청의 해석, 시작, 승인 상태기계, 충돌 뒤 복구, 표시용 변환 | 없음 | | 금지 | 금지 |
+| `piecrust-policy` | 모든 안전 판정: 경로, 도메인, LLM과 git과 호스트 명령 요청의 해석, 시작, 승인 상태기계, 충돌 뒤 복구, 표시용 변환 | 없음 | | 금지 | 금지 |
 | `piecrust-core` | 화면에 필요한 세션 상태: transcript, turn, diff, 대기 중인 승인의 사본(권한 없음) | `policy` | | 금지 | 금지 |
 | `piecrust-pi` | pi RPC 바이트와 core의 사건, 명령을 서로 바꾼다. I/O는 하지 않는다 | `core` | | 금지 | 금지 |
 | `piecrust-protocol` | UI와 세션 프로세스가 주고받는 타입과 버전 | `core` | | 금지 | 금지 |
@@ -164,7 +164,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 | `Action` | 저장하는 값 | 수행 | 승인의 범위 |
 |---|---|---|---|
-| push | 저장소, branch, 이전 SHA, 새 SHA | 읽은 본문을 새 요청으로 보냄 | 한 번 |
+| push | 저장소, branch, 이전 SHA, 새 SHA, 올리는 pack의 크기 | 이 값으로 새 요청을 쓰고 받은 pack을 붙여 보냄 | 한 번 |
 | 도메인 | host | 이 세션의 허용 목록에 더함 | 이 세션 |
 | 호스트 명령 | 찾아낸 프로그램의 절대 경로, 인수 목록, 작업 디렉터리(뿌리 또는 빈 디렉터리) | 샌드박스 밖에서 실행 | 한 번 |
 
@@ -194,7 +194,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 **연결**
 
-- **메시지.** 길이를 앞에 붙인 JSON이고 상한이 있다. UI가 붙으면 `Session` 전체를 여러 frame으로 나눠 보내고 그 뒤로 번호가 붙은 사건을 보낸다. UI는 같은 `core::step`으로 사본을 갱신하고, 번호가 비면 전체를 다시 받는다. 읽지 않는 UI는 상한에서 연결을 끊는다.
+- **메시지.** 길이를 앞에 붙인 JSON이고 상한이 있다. UI가 붙으면 `Session` 전체를 여러 frame으로 나눠 보내고 그 뒤로 번호가 붙은 사건을 보낸다. UI는 같은 `core::step`으로 사본을 갱신하고, 번호가 비면 전체를 다시 받는다. 읽지 않는 UI는 상한에서, 멈춰서 1분 동안 답하지 않는 UI는 그때 연결을 끊는다. 끊긴 UI는 다시 돌 때 스스로 붙는다.
 - **버전.** 인사 메시지에 프로토콜 번호와 빌드 ID(커밋, 수정 여부, `piecrust-session` 실행 파일의 hash)를 싣는다. 다르면 UI가 "세션을 끝내고 다시 시작"을 제안한다. 그러지 않으면 다시 빌드한 뒤에도 예전 경계 관리자가 조용히 돈다. 인사와 종료 메시지의 형식은 버전이 올라가도 바꾸지 않는다. 커밋된 예제 메시지와 비교하는 테스트가 번호를 안 올린 변경을 잡는다.
 - **인증.** socket은 사용자만 들어갈 수 있는 디렉터리에 두고 상대의 사용자 ID를 확인한다. Windows pipe는 현재 사용자만 허용하고 첫 instance만 만들며 원격 연결을 거부한다 ([tokio](https://docs.rs/tokio/latest/tokio/net/windows/named_pipe/struct.ServerOptions.html)). pipe의 이름은 뜰 때마다 임의로 정해 token과 함께 사용자만 읽는 파일에 적는다. 그래서 다른 프로세스가 이름을 먼저 차지해 token을 받아 갈 수 없다.
 - **샌드박스도 같은 사용자로 돈다.** 사용자 ID로는 구별되지 않는다. 샌드박스 규칙이 socket 연결을 막고, 별도로 같은 디렉터리의 임의 token을 내게 한다. Linux abstract socket은 쓰지 않는다.
@@ -226,13 +226,16 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 **git push**
 
 1. 에이전트가 안에서 평소처럼 push한다. 주입한 git 설정이 허용된 저장소의 주소를 loopback proxy로 바꾼다. 설정을 지워도 직접 나가는 길은 샌드박스가 막는다. 안의 git은 세션 전용 디렉터리를 쓰고, `origin`과 upstream은 세션 프로세스가 정책의 저장소 목록에서 적는다. 호스트의 URL에는 token이 있을 수 있어서 옮기지 않는다. push를 화면에 보이기 전에 새 commit을 사용자의 저장소로 꺼낸다(2.7절 끝). 그래야 사용자가 승인 전에 `git log`와 `git diff`로 볼 수 있다.
-2. proxy는 **이 세션에 허용된 저장소**에만 자격 증명을 붙인다. fetch도 같다. 그러지 않으면 소유자의 다른 비공개 저장소를 읽을 수 있다. 목록은 정책 파일에 있고 세션 시작 때 읽으며, v1은 `github.com`만 받는다. 새 워크스페이스면 시작 화면이 묻는다. 워크스페이스의 git 설정은 비신뢰이므로 거기서 채우지 않는다.
-3. proxy는 경로 넷(`info/refs`의 두 service, `git-upload-pack`, `git-receive-pack`)만 받는다. push 요청의 앞부분에서 명령 목록만 상한 안에서 읽는다. branch 하나를 만들거나 옮기는 명령만 받고 삭제, tag, 명령 둘 이상, `push-options`와 `push-cert`, 목록에 없는 capability, 모르는 형식은 거부한다. 큰 push 앞에 오는 빈 확인 요청 `0000`은 "명령 0개"로 따로 다룬다. 원격에는 아직 연결하지 않는다.
-4. 승인되면 원격으로 보낼 요청을 proxy가 새로 만든다. header는 고정 목록이고 본문은 proxy가 **풀어서 읽은 바로 그 바이트**다. 받은 그대로 넘기면 원격이 본문의 경계나 압축을 다르게 읽을 자리가 남는다. `Content-Length`와 `Transfer-Encoding`이 함께 있거나 gzip member가 여럿인 요청은 거부한다. 뒤따르는 pack이 승인한 SHA와 맞지 않으면 원격이 거부한다(추론).
+2. proxy는 **이 세션에 허용된 저장소**에만 자격 증명을 붙인다. fetch도 같다. 그러지 않으면 소유자의 다른 비공개 저장소를 읽을 수 있다. 서버가 fork끼리 object를 나눠 두면, git의 서버는 ID를 아는 요청에 이웃 저장소의 object도 내준다(로컬 확인). 그래서 원격의 답에서 이웃의 ID가 든 `.have` 줄을 빼고, fetch는 **이 세션에서 이 저장소가 알려 준 ID**만 요구할 수 있다. 저장소 목록은 정책 파일에 있고 세션 시작 때 읽으며, v1은 `github.com`만 받는다. 새 워크스페이스면 시작 화면이 묻는다. 워크스페이스의 git 설정은 비신뢰이므로 거기서 채우지 않는다.
+3. proxy는 경로 넷(`info/refs`의 두 service, `git-upload-pack`, `git-receive-pack`)만 받는다. push 요청의 앞부분에서 명령 목록만 상한 안에서 읽는다. branch 하나를 만들거나 옮기는 명령만 받고 삭제, tag, 명령 둘 이상, `push-options`와 `push-cert`, 목록에 없는 capability, 모르는 형식은 거부한다. 이름에 shell이 해석하는 글자가 든 branch도 거부한다. 큰 push 앞에 오는 빈 확인 요청 `0000`은 "명령 0개"로 따로 다룬다. pack은 받는 동안 머리글과 크기(2 GiB까지)를 보고, 끝의 checksum까지 맞아야 묻는다. 원격에는 아직 연결하지 않는다.
+4. 승인되면 원격으로 보낼 요청을 proxy가 새로 만든다. header는 고정 목록이고, 명령 목록은 **승인한 값으로 새로 쓰며**, 그 뒤에 크기를 센 바로 그 pack을 붙인다. 받은 그대로 넘기면 원격이 본문의 경계나 압축을 다르게 읽을 자리가 남는다. `Transfer-Encoding`은 `chunked` 하나만, gzip은 member 하나만 받는다. `chunked`와 함께 온 `Content-Length`는 HTTP 라이브러리가 먼저 버려서 거부할 수 없지만([기록](evidence/m3-push-proxy.md)), 본문은 한 번만 풀고 나가는 요청은 새로 만들므로 두 가지로 읽히지 않는다. 새 SHA의 object가 pack에 없으면 git의 서버는 이미 갖고 있을 때만 받는다. GitHub는 보지 않았다.
+5. 원격의 보고는 proxy가 읽어 성공, 거부, 알 수 없음 가운데 하나로 정한다. 정해진 모양의 보고만 성공이고, 원격이 사람에게 하는 말은 결과에 쓰지 않는다. git에는 그 결과를 git이 요구한 형식으로 새로 써 준다. **한 번 보낸 push는 다시 보내지 않는다.** 서버가 같은 push를 거부하는 것은 branch가 이전 SHA에 있지 않은 동안뿐이다. 되돌아오면 다시 수행한다(로컬 확인).
 
-**화면은 commit의 내용을 보증하지 않는다.** 저장소, branch, 이전 SHA는 원격이 강제하지만 새 SHA는 사람이 보고 판단할 수 없다. 그래서 화면에 늘 "PieCrust는 이 commit의 내용을 확인하지 않았습니다"를 둔다. `.github/workflows`를 바꾼 commit이면 push만으로 저장소의 secret을 쥔 workflow가 돌 수 있다(추론). git token은 저장소를 좁히고 **Workflows 권한을 뺀 것**을 권한다. 그런 push를 GitHub가 거부하는지는 S4에서 본다(미확인).
+**화면은 commit의 내용을 보증하지 않는다.** 저장소, branch, 이전 SHA는 원격이 강제하지만 새 SHA는 사람이 보고 판단할 수 없다. 그래서 화면에 늘 "PieCrust는 이 commit의 내용을 확인하지 않았습니다"를 둔다. pack에는 이 commit과 상관없는 파일이나 기록도 들 수 있다. git의 서버는 push를 거부한 뒤에도 그것을 갖고 있다가 ID를 아는 요청에 내준다(로컬 확인). 그래서 크기 옆에 "이 commit과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다"를 둔다. `.github/workflows`를 바꾼 commit이면 push만으로 저장소의 secret을 쥔 workflow가 돌 수 있다(추론). git token은 저장소를 좁히고 **Workflows 권한을 뺀 것**을 권한다. 그런 push를 GitHub가 거부하는지는 S4에서 본다(미확인).
 
-**강제 push는 proxy가 알아낼 수 없다.** 보통 push와 요청의 모양이 같다(로컬 확인). 그래서 막는다고 약속하지 않는다. 있는 branch를 옮기는 push의 화면에는 언제나 "기존 commit이 사라질 수 있다"를 붙이고 이전 SHA를 기록한다. 지켜야 할 branch는 원격의 branch 보호로 지킨다.
+**강제 push는 proxy가 알아낼 수 없다.** 보통 push와 요청의 모양이 같다(로컬 확인). 그래서 막는다고 약속하지 않는다. 있는 branch를 옮기는 push의 화면에는 언제나 "기존 commit이 사라질 수 있다"를 붙이고 이전 SHA를 기록한다. 지켜야 할 branch는 원격의 branch 보호로 지킨다. 관리자의 token은 설정에 따라 그 보호를 넘을 수 있다(미확인).
+
+**fetch를 좁혀서 안 되는 것.** commit ID만 주는 fetch, branch나 tag의 끝이 아닌 commit에 고정한 submodule 가운데 일부, `--filter`를 쓰는 partial clone이다. partial clone은 새로 하면 전체를 받고, 이미 있는 것은 빠진 파일을 받지 못한다. git이 이유를 보여 준다.
 
 **확인한 것**([S4](evidence/m0-s4-approvals-push-llm.md)). 420초 붙잡았다가 승인한 push를 GitHub가 받았고, 로컬에서는 1800초까지 됐다. 원격에는 승인한 **뒤에** 연결한다. GitHub는 시작만 하고 멈춘 업로드를 10초에 끊는다. 거부는 HTTP 200에 git의 `ng` 응답으로 한다. 403은 이유가 사용자에게 보이지 않는다.
 

@@ -6,6 +6,7 @@ use std::os::unix::fs::symlink;
 use std::thread;
 
 use piecrust_boundary::Refusal;
+use piecrust_boundary::approvals::{Answer, Event, What};
 
 use super::fixture::{
     Place, Root, Tried, arrived, bash, check, done, listener, named_pipe, on_runtime, output, said,
@@ -64,34 +65,61 @@ pub(crate) fn cp07_policy_file_that_is_not_understood_starts_a_session() -> Trie
 pub(crate) fn cp07_host_outside_the_policy_file_is_reached_from_a_session() -> Tried {
     let root = Root::new()?;
     let (listed, listed_port) = listener()?;
+    let (new, new_port) = listener()?;
     let (other, other_port) = listener()?;
     // curl finds the proxy and its token in the environment, and says what the proxy answered.
-    let script = "for name in open closed; do curl -s -w '%{http_connect}\n' https://$name.example; done; true";
+    let script = "for name in open new closed; do curl -s -w '%{http_connect}\n' https://$name.example; done; true";
     let place = Place::new(&root, "a", [bash(script), done()])?;
     place.policy("domains = ['open.example']\n")?;
     let mut world = place.world();
     for (name, address, port) in [
         ("open.example.", [93, 184, 215, 14], listed_port),
-        ("closed.example.", [93, 184, 215, 15], other_port),
+        ("new.example.", [93, 184, 215, 15], new_port),
+        ("closed.example.", [93, 184, 215, 16], other_port),
     ] {
         world.names.insert(name.to_owned(), vec![address.into()]);
         let here = ([127, 0, 0, 1], port).into();
         world.routes.insert((address, 443).into(), here);
     }
-    let answering = thread::spawn(move || {
-        let mut first = [0];
-        let (mut client, _) = listed.accept()?;
-        client.read_exact(&mut first).map(|()| first)
+    let answering = [listed, new].map(|host| {
+        thread::spawn(move || {
+            let mut first = [0];
+            let (mut client, _) = host.accept()?;
+            client.read_exact(&mut first).map(|()| first)
+        })
     });
     on_runtime(async {
         let mut inputs = place.inputs()?;
         inputs.outside = world.into();
         let open = place.open_with(inputs).await?;
-        same("curl", &*output(&open.turn().await?)?, "200\n403")?;
+        let mut ui = open.handle.approvals().attach().await;
+        // The user is asked about the two that the policy does not name, and opens one of them.
+        let user = async {
+            for (host, answer) in [
+                ("new.example", Answer::Approve),
+                ("closed.example", Answer::Deny),
+            ] {
+                let question = loop {
+                    match ui.next().await {
+                        Some(Event::Asked(question)) => break question,
+                        Some(_) => {}
+                        None => return Err("the UI was cut off".to_owned()),
+                    }
+                };
+                same("asked", &question.what, &What::Host(host.to_owned()))?;
+                ui.answer(question.id, question.unknown, answer).await;
+            }
+            Ok(())
+        };
+        let (session, answered) = tokio::join!(open.turn(), user);
+        same("curl", &*output(&session?)?, "200\n200\n403")?;
+        answered?;
         open.end().await.map(drop)
     })?;
-    // The first byte of a TLS handshake.
-    let first = answering.join().map_err(said)?.map_err(said)?;
-    same("sent to the listed host", first, [22])?;
+    for host in answering {
+        // The first byte of a TLS handshake.
+        let first = host.join().map_err(said)?.map_err(said)?;
+        same("sent to an open host", first, [22])?;
+    }
     same("connections to the other host", arrived(&other)?, 0)
 }

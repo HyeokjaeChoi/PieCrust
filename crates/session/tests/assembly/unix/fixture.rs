@@ -7,9 +7,10 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
-use piecrust_boundary::{Ended, Refusal, Start};
+use piecrust_boundary::{Ended, Refusal, SessionId, Start, UserEnvironment};
 use piecrust_core::{Item, Session, Turn};
 use piecrust_proxy::Fake;
 use piecrust_session::Handle;
@@ -147,11 +148,12 @@ impl Drop for Root {
     }
 }
 
-/// Where one session lives, the model it talks to and the user's key.
+/// Where one session lives, the model it talks to and the user's secrets.
 pub(crate) struct Place {
     pub(crate) root: PathBuf,
     pub(crate) model: FakeAnthropic,
     pub(crate) key: String,
+    pub(crate) git_token: String,
 }
 
 /// What the user is told first in every session here, because no [`Place`] is a repository.
@@ -169,6 +171,7 @@ impl Place {
             model: FakeAnthropic::start_tls(script).map_err(said)?,
             // Of this run alone, so that a search of the whole machine finds only ours.
             key: format!("sk-ant-MARKER-{}", random()),
+            git_token: format!("github_pat_MARKER-{}", random()),
         };
         fs::create_dir_all(place.path("ws")).map_err(said)?;
         Ok(place)
@@ -204,17 +207,36 @@ impl Place {
 
     pub(crate) fn inputs(&self) -> Tried<Start> {
         let own = std::env::current_exe().map_err(said)?;
-        let key = self.key.clone();
+        let (key, git_token) = (self.key.clone(), self.git_token.clone());
         Ok(Start {
+            session: SessionId::new(1),
             workspace: self.path("ws"),
             state_dir: self.path("s"),
+            // One for each session, like the product.
+            journal: self.path(&format!("s/approvals-{}", random())),
             run_dir: self.path("r"),
             private: Vec::new(),
             record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
+            environment: self.environment(),
             llm_key: Box::new(|| Ok(key.into())),
+            git_token: Arc::new(move || Ok(Some(git_token.clone().into()))),
             outside: self.world().into(),
         })
+    }
+
+    /// The user's programs are in `host`, behind a directory that the sandbox writes.
+    fn environment(&self) -> UserEnvironment {
+        let path = format!(
+            "{}:{}:/usr/bin:/bin",
+            self.text("ws/bin"),
+            self.text("host")
+        );
+        UserEnvironment {
+            path: path.into(),
+            home: self.path("home"),
+            language: Some("en_US.UTF-8".into()),
+        }
     }
 
     pub(crate) async fn open(&self) -> Tried<Open> {
@@ -284,6 +306,18 @@ pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
         root,
         ..Fake::default()
     }
+}
+
+const GITHUB_ADDRESS: [u8; 4] = [140, 82, 121, 3];
+
+/// The world has this GitHub in it.
+pub(crate) fn with_github(mut world: Fake, github: SocketAddr) -> Fake {
+    let address = GITHUB_ADDRESS;
+    world
+        .names
+        .insert("github.com.".to_owned(), vec![address.into()]);
+    world.routes.insert((address, 443).into(), github);
+    world
 }
 
 pub(crate) fn entries(directory: &Path) -> Tried<Vec<PathBuf>> {

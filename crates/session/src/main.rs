@@ -22,7 +22,7 @@ fn main() -> ExitCode {
 fn run() -> Result<ExitCode, String> {
     use piecrust_boundary::Outside;
     use piecrust_protocol::Places;
-    use piecrust_session::{UNATTENDED, World};
+    use piecrust_session::{SILENCE, UNATTENDED, World};
 
     // First: it protects this process, and it refuses once a second thread exists.
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
@@ -36,14 +36,18 @@ fn run() -> Result<ExitCode, String> {
     let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
     let places = Places::new(&home);
     let kept = places.kept().to_owned();
+    let same = kept.clone();
     let world = || {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let helper = own.with_file_name("piecrust-inside");
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
+            environment: piecrust_session::environment()?,
             llm_key: Box::new(move || piecrust_boundary::llm_key(&kept)),
+            git_token: std::sync::Arc::new(move || piecrust_boundary::git_token(&same)),
             outside: Outside::real(),
             unattended: UNATTENDED,
+            silence: SILENCE,
         })
     };
     piecrust_session::run(&places, &arguments, world)

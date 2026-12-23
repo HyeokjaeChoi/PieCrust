@@ -503,6 +503,14 @@ impl Host {
             .collect())
     }
 
+    /// Whether a tracked `.gitattributes` gives files to git LFS. No if git does not say.
+    pub fn uses_lfs(&self) -> bool {
+        let line = "^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)";
+        let files = ":(glob)**/.gitattributes";
+        let found = self.run(&["grep", "--cached", "-q", "-E", "-e", line, "--", files]);
+        found.is_ok_and(|found| found.code == Some(0))
+    }
+
     /// Makes the git directory of a session, which starts where this one is. `alternates` are
     /// the object stores as the sandbox names them, one path a line.
     ///

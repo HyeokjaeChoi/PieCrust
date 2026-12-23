@@ -6,19 +6,21 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
+use tokio::sync::mpsc;
 
-use crate::{Left, NotStarted, Refusal, Start, WithoutGit};
+use crate::approvals::Approvals;
+use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, WithoutGit};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
 pub struct Commits(Infallible);
 
 impl Commits {
-    pub fn bring_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
+    pub fn bring_out(&self) -> Result<Vec<Brought>, NotBrought> {
         match self.0 {}
     }
 
-    pub fn bring_all_out(&self) -> Result<Vec<crate::Brought>, crate::NotBrought> {
+    pub fn bring_all_out(&self) -> Result<Vec<Brought>, NotBrought> {
         match self.0 {}
     }
 }
@@ -29,6 +31,9 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    pub approvals: Approvals,
+    pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    pub uses_lfs: bool,
     pub earlier: Vec<Left>,
     never: Infallible,
 }
@@ -45,6 +50,11 @@ pub fn harden() -> Result<(), Refusal> {
 /// Refuses: this system has no sandbox yet, so nothing needs the key.
 pub fn llm_key(_kept: &std::path::Path) -> Result<SecretString, Refusal> {
     Err(unsupported())
+}
+
+/// Refuses: this system has no sandbox yet, so nothing needs the token.
+pub fn git_token(_kept: &std::path::Path) -> Result<Option<SecretString>, String> {
+    Err(unsupported().to_string())
 }
 
 /// Refuses: this system has no sandbox yet.

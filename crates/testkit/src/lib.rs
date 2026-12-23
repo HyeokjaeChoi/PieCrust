@@ -17,5 +17,16 @@
 #![forbid(unsafe_code)]
 
 mod anthropic;
+mod github;
+#[cfg(unix)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a fixture that cannot be made is a failed test"
+)]
+mod place;
+mod tls;
 
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};
+pub use github::{FakeGitHub, Fate, GitRequest, feed, git_backend};
+#[cfg(unix)]
+pub use place::{GITHUB, Place, SERVER};

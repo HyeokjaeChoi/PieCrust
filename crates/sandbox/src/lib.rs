@@ -1,4 +1,5 @@
-//! Starts the untrusted program inside one OS sandbox, and ends everything in it.
+//! Starts the untrusted program inside one OS sandbox, and ends everything in it. Starts an
+//! approved host command outside of it, and ends that too: [`process_tree`].
 //! The only crate with `unsafe`: all of it is in `os.rs`.
 //!
 //! macOS confines with Seatbelt, Linux with `bwrap` and a system call filter. WSL2 is Linux. Windows itself compiles and refuses every start.
@@ -144,6 +145,7 @@ mod os;
 #[path = "linux/os.rs"]
 #[expect(unsafe_code, reason = "calls the OS to confine and end processes")]
 mod os;
+pub mod process_tree;
 #[cfg(target_os = "macos")]
 mod profile;
 #[cfg(target_os = "macos")]

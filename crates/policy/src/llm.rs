@@ -171,7 +171,7 @@ fn betas(request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
 }
 
 /// A name from the request in a form that is safe to repeat in a message.
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
     name.chars()
         .take(40)
@@ -362,7 +362,7 @@ fn field(fields: Fields, key: &str, value: &Json<'_>) -> Result<(), Refusal> {
 // JSON, read once and written back
 // ---------------------------------------------------------------------------------------
 
-enum Json<'a> {
+pub(crate) enum Json<'a> {
     Null,
     Bool(bool),
     /// As written. It is never read as a quantity, so it is never rounded.
@@ -378,7 +378,7 @@ struct Parser<'a> {
     values_left: usize,
 }
 
-fn parse(text: &str) -> Result<Json<'_>, Refusal> {
+pub(crate) fn parse(text: &str) -> Result<Json<'_>, Refusal> {
     let mut parser = Parser {
         rest: text,
         values_left: MAX_VALUES,
@@ -596,7 +596,7 @@ fn write(json: &Json<'_>, out: &mut String) {
     }
 }
 
-fn quote(text: &str, out: &mut String) {
+pub(crate) fn quote(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {
         match c {
