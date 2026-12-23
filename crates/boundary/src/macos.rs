@@ -60,8 +60,19 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),
+    (
+        "features/plan/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/plan/index.ts"),
+    ),
+    (
+        "features/todo/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/todo/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
+/// There while the session only plans. The extension looks for it, and nothing inside can make or
+/// remove it.
+const PLANS: &str = "ro/plan";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
 /// the other, and seldom.
 const WAITING_NEWS: usize = 16;
@@ -653,6 +664,29 @@ impl Started {
             return Err(io::Error::other("세션이 끝났습니다"));
         };
         spawn_blocking(inside.running.settle(ends)).await?
+    }
+
+    /// Whether the session only plans from now on. When this returns with `true`, no push, new
+    /// host or host command is asked about or starts any more: see [`Approvals::plan`].
+    ///
+    /// That the agent changes no file is only what the extension sees to. The rules of the sandbox
+    /// are fixed when it starts. Fails if the extension could not be told, and the rest holds
+    /// all the same.
+    pub async fn plan(&self, plans: bool) -> io::Result<()> {
+        self.approvals.plan(plans).await;
+        let Some(directory) = self.directory() else {
+            return Err(io::Error::other("세션이 끝났습니다"));
+        };
+        let mark = directory.join(PLANS);
+        spawn_blocking(move || match plans {
+            true => fs::write(&mark, ""),
+            false => fs::remove_file(&mark),
+        })
+        .await?
+        .or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound if !plans => Ok(()),
+            _ => Err(error),
+        })
     }
 
     /// Why the session has no git, if it has none. Tell the user when it starts.

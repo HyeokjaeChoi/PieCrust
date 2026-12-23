@@ -40,7 +40,10 @@ async fn cp19_push_host_or_command_is_asked_about_while_the_session_only_plans()
     // It is asked about again, and none of it was a no of the user.
     session.approvals.plan(false).await;
     let _tool = connect(&session, "other.example");
-    assert_eq!(asked(&mut ui).await.what, What::Host("other.example".into()));
+    assert_eq!(
+        asked(&mut ui).await.what,
+        What::Host("other.example".into())
+    );
 }
 
 /// The commit is still on its way out when the user switches the mode on.
@@ -58,7 +61,9 @@ async fn cp19_push_that_nobody_saw_is_asked_about_after_the_switch() {
         .await;
     let mut ui = session.approvals.attach().await;
     let git = outer.git(&PUSH);
-    spawn_blocking(move || begins.recv().unwrap()).await.unwrap();
+    spawn_blocking(move || begins.recv().unwrap())
+        .await
+        .unwrap();
     session.approvals.plan(true).await;
     spawn_blocking(move || go.send(()).unwrap()).await.unwrap();
     assert!(!git.end().await.0);

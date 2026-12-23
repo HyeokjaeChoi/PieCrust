@@ -59,7 +59,9 @@ fn events() -> Vec<Event> {
             Event::Submit(_) => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
-            Event::Ordered(Order::Compact) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
+            Event::Ordered(Order::Plan(_)) => Event::Ordered(Order::RefusePlan),
+            Event::Ordered(Order::RefusePlan) => Event::PromptAnswered(PromptAnswer::Started),
             Event::PromptAnswered(PromptAnswer::Started) => {
                 Event::PromptAnswered(PromptAnswer::Queued)
             }
@@ -811,6 +813,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::PromptAnswered(PromptAnswer::Queued)),
         hostile_text().prop_map(Event::Notice),
         Just(Event::Ordered(Order::Compact)),
+        any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),

@@ -8,7 +8,8 @@ use piecrust_policy::host_command::Request;
 
 use super::*;
 
-pub(super) const BODY: &str = r#"{"program":"tool","arguments":["one two","","a\nb"],"directory":"empty"}"#;
+pub(super) const BODY: &str =
+    r#"{"program":"tool","arguments":["one two","","a\nb"],"directory":"empty"}"#;
 
 impl Outer {
     fn host(&self, path: &str) -> PathBuf {

@@ -353,6 +353,10 @@ fn begin(
 impl Loop {
     async fn run(mut self, started: Started, said: oneshot::Receiver<String>) -> Ended {
         let mut news = News::new(self.approvals.clone(), &self.session.borrow().clone()).await;
+        // A session that goes on planning. pi has been told nothing yet.
+        if self.session.borrow().plans() {
+            self.plan(&started, true).await;
+        }
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
@@ -586,7 +590,15 @@ impl Loop {
                     if !self.has_room() || !self.session.borrow().takes(&order) {
                         continue;
                     }
-                    self.step(Event::Ordered(order))
+                    // Before any screen says that it plans, and after all say that it does not.
+                    if let Order::Plan(true) = order {
+                        self.plan(started, true).await;
+                    }
+                    let told = self.step(Event::Ordered(order.clone()));
+                    if let Order::Plan(false) = order {
+                        self.plan(started, false).await;
+                    }
+                    told
                 }
                 Next::Records(Some(records)) => self.take(records),
             };
@@ -617,6 +629,15 @@ impl Loop {
     async fn abort(&mut self) -> Vec<u8> {
         self.approvals.abort().await;
         self.step(Event::Abort)
+    }
+
+    async fn plan(&mut self, started: &Started, plans: bool) {
+        if let Err(error) = started.plan(plans).await {
+            self.explain(format!(
+                "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 host, 호스트 명령에는 \
+                 그대로 적용됩니다."
+            ));
+        }
     }
 
     /// Changes the state by one event. Returns the bytes that pi must be told.
