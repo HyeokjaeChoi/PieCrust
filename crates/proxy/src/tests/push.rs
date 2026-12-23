@@ -29,7 +29,7 @@ const WAITING: &str = "0031\u{2}PieCrust: this push waits for your approval\n";
 const PATIENCE: Duration = Duration::from_secs(20);
 /// The next push is asked about at once.
 const QUICK: Limits = Limits {
-    push_pause: Duration::ZERO,
+    question_pause: Duration::ZERO,
     ..Limits::PRODUCT
 };
 
@@ -512,7 +512,7 @@ async fn cp02_waiting_pushes_fill_the_disk() {
 #[tokio::test]
 async fn cp02_inside_floods_the_user_with_questions() {
     let limits = Limits {
-        push_pause: Duration::from_millis(400),
+        question_pause: Duration::from_millis(400),
         ..QUICK
     };
     let (world, mut questions, _seen) = world_with(limits, well).await;
@@ -521,14 +521,14 @@ async fn cp02_inside_floods_the_user_with_questions() {
         let _client = world.start_push().await;
         drop(held(&mut questions).await);
     }
-    assert!(began.elapsed() >= limits.push_pause * 2);
+    assert!(began.elapsed() >= limits.question_pause * 2);
     // Whoever leaves before the turn comes is not asked about.
     let impatient = world.start_push().await;
     let _patient = world.start_push().await;
     drop(impatient);
     drop(held(&mut questions).await);
     assert!(
-        timeout(limits.push_pause * 2, questions.recv())
+        timeout(limits.question_pause * 2, questions.recv())
             .await
             .is_err()
     );

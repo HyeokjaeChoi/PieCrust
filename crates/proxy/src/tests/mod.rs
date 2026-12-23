@@ -6,6 +6,7 @@
 mod ask;
 mod decisions;
 mod git;
+mod host_command;
 mod hostile;
 #[cfg(unix)]
 mod listener;
