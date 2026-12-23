@@ -22,7 +22,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b
   "layer-effects", # without it nothing fades or turns, and rune does not say so
   "x11",           # Wayland needs no feature
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = ["markdown", "menu"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = ["extra-widgets", "markdown", "menu"] }
 # The arguments of a tool call.
 serde_json = "1.0.157"
 

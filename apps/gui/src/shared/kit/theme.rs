@@ -65,6 +65,8 @@ pub(crate) const S5: f32 = 24.0;
 
 /// A line of the column at the side.
 pub(crate) const SIDE_ROW: f32 = 32.0;
+/// The same with the line that was found below it.
+pub(crate) const FOUND_ROW: f32 = 52.0;
 pub(crate) const TOOL_ROW: f32 = 28.0;
 /// The height of a button.
 pub(crate) const BUTTON: f32 = 32.0;
@@ -138,6 +140,7 @@ pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22
 /// The title of a dialog.
 const HEADING: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0);
 pub(crate) const BODY: TextStyle = TextStyle::new(15.0, REGULAR).lh(24.0);
+pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(15.0, STRONG).lh(24.0);
 pub(crate) const UI: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(13.0, STRONG).lh(20.0);
 /// The smallest text there is. Its digits are all as wide.
@@ -191,10 +194,7 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.ty.small = SMALL;
     k.ty.small_medium = SMALL_STRONG;
     k.ty.body = BODY;
-    k.ty.body_medium = TextStyle {
-        weight: STRONG,
-        ..BODY
-    };
+    k.ty.body_medium = BODY_STRONG;
     k.ty.text_small = UI;
     k.ty.text_small_medium = UI_STRONG;
     k.ty.text_xsmall = SMALL;
