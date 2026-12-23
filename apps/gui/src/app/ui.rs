@@ -9,7 +9,7 @@ use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     Anim, Button, ButtonVariant, Cx, Dialog as Card, El, Kit, SIDEBAR, Tx, button, col, el,
-    icon_button, keycaps, kit, label, panel, paragraph, row, tag, waits_for_another,
+    icon_button, keycaps, kit, label, panel, paragraph, path, row, tag, waits_for_another,
 };
 
 #[cfg(target_os = "macos")]
@@ -161,7 +161,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
     let workspace = if app.width.get() < theme::TWO_COLUMNS {
         el()
     } else {
-        label(app.chat.workspace(), theme::SMALL, k.c.text_muted)
+        path(app.chat.workspace(), theme::SMALL, k.c.text_muted)
             // It would slide along when another session has a longer title.
             .frame_motion(Anim::INSTANT)
     };

@@ -264,6 +264,22 @@ fn cp10_text_of_the_agent_passes_for_piecrusts_own() {
     assert_eq!(ours.len(), 2, "{}", ui.screen());
     assert!(ours.iter().all(|(_, reversed)| *reversed));
 
+    // What it says about commits takes several lines.
+    let mut narrow = Ui::new(40, 24);
+    narrow.events([Event::Announced(
+        "커밋 1개를 꺼냈습니다\nabc1234 파서가 줄바꿈을 남기지 않게 한다\n1개는 꺼내지 않았습니다: 심볼릭 링크".into(),
+    )]);
+    let shown = [
+        " PieCrust 알림",
+        "  커밋 1개를 꺼냈습니다",
+        "  abc1234 파서가 줄바꿈을 남기지 않게",
+        "  한다",
+        "  1개는 꺼내지 않았습니다: 심볼릭 링크",
+    ];
+    let rows = narrow.rows();
+    let rows: Vec<&str> = rows[2..7].iter().map(|row| row.trim_end()).collect();
+    assert_eq!(rows, shown);
+
     for (event, folds) in [
         (vec![Event::Notice(forged.clone())], false),
         (vec![Event::Problem(forged.clone())], false),

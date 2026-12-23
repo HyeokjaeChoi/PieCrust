@@ -45,6 +45,12 @@ pub fn link(commands: usize) -> (Link, FarEnd) {
     (Link { updates, commands }, far)
 }
 
+/// The kind of thing that PieCrust itself says at the end of a turn, on several lines.
+const ANNOUNCED: &str = "에이전트의 커밋 2개를 저장소로 꺼냈습니다.\n\
+    abc1234 파서가 Windows 줄바꿈을 남기지 않게 한다\n\
+    def5678 줄 나누기 테스트를 더한다\n\
+    커밋 1개는 꺼내지 않았습니다: 0badcafe는 .git 밖을 가리키는 심볼릭 링크를 더합니다.";
+
 /// The links that a [`desk`] has made, and what each began with. The last one is in use.
 pub type Links = Rc<RefCell<Vec<(Option<Open>, FarEnd)>>>;
 
@@ -232,7 +238,7 @@ impl Process {
                     "panic" => panic!("asked to panic"),
                     "refuse" => self.to_ui.send(Update::Returned(text))?,
                     "say" => {
-                        self.event(Event::Announced("PieCrust가 하는 말입니다.".into()))?;
+                        self.event(Event::Announced(ANNOUNCED.into()))?;
                     }
                     _ => self.submit(text)?,
                 },

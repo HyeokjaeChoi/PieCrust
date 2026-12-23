@@ -5,7 +5,7 @@ use piecrust_client::{Command, Open, SessionEntry};
 use super::model::{Line, Sessions, first_line};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, GrowthSpec, Kit, ScrollSpec, Tx, col, el, label, paragraph, row, tag,
+    El, GrowthSpec, Kit, ScrollSpec, Tx, col, el, label, paragraph, path, row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -99,7 +99,7 @@ pub(crate) fn view<S: 'static>(
 
 fn workspace(k: &Kit, entry: &SessionEntry) -> El {
     row().w_full().px(S2).pt(S4).pb(S1).child(
-        label(
+        path(
             entry.workspace.as_str(),
             theme::SMALL_STRONG,
             k.c.text_muted,

@@ -127,7 +127,7 @@ impl App {
             changed = true;
             match update {
                 Some(update) => self.update(update, tx),
-                None => self.link_lost(),
+                None => self.link_lost(tx),
             }
         }
         self.follow_desk();
@@ -151,8 +151,12 @@ impl App {
     }
 
     /// The conversation stays, and so does what was typed.
-    fn link_lost(&mut self) {
+    fn link_lost(&mut self, tx: &mut Tx) {
         self.desk.lost();
+        // There was no session yet that would have given it the keyboard, and Enter tries again.
+        if self.desk.id().is_none() {
+            chat::focus(tx);
+        }
         self.sessions.failed();
         self.looks_around = false;
         if matches!(self.dialog, Some(Dialog::Ask(_))) {

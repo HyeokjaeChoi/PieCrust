@@ -20,6 +20,11 @@ pub(crate) fn label(words: impl Into<String>, font: TextStyle, color: rune::Colo
         .min_w(0.0)
 }
 
+/// The end of a path names the folder, so the beginning goes when it does not fit.
+pub(crate) fn path(path: &str, font: TextStyle, color: rune::Color) -> El {
+    label(path, font, color).elide_head()
+}
+
 /// One line that is always whole, such as a state.
 pub(crate) fn tag(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
     text(words.into()).font(font).color(color)

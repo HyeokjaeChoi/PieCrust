@@ -41,8 +41,9 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금이 필수다. `protocol`은 순수 crate라 모든 OS에서 돌린다. 메시지의 모양이 커밋된 예제와 다르거나, 임의의 시점에 붙은 UI의 상태가 처음부터 붙어 있던 UI와 다르면 실패한다. 나머지는 조립한 전체의 시험이다. 시험용 client는 제품의 `piecrust-client`이고, 시험 바이너리 자신이 `piecrust-session`으로 뜬다. 그래서 세션 프로세스, 잠금, socket, token, 샌드박스, pi가 모두 진짜다. 샌드박스의 규칙과 token은 하나씩 따로 시험한다(CP-04). 안쪽의 명령은 token을 몰라도 알아도 socket에 붙지 못하고, socket 규칙이 없는 샌드박스에서는 붙지만 token이 없어 대답을 듣지 못한다. Linux와 Windows의 연결은 M4에 더한다.
 
 보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`와 ref는 막지 못하므로 테스트가 없고, 남은 위험으로 [기록](evidence/m0-s3-pi-macos-sandbox.md)에 적었다.
-M2b의 TUI가 더한 것은 CP-10의 그린 화면과 시험 서버의 접속 수, 연결 없이 볼 수 있는 CP-12의 부분, CP-08의 중단 키다. `macos`와 `linux` 줄은 실제 터미널(PTY)에서 돌린다. 띄우는 것은 가짜 세션을 붙인 `replay` 예제다. 제품 바이너리가 세션 프로세스와 끝까지 도는지는 M2a가 연결을 만든 뒤에 더한다.
+M2b의 TUI가 더한 것은 CP-10의 그린 화면과 시험 서버의 접속 수, 연결 없이 볼 수 있는 CP-12의 부분, CP-08의 중단 키다. `macos`와 `linux` 줄은 실제 터미널(PTY)에서 돌린다. 띄우는 것은 가짜 세션을 붙인 `replay` 예제다.
 M5의 GUI가 더한 것은 연결 없이 볼 수 있는 CP-10과 CP-12의 부분이다. 창 없이 그린 화면의 접근성 트리에서 내용과 명령을 본다. 실제 창은 CI의 macOS와 Linux에서 한 번 열어 접속 수를 센다. Windows는 WSL2 안의 Linux build를 쓰므로 GUI를 빌드하지 않고 `windows` 줄이 없다.
+두 화면을 세션에 이은 뒤에 더한 `macos` 줄은 진짜 세션 프로세스, 샌드박스, pi로 돈다. 가짜는 홈과 키와 모델 서버뿐이다. TUI는 제품 바이너리 `piecrust`를 실제 터미널에서 띄우고, GUI는 제품과 같은 코드를 창 없이 돌린다. 한 세션을 두 화면이 함께 보는 시험은 GUI 쪽에 있다. 다른 줄은 무엇을 언제 보내는지를 본다: 쉬는 동안 중단을 보내지 않는 것(CP-08), 묻지 않고 다른 빌드의 세션을 끝내지 않는 것(CP-11), 에이전트가 PieCrust 자신의 말을 흉내 내지 못하는 것(CP-10).
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -388,6 +389,44 @@ M5의 GUI가 더한 것은 연결 없이 볼 수 있는 CP-10과 CP-12의 부분
 | CP-12 | `cp12_gui_words_or_controls_cannot_be_told_from_their_ground` | linux |
 | CP-12 | `cp12_gui_work_cannot_be_stopped` | macos |
 | CP-12 | `cp12_gui_work_cannot_be_stopped` | linux |
+| CP-08 | `cp08_abort_is_sent_for_a_run_that_is_over` | all |
+| CP-12 | `cp12_lost_link_cannot_be_made_anew_or_opens_another_session` | all |
+| CP-12 | `cp12_new_session_starts_in_another_folder_or_twice` | all |
+| CP-11 | `cp11_other_build_is_restarted_unasked_or_never` | all |
+| CP-12 | `cp12_folder_or_session_that_was_named_is_not_the_one_that_opens` | all |
+| CP-12 | `cp12_lost_session_takes_the_typed_text_or_cannot_come_back` | all |
+| CP-08 | `cp08_stop_key_ends_a_server_that_an_earlier_run_left` | all |
+| CP-12 | `cp12_prompt_that_comes_back_is_lost_or_replaces_what_was_written` | all |
+| CP-11 | `cp11_session_of_another_build_is_restarted_without_a_yes` | all |
+| CP-12 | `cp12_session_ends_without_a_yes_or_cannot_be_ended` | all |
+| CP-12 | `cp12_list_marks_another_session_or_cannot_be_read_again` | all |
+| CP-12 | `cp12_new_session_cannot_be_started_or_starts_elsewhere` | all |
+| CP-12 | `cp12_reason_of_a_failure_is_cut_or_hides_the_conversation` | all |
+| CP-10 | `cp10_text_of_the_agent_passes_for_piecrusts_own` | all |
+| CP-12 | `cp12_state_of_the_connection_breaks_a_small_screen` | all |
+| CP-12 | `cp12_user_cannot_work_with_the_agent_in_the_terminal` | macos |
+| CP-12 | `cp12_killed_ui_takes_the_run_with_it_or_cannot_be_reopened` | macos |
+| CP-12 | `cp12_crash_of_the_session_process_loses_the_conversation` | macos |
+| CP-11 | `cp11_new_build_cannot_open_the_session_of_the_old_one` | macos |
+| CP-12 | `cp12_reason_why_no_session_starts_is_not_said` | macos |
+| CP-12 | `cp12_gui_lost_session_takes_the_typed_text_or_cannot_come_back` | macos |
+| CP-12 | `cp12_gui_lost_session_takes_the_typed_text_or_cannot_come_back` | linux |
+| CP-12 | `cp12_gui_prompt_that_comes_back_is_lost_or_replaces_what_was_written` | macos |
+| CP-12 | `cp12_gui_prompt_that_comes_back_is_lost_or_replaces_what_was_written` | linux |
+| CP-11 | `cp11_gui_session_of_another_build_is_restarted_without_a_yes` | macos |
+| CP-11 | `cp11_gui_session_of_another_build_is_restarted_without_a_yes` | linux |
+| CP-12 | `cp12_gui_session_ends_without_a_yes_or_cannot_be_ended` | macos |
+| CP-12 | `cp12_gui_session_ends_without_a_yes_or_cannot_be_ended` | linux |
+| CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | macos |
+| CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | linux |
+| CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | macos |
+| CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | linux |
+| CP-10 | `cp10_gui_text_of_the_agent_passes_for_piecrusts_own` | macos |
+| CP-10 | `cp10_gui_text_of_the_agent_passes_for_piecrusts_own` | linux |
+| CP-12 | `cp12_gui_user_cannot_work_with_the_agent_in_the_window` | macos |
+| CP-12 | `cp12_gui_closed_window_takes_the_run_with_it` | macos |
+| CP-12 | `cp12_gui_crash_of_the_session_process_loses_the_conversation` | macos |
+| CP-12 | `cp12_two_uis_of_one_session_differ_or_one_cannot_end_it` | macos |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
 | CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | macos |
 | CP-04 | `cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox` | linux |

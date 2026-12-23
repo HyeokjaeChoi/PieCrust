@@ -127,8 +127,11 @@ fn cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation() {
     ui.update(problem("PATH에 node가 없습니다"));
     ui.lose_link();
     assert!(ui.shows("세션을 열지 못했습니다") && ui.shows("PATH에 node가 없습니다"));
-    ui.click("button", "다시 시도");
+    ui.press(Key::Enter);
     assert_eq!(opened(&ui).len(), 2);
+    ui.lose_link();
+    ui.click("button", "다시 시도");
+    assert_eq!(opened(&ui).len(), 3);
 
     let mut ui = Ui::after(SMALL, fixtures::short_session());
     ui.click("button", "세션 목록");

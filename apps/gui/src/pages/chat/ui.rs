@@ -9,7 +9,7 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, Color, El, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion,
     SHIELD, STOP, ScrollSpec, TextArea, Tx, boxed, button, col, disclosure, el, glyphs, label,
-    lines, mark, paragraph, prose, row, swapping, tag, unfolding, waits_for_another,
+    lines, mark, paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -88,7 +88,7 @@ fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
                     .role("heading")
                     .level(1),
             )
-            .child(label(chat.workspace(), theme::CODE, k.c.text_muted))
+            .child(path(chat.workspace(), theme::CODE, k.c.text_muted))
             .child(
                 paragraph(
                     "에이전트의 명령은 샌드박스 안에서 돌고, 정책이 허용한 곳만 쓰고 접속합니다.",
@@ -430,11 +430,15 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> El {
     };
     let input = TextArea::new(&chat.draft)
         .label("메시지")
-        .placeholder(match chat.session.turn() {
-            Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
-            Turn::Stopping => "멈추는 중입니다",
-            Turn::Ended => "끝난 세션입니다",
-            Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
+        .placeholder(match (chat.seat.state, chat.session.turn()) {
+            _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
+            (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
+            (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
+            (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
+            (_, Turn::Waiting | Turn::Running) => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
+            (_, Turn::Stopping) => "멈추는 중입니다",
+            (_, Turn::Ended) => "끝난 세션입니다",
+            (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
         })
         .width(None)
         .auto_grow(theme::INPUT_ROWS.0, theme::INPUT_ROWS.1)
@@ -576,7 +580,8 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
 fn status(chat: &Chat, k: &Kit) -> El {
     let turn = match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => "세션을 여는 중".into(),
-        (State::Lost, _) => "연결 끊김".into(),
+        (State::Lost, _) if chat.seat.known => "연결 끊김".into(),
+        (State::Lost, _) => "연결 안 됨".into(),
         (State::OtherBuild, _) => "다른 빌드의 세션".into(),
         (State::Opening | State::Choosing, _) => String::new(),
         (_, Turn::Idle) => String::new(),
