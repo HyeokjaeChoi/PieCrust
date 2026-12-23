@@ -1,0 +1,189 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+
+use piecrust_core::{Event, Item, ItemId, Session, Text, Turn, step};
+
+use crate::shared::kit::{TextEdit, Tx, starts};
+use crate::shared::link::Command;
+
+/// A prompt longer than this many bytes starts folded.
+pub(super) const LONG_PROMPT: usize = 8 * 1024;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Connection {
+    #[default]
+    Starting,
+    Up,
+    Lost,
+}
+
+/// What an unfolded item needs beside its text.
+#[derive(Clone)]
+pub(super) struct Unfolded {
+    /// The lines of a tool's output.
+    pub(super) starts: Rc<[usize]>,
+    changes: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Chat {
+    pub(super) connection: Connection,
+    pub(super) workspace: Text,
+    pub(super) session: Session,
+    /// The items that `session` still has, oldest first. They give a row its item.
+    pub(super) items: VecDeque<ItemId>,
+    /// How many items were dropped before the first of `items`.
+    pub(super) forgotten: u64,
+    /// Counts the sessions shown so far, so that no row is taken for one of another session.
+    pub(super) attached: u32,
+    pub(super) unfolded: BTreeMap<ItemId, Unfolded>,
+    pub(super) draft: TextEdit,
+    /// Said under the input until the next key or answer.
+    pub(super) note: Option<&'static str>,
+    /// When the turn began, on the clock of the window, and the whole seconds since.
+    since: Option<f64>,
+    pub(super) seconds: u64,
+}
+
+impl Chat {
+    /// Another session is shown. The input stays.
+    pub(crate) fn attach(&mut self, workspace: Text, session: Session) {
+        *self = Self {
+            connection: Connection::Up,
+            workspace,
+            session,
+            attached: self.attached.wrapping_add(1),
+            draft: std::mem::take(&mut self.draft),
+            ..Self::default()
+        };
+        self.follow();
+    }
+
+    pub(crate) fn lose_connection(&mut self) {
+        self.connection = Connection::Lost;
+    }
+
+    pub(crate) fn workspace(&self) -> &str {
+        self.workspace.as_str()
+    }
+
+    /// The first prompt names a session everywhere.
+    pub(crate) fn title(&self) -> Option<&str> {
+        let transcript = self.session.transcript();
+        let first = transcript.iter().find_map(|(_, item)| match item {
+            Item::User(text) => Some(text.as_str()),
+            _ => None,
+        });
+        first?.lines().find(|line| !line.trim().is_empty())
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        matches!(self.session.turn(), Turn::Waiting | Turn::Running)
+    }
+
+    /// The effects belong to the session process, which carried them out.
+    pub(crate) fn apply(&mut self, event: Event) {
+        step(&mut self.session, event);
+        self.follow();
+    }
+
+    /// Costs what is new, not what is there.
+    fn follow(&mut self) {
+        let transcript = self.session.transcript();
+        while self.forgotten < transcript.forgotten() {
+            self.forgotten += 1;
+            if let Some(gone) = self.items.pop_front() {
+                self.unfolded.remove(&gone);
+            }
+        }
+        let last = self.items.back().copied();
+        let new = transcript.iter().rev().map(|(id, _)| id);
+        let new: Vec<ItemId> = new.take_while(|id| Some(*id) > last).collect();
+        self.items.extend(new.into_iter().rev());
+        for (id, unfolded) in &mut self.unfolded {
+            if unfolded.changes
+                && let Some(item) = transcript.get(*id)
+            {
+                *unfolded = unfold(item);
+            }
+        }
+    }
+
+    pub(super) fn item(&self, row: usize) -> Option<(ItemId, &Item)> {
+        let id = *self.items.get(row)?;
+        Some((id, self.session.transcript().get(id)?))
+    }
+
+    /// What the tool gave back so far.
+    pub(super) fn output(&self, id: ItemId) -> &str {
+        match self.session.transcript().get(id) {
+            Some(Item::Tool(tool)) => tool.output.as_str(),
+            _ => "",
+        }
+    }
+
+    pub(super) fn toggle(&mut self, id: ItemId) {
+        if self.unfolded.remove(&id).is_none()
+            && let Some(item) = self.session.transcript().get(id)
+        {
+            self.unfolded.insert(id, unfold(item));
+        }
+    }
+
+    /// Keeps the seconds of a turn. Returns whether they changed, and wakes the window only while
+    /// a turn runs.
+    pub(crate) fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let before = self.seconds;
+        if matches!(self.session.turn(), Turn::Idle | Turn::Ended)
+            || self.connection != Connection::Up
+        {
+            self.since = None;
+            self.seconds = 0;
+        } else {
+            let since = *self.since.get_or_insert(now);
+            // A clock never runs for longer than this holds.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "not negative"
+            )]
+            let seconds = (now - since).max(0.0) as u64;
+            self.seconds = seconds;
+            #[expect(clippy::cast_precision_loss, reason = "seconds of one turn")]
+            tx.wake_at(since + (seconds + 1) as f64);
+        }
+        before != self.seconds
+    }
+
+    /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
+    pub(super) fn submit(&mut self) -> Option<Command> {
+        self.note = match (self.connection, self.session.turn()) {
+            (Connection::Starting, _) => Some("아직 세션에 연결하는 중입니다"),
+            (Connection::Lost, _) => Some("세션 프로세스와 연결이 끊겼습니다"),
+            (_, Turn::Stopping) => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
+            (_, Turn::Ended) => Some("끝난 세션에는 보낼 수 없습니다"),
+            (_, Turn::Idle | Turn::Waiting | Turn::Running) => None,
+        };
+        let prompt = self.draft.text.as_str();
+        (self.note.is_none() && !prompt.trim().is_empty()).then(|| Command::Submit(prompt.into()))
+    }
+
+    pub(crate) fn sent(&mut self) {
+        self.draft = TextEdit::default();
+        self.note = None;
+    }
+
+    pub(crate) fn say(&mut self, note: &'static str) {
+        self.note = Some(note);
+    }
+}
+
+fn unfold(item: &Item) -> Unfolded {
+    Unfolded {
+        starts: match item {
+            Item::Tool(tool) => starts(tool.output.as_str()),
+            _ => Rc::new([]),
+        },
+        changes: item.is_open(),
+    }
+}
