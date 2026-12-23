@@ -202,6 +202,9 @@ impl Located {
 
 /// Finds everything and refuses if something lies wrong.
 fn locate(inputs: &Inputs, policy: &Policy) -> Result<Located, Refusal> {
+    if os::is_root() {
+        return Err(Refusal::Root);
+    }
     if !Path::new(BWRAP).exists() {
         return Err(Refusal::NoBwrap);
     }
@@ -229,6 +232,7 @@ fn locate(inputs: &Inputs, policy: &Policy) -> Result<Located, Refusal> {
         .map(|path| PathBuf::from(path.to_string()))
         .collect();
     let holds_session = std::iter::once(Path::new(&workspace))
+        .chain([&pi, &node, &developer_dir].map(Path::new))
         .chain(readable.iter().map(PathBuf::as_path))
         .find(|root| Path::new(&session_dir).starts_with(root));
     if let Some(root) = holds_session {
@@ -281,7 +285,7 @@ fn locate(inputs: &Inputs, policy: &Policy) -> Result<Located, Refusal> {
     located.judged(inputs, &[], |observed| {
         launch::check_places(policy, observed)
     })?;
-    // Nothing inside can break the host's `.git`. If the user does, this would take its place.
+    // If the user breaks the host's `.git`, this would take its place.
     let head = Path::new(&located.workspace).join("HEAD");
     if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
         return Err(Refusal::RepositoryInWorkspace(head));
@@ -323,9 +327,14 @@ fn cleared(
     let programs: Vec<&str> = programs.iter().map(String::as_str).collect();
 
     let mut found = Found::default();
-    scan(Path::new(workspace), true, &mut found)?;
+    scan(Path::new(workspace), true, true, &mut found)?;
     for path in readable {
-        scan(path, false, &mut found)?;
+        let closes = denied.iter().any(|denied| denied.starts_with(path))
+            || policy
+                .write_paths()
+                .iter()
+                .any(|written| Path::new(&written.to_string()) == path);
+        scan(path, false, closes, &mut found)?;
     }
     let (repository, fixed) = Repository::borrow(
         Path::new(workspace),

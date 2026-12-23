@@ -210,6 +210,14 @@ pub enum Refusal {
     /// Linux: `bwrap` is there and the system does not let it make a sandbox. Holds what it
     /// said.
     BwrapBlocked(String),
+    /// Linux: this process runs as root, and what only root may read in `/etc` would be open.
+    Root,
+    /// Linux: a folder that the sandbox writes, or has to close something in, is on a disk that
+    /// is not one of Linux's own. There a second name can lead to what is covered under the first.
+    ForeignDisk(PathBuf),
+    /// Linux: something was moved while the sandbox was made, as a session beside this one can do
+    /// it, and this place in the sandbox holds something else than it should.
+    Moved(PathBuf),
     /// Linux: the workspace cannot have a git directory of its own.
     Repository {
         workspace: PathBuf,
@@ -253,6 +261,27 @@ impl fmt::Display for Refusal {
                 "this system does not let bwrap make a sandbox, so no session starts. {INSTALL} \
                  There is no need to turn the restriction off for other programs. bwrap said: \
                  {said}"
+            ),
+            Self::Root => f.write_str(
+                "PieCrust runs as root, and a session of root could read every secret of this \
+                 system, so no session starts. Run PieCrust as an ordinary user. If this system \
+                 has none, make one with `adduser NAME`. In WSL, `wsl -d DISTRIBUTION -u NAME` \
+                 starts as that user, and `wsl --manage DISTRIBUTION --set-default-user NAME` \
+                 makes it the default",
+            ),
+            Self::ForeignDisk(path) => write!(
+                f,
+                "{} is not on a Linux file system, and there the sandbox cannot keep .env files \
+                 and .git closed, so no session starts. Move the project into the Linux file \
+                 system. In WSL that is a folder below your home directory, not one below /mnt",
+                path.display()
+            ),
+            Self::Moved(path) => write!(
+                f,
+                "something was moved while the sandbox was made, and {} is not what it should be \
+                 in there, so no session starts. Start again. If it stays so, end the other \
+                 session in this workspace",
+                path.display()
             ),
             Self::Repository { workspace, problem } => {
                 write!(f, "no session starts in {}: {problem}", workspace.display())

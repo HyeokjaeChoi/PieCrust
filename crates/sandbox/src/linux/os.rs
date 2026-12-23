@@ -9,6 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::ptr;
 use std::sync::OnceLock;
@@ -191,6 +192,24 @@ pub(crate) fn unblock_signals_in(command: &mut Command) {
     // SAFETY: the closure runs in the forked child before exec, and makes two calls that take
     // no lock and allocate nothing.
     unsafe { command.pre_exec(|| signal_mask(libc::sigemptyset)) };
+}
+
+/// The number that Linux has for the type of the disk that holds this path.
+pub(crate) fn type_of_disk(path: &Path) -> io::Result<u64> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let mut disk = MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: the path is a string with an end that lives until the call returns, and `disk` is
+    // writable for the one structure that the call stores.
+    done(unsafe { libc::statfs(path.as_ptr(), disk.as_mut_ptr()) })?;
+    // SAFETY: the call has succeeded, so the structure is written.
+    let disk = unsafe { disk.assume_init() };
+    u64::try_from(disk.f_type).map_err(io::Error::other)
+}
+
+/// Whether this process runs as root.
+pub(crate) fn is_root() -> bool {
+    // SAFETY: geteuid takes no argument, touches no memory and cannot fail.
+    unsafe { libc::geteuid() == 0 }
 }
 
 /// Whether the leader of this process's session is in this PID namespace.

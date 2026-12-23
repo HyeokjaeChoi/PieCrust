@@ -192,7 +192,7 @@ impl Options {
             }
         }
         // From here on nothing is bound that could uncover what these hide.
-        for path in found.unreadable.iter().chain(&found.sockets) {
+        for path in found.unseen.iter().chain(&found.sockets) {
             options.hide(path);
         }
         if with(RuleGroup::DotEnv) {
