@@ -32,6 +32,8 @@ pub enum Landed {
 pub enum Kept {
     /// It is not the branch that the session started on.
     AnotherBranch,
+    /// It is no branch but what the session has put aside with `git stash`.
+    Stash,
     /// The user has another branch checked out now, or none.
     CheckedOutAnother,
     /// Another worktree has the branch checked out too, and its files would stay behind.
@@ -81,6 +83,15 @@ impl fmt::Display for Brought {
             .unwrap_or(&self.branch);
         let commit = self.commit.get(..12).unwrap_or(&self.commit);
         match &self.landed {
+            // It may hold the user's own changes: both work on the same files.
+            Landed::Kept {
+                reference,
+                because: because @ Kept::Stash,
+            } => write!(
+                f,
+                "Changes that are not in a commit are at {reference:?}: {because}. To get them \
+                 back, run `git stash apply` with that name."
+            ),
             Landed::Moved => write!(
                 f,
                 "Your branch {branch:?} is at {commit} of the session now."
@@ -98,6 +109,7 @@ impl fmt::Display for Kept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AnotherBranch => f.write_str("the session did not start on this branch"),
+            Self::Stash => f.write_str("the session has put them aside with `git stash`"),
             Self::CheckedOutAnother => {
                 f.write_str("another branch is checked out than when the session started")
             }

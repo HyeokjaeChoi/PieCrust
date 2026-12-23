@@ -29,6 +29,7 @@ tests! {
         cp04_commit_on_another_branch_or_on_none_is_lost
         cp04_branch_that_the_user_moved_is_moved_back
         cp04_uncommitted_work_of_the_user_is_lost
+        cp04_work_that_the_session_put_aside_is_lost
         cp04_submodule_link_is_brought_out
         cp04_bringing_commits_out_runs_code_on_the_host
         cp04_users_settings_that_name_a_program_run_it_while_commits_come_out

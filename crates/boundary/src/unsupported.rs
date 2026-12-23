@@ -21,6 +21,10 @@ impl Commits {
     pub fn bring_out(&self) -> Result<Vec<Brought>, crate::NotBrought> {
         match self.0 {}
     }
+
+    pub fn bring_all_out(&self) -> Result<Vec<Brought>, crate::NotBrought> {
+        match self.0 {}
+    }
 }
 
 /// Never made on this system.

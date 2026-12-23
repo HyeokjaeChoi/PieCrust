@@ -160,7 +160,7 @@ impl Machine {
     /// Does what the next start does with the directory.
     pub(crate) fn recover(&self, session_dir: &Path) -> Tried<Vec<Brought>> {
         // The directory goes only when nothing in it is missing outside.
-        let brought = left_in(session_dir)?.bring_out();
+        let brought = left_in(session_dir)?.bring_all_out();
         let brought = brought.map_err(|error| error.to_string())?;
         fs::remove_dir_all(session_dir).map_err(said)?;
         Ok(brought)

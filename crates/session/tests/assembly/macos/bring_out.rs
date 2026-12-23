@@ -342,6 +342,53 @@ pub(crate) fn cp04_uncommitted_work_of_the_user_is_lost() -> Tried {
     same("at the end", machine.end(started).1, Ok(vec![]))
 }
 
+pub(crate) fn cp04_work_that_the_session_put_aside_is_lost() -> Tried {
+    // The files are shared, so what the session stashes is the user's work too. Twice, and
+    // `gc` packs the ref of the newest.
+    let script = "git stash -q -u; echo again > plain; git stash -q; git gc -q; git commit -q --allow-empty -m agent";
+    let edit = "echo precious > plain; echo new > untracked";
+    let applied = "git log -1 --format=%s; cat plain; test ! -e untracked && git stash apply -q";
+    for crash in [false, true] {
+        let machine = Machine::new()?;
+        machine.host(edit)?;
+        let (started, commits) = machine.session(script)?;
+        // While the session runs it may take its work up again.
+        let brought = bring_out(&commits)?;
+        check(moved(&brought), "the commit alone", &brought)?;
+        // The user does not want that commit. It stays away when the rest comes out.
+        machine.host("git reset -q --soft HEAD~1")?;
+        let brought = if crash {
+            drop(started);
+            let [session] = &*entries(&machine.place.path("r"))? else {
+                return Err("not one session directory".to_owned());
+            };
+            machine.recover(session)?
+        } else {
+            let brought = machine.end(started).1;
+            brought.map_err(|left| left.to_string())?
+        };
+        let kept: Vec<&str> = brought
+            .iter()
+            .filter_map(|brought| match &brought.landed {
+                Landed::Kept {
+                    reference,
+                    because: Kept::Stash,
+                } => Some(reference.as_str()),
+                _ => None,
+            })
+            .collect();
+        let [newest, first] = *kept else {
+            return Err(said(brought));
+        };
+        let seen = machine.host(&format!("{applied} {first}; cat plain untracked"))?;
+        same("the user's work", &*seen, "two\n1\n2\nprecious\nnew\n")?;
+        let seen = machine.host(&format!("git show {newest}:plain; git fsck --no-dangling"))?;
+        same("the newest", &*seen, "again\n")?;
+        same("the directory", entries(&machine.place.path("r"))?, vec![])?;
+    }
+    Ok(())
+}
+
 pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
     let machine = Machine::new()?;
     machine.host(
@@ -566,7 +613,8 @@ pub(crate) fn cp04_commits_go_to_a_repository_that_took_the_place_of_the_users()
 
 /// What the process does that a test kills.
 pub(crate) fn be_the_bringing_process(session_dir: &Path) -> Tried {
-    bring_out(&left_in(session_dir)?).map(drop)
+    let brought = left_in(session_dir)?.bring_all_out();
+    brought.map(drop).map_err(|error| error.to_string())
 }
 
 pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
@@ -638,10 +686,22 @@ pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
 
 pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_after_a_crash() -> Tried {
     let machine = Machine::new()?;
-    let (started, commits) = machine.session("git commit -q --allow-empty -m agent")?;
+    let mut started = machine.begin(
+        "git commit -q --allow-empty -m agent; pipe=$(git rev-parse --git-dir)/refs/heads/x; echo ready
+         read line; mkfifo $pipe; echo ready; read line; unlink $pipe; echo ready; read line",
+    )?;
+    ready(&mut started)?;
+    let commits = started.commits().ok_or("no git")?;
     check(moved(&bring_out(&commits)?), "moved", ())?;
-    drop(started);
     machine.host("git reset -q --hard HEAD~1")?;
+    // A look that fails in between does not make it new again, and neither does a crash.
+    machine.go(&mut started)?;
+    ready(&mut started)?;
+    check(commits.bring_out().is_err(), "a look that fails", ())?;
+    machine.go(&mut started)?;
+    ready(&mut started)?;
+    same("after the look that failed", bring_out(&commits)?, vec![])?;
+    drop(started);
     let [session] = &*entries(&machine.place.path("r"))? else {
         return Err("not one session directory".to_owned());
     };

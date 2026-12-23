@@ -45,7 +45,8 @@
 //! - A session process that is killed leaves its session directory behind, readable by this
 //!   user only. It holds pi's own record of the conversation, a token that died with the proxy,
 //!   and maybe commits that are nowhere else. Nothing sweeps such directories yet. Whoever does
-//!   calls [`Commits::left_in`] and [`Commits::bring_out`] first and keeps what they fail on.
+//!   calls [`Commits::left_in`] and [`Commits::bring_all_out`] first and keeps what they fail
+//!   on.
 //! - A commit that came out holds what the session put into it. Files that the user's own git
 //!   configuration runs, such as `.husky/`, `Makefile` or `.gitattributes`, are among them.
 //! - Everything `piecrust_sandbox` lists.

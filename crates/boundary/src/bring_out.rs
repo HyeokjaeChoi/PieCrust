@@ -38,8 +38,10 @@ const STEP_TIME: Duration = Duration::from_mins(2);
 /// Entries of the session's git directory. git packs them before there are ten thousand.
 const ENTRIES: usize = 1 << 20;
 const LISTING_LIMIT: u64 = 1 << 20;
-/// Branches that one session may bring.
+/// Branches that one session may bring, and entries of its stash.
 const BRANCHES: usize = 64;
+/// Where `git stash` puts things. Its entries get names of their own below it.
+const STASH: &str = "refs/stash";
 
 /// The session's git directory, in the session directory.
 pub const PRIVATE: &str = "git";
@@ -192,8 +194,8 @@ impl Commits {
     }
 
     /// The commits of a session whose process is gone, from the directory that it left. `None`
-    /// if it had no git. Remove the directory only after [`bring_out`](Self::bring_out) has
-    /// succeeded, and never while the process still runs.
+    /// if it had no git. Remove the directory only after [`bring_all_out`](Self::bring_all_out)
+    /// has succeeded, and never while the process still runs.
     pub fn left_in(
         session_dir: &Path,
         developer_dir: &Path,
@@ -236,31 +238,47 @@ impl Commits {
     /// session runs: at the end of a turn, before a push is shown to the user, and after
     /// everything inside is dead. It blocks, for some 50 ms if nothing is new.
     ///
-    /// Commits inside a submodule stay behind.
+    /// Tags and the commits inside a submodule stay behind, and so does the stash: see
+    /// [`bring_all_out`](Self::bring_all_out).
     pub fn bring_out(&self) -> Result<Vec<Brought>, NotBrought> {
+        self.bring(false)
+    }
+
+    /// The same, for the last time: after everything inside is dead, and for a session whose
+    /// process is gone. It also brings what the session has put aside with `git stash`. Both
+    /// work on the same files, so that may be the only copy of changes that the user made.
+    pub fn bring_all_out(&self) -> Result<Vec<Brought>, NotBrought> {
+        self.bring(true)
+    }
+
+    fn bring(&self, all: bool) -> Result<Vec<Brought>, NotBrought> {
         let broken = |_| NotBrought::Failed("an earlier attempt broke off".to_owned());
         let mut session = self.0.lock().map_err(broken)?;
         session.host.until = Instant::now() + STEP_TIME;
-        let brought = session.bring_out();
+        let brought = session.bring_out(all);
         if brought.is_err() {
-            // Looks at everything again the next time.
-            session.seen.clear();
+            // The next look takes these again: what came in may be gone from the user's
+            // repository by then. What is out stays out, also if the user did not want it.
+            let Session { seen, waiting, .. } = &mut *session;
+            seen.retain(|pair| !waiting.contains(pair));
         }
         brought
     }
 }
 
 impl Session {
-    fn bring_out(&mut self) -> Result<Vec<Brought>, NotBrought> {
-        let listed = self.list()?;
+    fn bring_out(&mut self, all: bool) -> Result<Vec<Brought>, NotBrought> {
+        let mut listed = self.list()?;
+        let stash = if all { self.stash()? } else { Vec::new() };
+        listed.extend(stash.iter().cloned());
         if listed != self.seen {
             // ponytail: takes all commits of the session again each time, not only the new
             // ones. Name what the host has as well if sessions grow to hundreds of megabytes.
-            self.waiting = self.import()?;
+            let mut checked = self.import(&stash)?;
+            // What was brought before may be gone since because the user did not want it.
+            checked.retain(|new| !self.seen.contains(new) || self.waiting.contains(new));
+            self.waiting = checked;
             self.seen = listed;
-            if !self.waiting.is_empty() {
-                drop(fs::remove_file(self.session_dir.join(DONE)));
-            }
         }
         let mut news = Vec::new();
         for (branch, commit) in self.waiting.clone() {
@@ -271,7 +289,9 @@ impl Session {
             // Everything else may change on the user's side: then it is tried again.
             let settled = match &landed {
                 Landed::Moved => true,
-                Landed::Kept { because, .. } => *because == Kept::AnotherBranch,
+                Landed::Kept { because, .. } => {
+                    matches!(because, Kept::AnotherBranch | Kept::Stash)
+                }
             };
             if settled {
                 self.waiting.retain(|(waiting, _)| *waiting != branch);
@@ -286,11 +306,12 @@ impl Session {
                 self.told.insert(branch, brought);
             }
         }
-        if self.waiting.is_empty() {
-            let line = |(name, commit): &(String, String)| format!("{commit} {name}\n");
-            let done: String = self.seen.iter().map(line).collect();
-            write_whole(&self.session_dir.join(DONE), done.as_bytes())?;
-        }
+        // For a start after a crash.
+        let done = self.seen.iter().filter(|pair| !self.waiting.contains(pair));
+        let done: String = done
+            .map(|(name, commit)| format!("{commit} {name}\n"))
+            .collect();
+        write_whole(&self.session_dir.join(DONE), done.as_bytes())?;
         Ok(news)
     }
 
@@ -306,9 +327,22 @@ impl Session {
         Ok(refs(&String::from_utf8_lossy(&listed)))
     }
 
+    /// Every entry of the session's stash, the newest first.
+    fn stash(&self) -> Result<Vec<(String, String)>, NotBrought> {
+        let asked = ["rev-list", "--walk-reflogs", STASH, "--"];
+        let (code, listed) = self.confined(&asked, Vec::new(), LISTING_LIMIT)?;
+        // It fails if there is no stash.
+        let listed = if code == 0 { listed } else { Vec::new() };
+        Ok(String::from_utf8_lossy(&listed)
+            .lines()
+            .enumerate()
+            .map(|(index, commit)| (format!("{STASH}/{index}"), commit.to_owned()))
+            .collect())
+    }
+
     /// Brings the objects of all new commits into the user's repository, where nothing leads to
-    /// them yet. Returns each branch with its last commit.
-    fn import(&self) -> Result<Vec<(String, String)>, NotBrought> {
+    /// them yet. Returns each branch with its last commit, and these entries of the stash.
+    fn import(&self, stash: &[(String, String)]) -> Result<Vec<(String, String)>, NotBrought> {
         let staging = Staging(self.session_dir.join(STAGING));
         // Left by a call that was cut short.
         match fs::remove_dir_all(&staging.0) {
@@ -318,10 +352,10 @@ impl Session {
             _ => {}
         }
         make(&staging.0)?;
-        if !self.bundle(&staging.0.join("in.bundle"))? {
+        if !self.bundle(&staging.0.join("in.bundle"), stash)? {
             return Ok(Vec::new());
         }
-        let checked = self.check(&staging.0)?;
+        let checked = self.check(&staging.0, stash)?;
         // One pack, or none if the user has all objects already: a call was cut short, or the
         // user has fetched the commits.
         let packs = staging.0.join("repo/objects/pack");
@@ -347,10 +381,14 @@ impl Session {
         format!("refs/piecrust/{}/{name}", session.display())
     }
 
-    /// Writes the new commits of all branches into a file. `false` if there are none.
-    fn bundle(&self, file: &Path) -> Result<bool, NotBrought> {
+    /// Writes the new commits of all branches and of the stash into a file. `false` if there
+    /// are none.
+    fn bundle(&self, file: &Path, stash: &[(String, String)]) -> Result<bool, NotBrought> {
         // Branches and HEAD, whether or not HEAD is on one.
         let mut which = vec!["--exclude=refs/[!h]*", "--all"];
+        // A bundle has to name a ref, and only the newest entry has one.
+        which.extend(stash.first().map(|_| STASH));
+        which.extend(stash.iter().map(|(_, commit)| commit.as_str()));
         let known = self.host.start.as_ref().map(|start| format!("^{start}"));
         which.extend(known.as_deref());
         // Without it git asks whether the commit is the name of a file, and it may not ask that.
@@ -406,8 +444,12 @@ impl Session {
     }
 
     /// Unpacks the bundle in an empty repository and judges what is in it. Returns each branch
-    /// with its last commit.
-    fn check(&self, staging: &Path) -> Result<Vec<(String, String)>, NotBrought> {
+    /// with its last commit, and the entries of the stash.
+    fn check(
+        &self,
+        staging: &Path,
+        stash: &[(String, String)],
+    ) -> Result<Vec<(String, String)>, NotBrought> {
         let repo = staging.join("repo");
         self.host.empty(&repo)?;
         // What git says here may hold words that the program inside has chosen.
@@ -423,7 +465,7 @@ impl Session {
         for line in listed.lines() {
             match line.split_once(' ') {
                 Some((commit, "HEAD")) => detached = Some(commit),
-                Some((commit, name)) if name.starts_with("refs/heads/") => {
+                Some((commit, name)) if name.starts_with("refs/heads/") || name == STASH => {
                     branches.push((name, commit));
                 }
                 // The other names that the filter lets through are of no use to the user.
@@ -437,7 +479,7 @@ impl Session {
         {
             branches.push(("HEAD", commit));
         }
-        if branches.len() > BRANCHES {
+        if branches.len() + stash.len() > BRANCHES {
             return Err(format!("the session made more than {BRANCHES} branches").into());
         }
         if branches.is_empty() {
@@ -464,6 +506,7 @@ impl Session {
         arguments.extend(wanted.iter().map(String::as_str));
         run(&arguments)?;
 
+        let known = self.host.start.as_ref().map(|start| format!("^{start}"));
         let mut checked = Vec::new();
         for (index, (name, _)) in branches.iter().enumerate() {
             let reference = format!("refs/in/{index}");
@@ -471,7 +514,19 @@ impl Session {
                 return Err(format!("{name:?} is no commit").into());
             }
             let commit = run(&["rev-parse", "--verify", &reference])?;
-            checked.push(((*name).to_owned(), commit));
+            if *name != STASH {
+                checked.push(((*name).to_owned(), commit));
+            }
+        }
+        for (index, (_, commit)) in stash.iter().enumerate() {
+            run(&["update-ref", &format!("refs/in/stash/{index}"), commit])?;
+        }
+        if !stash.is_empty() {
+            // `fetch` has looked only at what the names in the bundle lead to.
+            let mut whole = vec!["rev-list", "--objects", "--quiet", "--glob=refs/in/*"];
+            whole.extend(known.as_deref());
+            run(&whole)?;
+            checked.extend_from_slice(stash);
         }
         let mut arguments = vec![
             "log",
@@ -482,7 +537,6 @@ impl Session {
             "--format=%H",
             "--glob=refs/in/*",
         ];
-        let known = self.host.start.as_ref().map(|start| format!("^{start}"));
         arguments.extend(known.as_deref());
         match submodule_link(&run(&arguments)?) {
             Some(commit) => Err(NotBrought::SubmoduleLink(commit.to_owned())),
@@ -503,6 +557,7 @@ impl Session {
         let because = match own {
             _ if has_it => None,
             true => self.advance(branch, now.as_deref(), commit)?,
+            false if branch.starts_with(STASH) => Some(Kept::Stash),
             false => Some(Kept::AnotherBranch),
         };
         let kept = self.host.commit(&reference)?;

@@ -364,7 +364,7 @@ impl Started {
         drop(proxy);
         let ended = running.end().unwrap_or(Ended::SurvivorsPossible);
         let brought = match commits {
-            Ok(commits) => commits.bring_out().map_err(|because| Left {
+            Ok(commits) => commits.bring_all_out().map_err(|because| Left {
                 directory: directory.path.clone(),
                 because,
             }),
