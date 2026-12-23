@@ -4,8 +4,8 @@ use super::{App, Dialog};
 use crate::pages::{chat, diff, sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, ButtonVariant, Cx, Dialog as Card, El, Kit, SIDEBAR, Tx, button, col, el, icon_button,
-    keycaps, kit, label, panel, paragraph, row, tag,
+    Anim, Button, ButtonVariant, Cx, Dialog as Card, El, Kit, SIDEBAR, Tx, button, col, el,
+    icon_button, keycaps, kit, label, panel, paragraph, row, tag, waits_for_another,
 };
 
 #[cfg(target_os = "macos")]
@@ -45,16 +45,16 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         columns.push(panel("sessions", theme::SIDEBAR, list));
     }
     if narrow && app.layout.list {
-        columns.push(list(app, k, inset).w_full());
+        columns.push(waits_for_another(list(app, k, inset).w_full()));
     } else if diff && !both {
-        columns.push(changes(app, k, rest, Some(first)));
+        columns.push(waits_for_another(changes(app, k, rest, Some(first))));
     } else {
         let conversation = conversation(app, k, first, !sidebar)
             .grow(1.0)
             .min_w(0.0)
             // It wraps once, not on every frame of a panel beside it.
             .hold_landing_width();
-        columns.push(conversation);
+        columns.push(waits_for_another(conversation));
         let width = (rest * theme::DIFF_SHARE).floor();
         let changes = both.then(|| changes(app, k, width, None));
         columns.push(panel("diff", width, changes));
@@ -134,6 +134,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
         el()
     } else {
         label(app.chat.workspace(), theme::SMALL, k.c.text_muted)
+            // It would slide along when another session has a longer title.
+            .frame_motion(Anim::INSTANT)
     };
     let shown = app.layout.diff;
     let diff = button("바뀐 내용", k)
@@ -150,9 +152,17 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool) -> El {
         .child(
             bar(inset)
                 .children(alone.then(|| sidebar_button(app, k)))
-                .child(title)
-                .child(workspace.grow(1.0))
-                .child(diff),
+                .child(
+                    row()
+                        .key("title")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(S2)
+                        .center_y()
+                        .child(title)
+                        .child(workspace.grow(1.0)),
+                )
+                .child(diff.key("show diff")),
         )
         .child(chat::view(&app.chat, app.waited, k, App::chat_port()).grow(1.0))
 }

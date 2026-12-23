@@ -109,6 +109,8 @@ impl App {
         match update {
             Update::Attached { workspace, session } => {
                 self.chat.attach(workspace, *session);
+                // The answer to a click, only later. Nothing else that arrives moves.
+                tx.animated();
                 self.diff.forget();
                 self.sessions.attached();
                 self.mark_session();

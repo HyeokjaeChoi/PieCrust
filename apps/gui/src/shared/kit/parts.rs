@@ -118,13 +118,12 @@ pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> 
     .help(name)
 }
 
-/// What takes the place of something else as a whole, such as another session. The old one is
-/// gone at once, so that nothing of it is read as part of the new one.
+/// What takes the place of something else as a whole, such as another session or page. The old
+/// one is gone at once, so that nothing of it is read as part of the new one.
 pub(crate) fn waits_for_another(content: El) -> El {
     content
         .transition(Transition::opacity())
         .transition_motion(theme::SWAP.enter, Spring::NONE)
-        .enter_in_instant()
 }
 
 /// The line that shows and hides what belongs to it.
