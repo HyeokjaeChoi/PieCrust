@@ -472,25 +472,35 @@ async fn cp06_second_request_on_a_connection_is_served() {
 
 #[tokio::test]
 async fn cp06_answer_to_a_refused_request_is_lost_in_a_reset() {
-    let (world, mut requests) = world_with_llm(OK).await;
     // A megabyte that the proxy has no reason to read. Closing on it resets the
     // connection, and a client that is still writing may never see why it was refused.
     // Only a client with the token is worth waiting for.
     let megabyte = " ".repeat(1 << 20);
-    let chunked = with(world.pi(0), "content-length", &[]);
-    let cases = [
-        (world.pi(33_554_433), 413),
-        (with(chunked, "transfer-encoding", &["chunked"]), 400),
-    ];
-    for (headers, status) in cases {
+    for (requests, status) in [(1, 413), (1, 400), (0, 503)] {
+        let authority = Authority::new();
+        let (address, mut seen) = llm(authority.server("api.anthropic.com"), OK).await;
+        let limits = Limits {
+            requests,
+            ..Limits::PRODUCT
+        };
+        let world = World::with("", outside(&authority, address), limits).await;
+        let headers = match status {
+            413 => world.pi(33_554_433),
+            400 => {
+                let chunked = with(world.pi(0), "content-length", &[]);
+                with(chunked, "transfer-encoding", &["chunked"])
+            }
+            // No place comes free.
+            _ => world.pi(megabyte.len()),
+        };
         let mut stream = world.connect().await;
         let request = render(TARGET, &headers, &megabyte);
         stream.write_all(&request).await.unwrap();
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).await.unwrap();
         assert_eq!(Reply::parse(&answer).status, status);
+        assert!(world.dialed().is_empty() && seen.try_recv().is_err());
     }
-    assert!(world.dialed().is_empty() && requests.try_recv().is_err());
 }
 
 #[tokio::test]

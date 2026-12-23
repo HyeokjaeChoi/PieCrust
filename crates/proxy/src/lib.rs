@@ -231,8 +231,8 @@ struct Shared {
 struct Connection {
     /// Its place among those that have yet to show the token, and then among the others.
     place: OwnedSemaphorePermit,
-    /// Whether it has shown the token and has got its place for that.
-    admitted: bool,
+    /// Whether it has shown the token.
+    known: bool,
     /// What it carries once it has its answer.
     tunnel: Option<Tunnel>,
 }
@@ -417,7 +417,7 @@ async fn shortage(
 async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePermit) {
     let state = Mutex::new(Connection {
         place,
-        admitted: false,
+        known: false,
         tunnel: None,
     });
     let service = service_fn(|request| Box::pin(answer(&shared, &state, request)));
@@ -440,7 +440,7 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePerm
     };
     if let Some(tunnel) = state.tunnel {
         tunnel.carry(&shared, client, &read_buf).await;
-    } else if state.admitted {
+    } else if state.known {
         leave(&shared.limits, client).await;
     }
     drop(state.place);
@@ -544,11 +544,10 @@ async fn admit(
     connection: &Mutex<Connection>,
     places: &Arc<Semaphore>,
 ) -> Result<(), Answer> {
+    connection.lock().map_err(|_| busy())?.known = true;
     let place = timeout(shared.limits.head_time, places.clone().acquire_owned()).await;
     let place = place.map_err(|_| busy())?.map_err(|_| busy())?;
-    let mut connection = connection.lock().map_err(|_| busy())?;
-    connection.place = place;
-    connection.admitted = true;
+    connection.lock().map_err(|_| busy())?.place = place;
     Ok(())
 }
 
