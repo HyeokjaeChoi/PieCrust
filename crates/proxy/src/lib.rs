@@ -257,7 +257,10 @@ impl Proxy {
         let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let incoming = TcpListener::from_std(listener.try_clone()?)?;
+        let incoming = listener.try_clone()?;
+        // On Windows a copy does not take this over, and would block the whole thread.
+        incoming.set_nonblocking(true)?;
+        let incoming = TcpListener::from_std(incoming)?;
         let spare = listener.try_clone()?;
 
         let provider = provider();
