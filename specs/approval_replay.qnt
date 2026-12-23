@@ -7,17 +7,18 @@ module approval_replay {
   action traceStep = any {
     submit(ACTS), submit(Set(Push, HostCommand, OpenHost("new.example"))), submit(Set(Push)),
     attachUi(UIS), attachUi(UIS), detachUi(UIS),
-    answer(UIS, questions, Set(Approve, Deny)), answer(UIS, questions, Set(Approve, Deny)),
+    answer(UIS, questions, everOnScreen, Set(Approve, Deny)), answer(UIS, questions, everOnScreen, Set(Approve, Deny)),
     // An answer to the question on screen, mostly yes.
-    answer(manager.uis, onScreen, Set(Approve)), answer(manager.uis, onScreen, Set(Approve, Deny)),
+    answer(manager.uis, onScreen, markings, Set(Approve)), answer(manager.uis, onScreen, markings, Set(Approve, Deny)),
     loseRequester(ids), requestAbort(questions.map(q => q.id)), fireTimer(ids),
     recordIntent(ids), recordIntent(ids), failIntent(ids),
-    finishAction(ids, Set(Succeeded, Failed)), finishAction(ids, Set(Succeeded, Failed)),
+    finishAction(ids, REPORTS), finishAction(ids, REPORTS),
     recordResult(ids), recordResult(ids), failResult(ids),
-    repair, repair,
+    repair(repairs), repair(repairs),
     crashAndRestart(losses),
   }
   def onScreen: Set[Seen] = questions.filter(q => UIS.exists(ui => shows(watch.screens.get(ui), q.id)))
+  def markings: Set[int] = question(manager).map(q => q.unknown)
 
   pure val A: Id = { process: 1, n: 1 }
   pure val B: Id = { process: 1, n: 2 }
@@ -27,19 +28,24 @@ module approval_replay {
 
   def says(e: Effect): bool = effects.contains(e)
   def ends(id: Id, s: Settlement): bool = says(Announce({ id: id, settlement: s })) and not(manager.isOpen(id))
-  def asks(ui: Ui, id: Id, act: Action, earlier: Earlier): bool =
-    says(Show({ ui: ui, question: { id: id, act: act, earlier: earlier } }))
+  def asks(ui: Ui, id: Id, act: Action, unknown: int): bool = asksAfter(ui, id, act, unknown, Set())
+  /// `before` is how the question before it ended without an answer.
+  def asksAfter(ui: Ui, id: Id, act: Action, unknown: int, before: Set[Settlement]): bool =
+    says(Show({ ui: ui, question: { id: id, act: act, unknown: unknown, unanswered: before } }))
 
   action asked(act: Action): bool = init.then(attachUi(Set("tui"))).then(submit(Set(act)))
-  action approve(ui: Ui, id: Id, act: Action): bool = answer(Set(ui), Set(seen(id, act)), Set(Approve))
-  action refuse(ui: Ui, id: Id, act: Action): bool = answer(Set(ui), Set(seen(id, act)), Set(Deny))
+  action approve(ui: Ui, id: Id, act: Action): bool = approveMarked(ui, id, act, 0)
+  /// From a screen that says this many results are unknown.
+  action approveMarked(ui: Ui, id: Id, act: Action, unknown: int): bool =
+    answer(Set(ui), Set(seen(id, act)), Set(unknown), Set(Approve))
+  action refuse(ui: Ui, id: Id, act: Action): bool = answer(Set(ui), Set(seen(id, act)), Set(0), Set(Deny))
 
   // The plan's eight.
 
   run approvedThenDoneTest = asked(HostCommand)
     .then(approve("tui", A, HostCommand))
     .then(recordIntent(Set(A))).expect(says(Start({ id: A, act: HostCommand })))
-    .then(finishAction(Set(A), Set(Succeeded)))
+    .then(finishAction(Set(A), Set(Known(Succeeded))))
     .then(recordResult(Set(A))).expect(ends(A, Completed(Succeeded)))
 
   run refusedTest = asked(Push)
@@ -61,11 +67,11 @@ module approval_replay {
     .then(approve("tui", A, Push))
     .then(recordIntent(Set(A)))
     .then(requestAbort(Set(A))).expect(effects == Set(AbortTooLate(A)) and manager.isIn(A, Running))
-    .then(finishAction(Set(A), Set(Succeeded)))
+    .then(finishAction(Set(A), Set(Known(Succeeded))))
     .then(recordResult(Set(A)))
 
   run secondUiAnswersLateTest = asked(HostCommand)
-    .then(attachUi(Set("gui"))).expect(asks("gui", A, HostCommand, NothingUnknown))
+    .then(attachUi(Set("gui"))).expect(asks("gui", A, HostCommand, 0))
     .then(refuse("tui", A, HostCommand))
     .then(approve("gui", A, HostCommand)).expect(effects == Set() and not(manager.isOpen(A)))
 
@@ -92,32 +98,65 @@ module approval_replay {
   run queueShowsOneAtATimeTest = asked(Push)
     .then(submit(Set(HostCommand))).expect(effects == Set(Respond(Waiting(B)), StartTimer(B)))
     .then(submit(Set(Push))).expect(effects == Set(Respond(QueueFull)))
+    .then(submit(Set(Oversized))).expect(effects == Set(Respond(TooLarge)))
     .then(approve("tui", B, HostCommand)).expect(effects == Set() and manager.isIn(B, Pending))
-    .then(refuse("tui", A, Push)).expect(asks("tui", B, HostCommand, NothingUnknown))
+    .then(refuse("tui", A, Push)).expect(asks("tui", B, HostCommand, 0))
 
   // Added in M3: failed writes, and the note on a repeated action.
 
   run failedIntentIsRefusedTest = asked(Push)
     .then(approve("tui", A, Push))
-    .then(failIntent(Set(A))).expect(ends(A, NotRecorded) and says(RepairRecording))
+    .then(failIntent(Set(A))).expect(ends(A, NotRecorded) and says(RepairRecording(1)))
     .then(submit(Set(HostCommand)))
-    .then(approve("tui", B, HostCommand)).expect(effects == Set() and manager.isIn(B, Pending))
-    .then(repair)
+    .then(approve("tui", B, HostCommand))
+      .expect(effects == Set(CannotApprove({ ui: "tui", id: B })) and manager.isIn(B, Pending))
+    .then(repair(Set(1)))
     .then(approve("tui", B, HostCommand)).expect(says(RecordIntent({ id: B, act: HostCommand })))
 
   run failedResultIsUnknownTest = asked(Push)
     .then(approve("tui", A, Push))
     .then(recordIntent(Set(A)))
-    .then(submit(Set(Push))).expect(asks("tui", B, Push, NothingUnknown))
-    .then(finishAction(Set(A), Set(Succeeded)))
-    .then(failResult(Set(A))).expect(ends(A, Unknown) and asks("tui", B, Push, ResultUnknown))
+    .then(submit(Set(Push))).expect(asks("tui", B, Push, 0))
+    .then(finishAction(Set(A), Set(Known(Succeeded))))
+    .then(failResult(Set(A))).expect(ends(A, Unknown) and asks("tui", B, Push, 1))
 
   run repeatedActionIsMarkedTest = asked(HostCommand)
     .then(approve("tui", A, HostCommand))
     .then(recordIntent(Set(A)))
     .then(crashAndRestart(Set(Set())))
     .then(attachUi(Set("tui")))
-    .then(submit(Set(HostCommand))).expect(asks("tui", AFTER, HostCommand, ResultUnknown))
-    .then(approve("tui", AFTER, HostCommand))
+    .then(submit(Set(HostCommand))).expect(asks("tui", AFTER, HostCommand, 1))
+    .then(approveMarked("tui", AFTER, HostCommand, 1))
     .then(recordIntent(Set(AFTER))).expect(says(Start({ id: AFTER, act: HostCommand })))
+
+  // Added after the review of M3.
+
+  run requesterSwapsTheQuestionTest = asked(Push)
+    .then(submit(Set(HostCommand)))
+    .then(loseRequester(Set(A))).expect(asksAfter("tui", B, HostCommand, 0, Set(Stopped(Abandoned))))
+    .then(submit(Set(Push)))
+    .then(refuse("tui", B, HostCommand)).expect(asks("tui", { process: 1, n: 3 }, Push, 0))
+
+  /// The next question says it also if the screen was empty in between.
+  run questionAfterAnExpiredOneTest = asked(Push)
+    .then(fireTimer(Set(A))).expect(ends(A, Expired))
+    .then(submit(Set(Push))).expect(asksAfter("tui", B, Push, 0, Set(Expired)))
+
+  run executorCannotTellTest = asked(Push)
+    .then(approve("tui", A, Push))
+    .then(recordIntent(Set(A)))
+    .then(submit(Set(HostCommand)))
+    .then(finishAction(Set(A), Set(NotKnown))).expect(ends(A, Unknown) and asks("tui", B, HostCommand, 1))
+    // Pressed when the screen did not say so yet.
+    .then(approve("tui", B, HostCommand)).expect(effects == Set() and manager.isIn(B, Pending))
+    .then(approveMarked("tui", B, HostCommand, 1)).expect(says(RecordIntent({ id: B, act: HostCommand })))
+
+  run repairFromBeforeTheLastFailureTest = asked(Push)
+    .then(submit(Set(HostCommand)))
+    .then(approve("tui", A, Push))
+    .then(approve("tui", B, HostCommand))
+    .then(failIntent(Set(A))).expect(says(RepairRecording(1)))
+    .then(failIntent(Set(B))).expect(says(RepairRecording(2)))
+    .then(repair(Set(1))).expect(effects == Set() and manager.recording == Broken)
+    .then(repair(Set(2))).expect(effects == Set() and manager.recording == Working)
 }

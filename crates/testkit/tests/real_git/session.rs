@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use piecrust_policy::Policy;
-use piecrust_policy::approval::{self, Action, Effect, Event, UiId, step};
+use piecrust_policy::approval::{Action, Answer as Said, Effect, Event, UiId, step};
 use piecrust_policy::git::{self, Advertised, Fetch, Forward, Progress};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::push::{CommandReader, Outcome, Push, Sending, Upload};
@@ -44,15 +44,20 @@ pub(crate) fn policy(repositories: &str) -> Policy {
 pub(crate) fn approve(upload: Upload) -> Sending {
     let mut approvals = recover(read(b"").unwrap(), &policy(""));
     let ui = UiId(1);
-    drop(step(&mut approvals, Event::UiAttached(ui)));
-    let push = Action::Push(upload.push().into());
-    let id = match step(&mut approvals, Event::Submitted(push)).pop() {
-        Some(Effect::Show { id, .. }) => id,
-        other => panic!("{other:?}"),
+    step(&mut approvals, Event::UiAttached(ui)).for_each(drop);
+    let push = Action::Push(upload.push().clone());
+    let shown = step(&mut approvals, Event::Submitted(push)).last();
+    let Some(Effect::Show { id, unknown, .. }) = shown else {
+        panic!("{shown:?}");
     };
-    let answer = approval::Answer::Approve;
-    drop(step(&mut approvals, Event::Answered { ui, id, answer }));
-    match step(&mut approvals, Event::IntentRecorded(id)).pop() {
+    let answered = Event::Answered {
+        ui,
+        id,
+        unknown,
+        answer: Said::Approve,
+    };
+    step(&mut approvals, answered).for_each(drop);
+    match step(&mut approvals, Event::IntentRecorded(id)).last() {
         Some(Effect::StartPush(approved)) => upload.send(approved).unwrap(),
         other => panic!("{other:?}"),
     }

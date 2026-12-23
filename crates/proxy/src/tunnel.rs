@@ -102,6 +102,11 @@ impl HostQuestion {
         &self.host
     }
 
+    /// Whether the connection that asked has left.
+    pub fn is_gone(&self) -> bool {
+        self.answer.is_closed()
+    }
+
     /// Lets the connection go on. After `Ok` the proxy looks at the policy again, which must
     /// open the host by then: the answer itself opens nothing. An error is the reason that the
     /// tool in the sandbox gets. The connection may be long gone, which changes nothing.

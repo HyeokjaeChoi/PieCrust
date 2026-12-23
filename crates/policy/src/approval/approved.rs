@@ -16,9 +16,10 @@ impl Grant {
     }
 }
 
-/// Permission to do one thing once: exactly this value, approved under this ID and with its
-/// intent on the disk. A function that acts outside the sandbox takes one of these by value
-/// and nothing less.
+/// Permission to do one thing once: exactly this value, approved under this ID, and reported to
+/// have its intent on the disk. A function that acts outside the sandbox has to take one of these
+/// by value. Nothing makes it do so but whoever writes and reviews it, and a caller of
+/// [`step`](super::step) that sends false events gets one for them.
 #[derive(Debug, PartialEq, Eq)]
 #[must_use]
 pub struct Approved<T> {
@@ -29,6 +30,15 @@ pub struct Approved<T> {
 impl<T> Approved<T> {
     pub(super) fn new(_used_up: Grant, id: RequestId, value: T) -> Self {
         Self { id, value }
+    }
+
+    /// Under which it was approved. To look at this and at the value uses up nothing.
+    pub fn id(&self) -> RequestId {
+        self.id
+    }
+
+    pub fn value(&self) -> &T {
+        &self.value
     }
 
     /// Uses up the permission. The ID is for the report, [`ActionFinished`].

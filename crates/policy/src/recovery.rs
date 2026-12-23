@@ -13,7 +13,7 @@
 //!
 //! ```text
 //! <checksum> start   <process>
-//! <checksum> intent  <process> <number> push    <repository> <branch> <old> <new>
+//! <checksum> intent  <process> <number> push    <repository> <branch> <old> <new> <bytes of the pack>
 //! <checksum> intent  <process> <number> command <in-workspace|in-empty> <program> <argument>...
 //! <checksum> intent  <process> <number> host    <host>
 //! <checksum> result  <process> <number> <succeeded|failed|aborted|abandoned>
@@ -26,10 +26,17 @@
 //! # What is refused
 //!
 //! A write that was cut short can damage the last line only, and it was never reported as
-//! written. So a last line that cannot be read is dropped and [`Past::intact`] ends before it.
-//! If the disk damages it later instead, that costs a note about an unknown result. Everything
-//! else that cannot be read, or that this module never writes in that place, refuses the whole
-//! journal: a record of a newer PieCrust, a result without its intent, an ID that comes twice.
+//! written. So a last line whose checksum is wrong is dropped, and [`Past::intact`] ends before
+//! it. Everything else that cannot be read, or that this module never writes in that place,
+//! refuses the whole journal: a result without its intent, an ID that comes twice, a record of a
+//! newer PieCrust. After an update that adds a kind of record, the older build no longer opens
+//! the sessions of the newer one.
+//!
+//! A last line that was written in full and that the disk damages **later** looks the same as one
+//! that was cut short, and is dropped too. If it was an intent, something that ran is no longer
+//! called unknown. If it was a start, the next process gets a number that was taken: its request
+//! IDs come a second time, and an answer that a UI still has from the earlier process fits a new
+//! request. Nothing here can tell the two apart.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
@@ -50,8 +57,15 @@ pub enum Record {
     },
 }
 
-/// What earlier session processes left behind, and the number of the new one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What earlier session processes left behind, and the number of the new one. It has no `Clone`:
+/// two states from one of these would give out the same request IDs.
+///
+/// ```compile_fail,E0599
+/// # fn twice(past: piecrust_policy::recovery::Past) {
+/// let another = past.clone();
+/// # }
+/// ```
+#[derive(Debug, PartialEq, Eq)]
 pub struct Past {
     process: NonZeroU64,
     unknown: BTreeMap<RequestId, Action>,
@@ -74,7 +88,7 @@ pub fn read(journal: &[u8]) -> Result<Past, Unreadable> {
         let end = intact + bytes.len();
         let refused = Err(Unreadable { at: intact });
         let Some(line) = Line::parse(bytes) else {
-            if end == journal.len() {
+            if end == journal.len() && !is_whole(bytes) {
                 break;
             }
             return refused;
@@ -239,6 +253,14 @@ fn unescape(field: &str) -> String {
         });
     }
     text
+}
+
+/// A line with its line feed and the right checksum was not cut short. If it means nothing here,
+/// another build wrote it.
+fn is_whole(line: &[u8]) -> bool {
+    let text = str::from_utf8(line).ok();
+    let parts = text.and_then(|text| text.strip_suffix('\n')?.split_once(' '));
+    parts.is_some_and(|(sum, body)| sum == format!("{:016x}", checksum(body.as_bytes())))
 }
 
 /// FNV-1a, 64 bits. A change of one byte always changes it.

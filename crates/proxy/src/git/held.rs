@@ -12,7 +12,7 @@ use http_body_util::BodyExt;
 use http_body_util::channel::Channel;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{CONTENT_LENGTH, HeaderValue};
-use piecrust_policy::approval::{self, Approved};
+use piecrust_policy::approval::Approved;
 use piecrust_policy::git::{HOST, Progress};
 use piecrust_policy::push::{self, CommandReader, Commands, Outcome, Push, ReportReader, Upload};
 use tokio::fs::File;
@@ -203,7 +203,7 @@ impl HeldPush {
     /// The outcome is a refusal if nothing was sent. From the first byte on it is unknown
     /// until GitHub has reported, and it stays unknown if this is dropped. Nothing is ever sent
     /// again.
-    pub async fn send(self, approved: Approved<approval::Push>) -> (Outcome, Vec<u8>) {
+    pub async fn send(self, approved: Approved<Push>) -> (Outcome, Vec<u8>) {
         let not_sent = |reason: &str| (Outcome::Refused(reason.to_owned()), Vec::new());
         let Self {
             upload,

@@ -54,7 +54,7 @@
 //!
 //! // After a no, `answer.refuse("you declined this push")`. A yes is an `Approved` of
 //! // `policy::approval`, which comes with the intent on the disk. It fits this push alone.
-//! # let approved = approve(push.into())?;
+//! # let approved = approve(push.clone())?;
 //! let mut sending = upload.send(approved).ok_or("the approval of another push")?;
 //! // One POST: this body and then exactly the stored pack.
 //! assert_eq!(sending.path, "/owner/name.git/git-receive-pack");
@@ -68,17 +68,18 @@
 //! # assert_eq!(body, b"002d\x01000eunpack ok\n0016ok refs/heads/fix\n00000000");
 //! # Ok(())
 //! # }
-//! # use piecrust_policy::approval::{self, Action, Answer, Approved, Effect, Event, UiId, step};
-//! # fn approve(push: approval::Push) -> Result<Approved<approval::Push>, Box<dyn std::error::Error>> {
+//! # use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
+//! # fn approve(push: Push) -> Result<Approved<Push>, Box<dyn std::error::Error>> {
 //! #     let policy = Policy::parse("", PathFlavor::Linux, |_| None).map_err(|e| format!("{e:?}"))?;
 //! #     let past = piecrust_policy::recovery::read(b"").map_err(|e| format!("{e:?}"))?;
 //! #     let mut state = piecrust_policy::recovery::recover(past, &policy);
 //! #     let ui = UiId(1);
-//! #     let _ = step(&mut state, Event::UiAttached(ui));
-//! #     let mut shown = step(&mut state, Event::Submitted(Action::Push(push)));
-//! #     let Some(Effect::Show { id, .. }) = shown.pop() else { return Err("not shown".into()) };
-//! #     let _ = step(&mut state, Event::Answered { ui, id, answer: Answer::Approve });
-//! #     match step(&mut state, Event::IntentRecorded(id)).pop() {
+//! #     step(&mut state, Event::UiAttached(ui)).for_each(drop);
+//! #     let shown = step(&mut state, Event::Submitted(Action::Push(push))).last();
+//! #     let Some(Effect::Show { id, unknown, .. }) = shown else { return Err("not shown".into()) };
+//! #     let answer = Answer::Approve;
+//! #     step(&mut state, Event::Answered { ui, id, unknown, answer }).for_each(drop);
+//! #     match step(&mut state, Event::IntentRecorded(id)).last() {
 //! #         Some(Effect::StartPush(approved)) => Ok(approved),
 //! #         _ => Err("not approved".into()),
 //! #     }
@@ -97,8 +98,9 @@
 //! It is sent once, whatever it is sent with:
 //!
 //! ```compile_fail,E0382
-//! # use piecrust_policy::approval::{Approved, Push};
-//! # fn f(upload: piecrust_policy::push::Upload, one: Approved<Push>, two: Approved<Push>) {
+//! # use piecrust_policy::approval::Approved;
+//! # use piecrust_policy::push::{Push, Upload};
+//! # fn f(upload: Upload, one: Approved<Push>, two: Approved<Push>) {
 //! let _ = upload.send(one);
 //! let _ = upload.send(two);
 //! # }
@@ -107,8 +109,8 @@
 //! An approval is used up by it:
 //!
 //! ```compile_fail,E0382
-//! # use piecrust_policy::approval::{Approved, Push};
-//! # use piecrust_policy::push::Upload;
+//! # use piecrust_policy::approval::Approved;
+//! # use piecrust_policy::push::{Push, Upload};
 //! # fn f(one: Upload, two: Upload, approved: Approved<Push>) {
 //! let _ = one.send(approved);
 //! let _ = two.send(approved);
@@ -119,7 +121,8 @@
 //!
 //! ```compile_fail,E0599
 //! # use piecrust_policy::approval::Approved;
-//! # fn f(restored: piecrust_policy::push::Push, approved: Approved<piecrust_policy::approval::Push>) {
+//! # use piecrust_policy::push::Push;
+//! # fn f(restored: Push, approved: Approved<Push>) {
 //! let _ = restored.send(approved);
 //! # }
 //! ```
@@ -143,7 +146,7 @@ mod sha1;
 
 use std::collections::BTreeSet;
 
-use crate::approval::{self, Approved};
+use crate::approval::Approved;
 use crate::file::Repository;
 use crate::git::{
     FLUSH, ObjectId, PUSH_CAPABILITIES, Packet, Packets, Progress, Refusal, chomp, is_known,
@@ -504,20 +507,6 @@ impl Push {
     }
 }
 
-/// The part that the approvals keep and compare. The size stays with the [`Upload`] that
-/// waits: a journal without it can call a push repeated that differs in size alone.
-impl From<&Push> for approval::Push {
-    fn from(push: &Push) -> Self {
-        let [repository, branch, old, new, _] = push.fields();
-        Self {
-            repository,
-            branch,
-            old,
-            new,
-        }
-    }
-}
-
 /// A push with a whole pack that can be sent, once.
 ///
 /// **Never send it again**, not even if GitHub's answer got lost. A server refuses the same
@@ -548,9 +537,9 @@ impl Upload {
     /// another push: nothing may be sent then.
     ///
     /// Nothing in it is the client's choice. GitHub is always asked in the same form.
-    pub fn send(self, approved: Approved<approval::Push>) -> Option<Sending> {
+    pub fn send(self, approved: Approved<Push>) -> Option<Sending> {
         let (_, approved) = approved.into_parts();
-        if approved != approval::Push::from(&self.0) {
+        if approved != self.0 {
             return None;
         }
         let [_, branch, old, new, _] = self.0.fields();

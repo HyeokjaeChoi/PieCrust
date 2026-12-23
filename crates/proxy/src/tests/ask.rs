@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::tunnel::{ask, connect, host, names};
-use super::{Limits, World};
+use super::{Limits, World, approved};
 use crate::{HostQuestion, Question};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -47,7 +47,11 @@ async fn cp07_unlisted_host_is_reached_before_the_user_opened_it() {
             world.asked().is_empty(),
             "the name was looked up before the answer"
         );
-        world.policy.lock().unwrap().approve_host(new);
+        world
+            .policy
+            .lock()
+            .unwrap()
+            .approve_host(approved("new.example"));
         question.answer(Ok(()));
     };
     let ((status, _stream), ()) = tokio::join!(ask(&world, &request), answer);
@@ -117,7 +121,7 @@ async fn cp07_answer_is_lost_with_the_connection_that_asked() {
         .policy
         .lock()
         .unwrap()
-        .approve_host(question.host().clone());
+        .approve_host(approved(&question.host().to_string()));
     question.answer(Ok(()));
     assert_eq!(
         ask(&world, &connect(&world, "new.example:443")).await.0,

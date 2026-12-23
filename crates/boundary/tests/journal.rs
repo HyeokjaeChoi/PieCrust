@@ -1,15 +1,16 @@
 //! The approval journal on a real disk, with processes that really die.
 //!
-//! Three tests start this same test once more as a child process, which finds its directory in
+//! Some tests start this same test once more as a child process, which finds its directory in
 //! `CHILD`. `kill` is SIGKILL, or `TerminateProcess` on Windows. What a killed process wrote is
 //! still in the cache of the system, so this says nothing about a power cut.
 #![expect(
     clippy::unwrap_used,
+    clippy::panic,
     reason = "clippy exempts test functions, but not the helpers they share"
 )]
 
 use std::collections::VecDeque;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -17,22 +18,24 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use piecrust_boundary::journal::{Journal, MAX_LEN, OpenError};
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{
-    Action, Answer, Approvals, Conclusion, Directory, Earlier, Effect, Event, HostCommand, Outcome,
-    Push, Reply, RequestId, UiId, step,
+    Action, Answer, Approvals, Conclusion, Directory, Effect, Event, HostCommand, Outcome, Reply,
+    RequestId, SIZE_LIMIT, UiId, step,
 };
 use piecrust_policy::path::PathFlavor;
-use piecrust_policy::recovery::{Record, recover};
+use piecrust_policy::push::Push;
+use piecrust_policy::recovery::Record;
 
 const CHILD: &str = "PIECRUST_TEST_JOURNAL_CHILD";
 const UI: UiId = UiId(1);
 
+/// The first lines of the first two processes, written by hand.
+const START: [&str; 2] = ["c5df2fe2fac95909 start\t1\n", "c5df2ce2fac953f0 start\t2\n"];
+
 fn push(branch: &str) -> Action {
-    Action::Push(Push {
-        repository: "owner/name".into(),
-        branch: branch.into(),
-        old: "0a".into(),
-        new: "0b".into(),
-    })
+    let ids = ["0a".repeat(20), "0b".repeat(20)];
+    let [old, new] = &ids;
+    let fields = ["github.com/owner/name", branch, old, new, "32"];
+    Action::Push(Push::from_fields(fields).unwrap())
 }
 
 fn intent(process: u64, number: u64, branch: &str) -> Record {
@@ -59,11 +62,25 @@ fn empty(name: &str) -> PathBuf {
     dir
 }
 
+fn try_open(path: &Path) -> Result<(Journal, Approvals), OpenError> {
+    let policy = Policy::parse("", PathFlavor::Linux, |path| Some(path.to_owned())).unwrap();
+    Journal::open(path, &policy)
+}
+
 /// Opens the journal in this directory as a new session process does.
 fn open(dir: &Path) -> (Journal, Approvals) {
-    let policy = Policy::parse("", PathFlavor::Linux, |path| Some(path.to_owned())).unwrap();
-    let (journal, past) = Journal::open(&dir.join("journal")).unwrap();
-    (journal, recover(past, &policy))
+    try_open(&dir.join("journal")).unwrap()
+}
+
+/// Whether the journal reports this record as written.
+fn takes(journal: &mut Journal, record: &Record) -> bool {
+    match (record, journal.record(record)) {
+        (Record::Intent { id, .. }, Event::IntentRecorded(told)) if *id == told => true,
+        (Record::Intent { id, .. }, Event::IntentFailed(told)) if *id == told => false,
+        (Record::Result { id, .. }, Event::ResultRecorded(told)) if *id == told => true,
+        (Record::Result { id, .. }, Event::ResultFailed(told)) if *id == told => false,
+        (_, event) => panic!("{event:?} about {record:?}"),
+    }
 }
 
 fn unknown(approvals: &Approvals) -> Vec<(u64, u64)> {
@@ -152,15 +169,27 @@ fn session(dir: &Path) {
     let mut events = VecDeque::from([Event::UiAttached(UI), Event::Submitted(push("main"))]);
     while let Some(event) = events.pop_front() {
         for effect in step(&mut approvals, event) {
-            if let Effect::Show { ui, id, .. } = effect {
+            if let Effect::Show {
+                ui, id, unknown, ..
+            } = effect
+            {
                 wait_at("asked");
-                let answer = Answer::Approve;
-                events.push_back(Event::Answered { ui, id, answer });
-            } else if let Effect::RecordIntent { id, action } = effect {
-                wait_at("approved");
-                journal.append(&Record::Intent { id, action }).unwrap();
-                wait_at("intent recorded");
-                events.push_back(Event::IntentRecorded(id));
+                events.push_back(Event::Answered {
+                    ui,
+                    id,
+                    unknown,
+                    answer: Answer::Approve,
+                });
+            } else if let Effect::Record(record) = effect {
+                let after = match record {
+                    Record::Intent { .. } => {
+                        wait_at("approved");
+                        "intent recorded"
+                    }
+                    Record::Result { .. } => "result recorded",
+                };
+                events.push_back(journal.record(&record));
+                wait_at(after);
             } else if let Effect::StartPush(approved) = effect {
                 let (id, push) = approved.into_parts();
                 let done = dir.join("done");
@@ -169,14 +198,10 @@ fn session(dir: &Path) {
                     .append(true)
                     .open(done)
                     .unwrap();
-                writeln!(done, "{}", push.branch).unwrap();
+                writeln!(done, "{}", push.branch().as_str()).unwrap();
                 wait_at("carried out");
-                let outcome = Outcome::Succeeded;
+                let outcome = Some(Outcome::Succeeded);
                 events.push_back(Event::ActionFinished { id, outcome });
-            } else if let Effect::RecordResult { id, conclusion } = effect {
-                journal.append(&Record::Result { id, conclusion }).unwrap();
-                wait_at("result recorded");
-                events.push_back(Event::ResultRecorded(id));
             } else if let Effect::Announce { .. } = effect {
                 wait_at("announced");
             }
@@ -203,27 +228,24 @@ fn cp03_action_runs_again_after_its_session_process_was_killed() {
         let expected = if is_unknown { vec![(1, 1)] } else { vec![] };
         assert_eq!(unknown(&approvals), expected, "{point}");
         // Nothing starts by itself. Asked again, the question says what is not known.
-        assert_eq!(step(&mut approvals, Event::UiAttached(UI)), vec![]);
+        assert_eq!(step(&mut approvals, Event::UiAttached(UI)).next(), None);
         let id = RequestId {
             process: 2,
             number: 1,
         };
-        let earlier = if is_unknown {
-            Earlier::ResultUnknown
-        } else {
-            Earlier::NothingUnknown
-        };
         let action = push("main");
+        let effects = step(&mut approvals, Event::Submitted(action.clone()));
         assert_eq!(
-            step(&mut approvals, Event::Submitted(action.clone())),
-            vec![
+            effects.collect::<Vec<_>>(),
+            [
                 Effect::Respond(Reply::Waiting(id)),
                 Effect::StartTimer(id),
                 Effect::Show {
                     ui: UI,
                     id,
                     action,
-                    earlier
+                    unknown: usize::from(is_unknown),
+                    unanswered: None,
                 },
             ],
             "{point}"
@@ -236,16 +258,16 @@ fn cp03_action_runs_again_after_its_session_process_was_killed() {
 #[test]
 fn cp03_killed_process_loses_a_record_it_reported_or_reuses_an_id() {
     if let Some(dir) = child_dir() {
-        let (mut journal, past) = Journal::open(&dir.join("journal")).unwrap();
-        let start = past.start();
-        let process = start.trim_end().rsplit('\t').next().unwrap();
-        let process = process.parse().unwrap();
-        say(start.trim_end());
+        let (mut journal, mut approvals) = open(&dir);
+        let reply = step(&mut approvals, Event::Submitted(push("main"))).next();
+        let Some(Effect::Respond(Reply::Waiting(RequestId { process, .. }))) = reply else {
+            panic!("{reply:?}");
+        };
         let mut number = 0;
         loop {
             number += 1;
             for record in [intent(process, number, "main"), result(process, number)] {
-                journal.append(&record).unwrap();
+                assert!(takes(&mut journal, &record));
                 say(record.to_text().trim_end());
             }
         }
@@ -309,11 +331,11 @@ fn cp02_failed_write_is_reported_as_written_or_ruins_the_journal() {
 fn write_until_the_limit(dir: &Path) {
     let path = dir.join("journal");
     let text = || fs::read(&path).unwrap();
-    let (mut journal, past) = Journal::open(&path).unwrap();
-    journal.append(&intent(1, 1, "main")).unwrap();
+    let (mut journal, _) = open(dir);
+    assert!(takes(&mut journal, &intent(1, 1, "main")));
     let good = text();
 
-    assert!(journal.append(&intent(1, 2, &"x".repeat(8192))).is_err());
+    assert!(!takes(&mut journal, &command(2, "x".repeat(8192))));
     let torn = text();
     assert!(
         torn.starts_with(&good) && torn.len() > good.len(),
@@ -325,65 +347,94 @@ fn write_until_the_limit(dir: &Path) {
         good.len()
     );
     // This one would fit, but behind it the half record would no longer be the last.
-    assert!(journal.append(&intent(1, 2, "main")).is_err());
+    assert!(!takes(&mut journal, &intent(1, 2, "main")));
     assert_eq!(text(), torn);
 
-    journal.repair().unwrap();
-    assert_eq!(text(), [good, past.start().into_bytes()].concat());
+    let repaired = journal.repair(7).unwrap();
+    assert!(
+        matches!(repaired, Event::RecordingRepaired(7)),
+        "{repaired:?}"
+    );
+    assert_eq!(text(), [&good, START[0].as_bytes()].concat());
     let mut appended = 1;
-    while journal.append(&intent(1, appended + 1, "main")).is_ok() {
+    while takes(&mut journal, &intent(1, appended + 1, "main")) {
         appended += 1;
     }
     assert!(appended > 1, "a repaired journal takes no record");
     // A repair writes a little itself, so in the end it fails too, and nothing works after it.
-    while journal.repair().is_ok() {}
-    assert!(journal.append(&intent(1, appended + 1, "main")).is_err());
+    while journal.repair(8).is_ok() {}
+    assert!(!takes(&mut journal, &intent(1, appended + 1, "main")));
     say(&appended.to_string());
 }
 
-/// 64 MiB in one record, which no parser lets through. It is the quick way to the limit.
-#[test]
-fn cp02_journal_grows_larger_than_what_is_read_back() {
-    let dir = empty("too-large");
-    let path = dir.join("journal");
-    let command = |length: usize| Record::Intent {
-        id: RequestId {
-            process: 1,
-            number: 1,
-        },
+/// An intent of a host command with one argument.
+fn command(number: u64, argument: String) -> Record {
+    Record::Intent {
+        id: RequestId { process: 1, number },
         action: Action::HostCommand(HostCommand {
             program: "/bin/echo".into(),
-            arguments: vec!["x".repeat(length)],
+            arguments: vec![argument],
             directory: Directory::Empty,
         }),
-    };
-    let (mut journal, past) = Journal::open(&path).unwrap();
-    let max = usize::try_from(MAX_LEN).unwrap();
-    // The first line and its repeat after the repair, and the record without its argument.
-    let room = max - 2 * past.start().len() - command(0).to_text().len();
-    assert!(
-        journal
-            .append(&command(room + 1 + past.start().len()))
-            .is_err()
-    );
-    assert_eq!(
-        fs::metadata(&path).unwrap().len(),
-        past.start().len() as u64
-    );
-    journal.repair().unwrap();
-    journal.append(&command(room)).unwrap();
-    assert_eq!(fs::metadata(&path).unwrap().len(), MAX_LEN);
-    assert!(journal.append(&result(1, 1)).is_err());
-    assert!(journal.repair().is_err());
-    drop(journal);
+    }
+}
 
+/// What was approved can always be said to be done, and what is unknown is told to the last.
+/// The first record is larger than any that the state machine lets through. It is the quick way
+/// to the limit.
+#[test]
+fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
+    let dir = empty("full");
+    let path = dir.join("journal");
+    let length = || fs::metadata(&path).unwrap().len();
+    let (mut journal, _) = open(&dir);
+    let max = usize::try_from(MAX_LEN).unwrap();
+    assert!(!takes(&mut journal, &command(1, "x".repeat(max))));
+    assert_eq!(length(), START[0].len() as u64, "it wrote what cannot fit");
+    // Nothing was written, so nothing is broken.
+    assert!(takes(&mut journal, &intent(1, 1, "main")));
+    assert!(takes(&mut journal, &result(1, 1)));
+
+    // The largest request, all of it in characters that take two bytes in the journal.
+    let largest = command(3, "\t".repeat(SIZE_LIMIT - 50));
+    let left = largest.to_text().len() + 4096;
+    let filler = "x".repeat(max - left - usize::try_from(length()).unwrap() - 100);
+    assert!(takes(&mut journal, &command(2, filler)));
+    journal.repair(1).unwrap();
+    assert!(takes(&mut journal, &largest));
+    let mut last = 3;
+    while takes(&mut journal, &intent(1, last + 1, "main")) {
+        last += 1;
+    }
+    assert!(last > 10, "only {last} fit in");
+    let reason = journal.repair(2).unwrap_err().to_string();
+    assert_eq!(reason, "the approval journal is full");
+
+    // Every one gets its result, but for two that nobody can tell.
+    for number in 4..=last {
+        assert!(takes(&mut journal, &result(1, number)), "{number}");
+    }
+    assert!(length() <= MAX_LEN);
+    drop(journal);
+    let before = fs::read(&path).unwrap();
+    let Err(OpenError::Full { unknown }) = try_open(&path) else {
+        panic!("it opened, or said nothing of what is unknown");
+    };
+    let numbers: Vec<u64> = unknown.keys().map(|id| id.number).collect();
+    assert_eq!(numbers, [2, 3]);
+    assert!(fs::read(&path).unwrap() == before, "it was changed");
+}
+
+#[test]
+fn cp02_file_larger_than_a_journal_gets_is_read() {
+    let dir = empty("too-large");
+    let path = dir.join("journal");
     // Zeros are what a system can leave of a write that was cut short.
-    let file = OpenOptions::new().write(true).open(&path).unwrap();
-    file.set_len(0).unwrap();
+    let file = File::create(&path).unwrap();
     file.set_len(MAX_LEN + 1).unwrap();
-    assert!(matches!(Journal::open(&path), Err(OpenError::TooLarge)));
+    assert!(matches!(try_open(&path), Err(OpenError::TooLarge)));
     file.set_len(MAX_LEN).unwrap();
-    assert!(Journal::open(&path).is_ok());
+    assert!(try_open(&path).is_ok());
 }
 
 // ------------------------------------------------------------------ opened
@@ -392,22 +443,22 @@ fn cp02_journal_grows_larger_than_what_is_read_back() {
 fn cp03_torn_record_stays_in_front_of_new_ones() {
     let dir = empty("torn");
     let path = dir.join("journal");
-    let (mut journal, first) = Journal::open(&path).unwrap();
-    journal.append(&intent(1, 1, "main")).unwrap();
+    let (mut journal, _) = open(&dir);
+    assert!(takes(&mut journal, &intent(1, 1, "main")));
     drop(journal);
     let whole = fs::read_to_string(&path).unwrap();
     // Longer than what comes in its place.
-    let torn = intent(1, 2, &"x".repeat(500)).to_text();
+    let torn = command(2, "x".repeat(500)).to_text();
     fs::write(&path, whole.clone() + torn.get(..torn.len() - 1).unwrap()).unwrap();
 
-    let (mut journal, second) = Journal::open(&path).unwrap();
-    journal.append(&intent(2, 1, "main")).unwrap();
+    let (mut journal, _) = open(&dir);
+    assert!(takes(&mut journal, &intent(2, 1, "main")));
     drop(journal);
     let expected = [
-        first.start(),
-        intent(1, 1, "main").to_text(),
-        second.start(),
-        intent(2, 1, "main").to_text(),
+        START[0],
+        &intent(1, 1, "main").to_text(),
+        START[1],
+        &intent(2, 1, "main").to_text(),
     ];
     assert_eq!(fs::read_to_string(&path).unwrap(), expected.concat());
     assert_eq!(unknown(&open(&dir).1), [(1, 1), (2, 1)]);
@@ -417,14 +468,14 @@ fn cp03_torn_record_stays_in_front_of_new_ones() {
 fn cp03_unreadable_journal_opens_a_session_or_is_changed() {
     let dir = empty("unreadable");
     let path = dir.join("journal");
-    let (mut journal, _) = Journal::open(&path).unwrap();
-    journal.append(&intent(1, 1, "main")).unwrap();
+    let (mut journal, _) = open(&dir);
+    assert!(takes(&mut journal, &intent(1, 1, "main")));
     drop(journal);
     let damaged = fs::read_to_string(&path)
         .unwrap()
         .replacen("start", "START", 1);
     fs::write(&path, &damaged).unwrap();
-    match Journal::open(&path) {
+    match try_open(&path) {
         Err(OpenError::Unreadable(unreadable)) => assert_eq!(unreadable.at, 0),
         other => panic!("{other:?}"),
     }
@@ -435,8 +486,8 @@ fn cp03_unreadable_journal_opens_a_session_or_is_changed() {
 fn cp11_two_processes_have_the_journal_of_one_session_open() {
     let dir = empty("locked");
     let path = dir.join("journal");
-    let (journal, _) = Journal::open(&path).unwrap();
-    assert!(matches!(Journal::open(&path), Err(OpenError::InUse)));
+    let (journal, _) = open(&dir);
+    assert!(matches!(try_open(&path), Err(OpenError::InUse)));
     drop(journal);
     drop(open(&dir));
 }
@@ -446,8 +497,45 @@ fn cp11_two_processes_have_the_journal_of_one_session_open() {
 fn cp04_other_users_can_read_the_journal() {
     use std::os::unix::fs::PermissionsExt;
 
-    let path = empty("mode").join("journal");
-    drop(Journal::open(&path).unwrap());
-    let mode = fs::metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    let dir = empty("mode");
+    let path = dir.join("journal");
+    let mode = || fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    drop(open(&dir));
+    assert_eq!(mode(), 0o600);
+    // Copied back from somewhere, say.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    drop(open(&dir));
+    assert_eq!(mode(), 0o600);
+}
+
+/// Two names for one file, or a file somewhere else than its name says.
+#[cfg(unix)]
+#[test]
+fn cp03_journal_is_opened_through_a_symlink() {
+    let dir = empty("symlink");
+    let path = dir.join("journal");
+    let target = dir.join("target");
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    assert!(matches!(try_open(&path), Err(OpenError::Symlink)));
+    assert!(!target.exists(), "it was created");
+    fs::write(&target, "").unwrap();
+    assert!(matches!(try_open(&path), Err(OpenError::Symlink)));
+    assert_eq!(fs::read(&target).unwrap(), b"");
+}
+
+/// The file is in the directory that the process runs in, and is named without it.
+#[test]
+fn cp03_journal_named_without_a_directory_does_not_open() {
+    if child_dir().is_some() {
+        let opened = try_open(Path::new("journal"));
+        return say(&format!("{:?}", opened.map(|_| ())));
+    }
+    let test = "cp03_journal_named_without_a_directory_does_not_open";
+    let dir = empty("bare-name");
+    let mut command = this_binary();
+    command.current_dir(&dir);
+    let mut child = Started::new(command, test, &dir);
+    assert_eq!(child.next().as_deref(), Some("Ok(())"));
+    assert!(child.child.wait().unwrap().success());
+    assert_eq!(unknown(&open(&dir).1), []);
 }

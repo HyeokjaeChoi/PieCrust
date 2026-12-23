@@ -19,7 +19,7 @@ use proptest::sample::select;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof};
 
-use crate::parse;
+use crate::{approved, parse};
 
 fn forall<S: Strategy>(strategy: S, property: impl Fn(S::Value) -> Result<(), TestCaseError>)
 where
@@ -355,8 +355,8 @@ fn policy() -> Policy {
         "domains = ['allowed.example', '*.wild.example']\ndenied_domains = ['denied.example']";
     let mut policy = parse(text, PathFlavor::Linux).unwrap();
     // The user said yes to the LLM host. It stays closed to tunnels.
-    policy.approve_host(Host::parse("api.anthropic.com").unwrap());
-    policy.approve_host(Host::parse("approved.example").unwrap());
+    policy.approve_host(approved(Host::parse("api.anthropic.com").unwrap()).unwrap());
+    policy.approve_host(approved(Host::parse("approved.example").unwrap()).unwrap());
     policy.refuse_host(Host::parse("refused.example").unwrap());
     policy
 }

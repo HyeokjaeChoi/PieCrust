@@ -16,7 +16,9 @@ const FIRST: RequestId = RequestId {
 /// implementation of FNV-1a.
 const GOLDEN: &str = "\
 c5df2fe2fac95909 start\t1
-36ce597087a727f9 intent\t1\t1\tpush\towner/name\tmain\t0a\t0b
+975d28561680706b intent\t1\t1\tpush\tgithub.com/owner/name\tmain\t\
+0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\t\
+0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\t32
 b4e5c82bfe6a8050 result\t1\t1\tsucceeded
 72ec5513c1aaff2d intent\t1\t2\tcommand\tin-empty\t/bin/echo\t\ta\\tb\\nc\\\\d
 18fadedb6a3e2931 intent\t1\t3\thost\tnew.example
@@ -150,6 +152,24 @@ fn cp03_torn_last_record_is_read_or_stops_the_journal() {
     assert_eq!(read(&zeros), Err(Unreadable { at: whole.len() }));
 }
 
+/// The last line was written in full, so it is no leftover of a cut write. To drop it would hide
+/// what another build did.
+#[test]
+fn cp03_whole_last_record_of_an_unknown_kind_is_dropped() {
+    let whole = first_start() + &intent(FIRST, push("main"));
+    let at = whole.len();
+    let body = "intent\t1\t2\ttag\tv1";
+    let line = format!("{:016x} {body}\n", fnv1a(body.as_bytes()));
+    let journal = whole + &line;
+    assert_eq!(read(journal.as_bytes()), Err(Unreadable { at }));
+    // Without its line feed, or with a wrong checksum, it can be a cut write.
+    let cut = journal.trim_end().to_owned();
+    let damaged = journal.replace("tag", "tab");
+    for journal in [cut, damaged] {
+        assert_eq!(read(journal.as_bytes()).unwrap().intact(), at);
+    }
+}
+
 /// Each journal has a line that its own writer never puts there.
 #[test]
 fn cp03_unreadable_record_is_skipped() {
@@ -176,6 +196,10 @@ fn cp03_unreadable_record_is_skipped() {
     for journal in &bad {
         assert!(read(journal.as_bytes()).is_err(), "{journal}");
     }
+    let pushed = |bytes: &str| {
+        let ids = "0a".repeat(20) + "\t" + &"0b".repeat(20);
+        format!("intent\t1\t1\tpush\tgithub.com/owner/name\tmain\t{ids}\t{bytes}")
+    };
     // Each of these is damaged or from elsewhere, with a good line behind it.
     for body in [
         "",
@@ -188,8 +212,10 @@ fn cp03_unreadable_record_is_skipped() {
         "begin\t1",
         "intent\t1\t1",
         "intent\t1\t1\ttag\tx",
-        "intent\t1\t1\tpush\towner/name\tmain\t0a",
-        "intent\t1\t1\tpush\towner/name\tmain\t0a\t0b\t",
+        &pushed("32").replace("\t32", ""),
+        &pushed(""),
+        &pushed("032"),
+        &pushed("32\t"),
         "intent\t1\t1\tcommand\troot\t/bin/echo",
         "intent\t1\t1\tcommand\tin-empty",
         "intent\t1\t1\tcommand\tin-empty\t/bin/echo\ta\\",
@@ -204,11 +230,10 @@ fn cp03_unreadable_record_is_skipped() {
         let at = start.len();
         assert_eq!(read(journal.as_bytes()), Err(Unreadable { at }), "{body}");
     }
-    let begun_well = start.clone() + &line("intent\t1\t1\thost\tnew.example") + &done;
-    assert!(
-        read(begun_well.as_bytes()).is_ok(),
-        "the twin of the lines above"
-    );
+    for twin in ["intent\t1\t1\thost\tnew.example", &pushed("32")] {
+        let begun_well = start.clone() + &line(twin) + &done;
+        assert!(read(begun_well.as_bytes()).is_ok(), "{twin}");
+    }
 }
 
 fn text() -> impl Strategy<Value = String> {
@@ -218,14 +243,18 @@ fn text() -> impl Strategy<Value = String> {
 fn any_action() -> impl Strategy<Value = Action> {
     let directory = prop_oneof![Just(Directory::Workspace), Just(Directory::Empty)];
     prop_oneof![
-        [text(), text(), text(), text()].prop_map(|[repository, branch, old, new]| {
-            Action::Push(Push {
-                repository,
-                branch,
-                old,
-                new,
-            })
-        }),
+        (
+            "[a-z]{1,9}/[a-z]{1,9}",
+            "[a-z가-힣]{1,9}",
+            "[0-9a-f]{40}",
+            "[0-9a-f]{40}",
+            32..1u64 << 31
+        )
+            .prop_filter_map("no push", |(name, branch, old, new, bytes)| {
+                let (repository, bytes) = (format!("github.com/{name}"), bytes.to_string());
+                let push = Push::from_fields([&repository, &branch, &old, &new, &bytes]);
+                push.map(Action::Push)
+            }),
         (text(), vec(text(), 0..4), directory).prop_map(|(program, arguments, directory)| {
             Action::HostCommand(HostCommand {
                 program,

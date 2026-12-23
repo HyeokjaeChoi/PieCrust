@@ -17,8 +17,8 @@ use tokio_rustls::rustls::version::{TLS12, TLS13};
 use tokio_rustls::rustls::{ALL_VERSIONS, ClientConfig, RootCertStore, SupportedProtocolVersion};
 
 use super::{
-    Authority, BODY, Fake, Limits, OK, Reply, TARGET, World, find, llm, outside, parsed, provider,
-    render,
+    Authority, BODY, Fake, Limits, OK, Reply, TARGET, World, approved, find, llm, outside, parsed,
+    provider, render,
 };
 
 /// Public addresses. Nothing is sent to them: the fake outside routes them to the test.
@@ -418,7 +418,7 @@ async fn cp07_tunnel_to_a_host_that_the_policy_does_not_open_is_opened() {
 
     // The session's answers count from the moment they are given: this is where the
     // live question of M3 comes in, and the proxy does not need to change for it.
-    let unlisted = Host::parse("unlisted.example").unwrap();
+    let unlisted = approved("unlisted.example");
     world.policy.lock().unwrap().approve_host(unlisted);
     let asked = connect(&world, "unlisted.example:443");
     let mut stream = open(&world, &asked, "unlisted.example").await;
@@ -510,7 +510,7 @@ async fn cp07_llm_host_is_tunnelled_when_the_policy_or_the_user_opens_it() {
         names(&[("api.anthropic.com.", &[A])], host("open ").await),
     )
     .await;
-    let llm = Host::parse("api.anthropic.com").unwrap();
+    let llm = approved("api.anthropic.com");
     world.policy.lock().unwrap().approve_host(llm);
 
     for authority in [

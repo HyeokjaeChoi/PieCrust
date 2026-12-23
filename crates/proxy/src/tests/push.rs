@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use piecrust_policy::approval::{self, Action, Answer, Approved, Effect, Event, UiId, step};
-use piecrust_policy::push::Outcome;
+use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
+use piecrust_policy::push::{Outcome, Push};
 use piecrust_policy::recovery::{read, recover};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -44,17 +44,22 @@ pub(super) fn body() -> Vec<u8> {
 }
 
 /// A person's yes to this push, with its intent on the disk.
-pub(super) fn approved(push: approval::Push) -> Approved<approval::Push> {
+pub(super) fn approved(push: Push) -> Approved<Push> {
     let mut approvals = recover(read(b"").unwrap(), &parsed("").unwrap());
     let ui = UiId(1);
-    drop(step(&mut approvals, Event::UiAttached(ui)));
-    let mut shown = step(&mut approvals, Event::Submitted(Action::Push(push)));
-    let Some(Effect::Show { id, .. }) = shown.pop() else {
+    step(&mut approvals, Event::UiAttached(ui)).for_each(drop);
+    let shown = step(&mut approvals, Event::Submitted(Action::Push(push))).last();
+    let Some(Effect::Show { id, unknown, .. }) = shown else {
         panic!("{shown:?}");
     };
-    let answer = Answer::Approve;
-    drop(step(&mut approvals, Event::Answered { ui, id, answer }));
-    match step(&mut approvals, Event::IntentRecorded(id)).pop() {
+    let answered = Event::Answered {
+        ui,
+        id,
+        unknown,
+        answer: Answer::Approve,
+    };
+    step(&mut approvals, answered).for_each(drop);
+    match step(&mut approvals, Event::IntentRecorded(id)).last() {
         Some(Effect::StartPush(approved)) => approved,
         other => panic!("{other:?}"),
     }
@@ -72,7 +77,7 @@ pub(super) async fn held(questions: &mut mpsc::Receiver<Question>) -> Box<HeldPu
 /// Sends it and tells its client.
 pub(super) async fn carry_out(held: Box<HeldPush>) -> Outcome {
     let client = held.client();
-    let approved = approved(held.push().into());
+    let approved = approved(held.push().clone());
     let (outcome, messages) = held.send(approved).await;
     client.tell(outcome.clone(), messages);
     outcome
@@ -157,8 +162,8 @@ async fn cp02_push_is_sent_with_the_approval_of_another_one() {
     let (world, mut questions, _seen) = world_with(QUICK, well).await;
     let _client = world.start_push().await;
     let held = held(&mut questions).await;
-    let mut other = approval::Push::from(held.push());
-    other.branch = "release".to_owned();
+    let [repository, _, old, new, bytes] = held.push().fields();
+    let other = Push::from_fields([&repository, "release", &old, &new, &bytes]).unwrap();
     let (outcome, _) = held.send(approved(other)).await;
     assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
     assert!(world.asked().is_empty());

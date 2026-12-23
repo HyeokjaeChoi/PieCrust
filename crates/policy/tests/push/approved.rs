@@ -1,26 +1,31 @@
 //! Nothing is sent without the approval of exactly this push.
 
-use piecrust_policy::approval::{self, Action, Answer, Approved, Effect, Event, UiId, step};
+use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
 use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
-use piecrust_policy::push::{Sending, Upload, refuse};
+use piecrust_policy::push::{Push, Sending, Upload, refuse};
 use piecrust_policy::recovery;
 
 use crate::{CAPABILITIES, Fixture, NEW, OLD, ZERO, policy, pushed};
 
 /// A person's yes to this push, with its intent on the disk.
-pub(crate) fn approved(push: approval::Push) -> Result<Approved<approval::Push>, String> {
+pub(crate) fn approved(push: Push) -> Result<Approved<Push>, String> {
     let past = recovery::read(b"").map_err(|error| format!("{error:?}"))?;
     let mut approvals = recovery::recover(past, &policy("")?);
     let ui = UiId(1);
-    drop(step(&mut approvals, Event::UiAttached(ui)));
-    let submitted = step(&mut approvals, Event::Submitted(Action::Push(push)));
-    let Some(Effect::Show { id, .. }) = submitted.last() else {
-        return Err(format!("{submitted:?}"));
+    step(&mut approvals, Event::UiAttached(ui)).for_each(drop);
+    let shown = step(&mut approvals, Event::Submitted(Action::Push(push))).last();
+    let Some(Effect::Show { id, unknown, .. }) = shown else {
+        return Err(format!("{shown:?}"));
     };
-    let (id, answer) = (*id, Answer::Approve);
-    drop(step(&mut approvals, Event::Answered { ui, id, answer }));
-    match step(&mut approvals, Event::IntentRecorded(id)).pop() {
+    let answered = Event::Answered {
+        ui,
+        id,
+        unknown,
+        answer: Answer::Approve,
+    };
+    step(&mut approvals, answered).for_each(drop);
+    match step(&mut approvals, Event::IntentRecorded(id)).last() {
         Some(Effect::StartPush(approved)) => Ok(approved),
         other => Err(format!("{other:?}")),
     }
@@ -28,7 +33,7 @@ pub(crate) fn approved(push: approval::Push) -> Result<Approved<approval::Push>,
 
 /// What is sent once this very push was approved.
 pub(crate) fn send(upload: Upload) -> Result<Sending, String> {
-    let approved = approved(upload.push().into())?;
+    let approved = approved(upload.push().clone())?;
     let shown = format!("{upload:?}");
     upload.send(approved).ok_or(shown)
 }
@@ -36,27 +41,24 @@ pub(crate) fn send(upload: Upload) -> Result<Sending, String> {
 #[test]
 fn cp02_upload_is_sent_with_the_approval_of_another_push() -> Fixture {
     let upload = || pushed(&format!("{OLD} {NEW} refs/heads/main\0{CAPABILITIES}"));
-    let same = approval::Push {
-        repository: "github.com/owner/name".to_owned(),
-        branch: "main".to_owned(),
-        old: OLD.to_owned(),
-        new: NEW.to_owned(),
+    let same = ["github.com/owner/name", "main", OLD, NEW, "32"];
+    let approve = |fields: [&str; 5]| {
+        let push = Push::from_fields(fields).ok_or("not a push")?;
+        approved(push)
     };
-    assert_eq!(approval::Push::from(upload()?.1.push()), same);
-    assert!(upload()?.1.send(approved(same.clone())?).is_some());
-    let change = |change: &dyn Fn(&mut approval::Push)| {
-        let mut other = same.clone();
-        change(&mut other);
-        other
-    };
-    for other in [
-        change(&|push| push.repository = "github.com/owner/other".to_owned()),
-        change(&|push| push.branch = "Main".to_owned()),
-        change(&|push| push.old = ZERO.to_owned()),
-        change(&|push| push.new = OLD.to_owned()),
+    assert_eq!(upload()?.1.push().fields(), same);
+    assert!(upload()?.1.send(approve(same)?).is_some());
+    for (field, other) in [
+        (0, "github.com/owner/other"),
+        (1, "Main"),
+        (2, ZERO),
+        (3, "0000000000000000000000000000000000000001"),
+        (4, "33"),
     ] {
-        let sent = upload()?.1.send(approved(other.clone())?);
-        assert!(sent.is_none(), "sent with the approval of {other:?}");
+        let mut fields = same;
+        *fields.get_mut(field).ok_or("no field")? = other;
+        let sent = upload()?.1.send(approve(fields)?);
+        assert!(sent.is_none(), "sent with the approval of {fields:?}");
     }
     Ok(())
 }
