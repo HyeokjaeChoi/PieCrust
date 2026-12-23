@@ -1,0 +1,211 @@
+//! Small pieces that more than one page draws.
+
+use std::f32::consts::FRAC_PI_2;
+use std::rc::Rc;
+
+use rune::{El, GrowthSpec, Icon, ScrollSpec, Spring, TextStyle, Transition, col, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit};
+
+use super::theme;
+
+/// One line that ends in `…` when it does not fit. Then the pointer brings up all of it.
+pub(crate) fn label(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
+    let words = words.into();
+    text(words.clone())
+        .help_when_truncated(words)
+        .font(font)
+        .color(color)
+        .truncate()
+        .shrink()
+        .min_w(0.0)
+}
+
+/// One line that is always whole, such as a state.
+pub(crate) fn tag(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
+    text(words.into()).font(font).color(color)
+}
+
+/// Text that wraps, inside a word too, and that can be selected.
+pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
+    text(words.into())
+        .font(font)
+        .color(color)
+        .wrap_anywhere()
+        .selectable(true)
+        .shrink()
+        .min_w(0.0)
+}
+
+/// A sign beside words that say the same, so assistive technology does not hear of it.
+pub(crate) fn mark(sign: &'static Icon, color: rune::Color) -> El {
+    icon(sign, theme::ICON).color(color).a11y_hidden()
+}
+
+/// A button with words. It has an edge, so that nobody takes it for a title.
+pub(crate) fn button(name: &str, k: &Kit) -> Button {
+    let edge = k.c.border_strong;
+    Button::new(name)
+        .variant(ButtonVariant::Outline)
+        .skin_with(move |skin| skin.ring(Some((1.0, edge))))
+        .press_on_return(true)
+}
+
+/// The keys of a shortcut, each on a cap of its own.
+pub(crate) fn keycaps(keys: &[&str], k: &Kit) -> El {
+    Keybind::new(keys).build(k)
+}
+
+/// What opens and closes below its line. A part that moves gets no other motion.
+pub(crate) fn unfolding(content: Option<El>) -> El {
+    let motion = theme::spring(theme::UNFOLD, content.is_some());
+    col()
+        .w_full()
+        .animated_height_auto(content.is_some(), motion)
+        .children(content.map(|content| content.key("unfolded")))
+}
+
+/// A column that comes and goes at one side of the window. What is in it does not wrap again on
+/// the way.
+pub(crate) fn panel(key: &'static str, width: f32, content: Option<El>) -> El {
+    let shown = content.is_some();
+    col()
+        .key(key)
+        .h_full()
+        .min_h(0.0)
+        .animated_width(
+            if shown { width } else { 0.0 },
+            theme::spring(theme::PANEL, shown),
+        )
+        .clip_x()
+        .children(content.map(|content| content.w(width).key("content")))
+}
+
+pub(crate) fn icon_button(sign: &'static Icon, name: &str) -> IconButton {
+    IconButton::new(sign)
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Large)
+        .label(name)
+        .help(name)
+}
+
+/// The one button of the input. Its sign changes with what it does, and it steps back while it
+/// can do nothing.
+pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> IconButton {
+    let resting = (k.c.pressed, k.c.icon_muted);
+    let motion = Transition::scale(theme::SWAP_SCALE)
+        .allow_small_scale()
+        .springs(theme::SWAP);
+    IconButton::from_el_with(move |ink| {
+        icon(sign, theme::ICON)
+            .color(ink)
+            .key(sign.name)
+            .transition(motion)
+    })
+    .variant(IconButtonVariant::Contrast)
+    .control_size(ControlSize::Large)
+    // A flat ground, as everything else has.
+    .skin_with(move |skin| {
+        let skin = skin.sheen(None).disabled_opacity(1.0);
+        if !idle {
+            return skin;
+        }
+        let (fill, ink) = resting;
+        skin.fill(fill).icon(ink).shadows(Vec::new())
+    })
+    .aria_disabled(idle)
+    .press_on_return(true)
+    .label(name)
+    .help(name)
+}
+
+/// What takes the place of something else as a whole, such as another session or page. The old
+/// one is gone at once, so that nothing of it is read as part of the new one.
+pub(crate) fn waits_for_another(content: El) -> El {
+    content
+        .transition(Transition::opacity())
+        .transition_motion(theme::SWAP.enter, Spring::NONE)
+}
+
+/// The line that shows and hides what belongs to it.
+pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
+    let sign = mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
+        .rotate(if open { FRAC_PI_2 } else { 0.0 })
+        .rotate_motion(theme::spring(theme::UNFOLD, open));
+    row()
+        .role("button")
+        .label(name)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .h(theme::TOOL_ROW)
+        // The sign has empty space in it. This puts what is drawn on the edge of the text.
+        .ml(-theme::S2)
+        .pl(theme::S1)
+        .pr(theme::S2)
+        .gap(theme::S1)
+        .center_y()
+        .radius(k.radius.md)
+        .hover(k.c.hover)
+        .child(sign)
+        .child(content.shrink().min_w(0.0))
+}
+
+/// The ground of code and output.
+pub(crate) fn boxed(k: &Kit, content: El) -> El {
+    content
+        .w_full()
+        .px(theme::S3)
+        .py(theme::S2)
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+}
+
+/// Where each line of `output` starts, and its end. A last line break starts no line.
+pub(crate) fn starts(output: &str) -> Rc<[usize]> {
+    let output = output.strip_suffix('\n').unwrap_or(output);
+    let breaks = output.match_indices('\n').map(|(at, _)| at + 1);
+    std::iter::once(0)
+        .chain(breaks)
+        .chain([output.len() + 1])
+        .collect()
+}
+
+/// Fixed-width text of any length that scrolls in a box. Only the lines in sight are built.
+/// `whole` finds the text that `starts` was made from.
+pub(crate) fn lines<S: 'static>(
+    k: &Kit,
+    key: impl Into<String>,
+    name: &str,
+    starts: Rc<[usize]>,
+    whole: impl Fn(&S) -> &str + 'static,
+) -> El {
+    let color = k.c.text_muted;
+    let height = theme::CODE.line_height;
+    let count = starts.len().saturating_sub(1);
+    let rows = col()
+        .w_full()
+        .selection_group(true)
+        .growth(GrowthSpec::default())
+        .virtual_rows::<S>(
+            count,
+            height,
+            |_, at| at.to_string().into(),
+            move |state, at| {
+                let line = starts.get(at).zip(starts.get(at + 1));
+                let line = line.and_then(|(from, to)| whole(state).get(*from..to - 1));
+                paragraph(line.unwrap_or_default(), theme::CODE, color).w_full()
+            },
+        )
+        .virtual_rows_version(count);
+    let shown = (count as f32 * height + 2.0 * theme::S2).min(theme::OUTPUT);
+    boxed(k, col())
+        .key(key.into())
+        .role("group")
+        .label(name)
+        .focusable(true)
+        .min_h(shown)
+        .max_h(theme::OUTPUT)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .child(rows)
+}

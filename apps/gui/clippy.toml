@@ -1,0 +1,75 @@
+# Replaces the root clippy.toml for this app: every root entry, then no files and no network.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "only sandbox and client start processes" },
+  { path = "tokio::process::Command::new", reason = "only sandbox and client start processes", allow-invalid = true },
+  { path = "std::process::exit", reason = "skips Drop, so the terminal and children are not cleaned up" },
+  { path = "std::env::var", reason = "read the environment in one place" },
+  { path = "std::env::var_os", reason = "read the environment in one place" },
+  { path = "std::env::vars", reason = "read the environment in one place" },
+  { path = "std::env::vars_os", reason = "read the environment in one place" },
+  { path = "std::thread::sleep", reason = "wait for the event, not for time" },
+  { path = "tokio::time::sleep", reason = "wait for the event, not for time" },
+  { path = "std::sync::mpsc::channel", reason = "unbounded; use sync_channel" },
+  { path = "tokio::sync::mpsc::unbounded_channel", reason = "unbounded; use channel" },
+  { path = "std::io::BufRead::read_line", reason = "no length limit on untrusted input" },
+  { path = "std::io::Stdin::read_line", reason = "no length limit on untrusted input" },
+  { path = "tokio::io::AsyncBufReadExt::read_line", reason = "no length limit, and not cancel safe" },
+  { path = "tokio_util::codec::LinesCodec::new", reason = "no length limit; use new_with_max_length" },
+  { path = "serde_json::from_reader", reason = "no length limit; read into a bounded buffer first" },
+  # The session process opens files and connections. A UI only draws.
+  { path = "std::fs::canonicalize", reason = "a UI opens no files" },
+  { path = "std::fs::copy", reason = "a UI opens no files" },
+  { path = "std::fs::create_dir", reason = "a UI opens no files" },
+  { path = "std::fs::create_dir_all", reason = "a UI opens no files" },
+  { path = "std::fs::exists", reason = "a UI opens no files" },
+  { path = "std::fs::hard_link", reason = "a UI opens no files" },
+  { path = "std::fs::metadata", reason = "a UI opens no files" },
+  { path = "std::fs::read", reason = "a UI opens no files" },
+  { path = "std::fs::read_dir", reason = "a UI opens no files" },
+  { path = "std::fs::read_link", reason = "a UI opens no files" },
+  { path = "std::fs::read_to_string", reason = "a UI opens no files" },
+  { path = "std::fs::remove_dir", reason = "a UI opens no files" },
+  { path = "std::fs::remove_dir_all", reason = "a UI opens no files" },
+  { path = "std::fs::remove_file", reason = "a UI opens no files" },
+  { path = "std::fs::rename", reason = "a UI opens no files" },
+  { path = "std::fs::set_permissions", reason = "a UI opens no files" },
+  { path = "std::fs::symlink_metadata", reason = "a UI opens no files" },
+  { path = "std::fs::write", reason = "a UI opens no files" },
+  { path = "std::path::Path::canonicalize", reason = "a UI opens no files" },
+  { path = "std::path::Path::exists", reason = "a UI opens no files" },
+  { path = "std::path::Path::is_dir", reason = "a UI opens no files" },
+  { path = "std::path::Path::is_file", reason = "a UI opens no files" },
+  { path = "std::path::Path::is_symlink", reason = "a UI opens no files" },
+  { path = "std::path::Path::metadata", reason = "a UI opens no files" },
+  { path = "std::path::Path::read_dir", reason = "a UI opens no files" },
+  { path = "std::path::Path::read_link", reason = "a UI opens no files" },
+  { path = "std::path::Path::symlink_metadata", reason = "a UI opens no files" },
+  { path = "std::path::Path::try_exists", reason = "a UI opens no files" },
+  { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "a UI opens no connection" },
+  # The model writes the addresses.
+  { path = "rune::El::href", reason = "opens without asking" },
+  { path = "rune::Tx::open_url", reason = "only the dialog that shows the address opens it" },
+  { path = "rune::Tx::open_url_same_tab", reason = "only the dialog that shows the address opens it" },
+]
+await-holding-invalid-types = [
+  { path = "tokio::sync::MutexGuard", reason = "do not hold a lock across .await" },
+  { path = "tokio::sync::RwLockReadGuard", reason = "do not hold a lock across .await" },
+  { path = "tokio::sync::RwLockWriteGuard", reason = "do not hold a lock across .await" },
+]
+disallowed-types = [
+  { path = "std::fs::File", reason = "a UI opens no files" },
+  { path = "std::fs::OpenOptions", reason = "a UI opens no files" },
+  { path = "std::fs::DirBuilder", reason = "a UI opens no files" },
+  { path = "std::net::TcpStream", reason = "a UI opens no connection" },
+  { path = "std::net::TcpListener", reason = "a UI opens no connection" },
+  { path = "std::net::UdpSocket", reason = "a UI opens no connection" },
+  { path = "std::os::unix::net::UnixStream", reason = "a UI opens no connection", allow-invalid = true },
+  { path = "std::os::unix::net::UnixListener", reason = "a UI opens no connection", allow-invalid = true },
+  { path = "std::os::unix::net::UnixDatagram", reason = "a UI opens no connection", allow-invalid = true },
+]

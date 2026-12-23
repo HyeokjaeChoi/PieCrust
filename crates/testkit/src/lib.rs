@@ -14,8 +14,11 @@
 //! assert!(model.requests().is_empty());
 //! # Ok::<(), std::io::Error>(())
 //! ```
-#![forbid(unsafe_code)]
 
+#[expect(unsafe_code, reason = "counts allocations")]
+mod allocations;
 mod anthropic;
+pub mod fixtures;
 
+pub use allocations::CountingAllocator;
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};

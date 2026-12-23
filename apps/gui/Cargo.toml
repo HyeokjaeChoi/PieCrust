@@ -1,0 +1,34 @@
+[package]
+name = "piecrust-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# `--snap out.png` and the other development flags of rune. Never in a release.
+tooling = ["rune/tooling"]
+
+[dependencies]
+piecrust-core = { path = "../../crates/core", version = "0.0.0" }
+# One revision for every rune crate. scripts/arch-check.mjs holds the only one that is allowed.
+rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = [
+  "full-runtime",
+  "text-edit",     # the input and its input method
+  "accessibility", # NSAccessibility and AT-SPI
+  "metal-backend", # needed on macOS, ignored elsewhere
+  "layer-effects", # without it nothing fades or turns, and rune does not say so
+  "x11",           # Wayland needs no feature
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = ["markdown"] }
+# The arguments of a tool call.
+serde_json = "1.0.157"
+
+[dev-dependencies]
+piecrust-testkit = { path = "../../crates/testkit", version = "0.0.0" }
+# `Runtime::accessibility_json`.
+rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = ["json"] }
+
+[lints]
+workspace = true
