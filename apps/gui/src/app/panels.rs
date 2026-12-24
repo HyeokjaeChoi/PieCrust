@@ -10,6 +10,7 @@ mod changes;
 mod environment;
 mod files;
 mod git;
+mod mcp;
 mod sessions;
 
 use std::cell::Cell;
@@ -67,6 +68,7 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     files::PANEL,
     git::PANEL,
+    mcp::PANEL,
     environment::PANEL,
 ];
 
@@ -77,6 +79,7 @@ pub(super) struct Beside {
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
+    mcp: mcp::Page,
 }
 
 impl Beside {
@@ -93,6 +96,7 @@ impl Beside {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
+            Found::Mcp(found) => self.mcp.0 = Some(found),
         }
     }
 }
@@ -305,9 +309,9 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, sessions};
+    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, mcp, sessions};
     use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, PLUG, TERMINAL};
+    use crate::shared::kit::planned::{BOOK, TERMINAL};
 
     const fn panel(
         id: &'static str,
@@ -343,16 +347,7 @@ pub(super) mod planned {
             ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
         },
         panel("memory", "메모리와 지침", &BOOK, "M"),
-        Panel {
-            sign: Some(|_| {
-                let lost = sign(None, "연결 끊김 1");
-                Some(Sign {
-                    urgent: true,
-                    ..lost
-                })
-            }),
-            ..panel("mcp", "MCP 연결", &PLUG, "K")
-        },
+        mcp::PANEL,
     ];
 
     fn sign(count: Option<usize>, words: &str) -> Sign {
