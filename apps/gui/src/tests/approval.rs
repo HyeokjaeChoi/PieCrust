@@ -117,6 +117,24 @@ fn cp11_gui_approval_leaves_out_something_that_was_asked_for() {
     }
 }
 
+/// The arguments are on the card to the last sign, each piece where it belongs. What is ours is a
+/// text of its own.
+#[test]
+fn cp11_ui_hides_a_field_of_an_mcp_call() {
+    let [.., call] = questions();
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.asks(&call);
+        let texts = ui.texts();
+        let from = texts.iter().rposition(|text| text == "인수").unwrap() + 1;
+        let to = texts.iter().position(|text| *text == call.warnings[0]);
+        let shown = texts[from..to.unwrap()].iter();
+        let of_the_value = shown.filter(|text| !["", "↳"].contains(&text.trim()));
+        let value: String = of_the_value.map(String::as_str).collect();
+        assert_eq!(value, fixtures::MCP_ARGUMENTS, "{texts:#?}");
+    }
+}
+
 #[test]
 fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
     let [push, host, command, _] = questions();

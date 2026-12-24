@@ -68,11 +68,11 @@ pub(crate) fn band<S: 'static>(
     )
 }
 
-/// `height` is that of the window.
+/// `size` is that of the window.
 pub(crate) fn view<S: 'static>(
     approval: &Approval,
     workspace: &str,
-    height: f32,
+    (width, height): (f32, f32),
     k: &Kit,
     port: Port<S, Approval>,
     layers: &mut Vec<El>,
@@ -107,9 +107,10 @@ pub(crate) fn view<S: 'static>(
         (!lines.is_empty())
             .then(|| boxed(k, col().gap(S2).children(lines.iter().map(line))).fill(state.bg))
     };
+    let narrow = width < theme::APPROVAL + 2.0 * theme::APPROVAL_MARGIN;
     let fields = col()
         .gap(S2)
-        .children(card.fields.iter().map(|one| field(one, k)));
+        .children(card.fields.iter().map(|one| field(one, narrow, k)));
 
     let head = row()
         .w_full()
@@ -213,12 +214,12 @@ pub(crate) fn view<S: 'static>(
         .build(k, layers);
 }
 
-fn field(field: &Field, k: &Kit) -> El {
-    row()
+/// In a narrow window the name stands above, so that a value has the same room for its columns.
+fn field(field: &Field, narrow: bool, k: &Kit) -> El {
+    if narrow { col() } else { row().gap(S3) }
         .role("group")
         .label(field.name.clone())
         .w_full()
-        .gap(S3)
         .child(
             paragraph(field.name.clone(), theme::UI, k.c.text_muted)
                 .w(theme::FIELD)
@@ -237,6 +238,10 @@ fn field(field: &Field, k: &Kit) -> El {
 fn line(line: &Line, k: &Kit) -> El {
     let parts = line.parts.iter().map(|part| match part {
         Part::Value(text) => paragraph(text.as_str(), theme::APPROVAL_VALUE, k.c.text_base),
+        // The space in front of a line needs no ground.
+        Part::Ours(text) if text.trim().is_empty() => {
+            tag(text.as_str(), theme::APPROVAL_VALUE, k.c.text_muted)
+        }
         Part::Ours(text) => tag(text.as_str(), theme::APPROVAL_VALUE, k.c.text_muted)
             .radius(k.radius.xs)
             .fill(k.c.pressed),

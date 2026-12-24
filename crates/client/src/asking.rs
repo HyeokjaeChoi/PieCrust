@@ -279,34 +279,48 @@ impl Field {
 /// Columns of one level of JSON, and the deepest one that is shown as such.
 const LEVEL: usize = 2;
 const DEEPEST: usize = 8;
-/// Characters in one line.
-const LONGEST: usize = 4096;
+/// Columns after which a string goes on in the next line. The GUI has room for as many in the
+/// smallest window, with an arrow and an escape more. The TUI wraps by [`Line::goes_on`].
+const COLUMNS: usize = 42;
+const ARROW: &str = "↳ ";
 
 /// Breaks JSON that has no space between its parts into lines. The values of all parts together
 /// are the text, to the last character.
 ///
 /// Only what is outside a string makes a line of its own. A line that begins inside one says so
-/// with an arrow: `\n` ends a line there too, and without the arrow what follows could look like
-/// another member.
+/// with an arrow: without it what follows could look like another member.
 fn json_lines(text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
-    let (mut value, mut length) = (String::new(), 0);
-    let (mut depth, mut in_string, mut escaped) = (0_usize, false, false);
-    // Of the line that is being written.
-    let mut before = String::new();
+    let (mut depth, mut in_string) = (0_usize, false);
+    // Characters of an escape that are still to come.
+    let mut escape = 0;
+    let (mut value, mut columns) = (String::new(), 0);
+    let mut before = [String::new(), String::new()];
     let mut rest = text.chars().peekable();
     while let Some(one) = rest.next() {
         value.push(one);
-        length += 1;
+        columns += if one.is_ascii() { 1 } else { 2 };
         let next = rest.peek().copied();
         let mut ends = false;
         if in_string {
-            ends = escaped && one == 'n' && next != Some('"');
-            (escaped, in_string) = (one == '\\' && !escaped, one != '"' || escaped);
+            let ends_escape = escape == 1;
+            escape = match one {
+                '\\' if escape == 0 => 1,
+                'u' if ends_escape => 4,
+                _ => usize::saturating_sub(escape, 1),
+            };
+            in_string = one != '"' || ends_escape;
+            ends = ends_escape && one == 'n' && next != Some('"');
         } else {
             in_string = one == '"';
         }
-        if !in_string {
+        if in_string {
+            // Not before a mark that belongs to the sign in front of it.
+            let whole = next.is_some_and(
+                |next| matches!(next, '\0'..='\x7f' | '\u{3000}'..='\u{9fff}' | '가'..='힣'),
+            );
+            ends |= columns + depth.min(DEEPEST) * LEVEL >= COLUMNS && escape == 0 && whole;
+        } else {
             let closes = matches!(next, Some('}' | ']'));
             (ends, depth) = match one {
                 // An empty one stays in its line.
@@ -317,19 +331,18 @@ fn json_lines(text: &str) -> Vec<Line> {
                 _ => (false, depth),
             };
         }
-        if ends || length == LONGEST || next.is_none() {
-            let indent = |arrow: &str| " ".repeat(depth.min(DEEPEST) * LEVEL) + arrow;
-            let ours = std::mem::replace(
-                &mut before,
-                indent(if in_string || !ends { "↳ " } else { "" }),
-            );
-            let ours = Some(ours).filter(|ours| !ours.is_empty()).map(Part::Ours);
+        if ends || next.is_none() {
+            let indent = " ".repeat(depth.min(DEEPEST) * LEVEL);
+            let goes_on = format!("{indent}{ARROW}");
+            let arrow = if in_string { ARROW } else { "" };
+            let ours = std::mem::replace(&mut before, [indent, arrow.to_owned()]);
+            let ours = ours.into_iter().filter(|ours| !ours.is_empty());
             let value = Part::Value(std::mem::take(&mut value));
-            length = 0;
+            columns = 0;
             lines.push(Line {
-                parts: ours.into_iter().chain([value]).collect(),
+                parts: ours.map(Part::Ours).chain([value]).collect(),
                 note: String::new(),
-                goes_on: indent("↳ "),
+                goes_on,
             });
         }
     }
@@ -710,6 +723,20 @@ mod tests {
         ];
         assert_eq!(lines, expected);
         assert_eq!(drawn("{}").0, ["{}"]);
+
+        // A long one goes on in lines that every UI has room for, and no sign of it is cut apart.
+        for part in ["a", "가", "e\u{301}", r"\u202e", r"\\", r#"\""#] {
+            let sent = format!(r#"{{"a":"{}"}}"#, part.repeat(400));
+            let (lines, value) = drawn(&sent);
+            assert_eq!(value, sent);
+            let lines = lines.get(2..lines.len() - 2).unwrap();
+            assert!(lines.len() > 5, "{part}");
+            for line in lines {
+                let of_part = line.strip_prefix("  ↳ ").unwrap();
+                assert_eq!(of_part.replace(part, ""), "", "{part}");
+                assert!((20..=52).contains(&line.chars().count()), "{line}");
+            }
+        }
     }
 
     /// For any braces and strings, also where they make no JSON.
@@ -746,7 +773,12 @@ mod tests {
                     "round {round}: {line}"
                 );
                 let line = without.unwrap_or(line);
-                assert!(line.chars().count() <= LONGEST);
+                // A quote at its beginning is one of JSON, and never one of the text.
+                let before = sent.get(..at).unwrap();
+                assert!(
+                    !before.ends_with('\\') || before.ends_with("\\\\"),
+                    "{line}"
+                );
                 at += line.len();
             }
         }
