@@ -326,7 +326,11 @@ impl Policy {
     }
 }
 
-fn strings<'a>(text: &str, key: &str, value: &'a DeValue<'_>) -> Result<Vec<&'a str>, PolicyError> {
+pub(crate) fn strings<'a>(
+    text: &str,
+    key: &str,
+    value: &'a DeValue<'_>,
+) -> Result<Vec<&'a str>, PolicyError> {
     let wrong_type = || PolicyError::WrongType(key.to_owned());
     let items = value.as_array().ok_or_else(wrong_type)?;
     items
