@@ -61,9 +61,10 @@ pub fn run(
 /// A path is no longer.
 const MAX_FOLDER: u64 = 4096;
 
-/// `piecrust-session --doctor`, with the folder on stdin: prints what [`doctor`](piecrust_boundary::doctor) finds,
-/// as a JSON list of [`Check`](piecrust_protocol::doctor::Check). `key` says whether the user has
-/// put an LLM key, and reads none.
+/// `piecrust-session --doctor`, with the folder on stdin: prints what
+/// [`doctor`](piecrust_boundary::doctor) finds, as a JSON list of
+/// [`Check`](piecrust_protocol::doctor::Check). `key` says whether the user has put an LLM key,
+/// and reads none.
 pub fn doctor(
     places: &Places,
     programs: Result<Programs, String>,

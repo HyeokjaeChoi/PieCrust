@@ -21,3 +21,4 @@
 {"Attach":{"text":"가","steers":true,"files":[{"name":"그림.png","data":"iVBORw=="}]}}
 {"Reply":{"id":"가","answer":null}}
 {"Shell":"ls 가"}
+{"Ask":"Mcp"}

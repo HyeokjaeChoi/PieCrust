@@ -4,7 +4,9 @@ use crossterm::event::KeyEvent;
 use piecrust_client::{Action, Command};
 
 use crate::app::help;
-use crate::pages::{diff, doctor, environment, files, git, guidance, jobs, model, settings, todo};
+use crate::pages::{
+    diff, doctor, environment, files, git, guidance, jobs, mcp, model, settings, todo,
+};
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
 
@@ -21,6 +23,7 @@ pub(crate) const MENU: &[Entry] = &[
     todo::ENTRY,
     todo::PLAN,
     guidance::ENTRY,
+    mcp::ENTRY,
     environment::ENTRY,
     model::ENTRY,
     model::COMPACT,

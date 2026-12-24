@@ -79,11 +79,21 @@ pub(crate) fn cp12_doctor_finds_nothing_where_a_session_cannot_start() -> Tried 
     fs::write(policy.join("policy.toml"), "nonsense = 1").map_err(said)?;
     fs::set_permissions(home.places.kept(), Permissions::from_mode(0o755)).map_err(said)?;
     let checks = diagnosis(&home)?;
-    let policy = of(&checks, "정책 파일")?;
+    let broken = of(&checks, "정책 파일")?;
     check(
-        policy.health == Health::Fail,
+        broken.health == Health::Fail,
         "a broken policy file",
-        policy,
+        broken,
+    )?;
+    // The MCP servers are read at the start too.
+    fs::remove_file(policy.join("policy.toml")).map_err(said)?;
+    fs::write(policy.join("mcp.toml"), "nonsense = 1").map_err(said)?;
+    let again = diagnosis(&home)?;
+    let servers = of(&again, "정책 파일")?;
+    check(
+        servers.health == Health::Fail && servers.said.as_str().contains("mcp.toml"),
+        "a broken list of servers",
+        servers,
     )?;
     let folder = of(&checks, "PieCrust 폴더")?;
     let closes = |fix: &str| fix.starts_with("chmod 700");

@@ -54,6 +54,7 @@ mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+mod mcp;
 mod naming;
 mod notice;
 #[cfg(unix)]
@@ -77,6 +78,9 @@ pub use kept::what_goes;
 pub use layout::LayoutFile;
 #[cfg(unix)]
 pub use link::diagnose;
+pub use mcp::{
+    COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
+};
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
 use piecrust_core::status::Order;
@@ -84,7 +88,7 @@ use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
-    jobs, review,
+    jobs, mcp::Mcp, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 pub use reviewing::{

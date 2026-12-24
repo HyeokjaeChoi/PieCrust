@@ -12,6 +12,7 @@ mod files;
 mod git;
 mod guidance;
 mod jobs;
+mod mcp;
 mod sessions;
 mod todo;
 
@@ -73,6 +74,7 @@ pub(super) static PANELS: &[Panel] = &[
     jobs::PANEL,
     todo::PANEL,
     guidance::PANEL,
+    mcp::PANEL,
     environment::PANEL,
 ];
 
@@ -91,6 +93,7 @@ pub(super) struct Beside {
     git: git::Page,
     guidance: guidance::Page,
     jobs: jobs::Page,
+    mcp: mcp::Page,
 }
 
 impl Beside {
@@ -110,6 +113,7 @@ impl Beside {
             Found::Instructions(found) => self.guidance.0 = Some(found),
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
+            Found::Mcp(found) => self.mcp.0 = Some(found),
         }
     }
 }
@@ -308,37 +312,12 @@ impl Layout {
     }
 }
 
-/// The icons that the plan of M5 asks for, to see that the frame holds them. Only the example
-/// `gui-replay` draws them, with the feature `tooling`. An agent that builds one of these panels
-/// moves its icon and its entry from here to the real ones.
+/// Every panel, with a count on some icons, for the pictures of the example `gui-replay`.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        El, Icon, Panel, Side, Sign, changes, environment, files, git, guidance, jobs, sessions,
-        todo,
+        Panel, Sign, changes, environment, files, git, guidance, jobs, mcp, sessions, todo,
     };
-    use crate::shared::kit::el;
-    use crate::shared::kit::planned::PLUG;
-
-    const fn panel(
-        id: &'static str,
-        name: &'static str,
-        icon: &'static Icon,
-        key: &'static str,
-    ) -> Panel {
-        Panel {
-            id,
-            side: Side::Right,
-            name,
-            icon,
-            key: (key, true),
-            width: (240.0, 320.0, 640.0),
-            sign: None,
-            read: |_| {},
-            focus: |_| {},
-            view: |_, _, _| -> El { el() },
-        }
-    }
 
     pub(crate) static PLANNED: [Panel; 9] = [
         sessions::PANEL,
@@ -354,16 +333,7 @@ pub(super) mod planned {
         },
         todo::PANEL,
         guidance::PANEL,
-        Panel {
-            sign: Some(|_| {
-                let lost = sign(None, "연결 끊김 1");
-                Some(Sign {
-                    urgent: true,
-                    ..lost
-                })
-            }),
-            ..panel("mcp", "MCP 연결", &PLUG, "K")
-        },
+        mcp::PANEL,
         environment::PANEL,
     ];
 
