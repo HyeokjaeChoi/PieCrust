@@ -1355,3 +1355,5 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_seen_hunk_in_the_tui_writes_something` | all |
 | CP-12 | `cp12_gui_discard_names_another_file_or_cannot_be_undone` | all |
 | CP-12 | `cp12_gui_comment_quotes_other_lines` | all |
+| CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | macos |
+| CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | linux |

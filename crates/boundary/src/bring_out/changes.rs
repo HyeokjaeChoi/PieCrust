@@ -24,7 +24,7 @@ use piecrust_sandbox::{Ended, Running, Work};
 
 use super::{Commits, RECORD, Session, Staging, problem};
 use crate::files::NAMES_LIMIT;
-use crate::repository::{read_all, write};
+use crate::repository::{keeping_time, read_all, write};
 
 /// The git directory of one look.
 const LOOK: &str = "ro/look";
@@ -387,10 +387,13 @@ impl Session {
             "-z",
             "--index-info",
         ];
-        let answer = self
-            .host
-            .run_elsewhere(&look.0, &look.0, &arguments, Stdio::from(listed))?;
-        answer.line().map(drop).map_err(problem)
+        keeping_time(&look.0.join("index"), || {
+            let listed = Stdio::from(listed);
+            let answer = self
+                .host
+                .run_elsewhere(&look.0, &look.0, &arguments, listed)?;
+            answer.line().map(drop).map_err(problem)
+        })
     }
 }
 
