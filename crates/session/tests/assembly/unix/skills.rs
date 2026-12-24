@@ -4,6 +4,7 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::process::Command;
 
 use piecrust_core::status::CommandOrigin;
 use piecrust_core::{Item, Session, Text};
@@ -16,6 +17,27 @@ fn put(path: &Path, content: &str) -> Tried {
     let folder = path.parent().ok_or("no folder")?;
     fs::create_dir_all(folder).map_err(said)?;
     fs::write(path, content).map_err(said)
+}
+
+/// Makes a repository of the folder with one commit, and says which.
+#[expect(clippy::disallowed_methods, reason = "the tests start real processes")]
+fn committed(folder: &Path) -> Tried<String> {
+    let git = |arguments: &[&str]| {
+        let output = Command::new("/usr/bin/git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
+            .args(arguments)
+            .current_dir(folder)
+            .env_clear()
+            .env("HOME", folder)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .map_err(said)?;
+        check(output.status.success(), "git", &output)?;
+        Ok::<_, String>(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    git(&["init", "-q"])?;
+    git(&["commit", "-q", "--allow-empty", "-m", "one"])?;
+    git(&["rev-parse", "HEAD"])
 }
 
 fn skill_file(description: &str) -> String {
@@ -70,12 +92,20 @@ pub(crate) fn cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_change
     let theirs = place.path("ws/.agents/skills/theirs");
     put(&theirs.join("SKILL.md"), &skill_file("MARKER-THEIRS"))?;
     put(&theirs.join("scripts/run.sh"), "echo one")?;
+    // A second one with a folder in it: each gets its own files.
+    let also = place.path("ws/.agents/skills/also");
+    put(&also.join("SKILL.md"), &skill_file("MARKER-ALSO"))?;
+    put(&also.join("notes/why.md"), "why")?;
+    let began = committed(&place.path("ws"))?;
     on_runtime(async {
         let open = place.open().await?;
         open.submit("/fix a b").await?;
         let session = open.until(piecrust_core::Turn::Idle).await?;
         let (system, messages) = request(&place, 0)?;
         check(system.contains("MARKER-OWN"), "the user's skill", &system)?;
+        // What `/review` compares with.
+        let since = format!("git diff {began}");
+        check(system.contains(&since), "where the session began", &system)?;
         check(!system.contains("MARKER-THEIRS"), "not confirmed", &system)?;
         check(
             messages.contains("MARKER-COMMAND a b"),
@@ -102,6 +132,14 @@ pub(crate) fn cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_change
         let shown = answered(&open, &yes).await?;
         let skill = of(&shown, "theirs")?;
         same("trust", (skill.trust, skill.given), (Trust::On, false))?;
+
+        let other = of(&shown, "also")?;
+        check(other.text.as_str().contains("MARKER-ALSO"), "text", other)?;
+        same(
+            "others",
+            other.others.clone(),
+            vec![Text::new("notes/why.md")],
+        )?;
         open.end().await?;
 
         let open = place.open().await?;
@@ -207,7 +245,8 @@ pub(crate) fn cp05_skill_of_the_workspace_over_a_limit_is_given_in_part_or_witho
     filled("a-many", 65)?;
     put(&skills.join("b-deep/a/b/c/d/e/f"), "")?;
     put(&skills.join("c-large/SKILL.md"), &skill_file("large"))?;
-    put(&skills.join("c-large/data"), &"x".repeat(1 << 20))?;
+    // Too large for one answer with the others, which are read one by one then.
+    put(&skills.join("c-large/data"), &"x".repeat(5 << 20))?;
     // 2 files of `c-large` have been read, and these make 126 of the 128.
     filled("d1", 62)?;
     filled("d2", 62)?;

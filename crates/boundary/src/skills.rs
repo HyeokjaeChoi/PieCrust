@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
-use piecrust_protocol::files::{Folder, Kind};
+use piecrust_protocol::files::{Folder, Kind, MAX_FOLDERS};
 use piecrust_protocol::instructions::{Instructions, Origin, Skill, Trust};
+use piecrust_sandbox::State;
 use ring::digest;
 
 use crate::files::Files;
@@ -45,10 +46,12 @@ const MOST_BYTES: usize = 1 << 20;
 /// Bytes of a `SKILL.md` or a command: the model may get all of it.
 const MOST_TEXT: usize = 64 << 10;
 const MOST_COMMANDS: usize = 64;
-/// Files of all skills of the workspace together. Each read starts a program.
+/// Files of all skills of the workspace together.
 const MOST_FOLDER_FILES: usize = 128;
 /// How long the reading of the workspace may take at a start.
 const READ_TIME: Duration = Duration::from_secs(10);
+/// More than what the files of one skill within the limits take as [`Files::states`] reads them.
+const ANSWER: u64 = (MOST_BYTES + MOST_FILES * 64) as u64;
 
 /// One file of a skill: its path below the folder of the skill.
 #[derive(Debug, PartialEq, Eq)]
@@ -356,8 +359,7 @@ fn folder_skills(files: &Files, left_out: &mut Vec<Text>) -> Vec<(String, Vec<Pa
             return Vec::new();
         }
     };
-    // The folders of the skills, listed by one program, so that a plain skill needs one more.
-    let mut tops = Vec::new();
+    let mut skills = Vec::new();
     for (path, kind) in top {
         let name = name_of(&path);
         if name.starts_with('.') || kind == Kind::File {
@@ -365,41 +367,163 @@ fn folder_skills(files: &Files, left_out: &mut Vec<Text>) -> Vec<(String, Vec<Pa
         }
         if kind != Kind::Folder {
             left_out.push(named(name, "link라 읽지 않았습니다"));
-        } else if tops.len() == MOST_SKILLS {
+        } else if skills.len() == MOST_SKILLS {
             let why = format!("스킬은 {MOST_SKILLS}개까지만 봅니다");
             left_out.push(named(name, &why));
         } else {
-            tops.push(path);
+            skills.push(Listing {
+                name: name.to_owned(),
+                start: format!("{}/", path.as_str()),
+                level: vec![path],
+                found: Vec::new(),
+                notes: Vec::new(),
+            });
         }
     }
-    let patience = until.saturating_duration_since(Instant::now());
-    let firsts = match files.folders(&tops, patience) {
-        Ok(firsts) => firsts,
-        Err(why) => {
-            left_out.push(Text::new(&format!(
-                "이 폴더의 스킬을 읽지 못했습니다: {why}"
-            )));
-            return Vec::new();
+    // One program for each level of all of them and one for their files, however many there are.
+    list(files, &mut skills, left_out, until);
+    let mut all = 0;
+    skills.retain(|skill| {
+        let count = skill.found.len();
+        let why = if count > MOST_FILES {
+            too_many()
+        } else if all + count > MOST_FOLDER_FILES {
+            format!("이 폴더의 스킬 파일은 모두 {MOST_FOLDER_FILES}개까지만 봅니다")
+        } else {
+            all += count;
+            return true;
+        };
+        left_out.push(named(&skill.name, &why));
+        false
+    });
+    read_listed(files, skills, left_out, until)
+}
+
+/// One skill of the workspace while it is read.
+struct Listing {
+    /// That of its folder.
+    name: String,
+    /// The path of its folder, with a `/`.
+    start: String,
+    /// The folders that are listed next.
+    level: Vec<FilePath>,
+    found: Vec<FilePath>,
+    /// What is in it and is not given.
+    notes: Vec<String>,
+}
+
+/// Finds the files of the skills, level by level. One over a limit is taken out, and said.
+fn list(files: &Files, skills: &mut Vec<Listing>, left_out: &mut Vec<Text>, until: Instant) {
+    for depth in 0.. {
+        let asked: Vec<FilePath> = skills.iter().flat_map(|it| it.level.clone()).collect();
+        if asked.is_empty() {
+            return;
         }
-    };
-    let mut skills = Vec::new();
-    let mut read = 0;
-    // ponytail: one start for each deeper level and one for the files of each skill. With dozens of
-    // skills and a loaded machine the last ones run out of READ_TIME, and that is said. Read all of
-    // them at once if that happens.
-    for (path, first) in firsts {
-        let name = name_of(&path).to_owned();
-        let parts =
-            entries_of(first).and_then(|first| folder_skill(files, &path, first, &mut read, until));
-        match parts {
-            Ok((parts, notes)) => {
-                left_out.extend(notes.iter().map(|note| named(&name, note)));
-                skills.push((name, parts));
+        let answers = asked
+            .chunks(MAX_FOLDERS)
+            .map(|folders| files.folders(folders, until.saturating_duration_since(Instant::now())));
+        let answers: Result<Vec<_>, Why> = answers.collect();
+        let mut answers = match answers {
+            Ok(answers) => answers.into_iter().flatten(),
+            Err(why) => {
+                skills.retain(|skill| {
+                    let listed = skill.level.is_empty();
+                    if !listed {
+                        left_out.push(named(&skill.name, &why));
+                    }
+                    listed
+                });
+                return;
             }
-            Err(why) => left_out.push(named(&name, &why)),
+        };
+        skills.retain_mut(|skill| {
+            let asked = std::mem::take(&mut skill.level).len();
+            let listed: Vec<_> = answers.by_ref().take(asked).collect();
+            let sorted = listed
+                .into_iter()
+                .try_for_each(|(_, folder)| sort(skill, folder));
+            let within = sorted.and_then(|()| match skill.level.len() {
+                0 => Ok(()),
+                _ if depth == MOST_DEPTH => Err(too_deep()),
+                folders if folders > MOST_FILES => Err(too_many()),
+                _ => Ok(()),
+            });
+            within
+                .map_err(|why| left_out.push(named(&skill.name, &why)))
+                .is_ok()
+        });
+    }
+}
+
+/// Puts what a folder of the skill holds where it belongs.
+fn sort(skill: &mut Listing, folder: Result<Folder, Text>) -> Result<(), Why> {
+    for (path, kind) in entries_of(folder)? {
+        let name = name_of(&path);
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        match kind {
+            Kind::Folder => skill.level.push(path),
+            Kind::File => skill.found.push(path),
+            Kind::Link | Kind::Other => {
+                let below = path.as_str().strip_prefix(&skill.start).unwrap_or_default();
+                let note = format!("{below}는 일반 파일이 아니라 주지 않았습니다");
+                skill.notes.push(note);
+            }
         }
     }
-    skills
+    Ok(())
+}
+
+/// Reads the files of all of them by one program. Where that is too much for one answer, by one
+/// for each skill, so that a large one takes no other with it.
+fn read_listed(
+    files: &Files,
+    skills: Vec<Listing>,
+    left_out: &mut Vec<Text>,
+    until: Instant,
+) -> Vec<(String, Vec<Part>)> {
+    let wanted: Vec<FilePath> = skills.iter().flat_map(|it| it.found.clone()).collect();
+    let mut together = files.states(&wanted, 4 * ANSWER, until).map(Vec::into_iter);
+    let mut read = Vec::new();
+    for skill in skills {
+        let states = match &mut together {
+            Ok(states) => Ok(states.by_ref().take(skill.found.len()).collect()),
+            Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
+                files.states(&skill.found, ANSWER, until)
+            }
+            Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
+        };
+        let states = states.map_err(|error| match error.kind() {
+            io::ErrorKind::FileTooLarge => too_large(),
+            _ => format!("읽지 못했습니다: {error}"),
+        });
+        match states.and_then(|states| parts_of(&skill, states)) {
+            Ok(parts) => {
+                let notes = skill.notes.iter();
+                left_out.extend(notes.map(|note| named(&skill.name, note)));
+                read.push((skill.name, parts));
+            }
+            Err(why) => left_out.push(named(&skill.name, &why)),
+        }
+    }
+    read
+}
+
+fn parts_of(skill: &Listing, states: Vec<Result<State, String>>) -> Result<Vec<Part>, Why> {
+    let mut parts = Vec::new();
+    for (path, state) in skill.found.iter().zip(states) {
+        let below = path.as_str().strip_prefix(&skill.start).unwrap_or_default();
+        let state = state.map_err(|why| format!("{below}: {why}"))?;
+        let (mode, bytes) = state.ok_or_else(|| format!("{below}: 지금은 없습니다"))?;
+        parts.push(Part {
+            path: below.to_owned(),
+            runs: mode & 0o111 != 0,
+            bytes,
+        });
+    }
+    checked(&mut parts)?;
+    Ok(parts)
 }
 
 fn name_of(path: &FilePath) -> &str {
@@ -427,75 +551,6 @@ fn listed(
         all.extend(entries_of(folder)?);
     }
     Ok(all)
-}
-
-/// The files of one skill of the workspace, level by level, and what was left out of it. `first`
-/// is what its folder holds.
-fn folder_skill(
-    files: &Files,
-    folder: &FilePath,
-    first: Vec<(FilePath, Kind)>,
-    read: &mut usize,
-    until: Instant,
-) -> Result<(Vec<Part>, Vec<String>), Why> {
-    let start = format!("{}/", folder.as_str());
-    let (mut here, mut found, mut notes) = (first, Vec::new(), Vec::new());
-    for depth in 0.. {
-        let mut level = Vec::new();
-        for (path, kind) in here {
-            let name = name_of(&path);
-            if name.starts_with('.') || name == "node_modules" {
-                continue;
-            }
-            match kind {
-                Kind::Folder => level.push(path),
-                Kind::File => found.push(path),
-                Kind::Link | Kind::Other => {
-                    let below = path.as_str().strip_prefix(&start).unwrap_or_default();
-                    notes.push(format!("{below}는 일반 파일이 아니라 주지 않았습니다"));
-                }
-            }
-        }
-        if level.is_empty() {
-            break;
-        }
-        if depth == MOST_DEPTH {
-            return Err(too_deep());
-        }
-        if level.len() > MOST_FILES {
-            return Err(too_many());
-        }
-        here = listed(files, &level, until)?;
-    }
-    if found.len() > MOST_FILES {
-        return Err(too_many());
-    }
-    if *read + found.len() > MOST_FOLDER_FILES {
-        return Err(format!(
-            "이 폴더의 스킬 파일은 모두 {MOST_FOLDER_FILES}개까지만 봅니다"
-        ));
-    }
-    *read += found.len();
-    // More than the answer of a skill within the limits can be.
-    let limit = (MOST_BYTES + MOST_FILES * 64) as u64;
-    let states = files.states(&found, limit, until);
-    let states = states.map_err(|error| match error.kind() {
-        io::ErrorKind::FileTooLarge => too_large(),
-        _ => format!("읽지 못했습니다: {error}"),
-    })?;
-    let mut parts = Vec::new();
-    for (path, state) in found.iter().zip(states) {
-        let below = path.as_str().strip_prefix(&start).unwrap_or_default();
-        let state = state.map_err(|why| format!("{below}: {why}"))?;
-        let (mode, bytes) = state.ok_or_else(|| format!("{below}: 지금은 없습니다"))?;
-        parts.push(Part {
-            path: below.to_owned(),
-            runs: mode & 0o111 != 0,
-            bytes,
-        });
-    }
-    checked(&mut parts)?;
-    Ok((parts, notes))
 }
 
 /// The user's commands: the name of each file, and its content.
