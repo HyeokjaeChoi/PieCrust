@@ -6,7 +6,7 @@ use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::{Ask, Command, Naming, State};
-use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, step};
+use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL, step};
 
 use super::call::{Part, parts};
 use super::find::Find;
@@ -289,6 +289,14 @@ impl Chat {
         let new = transcript.iter().rev().map(|(id, _)| id);
         let new: Vec<ItemId> = new.take_while(|id| Some(*id) > last).collect();
         self.items.extend(new.iter().rev());
+        // The user wants to see what their own command says.
+        for &id in &new {
+            if let Some(item) = transcript.get(id)
+                && is_shell(item)
+            {
+                self.unfolded.insert(id, unfold(item));
+            }
+        }
         self.follow_work(&new);
         let transcript = self.session.transcript();
         for (id, unfolded) in &mut self.unfolded {
@@ -546,6 +554,11 @@ impl Chat {
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
     /// With `steers` a run that goes on gets it before its next step.
     pub(super) fn submit(&mut self, steers: bool) -> Option<Request> {
+        if let Some(command) = self.draft.text.strip_prefix('!') {
+            let command = command.trim().to_owned();
+            self.note = self.no_shell(&command);
+            return (self.note.is_none()).then_some(Request::Send(Command::Shell(command)));
+        }
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
@@ -594,6 +607,26 @@ impl Chat {
         (self.note.is_none() && something).then_some(Request::Send(command))
     }
 
+    /// Why a command cannot run now.
+    fn no_shell(&self, command: &str) -> Option<&'static str> {
+        if command.is_empty() {
+            Some("! 뒤에 샌드박스 안에서 실행할 명령을 쓰세요")
+        } else if self.session.shell_runs() {
+            Some("앞의 명령이 아직 실행 중입니다. 중단하거나 기다리세요")
+        } else if !self.session.takes_shell() && self.session.turn() != Turn::Ended {
+            Some("지금은 실행할 수 없습니다. 잠시 뒤에 다시 보내세요")
+        } else if self.session.turn() == Turn::Ended {
+            Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다")
+        } else {
+            None
+        }
+    }
+
+    /// Whether what is written is a command for the sandbox.
+    pub(super) fn writes_shell(&self) -> bool {
+        self.draft.text.starts_with('!')
+    }
+
     pub(crate) fn sent(&mut self) {
         if self.pictures.iter().any(Option::is_some) {
             let pictures = std::mem::take(&mut self.pictures);
@@ -631,7 +664,12 @@ pub(super) struct Fold {
 
 /// What the agent does on the way to an answer.
 fn is_work(item: &Item) -> bool {
-    matches!(item, Item::Tool(_) | Item::Thinking(..))
+    matches!(item, Item::Tool(_) | Item::Thinking(..)) && !is_shell(item)
+}
+
+/// A command that the user ran.
+fn is_shell(item: &Item) -> bool {
+    matches!(item, Item::Tool(tool) if tool.name.as_str() == USER_SHELL)
 }
 
 fn unfold(item: &Item) -> Unfolded {

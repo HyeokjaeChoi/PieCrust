@@ -95,6 +95,10 @@ impl Chat {
         let answers = self.answers(session).is_some();
         let mut waiting = asked(session.question(), answers, self.width);
         waiting.extend(queued(session, most.into()));
+        if self.draft.text().starts_with('!') {
+            waiting
+                .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
+        }
         waiting.extend(attached(&self.tray, most.into()));
         let above = usize::from(area.height).saturating_sub(input_rows + 1 + waiting.len());
         let transcript = Rect {

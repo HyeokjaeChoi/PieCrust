@@ -190,6 +190,8 @@ pub enum Command {
         id: String,
         answer: Option<String>,
     },
+    /// A command that the user runs inside the sandbox.
+    Shell(String),
     /// A prompt with files. It comes back like [`Submit`](Self::Submit), and as
     /// [`Update::Returned`] with the text only: the UI still holds the files, see
     /// [`attach::Tray`].

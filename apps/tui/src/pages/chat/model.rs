@@ -30,6 +30,21 @@ pub(super) struct Shown {
 }
 
 /// Whether a run goes on that a message can follow or steer.
+/// A command of the user for the sandbox, if it can run now.
+fn shell(command: &str, session: &Session) -> Reply {
+    if command.is_empty() {
+        Reply::Say("! 뒤에 샌드박스 안에서 실행할 명령을 쓰세요")
+    } else if session.turn() == Turn::Ended {
+        Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다")
+    } else if session.shell_runs() {
+        Reply::Say("앞의 명령이 아직 실행 중입니다. 중단하거나 기다리세요")
+    } else if !session.takes_shell() {
+        Reply::Say("지금은 실행할 수 없습니다. 잠시 뒤에 다시 보내세요")
+    } else {
+        Reply::Send(Command::Shell(command.to_owned()))
+    }
+}
+
 pub(super) fn goes_on(session: &Session) -> bool {
     matches!(session.turn(), Turn::Waiting | Turn::Running)
 }
@@ -403,6 +418,9 @@ impl Chat {
             Meaning::Unknown => {
                 return Reply::Say("없는 명령이라 보내지 않았습니다. /도움말에 목록이 있습니다");
             }
+        }
+        if let Some(command) = self.draft.text().strip_prefix('!') {
+            return shell(command.trim(), session);
         }
         match session.turn() {
             Turn::Idle if !session.takes_prompts() => {

@@ -281,6 +281,15 @@ impl Process {
                     }
                     self.submit(prompt, steers)?;
                 }
+                Ok(Command::Shell(command)) => {
+                    if !self.event(Event::Shell(command))?.is_empty() {
+                        self.event(Event::ShellDone {
+                            output: "replay".into(),
+                            failed: false,
+                            cancelled: false,
+                        })?;
+                    }
+                }
                 Ok(Command::Reply { id, answer }) => {
                     self.event(Event::Reply { id, answer })?;
                 }

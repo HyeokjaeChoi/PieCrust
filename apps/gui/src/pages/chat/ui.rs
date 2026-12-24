@@ -676,9 +676,20 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             .children(above(chat, k, port))
             .children(asked(chat, k, port))
             .children(attached(chat, k, port))
+            .children(chat.writes_shell().then(|| shell_note(k)))
             .child(input)
             .child(status(chat, k, port, layers)),
     )
+}
+
+/// Said while a command is written, because it does not go to the model first.
+fn shell_note(k: &Kit) -> El {
+    let words = "샌드박스 안에서 바로 실행합니다. 계획만 하는 중에도 됩니다. \
+        결과는 다음 메시지와 함께 모델이 봅니다";
+    paragraph(words, theme::SMALL, k.c.text_muted)
+        .key("shell note")
+        .px(S4)
+        .pb(S1)
 }
 
 /// The dialog of the system for files.

@@ -437,6 +437,31 @@ fn cp10_tui_question_of_the_model_passes_for_an_approval() {
 }
 
 #[test]
+fn cp12_tui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("! git status ");
+    assert!(ui.screen().contains("샌드박스 안에서 바로 실행"));
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Shell("git status".into())]);
+    ui.events([Event::Shell("git status".into())]);
+    // One at a time, and what was written stays.
+    ui.write("!ls");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.screen().contains("아직 실행 중"), "{}", ui.screen());
+    ui.events([Event::ShellDone {
+        output: "working tree clean".into(),
+        failed: false,
+        cancelled: false,
+    }]);
+    assert!(
+        ui.screen().contains("working tree clean"),
+        "{}",
+        ui.screen()
+    );
+}
+
+#[test]
 #[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
 fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     let folder = std::env::temp_dir().join(format!("piecrust-tui-{}", std::process::id()));

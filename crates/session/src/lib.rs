@@ -158,6 +158,7 @@ enum Command {
     ),
     Unqueue,
     Reply(String, Option<String>),
+    Shell(String, oneshot::Sender<Result<(), String>>),
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
@@ -230,6 +231,17 @@ impl Handle {
     /// Takes back what waits in the queue.
     pub async fn unqueue(&self) {
         drop(self.commands.send(Command::Unqueue).await);
+    }
+
+    /// Runs a command of the user inside the sandbox. Gives it back if it cannot run now.
+    pub async fn shell(&self, command: String) -> Result<(), String> {
+        let (answer, answered) = oneshot::channel();
+        match self.commands.send(Command::Shell(command, answer)).await {
+            // The loop answers every command that it took, so there is an answer.
+            Ok(()) => answered.await.unwrap_or(Ok(())),
+            Err(mpsc::error::SendError(Command::Shell(command, _))) => Err(command),
+            Err(_) => Ok(()),
+        }
     }
 
     /// Answers the question of the model that has this id, or passes it over.
@@ -479,7 +491,7 @@ impl Loop {
         // Prompts that were on their way go back to who wrote them.
         self.commands.close();
         while let Some(command) = self.commands.recv().await {
-            if let Command::Submit(text, .., answer) = command {
+            if let Command::Submit(text, .., answer) | Command::Shell(text, answer) = command {
                 drop(answer.send(Err(text)));
             }
         }
@@ -619,9 +631,11 @@ impl Loop {
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
+                    // A command of the user is no run: stopping it leaves what runs have left.
                     let (now, compacts) = {
                         let session = self.session.borrow();
-                        (session.run(), session.status().compacting.is_some())
+                        let compacts = session.status().compacting.is_some();
+                        (session.run(), compacts || session.shell_runs())
                     };
                     match turn {
                         // The run that it was for has ended by itself.
@@ -639,6 +653,15 @@ impl Loop {
                         continue;
                     }
                     self.step(Event::Unqueue)
+                }
+                Next::Command(Some(Command::Shell(command, answer))) => {
+                    let takes = self.has_room() && self.session.borrow().takes_shell();
+                    if !takes {
+                        drop(answer.send(Err(command)));
+                        continue;
+                    }
+                    drop(answer.send(Ok(())));
+                    self.step(Event::Shell(command))
                 }
                 Next::Command(Some(Command::Reply(id, answer))) => {
                     if !self.has_room() {
@@ -748,12 +771,14 @@ impl Loop {
         let (aborted, rested) = (self.aborted, &mut self.rested);
         let change = |session: &mut Session| {
             for event in events {
-                let before = session.turn();
+                let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
                     told.extend(encode_with(&effect, &images));
                 }
-                // Here, because the next event may say that pi runs again.
-                if before != Turn::Idle && session.turn() == Turn::Idle {
+                // Here, because the next event may say that pi runs again. A command of the
+                // user may also have committed.
+                let done = ran && !session.shell_runs();
+                if (before != Turn::Idle || done) && session.turn() == Turn::Idle {
                     let ends = if before == Turn::Stopping {
                         aborted
                     } else {

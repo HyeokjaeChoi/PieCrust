@@ -24,6 +24,14 @@ pub enum Event {
     Steer(String),
     /// Takes back all that waits in the queue. [`Session::queue`] still has the words.
     Unqueue,
+    /// The user runs a command inside the sandbox with `!`.
+    Shell(String),
+    /// What came of it. The harness keeps it for the model.
+    ShellDone {
+        output: String,
+        failed: bool,
+        cancelled: bool,
+    },
     /// The user's answer to the question with this id, or none.
     Reply {
         id: String,
@@ -154,6 +162,8 @@ pub enum Effect {
         id: String,
         value: String,
     },
+    SendShell(String),
+    SendAbortShell,
     Order(Order),
     Ask(Question),
 }
@@ -193,6 +203,9 @@ pub struct Session {
     queue: Queue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     question: Option<Asked>,
+    /// The item of the command of the user that runs. There is one at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shell: Option<ItemId>,
 }
 
 impl Session {
@@ -228,9 +241,19 @@ impl Session {
     pub fn works(&self) -> bool {
         match self.turn {
             Turn::Waiting | Turn::Running => true,
-            Turn::Idle => self.status.compacting.is_some(),
+            Turn::Idle => self.status.compacting.is_some() || self.shell.is_some(),
             Turn::Stopping | Turn::Ended => false,
         }
+    }
+
+    /// Whether a command of the user runs.
+    pub fn shell_runs(&self) -> bool {
+        self.shell.is_some()
+    }
+
+    /// Whether [`Event::Shell`] does anything now.
+    pub fn takes_shell(&self) -> bool {
+        self.shell.is_none() && self.takes_prompts()
     }
 
     /// Whether [`Event::Submit`] does anything now.
@@ -252,12 +275,16 @@ impl Session {
     #[must_use]
     pub fn resumed(mut self) -> Self {
         self.cut_open_items();
+        self.cut_shell();
         Self {
             transcript: self.transcript,
             ..Self::default()
         }
     }
 }
+
+/// The name of the item of a command that the user ran. No tool of the model has it.
+pub const USER_SHELL: &str = "!";
 
 pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
     let effects = take(session, event);
@@ -285,6 +312,7 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::HarnessExited => {
             session.turn = Turn::Ended;
             session.cut_open_items();
+            session.cut_shell();
             session.status.rest();
             session.queue.clear();
         }
@@ -361,6 +389,12 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
             }
             session.question = Some(Asked::new(id, &question, &choices));
         }
+        Event::Shell(command) => return session.shell(command),
+        Event::ShellDone {
+            output,
+            failed,
+            cancelled,
+        } => session.shell_done(&output, failed, cancelled),
         Event::Reply { id, answer } => {
             if session
                 .question
@@ -408,7 +442,11 @@ impl Session {
             Turn::Idle | Turn::Waiting | Turn::Running => {
                 self.turn = Turn::Stopping;
                 self.queue.clear();
-                self.send_abort()
+                let mut effects = self.send_abort();
+                if self.shell.is_some() {
+                    effects.push(Effect::SendAbortShell);
+                }
+                effects
             }
         }
     }
@@ -499,6 +537,41 @@ impl Session {
 
     fn say(&mut self, item: Item) {
         self.transcript.add(item);
+    }
+
+    fn shell(&mut self, command: String) -> Vec<Effect> {
+        if !self.takes_shell() {
+            return Vec::new();
+        }
+        self.shell = Some(self.transcript.add(Item::Tool(Tool {
+            name: Text::new(USER_SHELL),
+            input: Text::new(&command),
+            output: Text::default(),
+            state: ToolState::Running,
+        })));
+        vec![Effect::SendShell(command)]
+    }
+
+    fn shell_done(&mut self, output: &str, failed: bool, cancelled: bool) {
+        let Some(id) = self.shell.take() else {
+            return;
+        };
+        self.transcript.edit(id, |item| {
+            if let Item::Tool(tool) = item {
+                tool.output = Text::new(output);
+                tool.state = match () {
+                    () if cancelled => ToolState::Cut,
+                    () if failed => ToolState::Failed,
+                    () => ToolState::Succeeded,
+                };
+            }
+        });
+    }
+
+    fn cut_shell(&mut self) {
+        if let Some(id) = self.shell.take() {
+            self.transcript.edit(id, Item::cut);
+        }
     }
 
     fn open_block(&mut self, block: u32, content: Block) {

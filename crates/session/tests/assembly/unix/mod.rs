@@ -21,6 +21,7 @@ mod program;
 mod push;
 mod question;
 mod served;
+mod shell;
 mod ui;
 
 use std::io::{self, Write};
@@ -185,6 +186,8 @@ tests! {
         cp11_deletion_that_is_killed_leaves_half_a_session
         cp11_two_uis_delete_open_or_name_one_session_at_once
         cp12_search_misses_a_session_or_shows_what_nobody_said;
+    shell:
+        cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_the_model;
     question:
         cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one;
     push:

@@ -230,11 +230,38 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
         }
         ("prompt", false) => Some(Event::PromptAnswered(PromptAnswer::Refused(error))),
         ("abort", true) => Some(Event::AbortConfirmed),
+        ("bash", true) => {
+            let data = response.data.ok_or(Rejected::Malformed(KIND))?;
+            Some(shell_done(parse(data.get(), KIND)?))
+        }
+        ("bash", false) => Some(Event::ShellDone {
+            output: error,
+            failed: true,
+            cancelled: false,
+        }),
+        // The command says itself that it was stopped.
+        ("abort_bash", true) => None,
         // `compaction_end` has said why.
         ("compact", false) => Some(Event::Reported(Report::Compacted(Compacted::Stopped))),
         (command, true) => status::answer(command, response.data)?.map(Event::Reported),
         (command, false) => Some(Event::Problem(format!("{command}: {error}"))),
     })
+}
+
+fn shell_done(data: ShellData) -> Event {
+    let mut output = data.output;
+    let code = data.exit_code.filter(|&code| code != 0);
+    if let Some(code) = code {
+        output.push_str(&format!("\n종료 코드 {code}"));
+    }
+    if data.truncated {
+        output.insert_str(0, "[길어서 끝부분만 남았습니다]\n");
+    }
+    Event::ShellDone {
+        output,
+        failed: code.is_some(),
+        cancelled: data.cancelled,
+    }
 }
 
 pub(crate) fn parse<'a, T: Deserialize<'a>>(
@@ -420,6 +447,12 @@ pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
             value: Some(value),
             ..Command::new("extension_ui_response")
         }),
+        Effect::SendShell(command) => line(&Command {
+            id: Some("shell"),
+            command: Some(command),
+            ..Command::new("bash")
+        }),
+        Effect::SendAbortShell => line(&Command::new("abort_bash")),
         Effect::Order(Order::Model(id)) => line(&Command {
             provider: Some(status::PROVIDER),
             model: Some(id),
@@ -466,6 +499,8 @@ struct Command<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     images: Option<&'a [Image]>,
     #[serde(rename = "streamingBehavior", skip_serializing_if = "Option::is_none")]
     streaming: Option<&'static str>,
@@ -487,6 +522,7 @@ impl Command<'_> {
             kind,
             id: None,
             message: None,
+            command: None,
             images: None,
             streaming: None,
             cancelled: None,
@@ -626,6 +662,16 @@ struct Response<'a> {
     error: Option<String>,
     #[serde(borrow)]
     data: Option<&'a RawValue>,
+}
+
+/// The result of a command of the user.
+#[derive(Deserialize)]
+struct ShellData {
+    output: String,
+    #[serde(rename = "exitCode")]
+    exit_code: Option<i64>,
+    cancelled: bool,
+    truncated: bool,
 }
 
 #[derive(Deserialize)]

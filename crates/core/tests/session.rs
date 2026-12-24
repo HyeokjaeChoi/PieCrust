@@ -399,6 +399,53 @@ fn cp09_question_of_any_size_or_shape_is_kept() {
 }
 
 #[test]
+fn cp08_command_of_the_user_cannot_be_stopped_or_is_never_closed() {
+    let shell = || Event::Shell("make".into());
+    let done = |failed, cancelled| Event::ShellDone {
+        output: "out".into(),
+        failed,
+        cancelled,
+    };
+    let mut session = Session::default();
+    assert!(!session.works());
+    assert_eq!(
+        step(&mut session, shell()),
+        [Effect::SendShell("make".into())]
+    );
+    assert_eq!(lines(&session), ["tool Running ! make -> "]);
+    // It is no run, and it can be stopped like one. One at a time.
+    assert!(session.works() && session.shell_runs() && !session.takes_shell());
+    assert_eq!(session.turn(), Turn::Idle);
+    assert_eq!(step(&mut session, shell()), []);
+    // A run that ends meanwhile leaves it open.
+    step(&mut session, Event::RunSettled);
+    assert!(session.shell_runs());
+    let stopped = step(&mut session, Event::Abort);
+    assert_eq!(stopped, [Effect::SendAbort, Effect::SendAbortShell]);
+    step(&mut session, done(false, true));
+    step(&mut session, Event::AbortConfirmed);
+    assert_eq!((session.turn(), session.works()), (Turn::Idle, false));
+    assert_eq!(lines(&session), ["tool Cut ! make -> out"]);
+
+    for (failed, state) in [(false, "Succeeded"), (true, "Failed")] {
+        let mut session = after([shell(), done(failed, false)]);
+        assert_eq!(lines(&session), [format!("tool {state} ! make -> out")]);
+        assert!(session.takes_shell(), "{state}");
+        // What comes late changes nothing.
+        step(&mut session, done(!failed, true));
+        assert_eq!(lines(&session), [format!("tool {state} ! make -> out")]);
+    }
+
+    // With the harness it goes, also for the one that starts next.
+    let exited = after([shell(), Event::HarnessExited]);
+    assert_eq!(lines(&exited), ["tool Cut ! make -> "]);
+    assert!(!exited.shell_runs());
+    let resumed = after([shell()]).resumed();
+    assert_eq!(lines(&resumed), ["tool Cut ! make -> "]);
+    assert!(!resumed.shell_runs());
+}
+
+#[test]
 fn cp09_endless_output_fills_memory() {
     const MIB: usize = 1 << 20;
     let mut session = after([

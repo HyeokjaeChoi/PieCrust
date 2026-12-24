@@ -521,6 +521,29 @@ fn cp10_gui_question_of_the_model_passes_for_an_approval() {
     assert_eq!(ui.sent(), [Command::Submit("쓰던 글".into())]);
 }
 
+#[test]
+fn cp12_gui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("textbox", "메시지");
+    ui.write("! git status ");
+    assert!(ui.shows("샌드박스 안에서 바로 실행합니다"));
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Shell("git status".into())]);
+    assert_eq!(ui.window.state.draft(), "");
+    ui.events([Event::Shell("git status".into())]);
+    ui.write("!ls");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("앞의 명령이 아직 실행 중입니다"));
+    ui.events([Event::ShellDone {
+        output: "working tree clean".into(),
+        failed: false,
+        cancelled: false,
+    }]);
+    // Open without a click: the user asked for it.
+    assert!(ui.shows("working tree clean"));
+}
+
 /// One black pixel.
 const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
         \x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\

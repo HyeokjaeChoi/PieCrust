@@ -102,7 +102,13 @@ fn events() -> Vec<Event> {
                 id: "q".into(),
                 answer: Some("a".into()),
             },
-            Event::Reply { .. } => Event::MessageStarted,
+            Event::Reply { .. } => Event::Shell("ls".into()),
+            Event::Shell(_) => Event::ShellDone {
+                output: "가".into(),
+                failed: false,
+                cancelled: false,
+            },
+            Event::ShellDone { .. } => Event::MessageStarted,
             Event::MessageStarted => Event::MessageFinished {
                 blocks: blocks(),
                 end: MessageEnd::Complete,
@@ -578,6 +584,7 @@ fn cp11_message_changes_without_a_new_version() {
             id: "가".into(),
             answer: None,
         },
+        ToSession::Shell("ls 가".into()),
     ];
     let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
@@ -623,7 +630,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
-            ToSession::Reply { .. } => {}
+            ToSession::Reply { .. } | ToSession::Shell(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}

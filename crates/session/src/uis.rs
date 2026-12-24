@@ -429,6 +429,21 @@ async fn converse(
                 }
                 ToSession::Pong => pong.notify_one(),
                 ToSession::Unqueue => handle.unqueue().await,
+                ToSession::Shell(command) => {
+                    let taken = if command.len() > MAX_PROMPT {
+                        Err(command)
+                    } else {
+                        handle.shell(command).await
+                    };
+                    if let Err(command) = taken
+                        && back_in
+                            .send(ToUi::Returned(format!("!{command}")))
+                            .await
+                            .is_err()
+                    {
+                        return;
+                    }
+                }
                 ToSession::Reply { id, answer } => {
                     let fits = answer.as_ref().is_none_or(|text| text.len() <= MAX_PROMPT);
                     if fits {
