@@ -14,7 +14,7 @@
 //!   many it left out. Folders come first.
 //! - For a file: `f` with its size and then, up to the end, its first bytes; `l` with where the
 //!   link says that it leads; or `o` for a pipe, a socket or a device, which it does not open.
-//! - `whole <path>` writes all of it as a [`State`], or `!` and why not: see [`Why`].
+//! - `whole <path>...` writes all of each as a [`State`], or `!` and why not: see [`Why`].
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, FileType, Metadata, OpenOptions};
@@ -82,7 +82,7 @@ pub(crate) fn read(what: &OsStr, paths: &[OsString]) -> Option<io::Result<ExitCo
     let read = match (what.to_str()?, paths) {
         ("folders", _) => folders(paths),
         ("file", [path]) => file(path),
-        ("whole", [path]) => whole(path),
+        ("whole", _) => whole(paths),
         _ => return None,
     };
     Some(read.map(|()| ExitCode::SUCCESS))
@@ -119,12 +119,14 @@ fn file(path: &OsStr) -> io::Result<()> {
     to.flush()
 }
 
-fn whole(path: &OsStr) -> io::Result<()> {
+fn whole(paths: &[OsString]) -> io::Result<()> {
     let root = std::env::current_dir()?;
     let mut to = io::stdout().lock();
-    match state(&root, path.as_ref()) {
-        Ok(state) => to.write_all(&encode_state(&state))?,
-        Err(why) => token(&mut to, b'!', why.said().as_bytes())?,
+    for path in paths {
+        match state(&root, path.as_ref()) {
+            Ok(state) => to.write_all(&encode_state(&state))?,
+            Err(why) => token(&mut to, b'!', why.said().as_bytes())?,
+        }
     }
     to.flush()
 }

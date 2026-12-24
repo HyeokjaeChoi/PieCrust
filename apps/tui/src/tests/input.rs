@@ -222,20 +222,20 @@ fn cp12_slash_menu_hides_a_command_or_runs_another() {
     }
     let screen = ui.screen();
     assert!(
-        screen.contains("▌ /review         pi의 명령. 고친 내용을"),
+        screen.contains("▌ /fix-tests      내 명령. 실패하는 테스트"),
         "{screen}"
     );
     // One of the harness may need more words, and nothing is sent before they are there.
     ui.key(KeyCode::Enter, NONE);
-    assert!(ui.screen().contains("▸ /review"), "{}", ui.screen());
-    assert!(!ui.screen().contains("pi의 명령"));
+    assert!(ui.screen().contains("▸ /fix-tests"), "{}", ui.screen());
+    assert!(!ui.screen().contains("내 명령"));
     assert_eq!(ui.sent(), []);
     ui.write("src");
     ui.key(KeyCode::Enter, NONE);
-    assert_eq!(ui.sent(), submitted("/review src"));
-    ui.write("/review");
+    assert_eq!(ui.sent(), submitted("/fix-tests src"));
+    ui.write("/fix-tests");
     ui.key(KeyCode::Enter, NONE);
-    assert_eq!(ui.sent(), submitted("/review"));
+    assert_eq!(ui.sent(), submitted("/fix-tests"));
 
     // What is written picks one, and Enter runs what is picked.
     ui.write("/압");

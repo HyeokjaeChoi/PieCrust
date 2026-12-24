@@ -22,6 +22,7 @@ mod program;
 mod push;
 mod review;
 mod served;
+mod skills;
 mod ui;
 
 use std::io::{self, Write};
@@ -92,6 +93,10 @@ tests! {
         cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one
         cp12_instructions_shown_are_not_those_that_the_model_got
         cp19_agent_changes_a_file_while_the_session_only_plans;
+    skills:
+        cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_changed
+        cp04_skill_is_written_from_inside_or_takes_a_closed_file_along
+        cp05_skill_of_the_workspace_over_a_limit_is_given_in_part_or_without_a_word;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown

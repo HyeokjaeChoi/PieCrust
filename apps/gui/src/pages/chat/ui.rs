@@ -661,8 +661,9 @@ fn commands<S: 'static>(
             }
         }
         Offer::Prompt(command) => {
-            PopupItem::new(at.to_string(), format!("/{}", command.name.as_str()))
-                .description(format!("pi의 명령. {}", first_line(&command.about)))
+            PopupItem::new(at.to_string(), format!("/{}", command.name.as_str())).description(
+                format!("{}. {}", command.origin.label(), first_line(&command.about)),
+            )
         }
     });
     let get_mut = port.get_mut;

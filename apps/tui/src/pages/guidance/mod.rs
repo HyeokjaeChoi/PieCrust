@@ -2,8 +2,8 @@
 //! files.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::instructions::{Change, Instructions};
-use piecrust_client::{Ask, Found};
+use piecrust_client::instructions::{Change, Instructions, Skill};
+use piecrust_client::{Ask, Command, Found};
 use piecrust_core::{Session, Source, Sourced, Text};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -13,7 +13,7 @@ use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
 use crate::shared::text::{indent, paint, row, wrap};
-use crate::shared::{Reply, theme};
+use crate::shared::{Reply, keys, theme};
 
 pub(crate) const ENTRY: Entry = Entry {
     names: ["지침", "instructions"],
@@ -26,15 +26,35 @@ pub(crate) const ENTRY: Entry = Entry {
 struct Page {
     found: Option<Result<Box<Instructions>, Text>>,
     scroll: Scroll,
+    /// Which of the skills that the user can turn on or off is picked.
+    picked: usize,
+    /// Tab has been pressed: the next press goes to the next one.
+    moved: bool,
+    /// The next drawing brings the picked one onto the screen.
+    jump: bool,
 }
 
 impl Page {
-    fn lines(&self) -> Vec<(String, Style)> {
+    /// Those that the user can turn on or off.
+    fn offered(&self) -> Vec<(&Skill, &'static str, bool)> {
+        let shown = self.found.as_ref().and_then(|found| found.as_ref().ok());
+        let skills = shown.into_iter().flat_map(|shown| &shown.skills);
+        skills
+            .filter_map(|skill| {
+                let (words, on) = skill.offer()?;
+                Some((skill, words, on))
+            })
+            .collect()
+    }
+
+    /// The lines, and the one of the picked skill.
+    fn lines(&self) -> (Vec<(String, Style)>, Option<usize>) {
         let shown = match &self.found {
-            None => return vec![("지침을 읽는 중입니다".into(), theme::QUIET)],
-            Some(Err(why)) => return vec![(why.as_str().into(), theme::PLAIN)],
+            None => return (vec![("지침을 읽는 중입니다".into(), theme::QUIET)], None),
+            Some(Err(why)) => return (vec![(why.as_str().into(), theme::PLAIN)], None),
             Some(Ok(shown)) => shown,
         };
+        let mut at = None;
         let quiet = |words: &str| (words.to_owned(), theme::QUIET);
         let blank = || (String::new(), theme::PLAIN);
         let plain = |text: &str| {
@@ -78,9 +98,32 @@ impl Page {
         if !shown.left_out.is_empty() {
             lines.push(blank());
         }
+        if !shown.skills.is_empty() {
+            lines.push(quiet(
+                "스킬. 이 폴더의 것은 내용을 읽고 켜야 에이전트에게 갑니다.",
+            ));
+            lines.push(quiet("켜고 끈 것은 다음 세션부터 따릅니다."));
+            lines.push(blank());
+        }
+        let picked = self.offered().get(self.picked).map(|(skill, ..)| *skill);
+        for skill in &shown.skills {
+            if picked.is_some_and(|picked| std::ptr::eq(picked, skill)) {
+                at = Some(lines.len());
+                lines.push((format!("› {}", skill.title()), theme::ACCENT));
+            } else {
+                lines.push((skill.title(), theme::STRONG));
+            }
+            lines.push(quiet(skill.state()));
+            lines.extend(plain(skill.text.as_str()));
+            if !skill.others.is_empty() {
+                let others: Vec<&str> = skill.others.iter().map(Text::as_str).collect();
+                lines.push(quiet(&format!("함께 든 파일: {}", others.join(", "))));
+            }
+            lines.push(blank());
+        }
         lines.push(("PieCrust가 덧붙인 설명".into(), theme::STRONG));
         lines.extend(plain(shown.own.as_str()));
-        lines
+        (lines, at)
     }
 }
 
@@ -104,18 +147,44 @@ impl Overlay for Page {
     }
 
     fn hints(&self) -> Vec<Key> {
-        self.scroll.hint().into_iter().collect()
+        let mut hints = Vec::new();
+        let offered = self.offered();
+        if let Some((_, words, _)) = offered.get(self.picked) {
+            hints.push(keys::TOGGLE.to(words));
+        }
+        if !offered.is_empty() {
+            hints.push(keys::MENTION.to("다음 스킬"));
+        }
+        hints.extend(self.scroll.hint());
+        hints
     }
 
     fn key(&mut self, key: &KeyEvent) -> Reply {
+        let offered = self.offered();
+        if let Some((skill, _, on)) = offered.get(self.picked) {
+            if keys::TOGGLE.is(key) {
+                let asked = Ask::Skill(skill.name.clone(), *on);
+                return Reply::Send(Command::Ask(asked));
+            }
+            if keys::MENTION.is(key) {
+                // The first press shows the one that is picked, the next ones go on.
+                let next = (self.picked + usize::from(self.moved)) % offered.len();
+                (self.picked, self.moved, self.jump) = (next, true, true);
+                return Reply::Redraw;
+            }
+        }
         self.scroll.key(key)
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
         let area = indent(area, theme::INDENT);
-        let lines = self.lines();
+        let (lines, picked) = self.lines();
         let mut rows = Vec::new();
-        for (line, style) in &lines {
+        let mut picked_row = None;
+        for (at, (line, style)) in lines.iter().enumerate() {
+            if picked == Some(at) {
+                picked_row = Some(rows.len());
+            }
             wrap(line, 0, area.width.into(), |start, end| {
                 rows.push((line.get(start..end).unwrap_or_default(), *style));
             });
@@ -123,6 +192,9 @@ impl Overlay for Page {
         // The first row stays empty, as in the other lists.
         self.scroll
             .fit(rows.len(), usize::from(area.height).saturating_sub(1));
+        if let Some(row) = picked_row.filter(|_| std::mem::take(&mut self.jump)) {
+            self.scroll.show_from(row);
+        }
         for (at, (line, style)) in self.scroll.shown(&rows) {
             paint(frame.buffer_mut(), row(area, at + 1), line, *style);
         }

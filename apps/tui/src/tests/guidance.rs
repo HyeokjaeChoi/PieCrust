@@ -1,5 +1,6 @@
 use crossterm::event::KeyCode;
-use piecrust_client::{Ask, Command, Update};
+use piecrust_client::{Ask, Command, Update, slash};
+use piecrust_core::Text;
 use piecrust_core::status::Order;
 use piecrust_testkit::{fixtures, replay};
 
@@ -67,7 +68,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
 
 #[test]
 fn cp12_instructions_are_not_shown_as_the_model_got_them() {
-    let mut ui = Ui::new(80, 40);
+    let mut ui = Ui::new(80, 60);
     ui.command("/지침");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Instructions)]);
     assert!(ui.screen().contains("지침을 읽는 중입니다"));
@@ -83,5 +84,51 @@ fn cp12_instructions_are_not_shown_as_the_model_got_them() {
         "안에서 온 내용",
     ] {
         assert!(screen.contains(line), "{line}:\n{screen}");
+    }
+}
+
+#[test]
+fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
+    let mut ui = Ui::new(80, 60);
+    ui.command("/지침");
+    ui.update(Update::Found(
+        Ask::Instructions,
+        replay::found(&Ask::Instructions),
+    ));
+    let screen = ui.screen();
+    for line in [
+        "release-notes · 내 스킬",
+        "deploy · 이 폴더의 스킬",
+        "`scripts/ship.sh`를 돌린다.",
+        "함께 든 파일: scripts/ship.sh",
+        "파일이 64개보다 많아",
+    ] {
+        assert!(screen.contains(line), "{line}:\n{screen}");
+    }
+    drop(ui.sent());
+    // The first Tab marks the only one that the user can say something about.
+    ui.key(KeyCode::Tab, NONE);
+    let screen = ui.screen();
+    assert!(screen.contains("› deploy · 이 폴더의 스킬"), "{screen}");
+    ui.key(KeyCode::Char(' '), NONE);
+    let yes = Ask::Skill(Text::new("deploy"), true);
+    assert_eq!(ui.sent(), [Command::Ask(yes)]);
+}
+
+#[test]
+fn cp12_menu_hides_who_wrote_a_command_or_review_is_not_sent() {
+    let mut ui = Ui::after(80, 40, fixtures::status());
+    ui.write("/s");
+    let screen = ui.screen();
+    for line in ["내 스킬. ", "이 폴더의 스킬. "] {
+        assert!(screen.contains(line), "{line}:\n{screen}");
+    }
+    let mut ui = Ui::after(80, 40, fixtures::status());
+    ui.write("/fix");
+    assert!(ui.screen().contains("내 명령. "), "{}", ui.screen());
+    for (written, prompt) in [("/검토", slash::REVIEW), ("/init", slash::INIT)] {
+        let mut ui = Ui::new(80, 24);
+        ui.command(written);
+        assert_eq!(ui.sent(), [Command::Submit(prompt.to_owned())]);
     }
 }

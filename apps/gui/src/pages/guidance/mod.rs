@@ -1,15 +1,19 @@
 //! What the model was told beside the conversation: `PieCrust`'s own text and the instruction
 //! files.
 
-use piecrust_client::instructions::{Change, Instruction, Instructions};
+use piecrust_client::Ask;
+use piecrust_client::instructions::{Change, Instruction, Instructions, Skill};
 use piecrust_core::{Sourced, Text};
 
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, col, paragraph, tag};
+use crate::shared::kit::{El, Kit, ScrollSpec, Tx, button, col, paragraph, row, tag};
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "지침과 기억";
+/// Above the skills.
+const SKILLS: &str = "스킬. 이 폴더의 것은 내용을 읽고 켜야 에이전트에게 갑니다. 켜고 끈 것은 다음 \
+세션부터 따릅니다.";
 const BODY: &str = "instructions";
 
 /// `None` until the first answer.
@@ -37,7 +41,7 @@ pub(crate) fn view<S: 'static>(
     let content = match &page.0 {
         None => vec![note("지침을 읽는 중입니다")],
         Some(Err(why)) => vec![note(why.as_str())],
-        Some(Ok(shown)) => sections(shown, k),
+        Some(Ok(shown)) => sections(shown, k, ask),
     };
     let body = col()
         .key(BODY)
@@ -56,7 +60,11 @@ pub(crate) fn view<S: 'static>(
     panel(top, k, ask, None).child(body)
 }
 
-fn sections(shown: &Instructions, k: &Kit) -> Vec<El> {
+fn sections<S: 'static>(
+    shown: &Instructions,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+) -> Vec<El> {
     let small = |words: &str| paragraph(words, theme::SMALL, k.c.text_muted);
     let mut sections = vec![small(
         "세션을 시작할 때 읽은 것입니다. 에이전트가 받은 그대로 보입니다.\n상위 폴더와 하위 \
@@ -69,6 +77,10 @@ fn sections(shown: &Instructions, k: &Kit) -> Vec<El> {
     sections.extend(files.map(|(at, file)| instruction(at, file, k)));
     let why = shown.left_out.iter();
     sections.extend(why.map(|why| paragraph(why.as_str(), theme::UI, k.c.danger.fg)));
+    if !shown.skills.is_empty() {
+        sections.push(small(SKILLS));
+    }
+    sections.extend(shown.skills.iter().map(|skill| self::skill(skill, k, ask)));
     let title = "PieCrust가 덧붙인 설명";
     sections.push(section("own".into(), title.into(), k).child(paragraph(
         shown.own.as_str(),
@@ -76,6 +88,32 @@ fn sections(shown: &Instructions, k: &Kit) -> Vec<El> {
         k.c.text_base,
     )));
     sections
+}
+
+fn skill<S: 'static>(skill: &Skill, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
+    let muted = |words: String| paragraph(words, theme::SMALL, k.c.text_muted);
+    let key = format!("skill {:?} {}", skill.origin, skill.name.as_str());
+    let mut body = section(key, skill.title(), k).child(muted(skill.state().to_owned()));
+    let text = skill.text.as_str().trim_end();
+    if !text.is_empty() {
+        body = body.child(paragraph(text, theme::CODE, k.c.text_base));
+    }
+    if !skill.others.is_empty() {
+        let others: Vec<&str> = skill.others.iter().map(Text::as_str).collect();
+        body = body.child(muted(format!("함께 든 파일: {}", others.join(", "))));
+    }
+    if let Some((words, on)) = skill.offer() {
+        let name = skill.name.clone();
+        let label = format!("{} {words}", skill.name.as_str());
+        let press = button(words, k)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                ask(state, Request::Look(Ask::Skill(name.clone(), on)), tx);
+            })
+            .build(k)
+            .label(label);
+        body = body.child(row().child(press));
+    }
+    body
 }
 
 fn section(key: String, title: String, k: &Kit) -> El {

@@ -60,6 +60,7 @@ pub(crate) fn gather(
     last: &Path,
     environment: &Environment,
     commits_by: Option<&str>,
+    began: Option<&str>,
 ) -> (Instructions, String) {
     let looked = [
         (Origin::User, user_file(own_file)),
@@ -71,7 +72,7 @@ pub(crate) fn gather(
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let mut now = Last::default();
     let mut said = Instructions {
-        own: Text::new(&about(environment, commits_by)),
+        own: Text::new(&about(environment, commits_by, began)),
         ..Instructions::default()
     };
     let mut prompt = said.own.as_str().to_owned();
@@ -267,7 +268,13 @@ fn changed_lines(old: &str, new: &str) -> String {
 }
 
 /// What `PieCrust` says to the model about this session, from the rules that hold it.
-fn about(environment: &Environment, commits_by: Option<&str>) -> String {
+fn about(environment: &Environment, commits_by: Option<&str>, began: Option<&str>) -> String {
+    let began = began.map_or_else(String::new, |commit| {
+        format!(
+            "\n- This session began at commit {commit}. `git diff {commit}` shows what has changed \
+             since, committed or not; new files show in `git status`."
+        )
+    });
     // The name is the user's own setting, without what a commit cannot hold.
     let commits = commits_by.map_or_else(String::new, |name| {
         format!("\n- Your commits carry the user's git name, {name}. Do not set another author.")
@@ -303,7 +310,7 @@ user, and the connection waits for the answer.
 - For what the sandbox cannot do, such as docker, use the host_command tool. It asks every time.
 - An answer can take long. A refusal or no answer means no: do not ask for the same again.
 - {servers}
-- git LFS does not work here.{commits}{ports}
+- git LFS does not work here.{commits}{began}{ports}
 - A command that takes long, such as a build or a watcher, goes into the background with the \
 job_start tool. It ends with the session.",
         workspace = environment.workspace.as_str(),
@@ -321,9 +328,11 @@ mod tests {
     #[test]
     fn cp12_model_is_told_another_name_than_that_of_its_commits() {
         let environment = piecrust_testkit::fixtures::environment();
-        let said = about(&environment, Some("Kim"));
+        let said = about(&environment, Some("Kim"), Some("abc123"));
         assert!(said.contains("git name, Kim.") && said.contains("job_start"));
-        assert!(!about(&environment, None).contains("git name"));
+        assert!(said.contains("git diff abc123"));
+        let said = about(&environment, None, None);
+        assert!(!said.contains("git name") && !said.contains("began at"));
     }
 
     #[test]

@@ -5,10 +5,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_client::jobs::{Commands, Job, NOTE, State};
-use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
+use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
-use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::instructions::{
+    Change as Since, Instruction, Instructions, Origin, Skill, Trust,
+};
 use piecrust_protocol::{Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
@@ -202,7 +204,29 @@ pub fn instructions() -> Instructions {
                 )),
             ),
         ],
-        left_out: Vec::new(),
+        left_out: vec![Text::new("스킬 big: 파일이 64개보다 많아 주지 않았습니다")],
+        skills: vec![
+            Skill {
+                name: Text::new("release-notes"),
+                origin: Origin::User,
+                text: Text::default(),
+                others: Vec::new(),
+                hash: Text::new("1"),
+                given: true,
+                trust: Trust::On,
+            },
+            Skill {
+                name: Text::new("deploy"),
+                origin: Origin::Folder,
+                text: Text::new(
+                    "---\nname: deploy\ndescription: 이 저장소를 배포하기\n---\n\n`scripts/ship.sh`를 돌린다.\n",
+                ),
+                others: vec![Text::new("scripts/ship.sh")],
+                hash: Text::new("2"),
+                given: false,
+                trust: Trust::Off,
+            },
+        ],
     }
 }
 
@@ -497,9 +521,10 @@ pub fn status() -> Vec<Event> {
         id: Text::new(id),
         name: Text::new(name),
     };
-    let command = |name: &str, about: &str| Command {
+    let command = |name: &str, about: &str, origin| Command {
         name: Text::new(name),
         about: Text::new(about),
+        origin,
     };
     let models = vec![
         model("claude-haiku-4-5", "Claude Haiku 4.5"),
@@ -525,8 +550,21 @@ pub fn status() -> Vec<Event> {
             }),
         }),
         Report::Commands(vec![
-            command("review", "고친 내용을 살펴보기"),
-            command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
+            command(
+                "fix-tests",
+                "실패하는 테스트 고치기",
+                CommandOrigin::MyCommand,
+            ),
+            command(
+                "skill:release-notes",
+                "바뀐 점을 릴리스 노트로 정리하기",
+                CommandOrigin::MySkill,
+            ),
+            command(
+                "skill:deploy",
+                "이 저장소를 배포하기",
+                CommandOrigin::FolderSkill,
+            ),
         ]),
     ];
     reports.map(Event::Reported).to_vec()

@@ -51,8 +51,20 @@ impl Handle {
                 let read = beside(move || files.folders(&paths, READ_TIME)).await;
                 read.map_or_else(|why| Found::failed(ask, why), Found::Folders)
             }
-            // Read when the session began, so there is nothing to wait for.
-            Ask::Instructions => Found::Instructions(Ok(Box::new((*self.instructions).clone()))),
+            // Read when the session began. Only what the user has confirmed since may differ.
+            Ask::Instructions => {
+                let (files, shown) = (self.files.clone(), (*self.instructions).clone());
+                Found::Instructions(beside(move || Ok(Box::new(files.marked(shown)))).await)
+            }
+            Ask::Skill(name, on) => {
+                let (files, shown) = (self.files.clone(), (*self.instructions).clone());
+                let (name, on) = (name.clone(), *on);
+                let confirm = move || {
+                    files.confirm(&shown, &name, on)?;
+                    Ok(Box::new(files.marked(shown)))
+                };
+                Found::Instructions(beside(confirm).await)
+            }
             Ask::File(path) => {
                 let (files, wanted) = (self.files.clone(), path.clone());
                 let read = beside(move || files.file(&wanted, READ_TIME)).await;

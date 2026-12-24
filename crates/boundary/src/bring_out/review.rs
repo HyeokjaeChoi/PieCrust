@@ -27,6 +27,7 @@ use super::{Session, collect, problem};
 use crate::files::{Files, closed_because};
 use crate::repository::write_whole;
 
+const UNREAD: &str = "파일을 읽지 못했습니다";
 /// What the copies of one session may take, and how long they are kept.
 const MOST_BYTES: u64 = 64 << 20;
 const MOST: usize = 100;
@@ -243,22 +244,45 @@ impl Files {
     }
 
     /// The whole file as it is now.
-    fn state(&self, path: &FilePath, until: Instant) -> Result<State, String> {
-        if closes(path.as_str(), &self.denied) {
-            return Err(closed_because(b"1").as_str().to_owned());
-        }
-        let arguments = ["whole", path.as_str()];
-        let running = read_files(&self.work(), &self.developer_dir, &self.helper, &arguments);
-        let running = running.map_err(problem)?;
+    pub(crate) fn state(&self, path: &FilePath, until: Instant) -> Result<State, String> {
         let limit = MAX_CHANGED as u64 + 64;
-        let (_, answer) = collect(running, Vec::new(), limit, until).map_err(problem)?;
-        match answer.strip_prefix(b"!") {
-            Some(why) => Err(refusal(why.strip_suffix(b"\0").unwrap_or(why))),
-            None => {
-                let state = decode_state(&answer).filter(|(_, rest)| rest.is_empty());
-                Ok(state.ok_or("파일을 읽지 못했습니다")?.0)
+        let states = self.states(std::slice::from_ref(path), limit, until);
+        let state = states.map_err(problem)?.pop();
+        state.unwrap_or_else(|| Err(UNREAD.to_owned()))
+    }
+
+    /// All of each file as it is now, one answer for each, read by one program. The answer is
+    /// [`io::ErrorKind::FileTooLarge`] if it would be longer than `limit`.
+    pub(crate) fn states(
+        &self,
+        paths: &[FilePath],
+        limit: u64,
+        until: Instant,
+    ) -> io::Result<Vec<Result<State, String>>> {
+        let shut = |path: &FilePath| closes(path.as_str(), &self.denied);
+        let open = paths
+            .iter()
+            .filter(|path| !shut(path))
+            .map(FilePath::as_str);
+        let arguments: Vec<&str> = std::iter::once("whole").chain(open).collect();
+        let running = read_files(&self.work(), &self.developer_dir, &self.helper, &arguments)?;
+        let (_, answer) = collect(running, Vec::new(), limit, until)?;
+        let mut rest = answer.as_slice();
+        let mut next = |path: &FilePath| {
+            if shut(path) {
+                return Err(closed_because(b"1").as_str().to_owned());
             }
-        }
+            if let Some(said) = rest.strip_prefix(b"!") {
+                let end = said.iter().position(|byte| *byte == 0).ok_or(UNREAD)?;
+                let (why, after) = said.split_at_checked(end).ok_or(UNREAD)?;
+                rest = after.get(1..).ok_or(UNREAD)?;
+                return Err(refusal(why));
+            }
+            let (state, after) = decode_state(rest).ok_or(UNREAD)?;
+            rest = after;
+            Ok(state)
+        };
+        Ok(paths.iter().map(&mut next).collect())
     }
 
     fn put(&self, path: &FilePath, old: &State, new: &State, until: Instant) -> Result<(), Unput> {

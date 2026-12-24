@@ -2,7 +2,7 @@
 
 use piecrust_core::Text;
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Report, Retry, Usage,
+    Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Report, Retry, Usage,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -77,6 +77,7 @@ pub(crate) fn answer(command: &str, data: Option<&RawValue>) -> Result<Option<Re
             let commands = commands.map(|command| Command {
                 name: Text::new(&command.name),
                 about: Text::new(&command.description),
+                origin: command.origin(),
             });
             Report::Commands(commands.collect())
         }
@@ -196,6 +197,30 @@ struct PiCommand {
     name: String,
     #[serde(default)]
     description: String,
+    #[serde(default, rename = "sourceInfo")]
+    source_info: SourceInfo,
+}
+
+#[derive(Default, Deserialize)]
+struct SourceInfo {
+    #[serde(default)]
+    path: String,
+}
+
+impl PiCommand {
+    /// The folders into which the session process copies what the user and the workspace have.
+    fn origin(&self) -> CommandOrigin {
+        let in_folder = |folder| self.source_info.path.contains(folder);
+        if in_folder("/ro/commands/") {
+            CommandOrigin::MyCommand
+        } else if in_folder("/ro/skills/own/") {
+            CommandOrigin::MySkill
+        } else if in_folder("/ro/skills/folder/") {
+            CommandOrigin::FolderSkill
+        } else {
+            CommandOrigin::Harness
+        }
+    }
 }
 
 #[derive(Deserialize)]

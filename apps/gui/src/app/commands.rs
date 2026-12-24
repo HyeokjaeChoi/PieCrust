@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use piecrust_client::Command;
+use piecrust_client::{Command, slash};
 use piecrust_core::status::Order;
 
 use super::panels::Panel;
@@ -29,6 +29,16 @@ const COMMANDS: &[Entry] = &[
         names: ["대화 압축", "compact"],
         key: None,
         does: |app, tx| app.ask(Request::Send(Command::Order(Order::Compact)), tx),
+    },
+    Entry {
+        names: ["검토", "review"],
+        key: None,
+        does: |app, tx| app.ask(Request::Send(Command::Submit(slash::REVIEW.to_owned())), tx),
+    },
+    Entry {
+        names: ["지침 초안", "init"],
+        key: None,
+        does: |app, tx| app.ask(Request::Send(Command::Submit(slash::INIT.to_owned())), tx),
     },
     Entry {
         names: ["계획", "plan"],

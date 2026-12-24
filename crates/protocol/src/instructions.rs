@@ -13,6 +13,69 @@ pub struct Instructions {
     pub files: Vec<Instruction>,
     /// Why a file that is there was not given to the model, one sentence each.
     pub left_out: Vec<Text>,
+    /// The user's own skills and those of the workspace.
+    #[serde(default)]
+    pub skills: Vec<Skill>,
+}
+
+/// A folder with a `SKILL.md`, as it was when the session began.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Skill {
+    /// The name of its folder.
+    pub name: Text,
+    pub origin: Origin,
+    /// Its `SKILL.md`, for one of the workspace, which the user reads before confirming it.
+    pub text: Text,
+    /// Its other files, likewise.
+    pub others: Vec<Text>,
+    /// Of all that is in it. A yes counts for exactly this.
+    pub hash: Text,
+    /// The model of this session has it.
+    pub given: bool,
+    /// What a session that starts now does with it.
+    pub trust: Trust,
+}
+
+/// What the user has said about a skill of the workspace. The user's own are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trust {
+    On,
+    Off,
+    /// The user has confirmed it, and it is another one since.
+    Changed,
+}
+
+impl Skill {
+    /// The name and where it is from.
+    pub fn title(&self) -> String {
+        let origin = match self.origin {
+            Origin::User => "내 스킬",
+            Origin::Folder => "이 폴더의 스킬",
+        };
+        format!("{} · {origin}", self.name.as_str())
+    }
+
+    /// In a few words whether the model has it, and what comes next.
+    pub fn state(&self) -> &'static str {
+        match (self.trust, self.given) {
+            (Trust::On, true) => "켜짐",
+            (Trust::On, false) => "켜짐. 다음 세션부터 씁니다",
+            (Trust::Off, true) => "꺼짐. 이 세션은 아직 씁니다",
+            (Trust::Off, false) => "꺼짐",
+            (Trust::Changed, _) => "확인한 뒤에 바뀌어 꺼졌습니다",
+        }
+    }
+
+    /// What the user can say about it now: the words of the button, and whether it turns it on.
+    pub fn offer(&self) -> Option<(&'static str, bool)> {
+        match (self.origin, self.trust) {
+            (Origin::User, _) => None,
+            (Origin::Folder, Trust::On) => Some(("끄기", false)),
+            (Origin::Folder, Trust::Off) => Some(("켜기", true)),
+            (Origin::Folder, Trust::Changed) => Some(("확인하고 켜기", true)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,12 +141,25 @@ impl Instructions {
     pub fn announcement(&self) -> Option<String> {
         let changed = self.files.iter().filter(|file| file.change != Change::Same);
         let changed: Vec<String> = changed.map(Instruction::title).collect();
-        (!changed.is_empty()).then(|| {
+        let changed = (!changed.is_empty()).then(|| {
             format!(
                 "지난 세션 뒤에 지침이 바뀌었습니다: {}. '지침과 기억'에서 볼 수 있습니다.",
                 changed.join(", ")
             )
-        })
+        });
+        let skills = self
+            .skills
+            .iter()
+            .filter(|skill| skill.trust == Trust::Changed);
+        let skills: Vec<&str> = skills.map(|skill| skill.name.as_str()).collect();
+        let skills = (!skills.is_empty()).then(|| {
+            format!(
+                "이 폴더의 스킬이 확인한 뒤에 바뀌어 껐습니다: {}. '지침과 기억'에서 다시 확인하세요.",
+                skills.join(", ")
+            )
+        });
+        let lines: Vec<String> = changed.into_iter().chain(skills).collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 }
 
@@ -120,7 +196,47 @@ mod tests {
         }
         let said = shown.announcement().unwrap();
         assert!(said.contains("CLAUDE.md · 이 폴더"), "{said}");
+        assert!(!said.contains("스킬"), "{said}");
         assert!(!said.contains("내 전역"), "{said}");
         assert_eq!(shown.files.first().unwrap().title(), "AGENTS.md · 내 전역");
+    }
+
+    #[test]
+    fn cp12_changed_skill_is_turned_off_without_a_word() {
+        let skill = |origin, trust, given| Skill {
+            name: Text::new("deploy"),
+            origin,
+            text: Text::default(),
+            others: Vec::new(),
+            hash: Text::default(),
+            given,
+            trust,
+        };
+        let shown = Instructions {
+            skills: vec![skill(Origin::Folder, Trust::Changed, false)],
+            ..Instructions::default()
+        };
+        assert!(shown.announcement().unwrap().contains("deploy"));
+        // The words say what the model has now, which may not be what comes next.
+        for (origin, trust, given, state, offer) in [
+            (Origin::User, Trust::On, true, "켜짐", None),
+            (Origin::Folder, Trust::On, true, "켜짐", Some(false)),
+            (
+                Origin::Folder,
+                Trust::On,
+                false,
+                "다음 세션부터",
+                Some(false),
+            ),
+            (Origin::Folder, Trust::Off, true, "아직 씁니다", Some(true)),
+            (Origin::Folder, Trust::Off, false, "꺼짐", Some(true)),
+            (Origin::Folder, Trust::Changed, false, "바뀌어", Some(true)),
+        ] {
+            let skill = skill(origin, trust, given);
+            assert!(skill.state().contains(state), "{}", skill.state());
+            assert_eq!(skill.offer().map(|(_, on)| on), offer);
+        }
+        let title = skill(Origin::Folder, Trust::Off, false).title();
+        assert_eq!(title, "deploy · 이 폴더의 스킬");
     }
 }

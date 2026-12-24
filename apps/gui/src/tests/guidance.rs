@@ -1,5 +1,7 @@
 //! Plan mode, the list of steps and the instructions.
 
+use piecrust_client::slash;
+use piecrust_core::Text;
 use piecrust_core::status::Order;
 use piecrust_testkit::replay::found;
 
@@ -84,5 +86,44 @@ fn cp12_gui_instructions_are_not_shown_as_the_model_got_them() {
         ] {
             assert!(ui.shows(text), "{text}");
         }
+    }
+}
+
+#[test]
+fn cp12_gui_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::new(size);
+        shortcut(&mut ui, 'i');
+        ui.update(Update::Found(Ask::Instructions, found(&Ask::Instructions)));
+        for text in [
+            "release-notes · 내 스킬",
+            "deploy · 이 폴더의 스킬",
+            "`scripts/ship.sh`를 돌린다.",
+            "함께 든 파일: scripts/ship.sh",
+        ] {
+            assert!(ui.shows(text), "{text}");
+        }
+    }
+    let mut ui = Ui::new(WIDE);
+    shortcut(&mut ui, 'i');
+    ui.update(Update::Found(Ask::Instructions, found(&Ask::Instructions)));
+    drop(ui.sent());
+    ui.click("button", "deploy 켜기");
+    let yes = Ask::Skill(Text::new("deploy"), true);
+    assert!(ui.sent().contains(&Command::Ask(yes)));
+}
+
+#[test]
+fn cp12_gui_menu_hides_who_wrote_a_command_or_review_is_not_sent() {
+    let mut ui = Ui::after(USUAL, fixtures::status());
+    ui.write("/s");
+    for text in ["내 스킬. ", "이 폴더의 스킬. "] {
+        assert!(ui.shows(text), "{text}");
+    }
+    for (written, prompt) in [("/review", slash::REVIEW), ("/지침 초안", slash::INIT)] {
+        let mut ui = Ui::new(USUAL);
+        ui.write(written);
+        ui.press(Key::Enter);
+        assert_eq!(ui.sent(), [Command::Submit(prompt.to_owned())]);
     }
 }
