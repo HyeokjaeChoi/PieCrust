@@ -1039,3 +1039,7 @@ M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이�
 | CP-04 | `cp04_deleted_session_is_kept_open_or_another_one_is_left` | all |
 | CP-04 | `cp04_session_that_was_deleted_stays_on_the_screen` | all |
 | CP-04 | `cp04_gui_session_that_was_deleted_stays_on_the_screen` | all |
+| CP-02 | `cp02_headless_run_carries_out_what_nobody_approved` | macos |
+| CP-08 | `cp08_headless_run_that_is_stopped_leaves_something_running` | macos |
+| CP-08 | `cp08_headless_run_goes_on_past_its_limit_of_time_or_cost` | macos |
+| CP-12 | `cp12_headless_run_does_not_give_the_answer_or_go_on_with_the_conversation` | macos |
