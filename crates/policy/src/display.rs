@@ -186,7 +186,8 @@ fn is_invisible(c: char) -> bool {
 
 /// Whether it is drawn as a part of the character before it, and not as one of its own.
 pub fn joins(c: char) -> bool {
-    is_mark(c) || is_form_selector(c)
+    // The Thai and Lao AM have a ring that sits on the letter, and Unicode calls them letters.
+    is_mark(c) || is_form_selector(c) || matches!(c, '\u{e33}' | '\u{eb3}')
 }
 
 /// Also the vowels and finals of decomposed Hangul, which join the letter before them.

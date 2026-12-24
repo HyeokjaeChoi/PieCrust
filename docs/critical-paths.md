@@ -1494,3 +1494,7 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-03 | `cp03_event_is_cut_or_joined_wrongly` | all |
 | CP-20 | `cp20_answer_to_initialize_is_not_constant` | all |
 | CP-12 | `cp12_mcp_server_is_not_understood` | all |
+| CP-02 | `cp02_cancellation_ahead_of_its_call_is_forgotten_or_ends_another` | all |
+| CP-06 | `cp06_mcp_token_is_sent_after_the_end_of_the_proxy` | all |
+| CP-11 | `cp11_long_number_in_an_mcp_argument_leaves_its_line_without_a_sign` | all |
+| CP-11 | `cp11_gui_wraps_a_line_of_an_mcp_argument` | all |

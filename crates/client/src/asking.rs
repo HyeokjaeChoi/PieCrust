@@ -285,6 +285,16 @@ const DEEPEST: usize = 8;
 const COLUMNS: usize = 42;
 const ARROW: &str = "↳ ";
 
+/// The columns that it takes at most. Only a few are drawn wider than two letters.
+fn width(c: char) -> usize {
+    match c {
+        // Whole phrases as one sign, the longest dashes, and cuneiform.
+        '\u{fdf0}'..='\u{fdff}' | '\u{2e3a}' | '\u{2e3b}' | '\u{12000}'..='\u{1254f}' => 10,
+        _ if c.is_ascii() || joins(c) => 1,
+        _ => 2,
+    }
+}
+
 /// Breaks JSON that has no space between its parts into lines. The values of all parts together
 /// are the text, to the last character.
 ///
@@ -302,7 +312,7 @@ fn json_lines(text: &str) -> Vec<Line> {
     let mut rest = text.chars().peekable();
     while let Some(one) = rest.next() {
         value.push(one);
-        columns += if one.is_ascii() || joins(one) { 1 } else { 2 };
+        columns += width(one);
         let next = rest.peek().copied();
         let room = COLUMNS - depth.min(DEEPEST) * LEVEL;
         let (mut ends, mut inside) = (false, false);
@@ -322,7 +332,7 @@ fn json_lines(text: &str) -> Vec<Line> {
             // Not before a mark that belongs to the sign in front of it, unless there are more than
             // a sign can have.
             let whole = !next.is_some_and(joins) || columns >= room + MAX_MARKS;
-            ends |= columns >= room && escape == 0 && whole;
+            ends |= columns + next.map_or(0, width) > room && escape == 0 && whole;
             inside = true;
         } else {
             let closes = matches!(next, Some('}' | ']'));
@@ -735,7 +745,13 @@ mod tests {
 
         // A long one goes on in lines that every UI has room for, and no sign of it is cut apart.
         let signs = ["a", "가", "e\u{301}", r"\u202e", r"\\", r#"\""#];
-        let others = ["я", "α", "ก", "ا", "ａ", "\u{2ba}", "😀"];
+        let others = ["я", "α", "กำ", "ا", "ａ", "\u{2ba}", "😀"];
+        // Four of them fill a line.
+        let (lines, _) = drawn(&format!(r#"{{"a":"{}"}}"#, "\u{fdfd}".repeat(40)));
+        assert_eq!(
+            lines.get(2).unwrap(),
+            "  ↳ \u{fdfd}\u{fdfd}\u{fdfd}\u{fdfd}"
+        );
         // No sign can have as many marks as these are.
         let marks = ["\u{301}", "\u{200d}", "\u{fe0f}"];
         for part in signs.into_iter().chain(others).chain(marks) {
