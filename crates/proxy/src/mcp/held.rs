@@ -60,15 +60,20 @@ impl Caller {
         let _gone = self.0.try_send(result);
     }
 
-    /// The same in words for the model.
+    /// Tells that the call was not sent, and why.
     pub fn refuse(&self, reason: &str) {
-        self.tell(refusal(reason));
+        self.tell(not_sent(reason));
     }
 }
 
 type Told = mpsc::Receiver<String>;
 
 impl<T> HeldCall<T> {
+    /// Whether the server gets the user's token with it.
+    pub fn uses_token(&self) -> bool {
+        self.server.remote.token
+    }
+
     /// `None` if there are too many already.
     pub(super) fn new(
         shared: &Arc<Shared>,

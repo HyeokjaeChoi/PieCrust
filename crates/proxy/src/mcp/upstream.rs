@@ -325,12 +325,12 @@ fn is_visible(value: &[u8]) -> bool {
     (1..=MAX_VALUE).contains(&value.len()) && value.iter().all(u8::is_ascii_graphic)
 }
 
-/// The value of the header, if the server gets a token. An error has a text for the user, and one
-/// for the model.
+/// The value of the header, if the server gets a token. An error says what is known of the token
+/// now, and has a text for the user and one for the model.
 async fn authorization(
     shared: &Shared,
     server: &Server,
-) -> Result<Option<HeaderValue>, (&'static str, &'static str)> {
+) -> Result<Option<HeaderValue>, (Token, &'static str, &'static str)> {
     if !server.remote.token {
         return Ok(None);
     }
@@ -339,17 +339,18 @@ async fn authorization(
         Ok(Ok(Some(token))) => token,
         Ok(Ok(None)) => {
             let model = "the user has stored no token for this server";
-            return Err(("이 서버의 token이 없습니다", model));
+            return Err((Token::Missing, "이 서버의 token이 없습니다", model));
         }
         Ok(Err(_)) | Err(_) => {
             let model = "the token for this server could not be read";
-            return Err(("이 서버의 token을 읽지 못했습니다", model));
+            return Err((Token::NotRead, "이 서버의 token을 읽지 못했습니다", model));
         }
     };
     let bearer: SecretString = format!("Bearer {}", token.expose_secret()).into();
     let value = HeaderValue::from_str(bearer.expose_secret()).ok();
     let visible = is_visible(token.expose_secret().as_bytes());
     let mut value = value.filter(|_| visible).ok_or((
+        Token::Stored,
         "저장된 token에 쓸 수 없는 글자가 있거나 너무 깁니다",
         "the token for this server cannot be used",
     ))?;
@@ -362,8 +363,8 @@ async fn authorization(
 pub(super) async fn list(shared: &Shared, server: &Server) -> Result<Tools, String> {
     let authorization = match authorization(shared, server).await {
         Ok(authorization) => authorization,
-        Err((user, model)) => {
-            server.known().token = Token::Missing;
+        Err((token, user, model)) => {
+            server.known().token = token;
             server.failed(user);
             return Err(model.to_owned());
         }
