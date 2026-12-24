@@ -147,7 +147,10 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
         min_size: Some(SMALLEST),
         fonts: FONTS,
         families: FAMILIES,
-        setup: Some(|app: &mut App, waker| app.inbox.open(waker)),
+        setup: Some(|app: &mut App, waker| {
+            app.chat.decodes(waker.clone());
+            app.inbox.open(waker);
+        }),
         poll: Some(App::poll),
         on_key: Some(App::key),
         ..AppSpec::without_init("PieCrust", WINDOW, ui::view)
@@ -186,6 +189,10 @@ impl App {
         }
         changed |= self.beside.follow();
         changed |= panels::tick(self, now, tx);
+        if let Some(ask) = self.chat.asks() {
+            changed = true;
+            self.look(ask);
+        }
         self.chat.tick(now, tx) || changed
     }
 
@@ -257,13 +264,13 @@ impl App {
                 self.chat.say(jobs::NOT_STOPPED);
             }
             Update::Returned(prompt) => {
-                self.chat.returned(&prompt);
+                self.chat.refused(&prompt);
                 self.chat.tell(Text::new(
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
             Update::Found(ask, found) => {
-                self.beside.arrived(found);
+                self.found(found);
                 // The workspace is another one now.
                 if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
                     self.read_again();
@@ -513,7 +520,16 @@ impl App {
     }
 
     fn send(&mut self, command: Command, tx: &mut Tx) {
-        let prompt = matches!(command, Command::Submit(_));
+        let prompt = matches!(
+            command,
+            Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }
+        );
+        // A choice that was clicked leaves what is written.
+        // So does a command: the files stay with the next message.
+        let answers = matches!(
+            &command,
+            Command::Reply { answer: Some(answer), .. } if self.chat.is_written(answer)
+        ) || matches!(command, Command::Shell(_));
         let sent = match command {
             Command::Open(Open::Existing(id))
                 if self.desk.state() == State::Attached
@@ -546,7 +562,11 @@ impl App {
             Command::Order(order) => self.desk.order(self.chat.session(), order),
             command => self.desk.send(command),
         };
-        if self.sent(sent) && prompt {
+        let sent = self.sent(sent);
+        if sent && answers {
+            self.chat.answered();
+        }
+        if sent && prompt {
             self.chat.sent();
             // The button may have it.
             chat::focus(tx);
@@ -632,9 +652,18 @@ impl App {
     fn look(&mut self, ask: Ask) -> bool {
         let sent = self.desk.send(Command::Ask(ask.clone()));
         if let Err(why) = sent {
-            self.beside.arrived(Found::failed(&ask, Text::new(why)));
+            self.found(Found::failed(&ask, Text::new(why)));
         }
         sent.is_ok()
+    }
+
+    fn found(&mut self, found: Found) {
+        if let Found::Files(files) = &found
+            && self.chat.waits_for_files()
+        {
+            self.chat.files_arrived(files.clone());
+        }
+        self.beside.arrived(found);
     }
 
     /// What the open panel on the right shows, and what the icons there say.

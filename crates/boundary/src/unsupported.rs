@@ -75,6 +75,20 @@ impl Files {
     }
 }
 
+/// Never made without a sandbox.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Attachments {
+    never: Infallible,
+}
+
+#[cfg(not(unix))]
+impl Attachments {
+    pub fn keep(&self, _name: &str, _bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+        match self.never {}
+    }
+}
+
 /// Never made on this system.
 #[derive(Debug)]
 pub struct Started {
@@ -134,6 +148,10 @@ impl Started {
     }
 
     pub fn surroundings(&self) -> Surroundings {
+        match self.never {}
+    }
+
+    pub fn attachments(&self) -> crate::Attachments {
         match self.never {}
     }
 

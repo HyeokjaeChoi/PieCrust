@@ -48,6 +48,8 @@ const fn key(
 }
 
 pub(crate) const ENTER: Key = key("Enter", "보내기", &[(KeyCode::Enter, NONE)]);
+/// Only while a run goes on: what is written reaches the agent before its next step.
+pub(crate) const STEER: Key = key("Tab", "지금 방향 바꾸기", &[(KeyCode::Tab, NONE)]);
 /// Most terminals send plain Enter for Shift+Enter. Ctrl+J works in all of them.
 pub(crate) const NEWLINE: Key = key(
     "Ctrl+J",
