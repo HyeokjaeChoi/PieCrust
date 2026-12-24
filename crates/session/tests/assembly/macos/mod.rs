@@ -18,6 +18,7 @@ mod host_command;
 mod kept;
 mod program;
 mod push;
+mod review;
 mod served;
 mod ui;
 
@@ -75,6 +76,8 @@ tests! {
         cp12_diff_goes_to_another_ui_or_never_comes
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
+    review:
+        cp04_discard_through_a_session_changes_something_else;
     cp15:
         cp15_environment_differs_from_the_session_or_names_a_secret;
     files:
@@ -201,7 +204,7 @@ pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
-        ["try" | "watch" | "host" | "read", ..] => return piecrust_sandbox::inside(),
+        ["try" | "watch" | "host" | "read" | "put", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
         ["serve", ..] | ["--list" | "--kept"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {

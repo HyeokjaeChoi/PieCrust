@@ -13,6 +13,7 @@ use piecrust_core::{
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -478,6 +479,22 @@ fn git() -> Git {
     }
 }
 
+fn hunk() -> Hunk {
+    Hunk {
+        old: (1, 2),
+        new: (1, 0),
+    }
+}
+
+fn discard(hunk: Option<Hunk>) -> Discard {
+    Discard {
+        path: path("d/가"),
+        blobs: Some(("00".into(), "0a".into())),
+        mode: Some(0o100_755),
+        hunk,
+    }
+}
+
 fn hello() -> Hello {
     Hello {
         protocol: 7,
@@ -523,6 +540,10 @@ fn cp11_message_changes_without_a_new_version() {
         answer(0, Answer::Deny),
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
+        ToSession::Ask(Ask::Review(Review::Discarded)),
+        ToSession::Ask(Ask::Review(Review::Discard(discard(None)))),
+        ToSession::Ask(Ask::Review(Review::Discard(discard(Some(hunk()))))),
+        ToSession::Ask(Ask::Review(Review::Undo(3))),
     ];
     let changes = |cut| {
         let diff = Text::new("+가\n");
@@ -561,6 +582,14 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
     to_ui.push(failed(Ask::Git));
+    let discarded = Discarded {
+        id: 3,
+        path: path("d/가"),
+        hunk: Some(hunk()),
+    };
+    let asked = Ask::Review(Review::Discarded);
+    to_ui.push(found(asked.clone(), Found::Review(Ok(vec![discarded]))));
+    to_ui.push(failed(asked));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -568,6 +597,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Review(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -579,6 +609,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Review(_) => {}
             },
         }
     }

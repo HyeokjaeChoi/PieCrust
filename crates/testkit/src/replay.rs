@@ -474,6 +474,7 @@ pub fn found(ask: &Ask) -> Found {
         }
         Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
         Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
+        Ask::Review(_) => Found::Review(Ok(Vec::new())),
     }
 }
 

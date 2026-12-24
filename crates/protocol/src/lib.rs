@@ -57,6 +57,7 @@ mod frame;
 pub mod git;
 mod kept;
 mod places;
+pub mod review;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};

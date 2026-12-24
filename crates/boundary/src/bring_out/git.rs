@@ -389,7 +389,7 @@ fn apart(track: &str) -> Option<(u32, u32)> {
 }
 
 /// One line for a screen: what would begin another one shows as `␊`.
-fn line(words: &str) -> Text {
+pub(super) fn line(words: &str) -> Text {
     let mut letters = words.chars();
     let mut short: String = letters.by_ref().take(LINE).collect();
     if letters.next().is_some() {

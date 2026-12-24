@@ -212,6 +212,9 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         git_token,
         outside,
     } = start;
+    // Beside what is kept of the session, so it goes with it.
+    let copies = record.as_deref().and_then(Path::parent);
+    let copies = copies.map(|session| session.join("discarded"));
 
     let own = Own {
         private,
@@ -266,6 +269,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         denied: denied_in(&inputs.workspace, &policy),
         developer_dir: inputs.developer_dir.clone(),
         helper: inputs.helper.clone(),
+        copies,
     };
     let policy = Arc::new(Mutex::new(policy));
     let surroundings = Surroundings {
