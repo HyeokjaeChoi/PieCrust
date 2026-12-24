@@ -121,6 +121,6 @@ mod tests {
         let said = shown.announcement().unwrap();
         assert!(said.contains("CLAUDE.md · 이 폴더"), "{said}");
         assert!(!said.contains("내 전역"), "{said}");
-        assert_eq!(shown.files[0].title(), "AGENTS.md · 내 전역");
+        assert_eq!(shown.files.first().unwrap().title(), "AGENTS.md · 내 전역");
     }
 }
