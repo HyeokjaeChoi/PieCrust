@@ -276,7 +276,7 @@ pub(crate) fn left_by(run_dir: &Path, record: &Path) -> io::Result<Vec<PathBuf>>
 }
 
 /// Whether PieCrust gives such names to the directories of sessions. Nothing else is removed.
-fn is_session(path: &Path) -> bool {
+pub(crate) fn is_session(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().as_encoded_bytes();
     let digit = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     name.len() == 16 && name.iter().all(digit)

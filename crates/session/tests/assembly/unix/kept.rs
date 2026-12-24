@@ -266,8 +266,18 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
     let id = SessionId::new(4);
     let folder = home.folder(&id);
     let deleted = folder.with_extension("deleted");
-    for at in [At::Begin, At::Renamed, At::Renamed, At::Emptied] {
+    let mut cut = 0;
+    let renamed = std::iter::repeat_with(|| At::Renamed).take(50);
+    for at in [At::Begin, At::Emptied].into_iter().chain(renamed) {
         let left = home.made_up(&id)?;
+        if matches!(at, At::Renamed) {
+            // So that the middle lasts longer.
+            let many = left.join("tmp/many");
+            fs::create_dir(&many).map_err(said)?;
+            for file in 0..2000 {
+                fs::write(many.join(file.to_string()), "").map_err(said)?;
+            }
+        }
         let before = tree(&folder)?;
         let mut deleting = home.start_to(&Kept::Delete {
             id: id.clone(),
@@ -275,7 +285,7 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
         })?;
         let there = || match at {
             At::Begin => true,
-            At::Renamed => deleted.exists(),
+            At::Renamed => !folder.exists(),
             At::Emptied => !left.exists(),
         };
         let until = Instant::now() + PATIENCE;
@@ -291,9 +301,8 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
         } else {
             same("listed", home.listed()?, vec![])?;
         }
-        if matches!(at, At::Renamed) {
-            check(deleted.exists(), "it was not in the middle", &deleted)?;
-        }
+        // The kill may come when all is done already.
+        cut += usize::from(matches!(at, At::Renamed) && deleted.exists());
         // The next one finishes it, if it had begun.
         let next = home.keep(Kept::Delete {
             id: id.clone(),
@@ -305,7 +314,11 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
         let mut rest = entries(home.places.running())?;
         rest.retain(|file| *file != left.with_extension("lock"));
         same("run directory", rest, vec![])?;
+        if cut == 2 {
+            break;
+        }
     }
+    same("times that it was cut in the middle", cut, 2)?;
     // So does the start of any session, before it takes the rest for commits to bring out.
     let left = home.made_up(&id)?;
     fs::rename(&folder, &deleted).map_err(said)?;

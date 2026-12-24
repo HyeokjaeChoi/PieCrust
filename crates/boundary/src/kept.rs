@@ -25,12 +25,16 @@ use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
 
 use crate::bring_out;
 use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
-use crate::run_dir::{Directory, is_directory, left_by, locked};
-use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, replace};
+use crate::run_dir::{Directory, is_directory, is_session, left_by, locked};
+use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, replace, small_text};
 use crate::{Commits, Left, Programs};
 
 /// What a deleted session is called after its id until all of it is gone.
 const DELETED: &str = "deleted";
+/// Names the run directories of a session that is being deleted, one in each line.
+const RUN: &str = "left";
+/// Some bytes for each, and there are few.
+const MAX_RUN: u64 = 4096;
 /// Somebody who makes the list holds each lock for a moment.
 const TRIES: u32 = 20;
 const TRY_AGAIN: Duration = Duration::from_millis(20);
@@ -134,7 +138,10 @@ pub fn finish_deletions(places: &Places) -> Vec<String> {
         if let Ok(_lock) = take_lock(&deleted)
             && let Ok(record) = record_of(places, &id)
             && let Ok(left) = left_by(places.running(), &record)
-            && let Ok(left) = left.into_iter().map(Directory::unless_locked).collect()
+            && let Ok(left) = with_named(left, places, &deleted)
+                .into_iter()
+                .map(Directory::unless_locked)
+                .collect()
         {
             lines.extend(remove(places, &id, &deleted, left));
         }
@@ -142,11 +149,34 @@ pub fn finish_deletions(places: &Places) -> Vec<String> {
     lines
 }
 
+/// Those found by their notes, and those that the deletion has named: a note may be gone already.
+fn with_named(mut left: Vec<PathBuf>, places: &Places, deleted: &Path) -> Vec<PathBuf> {
+    let Ok(run_dir) = fs::canonicalize(places.running()) else {
+        return left;
+    };
+    let names = small_text(&deleted.join(RUN), MAX_RUN).unwrap_or_default();
+    for name in names.lines() {
+        let path = run_dir.join(name);
+        let one = !name.contains('/') && is_session(&path) && is_directory(&path);
+        if one && !left.contains(&path) {
+            left.push(path);
+        }
+    }
+    left
+}
+
 /// Removes all that is left of a deleted session. The caller holds its lock.
 fn remove(places: &Places, id: &SessionId, deleted: &Path, left: Vec<Directory>) -> Vec<String> {
     let mut all_gone = true;
     let mut lines = Vec::new();
     let until = Instant::now() + SWEEP_PATIENCE;
+    // A directory's own note goes with the rest of it, so they are named first. A failure does no
+    // harm here: nothing of them is gone yet, and what has found them still does.
+    let names: String = left
+        .iter()
+        .filter_map(|left| Some(format!("{}\n", left.path.file_name()?.to_str()?)))
+        .collect();
+    drop(replace(&deleted.join(RUN), &mut names.as_bytes()));
     for directory in left {
         // First, so that no later start brings into the user's repository what the user has
         // deleted.
