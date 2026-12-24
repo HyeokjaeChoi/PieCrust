@@ -15,3 +15,5 @@ LLM 키와 git token을 macOS Keychain, Windows Credential Manager, Linux Secret
 - 그 파일은 `~/.local/share/piecrust/`에 자격 증명의 이름으로 있다. LLM 키는 `anthropic-api-key`, git token은 `github-token`이다. 정책 파일과 같은 PieCrust의 디렉터리라서 샌드박스에 열리지 않고, 워크스페이스나 정책이 그곳을 열면 시작을 거부한다. PieCrust는 이 파일을 만들지 않는다. 사용자가 만들고, 안내문이 키가 평문으로 남는다고 알린다.
 - 파일은 사용자의 것이고 mode가 0600이어야 하며, 디렉터리도 사용자의 것이고 0700이어야 한다. 둘 중 하나라도 symlink이거나 조건에 맞지 않으면 시작을 거부한다. 연 파일로 판단하므로 확인한 뒤에 바뀌지 않는다.
 - git token도 Linux에서는 같은 함수로 같은 순서를 따른다. 없으면 그렇다고 답하고 세션은 계속된다. 있는데 쓸 수 없거나 `secret-tool`이 시간 안에 끝나지 않으면 첫 fetch나 push가 그 까닭을 대며 실패한다. 잠긴 저장소와 빈 저장소를 같은 것으로 보면 사용자가 고칠 것을 알 수 없다. `secret-tool lookup`은 항목이 없을 때도, 사용자가 잠금을 풀지 않았을 때도 말없이 끝난다. 그래서 잠금을 풀지 않는 `secret-tool search`로 한 번 더 묻는다. 2026-12-24에 Ubuntu 26.04의 GNOME Keyring으로 확인했다. 비었을 때와 잠겼을 때 `lookup`은 똑같이 코드 1과 빈 출력으로 끝나고, `search`는 잠긴 항목의 이름을 보여 준다.
+- MCP 서버의 token도 같은 곳에 있다. 서버의 이름이 아니라 주소에 묶는다([ADR 0011](0011-mcp-servers.md)).
+- 로그인(OAuth)으로 받은 token은 세션 프로세스가 쓰기도 한다([ADR 0014](0014-mcp-sign-in.md)).

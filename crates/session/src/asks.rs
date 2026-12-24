@@ -42,6 +42,10 @@ impl Handle {
                 let (files, asked) = (self.files.clone(), asked.clone());
                 Found::Review(beside(move || files.review(&asked, LOOK_TIME)).await)
             }
+            Ask::Mcp => {
+                let surroundings = self.surroundings.clone();
+                Found::Mcp(beside(move || Ok(Box::new(surroundings.mcp()))).await)
+            }
             Ask::Files => {
                 let files = self.files.clone();
                 Found::Files(beside(move || files.names(LOOK_TIME)).await)
