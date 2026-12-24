@@ -164,7 +164,10 @@ mod tests {
                 version.0, version.1
             );
             fs::write(installation.join("include/node/node_version.h"), header).unwrap();
-            node(installation.join("bin").as_os_str(), Some(&root.join("home")))
+            node(
+                installation.join("bin").as_os_str(),
+                Some(&root.join("home")),
+            )
         };
         for old in [(18, 20), (22, 18)] {
             let refused = with(old).unwrap_err();

@@ -51,8 +51,7 @@ pub(crate) fn path_for(program: &Path) -> Option<&'static OsString> {
 )]
 fn ask(shell: &OsStr, home: &Path, patience: Duration) -> Option<OsString> {
     // Commands with a full path, and no variable: fish and zsh agree on these words.
-    let script =
-        format!("/bin/echo; /bin/echo {MARK}; /usr/bin/printenv PATH; /bin/echo {MARK}");
+    let script = format!("/bin/echo; /bin/echo {MARK}; /usr/bin/printenv PATH; /bin/echo {MARK}");
     let mut child = Command::new(shell)
         // Interactive too: version managers write to the file that only such a shell reads.
         .args(["-ilc", &script])
@@ -149,6 +148,9 @@ mod tests {
 
     #[test]
     fn cp14_program_outside_an_app_takes_another_path() {
-        assert_eq!(path_for(Path::new("/work/target/release/piecrust-session")), None);
+        assert_eq!(
+            path_for(Path::new("/work/target/release/piecrust-session")),
+            None
+        );
     }
 }

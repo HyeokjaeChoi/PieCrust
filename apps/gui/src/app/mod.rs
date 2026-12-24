@@ -424,9 +424,9 @@ impl App {
                 app.follow_desk();
             }
             Ok(None) => {}
-            Err(problem) => app
-                .chat
-                .tell(Text::new(&format!("폴더를 고를 창을 열지 못했습니다: {problem}"))),
+            Err(problem) => app.chat.tell(Text::new(&format!(
+                "폴더를 고를 창을 열지 못했습니다: {problem}"
+            ))),
         });
     }
 

@@ -62,7 +62,8 @@ pub(crate) fn copies_words(conversation: El) -> El {
 /// Where the joiners go: in the words that are shown, not in code, not in an address and not in
 /// what is only syntax.
 fn keep_words(source: &str) -> Vec<InputEdit> {
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut edits = Vec::new();
     // The letter that is shown just before, also over the marks of bold text or of code.
     let mut before = None;
@@ -136,7 +137,10 @@ mod tests {
             ("API를 2번", "API·를 2·번"),
             ("`foo`를 **중요**합니다", "`foo`·를 **중·요**·합·니·다"),
             ("이것은**강조**", "이·것·은**·강·조**"),
-            ("`한글코드`\n\n```\n한글코드\n```\n\n    들여쓴코드", "`한글코드`\n\n```\n한글코드\n```\n\n    들여쓴코드"),
+            (
+                "`한글코드`\n\n```\n한글코드\n```\n\n    들여쓴코드",
+                "`한글코드`\n\n```\n한글코드\n```\n\n    들여쓴코드",
+            ),
             (
                 "[문서](https://a.example/한글) www.한글.kr 참고",
                 "[문·서](https://a.example/한글) www.한글.kr 참·고",

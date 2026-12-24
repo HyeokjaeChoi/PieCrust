@@ -110,10 +110,10 @@ use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
 pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
-#[cfg(target_os = "macos")]
-pub use versions::node_version;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
+pub use versions::node_version;
 
 #[cfg(target_os = "macos")]
 pub use macos::{Started, git_token, harden, llm_key, start};

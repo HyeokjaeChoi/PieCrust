@@ -140,7 +140,9 @@ fn cp12_gui_started_outside_a_project_cannot_start_a_session() {
     ui.sent();
     ui.click("button", "새 세션 시작");
     assert_eq!(ui.sent(), []);
-    ui.window.resolve_file_dialog(Some("/work/a".into())).unwrap();
+    ui.window
+        .resolve_file_dialog(Some("/work/a".into()))
+        .unwrap();
     ui.settle();
     assert_eq!(ui.sent(), [folder("/work/a")]);
     assert!(ui.shows("세션을 여는 중입니다"));
@@ -153,7 +155,9 @@ fn cp12_gui_started_outside_a_project_cannot_start_a_session() {
     ui.sent();
     ui.write("/folder");
     ui.press(Key::Enter);
-    ui.window.resolve_file_dialog(Some("/work/b".into())).unwrap();
+    ui.window
+        .resolve_file_dialog(Some("/work/b".into()))
+        .unwrap();
     ui.settle();
     assert_eq!(ui.sent(), [folder("/work/b")]);
 }
