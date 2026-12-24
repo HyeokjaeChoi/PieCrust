@@ -171,3 +171,37 @@ fn policy(state_dir: &Path) -> Check {
         Err(refusal) => check("정책 파일", Health::Fail, &refusal.to_string(), None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::hash::{BuildHasher, RandomState};
+
+    use super::*;
+
+    #[test]
+    fn cp05_doctor_calls_the_sandbox_well_where_no_session_can_start() {
+        let name = format!("piecrust-ill-{:016x}", RandomState::new().hash_one(0_u8));
+        let base = std::env::temp_dir().join(name);
+        let gone = |name: &str| base.join(name);
+        let programs = Programs {
+            pi: gone("pi"),
+            pi_cli: gone("pi/cli.js"),
+            node: gone("node"),
+            developer_dir: gone("developer"),
+            helper: gone("helper"),
+            executables: Vec::new(),
+        };
+        let checks = doctor(Examined {
+            kept: &gone("kept"),
+            run_dir: &gone("run"),
+            state_dir: None,
+            programs: Ok(programs),
+            key: Some(true),
+        });
+        drop(fs::remove_dir_all(&base));
+        let sandbox = checks
+            .iter()
+            .find(|check| check.name.as_str() == "샌드박스");
+        assert_eq!(sandbox.map(|check| check.health), Some(Health::Fail));
+    }
+}

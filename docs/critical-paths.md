@@ -1496,3 +1496,5 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-13 | `cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
+| CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
+| CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |

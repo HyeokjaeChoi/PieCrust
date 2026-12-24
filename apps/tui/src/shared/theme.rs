@@ -137,6 +137,8 @@ pub(crate) fn of(buffer: &mut Buffer, theme: Theme) {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::layout::Rect;
+
     use super::*;
 
     /// Of a colour of the cube or of the grays, as WCAG 2 weighs it.
@@ -161,23 +163,28 @@ mod tests {
 
     #[test]
     fn cp12_words_of_a_chosen_theme_cannot_be_read() {
-        for palette in [LIGHT, DARK] {
-            let ground = luminance(palette.ground);
-            let words = [
-                palette.text,
-                palette.quiet,
-                palette.accent,
-                palette.good,
-                palette.bad,
-            ];
-            for colour in words {
-                let (a, b) = (luminance(colour), ground);
+        // Every way in which the pages colour their words.
+        let styles = [
+            Style::new(),
+            Style::new().cyan(),
+            Style::new().green(),
+            Style::new().red(),
+            Style::new().dim(),
+        ];
+        for theme in [Theme::Light, Theme::Dark] {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 1));
+            for (cell, style) in buffer.content.iter_mut().zip(styles) {
+                cell.set_style(style);
+            }
+            of(&mut buffer, theme);
+            for cell in &buffer.content {
+                let (Color::Indexed(words), Color::Indexed(ground)) = (cell.fg, cell.bg) else {
+                    panic!("a colour of the terminal stays: {cell:?}");
+                };
+                let (a, b) = (luminance(words), luminance(ground));
                 let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                assert!(
-                    contrast >= 4.5,
-                    "{colour} on {}: {contrast}",
-                    palette.ground
-                );
+                assert!(contrast >= 4.5, "{words} on {ground}: {contrast}");
+                assert!(!cell.modifier.contains(Modifier::DIM), "{cell:?}");
             }
         }
     }

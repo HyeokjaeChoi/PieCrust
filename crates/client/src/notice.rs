@@ -113,7 +113,14 @@ mod tests {
             told(vec![asked(), started(), Event::HarnessExited]),
             [Notice::Failed]
         );
-        let stopped = vec![asked(), started(), Event::Abort, Event::RunSettled];
+        let settled = Event::RunSettled;
+        let stopped = vec![
+            asked(),
+            started(),
+            Event::Abort,
+            settled,
+            Event::AbortConfirmed,
+        ];
         assert_eq!(told(stopped), []);
         let question = Event::Asked {
             id: "1".into(),
