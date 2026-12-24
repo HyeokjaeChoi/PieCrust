@@ -15,6 +15,7 @@ mod fixture;
 mod git;
 mod git_panel;
 mod host_command;
+mod jobs;
 mod kept;
 mod program;
 mod push;
@@ -160,6 +161,11 @@ tests! {
         cp14_command_runs_without_a_yes_or_with_more_than_was_shown
         cp14_empty_directory_lies_beside_the_policy
         cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen;
+    jobs:
+        cp08_abort_ends_a_job_of_an_earlier_run_or_spares_its_own
+        cp08_job_outlives_a_killed_session_process_or_starts_again
+        cp08_stop_of_a_job_leaves_a_process_or_ends_another_job
+        cp12_output_or_exit_status_of_a_job_is_lost;
     kept:
         cp04_deleted_session_takes_more_along_than_the_user_was_told
         cp04_deletion_follows_a_link_out_of_the_session
