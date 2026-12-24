@@ -138,7 +138,10 @@ fn cp12_gui_name_is_given_to_another_session_or_is_not_shown() {
     ui.press(Key::Down);
     ui.press(Key::Down);
     ui.press(Key::Right);
-    assert_eq!(ui.names("menuitem"), ["이름 바꾸기…", "내보내기…", "세션 지우기…"]);
+    assert_eq!(
+        ui.names("menuitem"),
+        ["이름 바꾸기…", "내보내기…", "세션 지우기…"]
+    );
     ui.press(Key::Enter);
     // What it is called now is there and is replaced.
     ui.write("새 이름");
