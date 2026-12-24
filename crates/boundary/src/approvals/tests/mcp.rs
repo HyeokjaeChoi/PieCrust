@@ -277,6 +277,23 @@ async fn cp02_mcp_call_goes_out_before_its_approval_is_on_the_disk() {
     assert!(answer(tool).await.contains("done: create_issue"));
 }
 
+/// The user reads the words of the server, and the next question does not speak of an unknown end.
+#[tokio::test]
+async fn cp03_failed_mcp_call_is_told_as_done() {
+    let host = Host::new("mcp-failed");
+    let mut running = host.session().await;
+    host.go.send(Fate::Answered).unwrap();
+    let tool = call(&running, "linear", (ASKED.0, "{}"));
+    let question = asked(&mut running.ui).await;
+    running.approve(&question).await;
+    let told = answer(tool).await;
+    assert!(told.contains("no title") && told.contains(r#""isError":true"#));
+    let why = "no title: create_issue".to_owned();
+    assert_eq!(ended(&mut running.ui).await, Ending::Failed(why));
+    let _tool = call(&running, "linear", ASKED);
+    assert_eq!(asked(&mut running.ui).await.unknown, 0);
+}
+
 /// The connection breaks after the call went out: nobody knows. So the next process of the
 /// session asks about it, and does not send it again.
 #[tokio::test]

@@ -1321,7 +1321,6 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-05 | `cp05_node_that_is_too_old_for_pi_starts` | linux |
 | CP-11 | `cp11_ui_is_not_told_how_to_store_the_missing_key` | macos |
 | CP-11 | `cp11_ui_is_not_told_how_to_store_the_missing_key` | linux |
-| CP-11 | `cp11_ui_is_not_told_how_to_store_the_missing_key` | linux |
 | CP-12 | `cp12_gui_started_outside_a_project_cannot_start_a_session` | macos |
 | CP-12 | `cp12_gui_started_outside_a_project_cannot_start_a_session` | linux |
 | CP-12 | `cp12_gui_korean_word_breaks_in_the_middle_or_code_is_changed` | macos |
@@ -1429,6 +1428,13 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-10 | `cp10_report_of_a_server_hides_characters` | all |
 | CP-12 | `cp12_mcp_panel_leaves_out_a_server_or_what_became_of_it` | all |
 | CP-12 | `cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it` | all |
+| CP-12 | `cp12_local_server_is_shown_otherwise_than_reported` | all |
+| CP-18 | `cp18_report_from_inside_adds_a_server` | all |
+| CP-12 | `cp12_remote_server_is_shown_otherwise_than_known` | all |
+| CP-18 | `cp18_server_of_mcp_toml_is_read_otherwise_than_written` | all |
+| CP-18 | `cp18_address_says_more_than_a_host_and_a_path` | all |
+| CP-18 | `cp18_name_is_read_by_pi_as_another` | all |
+| CP-18 | `cp18_command_runs_otherwise_than_written` | all |
 | CP-01 | `cp01_mcp_argument_hides_a_character` | all |
 | CP-01 | `cp01_mcp_call_is_not_what_was_shown` | all |
 | CP-01 | `cp01_mcp_call_reads_two_ways` | all |
@@ -1451,6 +1457,8 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-03 | `cp03_mcp_call_is_sent_twice` | all |
 | CP-03 | `cp03_mcp_call_moves_unlike_a_push` | all |
 | CP-03 | `cp03_mcp_call_that_never_left_is_unknown` | all |
+| CP-03 | `cp03_failed_mcp_call_is_told_as_done` | macos |
+| CP-03 | `cp03_failed_mcp_call_is_told_as_done` | linux |
 | CP-03 | `cp03_next_process_forgets_an_mcp_call` | macos |
 | CP-03 | `cp03_next_process_forgets_an_mcp_call` | linux |
 | CP-03 | `cp03_server_refuses_and_it_counts_as_done` | all |
@@ -1482,3 +1490,7 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-20 | `cp20_waiting_mcp_call_says_nothing` | all |
 | CP-19 | `cp19_mcp_call_is_asked_about_while_the_session_only_plans` | macos |
 | CP-19 | `cp19_mcp_call_is_asked_about_while_the_session_only_plans` | linux |
+| CP-20 | `cp20_revision_that_nobody_agreed_on_is_spoken` | all |
+| CP-03 | `cp03_event_is_cut_or_joined_wrongly` | all |
+| CP-20 | `cp20_answer_to_initialize_is_not_constant` | all |
+| CP-12 | `cp12_mcp_server_is_not_understood` | all |
