@@ -102,7 +102,11 @@ impl Steady {
     /// Call it with what is about to be drawn. Every time is that of the UI's own clock. A new
     /// proposal at the end moves nothing; everything else does.
     pub fn look(&mut self, now: Duration, memory: &Memory, proposals: &Proposals) {
-        let kept: Vec<Text> = memory.entries.iter().map(|note| note.text.clone()).collect();
+        let kept: Vec<Text> = memory
+            .entries
+            .iter()
+            .map(|note| note.text.clone())
+            .collect();
         let shown = proposals.shown.iter();
         let proposed: Vec<Text> = shown.map(|proposal| proposal.text.clone()).collect();
         if self.since.is_none() || kept != self.kept || !proposed.starts_with(&self.proposed) {
@@ -253,7 +257,10 @@ mod tests {
             (TOOL, r#"{"text":7}"#, Some(false)),
             (TOOL, r#"{"text":"  "}"#, Some(false)),
         ]);
-        assert_eq!(proposals(&session, &Memory::default()), Proposals::default());
+        assert_eq!(
+            proposals(&session, &Memory::default()),
+            Proposals::default()
+        );
     }
 
     #[test]
@@ -270,7 +277,13 @@ mod tests {
         assert_eq!(after.shown.len(), SHOWN + 1);
         assert_eq!(after.more, 4);
         assert_eq!(after.shown.get(3).map(|p| p.kept), Some(true));
-        let firsts = |p: &Proposals| texts(p).iter().map(|(text, _)| (*text).to_owned()).take(SHOWN).collect::<Vec<_>>();
+        let firsts = |p: &Proposals| {
+            texts(p)
+                .iter()
+                .map(|(text, _)| (*text).to_owned())
+                .take(SHOWN)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(firsts(&before), firsts(&after));
     }
 

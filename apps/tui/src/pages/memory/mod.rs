@@ -107,7 +107,10 @@ impl Page {
     fn lines(&self, proposals: &Proposals) -> Vec<Line> {
         let quiet = |words: &str| line(words, theme::QUIET);
         let plain = |words: &str| line(words, theme::PLAIN);
-        let mut lines = vec![line("저장한 기억", theme::STRONG), quiet(Memory::SOURCE.label())];
+        let mut lines = vec![
+            line("저장한 기억", theme::STRONG),
+            quiet(Memory::SOURCE.label()),
+        ];
         match &self.found {
             None => lines.push(quiet("기억을 읽는 중입니다")),
             Some(Err(why)) => lines.push(plain(why.as_str())),
@@ -132,7 +135,11 @@ impl Page {
         lines.push(line(memory::WARNING, theme::BUSY));
         for proposal in &proposals.shown {
             let pick = Pick::Proposed(proposal.text.clone());
-            let below = if proposal.kept { "저장됨" } else { "저장 전" };
+            let below = if proposal.kept {
+                "저장됨"
+            } else {
+                "저장 전"
+            };
             note(&mut lines, &pick, &proposal.text, below.to_owned());
         }
         if proposals.shown.is_empty() {
@@ -344,7 +351,8 @@ impl Overlay for Page {
             .fit(rows.len(), usize::from(area.height).saturating_sub(top));
         if std::mem::take(&mut self.follows) {
             let is = |(line, _): &(&Line, &str)| line.of == self.picked;
-            if let (Some(head), Some(tail)) = (rows.iter().position(is), rows.iter().rposition(is)) {
+            if let (Some(head), Some(tail)) = (rows.iter().position(is), rows.iter().rposition(is))
+            {
                 self.scroll.show(tail);
                 self.scroll.show(head);
             }

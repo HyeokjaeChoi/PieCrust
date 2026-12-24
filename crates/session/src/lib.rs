@@ -73,8 +73,7 @@ use std::time::Duration;
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
     Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Notes, Outside, Programs, Settle,
-    Started,
-    Surroundings, UserEnvironment, WithoutGit,
+    Started, Surroundings, UserEnvironment, WithoutGit,
 };
 use piecrust_core::status::{Order, Question};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};

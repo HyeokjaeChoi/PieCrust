@@ -18,6 +18,7 @@ mod guidance;
 mod host_command;
 mod jobs;
 mod kept;
+mod memory;
 mod program;
 mod push;
 mod review;
@@ -224,6 +225,11 @@ tests! {
         cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
+    memory:
+        cp17_proposal_reaches_the_next_session_without_the_user
+        cp17_forgotten_text_comes_back
+        cp17_memory_of_another_workspace_is_loaded
+        cp17_memory_file_is_reached_from_inside;
 }
 
 pub(crate) fn main() -> ExitCode {

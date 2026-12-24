@@ -220,7 +220,11 @@ pub fn memory() -> Memory {
     Memory {
         entries: vec![
             note(PROPOSALS[0], 1, 1_766_500_000),
-            note("이 저장소의 main에는 직접 push하지 않는다.", 99, 1_766_000_000),
+            note(
+                "이 저장소의 main에는 직접 push하지 않는다.",
+                99,
+                1_766_000_000,
+            ),
         ],
         room: 15 << 10,
     }

@@ -18,6 +18,8 @@ use piecrust_core::status::{Compacted, Effort, Order, Report};
 use piecrust_core::{
     Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
 };
+use piecrust_protocol::SessionId;
+use piecrust_protocol::memory::{Memory, Note, Remember};
 
 use crate::fixtures;
 
@@ -188,6 +190,7 @@ impl Replay {
                 sessions()
             },
             on_list: self.on_list,
+            memory: fixtures::memory(),
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -207,6 +210,7 @@ struct Process {
     queued: VecDeque<String>,
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
+    memory: Memory,
 }
 
 /// The UI has gone.
@@ -236,6 +240,21 @@ impl Process {
             self.ask(0)?;
         }
         self.serve(commands)
+    }
+
+    /// The notes change as they would, so that both UIs can be tried by hand.
+    fn remember(&mut self, asked: &Remember) {
+        let entries = &mut self.memory.entries;
+        match asked {
+            Remember::List => {}
+            Remember::Keep(text) => entries.push(Note {
+                text: Text::new(text),
+                session: SessionId::new(1),
+                kept: 1_766_500_000,
+            }),
+            Remember::Forget(text) => entries.retain(|note| note.text.as_str() != text),
+            Remember::ForgetFrom(session) => entries.retain(|note| note.session != *session),
+        }
     }
 
     fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
@@ -286,6 +305,11 @@ impl Process {
                     self.ask(next)?;
                 }
                 Ok(Command::Order(order)) => self.order(order)?,
+                Ok(Command::Ask(Ask::Memory(asked))) => {
+                    self.remember(&asked);
+                    let found = Found::Memory(Ok(self.memory.clone()));
+                    self.tell(Update::Found(Ask::Memory(asked), found))?;
+                }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;

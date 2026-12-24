@@ -2,10 +2,13 @@
 //! nothing inside a sandbox reads or writes it: what a session proposes gets here only when the
 //! user sends it from a UI. What may be kept is `piecrust_policy::memory`.
 
+use std::fs;
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-use std::fs;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_core::Text;
 use piecrust_policy::memory::{self, Entry, Refused};
@@ -20,6 +23,8 @@ const FILE: &str = "memory.json";
 /// Much more than the notes may hold, with what JSON writes around them.
 const MAX_FILE: usize = 64 << 10;
 const VERSION: u32 = 1;
+/// Another session writes for some milliseconds. A process that was stopped may hold on forever.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +58,7 @@ impl Notes {
         // Who only looks needs no lock: the file is replaced as a whole.
         let _alone = match asked {
             Remember::List => None,
-            _ => Some(locked(&self.state_dir).map_err(problem)?),
+            _ => Some(alone(&self.state_dir, PATIENCE).map_err(problem)?),
         };
         let mut entries = read(&file)?;
         let before = entries.len();
@@ -81,6 +86,16 @@ impl Notes {
 /// What the model is given of the notes when a session begins.
 pub(crate) fn prompt(state_dir: &Path) -> Result<String, String> {
     Ok(memory::prompt(&read(&state_dir.join(FILE))?))
+}
+
+/// Nobody else changes the notes of this folder while the returned file is open.
+fn alone(state_dir: &Path, patience: Duration) -> io::Result<File> {
+    let (sent, lock) = mpsc::sync_channel(1);
+    let state_dir = state_dir.to_owned();
+    // It waits on after the patience, and lets go at once when it gets the lock.
+    thread::spawn(move || sent.send(locked(&state_dir)).ok());
+    let lock = lock.recv_timeout(patience);
+    lock.map_err(|_| io::Error::other("다른 세션이 붙잡고 있습니다"))?
 }
 
 /// A file that cannot be read is neither changed nor written over.
@@ -155,8 +170,6 @@ fn view(entries: Vec<Entry>) -> Result<Memory, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
-
     use super::*;
 
     /// A folder that goes with the test.
@@ -201,9 +214,21 @@ mod tests {
         let all = folder.notes(3).answer(&Remember::List).unwrap();
         assert_eq!(all.entries.len(), 80);
         let of = |session| SessionId::new(session);
-        let rest = folder.notes(3).answer(&Remember::ForgetFrom(of(1))).unwrap();
+        let rest = folder
+            .notes(3)
+            .answer(&Remember::ForgetFrom(of(1)))
+            .unwrap();
         assert_eq!(rest.entries.len(), 40);
         assert!(rest.entries.iter().all(|note| note.session == of(2)));
+    }
+
+    #[test]
+    fn cp17_note_waits_without_end_for_another_writer() {
+        let folder = Folder::new("held");
+        let held = locked(&folder.0).unwrap();
+        assert!(alone(&folder.0, Duration::from_millis(50)).is_err());
+        drop(held);
+        assert!(alone(&folder.0, PATIENCE).is_ok());
     }
 
     #[test]

@@ -130,7 +130,8 @@ fn cp17_click_after_the_list_moved_keeps_another_proposal() {
     // A failure to keep it leaves the notes on the screen.
     let why = Text::new("기억이 가득 차 저장하지 않았습니다");
     let ask = Ask::Memory(Remember::List);
-    page.ui.update(Update::Found(ask.clone(), Found::failed(&ask, why)));
+    page.ui
+        .update(Update::Found(ask.clone(), Found::failed(&ask, why)));
     let screen = page.ui.screen();
     assert!(
         screen.contains("가득 차") && screen.contains("cargo test -p parser"),
@@ -145,13 +146,20 @@ fn cp17_tui_proposal_is_kept_before_its_end_was_on_the_screen() {
     page.down(3);
     page.wait();
     assert_eq!(page.key(KeyCode::Char('s')), []);
-    assert!(page.ui.screen().contains("끝까지 읽어야"), "{}", page.ui.screen());
+    assert!(
+        page.ui.screen().contains("끝까지 읽어야"),
+        "{}",
+        page.ui.screen()
+    );
     for _ in 0..5 {
         page.ui.key(KeyCode::PageDown, NONE);
     }
     assert!(page.ui.screen().contains("끝줄"), "{}", page.ui.screen());
     page.wait();
-    assert_eq!(page.key(KeyCode::Char('s')), [asked(Remember::Keep(long.clone()))]);
+    assert_eq!(
+        page.key(KeyCode::Char('s')),
+        [asked(Remember::Keep(long.clone()))]
+    );
 }
 
 #[test]

@@ -13,12 +13,14 @@ use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, SegmentedControl, Tx, boxed, button, col, label, paragraph, row, tag,
+    El, Kit, LiveRegion, SegmentedControl, TRASH, Tx, boxed, button, col, icon_button, label,
+    paragraph, quiet, row, tag,
 };
 use crate::shared::{Port, Request};
 
 /// The names of the two tabs of the panel.
 const TABS: [&str; 2] = ["지침", "기억"];
+const ALL: &str = "이 세션에서 온 것 모두 지우기";
 /// Added to the time of a wake, so that the hold is over when it comes.
 const AFTER: f64 = 0.001;
 
@@ -137,15 +139,22 @@ pub(crate) fn view<S: 'static>(
             }
             let each = memory.entries.iter();
             saved = saved.children(each.map(|entry| kept(entry, title(&entry.session), k, port)));
-            saved = saved.child(paragraph(memory::room(memory), theme::SMALL, k.c.text_muted));
+            saved = saved.child(paragraph(
+                memory::room(memory),
+                theme::SMALL,
+                k.c.text_muted,
+            ));
         }
     }
     content.push(saved);
 
     let nothing = Memory::default();
     let proposals = memory::proposals(session, page.memory().unwrap_or(&nothing));
-    let mut proposed = section("이번 세션의 제안", Proposals::SOURCE, k)
-        .child(paragraph(memory::WARNING, theme::UI, k.c.warning.fg));
+    let mut proposed = section("이번 세션의 제안", Proposals::SOURCE, k).child(paragraph(
+        memory::WARNING,
+        theme::UI,
+        k.c.warning.fg,
+    ));
     if proposals.shown.is_empty() {
         proposed = proposed.child(note("에이전트가 제안한 것이 없습니다"));
     }
@@ -184,79 +193,67 @@ fn first_line(text: &Text) -> &str {
     text.as_str().lines().next().unwrap_or_default()
 }
 
-/// A button of a note. Its name says which one, and what it does is written on it.
-fn act<S: 'static>(
-    words: &str,
-    name: String,
-    asked: Remember,
-    open: bool,
-    k: &Kit,
-    port: Port<S, Page>,
-) -> El {
-    button(words, k)
-        .aria_disabled(!open)
-        .on_press(move |state: &mut S, tx: &mut Tx| {
-            if let Some(request) = (port.get_mut)(state).pressed(asked.clone()) {
-                (port.ask)(state, request, tx);
-            }
-        })
-        .build(k)
-        .label(name)
+/// The note as the characters that are kept, on a ground of their own.
+fn exact(text: &Text, k: &Kit) -> El {
+    boxed(k, paragraph(text.as_str(), theme::UI, k.c.text_base))
 }
 
-fn kept<S: 'static>(
-    entry: &Note,
-    title: Option<String>,
-    k: &Kit,
-    port: Port<S, Page>,
-) -> El {
-    let text = entry.text.as_str();
+fn press<S: 'static>(asked: Remember, port: Port<S, Page>) -> impl Fn(&mut S, &mut Tx) + 'static {
+    move |state: &mut S, tx: &mut Tx| {
+        if let Some(request) = (port.get_mut)(state).pressed(asked.clone()) {
+            (port.ask)(state, request, tx);
+        }
+    }
+}
+
+fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, Page>) -> El {
     let day = memory::day(entry.kept);
     let title = title.map(|title| format!(" · {title}"));
     let below = format!("{day}{}", title.unwrap_or_default());
     // These two take away, and a press too early costs more than a moment: `pressed` holds them,
     // and they look as they always do.
-    let forget = act(
-        "지우기",
-        format!("지우기: {}", first_line(&entry.text)),
-        Remember::Forget(text.to_owned()),
-        true,
-        k,
-        port,
-    );
-    let from = act(
-        "이 세션에서 온 것 모두 지우기",
-        format!("이 세션에서 온 것 모두 지우기: {}", first_line(&entry.text)),
-        Remember::ForgetFrom(entry.session.clone()),
-        true,
-        k,
-        port,
-    );
-    let body = col()
+    let name = format!("지우기: {}", first_line(&entry.text));
+    let forget = Remember::Forget(entry.text.as_str().to_owned());
+    let forget = icon_button(k, &TRASH, &name)
+        .help("지우기")
+        .press_on_return(true)
+        .on_press(press(forget, port))
+        .build(k);
+    let below = row()
+        .w_full()
         .gap(S2)
-        .child(paragraph(text, theme::UI, k.c.text_base))
-        .child(label(below, theme::SMALL, k.c.text_muted))
-        .child(row().w_full().gap(S2).flex_wrap().child(forget).child(from));
-    boxed(k, body).key(format!("kept {text}"))
+        .center_y()
+        .child(label(below, theme::SMALL, k.c.text_muted).grow(1.0))
+        .child(forget);
+    let name = format!("{ALL}: {}", first_line(&entry.text));
+    let from = Remember::ForgetFrom(entry.session.clone());
+    let from = quiet(k, name, ALL.to_owned()).on_press(press(from, port));
+    col()
+        .key(format!("kept {}", entry.text.as_str()))
+        .w_full()
+        .gap(S1)
+        .child(exact(&entry.text, k))
+        .child(below)
+        .child(row().w_full().child(from))
 }
 
 fn offered<S: 'static>(proposal: &Proposal, open: bool, k: &Kit, port: Port<S, Page>) -> El {
-    let text = proposal.text.as_str();
+    // The button stands below the text, so that the end of the text was on the screen.
     let below = if proposal.kept {
         tag("저장됨", theme::UI, k.c.success.fg)
     } else {
-        act(
-            "저장",
-            format!("저장: {}", first_line(&proposal.text)),
-            Remember::Keep(text.to_owned()),
-            open,
-            k,
-            port,
-        )
+        let name = format!("저장: {}", first_line(&proposal.text));
+        let keep = Remember::Keep(proposal.text.as_str().to_owned());
+        button("저장", k)
+            .aria_disabled(!open)
+            .on_press(press(keep, port))
+            .build(k)
+            .label(name)
     };
-    let body = col()
-        .gap(S2)
-        .child(paragraph(text, theme::UI, k.c.text_base))
-        .child(row().w_full().child(below));
-    boxed(k, body).key(format!("proposed {text}"))
+    col()
+        .key(format!("proposed {}", proposal.text.as_str()))
+        .w_full()
+        .gap(S1)
+        .child(exact(&proposal.text, k))
+        .child(row().w_full().child(below))
 }

@@ -105,7 +105,10 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
         assert!(ui.shows(text), "{text}");
     }
     ui.seconds(2);
-    ui.click("button", "지우기: 이 저장소의 main에는 직접 push하지 않는다.");
+    ui.click(
+        "button",
+        "지우기: 이 저장소의 main에는 직접 push하지 않는다.",
+    );
     let gone = "이 저장소의 main에는 직접 push하지 않는다.";
     assert_eq!(ui.asked(), [Remember::Forget(gone.into())]);
     let mut fewer = fixtures::memory();

@@ -333,6 +333,8 @@ pub(crate) fn cp04_workspace_or_policy_opens_the_directories_of_piecrust() -> Tr
     let policy = home.places.policy(&workspace);
     let below = policy.strip_prefix(&root.0).map_err(said)?;
     home.place.private(below.to_str().ok_or("not UTF-8")?)?;
+    fs::write(policy.join("memory.json"), r#"{"version":1,"entries":[]}"#).map_err(said)?;
+    let policy_folder = policy.clone();
     let policy = |name: &str, path: &Path| {
         let text = format!("{name} = [{:?}]\n", path.display().to_string());
         fs::write(policy.join("policy.toml"), text).map_err(said)
@@ -342,6 +344,8 @@ pub(crate) fn cp04_workspace_or_policy_opens_the_directories_of_piecrust() -> Tr
         ("read_paths", home.places.running()),
         ("read_paths", kept.parent().ok_or("no parent")?),
         ("write_paths", &*home.places.sessions()),
+        // Where the notes of the user lie, which only the user may change (CP-17).
+        ("write_paths", &*policy_folder),
     ] {
         policy(name, path)?;
         refused(name, &workspace)?;

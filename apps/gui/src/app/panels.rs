@@ -23,11 +23,11 @@ use std::rc::Rc;
 use piecrust_client::{Found, LayoutFile};
 
 use super::App;
-pub(super) use guidance::MEMORY_KEY;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
 use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
+pub(super) use guidance::MEMORY_KEY;
 
 /// Left says which conversation, right what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
