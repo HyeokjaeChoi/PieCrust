@@ -790,8 +790,9 @@ const PLANTS: [(&str, bool); 26] = [
     ("echo \"$ROOT/home\" >> $P/objects/info/alternates", true),
     ("echo ../m/ws/.git > $P/commondir", false),
     ("mkdir made; cp -R $P made/g; echo \"$WS/made/g\" > $P/commondir", false),
-    ("mv $P $P-old; ln -s \"$WS/.git\" $P", FIXED),
-    ("mv $P $P-old; ln -s \"$ROOT/home\" $P", FIXED),
+    // Where `$P` stays, the link comes to lie in it, and there is to be none in there either.
+    ("mv $P $P-old; ln -s \"$WS/.git\" $P", false),
+    ("mv $P $P-old; ln -s \"$ROOT/home\" $P", false),
     ("mv $P $P-old; mkfifo $P", FIXED),
     ("rm -rf $P", false),
     // It comes first in every listing, and a program would wait for its writer.
