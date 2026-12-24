@@ -467,7 +467,10 @@ impl App {
                     self.look();
                 }
                 if self.approval.take(event) {
-                    self.tell_outside(Notice::Approval);
+                    // It says yes also when a question is gone.
+                    if self.approval.waits() {
+                        self.tell_outside(Notice::Approval);
+                    }
                     // Whoever writes goes on writing, and opens it with Tab.
                     let writes = self.page == Page::Chat
                         && (self.chat.has_draft() || self.chat.is_picking());

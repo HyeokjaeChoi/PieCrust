@@ -171,7 +171,9 @@ fn cp12_notification_comes_while_in_front_or_says_what_was_asked() {
             ..
         }
     )));
+    // Nor does a question that is gone say that one waits.
     ui.update(Update::Approval(Decision::Over));
+    assert_eq!(ui.app.take_notice(), None);
     ui.command("/설정");
     ui.pick("터미널이 앞에 없을 때");
     ui.key(KeyCode::Enter, NONE);
