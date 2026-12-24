@@ -663,17 +663,12 @@ pub fn read_files(
 
 /// Changes one file of a workspace, in a sandbox that holds [`Work`] and nothing else, and where
 /// only that workspace can be written, without its `.git`, its `.env` files and what is denied.
-/// `arguments` and what goes over its pipes are described in `writer.rs`. Handle it as
-/// [`read_repository`].
-pub fn write_files(
-    work: &Work<'_>,
-    developer_dir: &Path,
-    helper: &Path,
-    arguments: &[&str],
-) -> io::Result<Running> {
+/// What goes over its pipes is described in `writer.rs`; one start takes several files. Handle it
+/// as [`read_repository`].
+pub fn write_files(work: &Work<'_>, developer_dir: &Path, helper: &Path) -> io::Result<Running> {
     let (mut command, _, helper) =
         only_reading(None, Some(work), &[], developer_dir, helper, true)?;
-    command.arg(helper).arg("put").args(arguments);
+    command.arg(helper).arg("put");
     watched(command)
 }
 

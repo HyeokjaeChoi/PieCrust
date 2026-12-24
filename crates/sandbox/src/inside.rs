@@ -49,7 +49,7 @@ pub fn inside() -> ExitCode {
         (Some("read"), Some((what, paths))) => reader::read(what, paths)
             .unwrap_or(Ok(complain(USAGE)))
             .unwrap_or(ExitCode::FAILURE),
-        (Some("put"), Some((path, []))) => writer::write(path).unwrap_or(ExitCode::FAILURE),
+        (Some("put"), None) => writer::write().unwrap_or(ExitCode::FAILURE),
         (Some("host"), Some((program, rest))) => match rest.split_first() {
             Some((name, arguments)) => host(program, name, arguments),
             None => complain(USAGE),
@@ -59,7 +59,7 @@ pub fn inside() -> ExitCode {
 }
 
 const USAGE: &str = "usage: piecrust-inside try <attempt>... | watch <program> <argument>... | \
-                     read folders <path>... | read file <path> | read whole <path> | put <path> | \
+                     read folders <path>... | read file <path> | read whole <path> | put | \
                      host <program> <name> <argument>...";
 
 fn complain(message: &str) -> ExitCode {

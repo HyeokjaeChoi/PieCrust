@@ -61,12 +61,7 @@ pub fn read_files(
 }
 
 /// Refuses: this system has no sandbox yet.
-pub fn write_files(
-    _work: &Work<'_>,
-    _developer_dir: &Path,
-    _helper: &Path,
-    _arguments: &[&str],
-) -> io::Result<Running> {
+pub fn write_files(_work: &Work<'_>, _developer_dir: &Path, _helper: &Path) -> io::Result<Running> {
     Err(io::Error::new(io::ErrorKind::Unsupported, REASON))
 }
 

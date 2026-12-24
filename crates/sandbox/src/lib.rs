@@ -222,6 +222,15 @@ pub fn encode_state(state: &State) -> Vec<u8> {
     encoded
 }
 
+/// What [`write_files`] is told about one file: its path below the workspace and a NUL, what it
+/// has to be now, and what it is to become. The path holds no NUL, as no name on disk does.
+pub fn encode_change(path: &str, expected: &State, new: &State) -> Vec<u8> {
+    let mut encoded = [path.as_bytes(), b"\0"].concat();
+    encoded.extend(encode_state(expected));
+    encoded.extend(encode_state(new));
+    encoded
+}
+
 /// The state at the beginning of these bytes, and the rest of them.
 pub fn decode_state(bytes: &[u8]) -> Option<(State, &[u8])> {
     let word = |bytes| -> Option<(&str, &[u8])> {

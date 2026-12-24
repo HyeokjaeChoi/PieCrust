@@ -1,27 +1,25 @@
 //! A discarded change is written to the workspace with the user's rights, so where it can go is
 //! bounded by a sandbox, not only by the program's care.
 
-use piecrust_sandbox::{Ended, State, Work, encode_state, write_files};
+use piecrust_sandbox::{Ended, State, Work, encode_change, write_files};
 
 use crate::fixture::{Machine, Tried, finish, said};
 
 /// What the program answered, with `|` for its NUL.
 fn put(machine: &Machine, path: &str, expected: &State, new: &State) -> Tried<String> {
+    start(machine, &encode_change(path, expected, new))
+}
+
+fn start(machine: &Machine, asked: &[u8]) -> Tried<String> {
     let work = Work {
         root: &machine.inputs.workspace,
         denied: &["keys".to_owned(), "absent".to_owned()],
         repositories: false,
     };
-    let running = write_files(
-        &work,
-        &machine.inputs.developer_dir,
-        &machine.inputs.helper,
-        &[path],
-    )
-    .map_err(said)?;
-    let input = [encode_state(expected), encode_state(new)].concat();
-    let ran = finish(running, std::str::from_utf8(&input).map_err(said)?)?;
-    assert_eq!(ran.ended, Ended::Exited(0), "{path}");
+    let running =
+        write_files(&work, &machine.inputs.developer_dir, &machine.inputs.helper).map_err(said)?;
+    let ran = finish(running, std::str::from_utf8(asked).map_err(said)?)?;
+    assert_eq!(ran.ended, Ended::Exited(0));
     Ok(ran.stdout.replace('\0', "|"))
 }
 
@@ -105,5 +103,18 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
         "+|"
     );
     assert!(!machine.exists("ws/new folder/새 파일"));
+    // Several in one start: a refused one stops no other.
+    let several = [
+        encode_change("first", &None, &file("1")),
+        encode_change("keys/new", &None, &file("x")),
+        encode_change("new folder/second", &None, &file("2")),
+    ];
+    let answer = start(&machine, &several.concat())?;
+    assert!(
+        answer.starts_with("+|!") && answer.ends_with("|+|"),
+        "{answer}"
+    );
+    assert_eq!(machine.read("ws/first")?, "1");
+    assert_eq!(machine.read("ws/new folder/second")?, "2");
     Ok(())
 }

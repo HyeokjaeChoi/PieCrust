@@ -1,9 +1,8 @@
-//! `piecrust-inside put <path>`: changes one file of the workspace, which is the working
-//! directory. It runs in the sandbox of [`write_files`](crate::write_files), which can write
+//! `piecrust-inside put`: changes files of the workspace, which is the working directory. It runs in the sandbox of [`write_files`](crate::write_files), which can write
 //! nothing but that workspace, and there neither `.git` nor `.env` files nor denied paths.
 //!
-//! Its standard input holds two [`State`]s: what the file has to be now, and what it is to become.
-//! It writes `+` and NUL, or `!`, why not and NUL: see [`Why`].
+//! Its standard input holds one [`encode_change`](crate::encode_change) for each file. For each it
+//! writes `+` and NUL, or `!`, why not and NUL: see [`Why`]. A refused file stops no other one.
 //!
 //! The agent may write the same file at any moment. So nothing is compared and then replaced: the
 //! two files change places in one step, and what came out is compared. If it is not what was
@@ -13,6 +12,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::ExitCode;
@@ -22,28 +22,35 @@ use rustix::io::Errno;
 
 use crate::reader::{Why, enter, here};
 use crate::start::unguessable;
-use crate::{MAX_CHANGED, State, decode_state};
+use crate::{State, decode_state};
 
 /// How a file of this program begins, should it be killed between two steps. It holds either what
 /// was to be written or what was there before.
 const TEMPORARY: &str = ".piecrust-tmp-";
 
 /// `None` if it cannot say what happened.
-pub(crate) fn write(path: &OsStr) -> Option<ExitCode> {
+pub(crate) fn write() -> Option<ExitCode> {
+    // ponytail: all of it is read before the first answer, so that neither side waits for the
+    // other. Who asks bounds what one start holds.
     let mut asked = Vec::new();
-    let mut input = io::stdin().lock().take(2 * MAX_CHANGED as u64 + 64);
-    input.read_to_end(&mut asked).ok()?;
-    let (expected, rest) = decode_state(&asked)?;
-    let (new, rest) = decode_state(rest)?;
-    if !rest.is_empty() {
-        return None;
-    }
+    io::stdin().lock().read_to_end(&mut asked).ok()?;
     let root = std::env::current_dir().ok()?;
-    let answer = match put(&root, path.as_ref(), &expected, &new, &|_| ()) {
-        Ok(()) => "+\0".to_owned(),
-        Err(why) => format!("!{}\0", why.said()),
-    };
-    io::stdout().write_all(answer.as_bytes()).ok()?;
+    let mut rest = asked.as_slice();
+    let mut to = io::stdout().lock();
+    while !rest.is_empty() {
+        let end = rest.iter().position(|byte| *byte == 0)?;
+        let (path, states) = rest.split_at_checked(end)?;
+        let (expected, states) = decode_state(states.get(1..)?)?;
+        let (new, after) = decode_state(states)?;
+        rest = after;
+        let path = OsStr::from_bytes(path);
+        let answer = match put(&root, path.as_ref(), &expected, &new, &|_| ()) {
+            Ok(()) => "+\0".to_owned(),
+            Err(why) => format!("!{}\0", why.said()),
+        };
+        to.write_all(answer.as_bytes()).ok()?;
+    }
+    to.flush().ok()?;
     Some(ExitCode::SUCCESS)
 }
 

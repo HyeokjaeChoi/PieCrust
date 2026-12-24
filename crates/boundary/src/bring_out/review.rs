@@ -18,7 +18,9 @@ use std::time::{Duration, Instant, SystemTime};
 use piecrust_core::FilePath;
 use piecrust_policy::path::commit_touches_closed;
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
-use piecrust_sandbox::{MAX_CHANGED, State, decode_state, encode_state, read_files, write_files};
+use piecrust_sandbox::{
+    MAX_CHANGED, State, decode_state, encode_change, encode_state, read_files, write_files,
+};
 
 use super::changes::{End, read};
 use super::{Session, collect, problem};
@@ -265,10 +267,9 @@ impl Files {
                 "결과를 확인하지 못했습니다. 파일을 확인하세요: {why}"
             ))
         };
-        let arguments = [path.as_str()];
-        let running = write_files(&self.work(), &self.developer_dir, &self.helper, &arguments);
+        let running = write_files(&self.work(), &self.developer_dir, &self.helper);
         let mut running = running.map_err(|error| Unput::Refused(problem(error)))?;
-        let input = [encode_state(old), encode_state(new)].concat();
+        let input = encode_change(path.as_str(), old, new);
         // A program that ends early says why below.
         if let Some(mut stdin) = running.stdin.take() {
             drop(stdin.write_all(&input));
