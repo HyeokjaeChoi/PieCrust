@@ -1327,3 +1327,14 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | macos |
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | linux |
 | CP-16 | `cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is` | all |
+| CP-10 | `cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model` | macos |
+| CP-10 | `cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model` | linux |
+| CP-04 | `cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user` | macos |
+| CP-04 | `cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user` | linux |
+| CP-12 | `cp12_continue_opens_another_session_than_the_last_one` | macos |
+| CP-12 | `cp12_continue_opens_another_session_than_the_last_one` | linux |
+| CP-10 | `cp10_nothing_that_was_said_is_a_line_of_the_file` | all |
+| CP-10 | `cp10_words_that_load_something_stand_in_a_fence` | all |
+| CP-04 | `cp04_tui_export_is_written_without_saying_what_it_may_hold` | all |
+| CP-04 | `cp04_gui_export_is_written_where_the_user_did_not_say` | all |
+| CP-12 | `cp12_gui_conversation_of_another_tool_is_imported_and_opened` | all |
