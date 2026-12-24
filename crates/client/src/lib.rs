@@ -70,6 +70,7 @@ use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
+    jobs,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 use tokio::sync::mpsc;

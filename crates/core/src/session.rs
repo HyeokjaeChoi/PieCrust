@@ -12,6 +12,9 @@ const MAX_OPEN: usize = 1024;
 /// Bytes of a name that a tool call may have. It is kept while the call is open.
 const MAX_CALL: usize = 1 << 10;
 
+/// What the prompt that ends one job inside begins with.
+pub const STOP_JOB: &str = "/piecrust-job-stop ";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     // From a person.
@@ -337,8 +340,10 @@ impl Session {
             self.turn = Turn::Waiting;
         }
         self.prompts = self.prompts.saturating_add(1);
-        // This is the answer to it.
-        self.status.put(PLAN, None);
+        // This is the answer to it. The stop of a job is none: the extension takes it.
+        if !text.starts_with(STOP_JOB) {
+            self.status.put(PLAN, None);
+        }
         vec![Effect::SendPrompt(text)]
     }
 

@@ -83,7 +83,11 @@ test("plan mode lets the model change something, or holds it back when it is off
     await assert.rejects(async () => pi.call({ plan: "x" }), /off/);
 
     writeFileSync(mark, "");
-    for (const tool of ["write", "edit", "host_command", "one_that_comes_later"]) assert(blocks(tool), tool);
+    for (const tool of ["write", "edit", "host_command", "job_start", "job_stop", "one_that_comes_later"]) {
+      assert(blocks(tool), tool);
+    }
+    // The jobs that run go on, and the model may look at them.
+    assert(!blocks("job_output") && !blocks("job_list"));
     assert(blocks("bash", { command: "rm x" }) && !blocks("bash", { command: "ls" }) && !blocks("read"));
     const on = says();
     assert.match(on?.content ?? "", /is on/);

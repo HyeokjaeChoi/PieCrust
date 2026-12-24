@@ -760,6 +760,10 @@ fn cp19_session_plans_or_stops_planning_without_the_user() {
     note(&mut session, "plan", "1. x");
     assert_eq!(session.proposal().map(Text::as_str), Some("1. x"));
     assert!(session.aim().unwrap().contains("기다립니다"));
+    // The stop of a job is no answer to the plan.
+    let mut stopped = session.clone();
+    step(&mut stopped, Event::Submit("/piecrust-job-stop 1".into()));
+    assert_eq!(stopped.proposal().map(Text::as_str), Some("1. x"));
 
     // It goes on in the next process, with the plan that waits.
     for event in running().into_iter().chain([Event::HarnessExited]) {

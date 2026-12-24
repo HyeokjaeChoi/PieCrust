@@ -8,6 +8,7 @@ mod connection;
 mod files;
 mod guidance;
 mod input;
+mod jobs;
 mod other_pages;
 mod redraw;
 mod sessions;

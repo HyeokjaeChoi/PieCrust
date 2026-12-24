@@ -87,6 +87,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/todo/index.ts",
         include_str!("../../../packages/pi-extension/src/features/todo/index.ts"),
     ),
+    (
+        "features/jobs/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/jobs/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// There while the session only plans. The extension looks for it, and nothing inside can make or
@@ -438,18 +442,21 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
     settings_file("agent/settings.json", &defaults.to_string()).map_err(settings)?;
-    let git_config = format!("{}{author}", proxy.git_config().expose_secret());
+    let (user, name) = author;
+    let git_config = format!("{}{user}", proxy.git_config().expose_secret());
     settings_file("home/.gitconfig", &git_config).map_err(settings)?;
 
     let (of_files, environment) = (files.clone(), surroundings.environment());
     let environment = environment.map_err(Refusal::Harness)?;
     let given = inputs.state_dir.join(INSTRUCTIONS_GIVEN);
+    let by = commits.is_ok().then_some(name);
     let (instructions, prompt) = part(move || {
         Ok(instructions::gather(
             &of_files,
             &own_instructions,
             &given,
             &environment,
+            by.as_deref(),
         ))
     })
     .await?;
@@ -482,6 +489,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         text(session_dir.join(RECORD))?,
     ];
     let record = record.map(text).transpose()?;
+    let helper = text(inputs.helper.clone())?;
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
@@ -509,6 +517,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             ("HTTPS_PROXY", https_proxy.expose_secret()),
             ("https_proxy", https_proxy.expose_secret()),
             ("NODE_USE_ENV_PROXY", "1"),
+            ("PIECRUST_INSIDE", &helper),
             // The files of the whole machine are closed inside, and git gives up on "not
             // permitted" where it expects "not found".
             ("GIT_CONFIG_NOSYSTEM", "1"),

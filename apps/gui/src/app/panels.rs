@@ -11,6 +11,7 @@ mod environment;
 mod files;
 mod git;
 mod guidance;
+mod jobs;
 mod sessions;
 mod todo;
 
@@ -69,10 +70,17 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     files::PANEL,
     git::PANEL,
+    jobs::PANEL,
     todo::PANEL,
     guidance::PANEL,
     environment::PANEL,
 ];
+
+/// Runs with every turn of the window. Returns whether a run time on a panel moved.
+pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
+    let runs = jobs::counts(app);
+    app.beside.jobs.tick(now, runs, tx)
+}
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
@@ -82,6 +90,7 @@ pub(super) struct Beside {
     files: files::Page,
     git: git::Page,
     guidance: guidance::Page,
+    jobs: jobs::Page,
 }
 
 impl Beside {
@@ -99,6 +108,7 @@ impl Beside {
             }
             Found::Git(found) => self.git.arrived(found),
             Found::Instructions(found) => self.guidance.0 = Some(found),
+            Found::Commands(found) => self.jobs.arrived(found),
         }
     }
 }
@@ -312,10 +322,11 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        El, Icon, Panel, Side, Sign, changes, environment, files, git, guidance, sessions, todo,
+        El, Icon, Panel, Side, Sign, changes, environment, files, git, guidance, jobs, sessions,
+        todo,
     };
     use crate::shared::kit::el;
-    use crate::shared::kit::planned::{PLUG, TERMINAL};
+    use crate::shared::kit::planned::PLUG;
 
     const fn panel(
         id: &'static str,
@@ -348,7 +359,7 @@ pub(super) mod planned {
         git::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
-            ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
+            ..jobs::PANEL
         },
         todo::PANEL,
         guidance::PANEL,

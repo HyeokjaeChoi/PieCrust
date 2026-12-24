@@ -48,6 +48,10 @@ pub(crate) enum Reply {
     Edit(String),
     /// Back to the chat.
     Leave,
+    /// What Esc does in the chat while work goes on.
+    Stop,
+    /// Ends one job inside. What is written in the input stays there.
+    StopJob(u32),
 }
 
 impl Reply {

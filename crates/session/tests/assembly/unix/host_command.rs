@@ -12,6 +12,7 @@ use piecrust_boundary::approvals::{
     Answer, Directory, Ending, Event, Question, RequestId, Ui, What,
 };
 use piecrust_client::Open as Which;
+use piecrust_client::jobs::{Job, State};
 use piecrust_core::Turn;
 use piecrust_testkit::{Block, Reply};
 
@@ -142,8 +143,17 @@ pub(crate) fn cp14_command_runs_without_a_yes_or_with_more_than_was_shown() -> T
             names,
             given.each_ref().map(|line| &**line).to_vec(),
         )?;
+        // One was approved, and the panel for jobs shows what it wrote.
+        let [shown] = <[Job; 1]>::try_from(on_panel(&open).await?).map_err(said)?;
+        same("how it ended", shown.state, State::Exited(3))?;
+        let output = shown.output.as_str();
+        check(output.contains("<one two>"), "its output", output)?;
         open.end().await.map(drop)
     })
+}
+
+async fn on_panel(open: &Open) -> Tried<Vec<Job>> {
+    Ok(open.handle.approvals().commands().await?.commands)
 }
 
 /// A session in which `stay` has been approved and runs.
@@ -192,6 +202,10 @@ pub(crate) fn cp08_command_outlives_an_abort_or_whoever_asked_for_it() -> Tried 
             let open = place.open().await?;
             let mut ui = open.handle.approvals().attach().await;
             let (question, alive) = staying(&place, &open, &mut ui).await?;
+            let states = async || -> Tried<Vec<State>> {
+                Ok(on_panel(&open).await?.iter().map(|job| job.state).collect())
+            };
+            same("on the panel", states().await?, vec![State::Running])?;
             if expected == Ending::AbortedRunning {
                 open.handle.abort().await;
             } else {
@@ -205,6 +219,7 @@ pub(crate) fn cp08_command_outlives_an_abort_or_whoever_asked_for_it() -> Tried 
             same("event", ui.next().await, Some(Event::Ended { id, ending }))?;
             same("alive", &*hear(alive).await?, "")?;
             open.until(Turn::Idle).await?;
+            same("then on the panel", states().await?, vec![State::Stopped])?;
             // It is known how it ended.
             let mut late = open.handle.approvals().attach().await;
             open.end().await?;

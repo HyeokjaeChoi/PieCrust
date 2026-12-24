@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_client::jobs::{Commands, Job, NOTE, State};
 use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
@@ -420,6 +421,73 @@ pub fn git() -> Git {
             push(0xb3, "main", Pushed::Refused),
             push(0xa2, "main", Pushed::Done),
         ],
+    }
+}
+
+/// The jobs inside, as the extension reports them.
+pub fn jobs() -> Event {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let since = |ago: u64| now.saturating_sub(ago);
+    let note = format!(
+        r#"[
+        {{"id":4,"command":"cargo test --workspace --no-fail-fast","state":"Running","since":{},"until":null,
+        "output":["   Compiling parser v0.3.0","    Finished `test` profile in 41.20s","     Running tests/lines.rs"]}},
+        {{"id":3,"command":"npx vite --port 5173","state":{{"Exited":1}},"since":{},"until":{},
+        "output":["error when starting dev server:","Error: listen EPERM: operation not permitted 127.0.0.1:5173"]}},
+        {{"id":2,"command":"npm run watch","state":"Stopped","since":{},"until":{},"output":[]}},
+        {{"id":1,"command":"cargo build --release","state":{{"Exited":0}},"since":{},"until":{},
+        "output":["    Finished `release` profile in 2m 08s"]}}
+        ]"#,
+        since(74),
+        since(300),
+        since(298),
+        since(1500),
+        since(900),
+        since(2000),
+        since(1872),
+    );
+    Event::Reported(Report::Note {
+        key: NOTE.to_owned(),
+        text: Some(note),
+    })
+}
+
+/// The host commands of the same session.
+pub fn commands() -> Commands {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let job = |command: &str, state, times: Option<(u64, u64)>, output: &str| Job {
+        command: Text::new(command),
+        state,
+        since: times.map(|(since, _)| now.saturating_sub(since)),
+        until: times
+            .filter(|_| state != State::Running)
+            .map(|(_, until)| now.saturating_sub(until)),
+        output: Text::new(output),
+    };
+    Commands {
+        commands: vec![
+            job(
+                "/usr/local/bin/docker build -t parser .",
+                State::Running,
+                Some((192, 0)),
+                "",
+            ),
+            job(
+                "/usr/bin/xcrun simctl boot \"iPhone 17\"",
+                State::Exited(149),
+                Some((610, 607)),
+                "Unable to boot device in current state: Booted",
+            ),
+            job(
+                "/opt/homebrew/bin/gh release list --repo owner/parser",
+                State::Failed,
+                None,
+                "",
+            ),
+        ],
+        more: 0,
     }
 }
 

@@ -7,6 +7,7 @@ mod chat;
 mod connection;
 mod files;
 mod guidance;
+mod jobs;
 mod pages;
 #[cfg(unix)]
 mod real;

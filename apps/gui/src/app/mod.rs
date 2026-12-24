@@ -11,11 +11,12 @@ use std::time::{Duration, SystemTime};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
+use piecrust_client::jobs::{self, Inside};
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
     State, Update,
 };
-use piecrust_core::status::Order;
+use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
@@ -182,6 +183,7 @@ impl App {
             });
         }
         changed |= self.beside.follow();
+        changed |= panels::tick(self, now, tx);
         self.chat.tick(now, tx) || changed
     }
 
@@ -232,7 +234,7 @@ impl App {
                 if !matches!(event, Event::BlockGrew { .. } | Event::ToolOutput { .. }) {
                     tx.animated();
                 }
-                self.chat.apply(event);
+                self.apply(event);
                 let ended = self.chat.turn() == Turn::Ended;
                 // Another window has ended it.
                 if ended && matches!(self.dialog, Some(Dialog::Ask(Question::End))) {
@@ -248,6 +250,10 @@ impl App {
                     self.read_again();
                 }
             }
+            // Nobody wrote it, so it does not go into the input.
+            Update::Returned(prompt) if jobs::stops(&prompt) => {
+                self.chat.say(jobs::NOT_STOPPED);
+            }
             Update::Returned(prompt) => {
                 self.chat.returned(&prompt);
                 self.chat.tell(Text::new(
@@ -261,6 +267,10 @@ impl App {
                 // What was approved may have changed it, too.
                 if matches!(event, Decision::Ended { .. }) {
                     self.read_again();
+                }
+                // A host command starts with the yes.
+                if matches!(event, Decision::Approved(_)) {
+                    self.look(Ask::Commands);
                 }
                 let was_open = self.approval.is_open();
                 // Whoever writes goes on writing, and opens it from the row below.
@@ -285,13 +295,43 @@ impl App {
         }
     }
 
+    /// Takes the event in, and says so if it tells that a job inside has ended.
+    fn apply(&mut self, event: Event) {
+        let of_jobs = matches!(
+            &event,
+            Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE
+        );
+        let before = of_jobs.then(|| Inside::read(self.chat.session()));
+        self.chat.apply(event);
+        if let Some(Ok(before)) = before
+            && let Ok(after) = Inside::read(self.chat.session())
+            && after.ended_since(&before)
+        {
+            self.chat.say(jobs::ENDED);
+        }
+    }
+
+    /// The extension takes the prompt, so it is no message of the conversation, and what is in the
+    /// input stays there.
+    fn stop_job(&mut self, id: u32) {
+        // The session would drop it without a word.
+        if !self.chat.session().takes_prompts() {
+            self.chat.say(jobs::NOT_STOPPED);
+        } else if let Err(why) = self.desk.send(Command::Submit(jobs::stop(id))) {
+            self.chat.say(why);
+        }
+    }
+
     fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
         self.approval.forget();
         self.chat.attach(workspace, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         self.beside = Beside::default();
-        if let Some(panel) = self.layout.right() {
+        // A host command may run already, and the icon of the jobs has to count it.
+        if self.chat.turn() == Turn::Running {
+            self.read_again();
+        } else if let Some(panel) = self.layout.right() {
             (panel.read)(self);
         }
         self.dialog = None;
@@ -359,6 +399,7 @@ impl App {
             Request::Send(command) => self.send(command, tx),
             Request::Run(name) => self.run(name, tx),
             Request::Stop => self.stop(),
+            Request::StopJob(id) => self.stop_job(id),
             Request::New => {
                 let sent = self.desk.open_new();
                 self.sent(sent);

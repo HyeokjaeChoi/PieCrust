@@ -207,7 +207,8 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     // The run may have changed the files again.
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    let looks = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    assert_eq!(ui.sent(), looks);
     assert!(ui.shows("src/file0.rs") && ui.shows("다시 읽는 중"));
     ui.changes(&fixtures::large_diff(1, 3));
     assert!(!ui.shows("다시 읽는 중") && !ui.shows("src/file1.rs"));
@@ -217,7 +218,7 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     ui.events(fixtures::prompt("더 고쳐 줘"));
     drop(ui.sent());
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), looks);
     ui.changes(&fixtures::large_diff(12, 3));
     assert!(ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");

@@ -59,6 +59,7 @@ pub(crate) fn gather(
     own_file: &Path,
     last: &Path,
     environment: &Environment,
+    commits_by: Option<&str>,
 ) -> (Instructions, String) {
     let looked = [
         (Origin::User, user_file(own_file)),
@@ -70,7 +71,7 @@ pub(crate) fn gather(
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let mut now = Last::default();
     let mut said = Instructions {
-        own: Text::new(&about(environment)),
+        own: Text::new(&about(environment, commits_by)),
         ..Instructions::default()
     };
     let mut prompt = said.own.as_str().to_owned();
@@ -266,7 +267,11 @@ fn changed_lines(old: &str, new: &str) -> String {
 }
 
 /// What `PieCrust` says to the model about this session, from the rules that hold it.
-fn about(environment: &Environment) -> String {
+fn about(environment: &Environment, commits_by: Option<&str>) -> String {
+    // The name is the user's own setting, without what a commit cannot hold.
+    let commits = commits_by.map_or_else(String::new, |name| {
+        format!("\n- Your commits carry the user's git name, {name}. Do not set another author.")
+    });
     let list = |values: &[Text], none: &str| {
         let values: Vec<&str> = values.iter().map(Text::as_str).collect();
         match values.is_empty() {
@@ -298,7 +303,9 @@ user, and the connection waits for the answer.
 - For what the sandbox cannot do, such as docker, use the host_command tool. It asks every time.
 - An answer can take long. A refusal or no answer means no: do not ask for the same again.
 - {servers}
-- git LFS does not work here.{ports}",
+- git LFS does not work here.{commits}{ports}
+- A command that takes long, such as a build or a watcher, goes into the background with the \
+job_start tool. It ends with the session.",
         workspace = environment.workspace.as_str(),
         write = list(&environment.write, "nothing else"),
         read = list(&environment.read, "nothing else of the user's"),
@@ -310,6 +317,14 @@ user, and the connection waits for the answer.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cp12_model_is_told_another_name_than_that_of_its_commits() {
+        let environment = piecrust_testkit::fixtures::environment();
+        let said = about(&environment, Some("Kim"));
+        assert!(said.contains("git name, Kim.") && said.contains("job_start"));
+        assert!(!about(&environment, None).contains("git name"));
+    }
 
     #[test]
     fn cp12_changed_lines_of_a_file_are_shown_as_others() {

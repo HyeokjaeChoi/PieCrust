@@ -16,7 +16,7 @@ pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::planned;
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF,
-    FOLDERS, LIST_CHECKS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, WARNING, WRITE,
+    FOLDERS, LIST_CHECKS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TERMINAL, WARNING, WRITE,
 };
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,

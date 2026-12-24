@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { hostCommand } from "./features/host-command/index.ts";
+import { jobs } from "./features/jobs/index.ts";
 import { plan } from "./features/plan/index.ts";
 import { todo } from "./features/todo/index.ts";
 
@@ -18,4 +19,5 @@ export default function piecrust(pi: ExtensionAPI): void {
   hostCommand(pi);
   plan(pi);
   todo(pi);
+  jobs(pi);
 }

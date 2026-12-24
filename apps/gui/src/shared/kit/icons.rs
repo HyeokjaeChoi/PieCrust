@@ -115,16 +115,17 @@ pub(crate) static LIST_CHECKS: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></g>"#,
 };
 
+pub(crate) static TERMINAL: Icon = Icon {
+    name: "square-terminal",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
+};
+
 /// For panels that are still to come. Whoever builds one takes its icon out of here.
 #[cfg(feature = "tooling")]
 pub(crate) mod planned {
     use super::Icon;
 
-    pub(crate) static TERMINAL: Icon = Icon {
-        name: "square-terminal",
-        view: 24.0,
-        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
-    };
     pub(crate) static PLUG: Icon = Icon {
         name: "plug",
         view: 24.0,

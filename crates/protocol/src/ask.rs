@@ -12,6 +12,7 @@ use crate::Environment;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
 use crate::instructions::Instructions;
+use crate::jobs::Commands;
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -30,6 +31,8 @@ pub enum Ask {
     Git,
     /// What the model was told beside the conversation.
     Instructions,
+    /// The host commands that the user approved.
+    Commands,
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -43,6 +46,7 @@ pub enum Found {
     File(FilePath, Result<File, Text>),
     Git(Result<Box<Git>, Text>),
     Instructions(Result<Box<Instructions>, Text>),
+    Commands(Result<Commands, Text>),
 }
 
 impl Found {
@@ -58,6 +62,7 @@ impl Found {
             Ask::File(path) => Self::File(path.clone(), Err(why)),
             Ask::Git => Self::Git(Err(why)),
             Ask::Instructions => Self::Instructions(Err(why)),
+            Ask::Commands => Self::Commands(Err(why)),
         }
     }
 }

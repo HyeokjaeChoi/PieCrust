@@ -119,8 +119,9 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `short`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`, `empty`,
-    /// `first` (no session was ever saved), `connecting` (none ever comes), `refused` (none starts)
+    /// `short`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
+    /// `refused` (none starts)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
     /// the other).
     pub fn new(name: &str) -> io::Result<Self> {
@@ -150,6 +151,11 @@ impl Replay {
                 let mut events = fixtures::tools();
                 events.push(Event::Problem("모델이 요청을 받지 않았습니다 (429)".into()));
                 events.push(Event::RunSettled);
+                events
+            }
+            "jobs" => {
+                let mut events = fixtures::short_session();
+                events.push(fixtures::jobs());
                 events
             }
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
@@ -477,6 +483,7 @@ pub fn found(ask: &Ask) -> Found {
         Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
         Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
         Ask::Instructions => Found::Instructions(Ok(Box::new(fixtures::instructions()))),
+        Ask::Commands => Found::Commands(Ok(fixtures::commands())),
     }
 }
 
