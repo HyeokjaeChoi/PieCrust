@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use crossterm::event::KeyEvent;
 use piecrust_client::{Command, Hit, Kept, Open, SessionEntry, SessionId, export_name};
+use piecrust_core::Text;
 use piecrust_core::find::Words;
-use piecrust_core::{SECRETS, Text};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -418,7 +418,7 @@ impl Sessions {
         let field = indent(place, theme::INDENT);
         if let Does::Import(file, _) = &self.does {
             paint(frame.buffer_mut(), place, "+", theme::USER);
-            file.draw_line(frame, field, "Claude Code나 Codex의 세션 파일(.jsonl) 경로");
+            file.draw_line(frame, field, "Claude Code·Codex의 .jsonl 파일 경로");
         } else {
             paint(frame.buffer_mut(), place, keys::FIND.label, theme::USER);
             self.field
@@ -460,8 +460,9 @@ impl Sessions {
             match &self.does {
                 Does::Choose(action) if picked => draw_choice(buffer, about, *action),
                 Does::Export(_) if picked => {
-                    let warning = format!("새 파일로만 저장합니다. {SECRETS}");
-                    paint_clipped(buffer, about, &warning, theme::BUSY);
+                    // A narrow terminal cuts the end off, so the warning comes first.
+                    let warning = "비밀이 들어 있을 수 있습니다. 새 파일에만 저장합니다";
+                    paint_clipped(buffer, about, warning, theme::BUSY);
                 }
                 _ => {
                     let age = age_text(self.arrived, entry.last_used);
@@ -484,7 +485,7 @@ impl Sessions {
         }
         let note = match (&self.entries, &self.found) {
             _ if matches!(self.does, Does::Import(..)) => {
-                "파일은 읽기만 하고, 그때의 도구는 다시 실행하지 않습니다".to_owned()
+                "도구는 다시 실행하지 않고, 읽기만 합니다".to_owned()
             }
             _ if self.looks_for.is_some() => "찾는 중입니다".to_owned(),
             (Some(_), Some(found)) if found.unread > 0 => {

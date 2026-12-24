@@ -333,7 +333,7 @@ fn slash_menu_exports_the_open_session_and_imports_a_file() {
     ui.key(KeyCode::Enter, NONE);
     ui.update(Update::Sessions(list()));
     let screen = ui.screen();
-    assert!(screen.contains("다시 실행하지 않습니다"), "{screen}");
+    assert!(screen.contains("다시 실행하지 않고"), "{screen}");
     ui.sent();
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), []);
