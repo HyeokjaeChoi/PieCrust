@@ -730,7 +730,7 @@ mod tests {
             let mut hidden = Vec::new();
             for _ in 0..count {
                 let of: &[&str] = if in_string { &inside } else { &outside };
-                let sign = of[next(of.len())];
+                let sign = of.iter().copied().cycle().nth(next(of.len())).unwrap();
                 hidden.extend((0..sign.len()).map(|at| in_string || at > 0));
                 sent += sign;
                 in_string ^= sign == "\"";
@@ -741,7 +741,10 @@ mod tests {
             for line in lines {
                 let line = line.trim_start_matches(' ');
                 let without = line.strip_prefix("↳ ");
-                assert!(without.is_some() || !hidden[at], "round {round}: {line}");
+                assert!(
+                    without.is_some() || hidden.get(at) == Some(&false),
+                    "round {round}: {line}"
+                );
                 let line = without.unwrap_or(line);
                 assert!(line.chars().count() <= LONGEST);
                 at += line.len();
