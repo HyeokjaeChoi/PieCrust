@@ -2,7 +2,7 @@
 //!
 //! No test waits for time. Every process of a command holds a named pipe open, and reading it
 //! ends when the last of them is gone. A survivor makes the test hang and fail.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
@@ -22,6 +22,8 @@ use piecrust_sandbox::process_tree::{
 type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const PATH: &str = "/usr/bin:/bin";
+/// The `sh` of Ubuntu knows no descriptor above 9.
+const BASH: &str = "/bin/bash";
 
 /// A directory of this test, away from every real one.
 struct Place(PathBuf);
@@ -89,8 +91,8 @@ fn start(directory: &Path, approved: Approved<HostCommand>) -> Tried<(Running, S
 }
 
 /// Runs a program of the system to its end.
-fn finished(directory: &Path, real: &str, arguments: &[&str]) -> Tried<Finished> {
-    let (running, _stop) = start(directory, approved("/opt/found/name", real, arguments)?)?;
+fn finished(directory: &Path, program: &str, arguments: &[&str]) -> Tried<Finished> {
+    let (running, _stop) = start(directory, approved(program, program, arguments)?)?;
     Ok(running.wait())
 }
 
@@ -126,7 +128,10 @@ fn cp14_argument_arrives_changed_at_the_program() -> Tried {
 #[test]
 fn cp01_program_runs_under_another_name_or_in_another_directory() -> Tried {
     let place = Place::new()?;
-    let said = finished(&place.0, "/bin/sh", &["-c", "echo \"$0\"; /bin/pwd"])?;
+    let arguments = ["-c", "echo \"$0\"; /bin/pwd"];
+    let command = approved("/opt/found/name", "/bin/sh", &arguments)?;
+    let (running, _stop) = start(&place.0, command)?;
+    let said = running.wait();
     let directory = place.0.to_str().ok_or("not UTF-8")?;
     assert_eq!(text(&said), format!("/opt/found/name\n{directory}\n"));
     Ok(())
@@ -156,17 +161,17 @@ fn this_test(name: &str, directory: &Path) -> Tried<Command> {
     let mut command = Command::new("/usr/bin/script");
     // A terminal, and descriptors 9 and 900 for every process that does not close them. The
     // second lies above the limit, where a count up to the limit does not come.
+    let open = "ulimit -Sn 1024 && exec 9</etc/hosts 900</etc/hosts && ulimit -Sn 256 && \
+                exec \"$TEST\" --exact \"$NAME\" --nocapture";
+    if cfg!(target_os = "macos") {
+        command.args(["-q", "/dev/null", BASH, "-c", open]);
+    } else {
+        // `script` gives the text to this shell.
+        command.args(["-qec", open, "/dev/null"]).env("SHELL", BASH);
+    }
     command
-        .args([
-            "-q",
-            "/dev/null",
-            "/bin/sh",
-            "-c",
-            "ulimit -Sn 1024 && exec 9</etc/hosts 900</etc/hosts && ulimit -Sn 256 && exec \"$@\"",
-            "sh",
-        ])
-        .arg(std::env::current_exe()?)
-        .args(["--exact", name, "--nocapture"])
+        .env("TEST", std::env::current_exe()?)
+        .env("NAME", name)
         .env(SESSION_PROCESS, directory);
     Ok(command)
 }
@@ -190,7 +195,7 @@ fn cp14_program_has_input_or_a_terminal_or_a_file_of_the_session_process() -> Tr
         for descriptor in ["9", "900"] {
             File::open(Path::new("/dev/fd").join(descriptor))?;
         }
-        let said = finished(&directory, "/bin/sh", &["-c", LOOK])?;
+        let said = finished(&directory, BASH, &["-c", LOOK])?;
         fs::write(directory.join("said"), text(&said))?;
         return Ok(());
     }
@@ -236,14 +241,26 @@ fn cp14_way_a_program_ended_is_lost() -> Tried {
     Ok(())
 }
 
-/// Descendants that a dead parent does not take along: one that ignores what can be ignored, and
-/// one in a process group of its own. Both hold the pipe that is `$1`.
-const DESCENDANTS: &str = r#"
+/// Descendants that a dead parent does not take along: one that ignores what can be ignored, one
+/// in a process group of its own, and on Linux one in a session of its own whose parent is dead.
+/// All hold the pipe that is `$1`, and with the program they write [`LINES`] lines to it.
+const DESCENDANTS: &str = if cfg!(target_os = "linux") {
+    r#"
+    exec 9<> "$1"
+    (trap '' HUP TERM INT; echo one >&9; exec sleep 1000) &
+    perl -e 'setpgrp(0, 0); syswrite(STDOUT, "x"); exec "sleep", "1000"' &
+    (setsid sh -c '(echo three >&9; exec sleep 1000) &' &)
+    echo two >&9
+"#
+} else {
+    r#"
     exec 9<> "$1"
     (trap '' HUP TERM INT; echo one >&9; exec sleep 1000) &
     perl -e 'setpgrp(0, 0); syswrite(STDOUT, "x"); exec "sleep", "1000"' &
     echo two >&9
-"#;
+"#
+};
+const LINES: usize = if cfg!(target_os = "linux") { 3 } else { 2 };
 
 /// Reads the lines that say that everything is there, and gives back the pipe.
 fn all_there(alive: &Path, count: usize) -> Tried<(BufReader<File>, String)> {
@@ -262,7 +279,7 @@ fn cp08_stopped_command_leaves_a_process_behind() -> Tried {
     let script = format!("{DESCENDANTS} wait");
     let arguments = ["-c", &script, "sh", alive.to_str().ok_or("not UTF-8")?];
     let (running, stop) = start(&place.0, approved("/bin/sh", "/bin/sh", &arguments)?)?;
-    let (mut there, _) = all_there(&alive, 2)?;
+    let (mut there, _) = all_there(&alive, LINES)?;
     drop(stop);
     assert_eq!(running.wait().end, End::Stopped);
     // Nobody has it open any more. A survivor would make this wait for ever.
@@ -300,7 +317,7 @@ fn cp08_command_outlives_a_killed_session_process() -> Tried {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()?;
-    let (mut there, lines) = all_there(&alive, 3)?;
+    let (mut there, lines) = all_there(&alive, LINES + 1)?;
     let pid = lines.lines().next().ok_or("no pid")?;
     assert!(signal("KILL", pid)?);
     session.wait()?;
@@ -324,7 +341,18 @@ fn cp03_command_without_its_watcher_counts_as_done() -> Tried {
     Ok(())
 }
 
-/// A process that calls `setsid` gets away. It must not hold up the report as well.
+/// On Linux only SIGKILL ends the watcher before the command.
+#[cfg(target_os = "linux")]
+#[test]
+fn cp03_signal_to_the_watcher_loses_the_end_of_a_command() -> Tried {
+    let place = Place::new()?;
+    let script = "kill -HUP $PPID; kill -TERM $PPID; exit 3";
+    let done = finished(&place.0, "/bin/sh", &["-c", script])?;
+    assert_eq!(done.end, End::Exited(3));
+    Ok(())
+}
+
+/// A process that calls `setsid` gets away on macOS. It must not hold up the report as well.
 #[test]
 fn cp08_detached_process_holds_up_the_report() -> Tried {
     let place = Place::new()?;
@@ -332,6 +360,61 @@ fn cp08_detached_process_holds_up_the_report() -> Tried {
                   exec \"sleep\", \"1000\" } close(W); <R>; exit 0";
     let said = finished(&place.0, "/usr/bin/perl", &["-e", script])?;
     assert_eq!(said.end, End::Exited(0));
-    assert!(signal("KILL", text(&said).trim())?, "{said:?}");
+    // Perl complains first where the system does not have the language.
+    let told = text(&said);
+    let left = signal("KILL", told.lines().last().ok_or("no pid")?)?;
+    assert_eq!(left, cfg!(target_os = "macos"), "{told}");
+    Ok(())
+}
+
+/// Kills its watcher, waits until its parent is another one, and starts what a dead parent does
+/// not take along.
+#[cfg(target_os = "linux")]
+fn without_watcher() -> String {
+    let orphan = "kill -KILL $PPID
+        while read -r _ _ _ parent _ < /proc/$$/stat && [ \"$parent\" = $PPID ]; do :; done";
+    format!("{orphan}\n{DESCENDANTS} wait")
+}
+
+/// The session process lives and hears that the watcher is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn cp08_command_outlives_its_killed_watcher() -> Tried {
+    let place = Place::new()?;
+    let alive = place.alive()?;
+    let mut there = OpenOptions::new().read(true).write(true).open(&alive)?;
+    let script = without_watcher();
+    let arguments = ["-c", &script, "sh", alive.to_str().ok_or("not UTF-8")?];
+    let lost = finished(&place.0, "/bin/sh", &arguments)?;
+    assert_eq!(lost.end, End::Unknown);
+    // Whoever still has it open would keep this from being the end.
+    writeln!(there, "last")?;
+    let mut alive = File::open(&alive)?;
+    drop(there);
+    let mut lines = String::new();
+    alive.read_to_string(&mut lines)?;
+    assert!(lines.ends_with("last\n"), "{lines}");
+    Ok(())
+}
+
+/// Nobody is there to hear it. The next session ends what is left, and nothing else.
+#[cfg(target_os = "linux")]
+#[test]
+fn cp08_command_without_session_process_and_watcher_outlives_the_next_start() -> Tried {
+    let (whole, broken) = (Place::new()?, Place::new()?);
+    let of = |place: &Place, script: &str| -> Tried<_> {
+        let alive = place.alive()?;
+        let arguments = ["-c", script, "sh", alive.to_str().ok_or("not UTF-8")?];
+        let (running, stop) = start(&place.0, approved("/bin/sh", "/bin/sh", &arguments)?)?;
+        Ok((all_there(&alive, LINES)?.0, running, stop))
+    };
+    let (mut watched, running, stop) = of(&whole, &format!("{DESCENDANTS} wait"))?;
+    let (mut lost, ..) = of(&broken, &without_watcher())?;
+    piecrust_sandbox::process_tree::end_leftovers();
+    assert_eq!(lost.read_to_end(&mut Vec::new())?, 0);
+    drop(stop);
+    // The program of a session that runs was still there.
+    assert_eq!(running.wait().end, End::Stopped);
+    assert_eq!(watched.read_to_end(&mut Vec::new())?, 0);
     Ok(())
 }

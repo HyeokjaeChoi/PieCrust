@@ -251,6 +251,7 @@ fn commands(directory: &Path) -> Commands {
     let environment = UserEnvironment {
         path,
         home: at("home"),
+        config_home: None,
         language: None,
     };
     let policy = Policy::parse(POLICY, HERE, |_| None).unwrap();

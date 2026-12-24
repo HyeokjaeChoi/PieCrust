@@ -218,11 +218,13 @@ fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
         .gap(S2)
         .child(command(kept.look(), "살펴보는 명령 복사"))
         .child(command(kept.take(), "가져오는 명령 복사"));
+    let warning = kept.warning.as_ref().map(|warning| warning.as_str());
     col()
         .w_full()
         .py(S2)
         .gap(S1)
         .child(wrote(&kept.wrote, now, k))
         .child(paragraph(kept.to_string(), theme::SMALL, k.c.text_muted))
+        .children(warning.map(|warning| paragraph(warning, theme::SMALL, k.c.warning.fg)))
         .child(boxed(k, commands).pr(S1))
 }

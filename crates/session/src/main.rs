@@ -3,7 +3,8 @@
 //! `--kept` names, deletes or searches them.
 //!
 //! Where its files lie is in `piecrust_protocol::Places`. The policy of a workspace is
-//! `~/Library/Application Support/PieCrust/workspaces/<path of the workspace>/policy.toml`, with
+//! `workspaces/<path of the workspace>/policy.toml` in `~/Library/Application Support/PieCrust` on
+//! macOS and in `~/.local/share/piecrust` on Linux, with
 //! `%2F` for every `/` in the path. No file is the empty policy.
 #![forbid(unsafe_code)]
 
@@ -18,7 +19,7 @@ fn main() -> ExitCode {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn run() -> Result<ExitCode, String> {
     use piecrust_boundary::Outside;
     use piecrust_protocol::Places;
@@ -34,24 +35,27 @@ fn run() -> Result<ExitCode, String> {
     let arguments =
         arguments.map_err(|argument| format!("{}: UTF-8이 아닙니다", argument.display()))?;
     let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
+    let places = Places::new(&home);
+    let kept = places.kept().to_owned();
+    let same = kept.clone();
     let world = || {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let helper = own.with_file_name("piecrust-inside");
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
             environment: piecrust_session::environment()?,
-            llm_key: Box::new(piecrust_boundary::llm_key),
-            git_token: std::sync::Arc::new(piecrust_boundary::git_token),
+            llm_key: Box::new(move || piecrust_boundary::llm_key(&kept)),
+            git_token: std::sync::Arc::new(move || piecrust_boundary::git_token(&same)),
             outside: Outside::real(),
             unattended: UNATTENDED,
             silence: SILENCE,
         })
     };
-    piecrust_session::run(&Places::new(&home), &arguments, world)
+    piecrust_session::run(&places, &arguments, world)
 }
 
 /// Refuses: this system has no sandbox yet.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(unix))]
 fn run() -> Result<ExitCode, String> {
     let refused = piecrust_boundary::harden().map(|()| ExitCode::FAILURE);
     refused.map_err(|refusal| refusal.to_string())

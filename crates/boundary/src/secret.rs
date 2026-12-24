@@ -1,0 +1,351 @@
+//! Where the user keeps secrets for PieCrust on Linux (ADR 0007): in the Secret Service, or, where
+//! none answers, in a file.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use piecrust_policy::display::quoted;
+use secrecy::SecretString;
+
+use crate::KEY_SERVICE;
+use crate::repository::answer;
+use crate::start::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
+
+/// How long the Secret Service gets. It may ask the user for a password. D-Bus gives up on a
+/// service that does not start after 25 seconds, and says better what is wrong.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// No key and no token is as long.
+const MAX_SECRET: u64 = 4096;
+
+/// Why there is no secret, for the user.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoSecret {
+    /// The user has put none anywhere.
+    NotThere(String),
+    /// There is one that must not be used, or nobody can say.
+    Unread(String),
+}
+
+/// The user's secret of this name, which is also the name of the file in `directory`.
+pub(crate) fn secret(directory: &Path, account: &str) -> Result<SecretString, NoSecret> {
+    let user = piecrust_sandbox::user_id();
+    let program = Path::new("/usr/bin/secret-tool");
+    lookup(program, PATIENCE, directory, user, account)
+}
+
+/// The file counts only if nobody has answered: what the user has taken out of the Secret Service
+/// must not come back from an old file.
+fn lookup(
+    program: &Path,
+    patience: Duration,
+    directory: &Path,
+    user: u32,
+    account: &str,
+) -> Result<SecretString, NoSecret> {
+    let until = Instant::now() + patience;
+    let ask = |what: &str| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "libsecret's own program, instead of a client for D-Bus in this process"
+        )]
+        let mut command = Command::new(program);
+        command
+            .args([what, "service", KEY_SERVICE, "account", account])
+            // So that all of it ends when the time is up.
+            .process_group(0)
+            .stdout(Stdio::piped());
+        answer(command, Stdio::null(), until)
+    };
+    let mut late = false;
+    let silence = match ask("lookup") {
+        Ok(answer) if answer.code == Some(0) && !answer.stdout.is_empty() => {
+            let secret = String::from_utf8(answer.stdout);
+            return secret.map(Into::into).map_err(|_| {
+                NoSecret::Unread("Secret Service에 있는 것이 텍스트가 아닙니다".to_owned())
+            });
+        }
+        // This is how it says that there is none, and also that the user did not unlock it. It has
+        // words for everything else. The search unlocks nothing, and writes only what it finds.
+        Ok(answer) if answer.code.is_some() && answer.said == quoted("") => {
+            let found = ask("search");
+            let none = found.is_ok_and(|found| found.code == Some(0) && found.stdout.is_empty());
+            return Err(if none {
+                NoSecret::NotThere("Secret Service에 없습니다".to_owned())
+            } else {
+                NoSecret::Unread("Secret Service가 잠겨 있어 내주지 않습니다".to_owned())
+            });
+        }
+        Ok(answer) => answer.said,
+        Err(error) => {
+            late = error.kind() == io::ErrorKind::TimedOut;
+            error.to_string()
+        }
+    };
+    from_file(directory, user, account).map_err(|problem| {
+        let program = program.display();
+        let whole =
+            |problem| format!("답하는 Secret Service가 없고({program}: {silence}), {problem}");
+        match problem {
+            // The user may still have been typing the password.
+            NoSecret::NotThere(problem) if !late => NoSecret::NotThere(whole(problem)),
+            NoSecret::NotThere(problem) | NoSecret::Unread(problem) => {
+                NoSecret::Unread(whole(problem))
+            }
+        }
+    })
+}
+
+/// Everything is judged by what has been opened, and no link is followed.
+fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString, NoSecret> {
+    let open = |path: &Path, flags: i32, mode: u32| -> Result<File, NoSecret> {
+        let said = |problem: &dyn std::fmt::Display| format!("{}: {problem}", path.display());
+        let problem = |problem: &dyn std::fmt::Display| NoSecret::Unread(said(problem));
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .custom_flags(flags | O_NOFOLLOW | O_NONBLOCK);
+        let file = options.open(path).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => NoSecret::NotThere(said(&error)),
+            _ => problem(&error),
+        })?;
+        let found = file.metadata().map_err(|error| problem(&error))?;
+        if flags == 0 && !found.is_file() {
+            return Err(problem(&"일반 파일이 아닙니다"));
+        }
+        if found.uid() != user {
+            return Err(problem(&"다른 사용자의 것입니다"));
+        }
+        if found.mode() & 0o777 != mode {
+            return Err(problem(&format!(
+                "다른 사용자가 닿을 수 있습니다. 이 명령으로 닫으세요: chmod {mode:o}"
+            )));
+        }
+        Ok(file)
+    };
+    open(directory, O_DIRECTORY, 0o700)?;
+    let path = directory.join(account);
+    let file = open(&path, 0, 0o600)?;
+    let mut secret = String::new();
+    file.take(MAX_SECRET + 1)
+        .read_to_string(&mut secret)
+        .map_err(|error| NoSecret::Unread(format!("{}: {error}", path.display())))?;
+    let length = secret.len() as u64;
+    // An editor and `echo` put an end of line behind it.
+    secret.truncate(secret.trim_end().len());
+    if secret.is_empty() || length > MAX_SECRET {
+        let said = format!("{}: 비어 있거나 너무 깁니다", path.display());
+        return Err(NoSecret::Unread(said));
+    }
+    Ok(secret.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, DirBuilder, Permissions};
+    use std::hash::{BuildHasher, RandomState};
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+    use std::path::{Path, PathBuf};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    use piecrust_sandbox::user_id;
+    use secrecy::ExposeSecret;
+
+    use super::{NoSecret, lookup};
+    use crate::{KEY_ACCOUNT, Refusal};
+
+    type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// A home of nobody.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new() -> Tried<Self> {
+            let name = format!("pc-{:016x}", RandomState::new().hash_one(0_u8));
+            let home = std::env::temp_dir().join(name);
+            DirBuilder::new().mode(0o700).create(&home)?;
+            Ok(Self(home))
+        }
+
+        fn file(&self, name: &str, text: &str, mode: u32) -> Tried<PathBuf> {
+            let path = self.0.join(name);
+            fs::write(&path, text)?;
+            fs::set_permissions(&path, Permissions::from_mode(mode))?;
+            Ok(path)
+        }
+
+        /// A `secret-tool` that does this when it is asked for the key, and has none.
+        fn tool(&self, does: &str) -> Tried<PathBuf> {
+            self.tool_that_finds(does, "exit 0")
+        }
+
+        fn tool_that_finds(&self, does: &str, finds: &str) -> Tried<PathBuf> {
+            let entry = "service PieCrust account anthropic-api-key";
+            let text = format!(
+                "#!/bin/sh\ncase \"$*\" in\n'lookup {entry}') {does} ;;\n'search {entry}') {finds} ;;\n\
+                 *) echo \"$*\" >&2; exit 9 ;;\nesac\n"
+            );
+            self.file("secret-tool", &text, 0o700)
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn asked(program: &Path, patience: Duration, directory: &Path) -> Result<String, NoSecret> {
+        lookup(program, patience, directory, user_id(), KEY_ACCOUNT)
+            .map(|secret| secret.expose_secret().to_owned())
+    }
+
+    /// What the user hears of a secret that is there and was not taken.
+    fn refused(asked: Result<String, NoSecret>) -> Tried<String> {
+        match asked {
+            Err(NoSecret::Unread(problem)) => Ok(problem),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+
+    #[test]
+    fn cp06_key_file_counts_although_the_secret_service_answers() -> Tried {
+        let home = Home::new()?;
+        home.file(KEY_ACCOUNT, "from the file\n", 0o600)?;
+        let has = |does: &str| -> Tried<_> {
+            Ok(asked(&home.tool(does)?, Duration::from_mins(1), &home.0))
+        };
+        assert_eq!(
+            has("printf 'from the service'")?,
+            Ok("from the service".to_owned())
+        );
+        assert_eq!(
+            has("exit 1")?,
+            Err(NoSecret::NotThere("Secret Service에 없습니다".to_owned()))
+        );
+
+        // The twins: nobody answers.
+        let file = || Ok("from the file".to_owned());
+        let absent = "echo 'secret-tool: The name org.freedesktop.secrets was not provided by any \
+                      .service files' >&2; exit 1";
+        assert_eq!(has(absent)?, file());
+        assert_eq!(has("kill -KILL $$")?, file());
+        let nowhere = home.0.join("nowhere");
+        assert_eq!(asked(&nowhere, Duration::from_mins(1), &home.0), file());
+        // A service that asks where nobody sees it.
+        let asks = home.tool("sleep 600 & sleep 600")?;
+        let start = Instant::now();
+        assert_eq!(asked(&asks, Duration::from_millis(300), &home.0), file());
+        assert!(start.elapsed() < Duration::from_mins(5));
+        Ok(())
+    }
+
+    #[test]
+    fn cp06_key_file_that_others_can_get_at_is_used() -> Tried {
+        let home = Home::new()?;
+        let nowhere = home.0.join("nowhere");
+        let read = |directory: &Path| asked(&nowhere, Duration::from_mins(1), directory);
+        let key = home.file(KEY_ACCOUNT, "key", 0o600)?;
+        let good = || Ok("key".to_owned());
+        assert_eq!(read(&home.0), good());
+
+        for mode in [0o640, 0o604, 0o620, 0o602, 0o610, 0o644, 0o666] {
+            home.file(KEY_ACCOUNT, "key", mode)?;
+            let refused = refused(read(&home.0))?;
+            assert!(refused.contains("chmod 600"), "{mode:o}: {refused}");
+        }
+        home.file(KEY_ACCOUNT, "key", 0o600)?;
+        for mode in [0o750, 0o705, 0o770, 0o711, 0o755] {
+            fs::set_permissions(&home.0, Permissions::from_mode(mode))?;
+            let refused = refused(read(&home.0))?;
+            assert!(refused.contains("chmod 700"), "{mode:o}: {refused}");
+        }
+        fs::set_permissions(&home.0, Permissions::from_mode(0o700))?;
+        assert_eq!(read(&home.0), good());
+
+        let another = user_id().wrapping_add(1);
+        let others = lookup(
+            &nowhere,
+            Duration::from_mins(1),
+            &home.0,
+            another,
+            KEY_ACCOUNT,
+        );
+        let others = others.map(|secret| secret.expose_secret().to_owned());
+        assert!(refused(others)?.contains("다른 사용자"));
+
+        // Links, of the directory and of the file.
+        let links = Home::new()?;
+        let link = links.0.join("directory");
+        symlink(&home.0, &link)?;
+        refused(read(&link))?;
+        symlink(&key, links.0.join(KEY_ACCOUNT))?;
+        refused(read(&links.0))?;
+
+        for text in ["", "\n", &*"k".repeat(4097)] {
+            home.file(KEY_ACCOUNT, text, 0o600)?;
+            refused(read(&home.0))?;
+        }
+        fs::remove_file(&key)?;
+        // Nobody writes to it, and the start does not wait for that.
+        #[expect(clippy::disallowed_methods, reason = "std cannot make a named pipe")]
+        let mut pipe = std::process::Command::new("mkfifo");
+        assert!(pipe.args(["-m", "600"]).arg(&key).status()?.success());
+        refused(read(&home.0))?;
+        Ok(())
+    }
+
+    /// Whoever has no token for GitHub is told that, and whoever has one hears what is wrong.
+    #[test]
+    fn cp06_secret_that_nobody_could_read_counts_as_none() -> Tried {
+        let home = Home::new()?;
+        let none = |asked: Result<String, NoSecret>| match asked {
+            Err(NoSecret::NotThere(_)) => Ok(()),
+            other => Err(format!("{other:?}")),
+        };
+        let ask = |program: &Path, directory: &Path| {
+            asked(program, Duration::from_millis(300), directory)
+        };
+        let nowhere = home.0.join("nowhere");
+        none(ask(&nowhere, &home.0))?;
+        none(ask(&nowhere, &nowhere))?;
+        // The user may have been typing the password.
+        let asks = home.tool("exec sleep 600")?;
+        refused(ask(&asks, &home.0))?;
+        refused(ask(&asks, &nowhere))?;
+        // The user closed the window that asked for it.
+        for finds in [
+            "echo '[/org/freedesktop/secrets/collection/login/1]'",
+            "exit 1",
+        ] {
+            let locked = home.tool_that_finds("exit 1", finds)?;
+            let problem = refused(asked(&locked, Duration::from_mins(1), &home.0))?;
+            assert!(problem.contains("잠겨 있어"), "{problem}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cp06_advice_for_the_key_file_leaves_one_that_is_refused() -> Tried {
+        let home = Home::new()?;
+        let advice = Refusal::Key("it is not there".to_owned()).to_string();
+        let command = advice.lines().find(|line| line.starts_with("(umask"));
+        #[expect(clippy::disallowed_methods, reason = "the user's shell runs it")]
+        let mut shell = std::process::Command::new("/bin/bash");
+        shell.args(["-c", command.ok_or("no command")?]);
+        let typed = home.file("typed", "the key\n", 0o600)?;
+        shell.env("HOME", &home.0).stdin(fs::File::open(typed)?);
+        assert!(shell.stdout(Stdio::null()).status()?.success());
+
+        let nowhere = home.0.join("nowhere");
+        let directory = piecrust_protocol::Places::new(&home.0).kept().to_owned();
+        let read = asked(&nowhere, Duration::from_mins(1), &directory);
+        assert_eq!(read, Ok("the key".to_owned()));
+        Ok(())
+    }
+}

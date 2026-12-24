@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 use piecrust_boundary::node_version;
 use piecrust_boundary::{Programs, UserEnvironment};
 
@@ -21,8 +21,12 @@ const PI_CLI: &str =
     "packages/pi-extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
 /// What the newest pi asks for.
 const OLDEST_NODE: (u32, u32) = (22, 19);
-/// What `xcode-select` chose.
-const DEVELOPER_DIR: &str = "/var/db/xcode_select_link";
+/// What `xcode-select` chose, and where Linux has its tools.
+const DEVELOPER_DIR: &str = if cfg!(target_os = "macos") {
+    "/var/db/xcode_select_link"
+} else {
+    "/usr"
+};
 
 /// Finds the programs that a session needs. `helper` is `piecrust-inside` or a program that acts
 /// as it, `executables` is every other PieCrust program that takes part. An error says what the
@@ -51,8 +55,8 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
     })
 }
 
-/// The boundaries of the other systems do not say a version. pi says it there.
-#[cfg(not(target_os = "macos"))]
+/// Without a boundary there is no session, so nothing has to say the version.
+#[cfg(not(unix))]
 fn node_version(_installation: &Path) -> Option<String> {
     None
 }
@@ -84,6 +88,7 @@ pub fn environment() -> Result<UserEnvironment, String> {
     Ok(UserEnvironment {
         path: std::env::var_os("PATH").unwrap_or_default(),
         home: std::env::home_dir().ok_or("this user has no home directory")?,
+        config_home: std::env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()),
         language: std::env::var_os("LANG"),
     })
 }
@@ -157,7 +162,6 @@ mod tests {
 
     use super::{installation, node};
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn cp05_node_that_is_too_old_for_pi_starts() {
         let root = fs::canonicalize(std::env::temp_dir()).unwrap();
