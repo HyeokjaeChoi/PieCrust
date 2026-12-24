@@ -109,6 +109,7 @@ impl Ui {
             Found::Changes(Ok(Changes {
                 diff: Text::new(diff),
                 cut: None,
+                hidden: Some(0),
             })),
         ));
     }

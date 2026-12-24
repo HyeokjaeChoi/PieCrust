@@ -166,13 +166,13 @@ fn kill(git: &mut Child) -> io::Result<()> {
 }
 
 /// Runs the git of a [`command`] to its end.
-fn answer(mut command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
+fn answer(mut command: Command, input: Stdio, limit: u64, until: Instant) -> io::Result<Answer> {
     let mut child = command.stdin(input).stderr(Stdio::piped()).spawn()?;
     let read = read_all(
         child.stdout.take(),
         child.stderr.take(),
         Vec::new(),
-        ANSWER_LIMIT,
+        limit,
         until,
     );
     if read.is_err() {
@@ -363,7 +363,14 @@ impl Host {
     pub(crate) fn run_with(&self, arguments: &[&str], input: Stdio) -> Result<Answer, String> {
         self.stays()?;
         let command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
-        answer(command, input, self.until).map_err(problem)
+        answer(command, input, ANSWER_LIMIT, self.until).map_err(problem)
+    }
+
+    /// The same git, for an answer that may come late and is not needed then.
+    pub(crate) fn run_within(&self, arguments: &[&str], until: Instant) -> Result<Answer, String> {
+        self.stays()?;
+        let command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
+        answer(command, Stdio::null(), ANSWER_LIMIT, until).map_err(problem)
     }
 
     /// Locks a branch that is to go from `old` to `new`. All zeros stand for no branch. `None` if
@@ -414,7 +421,24 @@ impl Host {
         input: Stdio,
     ) -> Result<Answer, String> {
         let command = command(&self.program, directory, git_dir, arguments);
-        answer(command, input, self.until).map_err(problem)
+        answer(command, input, ANSWER_LIMIT, self.until).map_err(problem)
+    }
+
+    /// The whole answer of the same git on another repository, if it is no longer than this.
+    pub(crate) fn read_elsewhere(
+        &self,
+        directory: &Path,
+        git_dir: &Path,
+        arguments: &[&str],
+        limit: u64,
+        until: Instant,
+    ) -> Result<Vec<u8>, String> {
+        let command = command(&self.program, directory, git_dir, arguments);
+        let answer = answer(command, Stdio::null(), limit, until).map_err(problem)?;
+        match answer.code {
+            Some(0) => Ok(answer.stdout),
+            _ => Err(problem(answer.said)),
+        }
     }
 
     /// The commit that a name leads to, if there is one.

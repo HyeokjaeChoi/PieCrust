@@ -59,6 +59,8 @@ pub struct Request<'a> {
 pub struct Upstream {
     /// `anthropic-beta` values, each taken from the list of what pi sends.
     pub betas: BTreeSet<&'static str>,
+    /// The model that the request names, cut short and made safe as the names in a [`Refusal`].
+    pub model: String,
     /// The request written again from its parsed value.
     pub body: Vec<u8>,
 }
@@ -133,10 +135,17 @@ pub fn check(request: &Request<'_>) -> Result<Upstream, Refusal> {
     let text = std::str::from_utf8(request.body).map_err(|_| Refusal::NotJson)?;
     let json = parse(text)?;
     fits("body", &REQUEST, &json)?;
+    let mut model = String::new();
+    if let Json::Object(members) = &json
+        && let Some((_, Json::Text(named))) = members.iter().find(|(key, _)| key == "model")
+    {
+        model = shown(named);
+    }
     let mut body = String::with_capacity(text.len());
     write(&json, &mut body);
     Ok(Upstream {
         betas,
+        model,
         body: body.into_bytes(),
     })
 }

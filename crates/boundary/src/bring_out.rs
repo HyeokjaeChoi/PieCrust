@@ -23,10 +23,10 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 pub(crate) use changes::{Names, Part, closed, collect, partly};
@@ -93,6 +93,11 @@ struct Session {
     /// has had. If the branch is behind it, the user took it off.
     last: Option<String>,
     told: BTreeMap<String, Brought>,
+    /// The last commit of every branch each time that this process has brought it out, the
+    /// newest last, but none that the user's repository had before.
+    ///
+    /// ponytail: grows by a line for each, some thousands in a long session.
+    out: Vec<String>,
     /// Why the last call brought nothing out.
     stuck: Option<String>,
 }
@@ -126,9 +131,11 @@ fn pack_in(bundle: &Path) -> io::Result<File> {
     Ok(bundle)
 }
 
-/// Refuses a git directory with a named pipe in it. git would open that like a file and wait for
-/// somebody to write. One that a running session makes after this look ends with the step.
-fn no_pipe_in(git_dir: &Path) -> Result<(), String> {
+/// Refuses a git directory that holds anything but files and folders. git would open a named pipe
+/// like a file and wait for somebody to write, and a link leads out of the directory, to a file
+/// without an end for one. It makes neither itself. What a running session makes after this look
+/// ends with the step, or with the memory that git may take.
+fn only_files_in(git_dir: &Path) -> Result<(), String> {
     if !fs::symlink_metadata(git_dir).is_ok_and(|found| found.is_dir()) {
         return Err("세션의 git 디렉터리가 없습니다".to_owned());
     }
@@ -143,8 +150,11 @@ fn no_pipe_in(git_dir: &Path) -> Result<(), String> {
             }
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => to_read.push(entry.path()),
-                Ok(kind) if kind.is_fifo() => {
-                    return Err("세션의 git 디렉터리에 named pipe가 있습니다".to_owned());
+                Ok(kind) if !kind.is_file() => {
+                    let name = quoted(&entry.file_name().to_string_lossy());
+                    return Err(format!(
+                        "세션의 git 디렉터리에 있는 {name}은 파일도 폴더도 아닙니다"
+                    ));
                 }
                 _ => {}
             }
@@ -282,6 +292,7 @@ impl Commits {
             waiting: Vec::new(),
             closed: BTreeMap::new(),
             told: BTreeMap::new(),
+            out: Vec::new(),
             stuck: None,
         })))
     }
@@ -479,10 +490,11 @@ impl Session {
 
     #[cfg(target_os = "macos")]
     fn nowhere_else(&self) -> Result<u32, NotBrought> {
+        let listed = self.list()?;
         let stash = self.stash()?;
         let mut out: Vec<String> = self.seen.iter().map(|(_, seen)| seen.clone()).collect();
         out.extend(self.host.start.clone());
-        for (name, _) in self.list()?.iter().chain(&stash) {
+        for (name, _) in listed.iter().chain(&stash) {
             // What stays below a name of its own is tried again, and not among those above.
             out.extend(self.host.commit(&self.reference(name))?);
         }
@@ -504,7 +516,7 @@ impl Session {
 
     /// Every branch of the session's git directory and its HEAD.
     fn list(&self) -> Result<Vec<(String, String)>, NotBrought> {
-        no_pipe_in(&self.session_dir.join(PRIVATE))?;
+        only_files_in(&self.session_dir.join(PRIVATE))?;
         // Since 2.46 it is also called `--branches`.
         let asked = ["show-ref", "--head", "--heads"];
         let git_dir = self.session_dir.join(PRIVATE);
@@ -566,6 +578,12 @@ impl Session {
         }
         let (checked, closed) = self.check(&staging.0, stash)?;
         self.closed = closed;
+        for (_, commit) in &checked {
+            // The session can give a name to any commit that is in the user's objects.
+            if !self.out.contains(commit) && self.host.commit(commit)?.is_none() {
+                self.out.push(commit.clone());
+            }
+        }
         let packs = staging.0.join("repo/objects/pack");
         for entry in fs::read_dir(packs).map_err(|error| error.to_string())? {
             let pack = entry.map_err(|error| error.to_string())?.path();
@@ -602,22 +620,27 @@ impl Session {
         // Without it git asks whether the commit is the name of a file, and it may not ask that.
         which.push("--");
 
-        let mut first = vec!["rev-list", "--max-count=1"];
-        first.extend(&which);
-        let (code, first) = self.confined(
+        // This git reads every commit and folder that the bundle is to hold, and may not take more
+        // than some memory for it. The one that packs them is started by a git, so no limit is on
+        // it: it gets nothing that this one could not read, and settings for the files.
+        let mut count = vec!["rev-list", "--count", "--objects"];
+        count.extend(&which);
+        let (code, count) = self.confined(
             &self.session_dir.join(PRIVATE),
             None,
-            &first,
+            &count,
             Vec::new(),
             LISTING_LIMIT,
         )?;
         if code != 0 {
             return Err(problem("세션의 commit을 읽을 수 없습니다").into());
         }
-        if first.is_empty() {
+        if count == b"0\n" {
             return Ok(false);
         }
-        let mut all = vec!["bundle", "create", "--quiet", "-"];
+        let mut all = vec!["-c", "core.bigFileThreshold=16m"];
+        all.extend(["-c", "pack.windowMemory=64m", "-c", "pack.threads=4"]);
+        all.extend(["bundle", "create", "--quiet", "-"]);
         all.extend(&which);
         let sink = File::create_new(file).map_err(|error| error.to_string())?;
         match self.confined(
@@ -643,6 +666,19 @@ impl Session {
         sink: S,
         limit: u64,
     ) -> Result<(i32, S), String> {
+        self.confined_with(Vec::new(), git_dir, work, arguments, sink, limit)
+    }
+
+    /// The same for a git that reads its stdin.
+    fn confined_with<S: io::Write + Send + 'static>(
+        &self,
+        input: Vec<u8>,
+        git_dir: &Path,
+        work: Option<Work<'_>>,
+        arguments: &[&str],
+        sink: S,
+        limit: u64,
+    ) -> Result<(i32, S), String> {
         let reading = Reading {
             git_dir,
             work,
@@ -650,7 +686,12 @@ impl Session {
             developer_dir: &self.developer_dir,
             helper: &self.helper,
         };
-        let running = read_repository(&reading, arguments).map_err(problem)?;
+        let mut running = read_repository(&reading, arguments).map_err(problem)?;
+        if let Some(mut stdin) = running.stdin.take().filter(|_| !input.is_empty()) {
+            // git answers before it has read everything. This ends when git does.
+            let write = move || drop(io::Write::write_all(&mut stdin, &input));
+            thread::Builder::new().spawn(write).map_err(problem)?;
+        }
         collect(running, sink, limit, self.host.until).map_err(problem)
     }
 

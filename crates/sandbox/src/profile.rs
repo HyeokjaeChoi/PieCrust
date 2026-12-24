@@ -116,7 +116,7 @@ pub(crate) fn for_reading(
     developer_dir: &str,
     helper: &str,
 ) -> Vec<String> {
-    let mut text = [HEAD, PROCESS, PROCESS_ARGUMENTS, SYSTEM].concat();
+    let mut text = [HEAD, PROCESS, PROCESS_ARGUMENTS, SYSTEM, NO_ENDLESS_FILE].concat();
     let root = work.map(|(root, ..)| root).or(git_dir).unwrap_or("/");
     // Of these, `SYSTEM` shows the way to the first two and the content of the others.
     let mut parameters = vec![
@@ -153,6 +153,10 @@ pub(crate) fn for_reading(
     arguments.append(&mut parameters);
     arguments
 }
+
+/// A link to one of these, in place of a file that git reads whole, would fill the memory.
+const NO_ENDLESS_FILE: &str = r###"(deny file-read* (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
+"###;
 
 /// The workspace for a git that compares its files: `@` stands for it. The settings of
 /// repositories in it are closed as in [`GIT`], and `.env` files as in [`DOT_ENV`].

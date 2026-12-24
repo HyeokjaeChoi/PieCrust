@@ -116,6 +116,8 @@ impl Page {
         for (at, kept) in git.kept.iter().enumerate() {
             self.wrote(at, &kept.wrote, &mut lines);
             lines.push(line(kept.to_string(), theme::QUIET));
+            let warning = kept.warning.as_ref();
+            lines.extend(warning.map(|warning| line(warning.as_str(), theme::BAD)));
             // A command by itself in its row, so that the terminal copies nothing else.
             lines.extend([kept.look(), kept.take()].map(plain));
         }

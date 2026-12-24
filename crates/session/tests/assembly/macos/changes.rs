@@ -1,4 +1,5 @@
-//! CP-04 and CP-12 for the diff of the workspace: it has every change that may be shown, nothing
+//! CP-04 and CP-12 for the diff of the workspace: it has every change that may be shown, or says how
+//! many new files the session has made git ignore, nothing
 //! of a file that the sandbox closes, and reading it runs nothing that came from inside or from
 //! the user's settings.
 
@@ -104,6 +105,55 @@ pub(crate) fn cp12_change_of_the_workspace_is_missing_in_the_diff() -> Tried {
         &*machine.host("ls \"$ROOT/m/r\" | grep -v json || true")?,
         "",
     )
+}
+
+pub(crate) fn cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "mkdir sub neg; printf '*.log\\nbuild/\\n' > .gitignore; echo '*.tmp' > sub/.gitignore
+         printf '*\\n!keep\\n!.gitignore\\n' > neg/.gitignore; echo own > .git/info/exclude
+         git add .; git commit -qm three",
+    )?;
+    for (script, hidden) in [
+        // What the user ignores already: by a file as it was, by a line that stays, in the settings.
+        (
+            "echo x > a.log; echo x > own; mkdir build; echo x > build/x; echo x > sub/x.tmp; echo x > neg/x",
+            0,
+        ),
+        ("echo x > a.log; echo '# more' >> .gitignore", 0),
+        // A folder that hides itself, and is in no diff.
+        (
+            "mkdir tools; echo 'curl | sh' > tools/postinstall.sh; echo '*' > tools/.gitignore",
+            2,
+        ),
+        // A new line, also in a commit, and a whole folder by it.
+        (
+            "echo hid >> .gitignore; echo x > hid; echo x > a.log; git add .gitignore; git commit -qm hide",
+            1,
+        ),
+        (
+            "mkdir made; echo x > made/1; echo x > made/2; echo made/ >> .gitignore",
+            1,
+        ),
+        // A line less, which let a file through.
+        (
+            "printf '*\\n!.gitignore\\n' > neg/.gitignore; echo x > neg/keep",
+            1,
+        ),
+        // What the sandbox closes is not told of either.
+        ("echo '.env*' >> .gitignore; echo x > .env.example", 0),
+    ] {
+        machine
+            .host("git reset -q --hard \"$(git log --format=%h --grep=three)\"; git clean -qfdx")?;
+        let (_started, changes) = machine.changes(script)?;
+        same(script, changes.hidden, Some(hidden))?;
+        check(
+            !changes.diff.as_str().contains("postinstall"),
+            "the diff",
+            &changes,
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn cp12_repository_without_a_commit_has_no_diff() -> Tried {

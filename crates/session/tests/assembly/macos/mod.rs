@@ -72,6 +72,7 @@ tests! {
         cp04_diff_shows_what_the_sandbox_closes
         cp09_diff_without_an_end_holds_up_the_session
         cp12_change_of_the_workspace_is_missing_in_the_diff
+        cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of
         cp12_diff_goes_to_another_ui_or_never_comes
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
@@ -84,6 +85,7 @@ tests! {
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
+        cp16_model_that_code_inside_asks_is_not_shown
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
@@ -148,8 +150,11 @@ tests! {
     git_panel:
         cp03_git_panel_shows_a_push_that_the_user_refused_as_pushed
         cp04_command_for_a_kept_commit_runs_something_else_or_does_not_work
+        cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes
+        cp09_git_directory_of_the_session_hides_what_is_known_outside
         cp09_commit_without_an_end_holds_up_the_git_panel
         cp10_session_says_itself_what_was_pushed_or_brought_out
+        cp10_session_takes_its_commits_back_or_claims_those_of_the_user
         cp12_commit_is_shown_in_another_place_than_it_is
         cp12_repository_of_some_kind_has_no_git_panel;
     host_command:
@@ -163,6 +168,7 @@ tests! {
     kept:
         cp04_deleted_session_takes_more_along_than_the_user_was_told
         cp04_deletion_follows_a_link_out_of_the_session
+        cp09_git_directory_without_an_end_holds_up_the_deletion
         cp11_deletion_that_is_killed_leaves_half_a_session
         cp11_two_uis_delete_open_or_name_one_session_at_once
         cp12_search_misses_a_session_or_shows_what_nobody_said;

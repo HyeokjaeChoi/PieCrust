@@ -7,7 +7,8 @@ use piecrust_core::status::{Compacting, Effort, Order};
 use piecrust_core::{Item, Session, Turn};
 use piecrust_testkit::Reply;
 
-use super::fixture::{Root, Tried, check, done, said, same};
+use super::cp15::environment;
+use super::fixture::{Root, Tried, bash, check, done, said, same};
 use super::ui::{Home, Ui};
 
 fn model(session: &Session) -> &str {
@@ -89,6 +90,29 @@ pub(crate) fn cp16_chosen_model_or_effort_is_not_used_or_forgotten() -> Tried {
     again.turn()?;
     same("what the model is asked later", asked()?, chosen)?;
     again.end()
+}
+
+/// Code inside asks a model that nobody has chosen, and pi goes on to show the chosen one.
+pub(crate) fn cp16_model_that_code_inside_asks_is_not_shown() -> Tried {
+    let root = Root::new()?;
+    let ask = r#"value() { sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }
+        curl -sS --noproxy '*' -H "x-api-key: $(value apiKey)" -H 'anthropic-version: 2023-06-01' \
+            -H 'content-type: application/json' "$(value baseUrl)/v1/messages?beta=true" \
+            --data-binary '{"model":"claude-opus-5-5","max_tokens":1,"messages":[]}'"#;
+    let home = Home::new(&root, [bash(ask), done(), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    same("before", environment(&mut ui)?.models.len(), 0)?;
+    ui.submit("go on")?;
+    ui.until_turn(Turn::Idle)?;
+    let known = environment(&mut ui)?;
+    let models: Vec<&str> = known.models.iter().map(|model| model.as_str()).collect();
+    same(
+        "the models",
+        models,
+        vec![model(&ui.session), "claude-opus-5-5"],
+    )
+    .map_err(|error| format!("{error} {:#?}", ui.session))?;
+    ui.end()
 }
 
 /// pi writes nothing down before its first answer.

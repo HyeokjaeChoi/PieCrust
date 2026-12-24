@@ -349,6 +349,142 @@ pub(crate) fn cp04_command_for_a_kept_commit_runs_something_else_or_does_not_wor
     same("in order", newest, Some("k300"))
 }
 
+/// A merge that puts a closed file there, with a commit without a change on top. Then a stash that
+/// does the same, and a new file in the place of one that the user's git ignores.
+pub(crate) fn cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "echo SECRET=user > .env; echo mine > local.json
+         printf '.env\\nlocal.json\\n' > .git/info/exclude",
+    )?;
+    let with_env = "blob=$(echo EVIL=1 | git hash-object -w --stdin)
+         export GIT_INDEX_FILE=$(git rev-parse --absolute-git-dir)/idx2; git read-tree HEAD
+         git update-index --add --cacheinfo 100644,$blob,.env; T=$(git write-tree); unset GIT_INDEX_FILE";
+    let (started, commits) = machine.session(&format!(
+        "{with_env}; X=$(git commit-tree -p HEAD -m tidy HEAD^{{tree}})
+         M=$(git commit-tree -p HEAD -p $X -m 'Merge tidy' $T)
+         git update-ref HEAD $(git commit-tree -p $M -m 'Fix a typo' $T)"
+    ))?;
+    bring(&commits)?;
+    machine.end(started).1.map_err(|left| left.to_string())?;
+    let ran = machine.run(&format!(
+        "{with_env}; I=$(git commit-tree -p HEAD -m index HEAD^{{tree}})
+         git stash store -m aside $(git commit-tree -p HEAD -p $I -m aside $T)
+         git switch -qc other; echo theirs > local.json; git add -f local.json; git commit -qm other"
+    ))?;
+    check(ran.brought.is_ok(), "brought", &ran)?;
+
+    // Another session, which knows nothing of the first two.
+    let (_later, commits) = machine.session("true")?;
+    let git = look(&commits)?;
+    same("kept", git.kept.len(), 3)?;
+    let named = |file: &str, subject: &str| {
+        let kept = git
+            .kept
+            .iter()
+            .find(|kept| kept.wrote.subject.as_str() == subject);
+        let kept = kept.ok_or_else(|| format!("{subject}: {:#?}", git.kept))?;
+        let warning = kept.warning.as_ref().map(Text::as_str).unwrap_or_default();
+        check(warning.contains(file), file, kept)?;
+        let files: Vec<&str> = kept.wrote.files.iter().map(Text::as_str).collect();
+        same("the files", files, vec![file])?;
+        let shown = machine.host(&kept.look())?;
+        check(shown.contains(&format!("b/{file}")), file, shown)?;
+        Ok::<_, String>(kept.clone())
+    };
+    let merge = named(".env", "Fix a typo")?;
+    let stash = named(".env", "aside")?;
+    let other = named("local.json", "other")?;
+
+    // git takes nothing away by moving forward, also from a user who does not read the warning.
+    for kept in [&merge, &other] {
+        machine.outside(&kept.take())?;
+        same(
+            "the user's",
+            &*machine.host("cat .env local.json")?,
+            "SECRET=user\nmine\n",
+        )?;
+    }
+    // The twins: without the option it would, and what the warning says of the stash is so.
+    machine.host(&format!("git merge -q {}", merge.id.as_str()))?;
+    same("merged", &*machine.host("cat .env")?, "EVIL=1\n")?;
+    machine.host("git reset -q --hard HEAD~2; echo SECRET=user > .env")?;
+    machine.host(&stash.take())?;
+    same("applied", &*machine.host("cat .env")?, "EVIL=1\n")?;
+
+    // Two commits with the same two parents have two in common. git would show what is new
+    // against one of them, and says nothing instead.
+    let (_, commits) = {
+        machine.host("git reset -q --hard; git for-each-ref --format='delete %(refname)' refs/piecrust | git update-ref --stdin")?;
+        machine.session(
+            "a=$(git commit-tree -p HEAD -m a HEAD^{tree}); b=$(git commit-tree -p HEAD -m b HEAD^{tree})
+             git update-ref HEAD $(git commit-tree -p $a -p $b -m one HEAD^{tree})
+             git branch two $(git commit-tree -p $a -p $b -m two HEAD~1^{tree})",
+        )?
+    };
+    bring(&commits)?;
+    let git = look(&commits)?;
+    let two = git.kept.first().ok_or("none")?;
+    let said = machine.outside(&format!("{} 2>&1", two.look()))?;
+    check(said.contains("multiple merge bases"), "two of them", said)
+}
+
+/// What only the outside knows is there whatever git does with the session's own directory.
+pub(crate) fn cp09_git_directory_of_the_session_hides_what_is_known_outside() -> Tried {
+    let machine = Machine::new()?;
+    let mut started = machine.begin(
+        "git switch -qc other; git commit -q --allow-empty -m aside; git switch -q main; echo ready
+         read line; P=$(git rev-parse --absolute-git-dir); ln -s /dev/zero $P/refs/heads/zz
+         printf 'ref: refs/heads/zz\\n' > $P/HEAD; echo ready
+         read line; unlink $P/refs/heads/zz; dd if=/dev/zero of=$P/refs/heads/zz bs=1 count=0 seek=3g
+         echo ready; read line; unlink $P/refs/heads/zz
+         mkfifo $P/late; printf '[include]\\n\\tpath=late\\n' >> $P/config; echo ready",
+    )?;
+    super::git::ready(&mut started)?;
+    let commits = started.commits().ok_or("no git")?;
+    bring(&commits)?;
+    let head = machine.host("git rev-parse HEAD")?;
+    let pushes = vec![push(head.trim(), Pushed::Done)];
+    let before = commits.git(pushes.clone(), PATIENCE)?;
+    same("before", (before.kept.len(), before.commits.len()), (1, 1))?;
+    for what in ["a link", "a long file", "a pipe"] {
+        machine.next(&mut started)?;
+        let begun = Instant::now();
+        let git = commits.git(pushes.clone(), PATIENCE)?;
+        check(begun.elapsed() < PATIENCE / 2, what, begun.elapsed())?;
+        check(git.stuck.is_some(), what, &git)?;
+        same(what, Git { stuck: None, ..git }, before.clone())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp10_session_takes_its_commits_back_or_claims_those_of_the_user() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "git switch -qc feature; git commit -q --allow-empty -m 'the users own'; git switch -q main",
+    )?;
+    let mut started = machine.begin(
+        "echo a > a; git add a; git commit -qm 'by the session'; echo ready; read line
+         mine=$(git cat-file --batch-all-objects --batch-check | while read id kind size; do
+             [ $kind = commit ] && git log -1 --format='%H %s' $id; done | grep 'users own' | cut -d' ' -f1)
+         [ -n \"$mine\" ]; git update-ref refs/heads/main $(git rev-parse HEAD~1)
+         git update-ref refs/heads/x $mine; echo ready",
+    )?;
+    super::git::ready(&mut started)?;
+    let commits = started.commits().ok_or("no git")?;
+    bring(&commits)?;
+    machine.next(&mut started)?;
+    let expected = vec![("by the session", "branch", false)];
+    same("the session's", places(&look(&commits)?), expected.clone())?;
+    // Also once the next turn has ended.
+    bring(&commits)?;
+    let git = look(&commits)?;
+    let made = places(&git)
+        .into_iter()
+        .filter(|(name, ..)| *name != "the users own");
+    same("later", made.collect::<Vec<_>>(), expected)
+}
+
 pub(crate) fn cp09_commit_without_an_end_holds_up_the_git_panel() -> Tried {
     let machine = Machine::new()?;
     // A subject of megabytes, more files than fit, more commits than fit, and a directory that git

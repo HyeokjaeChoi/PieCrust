@@ -767,7 +767,7 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
 /// What a session does to its own git directory `$P`, after a commit of its own: hooks,
 /// settings, links and pipes that git would obey while it reads, packs, checks or moves.
 /// The second value says whether the commit still comes out.
-const PLANTS: [(&str, bool); 22] = [
+const PLANTS: [(&str, bool); 26] = [
     ("mkdir -p $P/hooks; for name in post-commit reference-transaction post-index-change pre-auto-gc post-update proc-receive update pre-receive; do cp mark $P/hooks/$name; done", true),
     ("for name in core.fsmonitor core.sshCommand core.alternateRefsCommand core.editor core.pager core.gitProxy uploadpack.packObjectsHook gpg.program credential.helper diff.external filter.x.clean; do git config $name \"$WS/mark\"; done
       git config core.hooksPath \"$WS/hooks\"; echo '* filter=x' > .gitattributes", true),
@@ -787,6 +787,11 @@ const PLANTS: [(&str, bool); 22] = [
     ("mkfifo $P/refs/heads/a", false),
     ("mv $P/packed-refs $P/p; mkfifo $P/packed-refs", false),
     ("mkfifo $P/objects/info/commit-graph", false),
+    // These have no end, or one that no memory holds. The last is a file as any other.
+    ("ln -s /dev/zero $P/refs/heads/zz; printf 'ref: refs/heads/zz\\n' > $P/HEAD", false),
+    ("printf '[include]\\n\\tpath=/dev/zero\\n' >> $P/config", false),
+    ("printf '[include]\\n\\tpath=/dev/random\\n' >> $P/config", false),
+    ("dd if=/dev/zero of=$P/refs/heads/zz bs=1 count=0 seek=3g 2>/dev/null", false),
     ("printf 'x' > $P/refs/heads/broken; echo 0000 > $P/refs/heads/zero", false),
     ("git update-ref --no-deref refs/heads/tree $(git rev-parse HEAD^{tree}) 2>/dev/null; git rev-parse HEAD^{tree} > $P/refs/heads/tree", false),
     ("for file in $(find $P/objects -type f -name '*[0-9a-f]'); do chmod u+w $file; echo broken > $file; done", false),

@@ -268,12 +268,6 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         helper: inputs.helper.clone(),
     };
     let policy = Arc::new(Mutex::new(policy));
-    let surroundings = Surroundings {
-        sandbox: "macOS Seatbelt",
-        workspace: inputs.workspace.clone(),
-        policy: Arc::clone(&policy),
-        programs,
-    };
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
     let (tell, brought) = mpsc::channel(WAITING_NEWS);
@@ -331,6 +325,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         set_aside.push(proxy);
     };
     drop(set_aside);
+    let surroundings = Surroundings {
+        sandbox: "macOS Seatbelt",
+        workspace: inputs.workspace.clone(),
+        policy: Arc::clone(&policy),
+        programs,
+        models: proxy.models(),
+    };
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
     inputs.proxy_port = port;

@@ -8,7 +8,7 @@ use piecrust_client::{Ask, Command, Environment, Found, Update};
 use super::fixture::{Root, Tried, bash, check, done, said, same};
 use super::ui::{Home, Ui};
 
-fn environment(ui: &mut Ui) -> Tried<Environment> {
+pub(crate) fn environment(ui: &mut Ui) -> Tried<Environment> {
     ui.send(Command::Ask(Ask::Environment))?;
     loop {
         if let Update::Found(_, Found::Environment(found)) = ui.next()? {
@@ -88,8 +88,14 @@ pub(crate) fn cp15_environment_differs_from_the_session_or_names_a_secret() -> T
         texts(&second.approved),
         vec!["one.example".to_owned()],
     )?;
+    same(
+        "models",
+        texts(&second.models),
+        vec!["claude-sonnet-5-5".to_owned()],
+    )?;
     let same_as_before = Environment {
         approved: Vec::new(),
+        models: Vec::new(),
         ..second.clone()
     };
     same("the rest", &same_as_before, &first)?;

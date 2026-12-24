@@ -21,7 +21,9 @@ pub(super) const PANEL: Panel = Panel {
     focus: environment::focus,
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
-        let page = environment::view(&app.beside.environment, k, PORT, covers);
+        let chosen = app.chat.session().status().model.as_ref();
+        let chosen = chosen.map(|model| &model.id);
+        let page = environment::view(&app.beside.environment, chosen, k, PORT, covers);
         col()
             .key("environment")
             .min_h(0.0)

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Program, Stdio};
 use std::sync::mpsc::Receiver;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use piecrust_client::{Command, Kept, KeptAnswer, Open, Update, connect};
 use piecrust_core::Turn;
@@ -197,6 +197,27 @@ pub(crate) fn cp04_deleted_session_takes_more_along_than_the_user_was_told() -> 
     let mut next = home.open(Open::Existing(other.id.clone()))?;
     same("the user's repository", &*home.last()?, "one")?;
     next.end()
+}
+
+/// The count of what is lost reads what the dead session has left.
+pub(crate) fn cp09_git_directory_without_an_end_holds_up_the_deletion() -> Tried {
+    let root = Root::new()?;
+    let plant = "P=$(git rev-parse --absolute-git-dir); ln -s /dev/zero $P/refs/zz; \
+                 printf 'ref: refs/zz\\n' > $P/refs/stash; echo up > ready; exec sleep 1000";
+    let one = bash(&format!("{COMMIT} one"));
+    let home = Home::with_git(&root, [one, done(), bash(plant)])?;
+    let id = SessionId::new(4);
+    killed(&home, &id, "one")?;
+    let begun = Instant::now();
+    let weighed = home.keep(Kept::Weigh(id.clone()))?;
+    same("not counted", weighed, KeptAnswer::Weighed(None))?;
+    let answer = home.keep(Kept::Delete { id, told: None })?;
+    same("deleted", answer, KeptAnswer::Deleted(vec![]))?;
+    check(
+        begun.elapsed() < Duration::from_secs(10),
+        "time",
+        begun.elapsed(),
+    )
 }
 
 pub(crate) fn cp04_deletion_follows_a_link_out_of_the_session() -> Tried {

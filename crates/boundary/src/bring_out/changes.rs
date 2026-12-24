@@ -6,7 +6,10 @@
 //! with none of the user's or the session's settings, so there is no filter and no program to
 //! run, and with the attributes of the commit that it compares with. Another git, outside, only
 //! puts the names of new files into that directory's index.
+//!
+//! What git ignores is not in the diff. If the session has written the rule, that is counted.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::DirBuilder;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -15,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
+use piecrust_policy::path::commit_touches_closed;
 use piecrust_protocol::Changes;
 use piecrust_sandbox::{Ended, Running, Work};
 
@@ -26,6 +30,8 @@ use crate::repository::{read_all, write};
 const LOOK: &str = "ro/look";
 /// Bytes of a diff. A [`Text`] holds as many.
 const DIFF_LIMIT: u64 = 1 << 20;
+/// Files with rules that are compared with what they were. All others count as the session's.
+const IGNORE_FILES: usize = 100;
 /// The commit to compare with where there is none: the tree without a file, by its content.
 const NO_FILES: [(&str, &str); 2] = [
     ("sha1", "4b825dc642cb6eb9a060e54bf8d69288fbee4904"),
@@ -126,9 +132,12 @@ impl Session {
 
     /// The commit to compare with.
     fn since(&self) -> &str {
+        self.host.start.as_deref().unwrap_or(self.no_files())
+    }
+
+    pub(super) fn no_files(&self) -> &'static str {
         let none = NO_FILES.iter().find(|(kind, _)| *kind == self.host.format);
-        let start = self.host.start.as_deref();
-        start.or(none.map(|(_, tree)| *tree)).unwrap_or_default()
+        none.map(|(_, tree)| *tree).unwrap_or_default()
     }
 
     fn names(&self) -> Result<Names, String> {
@@ -206,7 +215,98 @@ impl Session {
         Ok(Changes {
             diff,
             cut: cut.map(|why| Text::new(&format!("{why}. 여기까지만 보입니다"))),
+            // Last, so that nothing in there takes the time of the diff.
+            hidden: self.hidden(&look),
         })
+    }
+
+    /// How many new files git leaves out for a rule that the session has written. `None` if not
+    /// all of them could be read.
+    fn hidden(&self, look: &Staging) -> Option<u32> {
+        let whole = |part: Result<Part, String>| part.ok().filter(|(_, cut)| cut.is_none());
+        let list = [
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ];
+        let (ignored, _) = whole(self.look(look, true, &list, NAMES_LIMIT))?;
+        let names: Vec<&[u8]> = ignored.split_inclusive(|byte| *byte == 0).collect();
+        // A folder with a rule in it for all that it holds is there with each of its files.
+        let twice = |at: usize, name: &[u8]| {
+            let folder = name.strip_suffix(b"\0").filter(|name| name.ends_with(b"/"));
+            let next = names.get(at + 1);
+            folder.is_some_and(|folder| next.is_some_and(|next| next.starts_with(folder)))
+        };
+        let closed = |name: &[u8]| {
+            let name = String::from_utf8_lossy(name);
+            commit_touches_closed(name.trim_end_matches(['/', '\0']), &self.denied)
+        };
+        let asked = names.iter().enumerate();
+        let asked = asked.filter(|(at, name)| !twice(*at, name) && !closed(name));
+        let asked: Vec<u8> = asked.flat_map(|(_, name)| name.iter().copied()).collect();
+        if asked.is_empty() {
+            return Some(0);
+        }
+
+        let why = ["check-ignore", "--no-index", "-v", "-z", "--stdin"];
+        let limit = 8 * NAMES_LIMIT;
+        let run =
+            |kept| self.confined_with(asked, &look.0, Some(self.work(true)), &why, kept, limit);
+        let (rules, _) = whole(partly(run, limit, self.host.until))?;
+        let changed = [
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=all",
+            self.since(),
+            "--",
+            ":(top,glob)**/.gitignore",
+        ];
+        let (changed, _) = whole(self.look(look, false, &changed, NAMES_LIMIT))?;
+        let changed: BTreeSet<&[u8]> = changed.split(|byte| *byte == 0).collect();
+
+        // The file with the rule, its line there, the rule, and what it is about.
+        let rules: Vec<&[u8]> = rules.split(|byte| *byte == 0).collect();
+        let mut earlier: BTreeMap<&[u8], Option<Vec<u8>>> = BTreeMap::new();
+        let mut hidden = 0;
+        for rule in rules.chunks_exact(4) {
+            let [file, _, rule, _] = rule else { continue };
+            // The others are the user's own, and not in the workspace.
+            if *file != b".gitignore" && !file.ends_with(b"/.gitignore") {
+                continue;
+            }
+            if !earlier.contains_key(file) && earlier.len() < IGNORE_FILES {
+                earlier.insert(file, self.at_the_start(look, file));
+            }
+            let same = match earlier.get(file) {
+                Some(Some(_)) if !changed.contains(file) => true,
+                // Where one rule takes back another, a line alone says nothing.
+                Some(Some(earlier)) => {
+                    let mut lines = earlier.split(|byte| *byte == b'\n');
+                    !earlier.contains(&b'!') && lines.any(|line| line.trim_ascii_end() == *rule)
+                }
+                _ => false,
+            };
+            hidden += u32::from(!same);
+        }
+        Some(hidden)
+    }
+
+    /// The content of a file when the session was opened, if it was there.
+    fn at_the_start(&self, look: &Staging, file: &[u8]) -> Option<Vec<u8>> {
+        let name = format!("{}:{}", self.since(), str::from_utf8(file).ok()?);
+        let ask = ["cat-file", "blob", &name];
+        let answer = self
+            .host
+            .run_elsewhere(&look.0, &look.0, &ask, Stdio::null());
+        let answer = answer.ok().filter(|answer| answer.code == Some(0))?;
+        Some(answer.stdout)
     }
 
     /// Runs git on all that the sandbox leaves open: first without any `.env` file, then on the
@@ -247,14 +347,18 @@ impl Session {
         limit: u64,
     ) -> Result<Part, String> {
         let run = |kept| {
-            let work = Work {
-                root: &self.workspace,
-                denied: &self.denied,
-                repositories,
-            };
-            self.confined(&look.0, Some(work), arguments, kept, limit)
+            let work = Some(self.work(repositories));
+            self.confined(&look.0, work, arguments, kept, limit)
         };
         partly(run, limit, self.host.until)
+    }
+
+    fn work(&self, repositories: bool) -> Work<'_> {
+        Work {
+            root: &self.workspace,
+            denied: &self.denied,
+            repositories,
+        }
     }
 
     /// Puts new files into the index as empty ones, so that git compares them too.

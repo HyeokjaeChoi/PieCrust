@@ -22,6 +22,9 @@ pub struct Environment {
     pub ports: Vec<u16>,
     /// Names and versions.
     pub programs: Vec<(Text, Text)>,
+    /// What the proxy has read in the requests to the LLM API that it has sent on since the session
+    /// was opened: each model once, that of the last request first.
+    pub models: Vec<Text>,
 }
 
 impl Sourced for Environment {
@@ -38,13 +41,21 @@ pub struct Section {
 }
 
 impl Environment {
-    pub fn sections(&self) -> Vec<Section> {
+    /// `chosen` is the model that the UI shows as the one in use. pi says which that is, and code
+    /// inside can ask another one all the same.
+    pub fn sections(&self, chosen: Option<&Text>) -> Vec<Section> {
         let shown = |texts: &[Text]| texts.iter().map(|text| text.as_str().to_owned()).collect();
         let write = [std::slice::from_ref(&self.workspace), &self.write].concat();
         let ports = self.ports.iter().map(|port| format!("localhost:{port}"));
         let programs = self.programs.iter();
         let programs =
             programs.map(|(name, version)| format!("{} {}", name.as_str(), version.as_str()));
+        let models = self.models.iter().enumerate();
+        let models = models.map(|(at, model)| match at {
+            0 => format!("{} (마지막 요청)", model.as_str()),
+            _ => model.as_str().to_owned(),
+        });
+        let other = |chosen| self.models.first().is_some_and(|last| last != chosen);
         let section = |title, lines, note| Section { title, lines, note };
         vec![
             section(
@@ -86,6 +97,16 @@ impl Environment {
                 "프로그램",
                 programs.collect(),
                 "세션을 시작할 때의 버전입니다.",
+            ),
+            section(
+                "요청에 쓴 모델",
+                models.collect(),
+                match chosen.is_some_and(other) {
+                    true => {
+                        "마지막 요청의 모델이 지금 고른 모델과 다릅니다. 방금 바꿨다면 다음 요청부터 쓰입니다."
+                    }
+                    false => "세션을 연 뒤 프록시가 LLM API로 보낸 요청에서 읽었습니다.",
+                },
             ),
         ]
     }
