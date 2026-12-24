@@ -452,3 +452,26 @@ fn cp12_gui_panel_has_no_width_while_an_approval_waits() {
         assert!(column.unwrap().rect[2] > 0.0, "by key: {by_key}");
     }
 }
+
+/// A fallback would look like code too, so the widths are what tells.
+#[test]
+fn cp13_gui_code_font_is_not_ours_or_breaks_its_columns() {
+    let [mut push, ..] = questions();
+    if let What::Push { branch, .. } = &mut push.what {
+        *branch = r"a\|b한글".into();
+    }
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    let elements = ui.window.elements();
+    let width = |text: &str| {
+        let value = elements
+            .iter()
+            .find(|element| element.text.as_deref() == Some(text));
+        value.unwrap().text_size.unwrap()[0]
+    };
+    // 528 of 1000 units for a Latin character, and twice that for a Hangul one.
+    let column = 0.528 * 14.0;
+    for (text, columns) in [(r"a\|b한글", 8.0), ("48213바이트", 11.0)] {
+        assert!((width(text) - columns * column).abs() < 1.0, "{text}");
+    }
+}
