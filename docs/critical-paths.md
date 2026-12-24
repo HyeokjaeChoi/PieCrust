@@ -1515,3 +1515,5 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_tui_export_is_written_without_saying_what_it_may_hold` | all |
 | CP-04 | `cp04_gui_export_is_written_where_the_user_did_not_say` | all |
 | CP-12 | `cp12_gui_conversation_of_another_tool_is_imported_and_opened` | all |
+| CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | macos |
+| CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | linux |

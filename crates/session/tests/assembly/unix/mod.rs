@@ -82,6 +82,7 @@ tests! {
         cp04_diff_shows_what_the_sandbox_closes
         cp09_diff_without_an_end_holds_up_the_session
         cp12_change_of_the_workspace_is_missing_in_the_diff
+        cp12_change_that_keeps_size_and_times_is_missing_in_the_diff
         cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of
         cp12_diff_goes_to_another_ui_or_never_comes
         cp12_repository_without_a_commit_has_no_diff
