@@ -48,7 +48,7 @@
 - Python에도 같은 일을 하는 파일(104줄, `sitecustomize`)을 만들어 `http.server`와 `asyncio`가 도는 것을 봤다. fork한 뒤의 서버, `-I`로 띄운 것, Django와 uvicorn은 보지 않았다.
 - **`vite`와 `next`는 이 컴퓨터에 없어서 해 보지 못했다.** Next가 자기 port에 바로 붙는 일이 있는지도 모른다.
 
-악수는 이렇다. 안에서 `GET /serve/<port>`를 `Upgrade: piecrust-serve`로 보낸다. 받아들이면 바로 `101`이 오고 기다린다. 손님이 오면 proxy가 `0x01` 한 바이트를 보내고, 그 뒤는 날것의 연결이다. 위의 결과는 모두 이 판의 것이다(27/27).
+악수는 이렇다. 안에서 `GET /serve/<port>`를 `Upgrade: piecrust-serve`로 보낸다. 받아들이면 바로 `101`이 오고 기다린다. 손님이 오면 proxy가 `0x01` 한 바이트를 보내고, 그 뒤는 날것의 연결이다. 위의 결과는 이 판의 것이다(27/27). `esbuild`, `wrangler`, Python의 파일만 악수가 조금 다른 첫 판으로 봤다. proxy는 Node로 쓴 시험용이고, hyper로는 아직 만들지 않았다.
 
 ## 3. Chrome을 화면 없이 띄워 그림 받기
 
