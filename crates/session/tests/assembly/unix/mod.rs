@@ -45,7 +45,9 @@ macro_rules! tests {
 tests! {
     attach:
         cp04_attached_file_can_be_changed_or_does_not_reach_the_model
-        cp12_images_pile_up_until_the_model_takes_no_request;
+        cp12_images_pile_up_until_the_model_takes_no_request
+        cp12_images_that_the_model_never_got_fill_its_budget
+        cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name;
     doctor:
         cp06_doctor_says_more_of_the_key_than_whether_it_is_there
         cp12_doctor_finds_nothing_where_a_session_cannot_start;
@@ -117,6 +119,7 @@ tests! {
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
         cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
+        cp04_file_above_the_workspace_stops_or_steers_node
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
     cp05:

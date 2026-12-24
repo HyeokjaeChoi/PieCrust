@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
@@ -45,6 +45,8 @@ pub(crate) struct Chat {
     /// Said above the input until the user closes it or goes on.
     pub(crate) told: Option<Text>,
     pub(super) workspace: Text,
+    /// The same as it is named on the disk, for the files that are attached. Empty before.
+    folder: PathBuf,
     pub(super) session: Session,
     /// The items that `session` still has, oldest first. They give a row its item.
     pub(super) items: VecDeque<ItemId>,
@@ -108,13 +110,14 @@ impl Chat {
     }
 
     /// Another session is shown. The input stays.
-    pub(crate) fn attach(&mut self, workspace: Text, session: Session) {
+    pub(crate) fn attach(&mut self, workspace: Text, folder: PathBuf, session: Session) {
         // What was said belongs to where it was said.
         self.drop_dictation();
         *self = Self {
             voice: self.voice.take(),
             seat: self.seat,
             workspace,
+            folder,
             session,
             attached: self.attached.wrapping_add(1),
             draft: std::mem::take(&mut self.draft),
@@ -139,7 +142,7 @@ impl Chat {
     /// Files that the user picked, dropped or pasted. Text of the workspace becomes its path.
     pub(crate) fn attach_paths(&mut self, paths: &[PathBuf]) {
         for path in paths {
-            match pick(path, Path::new(self.workspace.as_str())) {
+            match pick(path, &self.folder) {
                 Ok(Picked::Mention(file)) => self.mention(&file),
                 Ok(Picked::File(file)) => self.attach_file(file),
                 Err(why) => self.tell(Text::new(&why)),

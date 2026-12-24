@@ -339,6 +339,8 @@ struct Loop {
     images: Vec<Image>,
     /// Every image that the model still has, also from earlier runs of the session.
     sent: Vec<attached::Sent>,
+    /// Those of them whose message pi has not reported yet.
+    unseen: Vec<String>,
     logged: usize,
 }
 
@@ -419,6 +421,7 @@ fn begin(
         logged: 0,
         images: Vec::new(),
         sent: Vec::new(),
+        unseen: Vec::new(),
     };
     if let Some(served) = &running.served {
         running.sent = served.images();
@@ -687,6 +690,11 @@ impl Loop {
                     }
                     let (told, answered) = if takes {
                         if !images.is_empty() {
+                            // A command of pi may write the message anew, without the list.
+                            if !text.starts_with('/') {
+                                let paths = images.iter().map(|(path, _)| path.clone());
+                                self.unseen.extend(paths);
+                            }
                             let sizes = images.iter();
                             let sizes = sizes.map(|(path, image)| (path.clone(), image.data.len()));
                             self.sent.extend(sizes);
@@ -793,6 +801,7 @@ impl Loop {
         if let Some(served) = &mut self.served {
             events = served.send(events);
         }
+        attached::seen(&mut self.unseen, &events);
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
@@ -825,6 +834,16 @@ impl Loop {
         }
         if let Some(served) = &mut self.served {
             served.keep(&self.session.borrow());
+        }
+        let session = self.session.borrow();
+        let rests = session.turn() == Turn::Idle && session.queue().waiting().next().is_none();
+        drop(session);
+        // What no message has named by now was refused or taken back: the model never got it, and
+        // it must not count against what the model can still take.
+        if rests && !self.unseen.is_empty() {
+            self.sent.retain(|(path, _)| !self.unseen.contains(path));
+            self.unseen.clear();
+            self.keep_sent();
         }
         if compacted && !self.sent.is_empty() {
             let session = self.session.borrow();

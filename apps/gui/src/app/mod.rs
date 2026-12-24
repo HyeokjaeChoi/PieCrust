@@ -6,6 +6,7 @@ mod inbox;
 mod panels;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
@@ -276,9 +277,12 @@ impl App {
         self.desk.take(&update);
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
-                self.show(workspace, *session, tx);
+                self.show(workspace, folder, *session, tx);
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
@@ -355,7 +359,7 @@ impl App {
                 }
             }
             Update::OtherBuild => {
-                self.show(Text::default(), Session::default(), tx);
+                self.show(Text::default(), PathBuf::new(), Session::default(), tx);
                 self.dialog = Some(Dialog::Ask(Question::Restart));
             }
             Update::Problem(problem) => {
@@ -393,10 +397,10 @@ impl App {
         }
     }
 
-    fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
+    fn show(&mut self, workspace: Text, folder: PathBuf, session: Session, tx: &mut Tx) {
         self.approval.forget();
         self.choices.watch = Watch::default();
-        self.chat.attach(workspace, session);
+        self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         self.beside = Beside::default();
