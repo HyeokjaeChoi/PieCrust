@@ -48,6 +48,8 @@ const fn key(
 }
 
 pub(crate) const ENTER: Key = key("Enter", "보내기", &[(KeyCode::Enter, NONE)]);
+/// Only while a run goes on: what is written reaches the agent before its next step.
+pub(crate) const STEER: Key = key("Tab", "지금 방향 바꾸기", &[(KeyCode::Tab, NONE)]);
 /// Most terminals send plain Enter for Shift+Enter. Ctrl+J works in all of them.
 pub(crate) const NEWLINE: Key = key(
     "Ctrl+J",
@@ -68,6 +70,9 @@ pub(crate) const ENVIRONMENT: Key = key("Ctrl+G", "실행 환경", &[(KeyCode::C
 pub(crate) const FILES: Key = key("Ctrl+F", "파일", &[(KeyCode::Char('f'), CTRL)]);
 pub(crate) const MENTION: Key = key("Tab", "대화에 넣기", &[(KeyCode::Tab, NONE)]);
 pub(crate) const GIT: Key = key("Ctrl+R", "브랜치", &[(KeyCode::Char('r'), CTRL)]);
+/// Only right after dictated words have come.
+pub(crate) const UNDO_DICTATION: Key =
+    key("Ctrl+Z", "받아쓴 글 빼기", &[(KeyCode::Char('z'), CTRL)]);
 pub(crate) const HELP: Key = key(
     "?",
     "도움말",

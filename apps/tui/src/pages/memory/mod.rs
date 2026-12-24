@@ -216,6 +216,8 @@ impl Overlay for Page {
         match found {
             Err(why) if self.memory().is_some() => {
                 (self.problem, self.forgot) = (Some(why), false);
+                // A line above the list moves it.
+                self.steady.away();
             }
             found => self.found = Some(found),
         }

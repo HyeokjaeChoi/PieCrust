@@ -137,6 +137,8 @@ fn cp17_click_after_the_list_moved_keeps_another_proposal() {
         screen.contains("가득 차") && screen.contains("cargo test -p parser"),
         "{screen}"
     );
+    // The line about it has moved the list.
+    assert_eq!(page.key(KeyCode::Char('s')), []);
 }
 
 #[test]

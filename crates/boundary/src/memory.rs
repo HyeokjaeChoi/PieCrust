@@ -232,6 +232,29 @@ mod tests {
     }
 
     #[test]
+    fn cp17_notes_are_written_that_cannot_be_read_again() {
+        let folder = Folder::new("large");
+        let file = folder.0.join(FILE);
+        // Little text, but JSON writes much around each.
+        let many = |count: u32| {
+            let note = |at: u32| Entry {
+                text: at.to_string(),
+                session: SessionId::new(1).to_string(),
+                kept: 1,
+            };
+            (0..count).map(note).collect::<Vec<_>>()
+        };
+        write(&file, &many(1000)).unwrap();
+        let before = fs::read(&file).unwrap();
+        assert_eq!(
+            write(&file, &many(2000)),
+            Err(Refused::Full.words().to_owned())
+        );
+        assert_eq!(fs::read(&file).unwrap(), before);
+        assert_eq!(read(&file).unwrap().len(), 1000);
+    }
+
+    #[test]
     fn cp17_unreadable_memory_file_is_written_over() {
         let folder = Folder::new("broken");
         let file = folder.0.join(FILE);

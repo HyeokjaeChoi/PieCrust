@@ -29,6 +29,8 @@ impl slash::Own for Entry {
 }
 
 pub(crate) enum Does {
+    /// Puts this into the input, for the user to finish.
+    Write(&'static str),
     Open(fn() -> Box<dyn Overlay>),
     Go(Place),
     Send(fn() -> Command),

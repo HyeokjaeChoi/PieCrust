@@ -20,3 +20,8 @@
 {"Ask":{"Memory":{"Keep":"가\n나"}}}
 {"Ask":{"Memory":{"Forget":"가"}}}
 {"Ask":{"Memory":{"ForgetFrom":"0123456789abcdef"}}}
+{"Steer":"가"}
+"Unqueue"
+{"Attach":{"text":"가","steers":true,"files":[{"name":"그림.png","data":"iVBORw=="}]}}
+{"Reply":{"id":"가","answer":null}}
+{"Shell":"ls 가"}

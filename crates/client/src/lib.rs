@@ -48,12 +48,14 @@
 
 mod asked;
 mod asking;
+pub mod attach;
 mod desk;
 mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
 pub mod memory;
+mod naming;
 #[cfg(unix)]
 mod reach;
 mod reviewing;
@@ -61,6 +63,7 @@ mod reviewing;
 mod shell;
 pub mod slash;
 mod tree;
+pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
@@ -70,6 +73,7 @@ pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
 pub use layout::LayoutFile;
+pub use naming::{Named, Naming};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
@@ -186,6 +190,25 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Submit(String),
+    /// Like [`Submit`](Self::Submit), but a run that goes on gets it before its next step.
+    Steer(String),
+    /// Takes back what waits in the queue. It does nothing while the link is down.
+    Unqueue,
+    /// The answer to the question of the model with this id, or `None` to pass it over.
+    Reply {
+        id: String,
+        answer: Option<String>,
+    },
+    /// A command that the user runs inside the sandbox.
+    Shell(String),
+    /// A prompt with files. It comes back like [`Submit`](Self::Submit), and as
+    /// [`Update::Returned`] with the text only: the UI still holds the files, see
+    /// [`attach::Tray`].
+    Attach {
+        text: String,
+        steers: bool,
+        files: Vec<attach::Upload>,
+    },
     /// Stops the run, everything queued and every request that waits for an approval. While the
     /// session is idle it stops what earlier runs left running, a server for example, so do not
     /// send it by accident then. It names the run that the UI shows, by [`Session::run`], and does

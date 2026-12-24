@@ -266,6 +266,29 @@ fn cp13_gui_push_or_host_command_does_not_wait_for_the_answer() -> Tried {
 }
 
 #[test]
+fn cp13_gui_command_of_the_user_pushes_without_a_yes() -> Tried {
+    let home = RealHome::new([])?;
+    let Some(home) = home else { return Ok(()) };
+    let _github = home.on_github()?;
+    let [old, _] = home.main()?;
+    let mut ui = Real::new(&home);
+    // The quotes keep the last word apart from the one in the command on the screen.
+    ui.say("!git commit -q --allow-empty -m typed && git push origin main && echo pu''shed");
+    ui.until_shows("이 branch를 새 commit으로 옮길까요?");
+    let [server, new] = home.main()?;
+    assert_eq!(server, old, "before the yes");
+    for _ in 0..4 {
+        ui.press(Key::PageDown);
+    }
+    ui.seconds(3);
+    ui.click("button", "push 보내기");
+    ui.until_shows("pushed");
+    assert_eq!(home.main()?, [new.clone(), new]);
+    ui.end();
+    Ok(())
+}
+
+#[test]
 fn cp12_gui_crash_of_the_session_process_loses_the_conversation() -> Tried {
     let home = RealHome::new([says("첫 답입니다"), says("둘째 답입니다")])?;
     let Some(home) = home else { return Ok(()) };

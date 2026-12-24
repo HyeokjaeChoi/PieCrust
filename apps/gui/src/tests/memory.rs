@@ -39,8 +39,8 @@ impl Ui {
     }
 
     /// The notes change, and only a tenth of a second goes by.
-    fn notes_now(&mut self, memory: Memory) {
-        let update = Update::Found(LIST, Found::Memory(Ok(memory)));
+    fn notes_now(&mut self, found: Result<Memory, Text>) {
+        let update = Update::Found(LIST, Found::Memory(found));
         self.updates.try_send(Some(update)).unwrap();
         for _ in 0..6 {
             self.frame(PresentedOutcome::Presented(None));
@@ -82,13 +82,17 @@ fn cp17_gui_click_after_the_list_moved_keeps_another_proposal() {
     // Another window forgot a note, so everything below it moves.
     let mut fewer = fixtures::memory();
     fewer.entries.remove(0);
-    ui.notes_now(fewer);
+    ui.notes_now(Ok(fewer));
     ui.click_quickly(&save);
     ui.click_quickly(forget);
     assert_eq!(ui.asked(), []);
     ui.seconds(2);
     ui.click("button", &save);
     assert_eq!(ui.asked(), [Remember::Keep(fixtures::PROPOSALS[1].into())]);
+    // The line about a failure moves the list, too.
+    ui.notes_now(Err(Text::new("기억이 가득 차 저장하지 않았습니다")));
+    ui.click_quickly(&save);
+    assert_eq!(ui.asked(), []);
 }
 
 #[test]

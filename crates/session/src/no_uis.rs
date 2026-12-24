@@ -24,6 +24,14 @@ impl Served {
         match *self {}
     }
 
+    pub(crate) fn images(&self) -> Vec<(String, usize)> {
+        match *self {}
+    }
+
+    pub(crate) fn keep_images(&self, _images: &[(String, usize)]) {
+        match *self {}
+    }
+
     pub(crate) fn close(&mut self) {
         match *self {}
     }

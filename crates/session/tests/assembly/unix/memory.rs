@@ -5,6 +5,7 @@ use std::fs;
 
 use piecrust_client::memory::{Memory, Remember, proposals};
 use piecrust_client::{Command, Update};
+use piecrust_core::Item;
 use piecrust_protocol::{Ask, Found, Places};
 use piecrust_testkit::{Block, Reply};
 
@@ -73,6 +74,12 @@ pub(crate) fn cp17_proposal_reaches_the_next_session_without_the_user() -> Tried
     // The twin: once the user keeps it, the session that is opened next has it.
     let kept = notes(&mut second, Remember::Keep(NOTE.into()))?;
     same("entries", kept.entries.len(), 1)?;
+    let stamped = kept.entries.first().map(|note| note.session.to_string());
+    same(
+        "the session that it names",
+        stamped,
+        Some(second.id.clone()),
+    )?;
     second.end()?;
     let mut third = session(&home, "ws")?;
     let system = system(&home)?;
@@ -100,6 +107,30 @@ pub(crate) fn cp17_forgotten_text_comes_back() -> Tried {
     let mut third = session(&home, "ws")?;
     check(!told(&home)?, "a forgotten note came back", system(&home)?)?;
     third.end()
+}
+
+pub(crate) fn cp17_notes_that_cannot_be_read_are_missing_without_a_word() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let file = Places::new(&root.0).policy(&root.0.join("ws"));
+    let file = file.join("memory.json");
+    let mut first = session(&home, "ws")?;
+    notes(&mut first, Remember::Keep(NOTE.into()))?;
+    first.end()?;
+    fs::write(&file, "{").map_err(said)?;
+    let mut second = session(&home, "ws")?;
+    let lines = second.session.transcript().iter();
+    let said_so = lines.filter(|(_, item)| {
+        matches!(item, Item::Announcement(line) if line.as_str().contains("기억 파일을 읽을 수 없습니다"))
+    });
+    same("lines about the file", said_so.count(), 1)?;
+    check(!told(&home)?, "a note of a broken file", system(&home)?)?;
+    same(
+        "file",
+        fs::read_to_string(&file).map_err(said)?.as_str(),
+        "{",
+    )?;
+    second.end()
 }
 
 pub(crate) fn cp17_memory_of_another_workspace_is_loaded() -> Tried {

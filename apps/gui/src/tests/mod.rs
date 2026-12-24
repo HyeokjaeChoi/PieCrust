@@ -15,6 +15,8 @@ mod real;
 mod review;
 mod sessions;
 mod untrusted;
+#[cfg(unix)]
+mod voice;
 
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Duration;

@@ -85,6 +85,9 @@ cat >"$contents/Info.plist" <<EOF
 EOF
 plutil -lint -s "$contents/Info.plist"
 
+# Voice input, signed by its own script. It is left out where it cannot be built.
+scripts/build-voice.sh "$contents/Helpers"
+
 echo "bundle: signing ad hoc"
 # Inside first: the signature of the app seals them.
 codesign --force --sign - "$contents/MacOS/piecrust-inside" "$contents/MacOS/piecrust-session"

@@ -251,3 +251,19 @@ fn cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan() -> Tried {
     assert!(asked.contains("Plan mode is on"), "{asked}");
     Ok(())
 }
+
+#[test]
+fn cp09_headless_run_waits_for_an_answer_that_nobody_gives() -> Tried {
+    let ask = Block::tool(
+        "ask_user",
+        r#"{"question":"어느 것?","choices":["하나","둘"]}"#,
+    );
+    let home = RealHome::new([Reply::Message(vec![ask]), says("하나로 했습니다")])?;
+    let Some(home) = home else { return Ok(()) };
+    let (code, out, err) = run(&home, &["-p", "골라"])?;
+    assert_eq!((code, out.as_str()), (0, "하나로 했습니다\n"), "{err}");
+    assert!(err.contains("어느 것?"), "{err}");
+    let asked = home.model.requests().pop().unwrap().body.to_string();
+    assert!(asked.contains("no one is there"), "{asked}");
+    Ok(())
+}
