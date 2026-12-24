@@ -154,6 +154,15 @@ async fn cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs() 
     }
 }
 
+/// A directory that goes when the test is over.
+struct Laid(PathBuf);
+
+impl Drop for Laid {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.0));
+    }
+}
+
 /// A command follows links as the system does, from the directory in which it runs.
 #[test]
 #[expect(
@@ -188,6 +197,9 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
     };
     let steep = format!("{}/", "d".repeat(199)).repeat(longest / 200) + &"l".repeat(longest % 200);
     let (above, last) = steep.rsplit_once('/').unwrap();
+    // Before the next build cargo empties the directory in which this lies, and it cannot follow
+    // a path of this length. So it goes, also when the test fails.
+    let _laid = Laid(ws.join("d".repeat(199)));
     // Without `-P` some shells go there by the whole path.
     let script = format!(
         "(for step in {}; do mkdir $step && cd -P $step || exit; done; ln -s '{}' {last}); cat {steep}",
@@ -211,9 +223,6 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
         Ok(ways_out.collect::<Vec<_>>())
     };
     let too_long = find(&steep, "workspace");
-    // Before the next build cargo empties the directory in which this lies, and it cannot follow
-    // a path of this length.
-    fs::remove_dir_all(ws.join("d".repeat(199))).unwrap();
     assert_eq!(too_long, Err(Refusal::WayOut(2)));
     let absolute = |name: &str| ws.join(name).to_str().unwrap().to_owned();
     for (argument, end) in [
