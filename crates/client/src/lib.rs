@@ -53,6 +53,7 @@ mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+mod mcp;
 #[cfg(unix)]
 mod reach;
 pub mod slash;
@@ -66,10 +67,11 @@ pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
 pub use layout::LayoutFile;
+pub use mcp::{MCP_NOTES, McpServer, McpTool, NO_SERVERS, NOT_READ, Tone, mcp_servers};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git,
+    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, mcp::Mcp,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 use tokio::sync::mpsc;

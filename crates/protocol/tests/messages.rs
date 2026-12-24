@@ -13,6 +13,7 @@ use piecrust_core::{
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -312,6 +313,55 @@ fn session() -> Session {
     after(&events)
 }
 
+/// Every place of a server, and every state of a remote one and of its token.
+fn servers() -> Mcp {
+    let server = |name, place| mcp::Server {
+        name: Text::new(name),
+        place,
+    };
+    let remote = |token, state| {
+        let tool = mcp::Tool {
+            name: Text::new("get"),
+            about: Text::new("읽는다"),
+            asks: false,
+            sent: 2,
+        };
+        mcp::Place::Remote(Box::new(mcp::Remote {
+            address: Text::new("https://a.example/mcp"),
+            token,
+            state,
+            tools: vec![tool],
+            left_out: 1,
+        }))
+    };
+    let account = Text::new("mcp https://a.example/mcp");
+    let why = Text::new("503");
+    let command = vec![Text::new("/bin/docs")];
+    Mcp {
+        file: Text::new("~/mcp.toml"),
+        servers: vec![
+            server("docs", mcp::Place::Inside { command }),
+            server("a", remote(mcp::Token::NotUsed, mcp::State::NotCalled)),
+            server(
+                "b",
+                remote(mcp::Token::NotRead, mcp::State::Works { at: 1 }),
+            ),
+            server(
+                "c",
+                remote(
+                    mcp::Token::Missing { account },
+                    mcp::State::TokenRefused { at: 2 },
+                ),
+            ),
+            server(
+                "d",
+                remote(mcp::Token::Stored, mcp::State::Failed { why, at: 3 }),
+            ),
+        ],
+        not_read: vec![Text::new(".mcp.json")],
+    }
+}
+
 fn environment() -> Environment {
     let one = |text| vec![Text::new(text)];
     Environment {
@@ -551,6 +601,7 @@ fn cp11_message_changes_without_a_new_version() {
         answer(0, Answer::Deny),
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
+        ToSession::Ask(Ask::Mcp),
     ];
     let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
@@ -590,13 +641,15 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
     to_ui.push(failed(Ask::Git));
+    to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
+    to_ui.push(failed(Ask::Mcp));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
-            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -607,7 +660,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
-                Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
             },
         }
     }

@@ -34,6 +34,10 @@ impl Handle {
                 let surroundings = self.surroundings.clone();
                 Found::Environment(beside(move || surroundings.environment().map(Box::new)).await)
             }
+            Ask::Mcp => {
+                let surroundings = self.surroundings.clone();
+                Found::Mcp(beside(move || Ok(Box::new(surroundings.mcp()))).await)
+            }
             Ask::Files => {
                 let files = self.files.clone();
                 Found::Files(beside(move || files.names(LOOK_TIME)).await)

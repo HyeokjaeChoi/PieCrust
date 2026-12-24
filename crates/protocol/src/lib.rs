@@ -56,6 +56,7 @@ pub mod files;
 mod frame;
 pub mod git;
 mod kept;
+pub mod mcp;
 mod places;
 
 use std::fmt;
