@@ -16,13 +16,15 @@ pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 #[cfg(feature = "tooling")]
 pub(crate) use icons::planned;
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF,
-    FOLDERS, LIST_CHECKS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TERMINAL, WARNING, WRITE,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COLUMNS, COMMIT, FILE_DIFF,
+    FOLDERS, LIST_CHECKS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STEP_DONE, STEP_NOW, STEP_OPEN,
+    STOP, TERMINAL, WARNING, WRITE,
 };
 pub(crate) use parts::{
-    Sign, answer, arrives, boxed, button, chevron, choosing_button, disclosure, field, floating,
-    grip, icon_button, keycaps, label, lines, mark, meanwhile, panel, paragraph, path, quiet,
-    side_row, signed, starts, swapping, tag, unfolding, waits_for_another,
+    Copied, Sign, answer, arrives, boxed, button, chevron, choosing_button, copy_button,
+    dialog_pops, disclosure, field, floating, grip, icon_button, keycaps, label, lines, listed,
+    mark, meanwhile, panel, paragraph, path, popping, quiet, side_row, signed, starts, swapping,
+    tag, turning, turns, unfolding, waits_for_another,
 };
 pub(crate) use prose::{copies_words, prose};
 pub(crate) use theme::kit;

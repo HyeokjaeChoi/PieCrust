@@ -22,6 +22,8 @@ use piecrust_core::{
 use crate::fixtures;
 
 const PIECE_EVERY: Duration = Duration::from_millis(40);
+/// 0.6 s of them.
+const TICK_AFTER: u32 = 15;
 
 /// What a session process would hold of a link.
 pub struct FarEnd {
@@ -119,7 +121,8 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `short`, `talk`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
+    /// `talk`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
@@ -142,6 +145,11 @@ impl Replay {
             "short" => fixtures::short_session(),
             "talk" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
+            "ticking" => {
+                let mut events = fixtures::planning_session();
+                events.push(fixtures::jobs());
+                events
+            }
             "long" => fixtures::long_session(500),
             "line" => fixtures::long_line(20_000),
             "stream" => fixtures::stream_without_breaks(20_000),
@@ -188,6 +196,11 @@ impl Replay {
                 sessions()
             },
             on_list: self.on_list,
+            tick_in: if self.name == "ticking" {
+                TICK_AFTER
+            } else {
+                0
+            },
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -207,6 +220,8 @@ struct Process {
     queued: VecDeque<String>,
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
+    /// Pieces of an answer until a step is done and a job has ended. 0 for never.
+    tick_in: u32,
 }
 
 /// The UI has gone.
@@ -411,6 +426,12 @@ impl Process {
             self.said += &text;
             self.event(Event::BlockGrew { block: 0, text })?;
         }
+        if self.tick_in > 0 {
+            self.tick_in -= 1;
+            if self.tick_in == 0 {
+                self.tick()?;
+            }
+        }
         if self.answer.is_empty() {
             let said = std::mem::take(&mut self.said);
             self.event(Event::MessageFinished {
@@ -422,6 +443,23 @@ impl Process {
             }
             self.event(Event::RunSettled)?;
         }
+        Ok(())
+    }
+
+    fn tick(&mut self) -> Sent {
+        let steps = "x 실패하는 테스트 확인\nx 줄 나누기 고치기\n> 테스트 다시 돌리기";
+        self.event(Event::Reported(Report::Note {
+            key: "todo".into(),
+            text: Some(steps.into()),
+        }))?;
+        let mut jobs = fixtures::jobs();
+        if let Event::Reported(Report::Note {
+            text: Some(text), ..
+        }) = &mut jobs
+        {
+            *text = text.replace(r#""Running""#, r#"{"Exited":0}"#);
+        }
+        self.event(jobs)?;
         Ok(())
     }
 

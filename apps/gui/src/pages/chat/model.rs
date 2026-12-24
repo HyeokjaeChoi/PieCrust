@@ -52,7 +52,7 @@ pub(crate) struct Chat {
     /// How many items were dropped before the first of `items`.
     pub(super) forgotten: u64,
     /// Counts the sessions shown so far, so that no row is taken for one of another session.
-    pub(super) attached: u32,
+    pub(crate) attached: u32,
     pub(super) unfolded: BTreeMap<ItemId, Unfolded>,
     /// Oldest first.
     works: VecDeque<Work>,

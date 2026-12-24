@@ -76,10 +76,11 @@ pub(super) static PANELS: &[Panel] = &[
     environment::PANEL,
 ];
 
-/// Runs with every turn of the window. Returns whether a run time on a panel moved.
+/// Runs with every turn of the window. Returns whether a panel shows something else by now.
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
-    app.beside.jobs.tick(now, runs, tx)
+    let copied = app.beside.git.copied.tick(now);
+    app.beside.jobs.tick(now, runs, tx) || copied
 }
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
@@ -97,6 +98,10 @@ impl Beside {
     /// Runs before each frame. Returns whether a panel shows something else now.
     pub(super) fn follow(&mut self) -> bool {
         self.files.search()
+    }
+
+    pub(super) fn job_rows(&self) -> Option<(usize, usize)> {
+        self.jobs.rows()
     }
 
     pub(super) fn arrived(&mut self, found: Found) {

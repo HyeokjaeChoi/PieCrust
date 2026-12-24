@@ -39,6 +39,22 @@ pub(crate) static COLUMNS: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor"/><path d="M8 3V13" stroke="currentColor"/>"#,
 };
+/// Where a step of work is: shapes that differ, so that colour is not all that tells them.
+pub(crate) static STEP_OPEN: Icon = Icon {
+    name: "step-open",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5"/>"#,
+};
+pub(crate) static STEP_NOW: Icon = Icon {
+    name: "step-now",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2.5" fill="currentColor"/>"#,
+};
+pub(crate) static STEP_DONE: Icon = Icon {
+    name: "step-done",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 8.25L7.25 10L10.5 6.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 pub(crate) static STOP: Icon = Icon {
     name: "stop",
     view: 16.0,

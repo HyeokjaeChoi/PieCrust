@@ -6,7 +6,7 @@ use piecrust_core::{Source, Sourced};
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    COMMIT, COPY, El, GrowthSpec, Icon, Kit, PULL_REQUEST, ScrollSpec, Tx, boxed, col, el,
+    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, ScrollSpec, Tx, boxed, col, copy_button, el,
     icon_button, meanwhile, paragraph, row, tag,
 };
 use crate::shared::panel::{Top, panel};
@@ -92,23 +92,33 @@ fn parts<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
             move |state, at| {
                 let page = (port.get)(state);
                 let part = page.git().zip(page.parts.get(at));
-                let part = part.and_then(|(git, part)| self::part::<S>(git, *part, page.now, &k));
+                let part = part.and_then(|(git, part)| self::part(git, *part, page, &k, port));
                 part.map_or_else(el, |part| col().w_full().px(S4).child(part))
             },
         )
-        .virtual_rows_version(page.version)
+        // A copy button says something else for a while.
+        .virtual_rows_version((page.version, page.copied.what().map(str::to_owned)))
 }
 
-fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
+fn part<S: 'static>(
+    git: &Git,
+    part: Part,
+    page: &Page,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> Option<El> {
+    let now = page.now;
     let muted = |words: &str| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
-    let title = |words: &str, note: Option<&str>| {
+    // Each part ends with `S2`, so that two things are twice that apart.
+    let apart = |content: El| col().w_full().py(S2).child(content);
+    let title = |words: &str, note: Option<&str>, alone: bool| {
         let title = tag(words, theme::UI_STRONG, k.c.text_base);
         col()
             .w_full()
             .gap(S1)
-            // Each part ends with `S1`, which is under the space above a section.
-            .pt(theme::SECTION - S1)
-            .pb(S1)
+            .pt(theme::SECTION - S2)
+            // What is below it brings its own space.
+            .pb(if alone { S2 } else { 0.0 })
             .child(title.role("heading").level(2))
             .children(note.map(muted))
     };
@@ -128,7 +138,7 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
             col()
                 .w_full()
                 .gap(S1)
-                .pb(S1)
+                .pb(S2)
                 .child(paragraph(first, theme::BODY_STRONG, k.c.text_base))
                 .children(lines.map(|line| muted(&line)))
                 .child(sources)
@@ -136,27 +146,24 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
             let words = format!("새 commit을 아직 저장소로 옮기지 못했습니다: {why}");
-            paragraph(words, theme::SMALL_NOTE, k.c.warning.fg)
-                .mt(S3)
-                .pb(S1)
+            apart(paragraph(words, theme::SMALL_NOTE, k.c.warning.fg))
         }
         Part::Commits => {
             let none = git.commits.is_empty();
-            title(
-                "이 세션의 commit",
-                none.then_some("이 세션이 만든 commit이 없습니다"),
-            )
+            let words = none.then_some("이 세션이 만든 commit이 없습니다");
+            title("이 세션의 commit", words, none)
         }
         Part::Commit(at) => commit(git.commits.get(at)?, now, k),
-        Part::Cut => muted(git.cut.as_ref()?.as_str()).py(S1),
+        Part::Cut => apart(muted(git.cut.as_ref()?.as_str())),
         Part::Pushes => {
             let none = git.pushes.is_empty();
-            title("이 세션의 push", none.then_some("승인한 push가 없습니다"))
+            let words = none.then_some("승인한 push가 없습니다");
+            title("이 세션의 push", words, none)
         }
-        Part::Push(at) => push(git.pushes.get(at)?, k),
-        Part::KeptOnes => title("따로 보관한 commit", Some(git::KEPT)),
-        Part::Kept(at) => kept::<S>(git.kept.get(at)?, now, k),
-        Part::Rest => muted(&git.rest()?).py(S1),
+        Part::Push(at) => apart(push(git.pushes.get(at)?, k)),
+        Part::KeptOnes => title("따로 보관한 commit", Some(git::KEPT), false),
+        Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
+        Part::Rest => apart(muted(&git.rest()?)),
     })
 }
 
@@ -189,7 +196,7 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
     };
     col()
         .w_full()
-        .py(S1)
+        .py(S2)
         .gap(S1)
         .child(wrote(&commit.wrote, now, k))
         .child(paragraph(commit.to_string(), theme::SMALL_NOTE, color))
@@ -201,15 +208,17 @@ fn push(push: &Push, k: &Kit) -> El {
         Pushed::Running | Pushed::Done | Pushed::NotSent => k.c.text_base,
         Pushed::Refused | Pushed::Unknown => k.c.warning.fg,
     };
-    paragraph(push.to_string(), theme::SMALL_NOTE, color).py(S1)
+    paragraph(push.to_string(), theme::SMALL_NOTE, color)
 }
 
-fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
+fn kept<S: 'static>(kept: &Kept, page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let command = |command: String, name: &str| {
         let words = paragraph(command.clone(), theme::CODE, k.c.text_base);
-        let copy = icon_button(k, &COPY, name)
+        let copy = copy_button(k, name, page.copied.what() == Some(&command))
             .press_on_return(true)
-            .on_press(move |_: &mut S, tx: &mut Tx| tx.copy(&*command));
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                (port.get_mut)(state).copied.copy(command.clone(), tx);
+            });
         row()
             .w_full()
             .gap(S1)
@@ -225,9 +234,9 @@ fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
     let warning = kept.warning.as_ref().map(|warning| warning.as_str());
     col()
         .w_full()
-        .py(S1)
+        .py(S2)
         .gap(S1)
-        .child(wrote(&kept.wrote, now, k))
+        .child(wrote(&kept.wrote, page.now, k))
         .child(paragraph(
             kept.to_string(),
             theme::SMALL_NOTE,

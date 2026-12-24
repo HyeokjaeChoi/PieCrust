@@ -5,14 +5,15 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Anim, Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextHighlight, TextStyle,
-    Transition, col, el, icon, row, text,
+    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, LiveRegion, Phase, ScrollSpec, Spring,
+    TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
 };
 use rune_kit::{
     ButtonVariant, ControlSize, IconButtonMetrics, IconButtonVariant, Keybind, Kit, RollingText,
     TextInput,
 };
 
+use super::icons::COPY;
 use super::pressed::{Button, IconButton};
 use super::theme;
 
@@ -348,18 +349,23 @@ pub(crate) fn grip<S: 'static>(
         })
 }
 
+/// A sign in the colour `ink`. Another one in its place crosses over with it.
+pub(crate) fn turning(sign: &'static Icon, ink: Color) -> El {
+    let motion = Transition::scale(theme::SWAP_SCALE)
+        .allow_small_scale()
+        .springs(theme::SWAP);
+    icon(sign, theme::ICON)
+        .color(ink)
+        .key(sign.name)
+        .transition(motion)
+}
+
 /// The one button of the input. Its sign changes with what it does, and it steps back while it
 /// can do nothing.
 pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> IconButton {
     let resting = (k.c.pressed, k.c.icon_muted);
-    let motion = Transition::scale(theme::SWAP_SCALE)
-        .allow_small_scale()
-        .springs(theme::SWAP);
     IconButton::of(rune_kit::IconButton::from_el_with(move |ink| {
-        icon(sign, theme::ICON)
-            .color(ink)
-            .key(sign.name)
-            .transition(motion)
+        turning(sign, ink)
     }))
     .variant(IconButtonVariant::Contrast)
     .control_size(ControlSize::ExtraLarge)
@@ -378,6 +384,74 @@ pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> 
     .help(name)
 }
 
+/// What a button just copied, for as long as it says so. One serves all buttons of a page.
+#[derive(Default)]
+pub(crate) struct Copied(Option<(String, f64)>);
+
+const COPIED_WORDS: &str = "복사했습니다";
+
+impl Copied {
+    pub(crate) fn copy(&mut self, what: String, tx: &mut Tx) {
+        let until = tx.clock() + theme::COPIED;
+        tx.copy(&*what);
+        // One wake, and no frames until then.
+        tx.wake_at(until);
+        tx.announce(COPIED_WORDS, LiveRegion::Polite);
+        self.0 = Some((what, until));
+    }
+
+    pub(crate) fn what(&self) -> Option<&str> {
+        self.0.as_ref().map(|(what, _)| what.as_str())
+    }
+
+    /// Returns whether a button stops saying so now.
+    pub(crate) fn tick(&mut self, now: f64) -> bool {
+        self.0.take_if(|(_, until)| now >= *until).is_some()
+    }
+}
+
+/// An icon button that copies. While `copied` it shows a check and says so.
+pub(crate) fn copy_button(k: &Kit, name: &str, copied: bool) -> IconButton {
+    let (sign, name) = if copied {
+        (k.glyph.check, COPIED_WORDS)
+    } else {
+        (&COPY, name)
+    };
+    let ink = k.c.icon_base;
+    let glyph = rune_kit::IconButton::from_el_with(move |ink| turning(sign, ink));
+    ghost(glyph, name).skin_with(move |skin| skin.icon(ink))
+}
+
+/// A state in a word or two. Other words are another element: the old one is gone at once and the
+/// new one fades in.
+pub(crate) fn turns(words: impl Into<String>, font: TextStyle, color: Color) -> El {
+    let words = words.into();
+    waits_for_another(tag(words.clone(), font, color)).key(words)
+}
+
+/// A row of a short list. It fades in and out, and those beside it move to their new places.
+pub(crate) fn listed(row: El) -> El {
+    row.transition(Transition::opacity().hold_layout())
+        .transition_motion(theme::SWAP.enter, theme::SWAP.exit)
+        .frame_motion(theme::UNFOLD.enter)
+}
+
+/// What comes and goes over the page is a little smaller while it does.
+pub(crate) fn popping(content: El) -> El {
+    let motion = Transition::scale(theme::POP_SCALE).combined(Transition::opacity());
+    content.transition(motion.springs(theme::SWAP))
+}
+
+/// The dialog that was just put into `layers` comes a little closer as it appears, and only fades
+/// as it goes.
+pub(crate) fn dialog_pops(layers: &mut Vec<El>) {
+    if let Some(dialog) = layers.pop() {
+        let comes = Transition::scale(theme::DIALOG_SCALE).combined(Transition::opacity());
+        let motion = Transition::asymmetric(comes, Transition::opacity());
+        layers.push(dialog.transition(motion.springs(theme::DIALOG_MOTION)));
+    }
+}
+
 /// What takes the place of something else as a whole, such as another session or page. The old
 /// one is gone at once, so that nothing of it is read as part of the new one.
 pub(crate) fn waits_for_another(content: El) -> El {
@@ -386,10 +460,11 @@ pub(crate) fn waits_for_another(content: El) -> El {
         .transition_motion(theme::SWAP.enter, Spring::NONE)
 }
 
-/// What is new in the conversation. It comes up a little into its place, and leaves at once.
-pub(crate) fn arrives(content: El) -> El {
+/// What is new in the conversation. It comes up into its place from `from` below it, and leaves at
+/// once.
+pub(crate) fn arrives(content: El, from: f32) -> El {
     content
-        .transition(Transition::offset(0.0, theme::ARRIVE_FROM).combined(Transition::opacity()))
+        .transition(Transition::offset(0.0, from).combined(Transition::opacity()))
         .transition_motion(theme::ARRIVE, Spring::NONE)
 }
 

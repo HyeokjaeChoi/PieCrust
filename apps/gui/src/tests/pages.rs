@@ -268,10 +268,9 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             let below = below.filter(|start| *start >= y + height - 0.5);
             let below = below.fold(f32::MAX, f32::min) - (y + height);
             let text = &heading.text;
-            // Under the bar of the panel the first section has the space of the panel. The padding
-            // of a line, at most `S1`, is in its box.
+            // Under the bar of the panel the first section has the space of the panel.
             assert!(
-                at == 0 || y - above >= 27.5,
+                at == 0 || y - above >= 31.0,
                 "{text:?}: {} above",
                 y - above
             );

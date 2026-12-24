@@ -10,8 +10,9 @@ use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
-    TextEdit, TextInput, Tx, WRITE, button, choosing_button, col, el, field, grip, icon_button,
-    keycaps, kit, label, mark, panel, paragraph, row, side_row, signed, waits_for_another,
+    TextEdit, TextInput, Tx, WRITE, button, choosing_button, col, dialog_pops, el, field, grip,
+    icon_button, keycaps, kit, label, mark, panel, paragraph, row, side_row, signed,
+    waits_for_another,
 };
 
 pub(super) const HELP: (&str, bool) = ("/", false);
@@ -105,6 +106,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
         None => {}
+    }
+    if app.dialog.is_some() {
+        dialog_pops(&mut layers);
     }
     sessions::menu(&app.sessions, k, App::sessions_port(), &mut layers);
     approval::view(

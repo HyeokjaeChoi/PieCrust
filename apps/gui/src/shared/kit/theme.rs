@@ -136,6 +136,15 @@ pub(crate) const PANEL_FROM: f32 = 8.0;
 /// A line of the conversation that arrives, and how far below its place it starts.
 pub(crate) const ARRIVE: Spring = Spring::new(0.28, 0.0);
 pub(crate) const ARRIVE_FROM: f32 = 6.0;
+/// A message that the user sent comes from the input, from further down.
+pub(crate) const SENT_FROM: f32 = 16.0;
+/// How small what pops up over the page starts and ends, and a dialog, which comes less far.
+pub(crate) const POP_SCALE: f32 = 0.9;
+pub(crate) const DIALOG_SCALE: f32 = 0.98;
+pub(crate) const DIALOG_MOTION: SpringPair =
+    SpringPair::new(Spring::new(0.2, 0.0), Spring::new(0.12, 0.0));
+/// Seconds that a button says that it copied.
+pub(crate) const COPIED: f64 = 1.6;
 /// Another session, or another sign on the button.
 pub(crate) const SWAP: SpringPair = SpringPair::new(Spring::new(0.18, 0.0), Spring::new(0.12, 0.0));
 /// How small a sign starts and ends when another takes its place.

@@ -5,9 +5,10 @@ use piecrust_core::status::{Order, Step};
 use piecrust_core::{Session, Source};
 
 use crate::shared::Request;
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
-    El, Kit, ScrollSpec, Tx, button, col, copies_words, paragraph, prose, row, tag,
+    El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, ScrollSpec, Tx, button, col, copies_words, el, listed,
+    paragraph, prose, row, tag, turning, waits_for_another,
 };
 use crate::shared::panel::{Top, panel};
 
@@ -20,8 +21,10 @@ pub(crate) fn focus(tx: &mut Tx) {
     tx.focus(BODY, tx.focus_visible());
 }
 
+/// `attached` is another number with another session.
 pub(crate) fn view<S: 'static>(
     session: &Session,
+    attached: u32,
     k: &Kit,
     ask: fn(&mut S, Request, &mut Tx),
     covers: Option<f32>,
@@ -48,7 +51,8 @@ pub(crate) fn view<S: 'static>(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .children(content.into_iter().flatten())
-        .child(steps(session, k));
+        // The rows of another session take the place of these, and do not move among them.
+        .child(waits_for_another(steps(session, k)).key(format!("steps of {attached}")));
     panel(top, k, ask, None).child(body)
 }
 
@@ -152,17 +156,27 @@ fn steps(session: &Session, k: &Kit) -> El {
     let none = steps.is_empty();
     let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::NOTE, k.c.text_muted));
     let line = |(at, (step, words)): (usize, (Step, &str))| {
-        let (state, color) = match step {
-            Step::Done => ("완료", k.c.text_muted),
-            Step::Doing => ("지금", k.c.text_base),
-            Step::Open => ("남음", k.c.text_base),
+        let (state, color, sign, ink) = match step {
+            Step::Done => ("완료", k.c.text_muted, &STEP_DONE, k.c.icon_muted),
+            Step::Doing => ("지금", k.c.text_base, &STEP_NOW, k.c.text_accent),
+            Step::Open => ("남음", k.c.text_base, &STEP_OPEN, k.c.icon_muted),
         };
-        row()
+        // At the first line of the words.
+        let sign = el()
+            .size(theme::ICON, theme::ICON)
+            .mt((theme::NOTE.line_height - theme::ICON) / 2.0)
+            .a11y_hidden()
+            .child(turning(sign, ink));
+        let line = row()
             .key(format!("step {at}"))
+            .role("listitem")
+            .label(format!("{state}, {words}"))
             .w_full()
             .gap(S2)
-            .child(tag(state, theme::SMALL_STRONG, k.c.text_muted).pt(S1 / 2.0))
-            .child(paragraph(words, theme::NOTE, color).grow(1.0))
+            .items_start()
+            .child(sign)
+            .child(paragraph(words, theme::NOTE, color).grow(1.0));
+        listed(line)
     };
     section("에이전트의 할 일", k)
         .child(paragraph(

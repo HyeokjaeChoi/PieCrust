@@ -14,7 +14,8 @@ use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent,
     Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx,
     arrives, boxed, button, col, copies_words, disclosure, el, floating, glyphs, icon_button,
-    label, lines, mark, paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
+    label, lines, mark, paragraph, path, popping, prose, row, swapping, tag, turns, unfolding,
+    waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -55,7 +56,7 @@ pub(crate) fn view<S: 'static>(
                     transcript(chat, k, port)
                 }),
         )
-        .children(chat.behind.then(|| to_the_end(k, port)));
+        .children(chat.behind.then(|| to_the_end::<S>(k)));
     col()
         .key("chat")
         .role("main")
@@ -130,12 +131,18 @@ fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
 }
 
 /// The way back to the newest text. It lies over the conversation and takes no room of its own.
-fn to_the_end<S: 'static>(k: &Kit, port: Port<S, Chat>) -> El {
+fn to_the_end<S: 'static>(k: &Kit) -> El {
     let button = icon_button(k, &ARROW_DOWN, "맨 아래로")
         .press_on_return(true)
-        .on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.get_mut)(state).behind = false;
-            scroll_to_end(tx);
+        // The button goes when the conversation says that it is near its end. A way that the user
+        // takes back would otherwise leave no button.
+        .on_press(move |_: &mut S, tx: &mut Tx| {
+            // From the keyboard it is there at once.
+            if tx.focus_visible() {
+                scroll_to_end(tx);
+            } else {
+                tx.scroll_to_bottom(TRANSCRIPT);
+            }
             focus(tx);
         });
     let round = theme::BUTTON / 2.0;
@@ -143,7 +150,7 @@ fn to_the_end<S: 'static>(k: &Kit, port: Port<S, Chat>) -> El {
         .radius(round)
         .fill(k.c.bg_base)
         .border(theme::HAIR, k.c.border_weak);
-    col()
+    let way = col()
         .key("to the end")
         .w_full()
         .h(theme::BUTTON)
@@ -151,7 +158,8 @@ fn to_the_end<S: 'static>(k: &Kit, port: Port<S, Chat>) -> El {
         .mb(S3)
         .center()
         // Text goes on under it.
-        .child(floating(k, ground.child(button.build(k).radius(round))))
+        .child(floating(k, ground.child(button.build(k).radius(round))));
+    popping(way)
 }
 
 /// Above the conversation, so that it hides none of it.
@@ -212,10 +220,15 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
                 match chat.item(at) {
                     Some((id, item)) => {
                         let content = of_row.item(chat, id, item);
-                        measured(arrives(match chat.folds(id) {
+                        let content = match chat.folds(id) {
                             Some(fold) => of_row.folded(chat, at, &fold, content),
                             None => content,
-                        }))
+                        };
+                        let from = match item {
+                            Item::User(_) => theme::SENT_FROM,
+                            _ => theme::ARRIVE_FROM,
+                        };
+                        measured(arrives(content, from))
                     }
                     None => el(),
                 }
@@ -434,7 +447,7 @@ impl<S: 'static> Row<S> {
             .child(label(about, theme::CODE, k.c.text_muted))
             // Most of them go well, and that needs no word on each line.
             .children(
-                (tool.state != ToolState::Succeeded).then(|| tag(state, theme::SMALL, color)),
+                (tool.state != ToolState::Succeeded).then(|| turns(state, theme::SMALL, color)),
             );
         let spoken = if about.is_empty() {
             format!("{name}, {state}")
@@ -640,7 +653,13 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
         .key(PROMPT);
     measured(
         col()
-            .children(above(chat, k, port))
+            // It opens, so that the conversation does not jump.
+            // What a session brings along is there: its place is new with it.
+            .child(
+                unfolding(above(chat, k, port).map(waits_for_another))
+                    .key(format!("above {}", chat.attached))
+                    .mount_whole(),
+            )
             .children(aim::line(&chat.session, k))
             .child(input)
             .child(status(chat, k, port, layers)),

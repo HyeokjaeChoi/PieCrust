@@ -162,15 +162,18 @@ impl App {
             let Ok(update) = self.inbox.updates.try_recv() else {
                 break;
             };
-            signs.get_or_insert_with(|| self.signs());
+            signs.get_or_insert_with(|| (self.signs(), self.beside.job_rows()));
             changed = true;
             match update {
                 Some(update) => self.update(update, tx),
                 None => self.link_lost(tx),
             }
         }
-        // Nothing moves for what only arrived, but a sign that changes does.
-        if signs.is_some_and(|before| before != self.signs()) {
+        // Nothing moves for what only arrived. A sign that changes does, and a list that gets other
+        // rows than it had.
+        if signs.is_some_and(|(before, rows)| {
+            before != self.signs() || (rows.is_some() && rows != self.beside.job_rows())
+        }) {
             tx.animated();
         }
         self.follow_desk();

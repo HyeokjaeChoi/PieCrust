@@ -8,7 +8,8 @@ use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, STOP, ScrollSpec, Tx, boxed, col, icon_button, meanwhile, paragraph, row, tag,
+    El, Kit, STOP, ScrollSpec, Tx, boxed, col, icon_button, listed, meanwhile, paragraph, row, tag,
+    waits_for_another,
 };
 use crate::shared::panel::{Top, panel};
 use crate::shared::{Port, Request};
@@ -27,6 +28,12 @@ pub(crate) struct Page {
 impl Page {
     pub(crate) fn arrived(&mut self, found: Result<Commands, Text>) {
         self.found = Some(found);
+    }
+
+    /// Which host commands the last answer has: how many are left out, and how many are there.
+    pub(crate) fn rows(&self) -> Option<(usize, usize)> {
+        let found = self.found.as_ref()?.as_ref().ok()?;
+        Some((found.more, found.commands.len()))
     }
 
     /// The jobs that run, inside and on the host, as far as the last answer knows.
@@ -58,9 +65,11 @@ pub(crate) fn focus(tx: &mut Tx) {
     tx.focus(BODY, tx.focus_visible());
 }
 
+/// `attached` is another number with another session.
 pub(crate) fn view<S: 'static>(
     page: &Page,
     session: &Session,
+    attached: u32,
     k: &Kit,
     port: Port<S, Page>,
     covers: Option<f32>,
@@ -74,6 +83,12 @@ pub(crate) fn view<S: 'static>(
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_secs());
+    let sections = col()
+        .key(format!("jobs of {attached}"))
+        .w_full()
+        .gap(theme::SECTION)
+        .child(jobs_inside(Inside::read(session), now, k, port))
+        .child(host_commands(page.found.as_ref(), session, now, k, port));
     let body = col()
         .key(BODY)
         .role("group")
@@ -84,11 +99,10 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0)
         .px(S4)
         .py(S4)
-        .gap(theme::SECTION)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
-        .child(jobs_inside(Inside::read(session), now, k, port))
-        .child(host_commands(page.found.as_ref(), session, now, k, port));
+        // The rows of another session take the place of these, and do not move among them.
+        .child(waits_for_another(sections));
     panel(top, k, port.ask, None).child(body)
 }
 
@@ -127,15 +141,15 @@ fn jobs_inside<S: 'static>(
                     let request = move || Request::StopJob(id);
                     stop_button(job, "작업 멈추기", request, k, port)
                 });
-                shown(job, now, stop, k).key(format!("inside {id}"))
+                listed(shown(job, now, stop, k).key(format!("inside {id}")))
             };
             jobs.iter().map(each).collect()
         }
     };
     let ports = cfg!(target_os = "macos").then(|| small(NO_PORTS));
-    section("안에서 돌린 작업", Inside::SOURCE, k)
-        .children(content)
-        .child(col().w_full().gap(S1).child(small(NOT_ALL)).children(ports))
+    let notes = col().key("notes").w_full().gap(S1);
+    let notes = notes.child(small(NOT_ALL)).children(ports);
+    section("안에서 돌린 작업", Inside::SOURCE, k).child(things(content).child(listed(notes)))
 }
 
 fn host_commands<S: 'static>(
@@ -158,24 +172,30 @@ fn host_commands<S: 'static>(
                     stop_button(job, "지금 작업 중단", request, k, port)
                 });
                 // A new one comes in above, so they are counted from the oldest.
-                shown(job, now, stop, k).key(format!("host {}", found.more + at))
+                listed(shown(job, now, stop, k).key(format!("host {}", found.more + at)))
             };
             let oldest_first = found.commands.iter().rev().enumerate();
             let mut content: Vec<El> = oldest_first.map(each).collect();
             content.reverse();
             if content.is_empty() {
-                content.push(note("승인한 호스트 명령이 없습니다"));
+                content.push(listed(note("승인한 호스트 명령이 없습니다").key("none")));
             }
-            if found.more > 0 {
-                content.push(small(format!("앞의 {}개는 보이지 않습니다", found.more)));
-            }
-            if found.running() > 0 {
-                content.push(small(STOPS_WITH_THE_RUN.to_owned()));
+            let more =
+                (found.more > 0).then(|| small(format!("앞의 {}개는 보이지 않습니다", found.more)));
+            let stops = (found.running() > 0).then(|| small(STOPS_WITH_THE_RUN.to_owned()));
+            if more.is_some() || stops.is_some() {
+                let notes = col().key("notes").w_full().gap(S1);
+                content.push(listed(notes.children(more).children(stops)));
             }
             content
         }
     };
-    section("승인한 호스트 명령", Commands::SOURCE, k).children(content)
+    section("승인한 호스트 명령", Commands::SOURCE, k).child(things(content))
+}
+
+/// Things of more than one line, further apart than the lines of one are.
+fn things(content: Vec<El>) -> El {
+    col().key("things").w_full().gap(S4).children(content)
 }
 
 fn first_line(text: &str) -> &str {
@@ -224,12 +244,15 @@ fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
         let words = paragraph(end, theme::CODE, k.c.text_muted);
         boxed(k, col().child(words)).mt(S1)
     });
+    // A running time counts on in the same words. Another state is new ones.
+    let standing = paragraph(job.standing(now), theme::SMALL_NOTE, color);
+    let standing = waits_for_another(standing).key(format!("{:?}", job.state));
     col()
         .role("group")
         .label(first_line(job.command.as_str()))
         .w_full()
         .gap(S1)
         .child(head)
-        .child(paragraph(job.standing(now), theme::SMALL_NOTE, color))
+        .child(standing)
         .children(output)
 }
