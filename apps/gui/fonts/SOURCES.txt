@@ -18,7 +18,8 @@ Pretendard-SemiBold.otf
 
 Monoplex KR 1.3.0, SIL Open Font License 1.1 (LICENSE-Monoplex.txt, the LICENSE.md of the
 archive), unchanged.
-https://github.com/y-kim/monoplex, the release v1.3.0
+https://github.com/y-kim/monoplex, the release v1.3.0 (its tag is monoplex-kr-1.3.0). The hash of
+the archive equals the one that GitHub gives for it, compared on 2026-12-24.
 
 The Text weight (450) without the icons of the Nerd Font variants. It has no ligatures: a command
 or a path shows exactly the characters it has.
