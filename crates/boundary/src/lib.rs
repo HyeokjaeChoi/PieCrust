@@ -72,6 +72,7 @@
 pub mod approvals;
 #[cfg(unix)]
 mod attach;
+#[cfg(unix)]
 mod author;
 #[cfg(unix)]
 pub mod bring_out;

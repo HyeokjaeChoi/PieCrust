@@ -69,8 +69,6 @@ impl Files {
     }
 }
 
-/// Never made on this system.
-#[derive(Debug)]
 /// Never made without a sandbox.
 #[cfg(not(unix))]
 #[derive(Debug, Clone)]
@@ -85,6 +83,8 @@ impl Attachments {
     }
 }
 
+/// Never made on this system.
+#[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
