@@ -22,7 +22,7 @@
 
 ## 2. 듣지 않고 전화하기
 
-안의 서버가 proxy로 연결을 걸어 두고 기다리는 방법을 진짜와 같은 네트워크 규칙(proxy port로 나가기만 됨)에서 시험했다. Node에 `NODE_OPTIONS=--require`로 끼운 파일이 `net.Server.prototype.listen`만 바꾼다. [끼운 파일](m7-browser/serve.cjs)은 안전을 맡지 않는다. 안전은 Seatbelt가 지키고, 이 파일을 거치지 않는 서버는 지금처럼 뜨지 못한다.
+안의 서버가 proxy로 연결을 걸어 두고 기다리는 방법을 진짜와 같은 네트워크 규칙(proxy port로 나가기만 됨)에서 시험했다. Node에 `NODE_OPTIONS`로 끼운 파일이 `net.Server.prototype.listen`과 `net.Socket.prototype.connect`를 바꾼다. [끼운 파일](m7-browser/serve.cjs)은 안전을 맡지 않는다. 안전은 Seatbelt가 지키고, 이 파일을 거치지 않는 서버는 지금처럼 뜨지 못한다. 아래 표는 `connect`를 넣은 마지막 판을 진짜 샌드박스(`crates/sandbox`) 안에서 다시 돌린 것이다(27/27, `--require`와 `--import` 모두). 적힌 시간은 `connect`를 넣기 전 판에서 잰 것이다.
 
 | 경우 | 결과 |
 |---|---|
@@ -45,10 +45,29 @@
 | 50 MB 내려받기 | 32 ms | 55 ms |
 
 - 안의 `curl`, Node의 `fetch`, Python의 `urllib`은 `http_proxy`가 있으면 안의 서버에 닿는다. 없으면 지금처럼 `EPERM`이다. **`http_proxy`만 두면 proxy 자신(`127.0.0.1:<proxy port>`)을 부르는 http도 proxy로 간다**: Node는 `CONNECT 127.0.0.1:<port>`를 보내고 `curl`, git, Python은 절대 주소로 보낸다. pi의 LLM 요청과 git이 그 길이다. `no_proxy=127.0.0.1`을 함께 두면 넷 다 바로 가고 `localhost:5173`은 그대로 proxy로 간다.
-- Python에도 같은 일을 하는 파일(104줄, `sitecustomize`)을 만들어 `http.server`와 `asyncio`가 도는 것을 봤다. fork한 뒤의 서버, `-I`로 띄운 것, Django와 uvicorn은 보지 않았다.
-- **`vite`와 `next`는 이 컴퓨터에 없어서 해 보지 못했다.** Next가 자기 port에 바로 붙는 일이 있는지도 모른다.
+- Python에도 같은 일을 하는 [파일](m7-browser/sitecustomize.py)(104줄)을 만들어 `http.server`와 `asyncio`가 도는 것을 봤다. 악수는 첫 판의 것(`100` 뒤 `101`)이라 그대로는 쓰지 못한다. fork한 뒤의 서버, `-I`로 띄운 것, Django와 uvicorn은 보지 않았다.
 
-악수는 이렇다. 안에서 `GET /serve/<port>`를 `Upgrade: piecrust-serve`로 보낸다. 받아들이면 바로 `101`이 오고 기다린다. 손님이 오면 proxy가 `0x01` 한 바이트를 보내고, 그 뒤는 날것의 연결이다. 위의 결과는 이 판의 것이다(27/27). `esbuild`, `wrangler`, Python의 파일만 악수가 조금 다른 첫 판으로 봤다. proxy는 Node로 쓴 시험용이고, hyper로는 아직 만들지 않았다.
+악수는 이렇다. 안에서 `GET /serve/<port>`를 `Upgrade: piecrust-serve`로 보낸다. 받아들이면 바로 `101`이 오고 기다린다. 손님이 오면 proxy가 `0x01` 한 바이트를 보내고, 그 뒤는 날것의 연결이다. 위의 결과는 이 판의 것이다. `esbuild`, `wrangler`, Python의 파일만 악수가 조금 다른 첫 판으로 봤다. proxy는 Node로 쓴 시험용이고, hyper로는 아직 만들지 않았다.
+
+### 진짜 도구
+
+npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버리는 폴더에 두고, 진짜 샌드박스 안에서만 돌렸다. 손님은 밖의 `node:http`와 손으로 쓴 WebSocket이다.
+
+| 도구 | 결과 |
+|---|---|
+| vite 8.4.4: 개발, build, preview | 된다. HMR, 다음 port로 옮기기. 0.3~0.6초에 뜬다 |
+| next 16.5.2 `--webpack`: 개발, build, start | 된다. PostCSS와 Tailwind도(개발) |
+| next 16.5.2 Turbopack, PostCSS 설정 없음 | 된다. HMR, route handler, middleware, build |
+| **next 16.5.2 Turbopack, PostCSS 설정 있음(Tailwind)** | **안 된다.** 페이지는 500, `next build`는 1로 끝난다: `creating new process - binding to a port - Operation not permitted (os error 1)`. PostCSS를 돌릴 프로세스와 말하려고 Rust가 스스로 듣는다. 두 번 따로 돌려 같았다 |
+| 위에 `experimental.turbopackPluginRuntimeStrategy: 'forceWorkerThreads'` | 개발은 된다. Next가 Node의 결함으로 죽을 수 있다고 경고한다. build는 해 보지 않았다 |
+| supertest 7.3.2(express 5.3.0) | `listen`만 바꾸면 `connect EPERM 127.0.0.1:<port>`. `connect`도 바꾸면 6/6 |
+| fastify 5.12.10, vitest 5.1.2, astro 7.5.2, webpack-dev-server 6.4.0, `ws` | 된다 |
+| `node --watch` | 다시 뜨는 데 0.3초. 바쁠 때는 409를 다시 걸어 1초 안 |
+
+- `next`는 자기 port나 다른 안쪽 서버에 붙지 않는다(`listen`과 `connect`를 엿봤다).
+- **`NODE_OPTIONS=--require`는 쓸 수 없다.** 위쪽 어디에도 `package.json`이 없는 폴더에서 `node -e`까지 모두 죽는다: `Cannot read package config /private/package.json: operation not permitted`. `--import=file://…`은 괜찮다.
+- 이 일과 상관없이 지금도 그런 폴더에서 `node main.js`가 같은 말로 실패한다. `.git`이 없는 워크스페이스에서는 `next dev`가 위 폴더의 `.git`을 보다가 멈춘다. 샌드박스가 위 폴더에 `EPERM`으로 답하기 때문이다. 임시 폴더에서만 봤다.
+- 개발 서버가 적는 `Network:` 주소는 없는 주소다.
 
 ## 3. Chrome을 화면 없이 띄워 그림 받기
 
@@ -119,6 +138,7 @@ BrowserContext 둘에 저마다 proxy를 주고(`proxyBypassList: "<-loopback>"`
 
 ## 7. 확인하지 않은 것
 
+- playwright의 서버, `vitest --ui`, https 개발 서버, monorepo.
 - Linux와 WSL2의 Chrome, 그 메모리와 샌드박스(Ubuntu의 user namespace 제한).
 - 페이지가 사용자의 클립보드에 **쓸** 수 있는지. 사용자의 클립보드를 덮을까 봐 하지 않았다.
 - `--use-mock-keychain`이 있을 때 Keychain에 정말 닿지 않는지. switch의 설명을 믿었고 따로 재지 않았다.

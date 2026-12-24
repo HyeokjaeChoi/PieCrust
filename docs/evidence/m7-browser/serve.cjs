@@ -1,6 +1,7 @@
 'use strict';
-// NODE_OPTIONS=--require: listen() on a TCP port holds outbound connections to the proxy instead of a listening socket.
-// Only listen() is replaced; close/address/listening/ref/unref work through a stand-in for server._handle.
+// NODE_OPTIONS=--import=file://<this file>: listen() on a TCP port holds outbound connections to the proxy instead of a listening socket.
+// listen() and Socket connect() are replaced; close/address/listening/ref/unref of a server work through a
+// stand-in for server._handle.
 // Handshake per connection: GET /serve/<port> -> 101 (registered, waiting) or 401/403/409/503;
 // later one byte 0x01 (a client is joined), and everything after it is the raw connection.
 const net = require('node:net');
@@ -31,6 +32,58 @@ function parse(args) {
   return { port, host: options.host, signal: options.signal, callback };
 }
 
+// Clients inside: Seatbelt refuses a direct connection to any loopback port, so ask the proxy for it on
+// the same socket. PIECRUST_LOOPBACK_PORTS (the policy's loopback_ports) and the proxy stay direct.
+// TLS sockets are left alone. 'connecting' stays true until the proxy's answer, so writes wait in Node.
+function reach(at, token, mine) {
+  const connect = net.Socket.prototype.connect;
+  const direct = new Set([at, ...String(process.env.PIECRUST_LOOPBACK_PORTS ?? '').split(',').map(Number)]);
+  const local = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '::']);
+  const basic = `Basic ${Buffer.from(`piecrust:${token}`).toString('base64')}`;
+  net.Socket.prototype.connect = function (...args) {
+    const [options, callback] = Array.isArray(args[0]) ? args[0] : net._normalizeArgs(args);
+    const port = Number(options.port), host = options.host || 'localhost';
+    if (this.encrypted || options.path || !port || direct.has(port) || !local.has(host)) return connect.apply(this, args);
+    const { emit, push } = this;
+    let head = Buffer.alloc(0);
+    const done = () => { this.emit = emit; this.push = push; };
+    const refuse = (code) => {
+      done();
+      this.destroy(Object.assign(new Error(`connect ${code} ${host}:${port}`), { code, errno: -errno[code], syscall: 'connect', address: host, port }));
+    };
+    const go = () => {
+      if (this.destroyed) return;
+      this.emit = function (event, ...rest) {
+        if (event === 'ready') return false;
+        if (event !== 'connect') return emit.call(this, event, ...rest);
+        this._writeGeneric(false, `CONNECT localhost:${port} HTTP/1.1\r\nHost: localhost:${port}\r\nProxy-Authorization: ${basic}\r\n\r\n`, 'latin1', () => {});
+        this.connecting = true;
+        this._handle.reading = true;
+        this._handle.readStart();
+        return true;
+      };
+      this.push = function (chunk, encoding) {
+        if (chunk === null) return refuse('ECONNRESET'), false;
+        head = Buffer.concat([head, chunk]);
+        const end = head.indexOf('\r\n\r\n');
+        if (end < 0) return true;
+        if (head.toString('latin1', 9, 12) !== '200') return refuse('ECONNREFUSED'), true;
+        done();
+        this.connecting = false;
+        this.emit('connect');
+        this.emit('ready');
+        if (head.length > end + 4) this.push(head.subarray(end + 4));
+        return true;
+      };
+      connect.call(this, { ...options, host: '127.0.0.1', port: at }, callback);
+    };
+    // A server of this process has its address before the proxy knows it (listen(0), then connect at once).
+    const wait = () => (mine.get(port)?._handle?.up === false ? setTimeout(wait, 2) : go());
+    if (mine.get(port)?._handle?.up === false) { this.connecting = true; wait(); } else go();
+    return this;
+  };
+}
+
 function install(at, token) {
   // One owner per process and per worker thread; cluster workers take the primary's, so they share a port.
   const owner = (cluster.isWorker && process.env.PIECRUST_SERVE_OWNER) || randomBytes(16).toString('hex');
@@ -39,6 +92,7 @@ function install(at, token) {
   // The proxy takes 8 waiting connections per port, and cluster workers share a port.
   const pool = cluster.isWorker ? 1 : POOL;
   const listen = net.Server.prototype.listen;
+  reach(at, token, mine);
 
   net.Server.prototype.listen = function (...args) {
     const want = parse(args);
@@ -58,10 +112,12 @@ function install(at, token) {
     let referenced = !server._unref;
     let listening = false;
     let tries = 0;
+    const started = performance.now();
     const handle = {
       getsockname(out) { Object.assign(out, { address, family, port }); return 0; },
+      up: false,
       ref() { referenced = true; for (const s of waiting) s.ref(); },
-      unref() { referenced = false; for (const s of waiting) s.unref(); },
+      unref() { referenced = false; if (listening) for (const s of waiting) s.unref(); },
       close() {
         if (mine.get(port) === server) mine.delete(port);
         for (const s of waiting) s.destroy();
@@ -78,6 +134,8 @@ function install(at, token) {
       server.emit('error', Object.assign(new Error(`listen ${code}: ${text} ${address}:${port}`), { code, errno: -errno[code], syscall: 'listen', address, port }));
     }
     function taken() {
+      // The proxy keeps the port of a server that died under load for 1 s: a restart must not see that.
+      if (asked && !listening && performance.now() - started < 1100) return void setTimeout(dial, 50);
       if (asked || listening) return fail('EADDRINUSE');
       handle.close();
       port = randomInt(49152, 65536);
@@ -94,7 +152,7 @@ function install(at, token) {
       if (server._handle !== handle) return;
       const socket = new net.Socket({ allowHalfOpen: server.allowHalfOpen });
       waiting.add(socket);
-      if (!referenced) socket.unref();
+      if (!referenced && listening) socket.unref();
       let head = Buffer.alloc(0);
       let registered = false;
       let failure = 'ECONNRESET';
@@ -128,9 +186,10 @@ function install(at, token) {
           registered = true;
           chunk = head.subarray(end + 4);
           if (!listening) {
-            listening = true;
+            listening = handle.up = true;
             for (let i = 1; i < pool; i++) dial();
             server.emit('listening');
+            if (!referenced) handle.unref();
           }
           if (!chunk.length || !waiting.has(socket)) return; // nobody yet, or closed by a 'listening' handler
         }
