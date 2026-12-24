@@ -12,12 +12,13 @@ pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
-    State, Update,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, Servers, SessionEntry,
+    SessionId, State, Update,
 };
 use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
+use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
@@ -35,6 +36,8 @@ pub(crate) struct App {
     chat: Chat,
     sessions: Sessions,
     beside: Beside,
+    /// Of the open session.
+    servers: Servers,
     layout: Layout,
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
@@ -54,6 +57,9 @@ pub(crate) struct App {
 enum Dialog {
     /// Asks before this address is opened.
     Link(String),
+    /// Asks before the server on this port is opened to the user's own browser. A yes counts from
+    /// this time of the window's clock on.
+    Offer(u16, f64),
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
@@ -123,6 +129,7 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
         chat: Chat::new(commands::all(layout.panels)),
         sessions: Sessions::default(),
         beside: Beside::default(),
+        servers: Servers::default(),
         layout,
         waited: false,
         dialog: None,
@@ -209,13 +216,14 @@ impl App {
         }
         self.sessions.failed();
         self.looks_around = false;
-        if matches!(self.dialog, Some(Dialog::Ask(_))) {
+        if matches!(self.dialog, Some(Dialog::Ask(_) | Dialog::Offer(..))) {
             self.dialog = None;
         }
     }
 
     fn update(&mut self, update: Update, tx: &mut Tx) {
         self.desk.take(&update);
+        self.servers.take(&update);
         match update {
             Update::Attached {
                 workspace, session, ..
@@ -230,6 +238,12 @@ impl App {
                 // Something new came or changed its state. Text that grows does not move.
                 if !matches!(event, Event::BlockGrew { .. } | Event::ToolOutput { .. }) {
                     tx.animated();
+                }
+                // Nothing is offered any more, and what is still on its way opens nothing.
+                if matches!(event, Event::HarnessExited) {
+                    self.beside.browser = Default::default();
+                    self.dialog
+                        .take_if(|dialog| matches!(dialog, Dialog::Offer(..)));
                 }
                 self.chat.apply(event);
                 let ended = self.chat.turn() == Turn::Ended;
@@ -253,7 +267,13 @@ impl App {
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
-            Update::Found(_, found) => self.beside.arrived(found),
+            Update::Found(_, found) => {
+                if let Some(address) = self.beside.arrived(found) {
+                    self.open_server(&address, tx);
+                }
+            }
+            // `servers` has them.
+            Update::Servers(_) => {}
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
@@ -375,6 +395,7 @@ impl App {
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
+            Request::Browse(port) => self.browse(port, tx),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -408,6 +429,51 @@ impl App {
             }
         }
         self.follow_desk();
+    }
+
+    /// Opens a server that the user has agreed to offer before, and otherwise asks first.
+    fn browse(&mut self, port: u16, tx: &mut Tx) {
+        let server = self
+            .servers
+            .list()
+            .iter()
+            .find(|server| server.port == port);
+        let running = server.filter(|server| server.running);
+        match running.map(|server| server.address.clone()) {
+            Some(Some(address)) => self.open_server(&address, tx),
+            Some(None) => {
+                let from = tx.clock() + tx.double_click_interval();
+                // A frame then, so that the clock of the window has got there.
+                tx.wake_at(from);
+                self.dialog = Some(Dialog::Offer(port, from));
+            }
+            None => {}
+        }
+    }
+
+    /// The user has read the warning and said yes.
+    fn offer(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Offer(port, from)) = self.dialog else {
+            return;
+        };
+        // The second click of a double click may land on the button before anything was read.
+        if tx.clock() < from {
+            return;
+        }
+        self.close_dialog(tx);
+        self.beside.browser.why = None;
+        if self.look(Ask::Offer(port)) {
+            self.beside.browser.asked = Some(port);
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only for the user's own press, and only what was offered after the warning"
+    )]
+    fn open_server(&mut self, address: &str, tx: &mut Tx) {
+        let failed = tx.open_url(address).is_err();
+        self.beside.browser.why = failed.then(|| Text::new("브라우저를 열지 못했습니다"));
     }
 
     /// Returns whether the answer is on its way.
@@ -516,6 +582,8 @@ impl App {
             Some(Dialog::Name(id, _) | Dialog::Ask(Question::Delete(id, _))) => {
                 sessions::focus_on(&id, tx);
             }
+            // Its panel may cover the conversation, and a second Enter shall not land in the input.
+            Some(Dialog::Offer(..)) => browser::focus(tx),
             _ => chat::focus(tx),
         }
     }

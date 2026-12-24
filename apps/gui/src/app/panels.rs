@@ -6,6 +6,7 @@
 //! An entry means that the panel works: there is no icon for one that is still to come.
 //! An approval is not a panel. It covers all of them.
 
+mod browser;
 mod changes;
 mod environment;
 mod files;
@@ -67,12 +68,14 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     files::PANEL,
     git::PANEL,
+    browser::PANEL,
     environment::PANEL,
 ];
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
+    pub(super) browser: browser::Page,
     changes: Diff,
     environment: environment::Page,
     files: files::Page,
@@ -85,7 +88,8 @@ impl Beside {
         self.files.search()
     }
 
-    pub(super) fn arrived(&mut self, found: Found) {
+    /// Returns an address that the user asked to see in their own browser.
+    pub(super) fn arrived(&mut self, found: Found) -> Option<String> {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
             Found::Environment(found) => self.environment.0 = Some(found),
@@ -93,7 +97,11 @@ impl Beside {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
+            found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
+                return self.browser.arrived(found);
+            }
         }
+        None
     }
 }
 

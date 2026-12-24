@@ -170,6 +170,19 @@ pub(crate) const FIND: Key = key("/", "찾기", &[(KeyCode::Char('/'), NONE)]);
 /// On the picked session.
 pub(crate) const ACTIONS: Key = key("Tab", "이름·삭제", &[(KeyCode::Tab, NONE)]);
 
+// The two bare letters, on the page of the servers. They are bound together with what a Korean
+// input source sends for them.
+pub(crate) const YES: Key = key(
+    "y",
+    "열기",
+    &[(KeyCode::Char('y'), NONE), (KeyCode::Char('ㅛ'), NONE)],
+);
+pub(crate) const WITHDRAW: Key = key(
+    "d",
+    "그만 내주기",
+    &[(KeyCode::Char('d'), NONE), (KeyCode::Char('ㅇ'), NONE)],
+);
+
 /// The character that a key types, if it types one.
 pub(crate) fn typed(key: &KeyEvent) -> Option<char> {
     match key.code {

@@ -148,6 +148,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "바뀐 내용",
         "파일",
         "브랜치",
+        "브라우저",
         "실행 환경",
         "모델",
         "대화 압축",
@@ -189,7 +190,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
     ui.write("/");
-    for _ in 0..4 {
+    for _ in 0..5 {
         ui.press(Key::Down);
     }
     ui.press(Key::Enter);

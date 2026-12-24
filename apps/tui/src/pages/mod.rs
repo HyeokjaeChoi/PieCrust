@@ -1,3 +1,4 @@
+pub(crate) mod browser;
 pub(crate) mod chat;
 pub(crate) mod diff;
 pub(crate) mod environment;

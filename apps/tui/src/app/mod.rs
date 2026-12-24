@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::{
-    Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
-    State, Update,
+    Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, Servers, SessionEntry,
+    SessionId, State, Update,
 };
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
@@ -84,6 +84,12 @@ pub(crate) struct App {
     changed: bool,
     /// For the clipboard, with the next frame.
     copied: Option<String>,
+    /// Of the open session.
+    servers: Servers,
+    /// The port that the user said yes to, until the answer comes.
+    offering: Option<u16>,
+    /// For the user's own browser. The loop opens it: the app alone opens nothing.
+    to_open: Option<String>,
     done: bool,
 }
 
@@ -110,6 +116,9 @@ impl App {
             repaint: false,
             changed: true,
             copied: None,
+            servers: Servers::default(),
+            offering: None,
+            to_open: None,
             done: false,
         };
         if app.link() == State::Choosing {
@@ -177,6 +186,26 @@ impl App {
         self.copied.take()
     }
 
+    pub(crate) fn take_to_open(&mut self) -> Option<String> {
+        self.to_open.take()
+    }
+
+    pub(crate) fn could_not_open(&mut self, why: &str) {
+        self.tell(Told::Problem(Text::new(why)));
+    }
+
+    /// Nothing that was asked for opens any more.
+    fn forget_offer(&mut self) {
+        (self.offering, self.to_open) = (None, None);
+    }
+
+    fn show_servers(&mut self) {
+        if let (Page::Over, Some((_, over))) = (self.page, &mut self.over) {
+            over.servers(&self.servers);
+            self.changed = true;
+        }
+    }
+
     pub(crate) fn take_repaint(&mut self) -> bool {
         std::mem::take(&mut self.repaint)
     }
@@ -241,6 +270,13 @@ impl App {
 
     pub(crate) fn update(&mut self, update: Update) {
         self.desk.take(&update);
+        let hint = self.servers.hint();
+        self.servers.take(&update);
+        let exited = matches!(update, Update::Event(Event::HarnessExited));
+        let servers = exited || matches!(update, Update::Servers(_)) || hint != self.servers.hint();
+        if exited {
+            self.forget_offer();
+        }
         self.approval.leave(self.desk.is_opening());
         match update {
             Update::Attached {
@@ -252,7 +288,18 @@ impl App {
                     self.looks_around = true;
                 }
             }
-            Update::Found(_, found) => self.found(found),
+            Update::Found(_, found) => {
+                // Only the answer to the user's own yes opens anything.
+                if let Found::Offered(port, offered) = &found
+                    && self.offering.take_if(|asked| asked == port).is_some()
+                    && let Ok(address) = offered
+                {
+                    self.to_open = Some(address.clone());
+                }
+                self.found(found);
+            }
+            // `servers` has them.
+            Update::Servers(_) => {}
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
@@ -310,6 +357,9 @@ impl App {
                 self.tell(Told::Problem(problem));
             }
         }
+        if servers {
+            self.show_servers();
+        }
     }
 
     fn show(&mut self, workspace: Text, session: Session) {
@@ -317,6 +367,8 @@ impl App {
         self.session = session;
         self.busy_since = None;
         self.looks_around = false;
+        self.forget_offer();
+        self.show_servers();
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
@@ -612,7 +664,9 @@ impl App {
             Does::Go(place) => self.go(place),
             Does::Send(command) => self.obey(Reply::Send(command())),
             Does::Open(overlay) => {
-                self.over = Some((entry, overlay()));
+                let mut overlay = overlay();
+                overlay.servers(&self.servers);
+                self.over = Some((entry, overlay));
                 self.page = Page::Over;
                 self.look();
                 self.changed = true;
@@ -669,6 +723,9 @@ impl App {
                 self.sent(sent);
             }
             Reply::Send(Command::Ask(ask)) => {
+                if let Asked::Offer(port) = ask {
+                    self.offering = Some(port);
+                }
                 self.look_for(ask);
                 self.changed = true;
             }
@@ -709,6 +766,10 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Open(address) => {
+                self.to_open = Some(address);
+                self.changed = true;
+            }
             Reply::Mention(file) => {
                 self.page = Page::Chat;
                 self.chat.mention(&file);
@@ -951,7 +1012,10 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                hints.push(keys::ESCAPE.to("돌아가기"));
+                // A page may use it for something else first.
+                if !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
+                    hints.push(keys::ESCAPE.to("돌아가기"));
+                }
                 hints
             }
             Page::Ask => Ask::hints(),

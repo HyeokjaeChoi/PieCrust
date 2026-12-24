@@ -1,7 +1,7 @@
 //! What a slash command and a key open or do, and what an overlay is.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Command, Found, slash};
+use piecrust_client::{Ask, Command, Found, Servers, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -51,6 +51,9 @@ pub(crate) trait Overlay {
 
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
+
+    /// The servers of the session: when it opens, and whenever they may have changed.
+    fn servers(&mut self, _servers: &Servers) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the
     /// session, and if its sections say it themselves.
