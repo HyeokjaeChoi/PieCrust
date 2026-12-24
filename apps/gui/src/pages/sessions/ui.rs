@@ -125,6 +125,7 @@ pub(crate) fn menu<S: 'static>(
         .min_width(theme::MENU)
         .on_close(move |state: &mut S| (port.get_mut)(state).close_menu())
         .item(asks("이름 바꾸기…", Request::Name))
+        .item(asks("내보내기…", Request::Export))
         .separator()
         .item(
             asks("세션 지우기…", |id| {
@@ -340,7 +341,7 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
     };
     let id = entry.id.clone();
     let (rest, hovered) = if has_menu { (1.0, 1.0) } else { (0.0, 1.0) };
-    let more = icon_button(k, &MORE, "이름 바꾸기, 지우기")
+    let more = icon_button(k, &MORE, "이름 바꾸기, 내보내기, 지우기")
         .label(format!("{title} 메뉴"))
         .on_press(move |_: &mut S, tx: &mut Tx| open_menu(port, &id, tx))
         .build(k)

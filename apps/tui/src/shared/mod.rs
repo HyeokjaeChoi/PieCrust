@@ -25,6 +25,10 @@ pub(crate) enum Place {
     Plan,
     /// Voice input, on or off.
     Dictate,
+    /// The path for the export of the open session.
+    Export,
+    /// The path of a file of another tool.
+    Import,
 }
 
 /// What a page asks of the app after a key.

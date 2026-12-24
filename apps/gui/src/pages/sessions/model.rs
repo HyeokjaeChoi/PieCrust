@@ -89,6 +89,8 @@ impl Sessions {
             Kept::Weigh(_) => Some(Text::new("지우면 무엇이 사라지는지 확인하는 중입니다")),
             Kept::Delete { .. } => Some(Text::new("세션을 지우는 중입니다")),
             Kept::Search(_) => Some(Text::new("찾는 중입니다")),
+            Kept::Export { .. } => Some(Text::new("대화를 저장하는 중입니다")),
+            Kept::Import { .. } => Some(Text::new("대화를 가져오는 중입니다")),
             Kept::Rename { .. } => None,
         };
     }
