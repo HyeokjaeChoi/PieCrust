@@ -83,6 +83,10 @@ impl Page {
         if !self.steady.still(self.now) {
             return None;
         }
+        // The line above the list goes now, so the list moves up before any answer.
+        if self.problem.is_some() || self.forgot {
+            self.steady.away();
+        }
         self.problem = None;
         self.forgot = false;
         self.forgets = matches!(asked, Remember::Forget(_) | Remember::ForgetFrom(_));

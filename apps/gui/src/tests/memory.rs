@@ -94,6 +94,11 @@ fn cp17_gui_click_after_the_list_moved_keeps_another_proposal() {
     ui.notes_now(Err(Text::new("기억이 가득 차 저장하지 않았습니다")));
     ui.click_quickly(&save);
     assert_eq!(ui.asked(), []);
+    // And it moves back when the next press takes the line away, before any answer.
+    ui.seconds(2);
+    ui.click_quickly(&save);
+    ui.click_quickly(forget);
+    assert_eq!(ui.asked(), [Remember::Keep(fixtures::PROPOSALS[1].into())]);
 }
 
 #[test]
