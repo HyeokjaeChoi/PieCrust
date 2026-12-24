@@ -1356,4 +1356,5 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-10 | `cp10_address_that_is_not_of_the_web_starts_a_program` | all |
 | CP-12 | `cp12_offered_server_cannot_be_found_or_withdrawn` | all |
 | CP-12 | `cp12_gui_offered_server_cannot_be_found_or_withdrawn` | all |
+| CP-12 | `cp12_gui_reason_of_a_failure_is_out_of_sight` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |

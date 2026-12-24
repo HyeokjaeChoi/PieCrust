@@ -126,6 +126,14 @@ fn cp25_server_is_offered_without_the_users_word() {
     ui.key(KeyCode::Enter, NONE);
     ui.write("y");
     assert_eq!(ui.sent(), []);
+    // Why, in the one row at the bottom, all of it.
+    let rows = ui.rows();
+    assert_eq!(
+        rows.last().unwrap().trim_end(),
+        "창을 키워야 열립니다",
+        "{}",
+        ui.screen()
+    );
     ui.resize(80, 24);
     ui.write("y");
     assert_eq!(ui.sent(), offer);

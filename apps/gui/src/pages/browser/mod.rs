@@ -57,7 +57,11 @@ pub(crate) fn view<S: 'static>(
     };
     let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
     let why = page.why.as_ref();
-    let why = why.map(|why| paragraph(why.as_str(), theme::UI, k.c.warning.fg));
+    // Above the list: no scrolling takes it out of sight.
+    let why = why.map(|why| {
+        let words = paragraph(why.as_str(), theme::UI, k.c.warning.fg);
+        col().w_full().px(S4).mt(S1).child(words)
+    });
     let list = servers.list();
     let none = list.is_empty().then(|| {
         note("샌드박스 안에서 도는 서버가 없습니다. 에이전트에게 개발 서버를 켜 달라고 하세요.")
@@ -79,12 +83,11 @@ pub(crate) fn view<S: 'static>(
         .gap(S5)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
-        .children(why)
         .children(none)
         .children(list.iter().map(|server| one(server, k, port)))
         .children(servers.hint().map(note))
         .children(full);
-    panel(top, k, port.ask, None).child(body)
+    panel(top, k, port.ask, None).children(why).child(body)
 }
 
 fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {

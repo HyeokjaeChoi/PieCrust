@@ -256,9 +256,8 @@ impl Overlay for Page {
                 self.confirm = None;
                 Reply::Send(Command::Ask(Ask::Offer(port)))
             }
-            Some(false) if keys::YES.is(key) => {
-                Reply::Say("창이 좁아 경고를 다 보일 수 없어서 열 수 없습니다")
-            }
+            // One short row: it is read on the narrow screen that brought it.
+            Some(false) if keys::YES.is(key) => Reply::Say("창을 키워야 열립니다"),
             _ => Reply::Nothing,
         }
     }

@@ -179,6 +179,60 @@ fn cp12_gui_offered_server_cannot_be_found_or_withdrawn() {
     assert!(ui.shows("--webpack"));
 }
 
+#[test]
+fn cp12_gui_reason_of_a_failure_is_out_of_sight() {
+    let why = "자리가 없습니다";
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.open_servers();
+        let ports = 3000..3000 + u16::try_from(MAX_SERVERS).unwrap();
+        ui.servers(ports.map(|port| server(port, true, None)));
+        let found = Found::Offered(3000, Err(Text::new(why)));
+        ui.update(Update::Found(Ask::Offer(3000), found));
+        // To the end of the list.
+        let elements = ui.window.elements();
+        let list = elements
+            .iter()
+            .find(|element| element.accessible_name.as_deref() == Some("도는 서버"));
+        let [x, y, width, height] = list.unwrap().rect;
+        ui.window
+            .core_mut()
+            .wheel(x + width / 2.0, y + height / 2.0, -20_000.0);
+        ui.settle();
+
+        let elements = ui.window.elements();
+        let find = |words: &str| {
+            elements.iter().find(|element| {
+                let text = element.text.as_deref().unwrap_or_default();
+                text.replace(['\u{2066}', '\u{2069}'], "").contains(words)
+            })
+        };
+        // It did scroll: the first server is out of sight.
+        assert_eq!(
+            find("localhost:3000").map_or(0.0, |first| first.visible[3]),
+            0.0
+        );
+        // All of the reason is on the screen, inside the panel.
+        let reason = find(why).unwrap();
+        let panel = elements.iter().find(|element| {
+            element.role == "region" && element.accessible_name.as_deref() == Some("브라우저")
+        });
+        let [_, top, _, tall] = panel.unwrap().rect;
+        let [_, at, _, high] = reason.rect;
+        assert!(
+            high > 0.0 && reason.visible[3] > high - 0.5,
+            "{size:?} {:?} {:?}",
+            reason.rect,
+            reason.visible
+        );
+        assert!(
+            at >= top && at + high <= top + tall,
+            "{size:?} {:?}",
+            reason.rect
+        );
+    }
+}
+
 /// An address is shown as the text that it is, and nothing in it is a part of the window.
 #[test]
 fn cp10_gui_page_of_servers_disguises_itself() {
