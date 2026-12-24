@@ -34,9 +34,15 @@ impl RealHome {
         if !can_sandbox()? {
             return Ok(None);
         }
-        // Short, because a socket below it may have 104 bytes at most.
+        // Short, because a socket below it may have 104 bytes at most. On Linux not in `/tmp`: the
+        // sandbox has one of its own, which would hide a hole.
         let random = RandomState::new().hash_one(0_u8) >> 32;
-        let home = fs::canonicalize(std::env::temp_dir())?.join(format!("pc{random:08x}"));
+        let place = if cfg!(target_os = "linux") {
+            "/var/tmp".into()
+        } else {
+            std::env::temp_dir()
+        };
+        let home = fs::canonicalize(place)?.join(format!("pc{random:08x}"));
         fs::create_dir(&home)?;
         let made = Self {
             home,
@@ -168,15 +174,21 @@ impl RealHome {
         let program = self.home.join("bin/piecrust-session");
         let new = self.home.join("bin/new");
         fs::copy(&program, &new)?;
-        // Another signature makes another file, which macOS still starts.
-        #[expect(clippy::disallowed_methods, reason = "signs a program of this test")]
-        let signed = Command::new("/usr/bin/codesign")
-            .args(["--force", "--sign", "-", "--identifier", "other"])
-            .arg(&new)
-            .stderr(Stdio::null())
-            .status()?;
-        let failed = || io::Error::other("codesign failed");
-        signed.success().then_some(()).ok_or_else(failed)?;
+        if cfg!(target_os = "linux") {
+            // One more byte makes another file.
+            let mut new = fs::OpenOptions::new().append(true).open(&new)?;
+            new.write_all(b"\n")?;
+        } else {
+            // So does another signature, and macOS still starts it.
+            #[expect(clippy::disallowed_methods, reason = "signs a program of this test")]
+            let signed = Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-", "--identifier", "other"])
+                .arg(&new)
+                .stderr(Stdio::null())
+                .status()?;
+            let failed = || io::Error::other("codesign failed");
+            signed.success().then_some(()).ok_or_else(failed)?;
+        }
         // In its place, because the running one keeps its file.
         fs::rename(new, program)
     }
@@ -219,22 +231,34 @@ fn built(name: &str) -> io::Result<PathBuf> {
     reason = "asks this machine for a sandbox, and whether it is in CI"
 )]
 fn can_sandbox() -> io::Result<bool> {
-    let nested = Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+    let (program, arguments, remedy) = if cfg!(target_os = "macos") {
+        (
+            "/usr/bin/sandbox-exec",
+            &["-p", "(version 1)(allow default)"][..],
+            "this process is itself sandboxed. Run scripts/gate.sh full outside a sandbox",
+        )
+    } else {
+        (
+            "/usr/bin/bwrap",
+            &["--unshare-user", "--unshare-net", "--ro-bind", "/", "/"][..],
+            "bwrap is missing or blocked. The README says what to install",
+        )
+    };
+    let nested = Command::new(program)
+        .args(arguments)
+        .arg("/usr/bin/true")
         .stderr(Stdio::null())
-        .status()?;
-    if nested.success() {
+        .status();
+    if nested.is_ok_and(|status| status.success()) {
         return Ok(true);
     }
     if std::env::var_os("CI").is_some() {
-        return Err(io::Error::other(
-            "sandbox-exec cannot start a sandbox here, and CI must",
-        ));
+        let problem = format!("{program} cannot start a sandbox here, and CI must");
+        return Err(io::Error::other(problem));
     }
     writeln!(
         io::stderr(),
-        "\n!!! TEST SKIPPED: this process is itself sandboxed, so sandbox-exec cannot start a \
-         sandbox. NOTHING was tested. Run scripts/gate.sh full outside a sandbox. !!!\n"
+        "\n!!! TEST SKIPPED, NOTHING was tested: {remedy}. !!!\n"
     )?;
     Ok(false)
 }

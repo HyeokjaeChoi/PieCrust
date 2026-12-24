@@ -21,10 +21,10 @@ use std::time::{Duration, Instant};
 
 use crate::bring_out::{self, Commits};
 use crate::commits::{Left, NotBrought, NotRemoved, Stays};
-use crate::macos::{
+use crate::repositories;
+use crate::start::{
     O_DIRECTORY, O_NOFOLLOW, O_NOFOLLOW_ANY, O_NONBLOCK, private_file, replace, small_text,
 };
-use crate::repositories;
 
 /// Where pi writes its record of the conversation, in the session directory.
 pub(crate) const RECORD: &str = "sessions/record.jsonl";
@@ -276,7 +276,7 @@ pub(crate) fn left_by(run_dir: &Path, record: &Path) -> io::Result<Vec<PathBuf>>
 }
 
 /// Whether PieCrust gives such names to the directories of sessions. Nothing else is removed.
-fn is_session(path: &Path) -> bool {
+pub(crate) fn is_session(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().as_encoded_bytes();
     let digit = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     name.len() == 16 && name.iter().all(digit)

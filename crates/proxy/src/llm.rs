@@ -1,6 +1,7 @@
 //! The LLM route: one checked request to the LLM API, sent with the real key.
 
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
 use http_body_util::{BodyExt, Either, Full, Limited};
@@ -25,6 +26,31 @@ const PASSED_ON: [&str; 5] = [
     "x-should-retry",
     "request-id",
 ];
+
+/// How many models are remembered. pi offers sixteen.
+const MODELS: usize = 32;
+
+/// The models that requests were sent on for, each once, the last one first. Only code inside
+/// says which one pi has chosen, and it can ask any. The API may answer with one of the request's
+/// `fallbacks` instead, and that is not in here.
+#[derive(Debug, Clone, Default)]
+pub struct Models(Arc<Mutex<Vec<String>>>);
+
+impl Models {
+    pub fn seen(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn ask(&self, model: String) {
+        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.retain(|other| *other != model);
+        seen.insert(0, model);
+        seen.truncate(MODELS);
+    }
+}
 
 /// The body of the API's answer, passed on as it arrives. The connection to the API lives
 /// in here, so it closes when the client has gone and this is dropped.
@@ -174,6 +200,7 @@ async fn send(shared: &Shared, upstream: Upstream) -> Result<Answer, Answer> {
     }
     headers.insert("x-api-key", key);
 
+    shared.models.ask(upstream.model);
     let (head, body) = sender
         .send_request(request)
         .await

@@ -101,6 +101,9 @@ pub fn remember(
     if dot_git == DotGit::Closed {
         add(b"D", b"");
     }
+    if let Some(itself) = common.and_then(identity) {
+        add(b"I", itself.as_bytes());
+    }
     // What cannot be read now is new if it can be read later: code inside can open a folder.
     let missed = known.walk(Instant::now() + LOOK_TIME, |repository| {
         add(b"K", &repository.key);
@@ -139,13 +142,20 @@ impl Known {
             of_kind.map(|(_, field)| field.to_vec())
         };
         let path = |field| PathBuf::from(OsString::from_vec(field));
+        let dot_git = match all(b'D').next() {
+            Some(_) => DotGit::Closed,
+            None => DotGit::Open,
+        };
+        let itself = all(b'I').next();
+        // The sandbox has covered the one that was there. If the user has removed it since, the
+        // cover went with it, and the session may have made or changed what is there now.
+        let covered = |common: &PathBuf| {
+            dot_git == DotGit::Closed || identity(common).map(String::into_bytes) == itself
+        };
         Some(Self {
             workspace: all(b'W').next().map(path)?,
-            common: all(b'C').next().map(path),
-            dot_git: match all(b'D').next() {
-                Some(_) => DotGit::Closed,
-                None => DotGit::Open,
-            },
+            common: all(b'C').next().map(path).filter(covered),
+            dot_git,
             keys: all(b'K').collect(),
             skipped: all(b'S').map(path).collect(),
         })
@@ -291,7 +301,7 @@ fn rename_in(folder: &Path, old: &OsStr, new: &OsStr) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "macos")]
-    options.custom_flags(crate::macos::O_NOFOLLOW_ANY);
+    options.custom_flags(crate::start::O_NOFOLLOW_ANY);
     // With the dot only a folder can be opened, and nothing holds this up.
     let opened = options.open(folder.join("."))?;
     // Another name of what is open, which nobody can give to something else meanwhile.
@@ -309,6 +319,14 @@ fn rename_in(folder: &Path, old: &OsStr, new: &OsStr) -> io::Result<()> {
         itself
     };
     fs::rename(itself.join(old), itself.join(new))
+}
+
+/// Tells a folder from one that takes its place, also where the disk gives the number of the first
+/// to the second.
+fn identity(folder: &Path) -> Option<String> {
+    let found = fs::metadata(folder).ok()?;
+    let made = found.created().ok();
+    Some(format!("{}:{}:{made:?}", found.dev(), found.ino()))
 }
 
 /// Tells a repository from every other one at this place: by which files these are and, if

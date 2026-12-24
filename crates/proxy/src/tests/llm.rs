@@ -87,6 +87,37 @@ async fn cp06_body_as_pi_writes_it_is_changed_on_the_way() {
     );
 }
 
+#[tokio::test]
+async fn cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is() {
+    let (world, mut requests) = world_with_llm(OK).await;
+    let mut ask = async |model: &str| {
+        let body = BODY.replace("claude-opus-5-5", model);
+        let status = world.exchange(&world.request(&body)).await.status;
+        // The API of the tests waits until it is read.
+        drop(requests.try_recv());
+        status
+    };
+    assert_eq!(world.proxy.models().seen(), [""; 0]);
+    for (model, status) in [
+        ("a", 200),
+        ("b", 200),
+        ("a", 200),
+        ("c\",\"container\":\"x", 400),
+    ] {
+        assert_eq!(ask(model).await, status, "{model}");
+    }
+    assert_eq!(world.proxy.models().seen(), ["a", "b"]);
+    // Nobody can fill the memory by names.
+    for number in 0..40 {
+        ask(&format!("{}{number}", "\u{202e}".repeat(38))).await;
+    }
+    let seen = world.proxy.models().seen();
+    assert_eq!(
+        (seen.len(), &*seen[0]),
+        (32, &*format!("{}39", "?".repeat(38)))
+    );
+}
+
 /// Asserts that the request was refused with `status` and that nothing left this machine.
 async fn refused(world: &World, request: &[u8], status: u16, kind: &str) -> String {
     let reply = world.exchange(request).await;

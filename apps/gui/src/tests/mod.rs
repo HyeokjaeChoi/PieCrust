@@ -7,7 +7,7 @@ mod chat;
 mod connection;
 mod files;
 mod pages;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod real;
 mod sessions;
 mod untrusted;
@@ -109,6 +109,7 @@ impl Ui {
             Found::Changes(Ok(Changes {
                 diff: Text::new(diff),
                 cut: None,
+                hidden: Some(0),
             })),
         ));
     }

@@ -1,24 +1,30 @@
 //! What became of the commits of this session, for the panel that shows it.
 //!
-//! The program inside has written the session's git directory. It is asked for one thing only:
-//! which commits there are that the user's repository does not have. Everything else is read from
-//! the user's repository, where every object was looked at before it came in. What was pushed
-//! comes from the caller, who reads it in the journal of the approvals. So a ref, a reflog or a
-//! commit that the session forges changes no word about what is on a branch, kept or pushed.
+//! The program inside has written the session's git directory. It is asked for one thing only, and
+//! last: which commits there are that the user's repository does not have. Everything else is read
+//! from the user's repository, where every object was looked at before it came in, and which
+//! commits of the session are there is known from bringing them out. What was pushed comes from
+//! the caller, who reads it in the journal of the approvals. So nothing that the session puts into
+//! its directory changes a word about what is on a branch, kept or pushed, or takes it away. It
+//! can hide what is still inside.
 //!
 //! The user's own settings may name files of the workspace. So the commits are read through an
 //! empty repository without any of them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
-use piecrust_policy::display::DisplayText;
+use piecrust_policy::display::{DisplayText, quoted};
+use piecrust_policy::path::commit_touches_closed;
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 
 use super::changes::{End, read};
 use super::{Commits, Landed, PRIVATE, STASH, Session, Staging, problem};
+use crate::commits;
 
 /// The empty repository of one look.
 const LOOK: &str = "ro/git";
@@ -26,12 +32,19 @@ const LOOK: &str = "ro/git";
 const COMMITS: usize = 100;
 const KEPT: usize = 50;
 const PUSHES: usize = 20;
+/// Commits on one command line, with 41 letters each or 65. macOS takes a megabyte.
+const MOST_TIPS: usize = 4096;
 /// Files of one commit.
 const FILES: usize = 5;
+/// All that the kept commits would change has to be read in this time. An earlier session chose how
+/// much that is.
+const WEIGH_TIME: Duration = Duration::from_secs(3);
 /// Letters of one line. A subject and the name of a file have no limit in git.
 const LINE: usize = 300;
+/// Letters of a name in a warning.
+const NAME: usize = 60;
 const LOG_LIMIT: u64 = 8 << 20;
-/// Some hundred thousand commits.
+/// Some hundred thousand commits or files.
 const LIST_LIMIT: u64 = 16 << 20;
 
 /// What `git log` says of one commit.
@@ -40,6 +53,16 @@ struct Logged {
     id: String,
     parents: Vec<String>,
     wrote: Wrote,
+}
+
+/// What the command that takes a kept commit would do.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Brings {
+    files: Vec<String>,
+    /// Those of them that the sandbox closes. The command may take them away, too.
+    closed: Vec<String>,
+    /// Those that lie in the place of something of the user's which git does not know of.
+    over: Vec<String>,
 }
 
 impl Commits {
@@ -53,7 +76,7 @@ impl Commits {
 impl Session {
     fn git(&self, mut pushes: Vec<Push>) -> Result<Git, String> {
         let look = Staging(self.session_dir.join(LOOK));
-        self.host.empty(&look.0)?;
+        self.host.empty_inside(&look.0, &self.stores)?;
 
         let head = self.host.commit("HEAD")?;
         let branch = self.host.run(&["symbolic-ref", "--quiet", "HEAD"])?;
@@ -68,9 +91,23 @@ impl Session {
             .filter(|push| push.ended == Pushed::Done)
             .map(|push| push.id.as_str())
             .collect();
-        let (commits, more, trouble) = self.made(&look.0, head.as_deref(), &refs, &done)?;
+        let (kept, reasons) =
+            self.kept_first(&look.0, head.as_deref(), branch.as_deref(), &refs)?;
+        let (outside, mut more) = self.made(&look.0, head.as_deref(), &refs, &reasons, &done)?;
+        // Code inside can break its own directory or make git read it without an end. All that is
+        // known without it is here by now.
+        let (mut commits, trouble) = match self.waiting(&look.0, &done) {
+            Ok((waiting, more_inside)) => {
+                more |= more_inside;
+                (waiting, None)
+            }
+            Err(why) => (Vec::new(), Some(why)),
+        };
+        // Nobody outside has them, so they are the newest.
+        commits.extend(outside);
+        more |= commits.len() > COMMITS;
+        commits.truncate(COMMITS);
         let more = more.then(|| line("commit이 더 있습니다. 여기까지만 보입니다"));
-        let kept = self.kept_first(&look.0, &refs)?;
         pushes.truncate(PUSHES);
         Ok(Git {
             branch: branch
@@ -123,48 +160,147 @@ impl Session {
         read(run, limit, self.host.until)
     }
 
-    /// The first of them, with what they say.
-    fn kept_first(&self, look: &Path, refs: &[(String, String)]) -> Result<Vec<Kept>, String> {
+    /// The first of them, with what they say and what taking them would do, and why each of them
+    /// is kept.
+    fn kept_first(
+        &self,
+        look: &Path,
+        head: Option<&str>,
+        branch: Option<&str>,
+        refs: &[(String, String)],
+    ) -> Result<(Vec<Kept>, BTreeMap<String, Text>), String> {
         let first = refs.get(..KEPT).unwrap_or(refs);
         let ids = first.iter().map(|(_, id)| &**id).collect();
         let mut said: BTreeMap<String, Wrote> = BTreeMap::new();
         let (logged, _) = self.log(look, &["--no-walk=unsorted"], ids)?;
         said.extend(logged.into_iter().map(|logged| (logged.id, logged.wrote)));
         let ours = self.reference("");
-        Ok(first
-            .iter()
-            .map(|(name, id)| Kept {
+        let until = self.host.until.min(Instant::now() + WEIGH_TIME);
+        let mut kept = Vec::new();
+        let mut reasons = BTreeMap::new();
+        for (name, id) in first {
+            let mut wrote = said.get(id).cloned().unwrap_or_default();
+            let stash = name.split('/').nth(3) == Some("stash");
+            let brings = self.brings(head, id, stash, until);
+            if let Ok(brings) = &brings {
+                (wrote.files, wrote.more_files) = some(&brings.files);
+            }
+            let closed = brings.as_ref().ok().and_then(|found| found.closed.first());
+            let because = match closed {
+                Some(path) => Some(line(&commits::Kept::ClosedFile(path.clone()).to_string())),
+                None => self.because(name, id, head, branch),
+            };
+            reasons.extend(because.map(|because| (name.clone(), because)));
+            kept.push(Kept {
                 id: line(id),
                 ours: name.starts_with(&ours),
-                stash: name.split('/').nth(3) == Some("stash"),
-                wrote: said.get(id).cloned().unwrap_or_default(),
-            })
-            .collect())
+                stash,
+                warning: brings.map_or_else(
+                    |_| Some(line("가져오면 바뀌는 파일을 다 확인하지 못했습니다")),
+                    |brings| brings.warning(),
+                ),
+                wrote,
+            });
+        }
+        Ok((kept, reasons))
     }
 
-    /// The commits of this session, the newest first, whether there are more, and why the
-    /// session's own could not be read. `done` are the commits of the pushes that arrived.
+    /// What [`Kept::take`] would change in the workspace.
+    ///
+    /// ponytail: git may put a new file into a folder that the user has renamed meanwhile. That
+    /// file goes by its old name here.
+    fn brings(
+        &self,
+        head: Option<&str>,
+        id: &str,
+        stash: bool,
+        until: Instant,
+    ) -> Result<Brings, String> {
+        let line = |arguments: &[&str]| {
+            let answer = self.host.run_within(arguments, LIST_LIMIT, until)?;
+            Ok::<_, String>(answer.line().unwrap_or_default())
+        };
+        let from = if stash {
+            line(&["rev-parse", "--verify", "--quiet", &format!("{id}^1")])?
+        } else {
+            let common = line(&["merge-base", "--all", "HEAD", id])?;
+            // With several of them git merges those first. Then all that is not as it is at HEAD
+            // counts, which is more than the merge brings.
+            match common.contains('\n') {
+                true => head.unwrap_or_default().to_owned(),
+                false => common,
+            }
+        };
+        // On a branch without a commit the merge brings everything.
+        let from = if from.is_empty() {
+            self.no_files()
+        } else {
+            &from
+        };
+        let changes = |from: &str, to: &str| {
+            let ask = [
+                "diff-tree",
+                "-r",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--ignore-submodules=none",
+                from,
+                to,
+                "--",
+            ];
+            let answer = self.host.run_within(&ask, LIST_LIMIT, until)?;
+            match answer.code {
+                Some(0) => Ok(changed(&answer.stdout)),
+                _ => Err(problem(answer.said)),
+            }
+        };
+        let mut brings = Brings::default();
+        let closes = |path: &str| commit_touches_closed(path, &self.denied);
+        for (added, path) in changes(from, id)? {
+            if closes(&path) {
+                brings.closed.push(path.clone());
+            } else if added && self.stands_in_the_way(&path) {
+                brings.over.push(path.clone());
+            }
+            brings.files.push(path);
+        }
+        // New files that git did not know. They never take the place of another one.
+        let new = format!("{id}^3");
+        if stash && !line(&["rev-parse", "--verify", "--quiet", &new])?.is_empty() {
+            for (_, path) in changes(self.no_files(), &new)? {
+                brings.closed.extend(closes(&path).then(|| path.clone()));
+                brings.files.push(path);
+            }
+        }
+        Ok(brings)
+    }
+
+    /// Whether git has to remove something in the workspace to put a file there.
+    fn stands_in_the_way(&self, path: &str) -> bool {
+        let mut place = self.workspace.clone();
+        let mut names = path.split('/').peekable();
+        while let Some(name) = names.next() {
+            place.push(name);
+            match place.symlink_metadata() {
+                Ok(found) if found.is_dir() && names.peek().is_some() => {}
+                Ok(_) => return true,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    /// The commits of this session that are in the user's repository, the newest first, and
+    /// whether there are more. `done` are the commits of the pushes that arrived.
     fn made(
         &self,
         look: &Path,
         head: Option<&str>,
         refs: &[(String, String)],
+        reasons: &BTreeMap<String, Text>,
         done: &[&str],
-    ) -> Result<(Vec<Commit>, bool, Option<String>), String> {
-        let private = self.session_dir.join(PRIVATE);
-        let inside = self.list().map_err(|error| error.to_string());
-        let inside = inside.and_then(|tips| {
-            let tips = tips.iter().map(|(_, id)| &**id).collect();
-            self.log(&private, &[], tips)
-        });
-        let ((inside, more_inside), trouble) = match inside {
-            Ok(inside) => (inside, None),
-            // Code inside can break its own directory, and may hide nothing else by that.
-            Err(why) => (Default::default(), Some(why)),
-        };
-        let ids: Vec<&str> = inside.iter().map(|logged| &*logged.id).collect();
-        let known = self.known(look, &ids)?;
-
+    ) -> Result<(Vec<Commit>, bool), String> {
         let stash = self.reference(STASH);
         let ours = self.reference("");
         let ours = refs
@@ -174,10 +310,13 @@ impl Session {
         // ponytail: a commit that was rewritten after the push before the last hundred counts as
         // not pushed. Take more of them if sessions push that often.
         let done = done.get(..COMMITS).unwrap_or(done);
-        let mut tips: Vec<&str> = known.iter().map(|id| &**id).collect();
+        // ponytail: of more branches than fit on a command line, the first are left out.
+        let out = self.out.len().saturating_sub(MOST_TIPS);
+        let out = self.out.get(out..).unwrap_or_default();
+        let mut tips: Vec<&str> = out.iter().map(|id| &**id).collect();
         tips.extend(ours.iter().map(|(_, id)| *id));
         tips.extend(done);
-        let (outside, more_outside) = self.log(look, &[], tips.clone())?;
+        let (outside, more) = self.log(look, &[], tips.clone())?;
 
         let own = match &self.host.branch {
             Some(branch) => self.host.commit(branch)?,
@@ -185,54 +324,83 @@ impl Session {
         };
         let off = self.not_on(look, tips, &[own.as_deref(), head])?;
         let pushed = below(&outside, done);
-        let kept: Vec<(BTreeSet<&str>, Option<Text>)> = ours
+        let kept: Vec<(BTreeSet<&str>, Option<&Text>)> = ours
             .into_iter()
-            .map(|(name, id)| (below(&outside, &[id]), self.because(name, id)))
+            .map(|(name, id)| (below(&outside, &[id]), reasons.get(name)))
             .collect();
-
-        // Nobody outside has them, so they are the newest.
-        let waiting = inside.iter().filter(|logged| !known.contains(&logged.id));
-        let mut commits: Vec<Commit> = waiting
-            .map(|logged| Commit {
-                id: line(&logged.id),
-                place: Place::Session,
-                // The user can approve a commit that did not come out. Its ancestors are not
-                // known: only the session says which they are.
-                pushed: done.contains(&&*logged.id),
-                wrote: logged.wrote.clone(),
-            })
-            .collect();
-        commits.extend(outside.iter().map(|logged| {
+        let commits = outside.iter().map(|logged| {
             let id = &*logged.id;
             let keeps = || kept.iter().find(|(below, _)| below.contains(id));
             Commit {
                 id: line(id),
                 place: match (off.contains(id), keeps()) {
                     (false, _) => Place::Branch,
-                    (true, Some((_, because))) => Place::Kept(because.clone()),
+                    (true, Some((_, because))) => Place::Kept(because.cloned()),
                     (true, None) => Place::Loose,
                 },
                 pushed: pushed.contains(id),
                 wrote: logged.wrote.clone(),
             }
-        }));
-        let more = more_inside || more_outside || commits.len() > COMMITS;
-        commits.truncate(COMMITS);
-        Ok((commits, more, trouble))
+        });
+        Ok((commits.collect(), more))
     }
 
-    /// Why the commits of this ref are not on the user's branch, if this process put them there.
-    fn because(&self, name: &str, id: &str) -> Option<Text> {
-        self.told
+    /// The commits that are only in the session's own git directory, as far as that says so, and
+    /// whether there are more.
+    fn waiting(&self, look: &Path, done: &[&str]) -> Result<(Vec<Commit>, bool), String> {
+        let tips = self.list().map_err(|error| error.to_string())?;
+        let tips = tips.iter().map(|(_, id)| &**id).collect();
+        let (inside, more) = self.log(&self.session_dir.join(PRIVATE), &[], tips)?;
+        let ids: Vec<&str> = inside.iter().map(|logged| &*logged.id).collect();
+        let known = self.known(look, &ids)?;
+        let waiting = inside.iter().filter(|logged| !known.contains(&logged.id));
+        let waiting = waiting.map(|logged| Commit {
+            id: line(&logged.id),
+            place: Place::Session,
+            // The user can approve a commit that did not come out. Its ancestors are not known:
+            // only the session says which they are.
+            pushed: done.contains(&&*logged.id),
+            wrote: logged.wrote.clone(),
+        });
+        Ok((waiting.collect(), more))
+    }
+
+    /// Why this commit is kept and not on the user's branch. This process may know it, and of
+    /// another one's commits the name of the ref and the user's branch tell something.
+    fn because(
+        &self,
+        name: &str,
+        id: &str,
+        head: Option<&str>,
+        branch: Option<&str>,
+    ) -> Option<Text> {
+        let told = self
+            .told
             .values()
             .find_map(|brought| match &brought.landed {
                 Landed::Kept { reference, because }
                     if reference == name && brought.commit == id =>
                 {
-                    Some(line(&because.to_string()))
+                    Some(because.to_string())
                 }
                 _ => None,
-            })
+            });
+        if let Some(told) = told {
+            return Some(line(&told));
+        }
+        let of = name.splitn(4, '/').nth(3)?;
+        if of.starts_with("stash/") {
+            return Some(line(&commits::Kept::Stash.to_string()));
+        }
+        let of = of.strip_prefix("heads/")?;
+        if branch.and_then(|branch| branch.strip_prefix("refs/heads/")) != Some(of) {
+            let of = quoted(of);
+            return Some(line(&format!(
+                "지금 checkout한 branch가 아닌 {of}에 만들었습니다"
+            )));
+        }
+        let ahead = self.is_ancestor(head?, id).ok()?;
+        (!ahead).then(|| line(&commits::Kept::MovedMeanwhile.to_string()))
     }
 
     /// Which of these commits the user's repository has.
@@ -364,6 +532,45 @@ fn logged(raw: &[u8]) -> Vec<Logged> {
     found
 }
 
+/// Reads what `git diff-tree --raw -z` writes: every path, and whether it was not there before.
+fn changed(raw: &[u8]) -> Vec<(bool, String)> {
+    let mut found = Vec::new();
+    let mut fields = raw.split(|byte| *byte == 0);
+    while let (Some(field), Some(path)) = (fields.next(), fields.next()) {
+        let path = Path::new(OsStr::from_bytes(path)).display().to_string();
+        found.push((field.ends_with(b" A"), path));
+    }
+    found
+}
+
+/// The first few of these paths, and how many more there are.
+fn some(paths: &[String]) -> (Vec<Text>, u32) {
+    let first: Vec<Text> = paths.iter().take(FILES).map(|path| line(path)).collect();
+    let more = u32::try_from(paths.len() - first.len()).unwrap_or(u32::MAX);
+    (first, more)
+}
+
+impl Brings {
+    fn warning(&self) -> Option<Text> {
+        let named = |paths: &[String]| {
+            // Short: a name that fills a row of a terminal could look like the command below it.
+            let first = paths.iter().take(FILES);
+            let first: Vec<String> = first.map(|path| quoted(cut(path, NAME).as_str())).collect();
+            let first = first.join(", ");
+            match paths.len().saturating_sub(FILES) {
+                0 => first,
+                more => format!("{first} 외 {more}개"),
+            }
+        };
+        let closed = (!self.closed.is_empty())
+            .then(|| format!("세션에 닫힌 파일을 바꿉니다: {}", named(&self.closed)));
+        let over = (!self.over.is_empty())
+            .then(|| format!("지금 있는 파일을 덮어쓸 수 있습니다: {}", named(&self.over)));
+        let said: Vec<String> = closed.into_iter().chain(over).collect();
+        (!said.is_empty()).then(|| cut(&format!("가져오면 {}", said.join(". ")), 12 * LINE))
+    }
+}
+
 /// Those that are among these commits or lead to one of them. No parent stands before its child.
 fn below<'a>(logged: &'a [Logged], tips: &[&str]) -> BTreeSet<&'a str> {
     let mut ancestors: BTreeSet<&str> = BTreeSet::new();
@@ -390,8 +597,12 @@ fn apart(track: &str) -> Option<(u32, u32)> {
 
 /// One line for a screen: what would begin another one shows as `␊`.
 fn line(words: &str) -> Text {
+    cut(words, LINE)
+}
+
+fn cut(words: &str, most: usize) -> Text {
     let mut letters = words.chars();
-    let mut short: String = letters.by_ref().take(LINE).collect();
+    let mut short: String = letters.by_ref().take(most).collect();
     if letters.next().is_some() {
         short.push('…');
     }
@@ -424,6 +635,34 @@ mod tests {
             commit("0b", &[], 5, "fine", &[]),
         ];
         assert_eq!(logged(raw), expected);
+    }
+
+    #[test]
+    fn cp12_file_that_a_commit_takes_away_counts_as_new() {
+        let raw =
+            b":000000 100644 0 1 A\0.env\0:100644 000000 1 0 D\0 A\0:100644 100644 1 2 M\0:x A\0";
+        let expected = [(true, ".env"), (false, " A"), (false, ":x A")];
+        assert_eq!(
+            changed(raw),
+            expected.map(|(new, path)| (new, path.to_owned()))
+        );
+        assert_eq!(changed(b""), []);
+        let brings = |closed: usize, over: usize| {
+            let names = |count| (0..count).map(|at| format!("f{at}")).collect::<Vec<_>>();
+            let brings = Brings {
+                closed: names(closed),
+                over: names(over),
+                files: names(1),
+            };
+            brings.warning().map(|warning| warning.as_str().to_owned())
+        };
+        assert_eq!(brings(0, 0), None);
+        let both = brings(6, 1).unwrap();
+        assert!(
+            both.contains("닫힌 파일") && both.contains("\"f4\" 외 1개. 지금"),
+            "{both}"
+        );
+        assert!(!brings(0, 5).unwrap().contains("외"));
     }
 
     #[test]
