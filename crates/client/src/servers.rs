@@ -111,6 +111,11 @@ mod tests {
         assert!(servers.hint().unwrap().contains("--webpack"));
         servers.take(&Update::Event(Event::UserMessage("go on".to_owned())));
         assert_eq!(servers.hint(), None);
+        // `next build` says it as above. `next dev` says it only in an address for reports.
+        let report = "body=-%20creating%20new%20process%0A-%20binding%20to%20a%20port%0A-%20\
+                      Operation%20not%20permitted%20%28os%20error%201%29";
+        servers.take(&finished(report));
+        assert!(servers.hint().is_some());
     }
 
     #[test]

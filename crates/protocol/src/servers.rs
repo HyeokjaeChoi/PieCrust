@@ -25,8 +25,9 @@ pub const OFFER_WARNING: &str = "이 페이지는 제한 없이 열립니다. �
 /// What to tell the user when the output of a program shows that the sandbox did not let it
 /// listen by itself. The sentence is fixed: made-up output can cause it and not change it.
 pub fn could_not_listen(output: &str) -> Option<&'static str> {
-    let refused =
-        output.contains("binding to a port") && output.contains("Operation not permitted");
+    // Next.js's `dev` says it only in an address, in which the report of the fault is written.
+    let says = |words: &str| output.contains(words) || output.contains(&words.replace(' ', "%20"));
+    let refused = says("binding to a port") && says("Operation not permitted");
     refused.then_some(
         "이 프로그램은 macOS 샌드박스 안에서 서버를 띄우지 못합니다. \
          Next.js라면 --webpack을 붙이세요.",

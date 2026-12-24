@@ -107,7 +107,7 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 - 찾는 자리는 상수다. macOS는 `/Applications`와 `~/Applications`의 `Google Chrome`, `Chromium`, `Microsoft Edge`, `Brave Browser`. Linux는 `/usr/bin`의 `google-chrome-stable`, `chromium`, `chromium-browser`, `microsoft-edge-stable`, `brave-browser`. 호스트 명령과 같은 규칙으로, 샌드박스가 쓸 수 있는 곳에 있으면 쓰지 않는다.
 - `sandbox::process_tree::browser(program, profile, switches)`가 띄운다. `/bin/sh -c 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null 2>&1' sh <program> …`이므로 새 `unsafe`가 없다. 환경은 비우고 `HOME`, `CFFIXED_USER_HOME`, `TMPDIR`(셋 다 프로필 안), `PATH`(시스템의 것), `LANG`만 준다.
 - 프로필은 `~/.piecrust/<세션>.browser/`, 0700. 세션 폴더 옆이라 샌드박스가 읽지도 쓰지도 못한다. 끝날 때 지우고, 죽은 세션의 것은 지금의 청소가 세션 폴더와 함께 지운다. 시작하기 전에 `Default/Preferences`에 `{"ssl":{"error_override_allowed":false},"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}`를 쓴다. 둘째 것은 아래의 switch와 같은 일이다. switch의 이름이 이미 한 번 바뀌었고 Chrome은 모르는 switch를 말없이 버리므로 둘 다 둔다.
-- 끝낼 때는 `SIGTERM`, 2초 뒤 `SIGKILL`. 세션 프로세스가 `kill -9`로 죽으면 pipe가 닫혀 Chrome이 스스로 끝난다.
+- 끝낼 때는 pipe를 닫는다. 0.2초 안에 스스로 끝나고 남기는 것이 없다. 3초 뒤에도 있으면 `SIGKILL`. `SIGTERM`은 쓰지 않는다: 사용자의 임시 폴더에 `com.google.Chrome.*` 폴더가 남는다. 세션 프로세스가 `kill -9`로 죽어도 pipe가 닫힌다.
 
 ```
 --headless=new --remote-debugging-pipe --user-data-dir=<프로필> --no-startup-window
@@ -374,7 +374,7 @@ CP-25는 [critical-paths.md](critical-paths.md)에 있다.
 
 - macOS의 Go, Ruby 서버와 스스로 듣는 도구. Python은 1b다.
 - macOS의 Next Turbopack과 PostCSS 설정. `--webpack`은 된다. `next.config`의 `experimental.turbopackPluginRuntimeStrategy: 'forceWorkerThreads'`로도 개발 서버가 뜨지만, Next가 Node의 알려진 결함으로 죽을 수 있다고 경고한다. README에만 적고 사용자의 설정에는 쓰지 않는다.
-- 끼운 파일이 닿지 않는 것(README에 적는다): `NODE_OPTIONS`를 덮어쓰는 `package.json`의 script, Bun과 Deno, 일꾼이 8개를 넘는 `cluster`(아홉째부터 `ENOBUFS`), 진짜 port가 아닌 `req.socket.localPort`, 안에서 자기 자체 서명 `https://127.0.0.1`을 부르는 것.
+- 끼운 파일이 닿지 않는 것(README에 적는다): `NODE_OPTIONS`를 덮어쓰는 `package.json`의 script, Bun과 Deno, 일꾼이 8개를 넘는 `cluster`(아홉째부터 `ENOBUFS`), 진짜 port가 아닌 `req.socket.localPort`, `onread`를 쓰는 client(샌드박스가 연결을 거절한다).
 - 패널 안의 OAuth 로그인. 내 브라우저에서 한다.
 - 샌드박스 밖에서 사용자가 켠 서버를 패널로 보기. 웹 탭도 프로젝트 탭도 진짜 loopback에 닿지 않는다. 사용자의 브라우저가 있다.
 - 사내망 주소, `http://` 바깥 페이지, 자체 서명 인증서.
@@ -385,14 +385,12 @@ CP-25는 [critical-paths.md](critical-paths.md)에 있다.
 
 ## 12. 확인하지 않은 것
 
-- 진짜 브라우저로 본 `vite`와 `next`. 손님은 `node:http`와 손으로 쓴 WebSocket이었다.
 - 조직 정책 `AutoSelectCertificateForUrls`, `AuthServerAllowlist`가 있는 컴퓨터. 거기서는 프로젝트 탭이 사용자의 인증서와 Kerberos를 쓸 수 있을 것이다.
 - 새 context가 `webrtc.ip_handling_policy`를 물려받는지. 시작할 때의 확인이 본다.
 - Linux와 WSL2의 Chrome. Ubuntu가 user namespace를 막은 컴퓨터, snap으로 깐 Chromium에서는 뜨지 않을 수 있다. 그때는 까닭을 보이고 서버 목록만 쓴다.
 - Edge와 Brave. 시작할 때의 확인을 통과하면 쓴다.
 - 세션 프로세스와 socket을 거친 지연. 시험은 43 ms였다. 3은 화면까지 중앙값 60 ms를 넘지 않아야 끝난다.
 - 진짜 한글 입력기로 친 것. 사람이 해 봐야 한다.
-- Chrome이 사용자의 임시 폴더에 남기는 빈 폴더(`com.google.Chrome.*`). `SIGTERM`으로 끝내면 남지 않는지 2에서 본다.
 
 ## 13. 파일
 

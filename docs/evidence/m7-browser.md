@@ -64,6 +64,29 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 | fastify 5.12.10, vitest 5.1.2, astro 7.5.2, webpack-dev-server 6.4.0, `ws` | 된다 |
 | `node --watch` | 다시 뜨는 데 0.3초. 바쁠 때는 409를 다시 걸어 1초 안 |
 
+### 제품과 진짜 Chrome
+
+만든 것(12월 25일, 이 PR의 마지막 `serve.cjs`)으로 진짜 세션을 열고, 안에서 도구를 띄우고, `Ask::Offer`가 준 주소를 진짜 Chrome 159로 열었다. macOS.
+
+| 도구 | 본 것 |
+|---|---|
+| vite 개발(서버 둘), `vite build`와 `preview` | 페이지, HMR, 콘솔 오류 없음 |
+| next `--webpack` 개발 | 페이지, 클릭, Tailwind, route handler, middleware의 redirect, HMR |
+| next `--webpack` build와 start | 같다(HMR 빼고) |
+| next Turbopack, PostCSS 없음: 개발, build와 start | 같다 |
+| next Turbopack, PostCSS 있음 | 개발은 500, build는 1로 끝난다. 그 출력이 도구의 답에 나오면 두 경우 모두 목록에 `--webpack`을 붙이라는 줄이 뜬다. 개발 서버는 까닭을 신고용 주소 안에만 `%20`으로 적는다 |
+| 위에 `forceWorkerThreads`: 개발 | 된다. HMR 0.1초 |
+| astro 개발 | 페이지, HMR 0.1초 |
+| **webpack-dev-server** | 페이지는 된다. **HMR은 안 된다**: 그 client가 페이지의 port가 아니라 서버 자신의 port(8080)를 부른다. `client.webSocketURL: 'auto://0.0.0.0:0/ws'`를 더하면 0.1초(여덟 번에 한 번은 3.4초였고 까닭은 모른다) |
+| express, fastify, `ws`, `node --watch` | 된다. 다시 뜨는 데 0.3초 |
+| supertest(6개), vitest | 안에서 모두 통과 |
+| SSE, WebSocket 100번, 50 MB 받기와 보내기, 동시 요청 100개, 다른 `Host`, `cluster`, `worker_threads` | 된다. 다른 `Host`는 403 |
+| 안에서 안으로: https, http2, `curl localhost`, `fetch`, Python의 `urllib` | 된다 |
+| 안의 `curl 127.0.0.1`, Python, Ruby, Deno, Bun의 서버, `NODE_OPTIONS`를 바꾼 Node | 안 된다. README에 적었다 |
+
+- next의 webpack 판은 새 페이지를 처음 열면 먼저 열려 있던 탭을 다시 읽힌다. 그 탭이 문서를 부르고 HMR socket을 다시 열 때까지(0.7초, 기계가 바쁘면 더) 파일이 바뀌면 그 탭은 옛 글을 보인 채 남는다. 곧바로 바꾸면 5번에 5번, 1초나 4초 뒤에 바꾸면 10번에 0번이었다. 기계가 바쁠 때는 1초 뒤에도 한 번 그랬다. next가 변경을 알리는 순간 그 탭에는 socket이 없고 다른 탭은 받는다. 다음 변경이나 새로 고침에는 온다. 우리 연결이 잃은 것은 없다. 밖에서 도는 next와는 견주지 않았다(npm의 코드는 샌드박스 안에서만 돌렸다). 파일의 변경을 아는 것은 안팎이 같다: `fs.watch`에 150번 쓰기를 두 번씩, 잃은 것 0, 가운데 값 20 ms.
+- `about:blank`에서 loopback의 WebSocket을 열면 Chrome이 막는다(`ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`). 내준 주소의 페이지에서는 다른 내준 주소까지 열린다.
+
 - `next`는 자기 port나 다른 안쪽 서버에 붙지 않는다(`listen`과 `connect`를 엿봤다).
 - **`NODE_OPTIONS=--require`는 쓸 수 없다.** 위쪽 어디에도 `package.json`이 없는 폴더에서 `node -e`까지 모두 죽는다: `Cannot read package config /private/package.json: operation not permitted`. `--import=file://…`은 괜찮다.
 - 이 일과 상관없이 지금도 그런 폴더에서 `node main.js`가 같은 말로 실패한다. `.git`이 없는 워크스페이스에서는 `next dev`가 위 폴더의 `.git`을 보다가 멈춘다. 샌드박스가 위 폴더에 `EPERM`으로 답하기 때문이다. 임시 폴더에서만 봤다.
@@ -86,6 +109,16 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 - `/bin/sh -c 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'`로 띄우면 부모는 stdin과 stdout만 주면 된다. pid는 Chrome 자신이다. **부모가 `kill -9`로 죽으면 Chrome의 프로세스 12개가 모두 0.2초 안에 끝난다**(8번). 멈춘 스크립트가 있어도 같다.
 - 한글: `Input.imeSetComposition`과 `Input.insertText`로 `한글`이 들어간다. 페이지는 진짜 입력기와 같은 사건을 본다.
 - `nativeVirtualKeyCode`를 보내면 처리되지 않은 화살표와 Backspace 뒤에 그림이 멈췄다. 보내지 않으면 멈추지 않는다.
+
+- **끝내는 법에 따라 남는 것이 다르다.** Chrome은 도는 동안 사용자의 임시 폴더(`TMPDIR`이 아니라 시스템이 준 곳)에 `com.google.Chrome.*` 폴더를 하나 둔다. 일곱 번 끝내 봤다.
+
+| 끝내는 법 | 프로세스가 모두 없어질 때까지 | 그 폴더 |
+|---|---|---|
+| pipe 둘을 닫음(2번), 쓰는 쪽만 닫음(1번) | 97, 163, 221 ms | 없다 |
+| `SIGTERM`(2번) | 38, 39 ms | **남는다** |
+| `SIGKILL`(2번) | 38, 44 ms | **남는다** |
+
+- **Chrome 159는 모든 TLS의 첫 메시지에 Encrypted ClientHello처럼 보이는 것을 넣는다.** 세션의 listener는 첫 메시지를 읽어 host의 이름을 확인하므로 그런 연결을 거절한다. switch로는 끌 수 없고 `Local State`의 `{"ssl":{"ech_enabled":false}}`로 꺼진다. 페이지의 listener는 첫 메시지를 읽지 않으므로 끄지 않아도 된다.
 
 ## 4. rune 패널
 
@@ -144,6 +177,5 @@ BrowserContext 둘에 저마다 proxy를 주고(`proxyBypassList: "<-loopback>"`
 - `--use-mock-keychain`이 있을 때 Keychain에 정말 닿지 않는지. switch의 설명을 믿었고 따로 재지 않았다.
 - mDNS 패킷이 나가는지. 패킷을 잡아 보지 않았다.
 - 조직 정책 `RemoteDebuggingAllowed`가 꺼진 컴퓨터. [Chromium의 설명](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/Miscellaneous/RemoteDebuggingAllowed.yaml)으로는 pipe도 막힌다.
-- Chrome이 사용자의 임시 폴더에 `com.google.Chrome.*` 폴더를 남긴다. 시험 뒤에 35개가 있었다. 어떻게 끝낼 때 남는지는 모른다.
 
 시험 중 세 번은 비교를 위해 proxy 없이 띄웠고, 그때 Chrome이 시작하면서 스스로 Google의 host 몇 곳을 찾았다. 새 프로필이었고 연 페이지는 없다.
