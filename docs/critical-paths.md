@@ -1344,7 +1344,10 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-25 | `cp25_server_in_a_session_is_not_found_or_outlives_it` | linux |
 | CP-25 | `cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another` | macos |
 | CP-25 | `cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another` | linux |
+| CP-25 | `cp25_server_at_another_address_or_in_another_language_is_not_found` | linux |
 | CP-25 | `cp25_file_for_node_stops_pi_or_a_program` | macos |
+| CP-25 | `cp25_list_of_servers_floods_a_ui` | macos |
+| CP-25 | `cp25_list_of_servers_floods_a_ui` | linux |
 | CP-25 | `cp25_server_of_another_session_is_still_listed` | all |
 | CP-25 | `cp25_server_is_offered_without_the_users_word` | all |
 | CP-25 | `cp25_gui_server_is_offered_without_the_users_word` | all |

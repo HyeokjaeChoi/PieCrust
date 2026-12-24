@@ -97,13 +97,9 @@ impl Servers {
     }
 
     pub fn news(&self) -> News {
-        let mut list = self.proxy.list();
-        // Somebody who comes later is told of what runs already.
-        if !list.borrow().is_empty() {
-            list.mark_changed();
-        }
         News {
-            list,
+            // It has seen nothing since the start, so whoever comes later hears of what runs.
+            list: self.proxy.list(),
             earliest: Instant::now(),
         }
     }
@@ -131,5 +127,38 @@ impl News {
             address: server.address.clone(),
         };
         list.iter().map(server).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp25_list_of_servers_floods_a_ui() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (servers, list) = watch::channel(Vec::new());
+            let mut news = News {
+                list,
+                earliest: Instant::now(),
+            };
+            let before = Instant::now();
+            for port in [5173, 5174] {
+                servers.send_replace(vec![proxy::Server {
+                    port,
+                    running: true,
+                    address: None,
+                }]);
+                assert_eq!(
+                    news.next().await.first().map(|server| server.port),
+                    Some(port)
+                );
+            }
+            assert!(before.elapsed() >= PAUSE);
+        });
     }
 }

@@ -91,6 +91,7 @@ tests! {
     cp25:
         cp25_server_in_a_session_is_not_found_or_outlives_it
         cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another
+        #[cfg(target_os = "linux")] cp25_server_at_another_address_or_in_another_language_is_not_found
         #[cfg(target_os = "macos")] cp25_file_for_node_stops_pi_or_a_program;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
