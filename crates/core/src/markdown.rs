@@ -177,11 +177,7 @@ mod tests {
     fn what_is_left_out_is_said() {
         let long = "a".repeat((1 << 20) + 3);
         let file = told([Event::UserMessage(long)]);
-        assert!(
-            file.contains("뒤의 3바이트"),
-            "{}",
-            &file[file.len() - 100..]
-        );
+        assert!(file.contains("뒤의 3바이트"), "the count is missing");
         assert!(!file.contains("항목은"));
         // More than a transcript holds.
         let full = "a".repeat(1 << 20);
