@@ -10,8 +10,8 @@ use piecrust_policy::approval::{Action, Effect};
 use piecrust_policy::mcp::{self, AllowedCall, McpCall, Name, ToolName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::sync::{Notify, mpsc};
+use tokio::time::timeout;
 
 use super::{Authority, Limits, Reply, World, approve, read_request, render, with};
 use crate::{CallEnd, Fake, HeldCall, McpState, McpToken, McpTokenState, Question};
@@ -62,8 +62,11 @@ enum Does {
     Says(String),
     /// Writes this, and then nothing more, and stays.
     Hangs(String),
+    /// Says this once it is told to.
+    Waits(Arc<Notify>, String),
 }
 
+type Call = Box<dyn Fn() -> Does + Send + Sync>;
 type Script = Arc<dyn Fn(&Got) -> Does + Send + Sync>;
 
 struct Remote {
@@ -173,10 +176,13 @@ impl Remote {
                     };
                     let does = script(&got);
                     all.lock().unwrap().push(got);
-                    let (Does::Says(text) | Does::Hangs(text)) = &does;
+                    if let Does::Waits(go, _) = &does {
+                        go.notified().await;
+                    }
+                    let (Does::Says(text) | Does::Hangs(text) | Does::Waits(_, text)) = &does;
                     let _gone = stream.write_all(text.as_bytes()).await;
                     match does {
-                        Does::Says(_) => drop(stream.shutdown().await),
+                        Does::Says(_) | Does::Waits(..) => drop(stream.shutdown().await),
                         Does::Hangs(_) => drop(stream.read(&mut [0; 1]).await),
                     }
                 });
@@ -318,7 +324,7 @@ fn chunked(pieces: &[&str], end: &str) -> String {
 
 #[tokio::test]
 async fn cp03_mcp_call_is_sent_twice() {
-    use Does::{Hangs, Says};
+    use Does::{Hangs, Says, Waits};
 
     let result = answer(2, GOOD);
     let event = format!("data: {result}\n\n");
@@ -534,12 +540,13 @@ async fn cp03_mcp_call_is_sent_twice() {
     };
     for (name, does, expected) in table {
         let does = Arc::new(does);
-        let scripts: [fn(Box<dyn Fn() -> Does + Send + Sync>) -> Script; 2] = [new, old];
+        let scripts: [fn(Call) -> Script; 2] = [new, old];
         for script in scripts {
             let does = Arc::clone(&does);
             let again = move || match &*does {
                 Says(text) => Says(text.clone()),
                 Hangs(text) => Hangs(text.clone()),
+                Waits(go, text) => Waits(Arc::clone(go), text.clone()),
             };
             let mut remote = Remote::with(script(Box::new(again)), limits, |_| {}).await;
             let (end, told) = remote.approved().await;
@@ -1015,12 +1022,11 @@ async fn cp02_cancelled_mcp_call_goes_on_waiting() {
     ] {
         remote.say(&body).await;
     }
-    sleep(Duration::from_millis(50)).await;
+    remote.say(&cancel("6")).await;
+    timeout(PATIENCE, other.caller().gone()).await.unwrap();
     assert!(!held.caller().is_gone());
     remote.say(&cancel("5")).await;
     timeout(PATIENCE, held.caller().gone()).await.unwrap();
-    assert!(!other.caller().is_gone());
-    drop(other);
 
     // One that hangs up.
     let client = remote.call(7, ASKED).await;
@@ -1033,15 +1039,21 @@ async fn cp02_cancelled_mcp_call_goes_on_waiting() {
 /// A call that is on its way when its client leaves goes on, so its end is known.
 #[tokio::test]
 async fn cp03_cancelled_mcp_call_is_cut_on_its_way() {
-    let mut remote = Remote::new(new(|| {
-        std::thread::sleep(Duration::from_millis(200));
-        good()
-    }))
-    .await;
+    let go = Arc::new(Notify::new());
+    let on = Arc::clone(&go);
+    let result = json(&answer(2, GOOD));
+    let script = new(move || Does::Waits(Arc::clone(&on), result.clone()));
+    let mut remote = Remote::new(script).await;
     let client = remote.call(5, ASKED).await;
     let held = remote.asked().await;
+    let caller = held.caller();
     let sending = tokio::spawn(send(*held));
+    while remote.calls() == 0 {
+        tokio::task::yield_now().await;
+    }
     drop(client);
+    timeout(PATIENCE, caller.gone()).await.unwrap();
+    go.notify_one();
     assert_eq!(sending.await.unwrap().0, CallEnd::Succeeded);
     assert_eq!(remote.calls(), 1);
 }
@@ -1055,11 +1067,15 @@ async fn cp20_waiting_mcp_call_says_nothing() {
     let mut remote = Remote::with(new(good), limits, |_| {}).await;
     let mut client = remote.call(5, ASKED).await;
     let held = remote.asked().await;
-    sleep(Duration::from_millis(200)).await;
+    let mut bytes = Vec::new();
+    while String::from_utf8_lossy(&bytes).matches(": \n\n").count() < 3 {
+        let read = timeout(PATIENCE, client.read_buf(&mut bytes)).await;
+        assert!(read.expect("it is silent").unwrap() > 0);
+    }
     held.caller().refuse("the user refused it");
-    let reply = Reply::read(&mut client).await;
+    client.read_to_end(&mut bytes).await.unwrap();
+    let reply = Reply::parse(&bytes);
     let (breaths, _) = reply.body.split_once("event: ").unwrap();
-    assert!(breaths.len() >= 6, "{reply:?}");
     assert_eq!(breaths.replace(": \n\n", ""), "");
     assert_eq!(
         said(&reply),
