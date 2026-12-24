@@ -2,14 +2,13 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::review::Review;
-use piecrust_client::{Ask, Changes, Found};
+use piecrust_client::{Ask, Changes, DiffKind as Kind, Found};
 use piecrust_core::{Session, Source, Sourced};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::model::{Diff, Kind};
-use super::review::At;
+use super::model::Diff;
 use crate::shared::keys::Key;
 use crate::shared::menu::Overlay;
 use crate::shared::text::{
@@ -177,26 +176,11 @@ impl Overlay for Diff {
         let gutter = if numbered { 2 * digits + 2 } else { 0 } + 2;
         let wide_columns = usize::from(indent(area, theme::INDENT).width);
         let (first, last) = self.picked();
-        // The numbers of the file and of the hunk that the first line on the screen is in.
-        let mut inside = self.at(self.top);
         for (at, line) in shown().enumerate() {
             let number = self.top + at;
-            inside = match (line.kind, self.files.binary_search(&number)) {
-                (_, Ok(file)) => Some(At {
-                    file,
-                    hunk: None,
-                    line: None,
-                }),
-                (Kind::Hunk, _) if !line.continued && at > 0 => inside.map(|inside| At {
-                    hunk: Some(inside.hunk.map_or(0, |hunk| hunk + 1)),
-                    ..inside
-                }),
-                _ => inside,
-            };
-            let file = inside.and_then(|inside| self.review.files.get(inside.file));
-            let hunk = inside.and_then(|inside| inside.hunk);
+            let file = line.file.and_then(|file| self.review.files.get(file));
             let seen = file
-                .zip(hunk)
+                .zip(line.hunk)
                 .is_some_and(|(file, hunk)| self.review.seen.has(file, hunk));
             let commented =
                 file.is_some_and(|file| self.commented(&file.name, line.old, line.new).is_some());
@@ -231,7 +215,7 @@ impl Overlay for Diff {
             }
             let mut x = place.x;
             if numbered {
-                let number = |at: usize| match at {
+                let number = |at: u32| match at {
                     0 => String::new(),
                     at => at.to_string(),
                 };

@@ -51,6 +51,7 @@
 
 pub mod approval;
 mod ask;
+pub mod diff;
 mod environment;
 pub mod files;
 mod frame;

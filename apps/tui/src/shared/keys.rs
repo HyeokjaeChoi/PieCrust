@@ -179,7 +179,7 @@ pub(crate) const DISCARD: Key = key(
     "버리기",
     &[(KeyCode::Backspace, NONE), (KeyCode::Delete, NONE)],
 );
-pub(crate) const UNDO: Key = key("Ctrl+Z", "되돌리기", &[(KeyCode::Char('z'), CTRL)]);
+pub(crate) const UNDO: Key = key("Ctrl+Z", "내용 되돌리기", &[(KeyCode::Char('z'), CTRL)]);
 
 /// The character that a key types, if it types one.
 pub(crate) fn typed(key: &KeyEvent) -> Option<char> {

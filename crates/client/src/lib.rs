@@ -69,13 +69,14 @@ pub use kept::what_goes;
 pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::diff::{
+    Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
+};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
-pub use reviewing::{
-    Changed, Comment, Comments, Line as DiffLine, Part as DiffPart, Seen, read as read_diff,
-};
+pub use reviewing::{Comment, Comments, Seen};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
 

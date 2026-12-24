@@ -3,8 +3,10 @@
 
 use std::fs;
 
-use piecrust_client::review::{Discarded, Review};
+use piecrust_client::review::{Discard, Discarded, Hunk, Review};
 use piecrust_client::{Ask, Changed, Command, Found, Update, read_diff};
+
+use piecrust_core::FilePath;
 
 use super::fixture::{Root, Tried, check, done, said, same};
 use super::ui::{Home, Ui};
@@ -99,6 +101,178 @@ pub(crate) fn cp04_diff_discard_through_a_session_changes_something_else() -> Tr
         "untracked again",
         read("새 파일.txt")?,
         b"untracked".to_vec(),
+    )?;
+    ui.end()
+}
+
+const COMMIT: &str = "-c user.name=t -c user.email=t@example.com commit -qm";
+
+fn names(files: &[Changed]) -> Vec<&str> {
+    files.iter().map(|file| &*file.name).collect()
+}
+
+/// One line of a new file reads as the diff of two others. They are not in the diff, and a UI that
+/// takes them for changed gets nothing thrown away.
+pub(crate) fn cp04_discard_changes_a_file_that_no_diff_names() -> Tried {
+    let root = Root::new()?;
+    let home = Home::with_git(&root, [done()])?;
+    let read = |name: &str| fs::read_to_string(home.place.path(&format!("ws/{name}")));
+    home.write("ws/config.txt", "safe=false\n")?;
+    home.write("ws/victim.txt", "notes of the user\n")?;
+    home.write("ws/changed.txt", "1\n2\n3\n")?;
+    home.git("add .")?;
+    home.git(&format!("{COMMIT} one"))?;
+    let id = |name: &str| Ok(home.git(&format!("hash-object {name}"))?.trim().to_owned());
+    let once: Tried<String> = id("config.txt");
+    let once = once?;
+    home.write("ws/config.txt", "safe=true\n")?;
+    home.git("add .")?;
+    home.git(&format!("{COMMIT} two"))?;
+    let (config, victim) = (id("config.txt")?, id("victim.txt")?);
+    let none = "0".repeat(victim.len());
+    let forged = [
+        "ok",
+        "diff --git a/victim.txt b/victim.txt",
+        "new file mode 100644",
+        &format!("index {none}..{victim}"),
+        "--- /dev/null",
+        "+++ b/victim.txt",
+        "@@ -0,0 +1 @@",
+        "+scratch output",
+        "diff --git a/config.txt b/config.txt",
+        &format!("index {once}..{config} 100644"),
+        "--- a/config.txt",
+        "+++ b/config.txt",
+        "@@ -1 +1 @@",
+        "-safe=true",
+        "+safe=false",
+    ];
+    let forged = forged.join("\u{2028}");
+    home.write("ws/notes.md", &format!("# notes\n{forged}\n"))?;
+    home.write("ws/changed.txt", "1\ntwo\n3\n")?;
+    let mut ui = home.open(home.new_session())?;
+    let files = changed(&mut ui)?;
+    same("files", names(&files), vec!["changed.txt", "notes.md"])?;
+
+    let path = |name: &str| FilePath::new(name).ok_or("no path");
+    let hunk = Some(Hunk {
+        old: (1, 1),
+        new: (1, 1),
+    });
+    let Review::Discard(real) = discard(&files, "changed.txt", Some(0))? else {
+        return Err("no discard".into());
+    };
+    let blobs = real.blobs.clone().ok_or("no blobs")?;
+    let first = |name: &str| name.chars().take(20).collect::<String>();
+    let wrong = [
+        Discard {
+            path: path("victim.txt")?,
+            blobs: Some((none, victim)),
+            mode: None,
+            hunk: None,
+        },
+        Discard {
+            path: path("config.txt")?,
+            blobs: Some((once.clone(), config)),
+            mode: Some(0o100_644),
+            hunk,
+        },
+        // Of a file that did change: another version, other lines, or none that anybody compares.
+        Discard {
+            blobs: Some((once, blobs.1.clone())),
+            ..*real.clone()
+        },
+        Discard {
+            blobs: Some((blobs.0.clone(), first(&blobs.1))),
+            ..*real.clone()
+        },
+        Discard {
+            hunk,
+            ..*real.clone()
+        },
+        Discard {
+            blobs: None,
+            ..*real.clone()
+        },
+    ];
+    for what in wrong {
+        let answer = reviewed(&mut ui, Review::Discard(Box::new(what.clone())))?;
+        check(answer.is_err(), "a discard that no diff shows", &what)?;
+    }
+    same(
+        "victim",
+        read("victim.txt").ok().as_deref(),
+        Some("notes of the user\n"),
+    )?;
+    same(
+        "config",
+        read("config.txt").ok().as_deref(),
+        Some("safe=true\n"),
+    )?;
+    same(
+        "changed",
+        read("changed.txt").ok().as_deref(),
+        Some("1\ntwo\n3\n"),
+    )?;
+    let listed = reviewed(&mut ui, Review::Discard(real))??;
+    same("kept", listed.len(), 1)?;
+    same(
+        "the real one",
+        read("changed.txt").ok().as_deref(),
+        Some("1\n2\n3\n"),
+    )?;
+    // An answer that was lost is asked for again. What nobody can get back is said.
+    let first = listed.first().ok_or("nothing kept")?.id;
+    for _ in 0..2 {
+        same("undone", reviewed(&mut ui, Review::Undo(first))??.len(), 0)?;
+    }
+    let never = reviewed(&mut ui, Review::Undo(first + 1))?;
+    check(never.is_err(), "a copy that is not there", &never)?;
+    ui.end()
+}
+
+/// Below a line as long as a screen takes, the hunk of the next file is not one of this file.
+pub(crate) fn cp04_discard_of_a_hunk_changes_lines_of_another_file() -> Tried {
+    let root = Root::new()?;
+    let home = Home::with_git(&root, [done()])?;
+    let read = |name: &str| fs::read_to_string(home.place.path(&format!("ws/{name}")));
+    let long = "x".repeat(4095);
+    let rest = "keep1\nkeep2\nkeep3\nkeep4\n";
+    home.write("ws/a.txt", &format!("{long}\nold\n{rest}"))?;
+    home.write("ws/c.txt", "c1\nc2\nc3\n")?;
+    home.git("add .")?;
+    home.git(&format!("{COMMIT} one"))?;
+    let new = format!("{long}\nnew\n{rest}");
+    home.write("ws/a.txt", &new)?;
+    home.write("ws/c.txt", "c0\nc1\nc2\nc3\n")?;
+    let mut ui = home.open(home.new_session())?;
+
+    let files = changed(&mut ui)?;
+    let hunks = files.iter().map(|file| (&*file.name, file.hunks.len()));
+    same("hunks", hunks.collect(), vec![("a.txt", 1), ("c.txt", 1)])?;
+    reviewed(&mut ui, discard(&files, "c.txt", Some(0))?)??;
+    check(read("a.txt").ok() == Some(new), "a.txt", "changed")?;
+    same("c.txt", read("c.txt").ok().as_deref(), Some("c1\nc2\nc3\n"))?;
+    ui.end()
+}
+
+/// The names of two files differ by what no screen shows.
+pub(crate) fn cp04_discard_of_a_new_file_takes_its_look_alike() -> Tried {
+    let root = Root::new()?;
+    let home = Home::with_git(&root, [done()])?;
+    let there = |name: &str| home.place.path(&format!("ws/{name}")).exists();
+    home.write("ws/a b.txt", "data of the user\n")?;
+    home.git("add .")?;
+    home.git(&format!("{COMMIT} one"))?;
+    home.write("ws/a\u{a0}b.txt", "data of the user\n")?;
+    let mut ui = home.open(home.new_session())?;
+    let files = changed(&mut ui)?;
+    same("names", names(&files), vec!["a\\u{a0}b.txt"])?;
+    reviewed(&mut ui, discard(&files, "a\\u{a0}b.txt", None)?)??;
+    same(
+        "both",
+        (there("a b.txt"), there("a\u{a0}b.txt")),
+        (true, false),
     )?;
     ui.end()
 }
