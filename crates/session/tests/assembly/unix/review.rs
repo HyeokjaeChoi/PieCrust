@@ -36,7 +36,7 @@ fn discard(files: &[Changed], name: &str, hunk: Option<usize>) -> Tried<Review> 
     })?)))
 }
 
-pub(crate) fn cp04_discard_through_a_session_changes_something_else() -> Tried {
+pub(crate) fn cp04_diff_discard_through_a_session_changes_something_else() -> Tried {
     let root = Root::new()?;
     let home = Home::with_git(&root, [done()])?;
     let path = |name: &str| home.place.path(&format!("ws/{name}"));

@@ -1345,8 +1345,8 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_discard_of_a_closed_path` | linux |
 | CP-04 | `cp04_copy_of_what_was_discarded_is_lost` | macos |
 | CP-04 | `cp04_copy_of_what_was_discarded_is_lost` | linux |
-| CP-04 | `cp04_discard_through_a_session_changes_something_else` | macos |
-| CP-04 | `cp04_discard_through_a_session_changes_something_else` | linux |
+| CP-04 | `cp04_diff_discard_through_a_session_changes_something_else` | macos |
+| CP-04 | `cp04_diff_discard_through_a_session_changes_something_else` | linux |
 | CP-12 | `cp12_discard_names_something_else_than_what_is_shown` | all |
 | CP-12 | `cp12_comment_is_sent_for_other_lines` | all |
 | CP-12 | `cp12_changed_hunk_stays_seen` | all |

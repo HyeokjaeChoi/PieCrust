@@ -78,7 +78,7 @@ tests! {
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
     review:
-        cp04_discard_through_a_session_changes_something_else;
+        cp04_diff_discard_through_a_session_changes_something_else;
     cp15:
         cp15_environment_differs_from_the_session_or_names_a_secret;
     files:
