@@ -25,7 +25,7 @@ use piecrust_sandbox::{
 use super::changes::{End, read};
 use super::{Session, collect, problem};
 use crate::files::{Files, closed_because};
-use crate::repository::{write, write_whole};
+use crate::repository::write_whole;
 
 /// What the copies of one session may take, and how long they are kept.
 const MOST_BYTES: u64 = 64 << 20;
@@ -371,14 +371,12 @@ fn reverted(
 }
 
 impl Session {
-    /// The name that git gives this content.
+    /// The name that git gives this content. It goes over stdin: the sandbox of Linux has no
+    /// file of the session under its own path.
     fn name_of(&self, bytes: &[u8]) -> Result<String, String> {
         let look = self.begin_look()?;
-        let file = look.0.join("now");
-        write(&file, bytes)?;
-        let file = file.to_str().ok_or("경로가 UTF-8이 아닙니다")?;
-        let asked = ["hash-object", "--no-filters", "--", file];
-        let (told, _) = self.answer(&look.0, &asked, 4096)?;
+        let asked = ["hash-object", "--no-filters", "--stdin"];
+        let (told, _) = self.answer(bytes.to_vec(), &look.0, &asked, 4096)?;
         Ok(String::from_utf8_lossy(&told).trim().to_owned())
     }
 
@@ -393,7 +391,7 @@ impl Session {
         }
         let look = self.begin_look()?;
         let asked = ["cat-file", "blob", name];
-        let (content, end) = self.answer(&look.0, &asked, MAX_CHANGED as u64)?;
+        let (content, end) = self.answer(Vec::new(), &look.0, &asked, MAX_CHANGED as u64)?;
         match end {
             End::Code(_) => Ok(Some(content)),
             _ => Err(refusal(b"big")),
@@ -403,11 +401,12 @@ impl Session {
     /// Runs git without the workspace. What it answers may be cut.
     fn answer(
         &self,
+        input: Vec<u8>,
         git_dir: &Path,
         arguments: &[&str],
         limit: u64,
     ) -> Result<(Vec<u8>, End), String> {
-        let run = |kept| self.confined(git_dir, None, arguments, kept, limit);
+        let run = |kept| self.confined_with(input, git_dir, None, arguments, kept, limit);
         let (told, end) = read(run, limit, self.host.until)?;
         match end {
             End::Code(0) | End::TooLong => Ok((told, end)),
