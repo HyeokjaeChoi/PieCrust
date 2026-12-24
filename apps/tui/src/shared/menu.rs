@@ -49,6 +49,13 @@ pub(crate) trait Overlay {
         self.ask().into_iter().collect()
     }
 
+    /// Whether it is kept for the next time that it opens, with what the user has done in it.
+    fn stays(&self) -> bool {
+        false
+    }
+
+    fn paste(&mut self, _pasted: &str) {}
+
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
 

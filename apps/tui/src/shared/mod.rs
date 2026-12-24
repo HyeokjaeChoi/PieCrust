@@ -39,6 +39,8 @@ pub(crate) enum Reply {
     Mention(String),
     /// Back to the chat, with this in the input behind what is there. The user sends it or not.
     Write(&'static str),
+    /// Back to the chat, with this in the input behind what is there.
+    Compose(String),
     /// Back to the chat.
     Leave,
 }

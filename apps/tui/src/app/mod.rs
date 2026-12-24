@@ -12,7 +12,7 @@ use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Open, SessionEntry, SessionId, State,
-    Update,
+    Update, review::Review,
 };
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
@@ -57,6 +57,9 @@ pub(crate) struct App {
     sessions: Sessions,
     /// With its key, which closes it.
     over: Option<(&'static Entry, Box<dyn Overlay>)>,
+    /// The one that stays while others are opened, and the session it is about.
+    kept: Option<(&'static Entry, Box<dyn Overlay>)>,
+    kept_for: Option<String>,
     ask: Ask,
     /// Over the page, whichever it is.
     approval: Approval,
@@ -94,6 +97,8 @@ impl App {
             chat: Chat::new(menu::MENU),
             sessions: Sessions::default(),
             over: None,
+            kept: None,
+            kept_for: None,
             ask: Ask::new(Question::End),
             approval: Approval::new(Instant::now()),
             workspace: Text::default(),
@@ -252,7 +257,13 @@ impl App {
                     self.looks_around = true;
                 }
             }
-            Update::Found(_, found) => self.found(found),
+            Update::Found(ask, found) => {
+                self.found(found);
+                // The workspace is another one now.
+                if matches!(ask, Asked::Review(Review::Discard(_) | Review::Undo(_))) {
+                    self.look_for(Asked::Changes);
+                }
+            }
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
@@ -315,6 +326,12 @@ impl App {
     fn show(&mut self, workspace: Text, session: Session) {
         self.workspace = workspace;
         self.session = session;
+        // What was written about another session stays behind.
+        if self.kept_for.as_deref() != self.desk.id() {
+            self.kept_for = self.desk.id().map(str::to_owned);
+            self.kept = None;
+            self.over.take_if(|(_, over)| over.stays());
+        }
         self.busy_since = None;
         self.looks_around = false;
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
@@ -415,6 +432,12 @@ impl App {
             Input::Paste(pasted) if self.page == Page::Sessions => {
                 let reply = self.sessions.paste(&pasted);
                 self.obey(reply);
+            }
+            Input::Paste(pasted) if self.page == Page::Over => {
+                if let Some((_, over)) = &mut self.over {
+                    over.paste(&pasted);
+                    self.changed = true;
+                }
             }
             Input::Resize(..) => self.changed = true,
             Input::Key(_)
@@ -612,7 +635,11 @@ impl App {
             Does::Go(place) => self.go(place),
             Does::Send(command) => self.obey(Reply::Send(command())),
             Does::Open(overlay) => {
-                self.over = Some((entry, overlay()));
+                if let Some(last) = self.over.take_if(|(_, over)| over.stays()) {
+                    self.kept = Some(last);
+                }
+                let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
+                self.over = Some((entry, kept.map_or_else(overlay, |(_, over)| over)));
                 self.page = Page::Over;
                 self.look();
                 self.changed = true;
@@ -716,6 +743,11 @@ impl App {
             }
             Reply::Write(prompt) => {
                 self.chat.returned(prompt);
+                self.page = Page::Chat;
+                self.changed = true;
+            }
+            Reply::Compose(message) => {
+                self.chat.returned(&message);
                 self.page = Page::Chat;
                 self.changed = true;
             }

@@ -93,6 +93,7 @@ impl Beside {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
+            Found::Review(found) => self.changes.reviewed(found),
         }
     }
 }

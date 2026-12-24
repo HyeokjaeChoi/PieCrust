@@ -82,6 +82,8 @@ pub(crate) enum Request {
     Mention(String),
     /// This into the input, behind what is there. The user sends it or not.
     Write(&'static str),
+    /// This into the input, behind what is there, and go there.
+    Compose(String),
     /// Back to the conversation.
     Leave,
     /// Answer the question on the screen.

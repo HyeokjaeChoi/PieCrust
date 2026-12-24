@@ -2,6 +2,7 @@ use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_core::status::{Effort, Order, Report, Retry};
 
+use super::asked_for_the_diff;
 use super::*;
 
 #[test]
@@ -62,7 +63,7 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
 fn cp12_gui_diff_shows_other_lines_than_git() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     assert!(ui.shows("바뀐 내용을 읽는 중입니다"));
     ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
@@ -197,7 +198,7 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     // The run may have changed the files again.
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     assert!(ui.shows("src/file0.rs") && ui.shows("다시 읽는 중"));
     ui.changes(&fixtures::large_diff(1, 3));
     assert!(!ui.shows("다시 읽는 중") && !ui.shows("src/file1.rs"));
@@ -207,7 +208,7 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     ui.events(fixtures::prompt("더 고쳐 줘"));
     drop(ui.sent());
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     ui.changes(&fixtures::large_diff(12, 3));
     assert!(ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");

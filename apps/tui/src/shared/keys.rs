@@ -170,6 +170,17 @@ pub(crate) const FIND: Key = key("/", "찾기", &[(KeyCode::Char('/'), NONE)]);
 /// On the picked session.
 pub(crate) const ACTIONS: Key = key("Tab", "이름·삭제", &[(KeyCode::Tab, NONE)]);
 
+// In the diff.
+pub(crate) const SELECT_UP: Key = key("Shift+↑", "여러 줄", &[(KeyCode::Up, SHIFT)]);
+pub(crate) const SELECT_DOWN: Key = key("Shift+↓", "여러 줄", &[(KeyCode::Down, SHIFT)]);
+/// A Mac keyboard calls Backspace delete.
+pub(crate) const DISCARD: Key = key(
+    "Delete",
+    "버리기",
+    &[(KeyCode::Backspace, NONE), (KeyCode::Delete, NONE)],
+);
+pub(crate) const UNDO: Key = key("Ctrl+Z", "되돌리기", &[(KeyCode::Char('z'), CTRL)]);
+
 /// The character that a key types, if it types one.
 pub(crate) fn typed(key: &KeyEvent) -> Option<char> {
     match key.code {

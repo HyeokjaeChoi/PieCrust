@@ -1,6 +1,7 @@
 use piecrust_client::Changes;
 use piecrust_core::Text;
 
+use super::review::Review;
 use crate::shared::kit::{DiffMode, DiffState, FileDiff, LineKind, PreparedDiff, Side, parse};
 
 /// `MAX_LINE` of `piecrust_policy::display`: a longer line arrives broken into pieces of this
@@ -19,6 +20,7 @@ pub(crate) struct Diff {
     pub(super) removed: usize,
     /// The numbers of the changed lines of each file, in order.
     changed: Vec<Changed>,
+    pub(super) review: Review,
 }
 
 struct Changed {
@@ -45,6 +47,7 @@ impl Diff {
         let diff = found.as_ref().map_or("", |changes| changes.diff.as_str());
         let files = parse(&whole_lines(diff));
         *self = Self {
+            review: std::mem::take(&mut self.review),
             reading: false,
             files: files.len(),
             added: count(&files, LineKind::Added),
@@ -54,6 +57,7 @@ impl Diff {
             // Long lines wrap.
             state: PreparedDiff::with_options(files, self.state.mode(), true, None).into_state(),
         };
+        self.read_again();
     }
 
     pub(super) fn split(&mut self, split: bool) {

@@ -16,7 +16,7 @@ pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::planned;
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF,
-    FOLDERS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, WARNING, WRITE,
+    FOLDERS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,
@@ -33,8 +33,8 @@ pub(crate) use rune::{
     Side as HelpSide, TextEdit, TextHighlight, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
-    DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff, FileStatus,
-    LineKind, PreparedDiff, Side, parse,
+    Annotation, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff,
+    FileStatus, LineKind, LineRange, LineRef, PreparedDiff, Side, parse,
 };
 pub(crate) use rune_kit::{
     ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
