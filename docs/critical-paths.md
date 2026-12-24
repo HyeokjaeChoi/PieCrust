@@ -168,6 +168,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_bringing_commits_out_runs_code_on_the_host` | macos |
 | CP-04 | `cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere` | macos |
 | CP-04 | `cp04_bringing_commits_out_hangs_on_what_the_session_left` | macos |
+| CP-04 | `cp04_bringing_commits_out_takes_what_git_cannot_read` | macos |
 | CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | macos |
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | macos |
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` | macos |
@@ -408,6 +409,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_bringing_commits_out_runs_code_on_the_host` | linux |
 | CP-04 | `cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere` | linux |
 | CP-04 | `cp04_bringing_commits_out_hangs_on_what_the_session_left` | linux |
+| CP-04 | `cp04_bringing_commits_out_takes_what_git_cannot_read` | linux |
 | CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | linux |
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | linux |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | linux |

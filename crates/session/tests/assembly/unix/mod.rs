@@ -74,6 +74,7 @@ tests! {
         cp04_bringing_commits_out_runs_code_on_the_host
         cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere
         cp04_bringing_commits_out_hangs_on_what_the_session_left
+        cp04_bringing_commits_out_takes_what_git_cannot_read
         cp04_users_settings_that_name_a_program_run_it_while_commits_come_out
         cp04_garbage_collection_on_the_host_breaks_the_session
         cp04_commits_go_to_a_repository_that_took_the_place_of_the_users

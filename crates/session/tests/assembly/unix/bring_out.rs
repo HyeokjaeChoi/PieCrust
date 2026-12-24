@@ -856,8 +856,8 @@ const ELSEWHERE: [(&str, bool); 6] = [
     ("rm -rf $P", false),
 ];
 
-/// What git would read without end, or cannot read.
-const ENDLESS: [(&str, bool); 12] = [
+/// What git would read without end, or would wait for.
+const ENDLESS: [(&str, bool); 7] = [
     // It comes first in every listing, and a program would wait for its writer.
     ("mkfifo $P/refs/heads/a", false),
     ("mv $P/packed-refs $P/p; mkfifo $P/packed-refs", false),
@@ -879,6 +879,10 @@ const ENDLESS: [(&str, bool); 12] = [
         "dd if=/dev/zero of=$P/refs/heads/zz bs=1 count=0 seek=3221225472 2>/dev/null",
         false,
     ),
+];
+
+/// What git cannot read, or finds too much of.
+const UNREADABLE: [(&str, bool); 5] = [
     (
         "printf 'x' > $P/refs/heads/broken; echo 0000 > $P/refs/heads/zero",
         false,
@@ -912,6 +916,10 @@ pub(crate) fn cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsew
 
 pub(crate) fn cp04_bringing_commits_out_hangs_on_what_the_session_left() -> Tried {
     planted(&ENDLESS)
+}
+
+pub(crate) fn cp04_bringing_commits_out_takes_what_git_cannot_read() -> Tried {
+    planted(&UNREADABLE)
 }
 
 fn planted(plants: &[(&str, bool)]) -> Tried {
