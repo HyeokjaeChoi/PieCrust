@@ -37,6 +37,7 @@
 
 mod file_path;
 pub mod find;
+mod markdown;
 mod question;
 mod queue;
 mod session;
@@ -45,6 +46,7 @@ pub mod status;
 mod transcript;
 
 pub use file_path::FilePath;
+pub use markdown::{SECRETS, markdown};
 pub use piecrust_policy::display::composed;
 pub use question::Asked;
 pub use queue::{Queue, Waiting};

@@ -39,7 +39,7 @@ cd <프로젝트 폴더>
 <이 저장소>/target/release/piecrust-gui    # 창
 ```
 
-폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
+폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. `--continue`(`-c`)는 이 폴더에서 마지막으로 쓴 세션을 이어서 연다. 대화는 `/내보내기`로 Markdown 파일에 저장하고, `/가져오기`로 Claude Code나 Codex의 세션 파일에서 가져온다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
 
 말로 적으려면 창에서는 마이크 버튼이나 ⇧⌘R(Linux는 Ctrl+Shift+R), 터미널에서는 `/받아쓰기`다. 글은 입력란에 들어갈 뿐이고 보내지 않는다. Linux와 WSL2는 whisper.cpp가 필요하다([설계](docs/design-voice.md)).
 

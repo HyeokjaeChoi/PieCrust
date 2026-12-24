@@ -1539,3 +1539,16 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-18 | `cp18_address_says_more_than_a_host_and_a_path` | all |
 | CP-18 | `cp18_name_is_read_by_pi_as_another` | all |
 | CP-18 | `cp18_command_runs_otherwise_than_written` | all |
+| CP-10 | `cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model` | macos |
+| CP-10 | `cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model` | linux |
+| CP-04 | `cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user` | macos |
+| CP-04 | `cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user` | linux |
+| CP-12 | `cp12_continue_opens_another_session_than_the_last_one` | macos |
+| CP-12 | `cp12_continue_opens_another_session_than_the_last_one` | linux |
+| CP-10 | `cp10_nothing_that_was_said_is_a_line_of_the_file` | all |
+| CP-10 | `cp10_words_that_load_something_stand_in_a_fence` | all |
+| CP-04 | `cp04_tui_export_is_written_without_saying_what_it_may_hold` | all |
+| CP-04 | `cp04_gui_export_is_written_where_the_user_did_not_say` | all |
+| CP-12 | `cp12_gui_conversation_of_another_tool_is_imported_and_opened` | all |
+| CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | macos |
+| CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | linux |

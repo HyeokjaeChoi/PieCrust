@@ -33,6 +33,18 @@ pub(crate) const MENU: &[Entry] = &[
         does: Does::Go(Place::Sessions),
     },
     Entry {
+        names: ["내보내기", "export"],
+        key: None,
+        about: "이 대화를 Markdown 파일로 저장",
+        does: Does::Go(Place::Export),
+    },
+    Entry {
+        names: ["가져오기", "import"],
+        key: None,
+        about: "다른 도구의 대화 파일로 세션 만들기",
+        does: Does::Go(Place::Import),
+    },
+    Entry {
         names: ["새로", "new"],
         key: None,
         about: "이 폴더에서 새 세션",

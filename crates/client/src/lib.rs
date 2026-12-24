@@ -72,7 +72,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
-pub use kept::what_goes;
+pub use kept::{export_name, last_in, what_goes};
 pub use layout::LayoutFile;
 pub use mcp::{
     COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
@@ -154,6 +154,8 @@ pub enum Open {
     New(PathBuf),
     /// One of the list, by its id. If it runs, this attaches; otherwise it continues.
     Existing(String),
+    /// The last used one of this workspace, or a new one there if it has none.
+    Last(PathBuf),
 }
 
 /// From the session process, in this order.
