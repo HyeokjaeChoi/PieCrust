@@ -9,7 +9,9 @@ use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usag
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
-use piecrust_protocol::mcp::{Mcp, Place as ServerPlace, Remote, Server, State, Token, Tool};
+use piecrust_protocol::mcp::{
+    Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
+};
 use piecrust_protocol::{Environment, SessionId};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
@@ -624,7 +626,7 @@ pub fn mcp() -> Mcp {
                 ServerPlace::Remote(Box::new(Remote {
                     address: Text::new("https://mcp.example.com/mcp"),
                     token: Token::Stored,
-                    state: State::Works { at: 1_797_000_000 },
+                    state: ServerState::Works { at: 1_797_000_000 },
                     tools: vec![
                         tool("create_issue", "이슈를 만듭니다.", true, 0),
                         tool("get_issue", "이슈 하나를 읽습니다.", false, 3),
