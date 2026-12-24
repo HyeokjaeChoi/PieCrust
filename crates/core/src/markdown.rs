@@ -182,5 +182,24 @@ mod tests {
             "{}",
             &file[file.len() - 100..]
         );
+        assert!(!file.contains("항목은"));
+        // More than a transcript holds.
+        let full = "a".repeat(1 << 20);
+        let file = told((0..16).map(|_| Event::UserMessage(full.clone())));
+        assert!(file.contains("처음 1개 항목은 남아 있지 않습니다"));
+    }
+
+    #[test]
+    fn answer_that_was_cut_off_says_so() {
+        let answer = |end| {
+            let blocks = vec![crate::Block::Answer("답".into())];
+            told([
+                Event::MessageStarted,
+                Event::MessageFinished { blocks, end },
+            ])
+        };
+        assert!(answer(crate::MessageEnd::Cut).contains("> 답\n> (중간에 끊겼습니다)"));
+        let whole = answer(crate::MessageEnd::Complete);
+        assert!(!whole.contains("끊겼") && !whole.contains("바이트"));
     }
 }

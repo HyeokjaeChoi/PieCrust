@@ -295,6 +295,10 @@ mod tests {
             ("v1.2로 올려 줘", "v1.2로 올려 줘"),
             ("abcdefghij. 다음", "abcdefghij"),
             ("abcdefghi. 다음", "abcdefghi. 다음"),
+            (
+                "이 저장소의 시험을 모두 돌려 줘",
+                "이 저장소의 시험을 모두 돌려 줘",
+            ),
         ] {
             assert_eq!(heading(prompt), title, "{prompt:?}");
         }
