@@ -3,7 +3,7 @@ use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_core::status::{Effort, Order, Report, Retry};
 
 use super::*;
-use crate::shared::kit::{KitEnv, theme};
+use crate::shared::kit::{ElementInfo, KitEnv, theme};
 
 #[test]
 fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
@@ -690,4 +690,40 @@ fn contrast(a: Color, b: Color) -> f32 {
     let luminance = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn cp12_gui_conversation_wraps_anew_while_a_panel_opens() {
+    let words = "바늘 ".repeat(60);
+    let events = piecrust_testkit::fixtures::message(&[Block::Answer(words)]);
+    let mut ui = Ui::after(WIDE, events);
+    let answer = |ui: &Ui| {
+        let mut elements = ui.window.elements().into_iter();
+        let text =
+            |element: &ElementInfo| element.text.as_deref().is_some_and(|t| t.starts_with('바'));
+        elements.find(text).unwrap().rect
+    };
+    let input_end = |ui: &Ui| {
+        let mut elements = ui.window.elements().into_iter();
+        let input = elements.find(|element| element.key.as_deref() == Some("input"));
+        let [x, _, w, _] = input.unwrap().rect;
+        x + w
+    };
+    let before = input_end(&ui);
+    let mut widths = vec![answer(&ui)[2]];
+    ui.window.click_by_role("button", "바뀐 내용");
+    ui.window.frame(FRAME);
+    let (early, early_end) = (answer(&ui), input_end(&ui));
+    for _ in 0..30 {
+        widths.push(answer(&ui)[2]);
+        ui.window.frame(FRAME);
+    }
+    widths.dedup();
+    assert_eq!(widths.len(), 2, "{widths:?}");
+    // It was still on its way, or this test shows nothing.
+    ui.settle();
+    assert_ne!(early[0], answer(&ui)[0]);
+    // The composer moves with the panel at both edges and does not take its new width at once.
+    let way = before - input_end(&ui);
+    assert!(before - early_end < way / 4.0, "{before} {early_end} {way}");
 }

@@ -425,3 +425,30 @@ fn cp13_gui_answer_moves_under_the_pointer() {
     assert!(pressed.scale < at_rest.scale);
     assert_eq!(ui.sent(), []);
 }
+
+/// The panel was there and nothing of it was seen: its column stayed at the width it had.
+#[test]
+fn cp12_gui_panel_has_no_width_while_an_approval_waits() {
+    let [push, ..] = questions();
+    for by_key in [false, true] {
+        // Wide enough for the panel to lie beside the conversation.
+        let mut ui = Ui::new(WIDE);
+        // With rows in it, the panel got no width.
+        ui.changes(&piecrust_testkit::fixtures::large_diff(2, 3));
+        ui.asks(&push);
+        ui.quickly(WHOLE);
+        if by_key {
+            let shift = Mods {
+                shift: true,
+                ..COMMAND
+            };
+            ui.chord(Key::Command('d'), shift);
+        } else {
+            ui.click("button", "바뀐 내용, 파일 2개");
+        }
+        // The panel itself has its width all along. It is the column around it that clips.
+        let mut elements = ui.window.elements().into_iter();
+        let column = elements.find(|element| element.key.as_deref() == Some("right"));
+        assert!(column.unwrap().rect[2] > 0.0, "by key: {by_key}");
+    }
+}

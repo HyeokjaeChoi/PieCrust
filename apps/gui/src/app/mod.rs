@@ -22,7 +22,7 @@ use piecrust_core::{Event, Session, Text, Turn};
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
-use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
+use crate::shared::kit::theme::{self, PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, Key, KeyEvent, MenuState, TextEdit, Tx, Window,
     speak_korean,
@@ -650,6 +650,8 @@ impl App {
     /// What the icon of a panel does, and its shortcut.
     fn toggle(&mut self, panel: &'static Panel, tx: &mut Tx) {
         let open = !self.layout.shows(panel);
+        // The page beside it has to spring as the column does.
+        tx.motion(theme::spring(theme::PANEL, open));
         self.layout.show(panel, open);
         self.layout.save();
         if open {

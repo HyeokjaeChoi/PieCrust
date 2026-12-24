@@ -144,10 +144,8 @@ pub(crate) fn panel(
         .key(key)
         .h_full()
         .min_h(0.0)
-        .animated_width(
-            if shown { width } else { 0.0 },
-            theme::spring(theme::PANEL, shown),
-        )
+        // There at once, so that rune lays out the page once and springs the frames.
+        .w(if shown { width } else { 0.0 })
         .clip_x()
         .children(content.map(|(id, content)| {
             let comes = Transition::offset(from, 0.0).combined(Transition::opacity());

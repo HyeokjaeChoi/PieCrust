@@ -212,10 +212,13 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
                 match chat.item(at) {
                     Some((id, item)) => {
                         let content = of_row.item(chat, id, item);
+                        // A panel beside it moves it as a whole, and it wraps once. The composer
+                        // is not held, so that both of its edges move with the panel.
                         measured(arrives(match chat.folds(id) {
                             Some(fold) => of_row.folded(chat, at, &fold, content),
                             None => content,
                         }))
+                        .hold_landing_width()
                     }
                     None => el(),
                 }

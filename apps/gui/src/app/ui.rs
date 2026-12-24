@@ -62,8 +62,6 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
-            // It wraps once, not on every frame of a panel beside it.
-            .hold_landing_width()
             .child(waits_for_another(content).grow(1.0))
     };
 
