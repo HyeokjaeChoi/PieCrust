@@ -440,8 +440,14 @@ fn cp15_ui_hides_something_that_is_open() {
     assert_ne!(note(Some("n")), note(None));
     // New files that the session has hidden are said, and also that nobody could count them.
     let hiding = |hidden| {
-        let (diff, cut) = (Text::new(""), None);
-        Changes { diff, cut, hidden }.hiding()
+        let (diff, paths, cut) = (Text::new(""), Vec::new(), None);
+        let changes = Changes {
+            diff,
+            paths,
+            cut,
+            hidden,
+        };
+        changes.hiding()
     };
     assert_eq!(hiding(Some(0)), None);
     assert!(hiding(Some(2)).unwrap().contains("2개"));
@@ -711,8 +717,12 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Mcp),
     ];
     let changes = |cut, hidden| {
-        let diff = Text::new("+가\n");
-        let changes = Changes { diff, cut, hidden };
+        let changes = Changes {
+            diff: Text::new("+가\n"),
+            paths: vec![Some(path("d/가")), None],
+            cut,
+            hidden,
+        };
         found(Ask::Changes, Found::Changes(Ok(changes)))
     };
     let mut to_ui = vec![

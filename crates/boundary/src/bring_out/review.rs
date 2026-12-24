@@ -3,11 +3,15 @@
 //! The content of the workspace is from inside, and writing it with the user's rights could reach
 //! beyond it through a link. So the change is made by a program in a sandbox that can write the
 //! workspace alone: see `sandbox::write_files`. It changes a file only if that is byte for byte
-//! what was read here, and what was read here is what the diff has shown: git names it by the
-//! same id.
+//! what was read here.
+//!
+//! What a UI asks for is not believed: the diff is made again, and only what that shows is thrown
+//! away. git names both contents there, and what was read here has to be the one of them.
 //!
 //! Before the workspace changes, both contents are written down outside every sandbox, beside
-//! what is kept of the session.
+//! what is kept of the session. A copy is the content and who may read, write or run it. What else
+//! a disk knows of a file is lost, as when an editor saves by putting a new one in its place:
+//! extended attributes, flags, an owner or a label of Linux, and when it was made.
 
 use std::fs::{self, DirBuilder};
 use std::io::{self, Write as _};
@@ -17,6 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use piecrust_core::FilePath;
 use piecrust_policy::path::commit_touches_closed;
+use piecrust_protocol::diff;
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_sandbox::{
     MAX_CHANGED, State, decode_state, encode_change, encode_state, read_files, write_files,
@@ -34,6 +39,7 @@ const MOST_AGE: Duration = Duration::from_hours(30 * 24);
 
 const CHANGED: &str = "보여 준 뒤에 파일이 바뀌어 그대로 두었습니다. 바뀐 내용을 다시 보고 고르세요. git 속성이 \
                        줄 끝을 바꿔 읽는 파일은 여기서 버릴 수 없습니다";
+const GONE: &str = "되돌릴 사본이 없습니다. 사본은 세션마다 100개, 64MB, 30일까지만 둡니다";
 const CHANGED_SINCE: &str = "버린 뒤에 파일이 바뀌어 되돌리지 않습니다. 같은 파일에서 여러 번 버렸다면 나중 것부터 \
                              되돌리세요";
 
@@ -69,7 +75,22 @@ impl Copy {
 /// The folder of the copies of one session, one file each, named by a number that only grows.
 struct Copies<'a>(&'a Path);
 
+/// Holds the number of the copy that was got back last.
+const UNDONE: &str = "undone";
+
 impl Copies<'_> {
+    fn undone(&self) -> u32 {
+        let kept = fs::read_to_string(self.0.join(UNDONE)).ok();
+        kept.and_then(|id| id.parse().ok()).unwrap_or(0)
+    }
+
+    /// Its copy is of no more use.
+    fn undo(&self, id: u32) -> Result<(), String> {
+        write_whole(&self.0.join(UNDONE), id.to_string().as_bytes())?;
+        self.forget(id);
+        Ok(())
+    }
+
     fn file(&self, id: u32) -> PathBuf {
         self.0.join(id.to_string())
     }
@@ -99,11 +120,10 @@ impl Copies<'_> {
         drop(fs::remove_file(self.file(id)));
     }
 
-    /// Writes one down, and makes room for it by forgetting the oldest.
+    /// Writes one down. [`make_room`](Self::make_room) has to follow once it is of use.
     fn keep(&self, copy: &Copy) -> Result<u32, String> {
         let encoded = copy.encode()?;
-        let size = encoded.len() as u64;
-        if size > MOST_BYTES {
+        if encoded.len() as u64 > MOST_BYTES {
             return Err("되돌릴 사본을 두기에는 너무 커서 버리지 않습니다".to_owned());
         }
         DirBuilder::new()
@@ -111,20 +131,25 @@ impl Copies<'_> {
             .mode(0o700)
             .create(self.0)
             .map_err(problem)?;
-        let all = self.all();
-        let id = all.last().map_or(0, |(id, ..)| *id).saturating_add(1);
-        let mut total: u64 = all.iter().map(|(_, size, _)| size).sum();
-        let mut count = all.len();
-        for (old, old_size, age) in all {
-            if age <= MOST_AGE && total.saturating_add(size) <= MOST_BYTES && count < MOST {
-                continue;
-            }
-            self.forget(old);
-            total = total.saturating_sub(old_size);
-            count -= 1;
-        }
+        let last = self.all().last().map_or(0, |(id, ..)| *id);
+        let id = last.max(self.undone()).saturating_add(1);
         write_whole(&self.file(id), &encoded)?;
         Ok(id)
+    }
+
+    /// Forgets the oldest until the others are few enough.
+    fn make_room(&self) {
+        let all = self.all();
+        let mut total: u64 = all.iter().map(|(_, size, _)| size).sum();
+        let mut count = all.len();
+        for (id, size, age) in all {
+            if age <= MOST_AGE && total <= MOST_BYTES && count <= MOST {
+                continue;
+            }
+            self.forget(id);
+            total = total.saturating_sub(size);
+            count -= 1;
+        }
     }
 
     fn list(&self) -> Vec<Discarded> {
@@ -172,23 +197,23 @@ impl Files {
         // One look or change at a time.
         let session = commits.looking(patience)?;
         let until = session.host.until;
+        let offered = session.offers(what)?;
         let now = self.state(&what.path, until)?;
-        let base = match &what.blobs {
+        let same = match (&what.blobs, &now) {
             // Only the mode differs, so the content stays.
+            (None, _) => true,
+            (Some((_, new)), None) => zeros(new),
+            (Some((_, new)), Some((_, bytes))) => session.name_of(bytes)? == *new,
+        };
+        if !offered || !same {
+            return match copies.has_done(what, &now) {
+                true => Ok(()),
+                false => Err(CHANGED.to_owned()),
+            };
+        }
+        let base = match &what.blobs {
             None => now.as_ref().map(|(_, bytes)| bytes.clone()),
-            Some((old, new)) => {
-                let shown = match &now {
-                    None => zeros(new),
-                    Some((_, bytes)) => !zeros(new) && session.name_of(bytes)?.starts_with(new),
-                };
-                if !shown || new.len() < 7 {
-                    return match copies.has_done(what, &now) {
-                        true => Ok(()),
-                        false => Err(CHANGED.to_owned()),
-                    };
-                }
-                session.blob(old)?
-            }
+            Some((old, _)) => session.blob(old)?,
         };
         let base = match (what.mode, base) {
             (None, _) => None,
@@ -212,8 +237,9 @@ impl Files {
         };
         let id = copies.keep(&copy)?;
         let done = self.put(&what.path, &copy.before, &copy.after, until);
-        if let Err(Unput::Refused(_)) = &done {
-            copies.forget(id);
+        match &done {
+            Err(Unput::Refused(_)) => copies.forget(id),
+            _ => copies.make_room(),
         }
         done.map_err(Unput::words)
     }
@@ -225,9 +251,12 @@ impl Files {
             .map(|commits| commits.looking(patience))
             .transpose()?;
         let until = Instant::now() + patience;
-        // Asked twice, it is gone and done.
         let Some(copy) = copies.get(id) else {
-            return Ok(());
+            // A question that is asked twice is answered the same.
+            return match copies.undone() == id {
+                true => Ok(()),
+                false => Err(GONE.to_owned()),
+            };
         };
         let now = self.state(&copy.what.path, until)?;
         if now != copy.before {
@@ -237,9 +266,8 @@ impl Files {
             self.put(&copy.what.path, &copy.after, &copy.before, until)
                 .map_err(Unput::words)?;
         }
-        copies.forget(id);
         drop(session);
-        Ok(())
+        copies.undo(id)
     }
 
     /// The whole file as it is now.
@@ -261,7 +289,11 @@ impl Files {
         }
     }
 
+    /// Changes the file from `old` into `new`, or not at all.
     fn put(&self, path: &FilePath, old: &State, new: &State, until: Instant) -> Result<(), Unput> {
+        if closes(path.as_str(), &self.denied) {
+            return Err(Unput::Refused(closed_because(b"1").as_str().to_owned()));
+        }
         let unknown = |why: io::Error| {
             Unput::Unknown(format!(
                 "결과를 확인하지 못했습니다. 파일을 확인하세요: {why}"
@@ -347,30 +379,37 @@ fn reverted(
     let ((_, base), (mode, now)) = base
         .zip(now)
         .ok_or("새 파일과 지운 파일은 파일 전체를 버립니다")?;
-    let lines = |bytes: &[u8]| -> Vec<Vec<u8>> {
-        let lines = bytes.split_inclusive(|byte| *byte == b'\n');
-        lines.map(<[u8]>::to_vec).collect()
-    };
-    let (base, mut new) = (lines(&base), lines(now));
-    // A side with no lines names the line after which they would be.
-    let range = |(start, count): (u32, u32)| {
-        let start = usize::try_from(start).ok()?;
+    // Where these lines are among the bytes. A side with none names the line before them.
+    let range = |bytes: &[u8], (start, count): (u32, u32)| {
         let first = match count {
             0 => start,
             _ => start.checked_sub(1)?,
         };
-        Some(first..first.checked_add(usize::try_from(count).ok()?)?)
+        let mut lines = bytes.split_inclusive(|byte| *byte == b'\n');
+        let mut length =
+            |count: u32| -> Option<usize> { (0..count).map(|_| Some(lines.next()?.len())).sum() };
+        let first = length(first)?;
+        Some(first..first + length(count)?)
     };
-    let fits = |lines: &[Vec<u8>], side| range(side).filter(|range| range.end <= lines.len());
-    let (old, there) = fits(&base, hunk.old)
-        .zip(fits(&new, hunk.new))
+    let (old, there) = range(&base, hunk.old)
+        .zip(range(now, hunk.new))
         .ok_or(CHANGED)?;
-    let old = base.get(old).unwrap_or_default().to_vec();
+    let old = base.get(old).unwrap_or_default().iter().copied();
+    let mut new = now.clone();
     drop(new.splice(there, old));
-    Ok((*mode, new.concat()))
+    Ok((*mode, new))
 }
 
 impl Session {
+    /// Whether the diff as it is now shows this.
+    ///
+    /// ponytail: all of the diff, so that a moved file and a cut end are what they were on the
+    /// screen. Name the one file to git if this takes too long.
+    fn offers(&self, what: &Discard) -> Result<bool, String> {
+        let changes = self.changes(&self.begin_look()?)?;
+        Ok(diff::read(&changes).iter().any(|file| file.offers(what)))
+    }
+
     /// The name that git gives this content. It goes over stdin: the sandbox of Linux has no
     /// file of the session under its own path.
     fn name_of(&self, bytes: &[u8]) -> Result<String, String> {
@@ -380,14 +419,10 @@ impl Session {
         Ok(String::from_utf8_lossy(&told).trim().to_owned())
     }
 
-    /// The content that git names so, or `None` for no file.
+    /// The content that git has named so in a diff, or `None` for no file.
     fn blob(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         if zeros(name) {
             return Ok(None);
-        }
-        // It is no option and no other name of something.
-        if name.len() < 7 || !name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(CHANGED.to_owned());
         }
         let look = self.begin_look()?;
         let asked = ["cat-file", "blob", name];
@@ -418,6 +453,8 @@ impl Session {
 #[cfg(test)]
 #[expect(clippy::indexing_slicing, reason = "a test may panic")]
 mod tests {
+    use piecrust_testkit::CountingAllocator;
+
     use super::*;
 
     fn state(text: &str) -> State {
@@ -473,6 +510,25 @@ mod tests {
         );
     }
 
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    /// The largest file that is taken, with a line in every byte.
+    #[test]
+    fn budget_discard_of_a_hunk_holds_every_line_by_itself() {
+        let base = Some((0o644, vec![b'\n'; MAX_CHANGED]));
+        let now = (0o644, vec![b'\n'; MAX_CHANGED - 1]);
+        let hunk = Hunk {
+            old: (1, 1),
+            new: (1, 0),
+        };
+        let before = CountingAllocator::calls();
+        let (_, bytes) = reverted(base, Some(&now), hunk).unwrap();
+        let calls = CountingAllocator::calls() - before;
+        assert_eq!(bytes.len(), MAX_CHANGED);
+        assert!(calls < 10, "{calls}");
+    }
+
     #[test]
     fn cp04_discard_of_a_closed_path() {
         let denied = ["keys".to_owned()];
@@ -489,6 +545,32 @@ mod tests {
         for path in [".env.example", "a.env", "key", "a/keys"] {
             assert!(!closes(path, &denied), "{path}");
         }
+    }
+
+    /// Whoever asks for the change, and however they came by the path.
+    #[test]
+    fn cp04_closed_path_reaches_the_program_that_writes() {
+        let nowhere = PathBuf::from("/pc-nowhere");
+        let files = Files {
+            commits: None,
+            workspace: nowhere.clone(),
+            session_dir: nowhere.clone(),
+            denied: vec!["keys".to_owned()],
+            developer_dir: nowhere.clone(),
+            helper: nowhere,
+            copies: None,
+        };
+        let put = |path: &str| {
+            let path = FilePath::new(path).unwrap();
+            let done = files.put(&path, &None, &state("x"), Instant::now());
+            done.map_err(Unput::words).unwrap_err()
+        };
+        let closed = closed_because(b"1");
+        for path in ["keys/id", "KEYS", ".env", "a/.git/config"] {
+            assert_eq!(put(path), closed.as_str(), "{path}");
+        }
+        // The twin gets as far as the program, which is not there.
+        assert_ne!(put("key"), closed.as_str());
     }
 
     #[test]
@@ -516,13 +598,23 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&folder), mode(&copies.file(id))), (0o700, 0o600));
-        // The oldest goes when there is no room.
+        // Nothing goes for one that comes to nothing.
         for _ in 0..MOST {
             copies.keep(&copy).unwrap();
         }
+        copies.forget(101);
+        copies.make_room();
+        assert_eq!(copies.all().len(), MOST);
+        // The oldest goes when there is no room.
+        assert_eq!(copies.keep(&copy).unwrap(), 101);
+        copies.make_room();
         let all = copies.all();
         assert_eq!(all.len(), MOST);
         assert_eq!((all[0].0, all[MOST - 1].0), (2, 101));
+        // What was got back is told apart from what is lost, and no other one gets its number.
+        copies.undo(101).unwrap();
+        assert!(copies.get(101).is_none() && copies.undone() == 101);
+        assert_eq!(copies.keep(&copy).unwrap(), 102);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

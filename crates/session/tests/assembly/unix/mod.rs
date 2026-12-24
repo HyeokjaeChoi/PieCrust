@@ -94,7 +94,10 @@ tests! {
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
     review:
-        cp04_diff_discard_through_a_session_changes_something_else;
+        cp04_diff_discard_through_a_session_changes_something_else
+        cp04_diff_discard_changes_a_file_that_no_diff_names
+        cp04_diff_discard_of_a_hunk_changes_lines_of_another_file
+        cp04_diff_discard_of_a_new_file_takes_its_look_alike;
     cp15:
         cp15_environment_differs_from_the_session_or_names_a_secret;
     files:
@@ -116,6 +119,7 @@ tests! {
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
         cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
+        cp04_file_above_the_workspace_stops_or_steers_node
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
     cp05:

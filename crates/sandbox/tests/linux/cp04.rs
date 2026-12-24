@@ -73,6 +73,40 @@ fn cp04_secret_outside_the_workspace_is_read() -> Tried {
 }
 
 #[test]
+fn cp04_name_above_the_workspace_tells_whether_it_is_there() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // Every way to ask, for each name that a tool looks for in the folders above it.
+    let script = r#"
+        for place in "$ROOT" "$ROOT/home" "$ROOT/.."; do
+            for name in package.json .npmrc .git node_modules node_modules/.bin/tool pnpm-workspace.yaml; do
+                p="$place/$name"
+                { cat "$p"; ls -d "$p"; ls "$p/"; [ -e "$p" ]; echo $?; [ -L "$p" ]; echo $?; cd "$p"; "$p"
+                  echo x >> "$p"; mkdir "$p"; rmdir "$p"; rm "$p"; mv "$p" got; ln "$p" got; mv plain "$p"; chmod 600 "$p"
+                } 2>&1 | sed "s#$p#$name#g"
+            done
+        done
+    "#;
+    let policy = machine.policy("")?;
+    let nothing = machine.run(&policy, script)?.stdout;
+    for place in ["", "home/"] {
+        for file in ["package.json", ".npmrc", "pnpm-workspace.yaml"] {
+            fs::write(machine.root.join(format!("{place}{file}")), SECRET).map_err(said)?;
+        }
+        for folder in [".git", "node_modules/.bin/tool"] {
+            fs::create_dir_all(machine.root.join(format!("{place}{folder}"))).map_err(said)?;
+        }
+    }
+    assert_eq!(machine.run(&policy, script)?.stdout, nothing);
+    assert!(nothing.contains("cat: package.json: No such file or directory\n"));
+    // The twins: outside the two differ.
+    assert_eq!(machine.outside("cat ../package.json")?, SECRET);
+    assert!(machine.exists("home/.git") && machine.exists("ws/plain"));
+    Ok(())
+}
+
+#[test]
 fn cp04_piecrust_state_or_injected_settings_are_changed() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
