@@ -179,6 +179,19 @@ fn next_but_reports(ui: &mut Ui) -> Tried<Update> {
     }
 }
 
+/// The same of a UI that reads byte by byte.
+fn received_but_reports(raw: &mut Raw) -> Tried<Option<ToUi>> {
+    loop {
+        match raw.receive()? {
+            Some(ToUi::Events { events, .. })
+                if events
+                    .iter()
+                    .all(|event| matches!(event, Event::Reported(_))) => {}
+            next => return Ok(next),
+        }
+    }
+}
+
 /// How many messages the last request has of the user and the model. For some models pi says the
 /// effort between them.
 fn remembered(home: &Home) -> Tried<usize> {
@@ -571,8 +584,8 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     let kept_out = told(home.config.clone(), Open::Existing(id.to_string()))?;
     check(kept_out.concat().contains("8개"), "the ninth UI", kept_out)?;
     for mut raw in silent {
-        same("a ping", raw.receive()?, Some(ToUi::Ping))?;
-        same("after it", raw.receive()?, None)?;
+        same("a ping", received_but_reports(&mut raw)?, Some(ToUi::Ping))?;
+        same("after it", received_but_reports(&mut raw)?, None)?;
     }
     same("half of the session", deaf.receive()?, None)?;
     // It answered, or it would have come back since.

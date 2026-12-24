@@ -121,17 +121,12 @@ pub(crate) static TERMINAL: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
 };
 
-/// For panels that are still to come. Whoever builds one takes its icon out of here.
-#[cfg(feature = "tooling")]
-pub(crate) mod planned {
-    use super::Icon;
+pub(crate) static PLUG: Icon = Icon {
+    name: "plug",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></g>"#,
+};
 
-    pub(crate) static PLUG: Icon = Icon {
-        name: "plug",
-        view: 24.0,
-        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></g>"#,
-    };
-}
 pub(crate) static TRASH: Icon = Icon {
     name: "trash-2",
     view: 24.0,

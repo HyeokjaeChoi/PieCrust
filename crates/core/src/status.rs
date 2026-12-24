@@ -14,8 +14,9 @@ const MAX_MODELS: usize = 64;
 const MAX_NAME: usize = 200;
 const MAX_EFFORTS: usize = 7;
 const MAX_COMMANDS: usize = 128;
-/// Notes that are kept at once, bytes of a key, and bytes of a note.
-const MAX_NOTES: usize = 16;
+/// Notes that are kept at once, bytes of a key, and bytes of a note. One for each of 16 MCP
+/// servers, and room for what else the extension says.
+const MAX_NOTES: usize = 32;
 const MAX_KEY: usize = 64;
 const MAX_NOTE: usize = 16 << 10;
 /// The notes of PieCrust's own extension: the plan that it proposes, and what is to do, a line for

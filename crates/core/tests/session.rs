@@ -805,7 +805,7 @@ fn cp09_status_from_inside_grows_without_end() {
         );
     }
     let status = session.status();
-    assert_eq!(status.notes().count(), 16);
+    assert_eq!(status.notes().count(), 32);
     let long = |(_, text): (_, &Text)| text.as_str().len();
     let longest = status.notes().map(long).max();
     assert!(longest.is_some_and(|longest| (16_000..17_000).contains(&longest)));

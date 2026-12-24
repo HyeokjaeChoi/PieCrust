@@ -13,12 +13,10 @@ pub(crate) mod theme;
 mod words;
 
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
-#[cfg(feature = "tooling")]
-pub(crate) use icons::planned;
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF,
-    FOLDERS, LIST_CHECKS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TERMINAL, TO_INPUT, TRASH,
-    UNDO, WARNING, WRITE,
+    FOLDERS, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TERMINAL, TO_INPUT,
+    TRASH, UNDO, WARNING, WRITE,
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{

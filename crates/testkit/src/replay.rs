@@ -528,6 +528,7 @@ pub fn found(ask: &Ask) -> Found {
             hidden: Some(2),
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
+        Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),
         Ask::Files => Found::Files(Ok(fixtures::files())),
         Ask::Folders(paths) => {
             let each = |path: &FilePath| (path.clone(), Ok(fixtures::folder(path)));

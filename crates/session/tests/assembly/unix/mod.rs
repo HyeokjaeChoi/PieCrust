@@ -19,6 +19,7 @@ mod guidance;
 mod host_command;
 mod jobs;
 mod kept;
+mod mcp;
 mod program;
 mod push;
 mod question;
@@ -119,6 +120,7 @@ tests! {
         cp05_linked_worktree_starts_without_its_repository
         cp05_forged_git_link_opens_another_repository
         cp05_directory_of_all_sessions_is_open_to_one_of_them
+        cp05_run_of_a_test_that_is_not_there_passes
         cp05_refused_start_leaves_something_behind;
     cp06:
         cp06_key_is_read_for_a_session_that_is_refused
@@ -240,6 +242,13 @@ tests! {
         cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
+    mcp:
+        cp08_local_server_outlives_its_session
+        cp12_panel_of_the_servers_shows_another_state_than_theirs
+        cp18_local_server_runs_outside_the_sandbox
+        cp18_sandbox_changes_the_servers
+        cp18_server_of_the_repository_starts
+        cp18_session_starts_with_an_unreadable_configuration;
 }
 
 pub(crate) fn main() -> ExitCode {
@@ -274,6 +283,7 @@ fn run(arguments: &[&str]) -> Tried {
             .write_all(list.as_bytes())
             .map_err(fixture::said);
     }
+    let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
     if let [host_command::SESSION_PROCESS, root] = *arguments {
         return host_command::be_the_session_process(root.as_ref());
@@ -287,10 +297,13 @@ fn run(arguments: &[&str]) -> Tried {
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();
     }
+    // Before anything is skipped: a name that is not here must not pass.
+    if !TESTS.iter().any(|(name, _)| asked(name)) {
+        return Err("no such test".to_owned());
+    }
     if !fixture::can_sandbox()? {
         return Ok(());
     }
-    let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
         failed.extend(

@@ -22,7 +22,8 @@
 //!
 //! 1. [`harden`], by the caller, first in `main`.
 //! 2. The policy file `policy.toml` in [`Start::state_dir`] is read once and compared with the
-//!    disk. No file is the empty policy of ADR 0006. A file that is not understood refuses.
+//!    disk. No file is the empty policy of ADR 0006. A file that is not understood refuses. So is
+//!    `mcp.toml`, the servers of ADR 0011: no file is no server.
 //! 3. The git directory of the workspace is found and resolved, once. A linked worktree counts
 //!    only if the repository it names lists this very worktree. A workspace that is not the root
 //!    of its repository gets a session without git: [`Started::without_git`].
@@ -88,6 +89,7 @@ mod instructions;
 pub mod journal;
 #[cfg(unix)]
 pub mod kept;
+mod mcp;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
@@ -122,6 +124,7 @@ pub use environment::Surroundings;
 #[cfg(unix)]
 pub use files::Files;
 pub use host_command::UserEnvironment;
+pub use mcp::MCP_FILE;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
@@ -220,6 +223,11 @@ pub enum Refusal {
         file: PathBuf,
         error: PolicyError,
     },
+    /// `mcp.toml` is there and was not accepted.
+    Mcp {
+        file: PathBuf,
+        problem: String,
+    },
     /// The policy file is there and cannot be read as text of a sensible size.
     PolicyFile {
         file: PathBuf,
@@ -302,6 +310,12 @@ impl fmt::Display for Refusal {
                     file.display()
                 )
             }
+            Self::Mcp { file, problem } => write!(
+                f,
+                "MCP 설정 {}에 고칠 곳이 있습니다. {problem}. 고치거나, 파일을 옮기면 MCP 서버 없이 \
+                 시작합니다",
+                file.display()
+            ),
             Self::Directory { path, problem } => write!(f, "{}: {problem}", path.display()),
             Self::Private { own, reached } => write!(
                 f,
