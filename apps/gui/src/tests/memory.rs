@@ -63,8 +63,9 @@ fn cp17_gui_kept_text_is_not_what_was_shown() {
     // The narrow one is high enough that both buttons are in sight.
     for size in [WIDE, (SMALL.0, 1400.0)] {
         let mut ui = Ui::noting(size, &[link, hidden]);
-        assert!(ui.shows(link));
-        assert!(ui.shows("a\u{fffd}b"));
+        // As a whole text of its own: the names of the buttons hold the words too.
+        assert!(ui.texts().contains(&link.to_owned()));
+        assert!(ui.texts().contains(&"a\u{fffd}b".to_owned()));
         assert_eq!(ui.names("link"), Vec::<String>::new());
         ui.click("button", &format!("저장: {link}"));
         assert_eq!(ui.asked(), [Remember::Keep(link.into())]);

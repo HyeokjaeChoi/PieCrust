@@ -67,7 +67,9 @@ const KEYS: [KeyCode; 6] = [
 
 #[test]
 fn cp17_key_from_before_the_page_keeps_a_proposal() {
-    let mut page = Page::open(60, &fixtures::PROPOSALS);
+    // The first is one that is not kept yet.
+    let [kept, new, last] = fixtures::PROPOSALS;
+    let mut page = Page::open(60, &[new, kept, last]);
     page.wait();
     // Nothing is picked, so what was typed before the page came does nothing.
     for code in KEYS {
