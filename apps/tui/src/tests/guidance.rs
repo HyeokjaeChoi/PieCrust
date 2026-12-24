@@ -106,6 +106,9 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }
     drop(ui.sent());
+    // Nothing is turned on that the user has not been taken to.
+    ui.key(KeyCode::Char(' '), NONE);
+    assert_eq!(ui.sent(), []);
     // The first Tab marks the only one that the user can say something about.
     ui.key(KeyCode::Tab, NONE);
     let screen = ui.screen();

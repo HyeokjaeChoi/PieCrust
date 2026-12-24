@@ -125,3 +125,23 @@ fn cp12_seen_hunk_in_the_tui_writes_something() {
     assert!(screen.contains("본 묶음 1/2"), "{screen}");
     assert!(screen.contains("✓ 봄 @@ -1,2"), "{screen}");
 }
+
+#[test]
+fn cp12_tui_comments_on_the_diff_run_as_part_of_a_command() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("!ls");
+    ui.ctrl('t');
+    ui.update(changes(DIFF));
+    to(&mut ui, "-two");
+    ui.key(KeyCode::Enter, NONE);
+    ui.write("왜?");
+    ui.key(KeyCode::Enter, NONE);
+    ui.ctrl('o');
+    ui.sent();
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Submit(text)] if text.contains("왜?")),
+        "{sent:?}"
+    );
+}

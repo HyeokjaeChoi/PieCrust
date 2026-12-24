@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::question::Asked;
+use crate::queue::Queue;
 use crate::status::{Compacted, Compacting, Order, PLAN, Question, Report, Status, tokens};
 use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};
 
@@ -21,6 +23,29 @@ pub enum Event {
     /// Send a prompt. During a run it waits for the end of that run. It does nothing unless
     /// [`Session::takes_prompts`], so check first and keep the input.
     Submit(String),
+    /// Like [`Event::Submit`], but during a run the harness gets it before its next step.
+    Steer(String),
+    /// Takes back all that waits in the queue. [`Session::queue`] still has the words.
+    Unqueue,
+    /// The user runs a command inside the sandbox with `!`.
+    Shell(String),
+    /// What came of it. The harness keeps it for the model.
+    ShellDone {
+        output: String,
+        failed: bool,
+        cancelled: bool,
+    },
+    /// The user's answer to the question with this id, or none.
+    Reply {
+        id: String,
+        answer: Option<String>,
+    },
+    /// The model asks the user, through a tool of our extension.
+    Asked {
+        id: String,
+        question: String,
+        choices: Vec<String>,
+    },
     /// Stop the run and everything queued. It counts while the session is [`Turn::Idle`] too: that
     /// the harness rests is only what the harness says.
     Abort,
@@ -37,6 +62,11 @@ pub enum Event {
 
     // From the harness, and so from anything inside the sandbox.
     PromptAnswered(PromptAnswer),
+    /// The harness says how many messages wait in it.
+    QueueHeld {
+        steering: u32,
+        follow_up: u32,
+    },
     /// The harness says that it is idle after an abort.
     AbortConfirmed,
     RunStarted,
@@ -123,11 +153,20 @@ pub enum MessageEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     SendPrompt(String),
+    SendSteer(String),
+    /// Empties the harness's queue.
+    SendUnqueue,
     /// Also empties the harness's queue.
     SendAbort,
     DismissDialog {
         id: String,
     },
+    AnswerDialog {
+        id: String,
+        value: String,
+    },
+    SendShell(String),
+    SendAbortShell,
     Order(Order),
     Ask(Question),
 }
@@ -166,6 +205,13 @@ pub struct Session {
     /// The user wants a plan and no change. Only the user says so.
     #[serde(default)]
     plans: bool,
+    #[serde(default)]
+    queue: Queue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question: Option<Asked>,
+    /// The item of the command of the user that runs. There is one at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shell: Option<ItemId>,
 }
 
 impl Session {
@@ -208,20 +254,39 @@ impl Session {
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
+    pub fn queue(&self) -> &Queue {
+        &self.queue
+    }
+
+    /// The question that waits for the user. There is one only while a run waits for it.
+    pub fn question(&self) -> Option<&Asked> {
+        self.question.as_ref()
+    }
+
     /// Whether something goes on that an abort stops: a run, or a compaction that the user
     /// ordered.
     pub fn works(&self) -> bool {
         match self.turn {
             Turn::Waiting | Turn::Running => true,
-            Turn::Idle => self.status.compacting.is_some(),
+            Turn::Idle => self.status.compacting.is_some() || self.shell.is_some(),
             Turn::Stopping | Turn::Ended => false,
         }
+    }
+
+    /// Whether a command of the user runs.
+    pub fn shell_runs(&self) -> bool {
+        self.shell.is_some()
+    }
+
+    /// Whether [`Event::Shell`] does anything now.
+    pub fn takes_shell(&self) -> bool {
+        self.shell.is_none() && self.takes_prompts()
     }
 
     /// Whether [`Event::Submit`] does anything now.
     pub fn takes_prompts(&self) -> bool {
         let compacts = self.status.compacting == Some(Compacting::Ordered);
-        !compacts && !matches!(self.turn, Turn::Stopping | Turn::Ended)
+        !compacts && self.queue.takes_more() && !matches!(self.turn, Turn::Stopping | Turn::Ended)
     }
 
     /// Whether [`Event::Ordered`] does anything now with this order. A compaction would end a run.
@@ -240,6 +305,7 @@ impl Session {
     #[must_use]
     pub fn resumed(mut self) -> Self {
         self.cut_open_items();
+        self.cut_shell();
         let mut status = Status::default();
         status.put(PLAN, self.proposal().map(Text::as_str));
         Self {
@@ -251,15 +317,38 @@ impl Session {
     }
 }
 
+/// The name of the item of a command that the user ran. No tool of the model has it.
+pub const USER_SHELL: &str = "!";
+
 pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
+    let effects = take(session, event);
+    // A run that ends or stops waits for nothing.
+    if session.turn != Turn::Running {
+        session.question = None;
+    }
+    effects
+}
+
+fn take(session: &mut Session, event: Event) -> Vec<Effect> {
     match event {
-        Event::Submit(text) => return session.submit(text),
+        Event::Submit(text) => return session.submit(text, false),
+        Event::Steer(text) => return session.submit(text, true),
+        Event::Unqueue => {
+            session.queue.clear();
+            return vec![Effect::SendUnqueue];
+        }
+        Event::QueueHeld {
+            steering,
+            follow_up,
+        } => session.queue.held(steering, follow_up),
         Event::Abort => return session.abort(),
         Event::Ordered(order) => return session.order(order),
         Event::HarnessExited => {
             session.turn = Turn::Ended;
             session.cut_open_items();
+            session.cut_shell();
             session.status.rest();
+            session.queue.clear();
         }
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
@@ -267,6 +356,10 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::AbortConfirmed => {
             session.aborts = session.aborts.saturating_sub(1);
             session.come_to_rest();
+            // pi may read the first one before it has started the command, and then drops it.
+            if session.shell.is_some() {
+                return vec![Effect::SendAbortShell];
+            }
         }
         Event::RunStarted => match session.turn {
             Turn::Idle | Turn::Waiting => session.turn = Turn::Running,
@@ -319,10 +412,38 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
             });
             session.tools.remove(&call);
         }
-        // Nobody can answer before M3, and an unanswered dialog would hold the harness forever.
-        Event::DialogOpened { id, title } => {
-            session.say(Item::Dismissed(Text::new(&title)));
-            return vec![Effect::DismissDialog { id }];
+        // Only a question of the model can be answered, and an unanswered dialog would hold the
+        // harness forever.
+        Event::DialogOpened { id, title } => return session.dismiss(id, &title),
+        Event::Asked {
+            id,
+            question,
+            choices,
+        } => {
+            // Only a tool of a run asks. One at a time, so that no answer goes to a question
+            // that the user did not see.
+            if session.turn != Turn::Running || session.question.is_some() {
+                return session.dismiss(id, &question);
+            }
+            session.question = Some(Asked::new(id, &question, &choices));
+        }
+        Event::Shell(command) => return session.shell(command),
+        Event::ShellDone {
+            output,
+            failed,
+            cancelled,
+        } => session.shell_done(&output, failed, cancelled),
+        Event::Reply { id, answer } => {
+            if session
+                .question
+                .take_if(|question| question.id == id)
+                .is_some()
+            {
+                return vec![match answer {
+                    Some(value) => Effect::AnswerDialog { id, value },
+                    None => Effect::DismissDialog { id },
+                }];
+            }
         }
         Event::Notice(text) => session.say(Item::Notice(Text::new(&text))),
         Event::Problem(text) => session.say(Item::Problem(Text::new(&text))),
@@ -332,10 +453,16 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
 }
 
 impl Session {
-    fn submit(&mut self, text: String) -> Vec<Effect> {
+    fn dismiss(&mut self, id: String, title: &str) -> Vec<Effect> {
+        self.say(Item::Dismissed(Text::new(title)));
+        vec![Effect::DismissDialog { id }]
+    }
+
+    fn submit(&mut self, text: String, steers: bool) -> Vec<Effect> {
         if !self.takes_prompts() {
             return Vec::new();
         }
+        self.queue.sent(&text, steers, self.turn != Turn::Idle);
         if self.turn == Turn::Idle {
             self.turn = Turn::Waiting;
         }
@@ -344,7 +471,11 @@ impl Session {
         if !text.starts_with(STOP_JOB) {
             self.status.put(PLAN, None);
         }
-        vec![Effect::SendPrompt(text)]
+        vec![if steers {
+            Effect::SendSteer(text)
+        } else {
+            Effect::SendPrompt(text)
+        }]
     }
 
     fn abort(&mut self) -> Vec<Effect> {
@@ -352,7 +483,12 @@ impl Session {
             Turn::Stopping | Turn::Ended => Vec::new(),
             Turn::Idle | Turn::Waiting | Turn::Running => {
                 self.turn = Turn::Stopping;
-                self.send_abort()
+                self.queue.clear();
+                let mut effects = self.send_abort();
+                if self.shell.is_some() {
+                    effects.push(Effect::SendAbortShell);
+                }
+                effects
             }
         }
     }
@@ -418,6 +554,7 @@ impl Session {
 
     fn prompt_answered(&mut self, answer: PromptAnswer) -> Vec<Effect> {
         self.prompts = self.prompts.saturating_sub(1);
+        self.queue.answered(answer == PromptAnswer::Queued);
         match answer {
             // The harness confirms an abort while it is still preparing an earlier prompt, and
             // then runs that prompt. So abort again.
@@ -452,6 +589,41 @@ impl Session {
 
     fn say(&mut self, item: Item) {
         self.transcript.add(item);
+    }
+
+    fn shell(&mut self, command: String) -> Vec<Effect> {
+        if !self.takes_shell() {
+            return Vec::new();
+        }
+        self.shell = Some(self.transcript.add(Item::Tool(Tool {
+            name: Text::new(USER_SHELL),
+            input: Text::new(&command),
+            output: Text::default(),
+            state: ToolState::Running,
+        })));
+        vec![Effect::SendShell(command)]
+    }
+
+    fn shell_done(&mut self, output: &str, failed: bool, cancelled: bool) {
+        let Some(id) = self.shell.take() else {
+            return;
+        };
+        self.transcript.edit(id, |item| {
+            if let Item::Tool(tool) = item {
+                tool.output = Text::new(output);
+                tool.state = match () {
+                    () if cancelled => ToolState::Cut,
+                    () if failed => ToolState::Failed,
+                    () => ToolState::Succeeded,
+                };
+            }
+        });
+    }
+
+    fn cut_shell(&mut self) {
+        if let Some(id) = self.shell.take() {
+            self.transcript.edit(id, Item::cut);
+        }
     }
 
     fn open_block(&mut self, block: u32, content: Block) {

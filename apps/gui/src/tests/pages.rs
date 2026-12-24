@@ -59,6 +59,22 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
 }
 
 #[test]
+fn cp16_gui_narrow_window_loses_the_folder_or_the_reasoning_effort() {
+    let mut ui = Ui::new(SMALL);
+    ui.events(fixtures::status());
+    // The name of the folder stays, and the effort moves to the menu of the model.
+    assert!(ui.shows("work"), "{:?}", ui.names("button"));
+    assert!(
+        !ui.names("button")
+            .iter()
+            .any(|name| name.starts_with("추론"))
+    );
+    ui.click("button", "모델, Claude Sonnet 4.6");
+    ui.click("menuitemradio", "추론 높음");
+    assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
+}
+
+#[test]
 fn cp12_gui_diff_shows_other_lines_than_git() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");

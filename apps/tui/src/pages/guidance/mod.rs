@@ -26,10 +26,9 @@ pub(crate) const ENTRY: Entry = Entry {
 struct Page {
     found: Option<Result<Box<Instructions>, Text>>,
     scroll: Scroll,
-    /// Which of the skills that the user can turn on or off is picked.
-    picked: usize,
-    /// Tab has been pressed: the next press goes to the next one.
-    moved: bool,
+    /// Which of the skills that the user can turn on or off Tab has taken the user to. None until
+    /// Tab, so that nothing is turned on that was not shown.
+    picked: Option<usize>,
     /// The next drawing brings the picked one onto the screen.
     jump: bool,
 }
@@ -45,6 +44,10 @@ impl Page {
                 Some((skill, words, on))
             })
             .collect()
+    }
+
+    fn picked(&self) -> Option<(&Skill, &'static str, bool)> {
+        self.offered().get(self.picked?).copied()
     }
 
     /// The lines, and the one of the picked skill.
@@ -105,7 +108,7 @@ impl Page {
             lines.push(quiet("켜고 끈 것은 다음 세션부터 따릅니다."));
             lines.push(blank());
         }
-        let picked = self.offered().get(self.picked).map(|(skill, ..)| *skill);
+        let picked = self.picked().map(|(skill, ..)| skill);
         for skill in &shown.skills {
             if picked.is_some_and(|picked| std::ptr::eq(picked, skill)) {
                 at = Some(lines.len());
@@ -148,30 +151,28 @@ impl Overlay for Page {
 
     fn hints(&self) -> Vec<Key> {
         let mut hints = Vec::new();
-        let offered = self.offered();
-        if let Some((_, words, _)) = offered.get(self.picked) {
+        if let Some((_, words, _)) = self.picked() {
             hints.push(keys::TOGGLE.to(words));
-        }
-        if !offered.is_empty() {
             hints.push(keys::MENTION.to("다음 스킬"));
+        } else if !self.offered().is_empty() {
+            hints.push(keys::MENTION.to("스킬 고르기"));
         }
         hints.extend(self.scroll.hint());
         hints
     }
 
     fn key(&mut self, key: &KeyEvent) -> Reply {
-        let offered = self.offered();
-        if let Some((skill, _, on)) = offered.get(self.picked) {
-            if keys::TOGGLE.is(key) {
-                let asked = Ask::Skill(skill.name.clone(), *on);
-                return Reply::Send(Command::Ask(asked));
-            }
-            if keys::MENTION.is(key) {
-                // The first press shows the one that is picked, the next ones go on.
-                let next = (self.picked + usize::from(self.moved)) % offered.len();
-                (self.picked, self.moved, self.jump) = (next, true, true);
-                return Reply::Redraw;
-            }
+        if let Some((skill, _, on)) = self.picked()
+            && keys::TOGGLE.is(key)
+        {
+            let asked = Ask::Skill(skill.name.clone(), on);
+            return Reply::Send(Command::Ask(asked));
+        }
+        let offered = self.offered().len();
+        if offered > 0 && keys::MENTION.is(key) {
+            self.picked = Some(self.picked.map_or(0, |at| (at + 1) % offered));
+            self.jump = true;
+            return Reply::Redraw;
         }
         self.scroll.key(key)
     }

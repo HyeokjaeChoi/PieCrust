@@ -33,12 +33,15 @@ scripts/gate.sh full
 ```sh
 corepack enable; pnpm install --frozen-lockfile --prod   # pi
 cargo build --workspace --release
+scripts/build-voice.sh target/release    # 받아쓰기(macOS 26 이상, Swift 컴파일러)
 cd <프로젝트 폴더>
 <이 저장소>/target/release/piecrust        # 터미널
 <이 저장소>/target/release/piecrust-gui    # 창
 ```
 
 폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
+
+말로 적으려면 창에서는 마이크 버튼이나 ⇧⌘R(Linux는 Ctrl+Shift+R), 터미널에서는 `/받아쓰기`다. 글은 입력란에 들어갈 뿐이고 보내지 않는다. Linux와 WSL2는 whisper.cpp가 필요하다([설계](docs/design-voice.md)).
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
 
@@ -106,7 +109,7 @@ scripts/bundle-macos.sh          # target/bundle/PieCrust.app
 open target/bundle/PieCrust.app
 ```
 
-앱에는 창, 세션 프로세스, `piecrust-inside`, pi와 PieCrust의 확장, 글꼴, 라이선스 고지가 들어 있고 이 저장소를 가리키는 것이 없어 옮겨도 된다. node, git, 그 밖의 도구는 컴퓨터의 것을 쓴다. Finder에서 띄우면 로그인 셸의 `PATH`를 한 번 물어 쓴다. 서명은 ad hoc이고 notarize하지 않았으므로 만든 컴퓨터에서 쓰는 것이다. 다시 만들 때마다 Keychain이 key를 읽어도 되는지 다시 물을 수 있다.
+앱에는 창, 세션 프로세스, `piecrust-inside`, pi와 PieCrust의 확장, 받아쓰기 헬퍼, 글꼴, 라이선스 고지가 들어 있고 이 저장소를 가리키는 것이 없어 옮겨도 된다. node, git, 그 밖의 도구는 컴퓨터의 것을 쓴다. Finder에서 띄우면 로그인 셸의 `PATH`를 한 번 물어 쓴다. 서명은 ad hoc이고 notarize하지 않았으므로 만든 컴퓨터에서 쓰는 것이다. 다시 만들 때마다 Keychain이 key를 읽어도 되는지 다시 물을 수 있다.
 
 ## 세션과 git
 
@@ -141,7 +144,7 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 
 저장소의 `.agents/skills/<이름>/`은 저장소를 쓴 사람의 말이라서 지침과 기억 패널에서 읽고 켜야 쓴다. 내용이 바뀌면 다시 켜야 한다. 켜고 끈 것은 작업 폴더마다 따로 적고 다음 세션부터 따른다. 스킬은 샌드박스와 승인이 주지 않는 권한을 주지 않는다.
 
-- 한도는 스킬 32개, 스킬 하나에 파일 64개와 4단 폴더와 1 MiB, `SKILL.md`와 명령 하나에 64 KiB, 명령 64개다. 넘으면 통째로 빼고 까닭을 패널에 보인다.
+- 한도는 스킬 32개, 스킬 하나에 파일 64개와 4단 폴더와 1 MiB, `SKILL.md`와 명령 하나에 64 KiB, 명령 64개다. 저장소 스킬의 파일은 모두 128개까지 본다. 넘으면 통째로 빼고 까닭을 패널에 보인다.
 - 스킬 안의 link, `.`으로 시작하는 파일, `node_modules`는 복사하지 않는다. 내 스킬 폴더 자체는 link여도 따라가지만, 에이전트가 쓸 수 있는 곳이 걸리면 주지 않는다.
 
 `/review`(`/검토`)는 이 세션이 바꾼 것을 살펴보게 하고, `/init`(`/지침 초안`)은 `AGENTS.md`를 제안하게 한다.

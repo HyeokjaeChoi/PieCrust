@@ -303,7 +303,16 @@ fn cp09_each_kind_of_record_is_misread() {
     ] {
         assert_eq!(one(record), Ok(event), "{record}");
     }
-    for method in ["select", "confirm", "input", "editor"] {
+    let asked = one(
+        r#"{"type":"extension_ui_request","id":"7","method":"select","title":"Which?","options":["a","b"]}"#,
+    );
+    let question = Event::Asked {
+        id: "7".into(),
+        question: "Which?".into(),
+        choices: vec!["a".into(), "b".into()],
+    };
+    assert_eq!(asked, Ok(question));
+    for method in ["confirm", "input", "editor"] {
         let record = format!(
             r#"{{"type":"extension_ui_request","id":"7","method":"{method}","title":"Sure?"}}"#
         );
@@ -607,6 +616,11 @@ fn cp09_text_breaks_out_of_the_command_sent_to_pi() {
         sent(Effect::SendAbort),
         "{\"type\":\"clear_queue\"}\n{\"type\":\"abort\"}\n"
     );
+    assert_eq!(
+        sent(Effect::SendShell("echo \"\n".into())),
+        "{\"type\":\"bash\",\"id\":\"shell\",\"command\":\"echo \\\"\\n\"}\n"
+    );
+    assert_eq!(sent(Effect::SendAbortShell), "{\"type\":\"abort_bash\"}\n");
 }
 
 /// Real records, broken ones and noise.
@@ -625,6 +639,33 @@ fn any_line() -> impl Strategy<Value = Vec<u8>> {
         1 => Just("{\"type\":\"한글\u{2028}\"}".as_bytes().to_vec()),
         1 => "[{}\\[\\]\":,a\\\\u0-9d]{0,20}".prop_map(String::into_bytes),
     ]
+}
+
+#[test]
+fn cp09_result_of_a_command_of_the_user_is_misread() {
+    let result = |data: &str| {
+        one(&format!(
+            r#"{{"type":"response","command":"bash","id":"shell","success":true,"data":{data}}}"#
+        ))
+    };
+    let done = |output: &str, failed, cancelled| {
+        let output = output.to_owned();
+        Ok(Event::ShellDone {
+            output,
+            failed,
+            cancelled,
+        })
+    };
+    let plain = r#"{"output":"ok\n","exitCode":0,"cancelled":false,"truncated":false}"#;
+    assert_eq!(result(plain), done("ok\n", false, false));
+    let failed = r#"{"output":"no","exitCode":2,"cancelled":false,"truncated":true}"#;
+    let whole = "[길어서 끝부분만 남았습니다]\nno\n종료 코드 2";
+    assert_eq!(result(failed), done(whole, true, false));
+    // A command that was stopped has no code.
+    let stopped = r#"{"output":"","cancelled":true,"truncated":false}"#;
+    assert_eq!(result(stopped), done("", false, true));
+    let refused = r#"{"type":"response","command":"bash","success":false,"error":"no shell"}"#;
+    assert_eq!(one(refused), done("no shell", true, false));
 }
 
 proptest! {

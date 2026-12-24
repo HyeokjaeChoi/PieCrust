@@ -38,6 +38,7 @@ use std::fmt;
 use piecrust_core::{Effect, Event};
 
 pub use frame::MAX_LINE;
+pub use rpc::Image;
 
 /// Turns pi's stdout into events. Keep one for the life of the process.
 #[derive(Debug, Default)]
@@ -62,7 +63,12 @@ impl Decoder {
 
 /// The lines that tell pi to do this.
 pub fn encode(effect: &Effect) -> Vec<u8> {
-    rpc::encode(effect)
+    rpc::encode(effect, &[])
+}
+
+/// The same, and a prompt takes these images along.
+pub fn encode_with(effect: &Effect, images: &[Image]) -> Vec<u8> {
+    rpc::encode(effect, images)
 }
 
 /// Why a record was skipped. Shows nothing of the record itself except the name of its type.
