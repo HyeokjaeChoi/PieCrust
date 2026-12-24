@@ -124,6 +124,8 @@ pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+pub use versions::node_version;
 
 #[cfg(unix)]
 pub use start::{Started, git_token, harden, llm_key, start};

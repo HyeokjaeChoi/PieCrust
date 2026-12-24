@@ -26,7 +26,7 @@ pub(crate) use parts::{
     tag, unfolding, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
-pub(crate) use prose::prose;
+pub(crate) use prose::{copies_words, prose};
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 

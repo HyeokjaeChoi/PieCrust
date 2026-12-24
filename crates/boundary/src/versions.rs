@@ -13,7 +13,7 @@ const READ: u64 = 64 << 10;
 /// Names and versions. The files lie where the sandbox does not write. A program whose files say no
 /// version is left out.
 pub(crate) fn versions(node: &Path, pi_cli: &Path, git: Option<String>) -> Vec<(Text, Text)> {
-    let node = read(&node.join("include/node/node_version.h")).and_then(|header| node_in(&header));
+    let node = node_version(node);
     // `dist/bundle/cli.js` of the package.
     let package = pi_cli
         .ancestors()
@@ -24,6 +24,12 @@ pub(crate) fn versions(node: &Path, pi_cli: &Path, git: Option<String>) -> Vec<(
         .into_iter()
         .filter_map(|(name, version)| Some((Text::new(name), Text::new(&version?))))
         .collect()
+}
+
+/// The version of the node in this installation, as its header says it.
+pub fn node_version(installation: &Path) -> Option<String> {
+    let header = read(&installation.join("include/node/node_version.h"))?;
+    node_in(&header)
 }
 
 fn read(file: &Path) -> Option<String> {

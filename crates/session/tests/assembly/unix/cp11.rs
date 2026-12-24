@@ -19,6 +19,26 @@ use super::fixture::{
 };
 use super::ui::{Home, Played, Raw, Ui, hello, list, told, words};
 
+/// The first start of a user who has stored no key. The reason comes through the session process.
+pub(crate) fn cp11_ui_is_not_told_how_to_store_the_missing_key() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    home.write("world.no-key", "")?;
+    let link = connect(home.config.clone(), Some(home.new_session()));
+    let told = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    let remedy = if cfg!(target_os = "linux") {
+        "secret-tool store --label=PieCrust service PieCrust account anthropic-api-key"
+    } else {
+        "security add-generic-password -s PieCrust -a anthropic-api-key"
+    };
+    let says = |words: &Text| words.as_str().contains(remedy);
+    check(
+        matches!(&told, Update::Problem(words) if says(words)),
+        "the remedy",
+        &told,
+    )
+}
+
 pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried {
     let root = Root::new()?;
     // Some thousand events, with text that is changed for display and cut anywhere.

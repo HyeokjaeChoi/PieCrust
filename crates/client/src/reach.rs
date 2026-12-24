@@ -25,7 +25,7 @@ use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::{Config, Open, missing};
+use crate::{Config, Open, missing, shell};
 
 /// Until a session process has answered. After that a UI waits for as long as the start takes: the
 /// credential store may be asking the user.
@@ -236,6 +236,7 @@ impl Reach {
             .arg(id.as_str())
             .args(&workspace)
             .env("HOME", &self.config.home)
+            .envs(shell::path_for(&self.config.program).map(|path| ("PATH", path)))
             .current_dir("/")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

@@ -57,6 +57,8 @@ mod link;
 mod naming;
 #[cfg(unix)]
 mod reach;
+#[cfg(unix)]
+mod shell;
 pub mod slash;
 mod tree;
 pub mod voice;

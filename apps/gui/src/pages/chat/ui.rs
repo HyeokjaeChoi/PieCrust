@@ -15,8 +15,8 @@ use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
     FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Placement,
     PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
-    col, disclosure, el, floating, glyphs, icon_button, label, lines, mark, paragraph, path, prose,
-    row, swapping, tag, thumbnail, unfolding, waits_for_another,
+    col, copies_words, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
+    paragraph, path, prose, row, swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -199,7 +199,7 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
 
 fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
     let of_row = Row { k: k.clone(), port };
-    let rows = col()
+    let rows = copies_words(col())
         .w_full()
         .selection_group(true)
         .caret_browsing(true)
@@ -997,7 +997,9 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             return Some(notice(k, title, told.unwrap_or(next), Some(button)));
         }
         (State::Choosing, _) => {
-            let next = told.unwrap_or("목록에서 세션을 고르거나 새 세션을 시작하세요.");
+            let next = told.unwrap_or(
+                "목록에서 세션을 고르거나, 새 세션을 시작하면서 작업할 폴더를 고르세요.",
+            );
             let button = ask("새 세션 시작", || Request::New);
             return Some(notice(k, "열린 세션이 없습니다", next, Some(button)));
         }

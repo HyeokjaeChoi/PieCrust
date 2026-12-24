@@ -883,6 +883,7 @@ dependencies = [
  "piecrust-testkit",
  "rune",
  "rune-kit",
+ "rune-markdown",
  "serde_json",
 ]
 

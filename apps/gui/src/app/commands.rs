@@ -36,6 +36,11 @@ const COMMANDS: &[Entry] = &[
         does: |app, tx| app.ask(Request::New, tx),
     },
     Entry {
+        names: ["다른 폴더에서 새 세션", "folder"],
+        key: None,
+        does: |app, tx| app.pick_folder(tx),
+    },
+    Entry {
         names: ["세션 끝내기", "end"],
         key: None,
         does: |app, _| {

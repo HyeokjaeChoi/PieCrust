@@ -206,7 +206,7 @@ fn here(ui: &Ui) -> Option<String> {
     assert!(y >= 48.0 && y + height <= ui.size.1 - 90.0, "{mark:#?}");
     let (path, _) = mark.path.rsplit_once('#')?;
     let around = elements.iter().find(|element| element.path == path)?;
-    around.text.clone()
+    Some(around.text.as_ref()?.replace('\u{2060}', ""))
 }
 
 #[test]

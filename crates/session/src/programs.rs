@@ -4,14 +4,23 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use piecrust_boundary::node_version;
 use piecrust_boundary::{Programs, UserEnvironment};
 
-/// Where `pnpm install` puts what `packages/pi-extension` asks for.
-const MODULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../node_modules");
-const PI_CLI: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../packages/pi-extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-);
+/// The checkout that this program was built from, where `pnpm install` puts pi. `None` in the
+/// build for the app, which carries pi with it and must not know where it was built.
+const CHECKOUT: Option<&str> = if option_env!("PIECRUST_BUNDLE").is_some() {
+    None
+} else {
+    Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+};
+/// Below the checkout, or below `Contents/Resources/pi` of the app.
+const MODULES: &str = "node_modules";
+const PI_CLI: &str =
+    "packages/pi-extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
+/// What the newest pi asks for.
+const OLDEST_NODE: (u32, u32) = (22, 19);
 /// What `xcode-select` chose, and where Linux has its tools.
 const DEVELOPER_DIR: &str = if cfg!(target_os = "macos") {
     "/var/db/xcode_select_link"
@@ -23,11 +32,10 @@ const DEVELOPER_DIR: &str = if cfg!(target_os = "macos") {
 /// as it, `executables` is every other PieCrust program that takes part. An error says what the
 /// user can do about it.
 pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, String> {
-    let on_disk = |path: &str, remedy: &str| {
-        fs::canonicalize(path).map_err(|error| format!("{path}: {error}. {remedy}"))
+    let on_disk = |path: &Path, remedy: &str| {
+        fs::canonicalize(path).map_err(|error| format!("{}: {error}. {remedy}", path.display()))
     };
-    let install =
-        "PieCrust 폴더에서 pi를 설치하세요: corepack enable; pnpm install --frozen-lockfile --prod";
+    let (root, install) = installation(&helper)?;
     #[expect(
         clippy::disallowed_methods,
         reason = "the one place that looks for programs in PATH"
@@ -35,11 +43,11 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
     let path = std::env::var_os("PATH").unwrap_or_default();
     let home = std::env::home_dir().and_then(|home| fs::canonicalize(home).ok());
     Ok(Programs {
-        pi: on_disk(MODULES, install)?,
-        pi_cli: on_disk(PI_CLI, install)?,
+        pi: on_disk(&root.join(MODULES), install)?,
+        pi_cli: on_disk(&root.join(PI_CLI), install)?,
         node: node(&path, home.as_deref())?,
         developer_dir: on_disk(
-            DEVELOPER_DIR,
+            Path::new(DEVELOPER_DIR),
             "개발자 도구를 설치하세요: xcode-select --install",
         )?,
         helper,
@@ -47,10 +55,31 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
     })
 }
 
+/// Without a boundary there is no session, so nothing has to say the version.
+#[cfg(not(unix))]
+fn node_version(_installation: &Path) -> Option<String> {
+    None
+}
+
+/// Where pi is, for the helper at this place, and what to do if it is not there.
+fn installation(helper: &Path) -> Result<(PathBuf, &'static str), String> {
+    let contents = helper
+        .parent()
+        .filter(|programs| programs.ends_with("Contents/MacOS"))
+        .and_then(Path::parent);
+    if let Some(contents) = contents {
+        let remedy = "앱이 온전하지 않습니다. 저장소에서 scripts/bundle-macos.sh로 다시 만드세요";
+        return Ok((contents.join("Resources/pi"), remedy));
+    }
+    let checkout = CHECKOUT.ok_or("이 프로그램은 PieCrust.app 안에서만 돕니다")?;
+    let remedy =
+        "PieCrust 폴더에서 pi를 설치하세요: corepack enable; pnpm install --frozen-lockfile --prod";
+    Ok((checkout.into(), remedy))
+}
+
 /// What a host command gets of the environment that this process was started with.
 ///
-/// A UI that was started from Finder or the Dock has only the system's short `PATH`, and passes
-/// that on.
+/// The app that was started from Finder gives the `PATH` of the login shell to this process.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place that reads what is passed on to host commands"
@@ -74,7 +103,10 @@ fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
     let found = std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
         .find_map(|directory| fs::canonicalize(directory.join("node")).ok())
-        .ok_or("PATH에 node가 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다")?;
+        .ok_or(
+            "PATH에 node가 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다. node를 설치하고 \
+             터미널에서 node --version이 되는지 확인한 뒤 PieCrust를 다시 여세요",
+        )?;
     let installation = found
         .parent()
         .and_then(Path::parent)
@@ -101,7 +133,25 @@ fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
             installation.display()
         ));
     }
+    // Read from a file, so that no program runs. One that does not say it is left to pi.
+    if let Some(version) = node_version(installation)
+        && too_old(&version)
+    {
+        return Err(format!(
+            "node {version}은 너무 낮습니다. pi 1.10.0에는 Node {}.{} 이상이 필요합니다. 새 node를 \
+             설치하고 터미널에서 node --version으로 확인한 뒤 PieCrust를 다시 여세요",
+            OLDEST_NODE.0, OLDEST_NODE.1
+        ));
+    }
     Ok(installation.to_owned())
+}
+
+fn too_old(version: &str) -> bool {
+    let mut numbers = version.split('.').map(|number| number.parse::<u32>().ok());
+    match (numbers.next().flatten(), numbers.next().flatten()) {
+        (Some(major), Some(minor)) => (major, minor) < OLDEST_NODE,
+        _ => false,
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -110,7 +160,45 @@ mod tests {
     use std::hash::{BuildHasher, RandomState};
     use std::os::unix::fs::symlink;
 
-    use super::node;
+    use super::{installation, node};
+
+    #[test]
+    fn cp05_node_that_is_too_old_for_pi_starts() {
+        let root = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = root.join(format!("pc-{:x}", RandomState::new().hash_one(0_u8)));
+        let with = |version: (u32, u32)| {
+            let installation = root.join(format!("node-{}.{}", version.0, version.1));
+            fs::create_dir_all(installation.join("bin")).unwrap();
+            fs::create_dir_all(installation.join("include/node")).unwrap();
+            fs::write(installation.join("bin/node"), "").unwrap();
+            let header = format!(
+                "#define NODE_MAJOR_VERSION {}\n#define NODE_MINOR_VERSION {}\n\
+                 #define NODE_PATCH_VERSION 0\n",
+                version.0, version.1
+            );
+            fs::write(installation.join("include/node/node_version.h"), header).unwrap();
+            node(
+                installation.join("bin").as_os_str(),
+                Some(&root.join("home")),
+            )
+        };
+        for old in [(18, 20), (22, 18)] {
+            let refused = with(old).unwrap_err();
+            assert!(refused.contains("너무 낮습니다"), "{refused}");
+        }
+        for new in [(22, 19), (23, 0), (24, 1)] {
+            assert!(with(new).is_ok(), "{new:?}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cp05_app_looks_for_pi_in_the_checkout() {
+        let app = "/Applications/PieCrust.app/Contents";
+        let helper = format!("{app}/MacOS/piecrust-inside");
+        let (root, _) = installation(helper.as_ref()).unwrap();
+        assert_eq!(root, std::path::Path::new(app).join("Resources/pi"));
+    }
 
     #[test]
     fn cp04_node_in_a_shared_directory_opens_the_home_to_the_sandbox() {

@@ -189,8 +189,9 @@ impl Ui {
                     .clone()
                     .or_else(|| element.accessible_name.clone())
             })
-            // rune puts these around paths and numbers. It does not copy them.
-            .map(|text| text.replace(['\u{2066}', '\u{2069}'], ""))
+            // rune puts the last two around paths and numbers and does not copy them. The first
+            // keeps a Korean word whole, and copying takes it out.
+            .map(|text| text.replace(['\u{2060}', '\u{2066}', '\u{2069}'], ""))
             .collect()
     }
 
