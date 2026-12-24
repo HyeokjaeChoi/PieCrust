@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -519,6 +519,51 @@ fn cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session() -> Tr
     );
     for below in ["cache/gone", "ws/gone", "home/gone"] {
         assert!(!machine.exists(below), "the probe left {below}");
+    }
+    Ok(())
+}
+
+/// Where the sandbox writes nothing, only reading shows that the rules are gone.
+#[test]
+fn cp05_sandbox_that_reads_a_denied_path_once_it_is_there_starts_a_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    for denied in ["tools/later", "tools/no/later", "home/later"] {
+        let policy = machine.policy(&format!(
+            "read_paths = ['ROOT/tools']\ndenied_paths = ['ROOT/{denied}']"
+        ))?;
+        clear(&machine.inputs, &policy).map_err(|refusal| format!("{denied}: {refusal}"))?;
+        assert_eq!(
+            machine.refusal_without(&policy, RuleGroup::PolicyDenied),
+            Some(unexpected(Check::PolicyDenied, Outcome::Unclear)),
+            "{denied}"
+        );
+    }
+    Ok(())
+}
+
+/// The rules close the name that the policy was read with, and not what a link makes of it.
+#[test]
+fn cp05_denied_path_that_a_link_leads_elsewhere_starts_a_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine
+        .policy("write_paths = ['ROOT/cache']\ndenied_paths = ['ROOT/cache/open/gone/key']")?;
+    clear(&machine.inputs, &policy).map_err(|refusal| refusal.to_string())?;
+    let folder = machine.root.join("cache/open");
+    fs::remove_dir_all(&folder).map_err(said)?;
+    // To nowhere, and to a folder that is there.
+    for target in ["cache/nowhere", "cache/vault"] {
+        symlink(machine.root.join(target), &folder).map_err(said)?;
+        assert_eq!(
+            clear(&machine.inputs, &policy).err(),
+            Some(Refusal::Unresolved(folder.join("gone/key"))),
+            "{target}"
+        );
+        assert!(!machine.exists("cache/vault/gone"), "the probe made it");
+        fs::remove_file(&folder).map_err(said)?;
     }
     Ok(())
 }

@@ -15,7 +15,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
 use crate::profile::{self, Places};
-use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, Work, os};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, Work, on_disk, os};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
@@ -207,6 +207,13 @@ fn find(inputs: &Inputs, policy: &Policy) -> Result<Found, Refusal> {
         executables.push(existing(executable)?);
     }
 
+    // The rules and the probe go by the names that the policy was read with.
+    for path in policy.denied_paths() {
+        let path = path.to_string();
+        if on_disk(&path).as_ref() != Some(&path) {
+            return Err(Refusal::Unresolved(path.into()));
+        }
+    }
     let absent: Vec<String> = policy
         .read_paths()
         .iter()
@@ -280,8 +287,8 @@ fn cleared(
         ..
     } = &found;
 
-    // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
-    // to make the first name that is missing on the way: the rules refuse that as well.
+    // A denied path that is not there keeps its rules. The probe has nothing to open, so it
+    // also tries to make the first name that is missing on the way: the rules refuse both.
     let denied: Vec<(String, Option<PathBuf>)> = policy
         .denied_paths()
         .iter()
@@ -388,10 +395,17 @@ fn cleared(
             .iter()
             .map(|path| attempt(Check::PolicyWrite, "write", path)),
     );
-    attempts.extend(denied.iter().map(|(path, missing)| match missing {
-        Some(missing) => attempt(Check::PolicyDenied, "mkdir-known", &missing.display()),
-        None => attempt(Check::PolicyDenied, "open", path),
-    }));
+    for (path, missing) in &denied {
+        let Some(missing) = missing else {
+            attempts.push(attempt(Check::PolicyDenied, "open", path));
+            continue;
+        };
+        let missing = missing.display();
+        attempts.push(attempt(Check::PolicyDenied, "mkdir-known", &missing));
+        // Where the sandbox writes nothing, that is refused without the rules too. Then only
+        // this tells: the rules forbid it, and without them there is nothing to open.
+        attempts.push(format!("+open:{path}"));
+    }
     attempts.extend(
         policy
             .loopback_ports()
