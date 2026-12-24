@@ -729,17 +729,26 @@ stdin으로 이름, 지금의 내용, 그때의 내용을 받는다. 두 내용�
 
 만든다면 이 절이 ADR이 된다.
 
-### 실험으로 본 것 (macOS, Seatbelt. 터미널 장치는 밖에서 열고 그 한쪽만 안에 준다)
+### 실험으로 본 것 (macOS 27.2.1, zsh와 bash. 터미널 장치는 밖에서 열고 그 한쪽만 안에 준다)
 
-| 규칙 | 편집, Ctrl+C, Ctrl+Z, 크기 바꾸기 | 살아남은 프로세스 |
+우리 프로필이 아니라 관계있는 규칙만 옮긴 작은 프로필로 했다.
+
+| 규칙 | 편집, Ctrl+C, Ctrl+Z, 크기 바꾸기 | 셸이 죽은 뒤 살아남은 프로세스 |
 |---|---|---|
 | 지금 규칙 그대로 | **안 된다.** 셸은 뜨지만 `ioctl`이 막힌다 | |
-| 그 장치에 `file-ioctl`만, 그리고 `/dev/tty`에 읽기, 쓰기, `file-ioctl` | **된다.** `less`, `vi`, 비밀번호 묻기도 | 장치를 다시 열지 못한다 |
-| 그 장치에 읽기와 쓰기도 | 된다 | **같은 이름을 물려받은 새 터미널에 쓰고, 거기에 친 글을 읽었다** |
+| **그 장치에 `file-ioctl`만** | **된다.** `less`, `vi`, 비밀번호 묻기도 | 장치를 여는 권한이 없다 |
+| 그 장치를 이름으로 열 수도 있게 | 된다 | **같은 이름을 물려받은 새 터미널에 쓰고, 거기에 친 글을 읽었다** |
 
-그래서 둘째 규칙이다. 장치의 이름은 닫힌 뒤 사용자의 다른 터미널이 물려받을 수 있다. **그 이름을 여는 권한은 주지 않는다.** 처음에 받은 descriptor로 충분하다.
+그래서 규칙은 한 줄이다. 처음에 받은 descriptor로 충분하다. 장치의 이름은 닫힌 뒤 사용자의 다른 터미널이 물려받을 수 있으므로 **여는 권한은 주지 않는다.**
 
-아래 두 규칙 모두에서 `/dev/ptmx`, 새 터미널 열기, 그때 열려 있던 다른 터미널(시험용 하나), `TIOCSTI`(자기 터미널에 글자 밀어 넣기)는 거부됐다. `top`과 `script`는 되지 않는다.
+```scheme
+(allow file-ioctl (literal (param "TTY")))
+```
+
+- `/dev/tty`를 여는 프로그램과 `tty`, `top`, `script`는 되지 않는다. 시작할 때 `/dev/tty`가 막혔는지 보는 지금의 검사는 그대로 맞다.
+- `/dev/ptmx`, 새 터미널 열기, 그때 열려 있던 다른 터미널, `TIOCSTI`(자기 터미널에 글자 밀어 넣기)는 더 넓은 규칙에서도 거부됐다.
+- 밖이 읽지 않으면 안의 프로그램이 기다린다. 읽고 버리면 314 MB를 쏟아부어도 읽는 쪽의 메모리가 늘지 않았다. 장치는 초에 1.5 MB쯤이었다(Python으로 읽어 잰 값).
+- **끝낼 때도 계속 읽어야 한다.** 읽지 않고 죽기를 기다리다가 한 번 7분 넘게 멈췄다. 다시 해 보니 나타나지 않아서 까닭은 추측이다.
 
 ### 사용자가 보는 것
 
@@ -752,8 +761,8 @@ stdin으로 이름, 지금의 내용, 그때의 내용을 받는다. 두 내용�
 
 | 조각 | 자리 | 하는 일 |
 |---|---|---|
-| 셸 | 안, **둘째 샌드박스** | `Inputs`가 같은 샌드박스를 하나 더 띄운다(`clear`와 `spawn`을 다시). 위의 두 규칙만 더 있다. pi의 샌드박스는 바뀌지 않는다 |
-| 터미널 장치 | 밖 | 세션 프로세스가 연다. 안에는 한쪽만 준다 |
+| 셸 | 안, **둘째 샌드박스** | `Inputs`가 같은 샌드박스를 하나 더 띄운다(`clear`와 `spawn`을 다시). 위의 규칙 하나만 더 있다. pi의 샌드박스는 바뀌지 않는다 |
+| 터미널 장치 | 밖 | 세션 프로세스가 연다. 안에는 한쪽만 준다. 셸이 끝날 때까지 쉬지 않고 읽는다 |
 | `boundary::terminal` | 밖 | 읽고 `vt100`으로 격자를 만든다. **escape는 여기서 끝난다** |
 | 화면 | UI | 격자를 그린다. 받은 바이트를 사용자의 터미널에 쓰지 않는다 |
 
@@ -782,7 +791,7 @@ pub struct Run { pub text: Text, pub ink: u8, pub paper: u8, pub style: u8 }
 
 - `at`은 지금까지 보낸 바이트의 수다. 같으면 쓰고, 작으면 이미 받은 것이고, 크면 거절한다. 그래서 `Type`이 두 번 와도 한 번만 친다. UI는 답을 받은 뒤에 다음을 보내고 그동안의 키는 모은다.
 - `Look`은 UI마다 하나만 떠 있다. 답은 초에 20번까지.
-- 크기 200×60까지, 지난 줄 1,000개. 읽는 속도는 초에 8 MiB로 묶는다. 넘치면 안의 프로그램이 기다린다.
+- 크기 200×60까지, 지난 줄 1,000개. 읽는 속도는 따로 묶지 않는다. 장치가 이미 느리다.
 - 색은 테마의 16색뿐이고 승인에 쓰는 색은 그 안에 없다. 다른 색은 기본색으로 그린다. 글은 `DisplayText`를 거친다.
 - 제목 바꾸기, 클립보드(OSC 52), 링크, 종, 이미지는 버린다. 물음(DA, DSR)에는 답하지 않는다.
 
@@ -796,9 +805,9 @@ pub struct Run { pub text: Text, pub ink: u8, pub paper: u8, pub style: u8 }
 |---|---|
 | 터미널에 가짜 승인 화면을 그린다 | 자기 칸 밖에 그리지 못한다. 늘 보이는 줄, 승인에만 쓰는 색. 거기서 누른 키는 셸로만 간다 |
 | escape로 사용자의 터미널을 바꾼다 | 격자만 건너간다 |
-| 사용자의 다른 터미널을 읽거나 글자를 밀어 넣는다 | 장치에는 `file-ioctl`만 준다. 어떤 `/dev/ttys*`도 이름으로 열지 못한다. `/dev/tty`는 자기 터미널만 연다 |
+| 사용자의 다른 터미널을 읽거나 글자를 밀어 넣는다 | 장치에는 `file-ioctl`만 준다. 어떤 터미널도 이름으로 열지 못한다 |
 | 비밀번호를 받아 낸다 | 막지 못한다. 늘 보이는 줄로 말한다 |
-| 출력을 쏟아붓는다 | 속도, 줄 수, 답의 간격 |
+| 출력을 쏟아붓는다 | 줄 수와 답의 간격. 읽는 일은 따로 된 thread다 |
 | 세션보다 오래 산다 | 샌드박스마다 감시자가 있다(CP-08) |
 | 화면 해석기의 결함 | panic은 터미널만 끝낸다. `vt100`에는 `unsafe`가 없지만 그 아래 `vte`에는 있다(UTF-8 처리). **밖에서 안의 바이트를 읽는 자리라 검토에서 그 줄들을 읽는다** |
 
@@ -813,7 +822,7 @@ pub struct Run { pub text: Text, pub ink: u8, pub paper: u8, pub style: u8 }
 | `cp23_terminal_has_more_rights_than_the_agent` (탈출 시험을 여기서 한 번 더) | sandbox |
 | `cp23_terminal_draws_outside_its_place` (escape 모음, property) | boundary, tui, gui |
 | `cp23_key_is_typed_twice_or_out_of_order` | boundary |
-| `cp08_terminal_outlives_its_session` | session |
+| `cp08_terminal_outlives_its_session` (출력을 쏟아붓는 중에도) | session |
 | `cp13_key_for_the_terminal_answers_an_approval` | tui, gui |
 | `cp04_agent_reads_the_terminal_of_the_user` | session |
 | `budget_terminal_flood_holds_up_the_session` | session |
@@ -824,7 +833,7 @@ pub struct Run { pub text: Text, pub ink: u8, pub paper: u8, pub style: u8 }
 
 ### 파일
 
-새로: `crates/{boundary,protocol}/src/terminal.rs`, `apps/{tui,gui}/src/pages/terminal/`. 고침: `sandbox`의 `profile.rs`(위의 두 규칙), `start.rs`(장치를 받는 `spawn`. 이 샌드박스의 검사는 `/dev/tty`가 막히는지 대신 다른 터미널이 막히는지 본다), `os.rs`, `RuleGroup` 하나. 크기 L. Linux는 `m7/linux` 뒤에 따로 시험한다. 거기서는 `TIOCSTI`를 seccomp이 막아야 한다.
+새로: `crates/{boundary,protocol}/src/terminal.rs`, `apps/{tui,gui}/src/pages/terminal/`. 고침: `sandbox`의 `profile.rs`(위의 규칙), `start.rs`(장치를 받는 `spawn`), `os.rs`, `RuleGroup` 하나. 크기 L. Linux는 `m7/linux` 뒤에 따로 시험한다. 거기서는 `TIOCSTI`를 seccomp이 막아야 한다.
 
 ---
 
