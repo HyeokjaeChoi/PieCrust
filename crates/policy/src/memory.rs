@@ -160,6 +160,8 @@ mod tests {
         }
         assert_eq!(room(&kept), 0);
         assert_eq!(add(&mut kept, entry("b", "1")), Err(Refused::Full));
+        // The user is told what to do about it.
+        assert!(Refused::Full.words().contains("지우고 다시 저장하세요"));
         // What is there already takes no room.
         let first = kept.first().map(|kept| kept.text.clone()).unwrap();
         assert_eq!(add(&mut kept, entry(&first, "1")), Ok(false));
