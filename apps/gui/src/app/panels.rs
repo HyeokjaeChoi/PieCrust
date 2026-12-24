@@ -109,6 +109,7 @@ impl Beside {
             Found::Git(found) => self.git.arrived(found),
             Found::Instructions(found) => self.guidance.0 = Some(found),
             Found::Commands(found) => self.jobs.arrived(found),
+            Found::Review(found) => self.changes.reviewed(found),
         }
     }
 }

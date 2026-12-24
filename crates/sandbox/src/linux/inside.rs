@@ -30,7 +30,7 @@ use piecrust_policy::launch::Outcome;
 
 use super::relay;
 use crate::process_tree::system::host;
-use crate::{Settle, os, reader};
+use crate::{Settle, os, reader, writer};
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
 const MISUSED: u8 = 78;
@@ -64,12 +64,13 @@ pub fn inside() -> ExitCode {
                 .unwrap_or(Ok(complain(USAGE)))
                 .unwrap_or(ExitCode::FAILURE)
         }
+        [mode] if *mode == "put" => writer::write().unwrap_or(ExitCode::FAILURE),
         _ => complain(USAGE),
     }
 }
 
 const USAGE: &str = "usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports> | \
-                     read folders <path>... | read file <path> | \
+                     read folders <path>... | read file <path> | read whole <path> | put | \
                      host <lifeline> <program> <name> <argument>...";
 
 fn complain(message: &str) -> ExitCode {

@@ -209,7 +209,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.write("/");
     ui.press(Key::Down);
     ui.press(Key::Enter);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     // The panel has the keyboard now.
     ui.click("textbox", "메시지");
     ui.write("/압축");

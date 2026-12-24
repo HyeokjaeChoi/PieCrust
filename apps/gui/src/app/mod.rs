@@ -12,6 +12,7 @@ pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::review::Review;
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
     State, Update,
@@ -261,7 +262,13 @@ impl App {
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
-            Update::Found(_, found) => self.beside.arrived(found),
+            Update::Found(ask, found) => {
+                self.beside.arrived(found);
+                // The workspace is another one now.
+                if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
+                    self.read_again();
+                }
+            }
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
@@ -423,6 +430,13 @@ impl App {
             Request::Mention(file) => {
                 self.chat.mention(&file);
                 // Where the panel is beside the conversation, it stays.
+                if self.layout.covers() {
+                    self.go_back(tx);
+                }
+                chat::focus(tx);
+            }
+            Request::Compose(message) => {
+                self.chat.returned(&message);
                 if self.layout.covers() {
                     self.go_back(tx);
                 }

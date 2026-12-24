@@ -596,7 +596,7 @@ fn apart(track: &str) -> Option<(u32, u32)> {
 }
 
 /// One line for a screen: what would begin another one shows as `␊`.
-fn line(words: &str) -> Text {
+pub(super) fn line(words: &str) -> Text {
     cut(words, LINE)
 }
 

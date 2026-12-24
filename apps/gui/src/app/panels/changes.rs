@@ -1,4 +1,5 @@
 use piecrust_client::Ask;
+use piecrust_client::review::Review;
 
 use super::{Panel, Side};
 use crate::app::App;
@@ -25,6 +26,10 @@ pub(super) const PANEL: Panel = Panel {
     read: |app| {
         if app.look(Ask::Changes) {
             app.beside.changes.asked();
+            // The icon needs only the count of files.
+            if app.layout.shows(&PANEL) {
+                app.look(Ask::Review(Review::Discarded));
+            }
         }
     },
     focus: diff::focus,

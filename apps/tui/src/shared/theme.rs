@@ -25,6 +25,8 @@ pub(crate) const BAD: Style = Style::new().fg(Color::Red).add_modifier(Modifier:
 pub(crate) const ADDED: Style = GOOD;
 pub(crate) const REMOVED: Style = BAD;
 pub(crate) const HUNK: Style = ACCENT;
+/// The line of the diff that the keys are about.
+pub(crate) const CURSOR: Style = Style::new().add_modifier(Modifier::UNDERLINED);
 
 /// What PieCrust itself says in the conversation. It starts in the first column, where nothing
 /// from the session can be.

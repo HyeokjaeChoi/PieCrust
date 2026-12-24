@@ -29,7 +29,7 @@ const CRATES = {
     deps: ['piecrust-policy', 'flate2', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],
     dev: ['rcgen', 'proptest'],
   },
-  'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
+  'piecrust-sandbox': { deps: ['piecrust-policy', 'libc', 'rustix'], dev: [] },
   'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'rune', 'rune-kit', 'rune-markdown', 'serde_json'], dev: ['piecrust-testkit'] },
   'piecrust-headless': { deps: ['piecrust-client', 'piecrust-core', 'serde_json', 'signal-hook'], dev: [] },
   'piecrust-tui': {

@@ -154,8 +154,9 @@ fn lend(store: &Path, options: &mut Options) {
     }
 }
 
-/// Shows a workspace that nobody can write, and closes in it what a session does not see. That goes
-/// by what lies there now: a session that runs beside this can move only what it sees anyway,
+/// Shows a workspace, and closes in it what a session does not see. Only where `writable` is set
+/// can anything be written, and then nothing that a session may not change. That goes by what lies
+/// there now: a session that runs beside this can move only what it sees anyway,
 /// because what is closed for it has to stay in its place.
 ///
 /// `git_dir` is where the [`cover`] of the repositories goes. Without it they are closed.
@@ -163,11 +164,19 @@ fn show_work(
     work: &Work<'_>,
     root: &Path,
     git_dir: Option<&Path>,
+    writable: bool,
     options: &mut Options,
 ) -> io::Result<()> {
     let mut found = Found::default();
     scan(root, true, true, &mut found).map_err(|refusal| io::Error::other(refusal.to_string()))?;
-    options.bind_read_only(root, root);
+    if writable {
+        options.bind(root, root);
+        for path in &found.fixed {
+            options.bind_read_only(path, path);
+        }
+    } else {
+        options.bind_read_only(root, root);
+    }
     let entry = root.join(".git");
     if entry.symlink_metadata().is_ok_and(|it| !it.is_symlink()) {
         options.hide(&entry);
@@ -225,10 +234,25 @@ pub fn read_files(
 ) -> io::Result<Running> {
     let (root, helper) = (resolved(work.root)?, resolved(helper)?);
     let mut options = only_reading(&[&helper]);
-    show_work(work, Path::new(&root), None, &mut options)?;
+    show_work(work, Path::new(&root), None, false, &mut options)?;
     let mut words = vec![OsStr::new("read")];
     words.extend(arguments.iter().map(OsStr::new));
     let options = options.finish(Path::new(&root));
+    launch(&options, &[], &helper, OsStr::new(&helper), &words, &[])
+}
+
+/// Changes files of a workspace, in a sandbox that holds [`Work`] and nothing else of the user's,
+/// and there only that workspace can be written. What goes over its pipes is described in
+/// `writer.rs`; one start takes several files. Handle it as [`read_repository`].
+///
+/// A mount covers what is there and cannot forbid a name, so the program refuses by itself to make
+/// a `.git` or a `.env` file.
+pub fn write_files(work: &Work<'_>, _developer_dir: &Path, helper: &Path) -> io::Result<Running> {
+    let (root, helper) = (resolved(work.root)?, resolved(helper)?);
+    let mut options = only_reading(&[&helper]);
+    show_work(work, Path::new(&root), None, true, &mut options)?;
+    let options = options.finish(Path::new(&root));
+    let words = [OsStr::new("put")];
     launch(&options, &[], &helper, OsStr::new(&helper), &words, &[])
 }
 
@@ -248,7 +272,7 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
     if let Some(work) = &reading.work {
         directory = resolved(work.root)?;
         let git_dir = work.repositories.then_some(reading.git_dir);
-        show_work(work, Path::new(&directory), git_dir, &mut options)?;
+        show_work(work, Path::new(&directory), git_dir, false, &mut options)?;
     }
     // The first is the repository's own.
     for (index, store) in reading.stores.iter().enumerate() {

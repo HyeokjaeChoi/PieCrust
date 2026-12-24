@@ -120,7 +120,7 @@ impl Commits {
 
 impl Session {
     /// Makes the git directory of a look, for as long as it takes.
-    fn begin_look(&self) -> Result<Staging, String> {
+    pub(super) fn begin_look(&self) -> Result<Staging, String> {
         let look = Staging(self.session_dir.join(LOOK));
         DirBuilder::new()
             .mode(0o700)
@@ -196,6 +196,9 @@ impl Session {
             // It reads longer files whole, to say only that they are different.
             "-c",
             "core.bigFileThreshold=16m",
+            // Enough of an object's name to tell a discard what was shown.
+            "-c",
+            "core.abbrev=20",
             "diff",
             "--no-color",
             "--no-ext-diff",

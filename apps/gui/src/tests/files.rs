@@ -34,7 +34,7 @@ impl Ui {
         let sent = self.sent().into_iter();
         let ask = |command| match command {
             // A run and a session show other things too.
-            Command::Ask(ask) if ask != Ask::Changes => Some(ask),
+            Command::Ask(ask) if !matches!(ask, Ask::Changes | Ask::Review(_)) => Some(ask),
             _ => None,
         };
         let asks: Vec<Ask> = sent.filter_map(ask).collect();

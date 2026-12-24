@@ -88,6 +88,8 @@ pub(crate) enum Request {
     Proceed(&'static str),
     /// Plan mode off, and this into the input for the user to change.
     Edit(String),
+    /// This into the input, behind what is there, and go there.
+    Compose(String),
     /// Back to the conversation.
     Leave,
     /// Answer the question on the screen.

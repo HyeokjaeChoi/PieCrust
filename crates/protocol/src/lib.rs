@@ -59,6 +59,7 @@ pub mod instructions;
 pub mod jobs;
 mod kept;
 mod places;
+pub mod review;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};

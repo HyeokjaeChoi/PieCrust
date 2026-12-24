@@ -4,6 +4,7 @@ use crossterm::event::KeyEvent;
 use piecrust_client::Changes;
 use piecrust_core::Text;
 
+use super::review::Review;
 use crate::shared::text::width;
 use crate::shared::{Reply, keys};
 
@@ -47,6 +48,9 @@ pub(super) struct Diff {
     pub(super) added: usize,
     pub(super) removed: usize,
     pub(super) top: usize,
+    /// The line that the keys of a review are about.
+    pub(super) cursor: usize,
+    pub(super) review: Review,
     /// Columns that are scrolled out on the left.
     pub(super) left: usize,
     pub(super) height: usize,
@@ -72,6 +76,8 @@ impl Diff {
             .map(|(at, _)| at)
             .collect();
         self.found = Some(found);
+        self.read_again();
+        self.cursor = self.cursor.min(self.lines.len().saturating_sub(1));
         self.top = top.min(self.last_top());
         self.left = left;
     }
@@ -111,32 +117,40 @@ impl Diff {
     }
 
     pub(super) fn press(&mut self, key: &KeyEvent) -> Reply {
+        if let Some(reply) = self.review_key(key) {
+            return reply;
+        }
         let page = self.height.saturating_sub(1).max(1);
-        let (mut top, mut left) = (self.top, self.left);
-        if keys::UP.is(key) {
-            top = top.saturating_sub(1);
-        } else if keys::DOWN.is(key) {
-            top += 1;
+        let (mut top, mut left, mut cursor) = (self.top, self.left, self.cursor);
+        let end = self.lines.len().saturating_sub(1);
+        // A jump puts its line at the top, and the cursor on it.
+        let mut jumped = None;
+        if keys::UP.is(key) || keys::SELECT_UP.is(key) {
+            cursor = cursor.saturating_sub(1);
+            top = top.min(cursor);
+        } else if keys::DOWN.is(key) || keys::SELECT_DOWN.is(key) {
+            cursor = (cursor + 1).min(end);
+            top = top.max((cursor + 1).saturating_sub(self.height.max(1)));
         } else if keys::PAGE_UP.is(key) {
             top = top.saturating_sub(page);
+            cursor = cursor.saturating_sub(page);
         } else if keys::PAGE_DOWN.is(key) {
             top += page;
+            cursor = (cursor + page).min(end);
         } else if keys::TOP.is(key) || keys::HOME.is(key) {
-            (top, left) = (0, 0);
+            (top, left, cursor) = (0, 0, 0);
         } else if keys::BOTTOM.is(key) || keys::END.is(key) {
-            top = self.last_top();
+            (top, cursor) = (self.last_top(), end);
         } else if keys::NEXT_FILE.is(key) {
-            let next = self.files.iter().find(|at| **at > top);
-            top = next.copied().unwrap_or(top);
+            jumped = self.files.iter().find(|at| **at > cursor).copied();
         } else if keys::PREVIOUS_FILE.is(key) {
-            let previous = self.files.iter().rev().find(|at| **at < top);
-            top = previous.copied().unwrap_or(0);
+            let previous = self.files.iter().rev().find(|at| **at < cursor);
+            jumped = Some(previous.copied().unwrap_or(0));
         } else if keys::NEXT_HUNK.is(key) {
-            let mut below = self.hunks().filter(|at| *at > top);
-            top = below.next().unwrap_or(top);
+            jumped = self.hunks().find(|at| *at > cursor);
         } else if keys::PREVIOUS_HUNK.is(key) {
-            let above = self.hunks().filter(|at| *at < top);
-            top = above.last().unwrap_or(0);
+            let above = self.hunks().filter(|at| *at < cursor);
+            jumped = Some(above.last().unwrap_or(0));
         } else if keys::LEFT.is(key) {
             left = left.saturating_sub(STEP);
         } else if keys::RIGHT.is(key) {
@@ -144,15 +158,18 @@ impl Diff {
         } else {
             return Reply::Nothing;
         }
+        if let Some(at) = jumped {
+            (top, cursor) = (at, at);
+        }
         // The last file may be shorter than the screen and must still reach the top.
         let last_file = self.files.last().copied().unwrap_or(0);
         top = top.min(self.last_top().max(last_file));
-        let moved = (top, left) != (self.top, self.left);
-        (self.top, self.left) = (top, left);
+        let moved = (top, left, cursor) != (self.top, self.left, self.cursor);
+        (self.top, self.left, self.cursor) = (top, left, cursor);
         Reply::redraw_if(moved)
     }
 
-    fn hunks(&self) -> impl Iterator<Item = usize> {
+    pub(super) fn hunks(&self) -> impl Iterator<Item = usize> {
         let lines = self.lines.iter().enumerate();
         lines
             .filter(|(_, line)| line.kind == Kind::Hunk && !line.continued)
