@@ -69,22 +69,20 @@ impl Files {
     }
 }
 
-/// Never made on this system.
-#[derive(Debug)]
 /// Never made without a sandbox.
-#[cfg(not(unix))]
 #[derive(Debug, Clone)]
 pub struct Attachments {
     never: Infallible,
 }
 
-#[cfg(not(unix))]
 impl Attachments {
     pub fn keep(&self, _name: &str, _bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
         match self.never {}
     }
 }
 
+/// Never made on this system.
+#[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
