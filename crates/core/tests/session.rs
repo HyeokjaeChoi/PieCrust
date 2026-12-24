@@ -422,8 +422,12 @@ fn cp08_command_of_the_user_cannot_be_stopped_or_is_never_closed() {
     assert!(session.shell_runs());
     let stopped = step(&mut session, Event::Abort);
     assert_eq!(stopped, [Effect::SendAbort, Effect::SendAbortShell]);
+    // pi may have dropped the first one, when it came before the command had started.
+    assert_eq!(
+        step(&mut session, Event::AbortConfirmed),
+        [Effect::SendAbortShell]
+    );
     step(&mut session, done(false, true));
-    step(&mut session, Event::AbortConfirmed);
     assert_eq!((session.turn(), session.works()), (Turn::Idle, false));
     assert_eq!(lines(&session), ["tool Cut ! make -> out"]);
 

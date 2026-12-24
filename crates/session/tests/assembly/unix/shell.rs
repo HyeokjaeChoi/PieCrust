@@ -35,10 +35,11 @@ pub(crate) fn cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_th
     let told = asked["messages"].to_string();
     check(told.contains("typed-42"), "told to the model", &told)?;
 
-    // One that does not end is stopped.
+    // One that does not end is stopped, also by a stop that follows it at once: both can reach
+    // pi before it has started the command.
     ui.send(Command::Shell("sleep 60; echo late".to_owned()))?;
-    ui.until(|session| session.works())?;
     ui.send(Command::Abort(ui.session.run()))?;
+    ui.until(|session| session.works())?;
     ui.until(|session| session.turn() == Turn::Idle && !session.works())?;
     let last = outputs(&ui.session).pop().ok_or("no output")?;
     check(!last.contains("late"), "stopped", &last)?;

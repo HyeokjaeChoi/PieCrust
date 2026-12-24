@@ -322,6 +322,10 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::AbortConfirmed => {
             session.aborts = session.aborts.saturating_sub(1);
             session.come_to_rest();
+            // pi may read the first one before it has started the command, and then drops it.
+            if session.shell.is_some() {
+                return vec![Effect::SendAbortShell];
+            }
         }
         Event::RunStarted => match session.turn {
             Turn::Idle | Turn::Waiting => session.turn = Turn::Running,
