@@ -8,7 +8,6 @@ use std::sync::Arc;
 use piecrust_core::Text;
 use piecrust_policy::mcp::{Place, Servers};
 use piecrust_protocol::mcp;
-use serde_json::{Map, Value, json};
 
 /// The name of the file of the servers in [`Start::state_dir`](crate::Start::state_dir).
 pub const MCP_FILE: &str = "mcp.toml";
@@ -31,7 +30,10 @@ pub(crate) struct Mcp {
 
 impl Mcp {
     /// The `mcp.json` of pi, with the servers that run inside. `None` if there are none.
+    #[cfg(unix)] // where a session starts
     pub(crate) fn config(&self) -> Option<String> {
+        use serde_json::{Map, Value, json};
+
         let inside = self.servers.iter().filter_map(|(name, place)| {
             let Place::Inside { command } = place else {
                 return None;
