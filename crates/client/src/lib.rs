@@ -54,6 +54,7 @@ mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+mod mcp;
 pub mod memory;
 mod naming;
 #[cfg(unix)]
@@ -73,12 +74,15 @@ pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
 pub use layout::LayoutFile;
+pub use mcp::{
+    COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
+};
 pub use naming::{Named, Naming};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
-    jobs, review,
+    jobs, mcp::Mcp, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 pub use reviewing::{

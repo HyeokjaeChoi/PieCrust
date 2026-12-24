@@ -16,6 +16,7 @@ use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
 use piecrust_protocol::jobs::{Commands, Job, State};
+use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::{
@@ -338,6 +339,55 @@ fn session() -> Session {
     });
     events.extend(reports().into_iter().map(Event::Reported));
     after(&events)
+}
+
+/// Every place of a server, and every state of a remote one and of its token.
+fn servers() -> Mcp {
+    let server = |name, place| mcp::Server {
+        name: Text::new(name),
+        place,
+    };
+    let remote = |token, state| {
+        let tool = mcp::Tool {
+            name: Text::new("get"),
+            about: Text::new("읽는다"),
+            asks: false,
+            sent: 2,
+        };
+        mcp::Place::Remote(Box::new(mcp::Remote {
+            address: Text::new("https://a.example/mcp"),
+            token,
+            state,
+            tools: vec![tool],
+            left_out: 1,
+        }))
+    };
+    let account = Text::new("mcp https://a.example/mcp");
+    let why = Text::new("503");
+    let command = vec![Text::new("/bin/docs")];
+    Mcp {
+        file: Text::new("~/mcp.toml"),
+        servers: vec![
+            server("docs", mcp::Place::Inside { command }),
+            server("a", remote(mcp::Token::NotUsed, mcp::State::NotCalled)),
+            server(
+                "b",
+                remote(mcp::Token::NotRead, mcp::State::Works { at: 1 }),
+            ),
+            server(
+                "c",
+                remote(
+                    mcp::Token::Missing { account },
+                    mcp::State::TokenRefused { at: 2 },
+                ),
+            ),
+            server(
+                "d",
+                remote(mcp::Token::Stored, mcp::State::Failed { why, at: 3 }),
+            ),
+        ],
+        not_read: vec![Text::new(".mcp.json")],
+    }
 }
 
 fn environment() -> Environment {
@@ -674,6 +724,7 @@ fn cp11_message_changes_without_a_new_version() {
             answer: None,
         },
         ToSession::Shell("ls 가".into()),
+        ToSession::Ask(Ask::Mcp),
     ];
     let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
@@ -731,6 +782,8 @@ fn cp11_message_changes_without_a_new_version() {
     let asked = Ask::Memory(Remember::List);
     to_ui.push(found(asked.clone(), Found::Memory(Ok(memory()))));
     to_ui.push(failed(asked));
+    to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
+    to_ui.push(failed(Ask::Mcp));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -739,7 +792,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
             ToSession::Reply { .. } | ToSession::Shell(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
-            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
             ToSession::Ask(Ask::Review(_) | Ask::Memory(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
@@ -752,7 +805,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
-                Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
                 Found::Review(_) | Found::Memory(_) => {}
             },

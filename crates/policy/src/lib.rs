@@ -10,6 +10,7 @@ pub mod git;
 pub mod host_command;
 pub mod launch;
 pub mod llm;
+pub mod mcp;
 pub mod memory;
 pub mod path;
 pub mod push;

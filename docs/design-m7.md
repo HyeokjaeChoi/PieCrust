@@ -134,20 +134,22 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 
 | 물음 | 결과 |
 |---|---|
-| `--no-extensions --extension builtin:mcp`로 내장 MCP만 켜지나 | 켜진다 |
+| `--no-extensions`에서 PieCrust의 확장이 `createMcpExtension`을 부르면 | 내장 MCP만 켜진다. `createTransport`를 주면 pi가 그 transport로 서버를 띄운다 |
 | 읽기 전용 `agent/`를 견디나 | 견딘다. 안에서 `mcp.json`을 고치거나 옮기는 것은 `Operation not permitted` |
 | 저장소의 `.pi/mcp.json`은 | `--no-approve`에서 무시된다. 심어 둔 명령이 돌지 않았다 |
 | MCP 도구가 든 LLM 요청이 `policy::llm`을 지나나 | 지난다(`exposure: "direct"`). pi가 더하는 `__pi_deferred_placeholder__`도 |
 | 도는 중에 중단하면 | 그 전부터 있던 서버는 산다. 부르던 호출만 `MCP request aborted` |
 | 쉬는 중에 중단하면(`Settle::All`) | 서버가 죽고, 다음 호출에 pi가 새로 띄운다 |
 | 서버가 스스로 죽으면 | 그 호출은 `MCP connection closed`, 다음 호출에 새로 띄운다 |
-| 상태를 어떻게 읽나 | 확장이 `pi.getAllTools()`의 `mcp__<서버>__<도구>`를 센다. `setStatus`로 1초 안에 밖에 온다. 까닭은 시작할 때 한 번 pi의 `notify`로 대화에 뜬다 |
+| 상태를 어떻게 읽나 | pi는 확장에 상태를 주지 않는다. 확장이 준 transport의 시작, `initialize`와 `tools/list`의 답, 닫힘을 본다 |
 | 없는 프로그램과 못 읽는 프로그램 | 둘 다 `spawn EPERM`이다. 샌드박스 안에서는 구별되지 않는다 |
 
 ### 사용자가 보는 것
 
-- 레일의 `MCP`(⇧⌘K), TUI는 `/MCP`. 서버마다 이름, `샌드박스 안`, 명령, 도구 수.
-- 도구 수는 세로줄 뒤에 "샌드박스 안의 보고"로. 하나도 없으면 "도구가 없습니다. 까닭은 대화의 알림에 있습니다. 프로그램이 `read_paths`에 있는지 보세요."
+- 레일의 `MCP 서버`(⇧⌘K), TUI는 `/MCP`. 설정 파일의 경로와 그 옆에 "command에 적은 글은 모두 샌드박스 안에서 읽힙니다".
+- 서버마다 이름, `샌드박스 안`, 명령, 상태(시작하는 중, 실행 중과 도구 수, 꺼짐, 시작하지 못함)를 "샌드박스 안의 보고"로. 도구의 이름과 설명(300자까지). 시작하지 못했거나 꺼진 서버는 오류와 stderr의 마지막 20줄.
+- 첫 `tools/list`가 실패하면 그 세션에는 그 서버의 도구가 없다. 그렇게 말하고 `read_paths`를 보라고 한다.
+- 도구의 `inputSchema`에 든 글은 모델이 읽지만 패널은 보이지 않는다. 패널이 그렇게 말한다.
 - 설정이 없으면: "MCP 서버가 없습니다. 이 파일에 적으면 다음 세션부터 씁니다"와 `mcp.toml`의 경로(홈은 `~`). 실행 환경 패널은 PieCrust의 폴더를 보이지 않지만(CP-15) 여기서는 사용자가 만들 파일이라 보인다.
 - 저장소에 `.mcp.json`, `.pi/mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`이 있으면: "이 폴더에 MCP 설정이 있습니다. PieCrust는 읽지 않습니다." 버튼은 없다. 있는지만 보고(링크를 따르지 않는다) 내용은 읽지 않는다.
 - pi의 `/mcp`는 메뉴에서 뺀다. 이름이 같으면 PieCrust의 것이 이긴다.
@@ -168,24 +170,28 @@ allow = ["get_issue", "list_issues"]
 
 | 필드 | 규칙 |
 |---|---|
-| 이름 | `[a-z0-9-]{1,32}`. pi가 `-`와 `_`를 같게 보고 `__`로 이름을 나누므로 `_`는 받지 않는다. 16개까지 |
-| `command` | 문자열 1~64개, 하나에 4 KiB. shell은 없다. 환경이 필요하면 `/usr/bin/env A=b 프로그램` |
+| 이름 | `[a-z0-9]+(-[a-z0-9]+)*`, 32자까지. pi가 `-`와 `_`를 같게 보고 `__`로 이름을 나누므로 `_`, `--`, 양 끝의 `-`는 받지 않는다. 16개까지 |
+| `command` | 문자열 1~64개, 하나에 4 KiB. shell은 없다. 환경이 필요하면 `/usr/bin/env A=b 프로그램`(여기 적은 글도 안에서 읽힌다). `~`로 시작하는 항목은 거부한다: pi가 샌드박스의 홈으로 바꾼다 |
 | `url` | 3절 |
 | `command`와 `url` | 정확히 하나 |
-| `env`, `headers`와 그 밖의 key | 오류. "비밀은 샌드박스에 넣지 않습니다"라고 말한다 |
+| `env`, `headers`와 그 밖의 key | 오류. "비밀은 샌드박스에 넣지 않습니다"와 "command에 적은 글도 안에서 모두 읽힙니다"라고 말한다 |
 
-밖이 `agent/mcp.json`을 만든다: `{"mcpServers":{"docs":{"command":…,"args":[…],"exposure":"direct"}}}`. pi가 값을 푸는 자리는 `env`와 `headers`뿐이라 `${…}`를 따로 막을 것이 없다. 서버가 하나라도 있을 때만 `--extension builtin:mcp`를 준다.
+밖이 `agent/mcp.json`을 만든다: `{"mcpServers":{"docs":{"command":…,"args":[…],"exposure":"direct"}}}`. pi가 값을 푸는 자리는 `env`와 `headers`뿐이라 `${…}`를 따로 막을 것이 없다. 로컬 서버가 하나도 없으면 이 파일을 쓰지 않고, 확장은 아무것도 하지 않는다. pi의 시작 인수는 바뀌지 않는다.
 
 ### 데이터
 
 ```rust
 // protocol/src/mcp.rs — Ask::Mcp, Found::Mcp(Result<Box<Mcp>, Text>)
-pub struct Mcp { pub file: Text, pub servers: Vec<Server>, pub not_read: Vec<FilePath> }
+pub struct Mcp { pub file: Text, pub servers: Vec<Server>, pub not_read: Vec<Text> }
 pub struct Server { pub name: Text, pub place: Place }
 pub enum Place { Inside { command: Vec<Text> }, Remote(Box<Remote>) } // Remote는 3절
 ```
 
-`Sourced`는 `Outside`다. 도구 수는 여기 없고 `Status::note("piecrust.mcp")`에서 읽는다: `{"docs":3}`. UI는 밖이 아는 이름의 것만 쓴다(`piecrust_client::tools_inside`). 확장은 1초마다 세고 달라졌을 때만 보낸다. 타이머는 `unref`한다.
+`Sourced`는 `Outside`다. 안의 상태는 여기 없고 서버마다의 note `piecrust.mcp.<서버>`에서 읽는다: `{"state","error","output","tools":[[이름, 설명]],"more"}`, 14,000바이트 안(넘는 도구는 `more`에 센다). note는 한 세션에 32개까지다. UI는 밖이 아는 이름의 것만 쓰고 글을 다시 다듬는다(`piecrust_client::mcp_servers`).
+
+### 안의 확장
+
+`mcp-tools`는 `agent/mcp.json`이 있을 때만 `createMcpExtension`을 부르고, pi가 쓰는 것과 같은 `StdioTransport`를 만들어 감싼다. 이 class는 패키지 이름으로 가져올 수 없어 pi의 `cli.js` 옆의 `pi-mcp`에서 읽는다. pi의 판을 올려 자리가 바뀌면 session 시험이 실패한다.
 
 ### 위협
 
@@ -193,30 +199,32 @@ pub enum Place { Inside { command: Vec<Text> }, Remote(Box<Remote>) } // Remote�
 |---|---|
 | 저장소가 서버를 띄운다 | 저장소의 설정은 읽지 않는다. `agent/mcp.json`은 읽기 전용이다 |
 | 서버가 밖을 건드린다 | pi의 자식이라 같은 샌드박스, 같은 proxy, 같은 종료다 |
-| 서버가 비밀을 원한다 | 줄 자리가 없다. 원격 HTTP를 권한다 |
-| 도구 수나 이름을 위조한다 | 안의 보고라고 적고, 밖이 아는 이름만 쓴다 |
+| 서버가 비밀을 원한다 | 줄 key가 없다. 원격 HTTP를 권한다. `command`에 적으면 안에서 읽힌다고 말한다 |
+| 상태나 도구를 위조한다 | 안의 보고라고 적고, 밖이 아는 이름만 쓴다 |
 | 도구 설명이 모델을 조종한다 | 막지 못한다. 조종된 모델이 할 수 있는 일은 그대로다 |
 
 ### Critical path
 
-**CP-18** 사용자가 `mcp.toml`에 적은 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. 이 파일에는 비밀을 적을 자리가 없다.
+**CP-18** 사용자가 `mcp.toml`에 적은 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다.
 
 | 테스트 | crate |
 |---|---|
 | `cp18_server_of_the_repository_starts` | session |
 | `cp18_local_server_runs_outside_the_sandbox` | session |
 | `cp18_sandbox_changes_the_servers` | session |
-| `cp18_unreadable_configuration_starts_a_session` | policy, session |
+| `cp18_session_starts_with_an_unreadable_configuration` | session |
+| `cp18_unreadable_configuration_starts_a_session` | policy |
 | `cp18_secret_has_a_place_in_the_configuration` (`env`, `headers`, `token = "…"`) | policy |
 | `cp08_local_server_outlives_its_session` | session |
+| `cp12_panel_of_the_servers_shows_another_state_than_theirs` | session |
 
 ### 뺀 것
 
-모든 폴더에 쓰는 전역 목록, 세션 중에 켜고 끄기, `env`, 제한 시간 설정(pi의 60초), 서버별 상태(연결됨/끊김: pi가 확장에 주지 않는다), `codemode`와 `deferred`(호출이 script 속에 숨는다), 저장소 설정을 가져오는 버튼.
+모든 폴더에 쓰는 전역 목록, 세션 중에 켜고 끄기와 다시 시작, `env`, 제한 시간 설정(pi의 60초), `codemode`와 `deferred`(호출이 script 속에 숨는다), 저장소 설정을 가져오는 버튼.
 
 ### 파일
 
-새로: `crates/policy/src/mcp.rs`, `crates/boundary/src/mcp.rs`, `crates/protocol/src/mcp.rs`, `packages/pi-extension/src/features/mcp-tools/index.ts`, `apps/{tui,gui}/src/pages/mcp/`. 한두 줄: 1절과 같은 자리와 `lib.rs`의 `Refusal::Mcp`.
+새로: `crates/policy/src/mcp.rs`, `crates/boundary/src/mcp.rs`, `crates/protocol/src/mcp.rs`, `crates/client/src/mcp.rs`, `packages/pi-extension/src/features/mcp-tools/index.ts`, `apps/{tui,gui}/src/pages/mcp/`. 한두 줄: 1절과 같은 자리와 `lib.rs`의 `Refusal::Mcp`.
 
 ---
 

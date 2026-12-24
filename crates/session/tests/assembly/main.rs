@@ -14,5 +14,16 @@ fn main() -> std::process::ExitCode {
     #[cfg(unix)]
     return unix::main();
     #[cfg(not(unix))]
-    std::process::ExitCode::SUCCESS
+    return nothing_to_run();
+}
+
+/// Nothing is listed here, so a run that names a test has not run it.
+#[cfg(not(unix))]
+fn nothing_to_run() -> std::process::ExitCode {
+    use std::io::Write as _;
+    if std::env::args().all(|argument| argument != "--exact") {
+        return std::process::ExitCode::SUCCESS;
+    }
+    drop(writeln!(std::io::stderr(), "no such test"));
+    std::process::ExitCode::FAILURE
 }
