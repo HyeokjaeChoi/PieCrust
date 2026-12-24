@@ -57,12 +57,6 @@ pub(crate) const MENU: &[Entry] = &[
         does: Does::Go(Place::Dictate),
     },
     Entry {
-        names: ["받기", "get-voice-model"],
-        key: None,
-        about: "받아쓰기에 없는 음성 모델 받기 (macOS)",
-        does: Does::Go(Place::VoiceModel),
-    },
-    Entry {
         names: ["실행", "run"],
         key: None,
         about: "!명령: 샌드박스 안에서 바로 실행",

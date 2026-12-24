@@ -54,6 +54,17 @@ fn issue_73_dictated_words_are_sent_or_cannot_be_taken_back() {
     ui.until("▸ cargo 테스트를 돌려 줘");
     assert_eq!(ui.sent(), []);
     ui.ctrl('z');
+    // There is nothing to fetch, and asking for it sends nothing either.
+    ui.ctrl('c');
+    ui.write("/받아쓰기 받기");
+    ui.key(KeyCode::Enter, NONE);
+    assert!(
+        ui.screen().contains("받을 음성 모델이 없습니다"),
+        "{}",
+        ui.screen()
+    );
+    ui.ctrl('c');
+    ui.write("cargo");
     assert!(ui.screen().contains("▸ cargo"));
     assert!(!ui.screen().contains("돌려"), "{}", ui.screen());
     assert_eq!(ui.sent(), []);

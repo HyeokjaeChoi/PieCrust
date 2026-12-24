@@ -107,7 +107,10 @@ impl Chat {
                 .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
         }
         waiting.extend(attached(&self.tray, most.into()));
-        waiting.extend(self.voice.as_ref().and_then(Dictation::status));
+        waiting.extend(self.voice.as_ref().and_then(|voice| {
+            let get = voice.offers_install().then_some(". 받기: /받아쓰기 받기");
+            voice.status().map(|line| line + get.unwrap_or_default())
+        }));
         let above = usize::from(area.height).saturating_sub(input_rows + 1 + waiting.len());
         let transcript = Rect {
             width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),

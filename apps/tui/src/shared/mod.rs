@@ -22,8 +22,6 @@ pub(crate) enum Place {
     Find,
     /// Voice input, on or off.
     Dictate,
-    /// The speech model that voice input lacks.
-    VoiceModel,
 }
 
 /// What a page asks of the app after a key.

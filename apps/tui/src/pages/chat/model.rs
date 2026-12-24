@@ -201,11 +201,14 @@ impl Chat {
         }
     }
 
-    /// Only on the user's own wish: macOS fetches its speech model. Returns false if none is
-    /// lacking.
-    pub(crate) fn get_voice_model(&mut self) -> bool {
-        let voice = self.voice.as_mut().filter(|voice| voice.offers_install());
-        voice.map(Dictation::install).is_some()
+    /// Only on the user's own wish: macOS fetches its speech model.
+    fn get_voice_model(&mut self) -> Reply {
+        let Some(voice) = self.voice.as_mut().filter(|voice| voice.offers_install()) else {
+            return Reply::Say("받을 음성 모델이 없습니다. 먼저 /받아쓰기를 해 보세요");
+        };
+        voice.install();
+        self.clear_draft();
+        Reply::Redraw
     }
 
     pub(crate) fn is_dictating(&self) -> bool {
@@ -505,6 +508,13 @@ impl Chat {
         let files = !self.tray.files().is_empty();
         if self.draft.text().trim().is_empty() && !files {
             return Reply::Nothing;
+        }
+        // Not in the list of commands: the line of voice input names it when it is of use.
+        if matches!(
+            self.draft.text().trim_end(),
+            "/받아쓰기 받기" | "/dictate get"
+        ) {
+            return self.get_voice_model();
         }
         if let Some(path) = attached_path(self.draft.text()) {
             return Reply::Attach(path);

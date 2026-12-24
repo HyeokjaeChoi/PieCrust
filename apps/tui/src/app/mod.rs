@@ -710,10 +710,6 @@ impl App {
                 self.chat.dictate();
                 Page::Chat
             }
-            Place::VoiceModel if !self.chat.get_voice_model() => {
-                return self.say("받을 음성 모델이 없습니다. 먼저 /받아쓰기를 해 보세요");
-            }
-            Place::VoiceModel => Page::Chat,
             Place::End if self.has_ended() => return self.say("이미 끝난 세션입니다"),
             Place::End if self.link() == State::Attached => return self.ask(Question::End),
             Place::End => return self.say("연결된 세션이 없습니다"),
