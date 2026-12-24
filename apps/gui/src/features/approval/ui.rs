@@ -30,7 +30,7 @@ impl Approval {
 /// How far an action reaches. The words say it too.
 fn colors<'k>(what: &What, k: &'k Kit) -> &'k StateColors {
     match what {
-        What::Push { .. } => &k.c.warning,
+        What::Push { .. } | What::McpCall { .. } => &k.c.warning,
         What::Host { .. } => &k.c.info,
         What::Command { .. } => &k.c.danger,
     }

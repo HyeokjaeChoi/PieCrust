@@ -12,7 +12,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
-use piecrust_policy::mcp::{self, Servers};
+use piecrust_policy::domain::HostDenial;
+use piecrust_policy::mcp::{self, Address, Servers};
 use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
@@ -24,7 +25,7 @@ use tokio::time::timeout;
 
 #[cfg(target_os = "macos")]
 use crate::KEY_SERVICE;
-use crate::approvals::{self, Approvals, BringOut, Driver};
+use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
@@ -105,6 +106,9 @@ pub struct Started {
     /// What came of [`Commits::bring_out`] before each push that the user is asked about. Tell the
     /// user, like after a turn.
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    /// The calls that go out without a question. Put each line into the conversation and say so.
+    /// Nothing goes out before.
+    pub unasked: mpsc::Receiver<Unasked>,
     /// The repository uses git LFS, and git inside does not. Tell the user when it starts.
     pub uses_lfs: bool,
     /// What became of sessions whose processes were killed. Tell the user.
@@ -214,13 +218,45 @@ pub fn git_token(_kept: &Path) -> Result<Option<SecretString>, String> {
     let advice = format!(
         "Allow it there, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} from the Keychain"
     );
-    match security_framework::passwords::get_generic_password(KEY_SERVICE, GIT_ACCOUNT) {
-        Ok(token) => match String::from_utf8(token) {
-            Ok(token) => Ok(Some(token.into())),
-            Err(_) => Err(unread_token(&advice, "it is not text")),
+    in_keychain(GIT_ACCOUNT).map_err(|problem| unread_token(&advice, &problem))
+}
+
+/// The name of a token in the credential store. It has the whole address, so a token goes nowhere
+/// else after the user has changed the address in their configuration.
+pub(crate) fn mcp_account(address: &Address) -> String {
+    format!("mcp {address}")
+}
+
+/// The user's token for the MCP server at this address, or `None` if there is none. Only the
+/// session process calls this, once for each server, when something inside first asks for its
+/// tools. The error is for nobody but a log.
+#[cfg(target_os = "linux")]
+pub fn mcp_token(kept: &Path, address: &Address) -> Result<Option<SecretString>, String> {
+    match secret(kept, &mcp_account(address)) {
+        Ok(token) => Ok(Some(token)),
+        Err(NoSecret::NotThere(_)) => Ok(None),
+        Err(NoSecret::Unread(problem)) => Err(problem),
+    }
+}
+
+/// The user's token for the MCP server at this address, from the Keychain (ADR 0007), or `None` if
+/// there is none. The system may ask the user to allow it. Only the session process calls this,
+/// once for each server, when something inside first asks for its tools.
+#[cfg(target_os = "macos")]
+pub fn mcp_token(_kept: &Path, address: &Address) -> Result<Option<SecretString>, String> {
+    in_keychain(&mcp_account(address))
+}
+
+/// What the Keychain has under this account, `None` if nothing.
+#[cfg(target_os = "macos")]
+fn in_keychain(account: &str) -> Result<Option<SecretString>, String> {
+    match security_framework::passwords::get_generic_password(KEY_SERVICE, account) {
+        Ok(found) => match String::from_utf8(found) {
+            Ok(found) => Ok(Some(found.into())),
+            Err(_) => Err("it is not text".to_owned()),
         },
         Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-        Err(error) => Err(unread_token(&advice, &error.to_string())),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -260,6 +296,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         environment,
         llm_key,
         git_token,
+        mcp_token,
         outside,
     } = start;
 
@@ -280,11 +317,6 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         mut directory,
         servers,
     } = prepared;
-    let mcp = Mcp {
-        file: inputs.state_dir.join(MCP_FILE),
-        servers: Arc::new(servers),
-        home,
-    };
     // A command whose session process and watcher were killed may still work in the workspace.
     #[cfg(target_os = "linux")]
     part(|| {
@@ -353,13 +385,14 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         drop(tell.try_send(commits.bring_out()));
         commits.has(commit)
     });
+    let (tell, unasked) = mpsc::channel(WAITING_NEWS);
     let (approvals, driver) = part(move || {
         let approving = Approvals::start(
             session.clone(),
             &journal,
             shared,
             asked,
-            bring_out,
+            (bring_out, tell),
             commands,
             approvals::WAIT,
         );
@@ -375,12 +408,18 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;
+    let remote = servers.remote();
+    let remote: Vec<_> = remote
+        .map(|(name, remote)| (name.clone(), remote.clone()))
+        .collect();
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
     let proxy = loop {
         let config = Config {
             llm_key: llm_key.clone(),
             git_token: Arc::clone(&git_token),
+            mcp: remote.clone(),
+            mcp_token: Arc::clone(&mcp_token),
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),
@@ -398,6 +437,12 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         set_aside.push(proxy);
     };
     drop(set_aside);
+    let mcp = Mcp {
+        file: inputs.state_dir.join(MCP_FILE),
+        servers: Arc::new(servers),
+        remote: proxy.mcp(),
+        home,
+    };
     let surroundings = Surroundings {
         sandbox: SANDBOX,
         workspace: inputs.workspace.clone(),
@@ -424,7 +469,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
-    if let Some(servers) = mcp.config() {
+    if let Some(servers) = mcp.config(&proxy.llm_base_url(), proxy.token().expose_secret()) {
         settings_file("agent/mcp.json", &servers).map_err(settings)?;
     }
     // Defaults and not arguments, so that pi goes on with what the conversation has.
@@ -524,6 +569,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         approvals,
         brought,
+        unasked,
         surroundings,
         files,
         proxy,
@@ -562,6 +608,16 @@ fn prepare(
     let state_dir = own_directory(state_dir)?;
     let policy = read_policy(&state_dir)?;
     let servers = read_servers(&state_dir)?;
+    let closed = Err(HostDenial::DeniedByPolicy);
+    if let Some((name, remote)) = servers
+        .remote()
+        .find(|(_, remote)| policy.check_host(remote.address.host()) == closed)
+    {
+        let host = remote.address.host();
+        let problem = format!("서버 {name}: 정책의 denied_domains가 {host}를 막습니다");
+        let file = state_dir.join(MCP_FILE);
+        return Err(Refusal::Mcp { file, problem });
+    }
     // Resolved once: the rules, the objects that are read and the way out are all about the
     // repository that is judged here.
     let unresolved =

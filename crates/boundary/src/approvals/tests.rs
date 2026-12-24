@@ -208,6 +208,8 @@ async fn start(
     let config = Config {
         llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
         git_token: Arc::new(|| Ok(Some(TOKEN.into()))),
+        mcp: Vec::new(),
+        mcp_token: Arc::new(|_| Ok(None)),
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,
@@ -220,7 +222,7 @@ async fn start(
         this_session(),
         Arc::clone(&journal),
         policy,
-        bring_out,
+        (bring_out, mpsc::channel(1).0),
         commands(directory),
         wait,
     );

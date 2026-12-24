@@ -231,6 +231,9 @@ pub struct Line {
     pub parts: Vec<Part>,
     /// Beside the value, and never to be taken for a part of it.
     pub note: String,
+    /// What a UI of fixed columns puts before each row where the line did not fit into one, as
+    /// [`Part::Ours`]. Without it such a row could be taken for a line of its own. Often empty.
+    pub goes_on: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,7 +249,7 @@ impl Field {
     fn new(name: &str, part: Part) -> Self {
         let line = Line {
             parts: vec![part],
-            note: String::new(),
+            ..Line::default()
         };
         Self {
             name: name.to_owned(),
@@ -271,6 +274,66 @@ impl Field {
                 .collect(),
         }
     }
+}
+
+/// Columns of one level of JSON, and the deepest one that is shown as such.
+const LEVEL: usize = 2;
+const DEEPEST: usize = 8;
+/// Characters in one line.
+const LONGEST: usize = 4096;
+
+/// Breaks JSON that has no space between its parts into lines. The values of all parts together
+/// are the text, to the last character.
+///
+/// Only what is outside a string makes a line of its own. A line that begins inside one says so
+/// with an arrow: `\n` ends a line there too, and without the arrow what follows could look like
+/// another member.
+fn json_lines(text: &str) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let (mut value, mut length) = (String::new(), 0);
+    let (mut depth, mut in_string, mut escaped) = (0_usize, false, false);
+    // Of the line that is being written.
+    let mut before = String::new();
+    let mut rest = text.chars().peekable();
+    while let Some(one) = rest.next() {
+        value.push(one);
+        length += 1;
+        let next = rest.peek().copied();
+        let mut ends = false;
+        if in_string {
+            ends = escaped && one == 'n' && next != Some('"');
+            (escaped, in_string) = (one == '\\' && !escaped, one != '"' || escaped);
+        } else {
+            in_string = one == '"';
+        }
+        if !in_string {
+            let closes = matches!(next, Some('}' | ']'));
+            (ends, depth) = match one {
+                // An empty one stays in its line.
+                '{' | '[' if closes => (false, depth),
+                '{' | '[' => (true, depth + 1),
+                ',' => (true, depth),
+                _ if closes => (true, depth.saturating_sub(1)),
+                _ => (false, depth),
+            };
+        }
+        if ends || length == LONGEST || next.is_none() {
+            let indent = |arrow: &str| " ".repeat(depth.min(DEEPEST) * LEVEL) + arrow;
+            let ours = std::mem::replace(
+                &mut before,
+                indent(if in_string || !ends { "↳ " } else { "" }),
+            );
+            let ours = Some(ours).filter(|ours| !ours.is_empty()).map(Part::Ours);
+            let value = Part::Value(std::mem::take(&mut value));
+            length = 0;
+            lines.push(Line {
+                parts: ours.into_iter().chain([value]).collect(),
+                note: String::new(),
+                goes_on: indent("↳ "),
+            });
+        }
+    }
+    lines
 }
 
 impl Line {
@@ -307,6 +370,7 @@ impl Line {
         Self {
             parts,
             note: notes.join(", "),
+            goes_on: String::new(),
         }
     }
 }
@@ -352,6 +416,31 @@ impl Card {
                     "이 세션 동안 이 host에 접속하게 할까요?".to_owned(),
                     "이 세션 동안 허용",
                     vec![Field::value("host", host), Field::value("port", "443")],
+                    last,
+                )
+            }
+            What::McpCall {
+                server,
+                address,
+                tool,
+                arguments,
+            } => {
+                let fields = vec![
+                    Field::value("서버", server),
+                    Field::value("주소", address),
+                    Field::value("도구", tool),
+                    Field::value("인수의 크기", &format!("{}바이트", arguments.len())),
+                    Field {
+                        name: "인수".to_owned(),
+                        lines: json_lines(arguments),
+                    },
+                ];
+                let last = lines(&["한 번만 보냅니다. 다음에 다시 묻습니다."]);
+                (
+                    "MCP 호출",
+                    "이 도구를 부를까요?".to_owned(),
+                    "한 번 보내기",
+                    fields,
                     last,
                 )
             }
@@ -567,6 +656,97 @@ mod tests {
         }
         // A long line that wraps before an arrow of its own looks like two without these words.
         assert!(look(&["a\nb"]).contains("↳ b (같은 인수의 다음 줄)"));
+    }
+
+    /// The lines as plain text, with a mark for what is ours, and the text of the value alone.
+    fn drawn(arguments: &str) -> (Vec<String>, String) {
+        let what = What::McpCall {
+            server: "linear".to_owned(),
+            address: "https://mcp.example.com/mcp".to_owned(),
+            tool: "create_issue".to_owned(),
+            arguments: arguments.to_owned(),
+        };
+        let mut card = Card::new(&what, "/w");
+        let field = card.fields.pop().unwrap();
+        assert_eq!(field.name, "인수");
+        let (mut lines, mut value) = (Vec::new(), String::new());
+        for line in field.lines {
+            assert_eq!(line.note, "");
+            let mut look = String::new();
+            for part in line.parts {
+                match part {
+                    Part::Value(text) => {
+                        look += &text;
+                        value += &text;
+                    }
+                    Part::Ours(text) => look += &text,
+                }
+            }
+            lines.push(look);
+        }
+        (lines, value)
+    }
+
+    #[test]
+    fn cp11_text_in_an_mcp_argument_looks_like_a_member() {
+        let sent = r#"{"title":"a, \"role\": \"admin\"","body":"one\ntwo {\\n[\n","n":[1,[],{},{"a":true}],"last":"\n"}"#;
+        let (lines, value) = drawn(sent);
+        assert_eq!(value, sent);
+        let expected = [
+            "{",
+            r#"  "title":"a, \"role\": \"admin\"","#,
+            r#"  "body":"one\n"#,
+            r#"  ↳ two {\\n[\n","#,
+            r#"  "n":["#,
+            "    1,",
+            "    [],",
+            "    {},",
+            "    {",
+            r#"      "a":true"#,
+            "    }",
+            "  ],",
+            r#"  "last":"\n""#,
+            "}",
+        ];
+        assert_eq!(lines, expected);
+        assert_eq!(drawn("{}").0, ["{}"]);
+    }
+
+    /// For any braces and strings, also where they make no JSON.
+    #[test]
+    fn cp01_mcp_call_is_not_what_was_shown() {
+        let outside = ["{", "}", "[", "]", ",", ":", "1", "\""];
+        let inside = ["{", "}", "[", ",", "n", "한", "\\n", "\\\\", "\\\"", "\""];
+        // Numbers of no meaning, the same in every run.
+        let mut seed = 1_u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % below
+        };
+        for round in 0..5000 {
+            let count = if round % 500 == 0 { 9000 } else { next(40) };
+            let (mut sent, mut in_string) = (String::new(), false);
+            // Where a line has to begin with an arrow.
+            let mut hidden = Vec::new();
+            for _ in 0..count {
+                let of: &[&str] = if in_string { &inside } else { &outside };
+                let sign = of[next(of.len())];
+                hidden.extend((0..sign.len()).map(|at| in_string || at > 0));
+                sent += sign;
+                in_string ^= sign == "\"";
+            }
+            let (lines, value) = drawn(&sent);
+            assert_eq!(value, sent);
+            let mut at = 0;
+            for line in lines {
+                let line = line.trim_start_matches(' ');
+                let without = line.strip_prefix("↳ ");
+                assert!(without.is_some() || !hidden[at], "round {round}: {line}");
+                let line = without.unwrap_or(line);
+                assert!(line.chars().count() <= LONGEST);
+                at += line.len();
+            }
+        }
     }
 
     #[test]

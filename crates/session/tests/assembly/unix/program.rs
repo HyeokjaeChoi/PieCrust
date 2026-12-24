@@ -53,6 +53,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
             environment: piecrust_session::environment()?,
             llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
+            mcp_token: std::sync::Arc::new(|_| Ok(None)),
             outside: outside.into(),
             unattended,
             silence,

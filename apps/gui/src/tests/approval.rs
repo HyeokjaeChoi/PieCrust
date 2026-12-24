@@ -9,7 +9,7 @@ use crate::shared::kit::theme::S5;
 const REFUSE: &str = "거부";
 const WHOLE: &str = "내리기";
 
-fn questions() -> [Question; 3] {
+fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
 }
 
@@ -26,6 +26,7 @@ fn question_yes(question: &Question) -> &'static str {
         What::Push { .. } => "push 보내기",
         What::Host { .. } => "이 세션 동안 허용",
         What::Command { .. } => "밖에서 한 번 실행",
+        What::McpCall { .. } => "한 번 보내기",
     }
 }
 
@@ -118,7 +119,7 @@ fn cp11_gui_approval_leaves_out_something_that_was_asked_for() {
 
 #[test]
 fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
-    let [push, host, command] = questions();
+    let [push, host, command, _] = questions();
     let mut ui = Ui::new(USUAL);
     let asked = Update::Approval(Approval::Asked(push.clone()));
     ui.updates.try_send(Some(asked)).unwrap();
@@ -167,7 +168,7 @@ fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
 
 #[test]
 fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
-    let [_, _, command] = questions();
+    let [_, _, command, _] = questions();
     let mut ui = Ui::new(SMALL);
     ui.asks(&command);
     ui.seconds(5);
@@ -183,7 +184,7 @@ fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
 
 #[test]
 fn cp13_gui_enter_or_a_shortcut_approves() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let mut ui = Ui::new(USUAL);
     ui.asks(&push);
     ui.seconds(3);
@@ -207,7 +208,7 @@ fn cp13_gui_enter_or_a_shortcut_approves() {
 
 #[test]
 fn cp13_gui_question_takes_the_keyboard_from_somebody_who_writes() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::new(USUAL);
     // The first syllable is not finished.
     ui.window.ime(Ime::Preedit("쓰".into(), None, Vec::new()));
@@ -238,7 +239,7 @@ fn cp13_gui_question_takes_the_keyboard_from_somebody_who_writes() {
 
 #[test]
 fn cp13_gui_window_that_was_behind_counts_the_time() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::new(USUAL);
     ui.window.window_focus(true);
     ui.asks(&push);
@@ -257,7 +258,7 @@ fn cp13_gui_window_that_was_behind_counts_the_time() {
 
 #[test]
 fn cp13_gui_question_that_no_display_showed_can_be_approved() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::new(USUAL);
     let asked = Update::Approval(Approval::Asked(push.clone()));
     ui.updates.try_send(Some(asked)).unwrap();
@@ -276,7 +277,7 @@ fn cp13_gui_question_that_no_display_showed_can_be_approved() {
 
 #[test]
 fn cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::after(USUAL, fixtures::prompt("일"));
     ui.asks(&push);
     ui.quickly("거부하고 작업 중단");
@@ -289,7 +290,7 @@ fn cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question() {
 
 #[test]
 fn cp11_gui_press_for_the_session_that_is_left_answers_its_question() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let mut ui = Ui::new(USUAL);
     ui.update(Update::Sessions(sessions()));
     ui.asks(&push);
@@ -339,7 +340,7 @@ fn cp11_gui_press_for_the_session_that_is_left_answers_its_question() {
 
 #[test]
 fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let gone = [
         Update::Approval(Approval::Approved(push.id.clone())),
         Update::Approval(Approval::Ended {

@@ -113,6 +113,16 @@ pub enum What {
         arguments: Vec<String>,
         directory: Directory,
     },
+    /// One call of a tool of a remote MCP server.
+    McpCall {
+        /// The user's name for it.
+        server: String,
+        address: String,
+        tool: String,
+        /// The JSON object that is sent, in one line. Every character in it is seen as it is.
+        /// Break it only where that shows, and show all of it.
+        arguments: String,
+    },
 }
 
 impl What {
@@ -123,6 +133,7 @@ impl What {
                 repository, branch, ..
             } => format!("git push · {branch} · {repository}"),
             Self::Host(host) => format!("도메인 · {host}"),
+            Self::McpCall { server, tool, .. } => format!("MCP · {server} · {tool}"),
             Self::Command {
                 program, arguments, ..
             } => {
@@ -183,6 +194,15 @@ impl fmt::Display for What {
                 };
                 write!(f, "{program} ({real}) {arguments:?} in {directory}")
             }
+            Self::McpCall {
+                server,
+                address,
+                tool,
+                arguments,
+            } => write!(
+                f,
+                "a call of {tool} of {server} at {address} with {arguments}"
+            ),
         }
     }
 }

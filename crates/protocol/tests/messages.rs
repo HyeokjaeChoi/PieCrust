@@ -246,7 +246,14 @@ fn approvals() -> Vec<approval::Event> {
         command(Some("/opt/echo"), Directory::Empty),
     ];
     let [here, there] = command.map(|command| (request(), command));
-    let mut events = vec![Event::Unknown(vec![here, there, (request(), push(None))])];
+    let call = What::McpCall {
+        server: "linear".into(),
+        address: "https://a.example/mcp".into(),
+        tool: "get".into(),
+        arguments: r#"{"id":1}"#.into(),
+    };
+    let unknown = vec![here, there, (request(), push(None)), (request(), call)];
+    let mut events = vec![Event::Unknown(unknown)];
     let mut last = Event::Asked(Question {
         id: request(),
         what: push(Some("9e80398ee0a2b268e1a5d309ad0063926cf797d1")),
@@ -268,7 +275,9 @@ fn approvals() -> Vec<approval::Event> {
                     expires: 1_766_500_000,
                     hold: Duration::from_millis(500),
                 }),
-                What::Host(_) | What::Command { .. } => Event::Approved(request()),
+                What::Host(_) | What::Command { .. } | What::McpCall { .. } => {
+                    Event::Approved(request())
+                }
             },
             Event::Approved(_) => ended(Ending::Refused),
             Event::Ended { ending, .. } => match ending {
@@ -331,6 +340,7 @@ fn servers() -> Mcp {
             token,
             state,
             tools: vec![tool],
+            missing: vec![Text::new("gett")],
             left_out: 1,
         }))
     };

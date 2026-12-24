@@ -4,11 +4,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_core::Text;
-use piecrust_policy::mcp::{Place, Servers};
+use piecrust_policy::mcp::{Place, Remote, Servers, Tool};
 use piecrust_protocol::mcp;
+use piecrust_proxy::{MCP_PREFIX, MCP_TIME, McpKnown, McpServers, McpState, McpTokenState};
 use serde_json::{Map, Value, json};
+
+use crate::approvals::WAIT;
+use crate::start::mcp_account;
 
 /// The name of the file of the servers in [`Start::state_dir`](crate::Start::state_dir).
 pub const MCP_FILE: &str = "mcp.toml";
@@ -24,25 +29,36 @@ const OF_THE_REPOSITORY: [&str; 4] = [
 #[derive(Debug, Clone)]
 pub(crate) struct Mcp {
     pub(crate) servers: Arc<Servers>,
+    /// What the proxy knows of the remote ones.
+    pub(crate) remote: McpServers,
     /// `mcp.toml`.
     pub(crate) file: PathBuf,
     pub(crate) home: PathBuf,
 }
 
 impl Mcp {
-    /// The `mcp.json` of pi, with the servers that run inside. `None` if there are none.
-    pub(crate) fn config(&self) -> Option<String> {
-        let inside = self.servers.iter().filter_map(|(name, place)| {
-            let Place::Inside { command } = place else {
-                return None;
-            };
-            let (program, arguments) = command.split_first()?;
+    /// The `mcp.json` of pi. A remote server is the proxy, as far as pi can tell. `None` if there
+    /// are no servers.
+    pub(crate) fn config(&self, proxy: &str, token: &str) -> Option<String> {
+        let servers = self.servers.iter().filter_map(|(name, place)| {
             // Declared to the model, so that every call is in the conversation as it is.
-            let server = json!({"command": program, "args": arguments, "exposure": "direct"});
+            let server = match place {
+                Place::Inside { command } => {
+                    let (program, arguments) = command.split_first()?;
+                    json!({"command": program, "args": arguments, "exposure": "direct"})
+                }
+                Place::Remote(_) => json!({
+                    "url": format!("{proxy}{MCP_PREFIX}{name}"),
+                    // With an `Authorization` pi does not begin a login. The proxy drops it.
+                    "headers": {"x-api-key": token, "authorization": "none"},
+                    "exposure": "direct",
+                    "timeout": (WAIT + MCP_TIME).as_secs(),
+                }),
+            };
             Some((name.as_str().to_owned(), server))
         });
-        let inside: Map<String, Value> = inside.collect();
-        (!inside.is_empty()).then(|| json!({ "mcpServers": inside }).to_string())
+        let servers: Map<String, Value> = servers.collect();
+        (!servers.is_empty()).then(|| json!({ "mcpServers": servers }).to_string())
     }
 
     /// For the panel.
@@ -52,17 +68,9 @@ impl Mcp {
                 Place::Inside { command } => mcp::Place::Inside {
                     command: command.iter().map(|part| Text::new(part)).collect(),
                 },
-                // ponytail: nothing calls a remote server yet; the one that does fills this in.
-                Place::Remote(remote) => mcp::Place::Remote(Box::new(mcp::Remote {
-                    address: Text::new(&remote.address.to_string()),
-                    token: mcp::Token::NotRead,
-                    state: mcp::State::Failed {
-                        why: Text::new("이 버전은 원격 서버를 아직 부르지 않습니다"),
-                        at: 0,
-                    },
-                    tools: Vec::new(),
-                    left_out: 0,
-                })),
+                Place::Remote(remote) => {
+                    mcp::Place::Remote(Box::new(shown(remote, self.remote.known(name))))
+                }
             };
             mcp::Server {
                 name: Text::new(name.as_str()),
@@ -83,6 +91,67 @@ impl Mcp {
                 .collect(),
         }
     }
+}
+
+/// `known` is there for every server of the session.
+fn shown(remote: &Remote, known: Option<McpKnown>) -> mcp::Remote {
+    let account = || Text::new(&mcp_account(&remote.address));
+    let (token, state) =
+        known
+            .as_ref()
+            .map_or((mcp::Token::NotRead, mcp::State::NotCalled), |known| {
+                let token = match known.token {
+                    McpTokenState::NotUsed => mcp::Token::NotUsed,
+                    McpTokenState::NotRead => mcp::Token::NotRead,
+                    McpTokenState::Missing => mcp::Token::Missing { account: account() },
+                    McpTokenState::Stored => mcp::Token::Stored,
+                };
+                let state = match &known.state {
+                    McpState::NotCalled => mcp::State::NotCalled,
+                    McpState::Works(at) => mcp::State::Works { at: seconds(*at) },
+                    McpState::TokenRefused(at) => mcp::State::TokenRefused { at: seconds(*at) },
+                    McpState::Failed(why, at) => mcp::State::Failed {
+                        why: Text::new(why),
+                        at: seconds(*at),
+                    },
+                };
+                (token, state)
+            });
+    let tool = |known: &McpKnown, tool: &Tool| mcp::Tool {
+        name: Text::new(tool.name.as_str()),
+        about: Text::new(&tool.about),
+        asks: !remote.allow.contains(&tool.name),
+        sent: known.unasked.get(&tool.name).copied().unwrap_or_default(),
+    };
+    mcp::Remote {
+        address: Text::new(&remote.address.to_string()),
+        token,
+        state,
+        tools: known
+            .iter()
+            .flat_map(|known| known.tools.iter().map(|one| tool(known, one)))
+            .collect(),
+        missing: known
+            .iter()
+            .flat_map(|known| missing(known, remote))
+            .collect(),
+        left_out: known.map_or(0, |known| known.tools.left_out() as u64),
+    }
+}
+
+/// Names in `allow` that are not among the tools, once those are known.
+fn missing(known: &McpKnown, remote: &Remote) -> Vec<Text> {
+    let listed = known.tools.iter().next().is_some();
+    let missing = known.tools.missing(&remote.allow).into_iter();
+    missing
+        .filter(|_| listed)
+        .map(|name| Text::new(name.as_str()))
+        .collect()
+}
+
+fn seconds(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// Whether the workspace has an entry of this name, found without following a link. It is not

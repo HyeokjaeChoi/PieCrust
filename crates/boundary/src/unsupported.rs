@@ -77,6 +77,7 @@ pub struct Started {
     pub stderr: Option<ChildStderr>,
     pub approvals: Approvals,
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    pub unasked: mpsc::Receiver<Unasked>,
     pub uses_lfs: bool,
     pub earlier: Vec<Left>,
     never: Infallible,
@@ -98,6 +99,14 @@ pub fn llm_key(_kept: &std::path::Path) -> Result<SecretString, Refusal> {
 
 /// Refuses: this system has no sandbox yet, so nothing needs the token.
 pub fn git_token(_kept: &std::path::Path) -> Result<Option<SecretString>, String> {
+    Err(unsupported().to_string())
+}
+
+/// Refuses: this system has no sandbox yet, so nothing needs the token.
+pub fn mcp_token(
+    _kept: &std::path::Path,
+    _address: &piecrust_policy::mcp::Address,
+) -> Result<Option<SecretString>, String> {
     Err(unsupported().to_string())
 }
 

@@ -110,7 +110,7 @@ fn name(what: Option<&What>) -> String {
 
 fn ended(what: &Option<What>, ending: &Ending) -> String {
     let (did, did_not) = match what {
-        Some(What::Push { .. }) => ("보냈습니다", "보내지 않았습니다"),
+        Some(What::Push { .. } | What::McpCall { .. }) => ("보냈습니다", "보내지 않았습니다"),
         Some(What::Host(_)) => ("이 세션이 끝날 때까지 열어 둡니다", "열지 않았습니다"),
         Some(What::Command { .. }) | None => ("실행했습니다", "실행하지 않았습니다"),
     };

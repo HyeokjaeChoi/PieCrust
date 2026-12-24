@@ -37,7 +37,7 @@ fn run() -> Result<ExitCode, String> {
     let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
     let places = Places::new(&home);
     let kept = places.kept().to_owned();
-    let same = kept.clone();
+    let (same, again) = (kept.clone(), kept.clone());
     let world = || {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let helper = own.with_file_name("piecrust-inside");
@@ -46,6 +46,9 @@ fn run() -> Result<ExitCode, String> {
             environment: piecrust_session::environment()?,
             llm_key: Box::new(move || piecrust_boundary::llm_key(&kept)),
             git_token: std::sync::Arc::new(move || piecrust_boundary::git_token(&same)),
+            mcp_token: std::sync::Arc::new(move |address| {
+                piecrust_boundary::mcp_token(&again, address)
+            }),
             outside: Outside::real(),
             unattended: UNATTENDED,
             silence: SILENCE,

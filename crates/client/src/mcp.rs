@@ -169,6 +169,9 @@ fn remote(name: &str, server: &Remote) -> McpServer {
             mark: Some(format!("{asks}{}", sent.unwrap_or_default())),
         }
     });
+    let missing: Vec<&str> = server.missing.iter().map(Text::as_str).collect();
+    let missing = (!missing.is_empty())
+        .then(|| format!("allow에 적었지만 서버에 없는 도구: {}", missing.join(", ")));
     McpServer {
         name: name.to_owned(),
         place: "원격",
@@ -176,7 +179,7 @@ fn remote(name: &str, server: &Remote) -> McpServer {
         tone,
         source: OUTSIDE,
         how: server.address.as_str().to_owned(),
-        trouble: Vec::new(),
+        trouble: missing.into_iter().collect(),
         advice,
         tools: tools.collect(),
         more: (server.left_out > 0).then(|| format!("맞지 않아 뺀 도구 {}개", server.left_out)),
@@ -296,6 +299,7 @@ mod tests {
                 token,
                 state,
                 tools: vec![tool("write", true, 0), tool("read", false, 2)],
+                missing: vec![Text::new("get_isue")],
                 left_out: 1,
             }))
         };

@@ -184,6 +184,7 @@ async fn start(
         environment,
         llm_key,
         git_token,
+        mcp_token,
         outside,
         unattended,
         silence,
@@ -217,6 +218,7 @@ async fn start(
         environment,
         llm_key,
         git_token,
+        mcp_token,
         outside,
     };
     let started = piecrust_boundary::start(start).await;

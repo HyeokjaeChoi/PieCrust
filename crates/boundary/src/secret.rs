@@ -31,7 +31,8 @@ pub(crate) enum NoSecret {
     Unread(String),
 }
 
-/// The user's secret of this name, which is also the name of the file in `directory`.
+/// The user's secret of this name, which is also the name of the file in `directory`, there with
+/// `%2F` for each slash.
 pub(crate) fn secret(directory: &Path, account: &str) -> Result<SecretString, NoSecret> {
     let user = piecrust_sandbox::user_id();
     let program = Path::new("/usr/bin/secret-tool");
@@ -128,7 +129,8 @@ fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString,
         Ok(file)
     };
     open(directory, O_DIRECTORY, 0o700)?;
-    let path = directory.join(account);
+    // An address of an MCP server has slashes, and no percent sign.
+    let path = directory.join(account.replace('/', "%2F"));
     let file = open(&path, 0, 0o600)?;
     let mut secret = String::new();
     file.take(MAX_SECRET + 1)
