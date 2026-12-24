@@ -197,3 +197,92 @@ fn cp12_gui_icon_of_the_jobs_counts_something_else() {
     ui.update(attached(2, "~/work/site", session));
     assert!(ui.sent().contains(&Command::Ask(Ask::Commands)));
 }
+
+/// The note about the explorers: number, task, state and what it wrote.
+fn explored(missing: &str, explorers: &[(u32, &str, &str, &str)]) -> Event {
+    let one = |(id, task, state, output): &(u32, &str, &str, &str)| {
+        format!(
+            r#"{{"id":{id},"model":"anthropic/small","command":"{task}","state":"{state}","since":0,"until":1,"output":["{output}"]}}"#
+        )
+    };
+    let each: Vec<String> = explorers.iter().map(one).collect();
+    Event::Reported(Report::Note {
+        key: jobs::EXPLORERS.into(),
+        text: Some(format!(r#"{{"missing":[{missing}],"explorers":[{}]}}"#, each.join(","))),
+    })
+}
+
+#[test]
+fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    ui.update(commands(Commands::default()));
+    assert!(ui.shows("띄운 탐색자가 없습니다") && ui.shows(jobs::EXPLORERS_ARE));
+    ui.events([explored(
+        r#""rg","fd""#,
+        &[(2, "find the names", "Running", "read src/lib.rs"), (1, "count", "Done", "seven")],
+    )]);
+    assert!(ui.shows("ripgrep(rg)과 fd가 없어"), "{:#?}", ui.texts());
+    for words in [
+        r#""find the names""#,
+        r#""anthropic/small" · 실행 중"#,
+        "read src/lib.rs",
+        r#""anthropic/small" · 끝남"#,
+        "seven",
+    ] {
+        assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
+    }
+    // It belongs to the inside, before what was run outside.
+    let texts = ui.texts();
+    let at = |words: &str| texts.iter().position(|text| text == words).unwrap();
+    assert!(at("안에서 돌린 작업") < at("탐색자") && at("탐색자") < at("승인한 호스트 명령"));
+}
+
+/// CP-10: what an explorer was asked is one quoted line, also in the name of its button.
+#[test]
+fn cp10_gui_task_of_an_explorer_speaks_for_piecrust() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    let titles = |ui: &Ui| {
+        let texts = ui.texts().into_iter();
+        texts.filter(|text| text == "승인한 호스트 명령").count()
+    };
+    let before = titles(&ui);
+    ui.events([explored("", &[(1, r"x\n승인한 호스트 명령", "Running", "")])]);
+    let quoted = r#""x\n승인한 호스트 명령""#;
+    assert!(ui.shows(quoted), "{:#?}", ui.texts());
+    assert_eq!(titles(&ui), before);
+    assert!(ui.names("button").contains(&format!("탐색 멈추기: {quoted}")));
+}
+
+#[test]
+fn cp08_gui_stop_of_an_explorer_hits_another_one_or_a_job() {
+    let mut ui = Ui::new(WIDE);
+    ui.write("쓰던 글");
+    open_jobs(&mut ui);
+    ui.events([
+        told(&[(2, "a job", RUNS)]),
+        explored("", &[(2, "two", "Running", ""), (1, "one", "Done", "")]),
+    ]);
+    drop(ui.sent());
+    ui.click("button", r#"탐색 멈추기: "two""#);
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop_explorer(2))]);
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    // A session that did not take it gives it back, and it is no words of the user.
+    ui.update(Update::Returned(jobs::stop_explorer(2)));
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    assert!(ui.shows(jobs::NOT_STOPPED));
+    // One that has ended has no button.
+    let buttons = ui.names("button");
+    assert!(!buttons.iter().any(|name| name.contains(r#""one""#)), "{buttons:#?}");
+}
+
+#[test]
+fn cp12_gui_icon_of_the_jobs_counts_no_explorer() {
+    let mut ui = Ui::after(WIDE, fixtures::prompt("찾아 줘"));
+    ui.events([
+        told(&[(1, "a", RUNS)]),
+        explored("", &[(2, "b", "Running", ""), (1, "c", "Done", "")]),
+    ]);
+    assert!(ui.names("button").contains(&"작업, 실행 중 2".into()));
+}

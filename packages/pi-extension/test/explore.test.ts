@@ -1,0 +1,358 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { after, test } from "node:test";
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+import { explore, missing, told } from "../src/features/explore/index.ts";
+
+/** In the place of `piecrust-inside`, as in the tests of the jobs. */
+const WATCHER = `#!${process.execPath}
+const [mode, ...words] = process.argv.slice(2);
+if (process.platform === "linux" && words.shift() !== "3") process.exit(1);
+const [program, , ...rest] = words;
+if (mode !== "host") process.exit(1);
+const line = new (require("node:net").Socket)({ fd: 3, allowHalfOpen: true });
+const child = require("node:child_process").spawn(program, rest, { stdio: "inherit" });
+let stopped = false;
+// One that does not leave when asked is killed only after the grace of the watcher.
+const grace = rest.at(-1).startsWith("Task: hang slow") ? 1000 : 0;
+line.on("end", () => { stopped = true; setTimeout(() => child.kill("SIGKILL"), grace); }).resume();
+child.on("exit", (code, signal) => {
+  line.end(stopped ? "stopped\\n" : signal ? "killed 9\\n" : \`exited \${code}\\n\`);
+});
+`;
+
+/** In the place of pi. The task says what it does. */
+const PI = `
+const args = process.argv.slice(2);
+const task = args.at(-1).replace(/^Task: /, "");
+require("node:fs").appendFileSync(__filename + ".args", JSON.stringify(args) + "\\n");
+const say = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
+const usage = { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 30,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.0125 } };
+const answer = (content, more = {}) => say({ type: "message_end", message: {
+  role: "assistant", provider: "anthropic", model: "small", usage, content, stopReason: "stop", ...more } });
+const call = { type: "toolCall", id: "1", name: "read", arguments: {} };
+const reads = (path) => say({ type: "tool_execution_start", toolName: "read", args: { path } });
+if (task.startsWith("hang")) {
+  answer([{ type: "text", text: "so far" }, call]);
+  reads("a/b.rs");
+  setInterval(() => {}, 1000);
+} else if (task.startsWith("loop")) {
+  let turns = 0;
+  const turn = () => { answer([call, { type: "text", text: "turn " + ++turns }]); setTimeout(turn, 5); };
+  turn();
+} else if (task.startsWith("fail")) {
+  answer([], { stopReason: "error", errorMessage: "overloaded" });
+  process.exitCode = 1;
+} else if (task.startsWith("long")) {
+  answer([{ type: "text", text: "é".repeat(20000) }]);
+} else if (task.startsWith("noise")) {
+  process.stdout.write("x".repeat(2 << 20) + "\\nnot json\\n[1]\\nnull\\n");
+  answer([{ type: "text", text: "after the noise" }]);
+} else {
+  reads("src/lib.rs");
+  say({ type: "message_end", message: { role: "toolResult", content: [{ type: "text", text: "secret of a file" }] } });
+  answer([{ type: "text", text: "found in src/lib.rs:3" }]);
+}
+`;
+
+const place = mkdtempSync(join(tmpdir(), "explore-"));
+process.env.PIECRUST_INSIDE = join(place, "watcher.cjs");
+writeFileSync(process.env.PIECRUST_INSIDE, WATCHER);
+chmodSync(process.env.PIECRUST_INSIDE, 0o755);
+const pi = join(place, "pi.cjs");
+writeFileSync(pi, PI);
+process.argv[1] = pi;
+
+/** A `PATH` that holds these programs and nothing else. */
+function path(...programs: string[]): string {
+  const folder = mkdtempSync(join(place, "path-"));
+  mkdirSync(folder, { recursive: true });
+  for (const program of programs) {
+    writeFileSync(join(folder, program), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(folder, program), 0o755);
+  }
+  return folder;
+}
+const real = process.env.PATH ?? "";
+process.env.PATH = `${path("rg", "fd")}${delimiter}${real}`;
+after(() => rmSync(place, { recursive: true }));
+
+const watched = { skip: process.platform === "win32" };
+
+type Result = { content: { text: string }[] };
+type Execute = (
+  id: string,
+  params: unknown,
+  signal: AbortSignal | undefined,
+  update: ((result: Result) => void) | undefined,
+  ctx: unknown,
+) => Promise<Result>;
+
+/** pi, as far as the explorers need it. */
+class Pi {
+  execute: Execute | undefined;
+  tool: { description: string } | undefined;
+  handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  notes: string[] = [];
+  updates: string[] = [];
+  used: { kind: string; provider: string; model: string; usage: { totalTokens: number } }[] = [];
+  ctx = {
+    cwd: place,
+    model: { provider: "anthropic", id: "big" },
+    modelRegistry: {
+      getAvailable: () => [
+        { provider: "anthropic", id: "big" },
+        { provider: "anthropic", id: "small" },
+      ],
+    },
+    ui: { setStatus: (key: string, text: string) => this.notes.push(`${key} ${text}`) },
+  };
+
+  constructor(limits?: { turns: number; milliseconds: number }) {
+    explore(
+      {
+        registerTool: (tool: { execute: Execute; description: string }) => {
+          this.execute = tool.execute;
+          this.tool = tool;
+        },
+        on: (name: string, handler: never) => this.handlers.set(name, handler),
+        appendUsage: (record: never) => this.used.push(record),
+      } as unknown as ExtensionAPI,
+      limits,
+    );
+    this.handlers.get("session_start")?.({}, this.ctx);
+  }
+
+  call(tasks: object[], signal?: AbortSignal): Promise<string> {
+    assert(this.execute);
+    const update = (result: Result) => this.updates.push(result.content[0]?.text ?? "");
+    return this.execute("1", { tasks }, signal, update, this.ctx).then(
+      ({ content }) => content[0]?.text ?? "",
+    );
+  }
+
+  stop(id: number): unknown {
+    return this.handlers.get("input")?.({ text: `/piecrust-job-stop explorer ${id}` }, this.ctx);
+  }
+
+  note(): {
+    missing: string[];
+    explorers: { id: number; model: string; command: string; state: unknown; output: string[] }[];
+  } {
+    const last = this.notes.at(-1);
+    assert(last?.startsWith("explore "));
+    return JSON.parse(last.slice("explore ".length));
+  }
+
+  /** Until all of these have read their file. */
+  reading(count: number): Promise<void> {
+    return this.until(
+      ({ explorers }) =>
+        explorers.length === count && explorers.every((one) => one.output.includes("read a/b.rs")),
+    );
+  }
+
+  /** Until the note says this. */
+  async until(holds: (note: ReturnType<Pi["note"]>) => boolean): Promise<void> {
+    while (!holds(this.note())) await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+function argsOfLast(count: number): string[][] {
+  const lines = readFileSync(`${pi}.args`, "utf8").trim().split("\n");
+  return lines.slice(-count).map((line) => JSON.parse(line) as string[]);
+}
+
+function after_(args: string[], flag: string): string | undefined {
+  const at = args.indexOf(flag);
+  return at < 0 ? undefined : args[at + 1];
+}
+
+test("an explorer gets only tools that read, and no extension, session or approval", watched, async () => {
+  const at = new Pi();
+  const answer = await at.call([{ task: "-x find it" }, { task: "@file", model: "anthropic/small" }]);
+  const [one, two] = argsOfLast(2).toSorted((a) => (a.at(-1) === "Task: -x find it" ? -1 : 1));
+  assert(one && two);
+  for (const args of [one, two]) {
+    for (const flag of ["--no-session", "--no-approve", "--no-context-files", "--offline"]) {
+      assert(args.includes(flag), flag);
+    }
+    for (const flag of ["--no-extensions", "--no-skills", "--no-prompt-templates", "-p"]) {
+      assert(args.includes(flag), flag);
+    }
+    assert(!args.includes("--extension") && !args.includes("--session-dir"));
+    assert.equal(after_(args, "--mode"), "json");
+    assert.equal(after_(args, "--tools"), "read,ls,grep,find");
+  }
+  // Never taken for a flag or for a file to attach.
+  assert.equal(one.at(-1), "Task: -x find it");
+  assert.equal(two.at(-1), "Task: @file");
+  assert.equal(after_(one, "--model"), "anthropic/big");
+  assert.equal(after_(two, "--model"), "anthropic/small");
+  assert.match(answer, /found in src\/lib\.rs:3/);
+  // S1: no word of this promises what only the tools hold.
+  assert.doesNotMatch(at.tool?.description ?? "", /read.only/i);
+  assert.match(at.tool?.description ?? "", /set up only to read/);
+});
+
+test("a model that is not there starts nothing", watched, async () => {
+  const at = new Pi();
+  await assert.rejects(at.call([{ task: "a" }, { task: "b", model: "anthropic/huge" }]), /anthropic\/small/);
+  assert.deepEqual(at.note().explorers, []);
+});
+
+test("searching says which program is missing, and only what is there is given", watched, async () => {
+  const before = process.env.PATH;
+  try {
+    for (const [programs, absent, tools] of [
+      [["rg"], ["fd"], "read,ls,grep"],
+      [["fd"], ["rg"], "read,ls,find"],
+      [["fdfind"], ["rg"], "read,ls,find"],
+      [[], ["rg", "fd"], "read,ls"],
+      [["rg", "fd"], [], "read,ls,grep,find"],
+    ] as const) {
+      process.env.PATH = path(...programs);
+      assert.deepEqual(missing(), absent);
+      const at = new Pi();
+      // Before any explorer: the user sees it from the start.
+      assert.deepEqual(at.note(), { missing: absent, explorers: [] });
+      const answer = await at.call([{ task: "find it" }]);
+      assert.equal(after_(argsOfLast(1)[0] ?? [], "--tools"), tools);
+      assert.equal(/without searching|cannot search/.test(answer), absent.length > 0, answer);
+    }
+  } finally {
+    process.env.PATH = before;
+  }
+});
+
+test("each explorer is shown with its model, its task and how it goes", watched, async () => {
+  const at = new Pi();
+  await at.call([{ task: "find it" }]);
+  const [one] = at.note().explorers;
+  assert(one);
+  assert.equal(one.id, 1);
+  assert.equal(one.command, "find it");
+  assert.equal(one.state, "Done");
+  // What it said it used, not what was asked for.
+  assert.equal(one.model, "anthropic/small");
+  assert.deepEqual(one.output, ["read src/lib.rs", "found in src/lib.rs:3", "1 turns · 30 tokens · $0.0125"]);
+  assert(!at.notes.join().includes("secret of a file"));
+  assert(at.updates.some((update) => update.includes("read src/lib.rs")), at.updates.join("|"));
+});
+
+test("what each explorer used counts to the session, also of one that failed or was stopped", watched, async () => {
+  const at = new Pi();
+  const all = at.call([{ task: "find" }, { task: "fail" }, { task: "hang" }]);
+  await at.until(({ explorers }) => explorers.some((one) => one.output.includes("read a/b.rs")));
+  at.stop(3);
+  const answer = await all;
+  assert.equal(at.used.length, 3);
+  for (const record of at.used) {
+    assert.deepEqual(
+      [record.kind, record.provider, record.model, record.usage.totalTokens],
+      ["explore", "anthropic", "small", 30],
+    );
+  }
+  assert.match(answer, /failed: overloaded/);
+});
+
+test("the stop of the user ends one explorer while its tool runs, and no other", watched, async () => {
+  const at = new Pi();
+  const all = at.call([{ task: "hang one" }, { task: "hang two" }]);
+  await at.reading(2);
+  assert.deepEqual(at.stop(1), { action: "handled" });
+  await at.until(({ explorers }) => explorers.some((one) => one.state === "Stopped"));
+  const states = new Map(at.note().explorers.map((one) => [one.id, one.state]));
+  assert.deepEqual([states.get(1), states.get(2)], ["Stopped", "Running"]);
+  // No word of the user, also when there is nothing to stop.
+  assert.deepEqual(at.stop(99), { action: "handled" });
+  assert.equal(at.handlers.get("input")?.({ text: "/piecrust-job-stop 2" }, at.ctx), undefined);
+  at.stop(2);
+  assert.match(await all, /stopped by the user[\s\S]*so far/);
+});
+
+test("the stop of the run ends all of its explorers", watched, async () => {
+  const at = new Pi();
+  const run = new AbortController();
+  const all = at.call([{ task: "hang one" }, { task: "hang two" }], run.signal);
+  await at.reading(2);
+  run.abort();
+  await all;
+  await at.until(({ explorers }) => explorers.every((one) => one.state === "Stopped"));
+  assert.equal(at.note().explorers.length, 2);
+  const over = new AbortController();
+  over.abort();
+  await assert.rejects(at.call([{ task: "a" }], over.signal));
+});
+
+// Pi has to be idle soon after the stop of a run, or the session ends.
+test("a stopped run does not wait for an explorer that does not leave", watched, async () => {
+  const at = new Pi();
+  const run = new AbortController();
+  const all = at.call([{ task: "hang slow" }], run.signal);
+  await at.reading(1);
+  run.abort();
+  assert.match(await all, /stopped with the run[\s\S]*so far/);
+  const updates = at.updates.length;
+  assert.equal(at.note().explorers[0]?.state, "Running");
+  await at.until(({ explorers }) => explorers[0]?.state === "Stopped");
+  // Nothing more for a call that is over.
+  assert.equal(at.updates.length, updates);
+});
+
+test("an explorer ends when its time or its turns are up", watched, async () => {
+  // While a tool of it runs.
+  const late = new Pi({ turns: 40, milliseconds: 500 });
+  assert.match(await late.call([{ task: "hang" }]), /limit[\s\S]*so far/);
+  assert.equal(late.note().explorers[0]?.state, "Limit");
+
+  const long = new Pi({ turns: 3, milliseconds: 60_000 });
+  const answer = await long.call([{ task: "loop" }]);
+  assert.match(answer, /limit/);
+  assert.equal(long.note().explorers[0]?.state, "Limit");
+  // Nothing after the third turn is paid for or believed.
+  assert.equal(long.used.length, 3);
+});
+
+test("no more than four explorers run at once, and no more than sixteen are kept", watched, async () => {
+  const at = new Pi();
+  const run = new AbortController();
+  const four = at.call([1, 2, 3, 4].map((n) => ({ task: `hang ${n}` })), run.signal);
+  await assert.rejects(at.call([{ task: "find" }]), /4 explorers/);
+  run.abort();
+  await four;
+  await at.until(
+    ({ explorers }) => explorers.length === 4 && explorers.every((one) => one.state === "Stopped"),
+  );
+  for (let at_ = 0; at_ < 4; at_++) await at.call([1, 2, 3, 4].map(() => ({ task: "find" })));
+  const ids = at.note().explorers.map((one) => one.id);
+  assert.equal(ids.length, 16);
+  assert.equal(ids[0], 20);
+});
+
+test("what an explorer says is cut, and a line without an end is not kept", watched, async () => {
+  const at = new Pi();
+  const long = await at.call([{ task: "long" }]);
+  assert(Buffer.byteLength(long) < 18 << 10, `${Buffer.byteLength(long)}`);
+  assert.match(long, /cut here/);
+  assert.match(await at.call([{ task: "noise" }]), /after the noise/);
+});
+
+test("the note is what the session process reads", () => {
+  const output = (text: string) => ({ from: 0, bytes: Buffer.from(text) });
+  const explorers = [
+    { id: 1, model: "anthropic/small", command: "a", state: "NotStarted" as const, until: 5, output: output("") },
+    { id: 2, model: "x\ny", command: "a\nb", state: "Stopped" as const, until: 5, output: output("") },
+    { id: 3, model: "anthropic/small", command: "b", state: "Failed" as const, until: 5, output: output("overloaded") },
+    { id: 4, model: "anthropic/small", command: "c", state: "Limit" as const, until: 605, output: output("so far") },
+    { id: 5, model: "anthropic/small", command: "d", state: "Done" as const, until: 70, output: output("read a\nfound") },
+    { id: 6, model: "anthropic/big", command: "find it", state: "Running" as const, until: undefined, output: output("read src") },
+  ].map((one) => ({ since: 5, ...one }));
+  const fixture = new URL("../../../crates/protocol/tests/fixtures/explore_note.json", import.meta.url);
+  assert.equal(told(["rg"], explorers), readFileSync(fixture, "utf8").trimEnd());
+});

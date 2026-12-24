@@ -133,14 +133,18 @@ class Job {
   }
 }
 
-type Told = Pick<Job, "id" | "command" | "state" | "since" | "until" | "output">;
+type Told = Pick<Job, "id" | "command" | "since" | "until" | "output"> & {
+  state: State | "Done" | "Failed" | "Limit";
+  /** An explorer says its model. */
+  model?: string;
+};
 
 function seconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
 /** The one line that the watcher writes when nothing of the command is left. */
-function ended(report: string): State {
+export function ended(report: string): State {
   const [, word, number] = /^(exited|killed|stopped|failed)(?: (-?\d+))?\n$/.exec(report) ?? [];
   switch (word) {
     case "exited":
@@ -172,7 +176,7 @@ function words({ id, command, state, since, until }: Job): string {
   return `${name} ${went}: ${cut(command, 200)}`;
 }
 
-function cut(text: string, most: number): string {
+export function cut(text: string, most: number): string {
   return text.length > most ? `${text.slice(0, most).toWellFormed()}…` : text;
 }
 
@@ -204,11 +208,13 @@ export function note(jobs: Told[]): string {
     [3, 200],
     [0, 60],
   ] as const) {
-    const each = jobs.toReversed().map(({ id, command, state, since, until, output }) => {
+    const each = jobs.toReversed().map(({ id, model, command, state, since, until, output }) => {
       const end = plain(output.bytes.subarray(-lines * width * 4 || output.bytes.length).toString());
       const last = lines ? end.trimEnd().split("\n").slice(-lines) : [];
       return {
         id,
+        // Left out of the note of the jobs, which has none.
+        model,
         command: cut(command, width),
         state,
         since,

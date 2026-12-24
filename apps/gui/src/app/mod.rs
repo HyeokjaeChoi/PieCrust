@@ -336,11 +336,11 @@ impl App {
 
     /// The extension takes the prompt, so it is no message of the conversation, and what is in the
     /// input stays there.
-    fn stop_job(&mut self, id: u32) {
+    fn stop_job(&mut self, stop: String) {
         // The session would drop it without a word.
         if !self.chat.session().takes_prompts() {
             self.chat.say(jobs::NOT_STOPPED);
-        } else if let Err(why) = self.desk.send(Command::Submit(jobs::stop(id))) {
+        } else if let Err(why) = self.desk.send(Command::Submit(stop)) {
             self.chat.say(why);
         }
     }
@@ -491,7 +491,8 @@ impl App {
             Request::Send(command) => self.send(command, tx),
             Request::Run(name) => self.run(name, tx),
             Request::Stop => self.stop(),
-            Request::StopJob(id) => self.stop_job(id),
+            Request::StopJob(id) => self.stop_job(jobs::stop(id)),
+            Request::StopExplorer(id) => self.stop_job(jobs::stop_explorer(id)),
             Request::New if self.desk.folder().is_none() => self.pick_folder(tx),
             Request::New => {
                 let sent = self.desk.open_new();

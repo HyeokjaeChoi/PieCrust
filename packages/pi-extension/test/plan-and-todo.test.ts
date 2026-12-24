@@ -90,6 +90,8 @@ test("plan mode lets the model change something, or holds it back when it is off
     assert(!blocks("job_output") && !blocks("job_list"));
     // And it may ask the user what the plan depends on.
     assert(!blocks("ask_user"));
+    // An explorer has only tools that read.
+    assert(!blocks("explore"));
     assert(blocks("bash", { command: "rm x" }) && !blocks("bash", { command: "ls" }) && !blocks("read"));
     const on = says();
     assert.match(on?.content ?? "", /is on/);

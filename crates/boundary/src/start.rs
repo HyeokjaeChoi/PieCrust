@@ -101,6 +101,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/mcp-tools/index.ts",
         include_str!("../../../packages/pi-extension/src/features/mcp-tools/index.ts"),
     ),
+    (
+        "features/explore/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// There while the session only plans. The extension looks for it, and nothing inside can make or

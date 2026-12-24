@@ -121,7 +121,7 @@ pub struct Replay {
 
 impl Replay {
     /// `short`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
-    /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
+    /// `jobs`, `explore` (jobs and explorers), `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
     /// the other).
@@ -157,6 +157,11 @@ impl Replay {
             "jobs" => {
                 let mut events = fixtures::short_session();
                 events.push(fixtures::jobs());
+                events
+            }
+            "explore" => {
+                let mut events = fixtures::short_session();
+                events.extend([fixtures::jobs(), fixtures::explorers()]);
                 events
             }
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),

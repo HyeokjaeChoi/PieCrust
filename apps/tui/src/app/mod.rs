@@ -939,6 +939,9 @@ impl App {
             Reply::StopJob(id) => {
                 self.send(Command::Submit(jobs::stop(id)));
             }
+            Reply::StopExplorer(id) => {
+                self.send(Command::Submit(jobs::stop_explorer(id)));
+            }
         }
     }
 

@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
-use piecrust_client::jobs::{Commands, Job, NOTE, State};
+use piecrust_client::jobs::{Commands, EXPLORERS, Job, NOTE, State};
 use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
@@ -452,6 +452,33 @@ pub fn jobs() -> Event {
     );
     Event::Reported(Report::Note {
         key: NOTE.to_owned(),
+        text: Some(note),
+    })
+}
+
+/// The explorers, as the extension reports them: one that reads, one that has answered and one at
+/// its limit, on a machine without ripgrep.
+pub fn explorers() -> Event {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let since = |ago: u64| now.saturating_sub(ago);
+    let note = format!(
+        r#"{{"missing":["rg"],"explorers":[
+        {{"id":3,"model":"anthropic/claude-haiku-4-5","command":"parser의 오류를 사용자에게 보여 주는 곳을 모두 찾아 줘","state":"Running","since":{},"until":null,
+        "output":["find **/*.rs","read crates/parser/src/error.rs"]}},
+        {{"id":2,"model":"anthropic/claude-haiku-4-5","command":"시험 이름 규칙이 어디에 적혀 있는지 찾아 줘","state":"Done","since":{},"until":{},
+        "output":["read CONTRIBUTING.md","CONTRIBUTING.md:12에 있습니다. 이름은 issue_번호_로 시작합니다.","2 turns · 4810 tokens · $0.0032"]}},
+        {{"id":1,"model":"anthropic/claude-sonnet-4-5","command":"모든 TODO를 모아 줘","state":"Limit","since":{},"until":{},
+        "output":["read src/lib.rs","지금까지 7개를 찾았습니다.","40 turns · 182300 tokens · $0.6120"]}}
+        ]}}"#,
+        since(42),
+        since(230),
+        since(188),
+        since(1400),
+        since(800),
+    );
+    Event::Reported(Report::Note {
+        key: EXPLORERS.to_owned(),
         text: Some(note),
     })
 }

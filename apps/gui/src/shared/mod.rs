@@ -66,6 +66,8 @@ pub(crate) enum Request {
     Stop,
     /// End one job inside, by its number.
     StopJob(u32),
+    /// The same for an explorer.
+    StopExplorer(u32),
     /// Another session in the same folder.
     New,
     /// The session of the window again, after its link or itself has ended.
