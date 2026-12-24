@@ -227,20 +227,24 @@ pub enum Place { Inside { command: Vec<Text> }, Remote(Box<Remote>) } // Remote�
 
 ```text
 PieCrust 승인 · MCP 호출
-서버   linear   https://mcp.example.com/mcp
-도구   create_issue
-인수   {
-         "title": "로그인 오류",
-         "body": "첫 줄\n
-         ↳ 둘째 줄"
-       }
+이 도구를 부를까요?
+서버         linear
+주소         https://mcp.example.com/mcp
+도구         create_issue
+인수의 크기  57바이트
+인수         {
+               "title":"로그인 오류",
+               "body":"첫 줄\n
+               ↳ 둘째 줄"
+             }
 이 요청은 당신의 계정으로 서버에 전달되고 되돌릴 수 없습니다.
 샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.
 답은 에이전트와 LLM 제공자에게 전달됩니다.
 ```
 
 - `token = false`면 첫 문장은 "이 요청은 서버에 전달되고 되돌릴 수 없습니다."
-- 패널: 주소, 상태, token, 도구 목록(이름, 서버의 설명, `물음` 또는 `묻지 않음`), 묻지 않고 보낸 수. 모두 밖에서 안다. 설명은 "서버의 말"이라고 적는다.
+- 패널: 주소, 상태, token, 도구 목록(이름, 서버의 설명, `물음` 또는 `묻지 않음`, 묻지 않고 보낸 수). 수는 도구마다 센다. 마지막 이름은 안에서 고를 수 있기 때문이다. `allow`에 있는데 서버의 목록에 없는 이름도 적어서 오타와 바뀐 이름이 보인다. 모두 밖에서 안다. 설명은 "서버의 말"이라고 적는다.
+- 묻지 않는 호출은 대화에 한 줄을 남긴다: `묻지 않고 보냅니다 · MCP · linear · get_issue {"id":7}.` 인수는 200자까지다.
 - 상태: `아직 부르지 않음`, `됨 · 14:03`, `token 없음`, `token을 받지 않음`, `오류 · 까닭`. "연결됨"이라고 하지 않는다. 새 판에는 이어진 연결이 없다.
 - `token 없음`이면 넣는 명령을 보인다. PieCrust의 화면은 token을 받지 않는다. 주소는 아래 글자만 되므로 붙여 넣어도 안전하다.
 
@@ -251,6 +255,8 @@ security add-generic-password -s PieCrust -a 'mcp https://mcp.example.com/mcp' -
 ### 규칙은 하나다
 
 **`tools/call`은 `allow`에 그 이름이 없으면 묻는다.** token이 없는 서버도, 읽기만 하는 도구도 같다. 주소의 경로에 비밀이 든 서버가 있어서 "token이 없으니 아무나"라고 할 수 없고, 서버가 붙인 `readOnlyHint`는 서버의 말이다. 자주 쓰는 읽기 도구는 사용자가 `allow`에 적는다.
+
+**`allow`가 뜻하는 것.** 그 도구는 안의 모든 코드가 아무 인수로 부른다. 안의 자료를 그 서버로 보낼 수 있고, **읽는 도구라면 token이 읽을 수 있는 모든 것을 안으로 꺼낼 수 있다.** 모델이 부르지 않아도 된다. 꺼낸 것은 허용한 도메인과 LLM으로 다시 나갈 수 있다. 그래서 줄이 남고, 아래의 수를 넘지 못하고, 계획하는 동안에는 나가지 않는다.
 
 ### 흐름
 
@@ -281,35 +287,42 @@ sequenceDiagram
 
 proxy의 listener에 경로 하나를 더한다. `Origin`이 있거나 `Host`가 틀리거나 `x-api-key`가 세션 token이 아니면 지금처럼 거부한다. 모르는 이름은 404.
 
-밖이 `agent/mcp.json`에 적는 것: `url`은 `http://127.0.0.1:<port>/mcp/<이름>`, `headers`는 `x-api-key: <세션 token>`과 `authorization: none`, `exposure: direct`, `timeout: 1860`. `Authorization`이 있으면 pi는 OAuth를 시작하지 않는다. 그 값은 버린다.
+밖이 `agent/mcp.json`에 적는 것: `url`은 `http://127.0.0.1:<port>/mcp/<이름>`, `headers`는 `x-api-key: <세션 token>`과 `authorization: none`, `exposure: direct`, `timeout`. `Authorization`이 있으면 pi는 OAuth를 시작하지 않는다. 그 값은 버린다.
+
+**`timeout`은 식이다: `WAIT`(1,800초) + `proxy::MCP_TIME`.** pi의 시계는 보낸 때부터 재는 전체 시간이고 주석 줄로 감기지 않는다. 그보다 짧으면 pi는 마지막 순간에 승인한 호출을 실패로 알고, 모델이 같은 일을 다시 청한다. `MCP_TIME`은 정직한 호출 하나가 사용자를 기다리는 시간 말고 쓰는 가장 긴 시간이다: 앞에 선 질문마다 5초, 세션을 다시 시작하는 60초, 답 600초, 연결 여섯 번. 안의 코드가 질문을 쏟아부어 차례를 더 늦추는 것까지 덮지는 않는다.
 
 | method | 답 |
 |---|---|
 | `initialize` | 상수: 받은 판(`2025-03-26`~`2025-11-25`, 모르면 `2025-11-25`), `{"tools":{}}`, 이름 `PieCrust` |
-| `notifications/initialized` | 202 |
+| `notifications/cancelled` | 202. `requestId`가 이 서버의 아직 나가지 않은 호출이면 거둔다. 나갔으면 바꾸지 못한다 |
+| `notifications/initialized`와 다른 알림 | 202. 버린다 |
 | `ping` | `{}` |
-| `tools/list` | 이 세션의 목록. 서버에는 처음 한 번만 묻는다 |
+| `tools/list` | 이 세션의 목록. 서버에는 처음 한 번만 묻고, 실패도 기억한다. 첫 목록이 실패하거나 token이 없으면 그 세션에는 그 서버의 도구가 없다 |
 | `tools/call` | 아래 |
 | 그 밖의 method, batch, 중복 key, 128 KiB가 넘는 본문 | JSON-RPC 오류 |
 | GET, DELETE | 405 |
 
 **안에서 온 것 가운데 서버에 닿는 것은 승인했거나 이름으로 허용한 호출의 도구 이름과 인수뿐이다.** 헤더, `_meta`, `progressToken`, cursor, client 정보는 읽고 버린다. pi가 스스로 다시 보내는 것은 세션 ID가 있을 때의 404뿐이라 세션 ID를 주지 않는다. 거부와 실패는 `isError: true`인 결과로 답한다.
 
-**침묵하면 끊긴다(실험).** 붙잡힌 호출에 아무것도 보내지 않으면 pi의 HTTP client가 302초에 끊는다. SSE 주석 줄(`:`)을 보내면 400초를 넘겨도 결과를 받았다. 간격은 호스트 명령과 같은 `Limits::breath`(60초)다.
+pi는 옛 판의 얼굴에서 중단하거나 시간이 넘어도 HTTP 요청을 닫지 않는다. 대신 `notifications/cancelled`를 새 POST로 보낸다. 그래서 MCP 호출에서 "요청한 쪽이 떠남"은 이 알림이거나 끊긴 연결이다. 호출보다 먼저 도착한 취소는 기억하지 않는다. 그 틈의 호출은 물어지고, 답할 곳이 없어진 채 만료된다.
+
+한꺼번에 붙잡는 요청은 32개, 그 가운데 묻는 호출은 여덟까지다.
+
+**침묵하면 끊긴다(실험).** 붙잡힌 호출에 아무것도 보내지 않으면 pi의 HTTP client가 302초에 끊는다. SSE 주석 줄(`:`)을 보내면 400초를 넘겨도 결과를 받았다. 간격은 호스트 명령과 같은 `Limits::breath`(60초)다. 330초 뒤에 승인한 호출이 진짜 pi에 결과를 준 것을 손으로 한 번 보았다. 이 SSE에는 `id:` 줄을 쓰지 않는다. 쓰면 pi가 끊긴 뒤에 이어받으려 한다.
 
 ### 바깥 client
 
 - `https`, 443, 공인 주소, redirect 없음. `tunnel::https`를 쓴다(host가 `&'static str`인 것을 `Host`로 넓힌다). `denied_domains`에 든 host면 세션을 시작하지 않는다.
 - `url`: 사용자 이름, port, query, fragment는 받지 않는다. 경로는 `[A-Za-z0-9._~/-]`.
 - 보내는 헤더는 상수와 밖의 값뿐이다: `Accept: application/json, text/event-stream`, `Content-Type`, `Authorization: Bearer <token>`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`(도구 이름), 옛 판이면 `Mcp-Session-Id`. 새 판의 `_meta`에는 판, client 이름과 버전, 빈 capability만 넣는다. 그래서 서버는 사용자의 경로(roots)를 묻지 못한다.
-- **판 고르기**: 새 판의 `tools/list`를 먼저 보낸다. 401과 403은 token의 문제다. 다른 오류면 옛 판의 `initialize`부터 한다. 세션 없이 답하는 옛 서버는 첫 요청으로 끝난다.
-- 쪽 나누기는 밖이 한다. 10쪽, 256 KiB, 도구 64개까지. 도구 이름은 `[A-Za-z0-9_.-]{1,64}`. 맞지 않거나 넘치는 도구, `inputSchema`가 object가 아닌 것, `x-mcp-header`가 든 것은 빼고 수를 패널에 적는다. 설명은 `DisplayText`로 바꿔 4 KiB까지. 모델이 받는 설명과 패널의 설명이 같다.
+- **판 고르기**: 어떤 호출보다 먼저, 세션에서 한 번 정한다. 새 판의 `tools/list`를 먼저 보낸다. 연결 실패, 3xx, 401, 403과 새 판에만 있는 오류(-32020부터 -32022까지)는 그대로 실패다. 다른 오류면 옛 판의 `initialize`부터 한다. 빈 capability와 상수인 client 정보를 보내고 `notifications/initialized`가 뒤따른다. 세션 없이 답하는 옛 서버는 첫 요청으로 끝난다. 받은 세션 ID는 보이는 ASCII이고 4,096자 안이어야 한다.
+- 쪽 나누기는 밖이 한다. 10쪽, 256 KiB, 도구 64개까지. 도구 이름은 `[A-Za-z0-9_.-]{1,64}`. 맞지 않거나 넘치는 도구, `inputSchema`가 object가 아닌 것, `x-mcp-header`가 든 것은 빼고 수를 패널에 적는다. pi는 이름의 `.`과 `-`를 `_`로 바꾸므로 그렇게 겹치는 도구는 먼저 온 것만 남긴다. 설명은 `DisplayText`로 바꿔 4 KiB까지다. 모델이 받는 맨 위 설명과 패널의 설명이 같다. **`inputSchema` 안의 글(속성의 설명, enum)은 서버가 쓴 그대로 모델에게 가고 패널에 보이지 않는다.**
 - `x-mcp-header`는 인수의 일부를 헤더로도 보내라는 새 판의 표시다. 명세는 client가 지원해야 한다고(MUST) 하지만 그런 도구를 아예 내놓지 않는 것으로 갈음한다. 쓰는 서버를 만나면 승인한 인수에서 헤더를 계산해 더한다.
 - 답은 JSON 하나이거나 SSE다. SSE에서는 우리 `id`의 응답 하나만 꺼낸다. 서버의 요청, 알림, 진행 상황은 버리고 답하지 않는다. 답은 8 MiB, 10분까지.
-- 결과에서 `content`, `structuredContent`, `isError`만 새로 적어 안에 준다. 링크와 resource는 글로만 간다. 아무도 열지 않는다.
+- 결과에서 `content`, `structuredContent`, `isError`만 새로 적어 안에 준다. `text`는 그대로, `image`와 `audio`는 base64와 형식을 확인한 것만, `resource_link`와 `resource`는 글로 바꿔 준다. 모르는 종류는 정해진 한 문장이 된다. 아무도 링크를 열지 않는다.
 - 401이면 한 번도 다시 시도하지 않고 상태를 `token을 받지 않음`으로 바꾼다.
 
-token은 처음 쓸 때 한 번 읽고 세션 동안 기억한다(git token의 `OnceLock`과 같은 모양). 안에서 불러도 Keychain 질문이 되풀이되지 않는다. 계정 이름이 주소이므로 `mcp.toml`에서 주소를 바꾸면 옛 token이 가지 않는다. 보이는 ASCII이고 4 KiB 안이어야 한다.
+token은 처음 쓸 때 한 번 읽고 세션 동안 기억한다(git token의 `OnceLock`과 같은 모양). 안에서 불러도 Keychain 질문이 되풀이되지 않는다. 계정 이름이 주소이므로 `mcp.toml`에서 주소를 바꾸면 옛 token이 가지 않는다. 보이는 ASCII이고 4 KiB 안이어야 한다. 넣은 뒤에 여는 세션부터 쓴다. Linux에서 Secret Service가 없으면 git token 옆의 파일이고, 이름의 `/`는 `%2F`로 적는다.
 
 ### 네 번째 Action
 
@@ -321,6 +334,7 @@ pub enum Decision { Ask(McpCall), Allowed(AllowedCall) } // AllowedCall은 여�
 ```
 
 - `arguments`는 해석한 JSON을 다시 적은 한 줄이다. **이 글이 화면에 보이고, 기록되고, 그대로 나간다.** `DisplayText`가 바꿀 글자, 문자열 맨 앞이나 넷이 넘게 이어지는 결합 문자는 `\uXXXX`로 적는다. JSON으로는 같은 값이라 emoji가 든 글도 거부하지 않는다. key의 순서와 숫자의 표기는 받은 대로다.
+- 묻는 호출의 상한은 다른 요청처럼 `SIZE_LIMIT` 64 KiB다. `\uXXXX`로 늘어난 뒤의 크기로 재고, 넘으면 묻지 않고 거부한다.
 - 이 세션의 목록에 없는 도구는 묻지 않고 거부한다.
 - proxy의 보내는 함수는 `Approved<McpCall>`이나 `AllowedCall`만 받는다. 다른 것으로 부를 방법이 없다.
 
@@ -329,26 +343,33 @@ pub enum Decision { Ask(McpCall), Allowed(AllowedCall) } // AllowedCall은 여�
 | `policy::approval::Action` | `McpCall(McpCall)`. `hold` 1초. `fields`: `["mcp", 서버, 주소, 도구, 인수]` |
 | `policy::approval` | `Effect::StartMcpCall(Approved<McpCall>)`. `RequesterGone`과 `unknown`에서 push와 같은 팔. `is_command`는 아니다 |
 | `policy::recovery` | `may_have_run`에서 참. `pushes`에서 `None`. 옛 build는 이 줄이 든 기록을 읽지 못하고, 그렇다고 말하고 시작하지 않는다 |
-| `proxy::Question` | `Mcp(Box<HeldCall>)`. `HeldPush`와 같은 꼴: `call()`, `client()`, `send(self, Approved<McpCall>)` |
-| `boundary::approvals` | `Waiting::Mcp`, `Report::Called`. 순서는 push와 같다: 의도 기록, 전송, 결과 기록, 알림 |
+| `proxy::Question` | `Mcp(Box<HeldCall<McpCall>>)`와 `AllowedMcp(Box<HeldCall<AllowedCall>>)`. `HeldPush`와 같은 꼴: `call()`, `caller()`, `send(self, …)` |
+| `boundary::approvals` | `Waiting::Mcp`, `Report::Called`. 순서는 push와 같다: 의도 기록, 전송, 결과 기록, 알림. 묻지 않는 호출도 여기를 지난다(아래) |
 | `protocol::approval::What` | `McpCall { server, address, tool, arguments }`. 짧은 이름 `MCP · linear · create_issue` |
-| `client::asking::Card` | 두 UI가 함께 쓰는 자리다. 인수의 JSON을 `{ [ ,` 뒤, 문자열 속 `\n` 뒤, 4,096자마다 줄로 나눈다. 들여쓰기와 `↳`는 `Part::Ours`다. **`Part::Value`를 이으면 보낸 글과 한 글자도 다르지 않다** |
+| `client::asking::Card` | 두 UI가 함께 쓰는 자리다. 인수의 JSON을 **문자열 밖의** `{ [ ,` 뒤, 문자열 안의 `\n` 뒤, 문자열 안에서 42칸마다 줄로 나눈다. **문자열 안에서 시작하는 줄은 언제나 `↳`로 시작한다.** 그러지 않으면 `"x\", \"role\": \"admin"` 같은 값이 새 key처럼 보인다. 들여쓰기와 `↳`는 `Part::Ours`다. **`Part::Value`를 이으면 보낸 글과 한 글자도 다르지 않다.** 42칸은 GUI의 가장 작은 창에도 들어간다. 더 좁은 TUI는 자기가 나눈 줄 앞에도 `↳`를 둔다 |
 | `session::news` | "보냈습니다", "보내지 않았습니다" |
 
 **결과의 뜻**
 
 | 서버의 답 | 결과 |
 |---|---|
-| 결과이고 `isError`가 아님 | 성공 |
+| 우리 `id`의 결과이고 `isError`가 아님 | 성공 |
 | `isError: true`, JSON-RPC 오류, 4xx, `input_required` | 실패. 까닭은 서버의 말 |
+| 3xx | 실패. 따르지 않는다 |
 | 첫 바이트를 보내기 전의 실패(이름, 연결, TLS) | 실패. 보내지 않음 |
-| 5xx, 끊김, 시간 초과, 너무 큰 답, 응답 없이 끝난 SSE | **결과 알 수 없음**. 다시 보내지 않는다 |
+| **첫 바이트를 보낸 뒤, 위의 어느 줄도 아닌 모든 것**: 5xx, 202, 끊김, 시간 초과, 너무 큰 답, 깨진 JSON, 모르는 형식, 다른 `id`의 답만 온 것, 응답 없이 끝난 SSE | **결과 알 수 없음**. 다시 보내지 않는다 |
 
 404는 옛 판에서 세션이 끝났다는 뜻이다. 처리되지 않은 것이므로 실패이고, 세션 ID를 잊어 다음 호출이 새로 시작한다. 이 호출을 다시 보내지는 않는다.
 
-**묻지 않는 호출**은 승인 기록에 적지 않는다. 한 번에 넷까지만 나가고, 수와 마지막 도구 이름을 패널에 보인다.
+**묻지 않는 호출**도 proxy가 스스로 보내지 않는다. 승인을 맡은 자리(`boundary::approvals`)로 가고, 거기서 차례로 셋을 지난다.
 
-**계획 모드**(CP-19): 묻는 호출은 push처럼 묻지도 시작하지도 않는다. `Approvals::plan`이 모든 `Question`을 거부하므로 더할 것이 없고 시험만 더한다. `allow`에 적은 호출은 나간다. 사용자가 이름으로 허용한 것이고 허용한 도메인과 같다.
+1. 사용자가 보낸 메시지 하나에 100번까지다. 첫 메시지 전에는 0이고 중단하면 0이 된다. 안에서는 메시지를 만들 수 없으므로 수를 되돌릴 수 없다. 다 쓰면 마지막 줄이 그렇게 말하고, 그 뒤의 호출은 거부하며 모델에게 까닭을 말한다.
+2. 대화에 한 줄이 들어간다. 들어가지 않으면 거부한다.
+3. **그 뒤에** 나간다. 그 사이에 중단하면 나가지 않는다.
+
+승인 기록에는 적지 않는다. 서버 하나에 한꺼번에 넷까지이고, 다섯째는 기다리지 않고 거부한다. 기다리게 하면 중단한 뒤에 나갈 수 있기 때문이다.
+
+**계획 모드**(CP-19): 계획하는 동안에는 원격 `tools/call`을 **모두** 거부한다. `allow`에 적은 것도 같다. 허용한 도메인과 달리 밖이 사용자의 token을 붙여 보내는 일이고, PieCrust는 그 도구가 읽기만 하는지 모른다. 두 가지 모두 `Approvals`가 받는 `Question`이라 거부하는 자리는 하나다. 대화의 줄을 기다리던 호출도 거둔다. `tools/list`는 된다.
 
 **중단**: 기다리는 호출은 사라진다. 나간 호출은 push처럼 되돌릴 수 없고 `이미 시작했습니다`라고 답한다. 새 판에서는 stream을 닫는 것이 취소지만 서버가 이미 한 일을 없애지는 못하므로 쓰지 않는다.
 
@@ -359,11 +380,12 @@ pub enum Decision { Ask(McpCall), Allowed(AllowedCall) } // AllowedCall은 여�
 ```rust
 pub struct Remote {
     pub address: Text, pub token: Token, pub state: State, pub tools: Vec<Tool>,
-    pub left_out: usize, pub unasked: u64, pub last_unasked: Option<Text>,
+    /// `allow`에 있는데 서버의 목록에 없는 이름.
+    pub missing: Vec<Text>, pub left_out: u64,
 }
 pub enum Token { NotUsed, NotRead, Missing { account: Text }, Stored }
 pub enum State { NotCalled, Works { at: u64 }, TokenRefused { at: u64 }, Failed { why: Text, at: u64 } }
-pub struct Tool { pub name: Text, pub about: Text, pub asks: bool }
+pub struct Tool { pub name: Text, pub about: Text, pub asks: bool, pub sent: u64 }
 ```
 
 `Start`와 `World`에 `mcp_token: Arc<dyn Fn(&Address) -> Result<Option<SecretString>, String> + Send + Sync>`를 더한다. 시험은 자기 것을 준다.
@@ -387,29 +409,11 @@ pub struct Tool { pub name: Text, pub about: Text, pub asks: bool }
 
 ### Critical path
 
-CP-01, 02, 03, 06, 08의 문장에 "MCP 호출"을 더한다. 새 **CP-20**: 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. 서버의 답에서 안에 닿는 것은 그 호출의 결과뿐이다.
+CP-01과 06의 문장에 "MCP 호출"을, 02, 03, 08에는 "**묻는** MCP 호출"을 더한다. 새 **CP-20**: 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. `allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다. 대신 대화에 한 줄이 먼저 남고, 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다.
 
-| 테스트 | crate |
-|---|---|
-| `cp01_mcp_call_is_not_what_was_shown` (property: `Part::Value`를 이은 글 = 보낸 글) | client, policy |
-| `cp01_mcp_argument_hides_a_character` | policy |
-| `cp01_mcp_call_reads_two_ways` (중복 key, batch, 깊이) | policy |
-| `cp02_mcp_call_without_an_approval` | boundary |
-| `cp02_mcp_call_after_its_client_left` | boundary |
-| `cp02_tool_with_a_similar_name_is_allowed` (대소문자, 앞뒤 공백, `*`) | policy |
-| `cp03_mcp_call_is_sent_twice` (끊김, 404, 5xx, 새 판과 옛 판) | proxy |
-| `cp03_killed_process_forgets_an_mcp_call` | boundary |
-| `cp03_mcp_call_moves_unlike_a_push` (재생) | policy |
-| `cp06_mcp_token_is_seen_inside` | session |
-| `cp06_mcp_token_goes_to_another_address` (redirect, 바뀐 주소, 사설 주소) | proxy, boundary |
-| `cp08_mcp_call_starts_after_an_abort` | boundary |
-| `cp19_mcp_call_is_asked_about_while_the_session_only_plans` | boundary |
-| `cp11_ui_hides_a_field_of_an_mcp_call` | tui, gui |
-| `cp20_something_else_reaches_the_server` (헤더, `_meta`, cursor, 모르는 method, 목록에 없는 도구) | proxy |
-| `cp20_server_says_more_than_the_result` | proxy |
-| `cp20_held_call_dies_of_silence` (진짜 pi, 짧은 `breath`) | session |
+테스트의 목록은 [critical-paths.md](critical-paths.md)에 있다.
 
-시험은 loopback의 가짜 MCP 서버와 `Outside`의 가짜 TLS만 쓴다. 진짜 서버와 계정은 쓰지 않는다. `testkit`에 옛 판과 새 판을 말하는 가짜 서버 하나를 둔다.
+시험은 loopback의 가짜 MCP 서버와 `Outside`의 가짜 TLS만 쓴다. 진짜 서버와 계정은 쓰지 않는다. `testkit`에 옛 판과 새 판을 말하는 가짜 서버 하나를 두고, 표의 줄마다 어긋나는 서버는 `proxy`의 시험이 흉내 낸다.
 
 ### 뺀 것
 
@@ -420,7 +424,7 @@ CP-01, 02, 03, 06, 08의 문장에 "MCP 호출"을 더한다. 새 **CP-20**: 안
 
 ### 파일과 순서
 
-1. `policy/src/json.rs`: `llm.rs`의 `Json`, `parse`, `write`, `quote`를 내용 그대로 옮긴다.
+1. `policy/src/llm.rs`의 `Json`, `parse`, `write`, `quote`를 함께 쓴다. 옮기지 않는다.
 2. `policy/src/mcp.rs`와 `mcp/{call,tools,message}.rs`: `url` 해석, 안쪽 요청, 도구 목록, 답. 순수하고 mutant 0.
 3. `policy::approval`, `recovery`, `specs/approval.qnt`의 글.
 4. `proxy/src/mcp.rs`와 `mcp/{held,upstream}.rs`, `tunnel.rs`의 host.

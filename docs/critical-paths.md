@@ -10,14 +10,14 @@
 
 | ID | 불변식 | 깨지면 | 첫 시험 | 강화 | 필수 |
 |---|---|---|---|---|---|
-| CP-01 | 승인은 요청 ID에 저장된 바뀌지 않는 `Action` 하나에 묶인다. 화면은 모든 필드를 고치지 않고 보여 준다. 전달하는 push의 명령 목록은 그 필드로 새로 쓰고, pack은 크기를 센 바로 그 바이트다. 실행하는 명령은 저장된 값 그대로다 | A를 승인하고 B가 일어난다 | 상태기계 단위. 가짜 git 서버와 probe에 도착한 것을 화면과 비교. 깨진 pkt-line, 쪼갠 본문, 두 가지로 읽히는 요청(2.7절), push option | Quint, 해석 함수 property, mutant 0 | M3 |
-| CP-02 | 살아 있는 승인 없이는 아무 `Action`도 수행되지 않는다. 오류, 만료, 해석 실패는 거부다. 답할 UI가 없으면 만료까지 기다렸다가 거부다. push와 호스트 명령은 요청자의 연결 종료도 거부다 | 비신뢰 코드가 밖에서 행동한다 | 상태기계 단위(판정표) | Quint, mutant 0 | M3 |
-| CP-03 | push와 호스트 명령은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
+| CP-01 | 승인은 요청 ID에 저장된 바뀌지 않는 `Action` 하나에 묶인다. 화면은 모든 필드를 고치지 않고 보여 준다. 전달하는 push의 명령 목록은 그 필드로 새로 쓰고, pack은 크기를 센 바로 그 바이트다. 실행하는 명령과 MCP 호출의 인수는 저장된 값 그대로다 | A를 승인하고 B가 일어난다 | 상태기계 단위. 가짜 git 서버와 probe에 도착한 것을 화면과 비교. 깨진 pkt-line, 쪼갠 본문, 두 가지로 읽히는 요청(2.7절), push option | Quint, 해석 함수 property, mutant 0 | M3 |
+| CP-02 | 살아 있는 승인 없이는 아무 `Action`도 수행되지 않는다. 오류, 만료, 해석 실패는 거부다. 답할 UI가 없으면 만료까지 기다렸다가 거부다. push와 호스트 명령은 요청자의 연결 종료도 거부다. 묻는 MCP 호출은 요청자의 취소 알림도 거부다 | 비신뢰 코드가 밖에서 행동한다 | 상태기계 단위(판정표) | Quint, mutant 0 | M3 |
+| CP-03 | push, 호스트 명령, 묻는 MCP 호출은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
 | CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스**. **호스트의 git도 지킨다**: 세션은 호스트의 `.git`에 쓰지 못한다. 세션이 남긴 저장소나 ref 때문에 사용자의 다음 git 명령이 프로그램을 돌리거나 워크스페이스 밖에 쓰지 않는다. commit은 검사한 것만 나오고, 사용자의 branch는 앞으로만 옮기며, 나오지 못한 commit은 지우지 않고 알린다 | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다. 사용자의 `git checkout .`이 심은 명령을 돌린다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
 | CP-05 | 샌드박스가 없거나 **일부만** 적용되면 pi를 띄우지 않는다. 실행 파일이 워크스페이스 안에 있어도 같다 | 보호받는다고 착각한다 | 세션마다 새 샌드박스에서 작은 probe를 먼저 돌린다. 규칙을 하나씩 뺀 구성이 모두 거부되는지 본다 | 시작 판정의 mutant 0 | M1b, 모든 OS |
-| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
+| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
 | CP-07 | 거부가 이긴다. 다른 표기로 우회되지 않는다. 정책 파일은 세션 시작 때 한 번 읽고, 그 뒤에 넓어지는 것은 승인된 도메인뿐이다. 정책이나 이 세션이 거부한 host는 열리지 않는다 | 조용한 과다 허용 | 풀린 경로를 넣는 단위 테스트. symlink와 바꿔치기는 파일을 여는 crate의 component 테스트 | property, mutant 0(세 OS 규칙) | M1a 판정, M1b 파일, M3 도메인 |
-| CP-08 | 중단을 확인한 뒤에는 새 수행이 없다. **세션 프로세스**가 `kill -9`로 죽으면 샌드박스와 호스트 명령의 협조적인 자손은 끝난다. 샌드박스의 적대적인 자손은 Linux와 Windows에서 끝나고, macOS에서는 남더라도 갇힌 채 proxy를 잃는다. 정책에 적은 loopback port에는 계속 닿는다. UI가 죽는 것은 세션을 끝내지 않는다 | "중지"가 중지하지 않는다 | 실제 자식 프로세스 component 테스트. `setsid`와 이중 fork를 하는 probe. UI를 `kill -9`한 뒤 다시 붙기 | 승인과 중단의 경합을 Quint로 | M1b macOS, M2a UI, M3 경합과 호스트 명령, M4 나머지 OS |
+| CP-08 | 중단을 확인한 뒤에는 새 수행이 없다. MCP 호출은 묻는 것도 묻지 않는 것도 그렇다. **세션 프로세스**가 `kill -9`로 죽으면 샌드박스와 호스트 명령의 협조적인 자손은 끝난다. 샌드박스의 적대적인 자손은 Linux와 Windows에서 끝나고, macOS에서는 남더라도 갇힌 채 proxy를 잃는다. 정책에 적은 loopback port에는 계속 닿는다. UI가 죽는 것은 세션을 끝내지 않는다 | "중지"가 중지하지 않는다 | 실제 자식 프로세스 component 테스트. `setsid`와 이중 fork를 하는 probe. UI를 `kill -9`한 뒤 다시 붙기 | 승인과 중단의 경합을 Quint로 | M1b macOS, M2a UI, M3 경합과 호스트 명령, M4 나머지 OS |
 | CP-09 | pi RPC 해석: LF만으로 나눈다 ([rpc.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md)). 쪼개진 입력, 모르는 사건, 깨진 JSON, 너무 긴 줄을 견딘다 | 멈춤, 충돌, 오독 | 바이트 단위 테스트, 실제 pi와의 계약 테스트 | 임의로 쪼개는 property | M1b |
 | CP-10 | 비신뢰 내용이 화면을 위장하지 못하고, 신뢰 프로세스의 I/O를 일으키지 못한다 | 보지 못한 것을 승인한다. 네트워크 정책을 우회한다 | 변환 함수 단위. 이미지와 링크가 든 기록을 재생하고 시험 서버의 접속이 0인지 확인 | property | M2b TUI, M5 GUI |
 | CP-11 | 같은 기록을 재생하면 두 UI가 승인의 모든 필드를 실제로 그리고 같은 명령을 보낸다. 한 세션의 세션 프로세스는 하나다. UI가 둘이면 먼저 온 유효한 답만 효력이 있고 둘 다 같은 결과를 보인다. 다시 붙은 UI의 상태는 계속 붙어 있던 UI와 같다. 재시작 전의 답은 새 요청에 효력이 없다 | UI마다 다른 진실, 이중 답 | TUI buffer와 GUI 접근성 트리에서 필드마다 확인. client 둘을 붙이는 component 테스트. 잠금 테스트 | 임의 시점에 끊는 property, 두 답의 경합을 Quint로 | M2a 연결과 잠금, M3 두 답, M5 두 UI |
@@ -27,6 +27,7 @@
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델, 추론 강도, 비용은 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -63,6 +64,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
+M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분이다. `policy::mcp`의 테스트는 순수 함수를 본다. 안에서 온 요청, 화면에 보일 인수, 서버의 목록과 답이다. `proxy`의 테스트는 답마다 어긋나는 서버로 결과의 뜻과 두 번 보내지 않는 것을 두 판에서 본다. `boundary::approvals`의 테스트는 순서와 묻지 않는 호출의 줄과 수를 본다. 조립한 세션에서는 진짜 pi가 부르고 표식 token을 찾는다. 진짜 서버와 진짜 token은 쓰지 않는다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -1345,3 +1347,54 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-10 | `cp10_report_of_a_server_hides_characters` | all |
 | CP-12 | `cp12_mcp_panel_leaves_out_a_server_or_what_became_of_it` | all |
 | CP-12 | `cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it` | all |
+| CP-01 | `cp01_mcp_argument_hides_a_character` | all |
+| CP-01 | `cp01_mcp_call_is_not_what_was_shown` | all |
+| CP-01 | `cp01_mcp_call_reads_two_ways` | all |
+| CP-02 | `cp02_cancelled_mcp_call_goes_on_waiting` | all |
+| CP-02 | `cp02_mcp_call_after_its_client_left` | macos |
+| CP-02 | `cp02_mcp_call_after_its_client_left` | linux |
+| CP-02 | `cp02_mcp_call_goes_out_before_its_approval_is_on_the_disk` | macos |
+| CP-02 | `cp02_mcp_call_goes_out_before_its_approval_is_on_the_disk` | linux |
+| CP-02 | `cp02_mcp_call_that_nobody_approved_goes_out` | macos |
+| CP-02 | `cp02_mcp_call_that_nobody_approved_goes_out` | linux |
+| CP-02 | `cp02_mcp_call_with_the_approval_of_another` | all |
+| CP-02 | `cp02_mcp_call_without_an_approval` | macos |
+| CP-02 | `cp02_mcp_call_without_an_approval` | linux |
+| CP-02 | `cp02_mcp_calls_fill_the_screen` | all |
+| CP-02 | `cp02_tool_with_a_similar_name_is_allowed` | all |
+| CP-03 | `cp03_answer_that_says_nothing_counts_as_a_result` | all |
+| CP-03 | `cp03_cancelled_mcp_call_is_cut_on_its_way` | all |
+| CP-03 | `cp03_journal_of_an_mcp_call_is_read_differently` | all |
+| CP-03 | `cp03_lost_mcp_session_sends_the_call_again` | all |
+| CP-03 | `cp03_mcp_call_is_sent_twice` | all |
+| CP-03 | `cp03_mcp_call_moves_unlike_a_push` | all |
+| CP-03 | `cp03_mcp_call_that_never_left_is_unknown` | all |
+| CP-03 | `cp03_next_process_forgets_an_mcp_call` | macos |
+| CP-03 | `cp03_next_process_forgets_an_mcp_call` | linux |
+| CP-03 | `cp03_server_refuses_and_it_counts_as_done` | all |
+| CP-06 | `cp06_mcp_token_goes_to_another_address` | all |
+| CP-06 | `cp06_mcp_token_is_seen_inside` | macos |
+| CP-06 | `cp06_mcp_token_is_seen_inside` | linux |
+| CP-06 | `cp06_mcp_token_of_one_address_is_used_for_another` | linux |
+| CP-06 | `cp06_mcp_token_writes_a_header_of_its_own` | all |
+| CP-07 | `cp07_mcp_server_at_a_denied_host_is_reached` | macos |
+| CP-07 | `cp07_mcp_server_at_a_denied_host_is_reached` | linux |
+| CP-08 | `cp08_allowed_mcp_call_waits_for_a_place` | all |
+| CP-08 | `cp08_mcp_call_starts_after_an_abort` | macos |
+| CP-08 | `cp08_mcp_call_starts_after_an_abort` | linux |
+| CP-08 | `cp08_mcp_call_waits_on_after_an_abort` | macos |
+| CP-08 | `cp08_mcp_call_waits_on_after_an_abort` | linux |
+| CP-11 | `cp11_text_in_an_mcp_argument_looks_like_a_member` | all |
+| CP-11 | `cp11_ui_hides_a_field_of_an_mcp_call` | all |
+| CP-20 | `cp20_allowed_mcp_call_goes_out_untold` | macos |
+| CP-20 | `cp20_allowed_mcp_call_goes_out_untold` | linux |
+| CP-20 | `cp20_allowed_mcp_calls_have_no_end` | macos |
+| CP-20 | `cp20_allowed_mcp_calls_have_no_end` | linux |
+| CP-20 | `cp20_other_method_is_passed_on` | all |
+| CP-20 | `cp20_sandbox_sends_the_server_a_flood_of_lists` | all |
+| CP-20 | `cp20_server_says_more_than_the_result` | all |
+| CP-20 | `cp20_server_that_does_not_work_speaks_to_the_model` | all |
+| CP-20 | `cp20_something_else_is_in_a_message_to_the_server` | all |
+| CP-20 | `cp20_something_else_reaches_the_server` | all |
+| CP-20 | `cp20_tool_reaches_the_model_unlike_the_panel` | all |
+| CP-20 | `cp20_waiting_mcp_call_says_nothing` | all |
