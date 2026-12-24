@@ -738,7 +738,10 @@ impl App {
             Reply::Send(command) => {
                 let submits = matches!(
                     command,
-                    Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }
+                    Command::Submit(_)
+                        | Command::Steer(_)
+                        | Command::Attach { .. }
+                        | Command::Reply { .. }
                 );
                 if self.send(command) && submits {
                     self.chat.sent();

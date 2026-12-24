@@ -19,6 +19,7 @@ mod host_command;
 mod kept;
 mod program;
 mod push;
+mod question;
 mod served;
 mod ui;
 
@@ -184,6 +185,8 @@ tests! {
         cp11_deletion_that_is_killed_leaves_half_a_session
         cp11_two_uis_delete_open_or_name_one_session_at_once
         cp12_search_misses_a_session_or_shows_what_nobody_said;
+    question:
+        cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done

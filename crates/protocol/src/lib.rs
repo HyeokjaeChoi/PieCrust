@@ -138,6 +138,8 @@ pub enum ToSession {
         steers: bool,
         files: Vec<attach::Upload>,
     },
+    /// The answer to the question of the model with this id, or `None` to pass it over.
+    Reply { id: String, answer: Option<String> },
 }
 
 /// From the session process to a UI.

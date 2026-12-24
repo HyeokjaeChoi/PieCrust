@@ -429,6 +429,12 @@ async fn converse(
                 }
                 ToSession::Pong => pong.notify_one(),
                 ToSession::Unqueue => handle.unqueue().await,
+                ToSession::Reply { id, answer } => {
+                    let fits = answer.as_ref().is_none_or(|text| text.len() <= MAX_PROMPT);
+                    if fits {
+                        handle.reply(id, answer).await;
+                    }
+                }
                 ToSession::Attach {
                     text,
                     steers,

@@ -193,7 +193,13 @@ fn extension_ui(line: &str) -> Result<Option<Event>, Rejected> {
     const KIND: &str = "extension_ui_request";
     let request: UiRequest<'_> = parse(line, KIND)?;
     Ok(match request.method.as_ref() {
-        "select" | "confirm" | "input" | "editor" => Some(Event::DialogOpened {
+        // Only the tool of our extension that asks the user selects.
+        "select" => Some(Event::Asked {
+            id: id(request.id, KIND)?,
+            question: request.title.unwrap_or_default(),
+            choices: request.options.unwrap_or_default(),
+        }),
+        "confirm" | "input" | "editor" => Some(Event::DialogOpened {
             id: id(request.id, KIND)?,
             title: request.title.unwrap_or_default(),
         }),
@@ -409,6 +415,11 @@ pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
             cancelled: Some(true),
             ..Command::new("extension_ui_response")
         }),
+        Effect::AnswerDialog { id, value } => line(&Command {
+            id: Some(id),
+            value: Some(value),
+            ..Command::new("extension_ui_response")
+        }),
         Effect::Order(Order::Model(id)) => line(&Command {
             provider: Some(status::PROVIDER),
             model: Some(id),
@@ -461,6 +472,8 @@ struct Command<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     provider: Option<&'static str>,
     #[serde(rename = "modelId", skip_serializing_if = "Option::is_none")]
     model: Option<&'a str>,
@@ -477,6 +490,7 @@ impl Command<'_> {
             images: None,
             streaming: None,
             cancelled: None,
+            value: None,
             provider: None,
             model: None,
             level: None,
@@ -596,6 +610,7 @@ struct UiRequest<'a> {
     #[serde(borrow)]
     method: Cow<'a, str>,
     title: Option<String>,
+    options: Option<Vec<String>>,
     message: Option<String>,
     #[serde(rename = "statusKey")]
     key: Option<String>,

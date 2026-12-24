@@ -302,7 +302,16 @@ fn cp09_each_kind_of_record_is_misread() {
     ] {
         assert_eq!(one(record), Ok(event), "{record}");
     }
-    for method in ["select", "confirm", "input", "editor"] {
+    let asked = one(
+        r#"{"type":"extension_ui_request","id":"7","method":"select","title":"Which?","options":["a","b"]}"#,
+    );
+    let question = Event::Asked {
+        id: "7".into(),
+        question: "Which?".into(),
+        choices: vec!["a".into(), "b".into()],
+    };
+    assert_eq!(asked, Ok(question));
+    for method in ["confirm", "input", "editor"] {
         let record = format!(
             r#"{{"type":"extension_ui_request","id":"7","method":"{method}","title":"Sure?"}}"#
         );

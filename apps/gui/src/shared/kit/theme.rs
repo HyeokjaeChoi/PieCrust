@@ -75,6 +75,8 @@ pub(crate) const TOOL_ROW: f32 = 28.0;
 pub(crate) const BUTTON: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
+/// The highest that the question of the model and its choices get before they scroll.
+pub(crate) const ASKED: f32 = 220.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;
 /// From this width on the row below the input has room for all of its buttons, and the most
 /// letters of the folder that it names.

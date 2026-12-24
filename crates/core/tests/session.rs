@@ -322,6 +322,82 @@ fn cp09_unanswered_dialog_holds_the_harness() {
     assert_eq!(lines(&session), ["dismissed Sure?"]);
 }
 
+fn asked(id: &str, question: &str, choices: &[&str]) -> Event {
+    Event::Asked {
+        id: id.into(),
+        question: question.into(),
+        choices: choices.iter().map(|&choice| choice.into()).collect(),
+    }
+}
+
+fn reply(id: &str, answer: Option<&str>) -> Event {
+    Event::Reply {
+        id: id.into(),
+        answer: answer.map(str::to_owned),
+    }
+}
+
+fn question(session: &Session) -> Option<&str> {
+    session.question().map(|asked| asked.id.as_str())
+}
+
+#[test]
+fn cp09_question_outlives_its_run_or_takes_two_answers() {
+    let dismissed = |id: &str| [Effect::DismissDialog { id: id.into() }];
+    // Without a run there is nothing that waits for an answer.
+    let mut idle = Session::default();
+    assert_eq!(step(&mut idle, asked("q", "Now?", &[])), dismissed("q"));
+    assert_eq!(lines(&idle), ["dismissed Now?"]);
+    assert_eq!(question(&idle), None);
+
+    // A command of an extension asks before any run, and waits for nobody.
+    let mut command = after([Event::Submit("/ask".into())]);
+    assert_eq!(step(&mut command, asked("q", "Sure?", &[])), dismissed("q"));
+
+    let mut session = after(running());
+    assert_eq!(step(&mut session, asked("q1", "Which?", &["a"])), []);
+    assert_eq!(question(&session), Some("q1"));
+    // One at a time, or an answer could go to a question that was not seen.
+    assert_eq!(step(&mut session, asked("q2", "Or?", &[])), dismissed("q2"));
+    assert_eq!(step(&mut session, reply("q2", Some("a"))), []);
+    assert_eq!(question(&session), Some("q1"));
+    let value = "a".into();
+    let answered = Effect::AnswerDialog {
+        id: "q1".into(),
+        value,
+    };
+    assert_eq!(step(&mut session, reply("q1", Some("a"))), [answered]);
+    assert_eq!(step(&mut session, reply("q1", Some("a"))), []);
+    step(&mut session, asked("q3", "Again?", &[]));
+    assert_eq!(step(&mut session, reply("q3", None)), dismissed("q3"));
+
+    for end in [Event::Abort, Event::RunSettled, Event::HarnessExited] {
+        let mut session = after(running());
+        step(&mut session, asked("q", "Which?", &[]));
+        step(&mut session, end.clone());
+        assert_eq!(question(&session), None, "{end:?}");
+        assert_eq!(step(&mut session, reply("q", Some("a"))), [], "{end:?}");
+    }
+}
+
+#[test]
+fn cp09_question_of_any_size_or_shape_is_kept() {
+    let mut session = after(running());
+    let long = "가".repeat(10_000);
+    let choices = ["1\n2\r3", &long, "\u{202e}c", "4", "5"];
+    step(&mut session, asked("q", &long, &choices));
+    let kept = session.question().unwrap();
+    assert!((1 << 10..=2 << 10).contains(&kept.text.as_str().len()));
+    let choices: Vec<_> = kept.choices.iter().map(Text::as_str).collect();
+    let [first, second, third, fourth] = choices[..] else {
+        panic!("{choices:?}");
+    };
+    // Each choice stays on its own line, and nothing turns the reading direction.
+    assert_eq!((first, fourth), ("1 2 3", "4"));
+    assert!(second.len() <= 400 && second.starts_with('가'));
+    assert!(!third.contains('\u{202e}'), "{third:?}");
+}
+
 #[test]
 fn cp09_endless_output_fills_memory() {
     const MIB: usize = 1 << 20;

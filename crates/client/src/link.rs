@@ -192,6 +192,12 @@ impl Link {
                 seat.connection.send(&message);
                 Ok(())
             }
+            Command::Reply { id, answer } => {
+                if let Some(seat) = &mut self.seat {
+                    seat.connection.send(&ToSession::Reply { id, answer });
+                }
+                Ok(())
+            }
             Command::Unqueue => {
                 if let Some(seat) = &mut self.seat {
                     seat.connection.send(&ToSession::Unqueue);

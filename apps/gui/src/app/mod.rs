@@ -432,6 +432,11 @@ impl App {
             command,
             Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }
         );
+        // A choice that was clicked leaves what is written.
+        let answers = matches!(
+            &command,
+            Command::Reply { answer: Some(answer), .. } if self.chat.is_written(answer)
+        );
         let sent = match command {
             Command::Open(Open::Existing(id))
                 if self.desk.state() == State::Attached
@@ -464,7 +469,11 @@ impl App {
             Command::Order(order) => self.desk.order(self.chat.session(), order),
             command => self.desk.send(command),
         };
-        if self.sent(sent) && prompt {
+        let sent = self.sent(sent);
+        if sent && answers {
+            self.chat.answered();
+        }
+        if sent && prompt {
             self.chat.sent();
             // The button may have it.
             chat::focus(tx);

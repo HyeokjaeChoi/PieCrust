@@ -5,7 +5,7 @@ use piecrust_client::attach::Tray;
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::{Ask, Command, Naming};
-use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
+use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn};
 
 use super::find::Find;
 use super::layout::{Row, Shelf, can_unfold};
@@ -59,6 +59,9 @@ pub(crate) struct Chat {
     pub(super) width: usize,
     /// The files that go with the next prompt.
     pub(crate) tray: Tray,
+    /// The question that Enter in the input answers. Not one that came while something else was
+    /// being written: that is still a message of its own.
+    answers: Option<String>,
 }
 
 /// The path behind `/첨부` or `/attach`, as a terminal writes a file that was dropped on it: in
@@ -199,6 +202,7 @@ impl Chat {
     }
 
     pub(crate) fn key(&mut self, key: &KeyEvent, session: &Session) -> Reply {
+        self.follow_question(session);
         self.menu.follow(self.draft.text());
         if let Some(reply) = self.scroll_key(key, session) {
             return reply;
@@ -358,6 +362,33 @@ impl Chat {
         Some(Reply::redraw_if(next != picked))
     }
 
+    pub(super) fn follow_question(&mut self, session: &Session) {
+        let asked = session.question().map(|asked| &asked.id);
+        if asked.is_some() && self.draft.text().is_empty() {
+            self.answers = asked.cloned();
+        }
+    }
+
+    /// The question, if Enter answers it.
+    pub(super) fn answers<'a>(&self, session: &'a Session) -> Option<&'a Asked> {
+        let asked = session.question();
+        asked.filter(|asked| self.answers.as_ref() == Some(&asked.id))
+    }
+
+    /// The number of a choice stands for it, and 0 passes the question over.
+    fn answer(&self, asked: &Asked) -> Command {
+        let typed = self.draft.text().trim();
+        let number = typed.parse::<usize>().ok();
+        let choice = number.and_then(|n| asked.choices.get(n.checked_sub(1)?));
+        let answer = match choice {
+            Some(choice) => Some(choice.as_str().to_owned()),
+            None if number == Some(0) => None,
+            None => Some(self.draft.text().to_owned()),
+        };
+        let id = asked.id.clone();
+        Command::Reply { id, answer }
+    }
+
     fn submit(&mut self, session: &Session, steers: bool) -> Reply {
         let files = !self.tray.files().is_empty();
         if self.draft.text().trim().is_empty() && !files {
@@ -376,6 +407,13 @@ impl Chat {
         match session.turn() {
             Turn::Idle if !session.takes_prompts() => {
                 Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
+            }
+            Turn::Running
+                if !steers
+                    && !files
+                    && let Some(asked) = self.answers(session) =>
+            {
+                Reply::Send(self.answer(asked))
             }
             Turn::Idle | Turn::Waiting | Turn::Running if self.tray.held().is_some() => {
                 Reply::Say("비밀이 든 파일로 보입니다. 보내려면 같은 /첨부를 한 번 더 하세요")

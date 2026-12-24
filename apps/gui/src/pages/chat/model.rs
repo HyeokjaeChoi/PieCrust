@@ -6,7 +6,7 @@ use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::{Ask, Command, Naming, State};
-use piecrust_core::{Event, Item, ItemId, Session, Text, Turn, step};
+use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, step};
 
 use super::call::{Part, parts};
 use super::find::Find;
@@ -69,6 +69,9 @@ pub(crate) struct Chat {
     slash: slash::Menu,
     /// The files behind an `@`.
     pub(super) naming: Naming,
+    /// The question that Enter in the composer answers. Not one that came while something else was
+    /// being written: that is still a message of its own.
+    answers: Option<String>,
     /// How wide the row below the input was drawn.
     pub(super) row: f32,
     /// The files that go with the next prompt.
@@ -268,6 +271,7 @@ impl Chat {
         if !back.is_empty() {
             self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
         }
+        self.follow_question();
         self.follow();
     }
 
@@ -432,8 +436,33 @@ impl Chat {
 
     /// Call it with each frame: nobody is told of a syllable that is being composed.
     pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.follow_question();
         self.follow_naming();
         self.naming.ask()
+    }
+
+    fn follow_question(&mut self) {
+        let asked = self.session.question().map(|asked| &asked.id);
+        // Also what the input method composes counts as written.
+        if asked.is_some() && self.draft.display().0.is_empty() {
+            self.answers = asked.cloned();
+        }
+    }
+
+    /// The question, if Enter answers it.
+    pub(super) fn answers(&self) -> Option<&Asked> {
+        let asked = self.session.question();
+        asked.filter(|asked| self.answers.as_ref() == Some(&asked.id))
+    }
+
+    pub(crate) fn is_written(&self, words: &str) -> bool {
+        self.draft.text == words
+    }
+
+    /// The words of the input went as an answer. The files stay.
+    pub(crate) fn answered(&mut self) {
+        self.draft.clear();
+        self.note = None;
     }
 
     pub(super) fn follow_naming(&mut self) {
@@ -548,6 +577,15 @@ impl Chat {
         } else {
             Command::Submit(prompt.into())
         };
+        if let Some(asked) = self.answers()
+            && !steers
+            && !files
+            && !prompt.trim().is_empty()
+        {
+            let id = asked.id.clone();
+            let answer = Some(prompt.into());
+            return Some(Request::Send(Command::Reply { id, answer }));
+        }
         if let Some(why) = self.tray.held() {
             self.told = Some(Text::new(&why));
             return None;

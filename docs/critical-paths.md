@@ -1345,3 +1345,10 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off` | all |
 | CP-12 | `cp12_images_pile_up_until_the_model_takes_no_request` | macos |
 | CP-12 | `cp12_images_pile_up_until_the_model_takes_no_request` | linux |
+| CP-09 | `cp09_question_outlives_its_run_or_takes_two_answers` | all |
+| CP-09 | `cp09_question_of_any_size_or_shape_is_kept` | all |
+| CP-09 | `cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one` | macos |
+| CP-09 | `cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one` | linux |
+| CP-10 | `cp10_tui_question_of_the_model_passes_for_an_approval` | all |
+| CP-10 | `cp10_gui_question_of_the_model_passes_for_an_approval` | macos |
+| CP-10 | `cp10_gui_question_of_the_model_passes_for_an_approval` | linux |

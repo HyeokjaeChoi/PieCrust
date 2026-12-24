@@ -586,7 +586,9 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             (port.ask)(state, Request::Stop, tx);
         })
     } else {
-        let name = if goes_on {
+        let name = if chat.answers().is_some() {
+            "답 보내기"
+        } else if goes_on {
             "이 작업 뒤에 이어서 보내기"
         } else {
             "보내기"
@@ -609,6 +611,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
             (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
             (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
+            _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
             (_, Turn::Waiting | Turn::Running) => {
                 "Enter는 이 작업 뒤에 이어서, ⌘Enter는 지금 방향 바꾸기"
             }
@@ -671,6 +674,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
     measured(
         col()
             .children(above(chat, k, port))
+            .children(asked(chat, k, port))
             .children(attached(chat, k, port))
             .child(input)
             .child(status(chat, k, port, layers)),
@@ -691,6 +695,68 @@ fn choose<S: 'static>(port: Port<S, Chat>, tx: &mut Tx) {
             focus(tx);
         },
     );
+}
+
+/// The question of the model. It is nothing like an approval: no colour of one, no sheet over the
+/// window, and its first words say where it comes from.
+fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let asked = chat.session.question()?;
+    let reply = |answer: Option<String>| {
+        let id = asked.id.clone();
+        move |state: &mut S, tx: &mut Tx| {
+            let (id, answer) = (id.clone(), answer.clone());
+            (port.ask)(state, Request::Send(Command::Reply { id, answer }), tx);
+            focus(tx);
+        }
+    };
+    let pass = icon_button(k, &glyphs::CLOSE, "질문 넘기기").on_press(reply(None));
+    let title = "에이전트의 질문 · 샌드박스 안에서 온 내용";
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .child(tag(title, theme::SMALL, k.c.text_muted))
+        .child(el().grow(1.0))
+        .child(pass.build(k));
+    let choices = asked.choices.iter().enumerate().map(|(at, choice)| {
+        let number = format!("{}", at + 1);
+        // Not a line of the side column: a long choice wraps, so that all of it is read.
+        row()
+            .role("button")
+            .label(format!("답 {number}: {}", choice.as_str()))
+            .focusable(true)
+            .press_on_return()
+            .w_full()
+            .px(S2)
+            .py(S2)
+            .gap(S3)
+            .radius(k.radius.md)
+            .hover(k.c.hover)
+            .child(tag(number, theme::UI, k.c.text_muted))
+            .child(paragraph(choice.as_str(), theme::UI, k.c.text_base).grow(1.0))
+            .on_press(reply(Some(choice.as_str().to_owned())))
+    });
+    let card = col()
+        .key(format!("asked {}", asked.id))
+        .role("group")
+        .label("에이전트의 질문")
+        .w_full()
+        .mb(S2)
+        .px(S4)
+        .pb(S2)
+        .radius(theme::INPUT_ROUND)
+        .border(theme::HAIR, k.c.border_strong)
+        .child(head)
+        .child(
+            col()
+                .key("asked words")
+                .w_full()
+                .max_h(theme::ASKED)
+                .scroll(ScrollSpec::default())
+                .child(paragraph(asked.text.as_str(), theme::UI, k.c.text_base))
+                .children(choices),
+        );
+    Some(card)
 }
 
 /// The files that go with the next message, above the input.

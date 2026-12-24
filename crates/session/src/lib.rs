@@ -157,6 +157,7 @@ enum Command {
         oneshot::Sender<Result<(), String>>,
     ),
     Unqueue,
+    Reply(String, Option<String>),
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
@@ -229,6 +230,11 @@ impl Handle {
     /// Takes back what waits in the queue.
     pub async fn unqueue(&self) {
         drop(self.commands.send(Command::Unqueue).await);
+    }
+
+    /// Answers the question of the model that has this id, or passes it over.
+    pub async fn reply(&self, id: String, answer: Option<String>) {
+        drop(self.commands.send(Command::Reply(id, answer)).await);
     }
 
     /// What waits for the user to approve it. A UI attaches to this, beside
@@ -633,6 +639,12 @@ impl Loop {
                         continue;
                     }
                     self.step(Event::Unqueue)
+                }
+                Next::Command(Some(Command::Reply(id, answer))) => {
+                    if !self.has_room() {
+                        continue;
+                    }
+                    self.step(Event::Reply { id, answer })
                 }
                 Next::Command(Some(Command::Submit(text, steers, images, answer))) => {
                     let mut takes = self.has_room() && self.session.borrow().takes_prompts();

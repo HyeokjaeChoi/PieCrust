@@ -37,6 +37,7 @@
 
 mod file_path;
 pub mod find;
+mod question;
 mod queue;
 mod session;
 mod source;
@@ -45,6 +46,7 @@ mod transcript;
 
 pub use file_path::FilePath;
 pub use piecrust_policy::display::composed;
+pub use question::Asked;
 pub use queue::{Queue, Waiting};
 pub use session::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Turn, step};
 pub use source::{Source, Sourced};

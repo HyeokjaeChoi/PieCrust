@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::question::Asked;
 use crate::queue::Queue;
 use crate::status::{Compacted, Compacting, Order, Question, Report, Status, tokens};
 use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};
@@ -23,6 +24,17 @@ pub enum Event {
     Steer(String),
     /// Takes back all that waits in the queue. [`Session::queue`] still has the words.
     Unqueue,
+    /// The user's answer to the question with this id, or none.
+    Reply {
+        id: String,
+        answer: Option<String>,
+    },
+    /// The model asks the user, through a tool of our extension.
+    Asked {
+        id: String,
+        question: String,
+        choices: Vec<String>,
+    },
     /// Stop the run and everything queued. It counts while the session is [`Turn::Idle`] too: that
     /// the harness rests is only what the harness says.
     Abort,
@@ -138,6 +150,10 @@ pub enum Effect {
     DismissDialog {
         id: String,
     },
+    AnswerDialog {
+        id: String,
+        value: String,
+    },
     Order(Order),
     Ask(Question),
 }
@@ -175,6 +191,8 @@ pub struct Session {
     status: Status,
     #[serde(default)]
     queue: Queue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question: Option<Asked>,
 }
 
 impl Session {
@@ -198,6 +216,11 @@ impl Session {
 
     pub fn queue(&self) -> &Queue {
         &self.queue
+    }
+
+    /// The question that waits for the user. There is one only while a run waits for it.
+    pub fn question(&self) -> Option<&Asked> {
+        self.question.as_ref()
     }
 
     /// Whether something goes on that an abort stops: a run, or a compaction that the user
@@ -237,6 +260,15 @@ impl Session {
 }
 
 pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
+    let effects = take(session, event);
+    // A run that ends or stops waits for nothing.
+    if session.turn != Turn::Running {
+        session.question = None;
+    }
+    effects
+}
+
+fn take(session: &mut Session, event: Event) -> Vec<Effect> {
     match event {
         Event::Submit(text) => return session.submit(text, false),
         Event::Steer(text) => return session.submit(text, true),
@@ -314,10 +346,32 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
             });
             session.tools.remove(&call);
         }
-        // Nobody can answer before M3, and an unanswered dialog would hold the harness forever.
-        Event::DialogOpened { id, title } => {
-            session.say(Item::Dismissed(Text::new(&title)));
-            return vec![Effect::DismissDialog { id }];
+        // Only a question of the model can be answered, and an unanswered dialog would hold the
+        // harness forever.
+        Event::DialogOpened { id, title } => return session.dismiss(id, &title),
+        Event::Asked {
+            id,
+            question,
+            choices,
+        } => {
+            // Only a tool of a run asks. One at a time, so that no answer goes to a question
+            // that the user did not see.
+            if session.turn != Turn::Running || session.question.is_some() {
+                return session.dismiss(id, &question);
+            }
+            session.question = Some(Asked::new(id, &question, &choices));
+        }
+        Event::Reply { id, answer } => {
+            if session
+                .question
+                .take_if(|question| question.id == id)
+                .is_some()
+            {
+                return vec![match answer {
+                    Some(value) => Effect::AnswerDialog { id, value },
+                    None => Effect::DismissDialog { id },
+                }];
+            }
         }
         Event::Notice(text) => session.say(Item::Notice(Text::new(&text))),
         Event::Problem(text) => session.say(Item::Problem(Text::new(&text))),
@@ -327,6 +381,11 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
 }
 
 impl Session {
+    fn dismiss(&mut self, id: String, title: &str) -> Vec<Effect> {
+        self.say(Item::Dismissed(Text::new(title)));
+        vec![Effect::DismissDialog { id }]
+    }
+
     fn submit(&mut self, text: String, steers: bool) -> Vec<Effect> {
         if !self.takes_prompts() {
             return Vec::new();

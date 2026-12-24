@@ -281,6 +281,9 @@ impl Process {
                     }
                     self.submit(prompt, steers)?;
                 }
+                Ok(Command::Reply { id, answer }) => {
+                    self.event(Event::Reply { id, answer })?;
+                }
                 Ok(Command::Unqueue) => {
                     self.event(Event::Unqueue)?;
                     self.queued.clear();
