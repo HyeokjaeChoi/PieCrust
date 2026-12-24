@@ -103,6 +103,8 @@ mod remove;
 mod start;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
+#[cfg(target_os = "macos")]
+mod writer;
 
 #[cfg(target_os = "macos")]
 pub use inside::inside;
@@ -111,11 +113,12 @@ pub use remove::remove;
 #[cfg(target_os = "macos")]
 pub use start::{
     Cleared, Running, check, clear, harden_process, read_files, read_repository, refusal_without,
+    write_files,
 };
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
     Cleared, Running, check, clear, harden_process, inside, read_files, read_repository,
-    refusal_without, remove,
+    refusal_without, remove, write_files,
 };
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
@@ -201,6 +204,41 @@ pub struct Work<'a> {
 pub const MAX_FILE: usize = 1024 * 1024;
 /// How many entries of one folder it names.
 pub const MAX_ENTRIES: usize = 2000;
+
+/// Bytes of a file that [`write_files`] changes, and that `read whole` hands out.
+pub const MAX_CHANGED: usize = 16 << 20;
+
+/// A file as `read whole` hands it out and [`write_files`] takes it: its permission bits and its
+/// content, or `None` where there is none.
+pub type State = Option<(u32, Vec<u8>)>;
+
+/// `a` and NUL for no file. Otherwise `f`, the bits in octal, NUL, the length, NUL and the bytes.
+pub fn encode_state(state: &State) -> Vec<u8> {
+    let Some((mode, bytes)) = state else {
+        return b"a\0".to_vec();
+    };
+    let mut encoded = format!("f{mode:o}\0{}\0", bytes.len()).into_bytes();
+    encoded.extend_from_slice(bytes);
+    encoded
+}
+
+/// The state at the beginning of these bytes, and the rest of them.
+pub fn decode_state(bytes: &[u8]) -> Option<(State, &[u8])> {
+    let word = |bytes| -> Option<(&str, &[u8])> {
+        let bytes: &[u8] = bytes;
+        let end = bytes.iter().position(|byte| *byte == 0)?;
+        let (word, rest) = bytes.split_at_checked(end)?;
+        Some((std::str::from_utf8(word).ok()?, rest.get(1..)?))
+    };
+    let (first, rest) = word(bytes)?;
+    if first == "a" {
+        return Some((None, rest));
+    }
+    let mode = u32::from_str_radix(first.strip_prefix('f')?, 8).ok()?;
+    let (length, rest) = word(rest)?;
+    let (content, rest) = rest.split_at_checked(length.parse().ok()?)?;
+    Some((Some((mode, content.to_vec())), rest))
+}
 
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]

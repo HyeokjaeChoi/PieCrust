@@ -579,6 +579,7 @@ fn only_reading(
     stores: &[PathBuf],
     developer_dir: &Path,
     helper: &Path,
+    writes: bool,
 ) -> io::Result<(Command, String, String)> {
     let on_disk = |path: &Path| {
         existing(path).map_err(|_| {
@@ -600,16 +601,12 @@ fn only_reading(
         workspace = Some((root, work.repositories));
     }
     let workspace = workspace.as_ref().map(|(root, seen)| (&**root, *seen));
-    let mut command = sandbox_exec(
-        &profile::for_reading(
-            git_dir,
-            workspace.map(|(root, repositories)| (root, &*denied, repositories)),
-            &resolved,
-            &developer_dir,
-            &helper,
-        ),
-        workspace.map_or("/", |(root, _)| root),
-    );
+    let work = workspace.map(|(root, repositories)| (root, &*denied, repositories));
+    let mut profile = profile::for_reading(git_dir, work, &resolved, &developer_dir, &helper);
+    if writes {
+        profile::also_writes(&mut profile, denied.len());
+    }
+    let mut command = sandbox_exec(&profile, workspace.map_or("/", |(root, _)| root));
     command.args([&*helper, "watch"]);
     Ok((command, developer_dir, helper))
 }
@@ -630,6 +627,7 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
         reading.stores,
         reading.developer_dir,
         reading.helper,
+        false,
     )?;
     command
         .arg(format!("{developer_dir}/usr/bin/git"))
@@ -657,8 +655,25 @@ pub fn read_files(
     helper: &Path,
     arguments: &[&str],
 ) -> io::Result<Running> {
-    let (mut command, _, helper) = only_reading(None, Some(work), &[], developer_dir, helper)?;
+    let (mut command, _, helper) =
+        only_reading(None, Some(work), &[], developer_dir, helper, false)?;
     command.arg(helper).arg("read").args(arguments);
+    watched(command)
+}
+
+/// Changes one file of a workspace, in a sandbox that holds [`Work`] and nothing else, and where
+/// only that workspace can be written, without its `.git`, its `.env` files and what is denied.
+/// `arguments` and what goes over its pipes are described in `writer.rs`. Handle it as
+/// [`read_repository`].
+pub fn write_files(
+    work: &Work<'_>,
+    developer_dir: &Path,
+    helper: &Path,
+    arguments: &[&str],
+) -> io::Result<Running> {
+    let (mut command, _, helper) =
+        only_reading(None, Some(work), &[], developer_dir, helper, true)?;
+    command.arg(helper).arg("put").args(arguments);
     watched(command)
 }
 
