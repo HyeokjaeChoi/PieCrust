@@ -246,13 +246,14 @@ pub fn read_files(
 /// `writer.rs`; one start takes several files. Handle it as [`read_repository`].
 ///
 /// A mount covers what is there and cannot forbid a name, so the program refuses by itself to make
-/// a `.git` or a `.env` file.
+/// a `.git`, a `.env` file or what is denied.
 pub fn write_files(work: &Work<'_>, _developer_dir: &Path, helper: &Path) -> io::Result<Running> {
     let (root, helper) = (resolved(work.root)?, resolved(helper)?);
     let mut options = only_reading(&[&helper]);
     show_work(work, Path::new(&root), None, true, &mut options)?;
     let options = options.finish(Path::new(&root));
-    let words = [OsStr::new("put")];
+    let mut words = vec![OsStr::new("put")];
+    words.extend(work.denied.iter().map(OsStr::new));
     launch(&options, &[], &helper, OsStr::new(&helper), &words, &[])
 }
 
