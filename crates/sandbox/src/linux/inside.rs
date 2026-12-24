@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_policy::launch::Outcome;
 
-use super::relay;
+use super::{relay, serve};
 use crate::process_tree::system::host;
 use crate::{Settle, os, reader};
 
@@ -231,6 +231,9 @@ fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
         let Ok(order) = orders.recv() else { break };
         if probe && order.is_empty() {
             continue;
+        }
+        if !probe {
+            serve::announce(ports.clone(), &order);
         }
         code = run(&order, probe);
         if probe && (code != ExitCode::SUCCESS || io::stdout().write_all(b"\n").is_err()) {

@@ -371,7 +371,8 @@ fn cleared(
     ports.extend(policy.loopback_ports().iter().map(|port| port.get()));
     ports.sort_unstable();
     ports.dedup();
-    let relay = Relay::start(Path::new(session_dir).join("run"), &ports).map_err(no_sandbox)?;
+    let relay = Path::new(session_dir).join("run");
+    let relay = Relay::start(relay, &ports, proxy_port).map_err(no_sandbox)?;
 
     let places = Places {
         workspace: Path::new(workspace),
