@@ -17,6 +17,7 @@ mod git_panel;
 mod host_command;
 mod kept;
 mod mcp;
+mod mcp_remote;
 mod program;
 mod push;
 mod served;
@@ -217,6 +218,9 @@ tests! {
         cp18_sandbox_changes_the_servers
         cp18_server_of_the_repository_starts
         cp18_unreadable_configuration_starts_a_session;
+    mcp_remote:
+        cp06_mcp_token_is_seen_inside
+        cp08_mcp_call_waits_on_after_an_abort;
 }
 
 pub(crate) fn main() -> ExitCode {

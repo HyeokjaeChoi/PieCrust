@@ -45,8 +45,10 @@ export async function mcpTools(pi: ExtensionAPI): Promise<void> {
   const { createMcpExtension } = await import("@earendil-works/pi-coding-agent");
   // The one that pi makes by itself. pi's `cli.js` lies in `pi-coding-agent/dist/bundle`, and
   // nothing gives this package by its name to an extension.
-  const stdio = join(dirname(process.argv[1] ?? ""), "../../../pi-mcp/dist/transports/stdio.js");
-  const { StdioTransport } = await import(pathToFileURL(stdio).href);
+  const transports = join(dirname(process.argv[1] ?? ""), "../../../pi-mcp/dist/transports");
+  const of = (name: string) => import(pathToFileURL(join(transports, name)).href);
+  const { StdioTransport } = await of("stdio.js");
+  const { StreamableHttpTransport } = await of("streamable-http.js");
 
   let ui: ExtensionUIContext | undefined;
   // Before pi's own, so that it is there when the first server starts.
@@ -54,7 +56,9 @@ export async function mcpTools(pi: ExtensionAPI): Promise<void> {
     ui = context.ui;
   });
   const createTransport: NonNullable<McpExtensionOptions["createTransport"]> = ({ name, config }, cwd) => {
-    // As pi does with a configuration that has nothing but a command, which is all there is.
+    // As pi does with a configuration that has only what the session process writes into it. What
+    // a remote server does is known outside, and the proxy is the only one there is.
+    if ("url" in config) return new StreamableHttpTransport({ url: config.url, headers: config.headers });
     const { command, args } = config as { command: string; args: string[] };
     const transport = new StdioTransport({ command, args, cwd, env: {}, stderr: "pipe" });
     watch(transport, (note) => ui?.setStatus(NOTE + name, note));
