@@ -33,6 +33,7 @@ Anthropic API key를 Keychain에 한 번 넣는다. 명령이 key를 묻는다.
 ```sh
 security add-generic-password -s PieCrust -a anthropic-api-key -T "" -w
 cargo build --workspace --release
+scripts/build-voice.sh target/release    # 음성 입력(macOS 26 이상, Swift 컴파일러)
 cd <프로젝트 폴더>
 <이 저장소>/target/release/piecrust        # 터미널
 <이 저장소>/target/release/piecrust-gui    # 창

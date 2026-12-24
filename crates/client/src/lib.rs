@@ -57,6 +57,7 @@ mod link;
 mod reach;
 pub mod slash;
 mod tree;
+pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
