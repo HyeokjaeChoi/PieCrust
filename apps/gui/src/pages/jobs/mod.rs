@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use piecrust_client::jobs::{Commands, Inside, Job, NO_PORTS, NOT_ALL, STOPS_WITH_THE_RUN};
 use piecrust_core::{Session, Source, Sourced, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, STOP, ScrollSpec, Tx, boxed, col, icon_button, meanwhile, paragraph, row, tag,
 };
@@ -84,7 +84,7 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0)
         .px(S4)
         .py(S4)
-        .gap(S5)
+        .gap(theme::SECTION)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .child(jobs_inside(Inside::read(session), now, k, port))
@@ -101,7 +101,7 @@ fn section(title: &'static str, source: Source, k: &Kit) -> El {
         .role("group")
         .label(title)
         .w_full()
-        .gap(S3)
+        .gap(S2)
         .child(col().w_full().gap(S1).child(title_line).child(paragraph(
             source.words(),
             theme::SMALL_NOTE,
@@ -228,7 +228,6 @@ fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
         .role("group")
         .label(first_line(job.command.as_str()))
         .w_full()
-        .py(S1)
         .gap(S1)
         .child(head)
         .child(paragraph(job.standing(now), theme::SMALL_NOTE, color))

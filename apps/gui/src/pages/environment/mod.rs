@@ -4,7 +4,7 @@ use piecrust_client::{Environment, Section};
 use piecrust_core::{Sourced, Text};
 
 use crate::shared::Port;
-use crate::shared::kit::theme::{self, S1, S4, S5};
+use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{El, Kit, ScrollSpec, Tx, col, meanwhile, paragraph, tag};
 use crate::shared::panel::{Top, panel};
 
@@ -52,7 +52,7 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0)
         .px(S4)
         .py(S4)
-        .gap(S5)
+        .gap(theme::SECTION)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .children(content);
@@ -68,7 +68,7 @@ fn section(part: &Section, k: &Kit) -> El {
         .role("group")
         .label(part.title)
         .w_full()
-        .gap(S1)
+        .gap(S2)
         .child(
             tag(part.title, theme::UI_STRONG, k.c.text_base)
                 .role("heading")

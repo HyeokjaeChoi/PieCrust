@@ -65,6 +65,8 @@ pub(crate) const S2: f32 = 8.0;
 pub(crate) const S3: f32 = 12.0;
 pub(crate) const S4: f32 = 16.0;
 pub(crate) const S5: f32 = 24.0;
+/// Above a section of a panel, so that each one reads as a block.
+pub(crate) const SECTION: f32 = 32.0;
 
 /// A line of the column at the side.
 pub(crate) const SIDE_ROW: f32 = 32.0;
@@ -164,15 +166,15 @@ pub(crate) const TITLE: TextStyle = TextStyle::new(22.0, STRONG).lh(32.0).tracki
 pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
 /// A host, a path or an argument that is agreed to.
 pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0).mono();
-/// The title of a dialog.
-const HEADING: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0);
+/// The title of a dialog or of a panel.
+pub(crate) const PANEL_TITLE: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0);
 pub(crate) const BODY: TextStyle = TextStyle::new(15.0, REGULAR).lh(24.0);
 pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(15.0, STRONG).lh(24.0);
 /// One line of a list, or a field.
 pub(crate) const UI: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 /// Sentences in panels and dialogs.
 pub(crate) const NOTE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0);
-/// What is pressed: the words of a button, an item of a menu, a line that opens.
+/// What is pressed: the words of a button, a line that opens.
 pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, MEDIUM).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
 /// A fact in one line, in the smallest text there is. Its digits are all as wide.
@@ -185,13 +187,6 @@ pub(crate) const SMALL_NOTE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
-
-/// For a field, whose words are typed and not pressed.
-pub(crate) fn typing(k: &Kit) -> Kit {
-    let mut k = k.clone();
-    k.ty.ui_compact = UI;
-    k
-}
 
 /// The tokens for the appearance that the system asks for.
 pub(crate) fn kit<S>(cx: &Cx<S>) -> Rc<Kit> {
@@ -232,15 +227,14 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         k.roles.link = Some(Color::srgb(link));
     }
     k.ty.ui = UI;
-    // The words of a button, and of an item of a menu, which takes the compact one. So does a
-    // field, see `typing`.
     // For every control, those of rune_kit too.
     k.motion = k
         .motion
         .press_motion(PRESS.enter, PRESS.exit)
         .hover_motion(Anim::INSTANT, HOVER_OUT);
     k.ty.ui_medium = LABEL;
-    k.ty.ui_compact = LABEL;
+    // The items of a menu take this one, and the words of a field.
+    k.ty.ui_compact = UI;
     k.ty.small = SMALL;
     k.ty.small_medium = SMALL_STRONG;
     k.ty.body = BODY;
@@ -293,7 +287,7 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.metrics.dialog = Some(DialogMetrics {
         radius: k.radius.xl,
         fill: Some(Color::srgb(raised)),
-        title: Some(HEADING),
+        title: Some(PANEL_TITLE),
         ..DialogMetrics::kit(&k)
     });
     k.metrics.keybind = Some(KeybindMetrics {

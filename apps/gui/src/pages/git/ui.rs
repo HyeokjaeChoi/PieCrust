@@ -4,7 +4,7 @@ use piecrust_client::git::{self, Commit, Git, Kept, Place, Push, Pushed, Wrote};
 use piecrust_core::{Source, Sourced};
 
 use super::model::{Page, Part};
-use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     COMMIT, COPY, El, GrowthSpec, Icon, Kit, PULL_REQUEST, ScrollSpec, Tx, boxed, col, el,
     icon_button, meanwhile, paragraph, row, tag,
@@ -106,7 +106,8 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
         col()
             .w_full()
             .gap(S1)
-            .pt(S5)
+            // Each part ends with `S1`, which is under the space above a section.
+            .pt(theme::SECTION - S1)
             .pb(S1)
             .child(title.role("heading").level(2))
             .children(note.map(muted))
@@ -127,6 +128,7 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
             col()
                 .w_full()
                 .gap(S1)
+                .pb(S1)
                 .child(paragraph(first, theme::BODY_STRONG, k.c.text_base))
                 .children(lines.map(|line| muted(&line)))
                 .child(sources)
@@ -134,7 +136,9 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
             let words = format!("새 commit을 아직 저장소로 옮기지 못했습니다: {why}");
-            paragraph(words, theme::SMALL_NOTE, k.c.warning.fg).mt(S3)
+            paragraph(words, theme::SMALL_NOTE, k.c.warning.fg)
+                .mt(S3)
+                .pb(S1)
         }
         Part::Commits => {
             let none = git.commits.is_empty();
@@ -144,7 +148,7 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
             )
         }
         Part::Commit(at) => commit(git.commits.get(at)?, now, k),
-        Part::Cut => muted(git.cut.as_ref()?.as_str()).py(S2),
+        Part::Cut => muted(git.cut.as_ref()?.as_str()).py(S1),
         Part::Pushes => {
             let none = git.pushes.is_empty();
             title("이 세션의 push", none.then_some("승인한 push가 없습니다"))
@@ -152,7 +156,7 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
         Part::Push(at) => push(git.pushes.get(at)?, k),
         Part::KeptOnes => title("따로 보관한 commit", Some(git::KEPT)),
         Part::Kept(at) => kept::<S>(git.kept.get(at)?, now, k),
-        Part::Rest => muted(&git.rest()?).py(S2),
+        Part::Rest => muted(&git.rest()?).py(S1),
     })
 }
 
@@ -185,7 +189,7 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
     };
     col()
         .w_full()
-        .py(S2)
+        .py(S1)
         .gap(S1)
         .child(wrote(&commit.wrote, now, k))
         .child(paragraph(commit.to_string(), theme::SMALL_NOTE, color))
@@ -221,7 +225,7 @@ fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
     let warning = kept.warning.as_ref().map(|warning| warning.as_str());
     col()
         .w_full()
-        .py(S2)
+        .py(S1)
         .gap(S1)
         .child(wrote(&kept.wrote, now, k))
         .child(paragraph(

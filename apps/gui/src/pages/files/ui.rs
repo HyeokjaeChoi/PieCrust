@@ -86,7 +86,7 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
             }
             clears
         })
-        .build(&theme::typing(k))
+        .build(k)
         .border(theme::HAIR, k.c.border_strong)
         .fill(k.c.bg_base);
     let of_row = k.clone();

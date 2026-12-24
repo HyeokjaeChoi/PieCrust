@@ -183,7 +183,7 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
             get_mut(state).close_find();
             focus(tx);
         })
-        .build(&theme::typing(k))
+        .build(k)
         .fill(k.c.bg_base);
     row()
         .key("find")

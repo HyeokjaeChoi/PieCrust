@@ -49,7 +49,7 @@ pub(crate) fn panel<S: 'static>(
         .window_drag()
         .children(back)
         .child(
-            tag(name, theme::UI_STRONG, k.c.text_base)
+            tag(name, theme::PANEL_TITLE, k.c.text_base)
                 .role("heading")
                 .level(1)
                 // Clear of the ring around the way back.

@@ -1,6 +1,7 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_core::status::{Effort, Order, Report, Retry};
+use piecrust_testkit::replay::found;
 
 use super::*;
 use crate::shared::kit::{ElementInfo, KitEnv, theme};
@@ -226,6 +227,57 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     ui.update(attached(2, "~/work/site", Session::default()));
     assert!(!ui.shows("src/file0.rs"));
+}
+
+/// A section reads as one block: air above its name, and little below it.
+#[test]
+fn cp12_gui_sections_of_a_panel_run_into_each_other() {
+    for (name, key, ask) in [
+        ("할 일", 'l', None),
+        ("작업", 'j', Some(Ask::Commands)),
+        ("실행 환경", 'g', Some(Ask::Environment)),
+        ("브랜치", 'b', Some(Ask::Git)),
+        ("지침과 기억", 'i', Some(Ask::Instructions)),
+    ] {
+        // High enough to build all of it.
+        let mut ui = Ui::after((WIDE.0, 3000.0), fixtures::planning_session());
+        ui.events([fixtures::jobs()]);
+        let mods = Mods {
+            shift: true,
+            ..COMMAND
+        };
+        ui.chord(Key::Command(key), mods);
+        if let Some(ask) = ask {
+            ui.update(Update::Found(ask.clone(), found(&ask)));
+        }
+        let [left, _, width, _] = ui.region(name);
+        let words: Vec<ElementInfo> = ui
+            .window
+            .elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.text.is_some())
+            .filter(|element| element.rect[0] >= left && element.rect[0] < left + width)
+            .collect();
+        // The first one is the name of the panel.
+        let headings = words.iter().filter(|element| element.role == "heading");
+        for (at, heading) in headings.skip(1).enumerate() {
+            let [_, y, _, height] = heading.rect;
+            let above = words.iter().map(|other| other.rect[1] + other.rect[3]);
+            let above = above.filter(|end| *end <= y + 0.5).fold(0.0, f32::max);
+            let below = words.iter().map(|other| other.rect[1]);
+            let below = below.filter(|start| *start >= y + height - 0.5);
+            let below = below.fold(f32::MAX, f32::min) - (y + height);
+            let text = &heading.text;
+            // Under the bar of the panel the first section has the space of the panel. The padding
+            // of a line, at most `S1`, is in its box.
+            assert!(
+                at == 0 || y - above >= 27.5,
+                "{text:?}: {} above",
+                y - above
+            );
+            assert!((3.5..=8.5).contains(&below), "{text:?}: {below} below");
+        }
+    }
 }
 
 #[test]
@@ -704,12 +756,12 @@ fn cp12_gui_panel_from_the_keyboard_is_waited_for() {
 
 #[test]
 fn cp12_gui_window_of_some_size_hides_the_way_back() {
-    for width in [480.0, 640.0, 799.0, 800.0, 1143.0, 1144.0, 3840.0] {
+    for width in [480.0, 640.0, 799.0, 800.0, 1159.0, 1160.0, 3840.0] {
         let mut ui = Ui::after((width, 520.0), fixtures::short_session());
         ui.open_all();
         assert!(ui.shows("src/file0.rs"), "{width}");
         let covered = inputs(&ui).is_empty();
-        assert_eq!(covered, width < 1144.0, "{width}");
+        assert_eq!(covered, width < 1160.0, "{width}");
         if covered {
             ui.click("button", "돌아가기");
         }

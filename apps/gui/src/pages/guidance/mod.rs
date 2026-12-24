@@ -5,7 +5,7 @@ use piecrust_client::instructions::{Change, Instruction, Instructions};
 use piecrust_core::{Sourced, Text};
 
 use crate::shared::Request;
-use crate::shared::kit::theme::{self, S1, S4, S5};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{El, Kit, ScrollSpec, Tx, col, meanwhile, paragraph, tag};
 use crate::shared::panel::{Top, panel};
 
@@ -49,7 +49,7 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0)
         .px(S4)
         .py(S4)
-        .gap(S5)
+        .gap(theme::SECTION)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .children(content);
@@ -88,7 +88,7 @@ fn section(key: String, title: String, k: &Kit) -> El {
         .role("group")
         .label(title.clone())
         .w_full()
-        .gap(S1)
+        .gap(S2)
         .child(
             paragraph(title, theme::UI_STRONG, k.c.text_base)
                 .role("heading")
@@ -111,13 +111,18 @@ fn instruction(at: usize, file: &Instruction, k: &Kit) -> El {
             };
             paragraph(line, theme::CODE, color)
         };
+        // The lines of a difference stay together.
+        let lines = col()
+            .w_full()
+            .gap(S1)
+            .children(changed.as_str().lines().map(line));
         body = body
             .child(tag(
                 "지난 세션과 다른 줄",
                 theme::SMALL_STRONG,
                 k.c.text_muted,
             ))
-            .children(changed.as_str().lines().map(line))
+            .child(lines)
             .child(tag("지금의 내용", theme::SMALL_STRONG, k.c.text_muted));
     }
     let text = file.text.as_str().trim_end();

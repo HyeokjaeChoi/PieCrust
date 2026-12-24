@@ -5,8 +5,10 @@ use piecrust_core::status::{Order, Step};
 use piecrust_core::{Session, Source};
 
 use crate::shared::Request;
-use crate::shared::kit::theme::{self, S1, S2, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, button, col, paragraph, row, tag};
+use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::{
+    El, Kit, ScrollSpec, Tx, button, col, copies_words, paragraph, prose, row, tag,
+};
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "할 일";
@@ -42,7 +44,7 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0)
         .px(S4)
         .py(S4)
-        .gap(S5)
+        .gap(theme::SECTION)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .children(content.into_iter().flatten())
@@ -128,9 +130,21 @@ fn proposal<S: 'static>(
                 theme::SMALL_NOTE,
                 k.c.text_muted,
             ))
-            .child(paragraph(plan, theme::NOTE, k.c.text_base))
+            .child(markdown(&plan, k, ask))
             .child(buttons),
     )
+}
+
+/// The model writes its plan as it writes an answer.
+fn markdown<S: 'static>(plan: &str, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
+    let link = move |state: &mut S, address: &str, tx: &mut Tx| {
+        ask(state, Request::OpenLink(address.into()), tx);
+    };
+    let words = prose::<S>(k, "plan", plan, false, Vec::new(), "", link);
+    copies_words(col())
+        .w_full()
+        .selection_group(true)
+        .child(words)
 }
 
 fn steps(session: &Session, k: &Kit) -> El {
