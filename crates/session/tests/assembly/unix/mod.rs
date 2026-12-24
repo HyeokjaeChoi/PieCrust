@@ -58,9 +58,11 @@ tests! {
         cp04_commit_on_another_branch_or_on_none_is_lost
         cp04_branch_that_the_user_moved_is_moved_back
         cp04_commit_that_the_user_threw_away_comes_back_with_the_next
+        cp04_commit_that_the_user_threw_away_comes_back_when_the_session_goes_back_or_dies
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
         cp04_commit_takes_over_a_file_that_the_sandbox_closes
+        cp04_stash_or_dead_session_takes_over_a_file_that_the_sandbox_closes
         cp04_file_in_place_of_a_folder_takes_a_closed_file_away
         cp04_tree_with_a_name_that_git_refuses_is_brought_out
         cp04_commit_of_the_user_at_the_same_moment_is_taken_back
@@ -68,11 +70,15 @@ tests! {
         cp04_git_too_old_for_bringing_commits_out_is_used
         cp04_name_of_a_branch_speaks_for_piecrust
         cp04_submodule_link_is_brought_out
+        cp04_submodule_link_that_was_there_keeps_commits_back_or_git_makes_one
         cp04_bringing_commits_out_runs_code_on_the_host
+        cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere
+        cp04_bringing_commits_out_hangs_on_what_the_session_left
         cp04_users_settings_that_name_a_program_run_it_while_commits_come_out
         cp04_garbage_collection_on_the_host_breaks_the_session
         cp04_commits_go_to_a_repository_that_took_the_place_of_the_users
         cp04_commits_are_lost_when_the_session_process_dies
+        cp04_commits_are_lost_when_the_session_process_dies_on_the_way_in
         cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told
         cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start
         cp04_session_whose_files_go_late_is_taken_for_one_with_commits
