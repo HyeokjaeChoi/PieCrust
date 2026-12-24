@@ -13,7 +13,7 @@ fn put(machine: &Machine, path: &str, expected: &State, new: &State) -> Tried<St
 fn start(machine: &Machine, asked: &[u8]) -> Tried<String> {
     let work = Work {
         root: &machine.inputs.workspace,
-        denied: &["keys".to_owned(), "absent".to_owned()],
+        denied: &["keys", "absent", "비밀", "kelvin", "secrets"].map(str::to_owned),
         repositories: false,
     };
     let running =
@@ -52,6 +52,16 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
         ("Keys/id", &file("secret\n"), &file("x")),
         ("absent", &None, &file("x")),
         ("absent/new", &None, &file("x")),
+        ("Absent", &None, &file("x")),
+        ("ABSENT/new", &None, &file("x")),
+        // What the disk takes for the same letters: parts of Hangul, the sign for kelvin, a long s.
+        (
+            "\u{1107}\u{1175}\u{1106}\u{1175}\u{11af}/new",
+            &None,
+            &file("x"),
+        ),
+        ("\u{212a}elvin/new", &None, &file("x")),
+        ("\u{17f}ecrets", &None, &file("x")),
         // Outside.
         ("out/new", &None, &file("x")),
         ("../new", &None, &file("x")),
@@ -69,6 +79,12 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
         "new",
         "hooks",
         "absent",
+        "Absent",
+        "ABSENT",
+        "\u{1107}",
+        "비",
+        "\u{212a}",
+        "\u{17f}",
         ".ENV",
         "deep/.env",
         "pc-new",

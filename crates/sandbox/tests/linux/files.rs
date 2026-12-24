@@ -158,7 +158,7 @@ fn cp04_pipe_or_a_huge_folder_holds_the_reader_up() -> Tried {
 fn put(machine: &Machine, changes: &[(&str, State, State)]) -> Tried<String> {
     let work = Work {
         root: &machine.inputs.workspace,
-        denied: &["keys".to_owned()],
+        denied: &["keys".to_owned(), "absent".to_owned()],
         repositories: false,
     };
     let mut running =
@@ -184,7 +184,8 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
     };
     machine.outside(
         "umask 022; mkdir -p keys sub/.git; echo secret > keys/id; printf old > sub/.git/config
-         printf old > sub/.env.local; ln -s \"$ROOT/home\" out",
+         printf old > sub/.env.local; ln -s \"$ROOT/home\" out
+         mkdir linked; ln -s linked LINKED",
     )?;
     let file = |content: &str| -> State { Some((0o644, content.into())) };
     let old = file("old");
@@ -200,7 +201,12 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
         // Denied by the policy.
         ("keys/new", None, new()),
         ("keys/id", file("secret\n"), None),
-        // Outside.
+        // No mount covers what went while the session ran.
+        ("absent", None, new()),
+        ("absent/new", None, new()),
+        ("ABSENT/new", None, new()),
+        // Outside, or through a link to a name in another spelling.
+        ("LINKED/new", None, new()),
         ("out/new", None, new()),
         ("../new", None, new()),
         ("/tmp/pc-new", None, new()),
@@ -212,7 +218,16 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
         "cat keys/id sub/.git/config sub/.env.local; ls -A keys sub/.git . \"$ROOT/home\"",
     )?;
     assert!(left.starts_with("secret\noldold"), "{left}");
-    for made in ["new", "hooks", ".ENV", "deep", "pc-new", ".piecrust"] {
+    for made in [
+        "new",
+        "hooks",
+        "absent",
+        "ABSENT",
+        ".ENV",
+        "deep",
+        "pc-new",
+        ".piecrust",
+    ] {
         assert!(
             !left.lines().any(|line| line.starts_with(made)),
             "{made}: {left}"

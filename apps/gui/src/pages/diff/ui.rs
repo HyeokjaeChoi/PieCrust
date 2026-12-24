@@ -64,7 +64,7 @@ pub(crate) fn view<S: 'static>(
                 tx.focus(FIELD, true);
             }
         })
-        .header_actions(move |state, view| of_file((port.get)(state), view, &of_head, port))
+        .header_actions(move |state, file| of_file((port.get)(state), file, &of_head, port))
         .annotation(move |state, below| annotation((port.get)(state), &below.id, &of_below, port))
         .key("diff")
         .focusable(true)
@@ -216,7 +216,7 @@ fn head<S: 'static>(
     };
     let two = split || width >= theme::SPLIT_DIFF;
     let undo = diff.review.discarded.first().map(|newest| {
-        let words = format!("버린 것 되돌리기: {}", newest.path.as_str());
+        let words = format!("버린 내용 되돌리기: {}", newest.path.shown().as_str());
         icon_button(k, &UNDO, &words)
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -292,13 +292,12 @@ fn noted<S: 'static>(k: &Kit, port: Port<S, Diff>, number: usize, words: &str) -
         .child(remove.build(k))
 }
 
-/// What a file of the view offers at the end of its head.
-fn of_file<S: 'static>(diff: &Diff, view: usize, k: &Kit, port: Port<S, Diff>) -> El {
-    let Some(file) = diff.file_of(view) else {
+/// What a file offers at the end of its head.
+fn of_file<S: 'static>(diff: &Diff, file: usize, k: &Kit, port: Port<S, Diff>) -> El {
+    let Some(changed) = diff.review.files.get(file) else {
         return el();
     };
-    let name = diff.review.files.get(file).map(|file| file.name.as_str());
-    let words = format!("{}의 바뀐 것 모두 버리기", name.unwrap_or_default());
+    let words = format!("{}의 바뀐 것 모두 버리기", changed.name);
     discard_button(k, port, file, None, &words)
 }
 
