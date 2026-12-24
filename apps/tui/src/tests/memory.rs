@@ -123,6 +123,12 @@ fn cp17_click_after_the_list_moved_keeps_another_proposal() {
     fewer.entries.pop();
     page.ui.update(notes(fewer));
     assert_eq!(page.key(KeyCode::Char('s')), []);
+    // Nor is a note forgotten just after.
+    for _ in 0..3 {
+        page.ui.key(KeyCode::Up, NONE);
+    }
+    assert_eq!(page.key(KeyCode::Delete), []);
+    page.down(3);
     page.wait();
     // The mark has stayed with its text.
     let keep = asked(Remember::Keep(fixtures::PROPOSALS[1].into()));
