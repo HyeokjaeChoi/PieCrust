@@ -173,18 +173,24 @@ fn obeyed(plants: &[(&'static str, &str)]) -> Tried<(Vec<String>, Vec<&'static s
     let Some(machine) = Machine::with_git()? else {
         return Ok((open, harmless));
     };
+    // git packs a repository by itself once two objects begin with 17. These do, so that every
+    // commit below does it, and not one whose time happens to give such objects.
     machine.host(&format!(
-        "{PREPARE} git rev-parse HEAD:plain > \"$ROOT/made/plain\"; cp -a . \"$ROOT/clean\""
+        "{PREPARE} git rev-parse HEAD:plain > \"$ROOT/made/plain\"
+         for number in 263 410; do echo $number | git hash-object -w --stdin; done
+         cp -a . \"$ROOT/clean\""
     ))?;
     let policy = machine.policy("")?;
     // A step of the test that fails must not look like a plant that works.
     let renew = "set -e; cd \"$ROOT\"; rm -rf ws ran to home/dir home/file; cp -a clean ws; mkdir home/dir; echo mine > home/file";
     // What the directory holds, and which of it are links.
     let holds = "set -eo pipefail; find .git -type f -exec shasum {} + | sort; find .git | sort; find .git -type l";
-    // What the user's git did for the plant.
+    // What the user's git did for the plant. It packs before it ends: in the background it would
+    // go on writing while the next plant is made.
     let hit = |next: &str| -> Tried<Option<String>> {
         machine.outside(&format!(
             "export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+             export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gc.autoDetach GIT_CONFIG_VALUE_0=false
              git status\n{next}\ngit status; git add .; git status; git add -A; git status
              git commit -q --allow-empty -m next; git status"
         ))?;
