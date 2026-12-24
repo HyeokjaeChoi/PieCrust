@@ -332,7 +332,9 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
                 .shortcut(keys(FIND))
                 .on_select_tx(App::find),
         )
-        .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list));
+        .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list))
+        .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
+        .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import));
     if app.lives() {
         menu = menu.separator().item(
             MenuItem::new("세션 끝내기…")

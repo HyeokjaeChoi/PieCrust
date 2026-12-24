@@ -367,11 +367,16 @@ mod tests {
         let file = lines(&[
             json!({ "type": "session_meta", "payload": { "cwd": "/w" } }),
             message("developer", "rules of the tool"),
-            message("user", "<environment_context>\n<cwd>/w</cwd>\n</environment_context>"),
+            message(
+                "user",
+                "<environment_context>\n<cwd>/w</cwd>\n</environment_context>",
+            ),
             message("user", "build it"),
             codex_line(json!({ "type": "reasoning", "summary": [] })),
-            codex_line(json!({ "type": "function_call", "name": "exec", "call_id": "c1",
-                "arguments": "{\"cmd\":\"make\"}" })),
+            codex_line(
+                json!({ "type": "function_call", "name": "exec", "call_id": "c1",
+                "arguments": "{\"cmd\":\"make\"}" }),
+            ),
             codex_line(json!({ "type": "function_call_output", "call_id": "c1", "output": "ok" })),
             codex_line(json!({ "type": "local_shell_call", "call_id": "c2",
                 "action": { "type": "exec", "command": ["ls"] } })),
@@ -383,7 +388,10 @@ mod tests {
             shown,
             [
                 "user build it".to_owned(),
-                format!("tool exec {{\"cmd\":\"make\"}} -> ok {:?}", ToolState::Succeeded),
+                format!(
+                    "tool exec {{\"cmd\":\"make\"}} -> ok {:?}",
+                    ToolState::Succeeded
+                ),
                 format!("tool shell [\"ls\"] ->  {:?}", ToolState::Running),
                 "answer done".to_owned(),
             ]
@@ -445,7 +453,10 @@ mod tests {
         assert!(text_of(&entries[0], "content").contains("imported"));
         assert_eq!(entries[1]["content"], "User:\nfirst");
         let tool = text_of(&entries[2], "content");
-        assert!(tool.contains(&format!("{} [...]", "x".repeat(MAX_TOOL_PART))), "{tool}");
+        assert!(
+            tool.contains(&format!("{} [...]", "x".repeat(MAX_TOOL_PART))),
+            "{tool}"
+        );
         assert!(!told(&session([])).is_empty());
     }
 
@@ -458,7 +469,10 @@ mod tests {
         assert!(first.ends_with("Its beginning is left out."), "{first}");
         let last = text_of(entries.last().unwrap(), "content");
         assert!(last.starts_with("User:\n29:"), "{}", &last[..20]);
-        let size: usize = entries.iter().map(|entry| text_of(entry, "content").len()).sum();
+        let size: usize = entries
+            .iter()
+            .map(|entry| text_of(entry, "content").len())
+            .sum();
         assert!(size <= MAX_TOLD + 512, "{size}");
     }
 }

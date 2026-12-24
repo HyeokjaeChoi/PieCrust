@@ -212,7 +212,8 @@ fn heading(prompt: &str) -> &str {
     let line = line.unwrap_or("");
     let mut ends = line.char_indices().enumerate().filter(|(at, (byte, c))| {
         let next = line.get(byte + c.len_utf8()..);
-        let ends = matches!(c, '.' | '?' | '!' | '。') && next.is_some_and(|it| it.starts_with(' '));
+        let ends =
+            matches!(c, '.' | '?' | '!' | '。') && next.is_some_and(|it| it.starts_with(' '));
         ends && *at >= SHORTEST_SENTENCE
     });
     let end = ends.next().map(|(_, (byte, c))| {
@@ -281,8 +282,14 @@ mod tests {
             ("\n\n## 작업\n내용", "작업"),
             ("> - 목록을 고쳐 줘", "목록을 고쳐 줘"),
             ("```rust\n---\n이 코드를 봐 줘", "이 코드를 봐 줘"),
-            ("README를 고쳐 주세요. 그리고 시험도", "README를 고쳐 주세요"),
-            ("이 시험이 왜 실패하지? 어제는 됐어", "이 시험이 왜 실패하지?"),
+            (
+                "README를 고쳐 주세요. 그리고 시험도",
+                "README를 고쳐 주세요",
+            ),
+            (
+                "이 시험이 왜 실패하지? 어제는 됐어",
+                "이 시험이 왜 실패하지?",
+            ),
             ("고쳐 주세요.", "고쳐 주세요"),
             ("1. 시험을 더한다", "1. 시험을 더한다"),
             ("v1.2로 올려 줘", "v1.2로 올려 줘"),

@@ -74,6 +74,8 @@ pub(crate) enum Request {
     List,
     /// Ask for a name for this session.
     Name(SessionId),
+    /// Ask where the conversation of this session goes.
+    Export(SessionId),
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.

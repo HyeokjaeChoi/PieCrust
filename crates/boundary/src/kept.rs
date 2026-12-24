@@ -284,7 +284,10 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
     let title = entry.map_or("", |entry| entry.title());
     let mut file = picked(places, &about.workspace, file)?;
     // So that it is never a file that some program runs or reads as its settings.
-    if file.extension().is_none_or(|kind| !kind.eq_ignore_ascii_case("md")) {
+    if file
+        .extension()
+        .is_none_or(|kind| !kind.eq_ignore_ascii_case("md"))
+    {
         file.as_mut_os_string().push(".md");
     }
     let text = markdown(&view, title);

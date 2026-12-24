@@ -52,7 +52,9 @@ fn keep(
     let held = index::hold(places, &id).map_err(|refusal| refusal.to_string())?;
     let held = held.ok_or("세션을 만들지 못했습니다")?;
     let problem = |error: std::io::Error| format!("세션을 저장하지 못했습니다: {error}");
-    let text = workspace.to_str().ok_or("작업 폴더의 경로가 UTF-8이 아닙니다")?;
+    let text = workspace
+        .to_str()
+        .ok_or("작업 폴더의 경로가 UTF-8이 아닙니다")?;
     held.write_record(&piecrust_pi::record(session, id.as_str(), text))
         .map_err(problem)?;
     held.write_view(session).map_err(problem)?;

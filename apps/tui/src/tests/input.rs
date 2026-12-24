@@ -292,7 +292,12 @@ fn cp12_earlier_prompt_does_not_come_back_or_replaces_what_was_written() {
 fn cp12_key_that_help_names_does_something_else() {
     let mut ui = Ui::new(80, 24);
     ui.write("?");
-    let help = ui.screen();
+    let first = ui.screen();
+    // The commands grow in number, and the last keys go below the first screen.
+    for _ in 0..3 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    let help = format!("{first}\n{}", ui.screen());
     for (key, meaning) in [
         ("Enter", "보내기"),
         ("Ctrl+J", "줄바꿈"),
@@ -309,7 +314,7 @@ fn cp12_key_that_help_names_does_something_else() {
     }
     // Every command, and the rest further down.
     for entry in MENU {
-        assert!(help.contains(&format!("/{}  ", entry.names[0])), "{help}");
+        assert!(first.contains(&format!("/{}  ", entry.names[0])), "{first}");
     }
     for _ in 0..20 {
         ui.key(KeyCode::Down, NONE);

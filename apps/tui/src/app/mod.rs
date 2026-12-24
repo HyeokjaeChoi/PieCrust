@@ -14,7 +14,7 @@ use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
     State, Update,
 };
-use piecrust_core::{Event, Session, Source, Text, Turn, step};
+use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -48,6 +48,8 @@ enum Told {
     Problem(Text),
     /// The same of a session that is gone. The one that comes in its place leaves it there.
     Left(Text),
+    /// Where a file was saved.
+    Saved(Text),
     Hint(&'static str),
 }
 
@@ -364,6 +366,19 @@ impl App {
                 self.sessions.failed();
                 self.tell(Told::Problem(why));
             }
+            (_, KeptAnswer::Exported(file)) => {
+                let said = format!("저장했습니다. {SECRETS}: {}", file.as_str());
+                self.tell(Told::Saved(Text::new(&said)));
+            }
+            (_, KeptAnswer::Imported(id)) => {
+                if self.page == Page::Sessions {
+                    let sent = self.desk.open(Open::Existing(id.to_string()));
+                    self.sent(sent);
+                } else {
+                    // The user has gone on to something else.
+                    self.say("가져온 세션은 세션 목록에 있습니다");
+                }
+            }
             // No answer to what was asked.
             (_, KeptAnswer::Weighed(_) | KeptAnswer::Hits { .. }) => {}
         }
@@ -622,12 +637,22 @@ impl App {
 
     fn go(&mut self, place: Place) {
         self.page = match place {
-            Place::Sessions => {
-                self.sessions.closed();
-                if !self.list() {
-                    self.sessions.failed();
-                }
-                Page::Sessions
+            Place::Sessions => self.list_page(),
+            Place::Export => {
+                let Some(id) = self.desk.id().map(str::to_owned) else {
+                    return self.say("내보낼 대화가 없습니다");
+                };
+                let page = self.list_page();
+                self.sessions.export(&id);
+                page
+            }
+            Place::Import => {
+                let Some(folder) = self.desk.folder() else {
+                    return self.say("프로젝트 폴더에서 연 세션이 있어야 가져올 수 있습니다");
+                };
+                let page = self.list_page();
+                self.sessions.import(folder.as_str().to_owned());
+                page
             }
             Place::New => {
                 let sent = self.desk.open_new();
@@ -643,6 +668,14 @@ impl App {
             Place::End => return self.say("연결된 세션이 없습니다"),
         };
         self.changed = true;
+    }
+
+    fn list_page(&mut self) -> Page {
+        self.sessions.closed();
+        if !self.list() {
+            self.sessions.failed();
+        }
+        Page::Sessions
     }
 
     fn obey(&mut self, reply: Reply) {
@@ -663,7 +696,7 @@ impl App {
             Reply::Send(Command::Open(open)) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words()),
-                    Open::New(_) => None,
+                    Open::New(_) | Open::Last(_) => None,
                 };
                 let sent = self.desk.open(open);
                 self.sent(sent);
@@ -677,6 +710,8 @@ impl App {
                 let says = match &kept {
                     Kept::Weigh(_) => Some("지우면 무엇이 사라지는지 확인하는 중입니다"),
                     Kept::Delete { .. } => Some("세션을 지우는 중입니다"),
+                    Kept::Export { .. } => Some("대화를 저장하는 중입니다"),
+                    Kept::Import { .. } => Some("대화를 가져오는 중입니다"),
                     // The page says it.
                     Kept::Search(_) | Kept::Rename { .. } => None,
                 };
@@ -860,6 +895,7 @@ impl App {
     fn draw_told(&self, buffer: &mut Buffer, page: Rect) -> u16 {
         let (text, style) = match &self.told {
             Some(Told::Problem(text) | Told::Left(text)) => (text.as_str(), theme::BAD),
+            Some(Told::Saved(text)) => (text.as_str(), theme::BUSY),
             Some(Told::Hint(text)) => (*text, theme::BUSY),
             None => return 0,
         };

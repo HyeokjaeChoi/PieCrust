@@ -26,7 +26,11 @@ pub fn export_name(title: &str) -> String {
     let safe = |c: char| if "/\\:".contains(c) { ' ' } else { c };
     let words: String = title.chars().map(safe).collect();
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name: String = words.trim_start_matches(['.', ' ']).chars().take(40).collect();
+    let name: String = words
+        .trim_start_matches(['.', ' '])
+        .chars()
+        .take(40)
+        .collect();
     match name.trim() {
         "" => "PieCrust 대화.md".to_owned(),
         name => format!("{name}.md"),

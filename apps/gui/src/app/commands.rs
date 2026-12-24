@@ -36,6 +36,16 @@ const COMMANDS: &[Entry] = &[
         does: |app, tx| app.ask(Request::New, tx),
     },
     Entry {
+        names: ["대화 내보내기", "export"],
+        key: None,
+        does: App::export_open,
+    },
+    Entry {
+        names: ["대화 가져오기", "import"],
+        key: None,
+        does: App::import,
+    },
+    Entry {
         names: ["세션 끝내기", "end"],
         key: None,
         does: |app, _| {

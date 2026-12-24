@@ -30,7 +30,7 @@ fn at(n: u64) -> Ui {
 
 fn delete(n: u64) -> Ui {
     let mut ui = at(n);
-    for key in [KeyCode::Tab, KeyCode::Right, KeyCode::Enter] {
+    for key in [KeyCode::Tab, KeyCode::Right, KeyCode::Right, KeyCode::Enter] {
         ui.key(key, NONE);
     }
     assert_eq!(ui.sent(), [Command::Kept(Kept::Weigh(of(n)))]);
@@ -276,4 +276,74 @@ fn cp12_search_without_a_hit_starts_a_session() {
     assert_eq!(ui.sent(), []);
     ui.key(KeyCode::Esc, NONE);
     assert!(ui.screen().contains("질문 4"), "{}", ui.screen());
+}
+
+/// Writes a path into the field that is open, over what stands there.
+fn write_path(ui: &mut Ui, path: &str) {
+    ui.ctrl('u');
+    ui.write(path);
+    ui.key(KeyCode::Enter, NONE);
+}
+
+fn export(n: u64, file: &str) -> Command {
+    let file = file.to_owned();
+    Command::Kept(Kept::Export { id: of(n), file })
+}
+
+#[test]
+fn cp04_tui_export_is_written_without_saying_what_it_may_hold() {
+    let mut ui = at(3);
+    for key in [KeyCode::Tab, KeyCode::Right, KeyCode::Enter] {
+        ui.key(key, NONE);
+    }
+    let screen = ui.screen();
+    for said in ["~/질문 3.md", "비밀이 들어 있을 수 있습니다"] {
+        assert!(screen.contains(said), "{said}:\n{screen}");
+    }
+    // Nothing is written before the user says where.
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [export(3, "~/질문 3.md")]);
+    let kept = Kept::Export {
+        id: of(3),
+        file: "~/질문 3.md".into(),
+    };
+    let saved = KeptAnswer::Exported(Text::new("/Users/a/질문 3.md"));
+    ui.update(Update::Kept(kept, saved));
+    let screen = ui.screen();
+    assert!(screen.contains("/Users/a/질문 3.md"), "{screen}");
+    assert!(screen.contains("비밀"), "{screen}");
+}
+
+#[test]
+fn slash_menu_exports_the_open_session_and_imports_a_file() {
+    let mut ui = Ui::new(80, 24);
+    ui.update(attached(2, "/work/project", Session::default()));
+    ui.sent();
+    ui.write("/export");
+    ui.key(KeyCode::Enter, NONE);
+    ui.update(Update::Sessions(list()));
+    assert!(ui.screen().contains("~/질문 2.md"), "{}", ui.screen());
+    ui.sent();
+    write_path(&mut ui, "/tmp/a");
+    assert_eq!(ui.sent(), [export(2, "/tmp/a")]);
+
+    ui.key(KeyCode::Esc, NONE);
+    ui.write("/import");
+    ui.key(KeyCode::Enter, NONE);
+    ui.update(Update::Sessions(list()));
+    let screen = ui.screen();
+    assert!(screen.contains("다시 실행하지 않습니다"), "{screen}");
+    ui.sent();
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    write_path(&mut ui, "~/rollout.jsonl");
+    let kept = Kept::Import {
+        workspace: "/work/project".into(),
+        file: "~/rollout.jsonl".into(),
+    };
+    assert_eq!(ui.sent(), [Command::Kept(kept.clone())]);
+    ui.update(Update::Kept(kept, KeptAnswer::Imported(of(7))));
+    let open = Command::Open(Open::Existing(id(7)));
+    assert!(ui.sent().contains(&open), "{}", ui.screen());
 }

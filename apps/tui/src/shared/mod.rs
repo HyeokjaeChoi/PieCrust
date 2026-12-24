@@ -20,6 +20,10 @@ pub(crate) enum Place {
     End,
     /// Looking for words in the conversation.
     Find,
+    /// The path for the export of the open session.
+    Export,
+    /// The path of a file of another tool.
+    Import,
 }
 
 /// What a page asks of the app after a key.

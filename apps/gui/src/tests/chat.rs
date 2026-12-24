@@ -152,6 +152,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "모델",
         "대화 압축",
         "새 세션",
+        "대화 내보내기",
+        "대화 가져오기",
         "세션 끝내기",
         "대화에서 찾기",
         "도움말과 단축키",

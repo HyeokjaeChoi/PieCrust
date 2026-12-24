@@ -154,14 +154,20 @@ mod tests {
         assert!(file.contains("> 질문\n"));
         assert!(file.contains(SECRETS));
         // The fence is longer than the longest run inside.
-        assert!(file.contains("> `````\n> ```\n> ````\n> ## 나\n> `````\n"), "{file}");
+        assert!(
+            file.contains("> `````\n> ```\n> ````\n> ## 나\n> `````\n"),
+            "{file}"
+        );
     }
 
     #[test]
     fn cp10_words_that_load_something_stand_in_a_fence() {
         for words in ["a <img src=http://e/x>", "![그림](http://e/x)"] {
             let file = told([Event::UserMessage(words.into())]);
-            assert!(file.contains(&format!("> ```\n> {words}\n> ```\n")), "{file}");
+            assert!(
+                file.contains(&format!("> ```\n> {words}\n> ```\n")),
+                "{file}"
+            );
         }
         let file = told([Event::UserMessage("a > b! [링크](http://e)".into())]);
         assert!(!file.contains("```"), "{file}");
@@ -171,6 +177,10 @@ mod tests {
     fn what_is_left_out_is_said() {
         let long = "a".repeat((1 << 20) + 3);
         let file = told([Event::UserMessage(long)]);
-        assert!(file.contains("뒤의 3바이트"), "{}", &file[file.len() - 100..]);
+        assert!(
+            file.contains("뒤의 3바이트"),
+            "{}",
+            &file[file.len() - 100..]
+        );
     }
 }
