@@ -2,7 +2,7 @@
 
 [마스터플랜](master-plan.md) 8.10의 기능 가운데 신뢰 경계를 건드리는 것들의 설계다. 오래 갈 결정은 ADR에 있고 여기에는 만들 때 필요한 나머지를 적는다. 다 만든 절은 지운다.
 
-- 여기 적은 CP와 테스트 이름은 **계획**이다. `critical-paths.md`에는 그것을 만드는 PR이 더한다(소유자가 병합한다).
+- 여기 적은 CP와 테스트 이름은 **계획**이다. `critical-paths.md`에는 그것을 만드는 PR이 더한다(소유자가 병합한다). CP-19는 `m7/guidance`의 계획 모드다. 다른 갈래와 번호가 겹치면 만드는 PR이 다음 빈 번호를 쓴다.
 - "안"은 샌드박스 안, "밖"은 세션 프로세스다. 안에서 온 것은 모두 위조될 수 있다.
 - 크기: S는 하루 안, M은 이삼일, L은 그 이상의 한 사람 몫이다.
 
@@ -11,6 +11,11 @@
 | 1 | [로컬 MCP와 MCP 패널](#2-로컬-mcp-서버) | S~M | 없음 |
 | 2 | [기억](#1-기억) | S~M | 지침 패널(`m7/guidance`) |
 | 3 | [원격 MCP와 네 번째 승인](#3-token이-있는-원격-mcp-서버) | L | 1 |
+| 4 | [탐색자](#7-서브에이전트) | S~M | `m7/jobs`, `m7/guidance` |
+| 5 | [갈라내기](#5-갈라내기와-되돌리기) | M | 세션 목록(`m7/sessions`) |
+| 6 | [파일 되돌리기](#5-갈라내기와-되돌리기) | L | 5 |
+| 7 | [터미널](#6-터미널) | L | `!명령` |
+| 8 | [MCP 로그인](#4-로그인oauth이-필요한-mcp-서버) | L | 3이 실제로 쓰인 뒤 |
 
 ---
 
@@ -33,7 +38,7 @@
 | `features/remember/index.ts` | 안 | 도구 `remember({text})`. `text`는 1~1,000자, 다른 필드는 거부. 하는 일은 바로 답하는 것뿐이다: "Proposed. The user decides whether to keep it. It takes effect in a later session." |
 | `piecrust_client::proposals(&Session, &Memory)` | UI | transcript에서 이름이 `remember`이고 성공한 도구 호출의 `input`을 JSON으로 읽어 `text`를 꺼내고 `DisplayText`로 바꾼다. 이미 저장한 글과 같은 글은 뺀다. 새것 20개까지, 온 순서대로 |
 | `policy::memory` | 밖, 순수 | 형식, 상한, 더하기와 지우기, prompt에 넣을 글 |
-| `boundary::memory` | 밖 | 잠그고 읽고 바꿔 쓴다. 시작할 때 `ro/memory.md`를 만든다 |
+| `boundary::memory` | 밖 | 잠그고 읽고 바꿔 쓴다. 시작할 때 모델에게 줄 글을 만든다 |
 
 **안에서 밖으로 가는 새 길은 없다.** 제안은 지금도 오는 transcript에 있다. 안의 코드가 도구 호출을 위조해도 제안이 하나 더 보일 뿐이다.
 
@@ -62,7 +67,7 @@ pub struct Entry { pub text: Text, pub session: SessionId, pub kept: u64 }
 - `Keep`의 글은 UI가 그린 글이다. 밖에서 `DisplayText::verbatim`으로 다시 본다. 달라지면 거절한다. 세션 ID는 UI가 아니라 세션 프로세스가 적는다.
 - 패널이 다시 묻는 것은 `List`다. `Keep`과 `Forget`은 누를 때 한 번 보낸다.
 
-**싣기**: `ro/memory.md`가 있으면 pi에 `--append-system-prompt <경로>`를 하나 더 준다(되풀이할 수 있는 인수다. [cli.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/cli.md)). 다시 여는 세션도 새로 싣는다.
+**싣기**: `m7/guidance`가 세션마다 만드는 `ro/instructions.md`의 맨 끝에 아래 글을 붙인다. pi의 인수는 그대로다. 기억이 없으면 아무것도 붙이지 않는다. 다시 여는 세션도 새로 싣는다.
 
 ```text
 # Notes that the user kept for this workspace
@@ -104,7 +109,7 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 
 ### 파일
 
-새로: `crates/policy/src/memory.rs`, `crates/boundary/src/memory.rs`, `crates/protocol/src/memory.rs`, `packages/pi-extension/src/features/remember/index.ts`, `apps/{tui,gui}/src/pages/memory/`. 한두 줄: `ask.rs`, `asks.rs`, `client/src/lib.rs`, `EXTENSION_FILES`, `macos.rs`의 pi 인수(`guidance`가 넓힌 자리에), 메뉴와 레일.
+새로: `crates/policy/src/memory.rs`, `crates/boundary/src/memory.rs`, `crates/protocol/src/memory.rs`, `packages/pi-extension/src/features/remember/index.ts`, `apps/{tui,gui}/src/pages/memory/`. 한두 줄: `ask.rs`, `asks.rs`, `client/src/lib.rs`, `EXTENSION_FILES`, `macos.rs`에서 `ro/instructions.md`를 쓰는 자리, 메뉴와 레일.
 
 ---
 
@@ -333,6 +338,8 @@ pub enum Decision { Ask(McpCall), Allowed(AllowedCall) } // AllowedCall은 여�
 
 **묻지 않는 호출**은 승인 기록에 적지 않는다. 한 번에 넷까지만 나가고, 수와 마지막 도구 이름을 패널에 보인다.
 
+**계획 모드**(CP-19): 묻는 호출은 push처럼 묻지도 시작하지도 않는다. `Approvals::plan`이 모든 `Question`을 거부하므로 더할 것이 없고 시험만 더한다. `allow`에 적은 호출은 나간다. 사용자가 이름으로 허용한 것이고 허용한 도메인과 같다.
+
 **중단**: 기다리는 호출은 사라진다. 나간 호출은 push처럼 되돌릴 수 없고 `이미 시작했습니다`라고 답한다. 새 판에서는 stream을 닫는 것이 취소지만 서버가 이미 한 일을 없애지는 못하므로 쓰지 않는다.
 
 **Quint**: 상태기계에서 MCP 호출은 push와 똑같이 움직인다. 그래서 `Action`에 이름을 더하지 않고 `Push`가 "한 번 나가면 되돌릴 수 없는 것: push와 원격 MCP 호출"을 뜻한다고 적는다. 상태 수가 늘지 않는다. 고칠 글은 머리말의 "요청은 셋이다", 5번과 8번의 "push", 69행의 주석이다. `policy`의 재생 시험은 같은 기록을 `Push` 자리에 `McpCall`을 넣고 한 번 더 돈다. 두 동작이 갈라지면 그 시험이 깨진다.
@@ -370,7 +377,7 @@ pub struct Tool { pub name: Text, pub about: Text, pub asks: bool }
 
 ### Critical path
 
-CP-01, 02, 03, 06, 08의 문장에 "MCP 호출"을 더한다. 새 **CP-19**: 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. 서버의 답에서 안에 닿는 것은 그 호출의 결과뿐이다.
+CP-01, 02, 03, 06, 08의 문장에 "MCP 호출"을 더한다. 새 **CP-20**: 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. 서버의 답에서 안에 닿는 것은 그 호출의 결과뿐이다.
 
 | 테스트 | crate |
 |---|---|
@@ -386,10 +393,11 @@ CP-01, 02, 03, 06, 08의 문장에 "MCP 호출"을 더한다. 새 **CP-19**: 안
 | `cp06_mcp_token_is_seen_inside` | session |
 | `cp06_mcp_token_goes_to_another_address` (redirect, 바뀐 주소, 사설 주소) | proxy, boundary |
 | `cp08_mcp_call_starts_after_an_abort` | boundary |
+| `cp19_mcp_call_is_asked_about_while_the_session_only_plans` | boundary |
 | `cp11_ui_hides_a_field_of_an_mcp_call` | tui, gui |
-| `cp19_something_else_reaches_the_server` (헤더, `_meta`, cursor, 모르는 method, 목록에 없는 도구) | proxy |
-| `cp19_server_says_more_than_the_result` | proxy |
-| `cp19_held_call_dies_of_silence` (진짜 pi, 짧은 `breath`) | session |
+| `cp20_something_else_reaches_the_server` (헤더, `_meta`, cursor, 모르는 method, 목록에 없는 도구) | proxy |
+| `cp20_server_says_more_than_the_result` | proxy |
+| `cp20_held_call_dies_of_silence` (진짜 pi, 짧은 `breath`) | session |
 
 시험은 loopback의 가짜 MCP 서버와 `Outside`의 가짜 TLS만 쓴다. 진짜 서버와 계정은 쓰지 않는다. `testkit`에 옛 판과 새 판을 말하는 가짜 서버 하나를 둔다.
 
@@ -410,3 +418,383 @@ CP-01, 02, 03, 06, 08의 문장에 "MCP 호출"을 더한다. 새 **CP-19**: 안
 6. `protocol`, `client::asking`, 두 UI의 카드 색과 패널.
 
 3번은 승인과 명세라 따로 검토받는다. `specs/`와 `critical-paths.md`가 든 PR은 소유자가 병합한다.
+
+---
+
+## 4. 로그인(OAuth)이 필요한 MCP 서버
+
+결정과 이유: [ADR 0014](adr/0014-mcp-sign-in.md). 기준은 [MCP 2026-07-28의 Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)(loopback), [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)(`iss`), [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)(끊기)다. **3절이 실제로 쓰인 뒤 맨 마지막에 만든다.** 새로 묻는 일도, 안의 새 길도 없다. 3절의 token이 오는 자리만 하나 는다.
+
+### 사용자가 보는 것
+
+```toml
+[servers.notes]
+url = "https://mcp.example.com/mcp"
+oauth = true
+# client_id = "…"   서버가 프로그램 등록을 받지 않을 때. 비밀이 아니다
+# scope = "read"    서버가 달라는 것보다 좁힐 때
+```
+
+1. MCP 패널의 서버에 `로그인 필요`와 `로그인`.
+2. 누르면 밖에서 로그인할 곳을 알아내고 보인다. 여기서 아직 아무것도 열지 않는다.
+
+```text
+로그인하는 곳     https://auth.example.com
+token을 받는 곳   https://mcp.example.com/mcp
+달라는 권한       notes:read notes:write
+두 곳이 같은 서비스인지 보세요. 아니면 그만두세요.
+[브라우저에서 열기]
+```
+
+3. 사용자의 브라우저에서 로그인하면 브라우저에 "PieCrust로 돌아가세요", 패널에 `로그인됨 · 14:03`.
+4. `로그아웃`. 서버가 끊었다고 답하지 않으면: "이 컴퓨터에서는 지웠습니다. 서버에서는 아직 쓸 수 있으니 그 서비스의 설정에서 끊으세요."
+
+도는 중에 끊기면 그 호출은 실패하고 패널이 `로그인 필요`가 된다. 서버가 권한이 모자란다고 하면(403 `insufficient_scope`) `권한이 더 필요함`과 `다시 로그인`. **브라우저가 저절로 열리는 일은 없다.** 안에서 부르는 호출은 로그인을 시작하지 못한다.
+
+### 어디서 무엇이 도나
+
+| 조각 | 자리 | 하는 일 |
+|---|---|---|
+| `policy::oauth` | 순수 | `WWW-Authenticate`, metadata 둘, 등록 답, token 답, 돌아온 요청 줄을 읽는다. 열 주소와 보낼 본문을 만든다 |
+| `proxy::oauth` | 밖 | 3절의 client로 요청(https, 443, 공인 주소, redirect 없음. 답 64 KiB, 10초). 돌아올 자리의 listener |
+| `boundary::oauth` | 밖 | 로그인 하나의 상태, Keychain, 갱신과 그 잠금 |
+| UI | 사용자의 화면 | 사용자가 누르면 주소를 연다. GUI는 `Tx::open_url`, TUI는 `/usr/bin/open`에 인수 하나로. 열지 못하면 주소를 보인다 |
+
+새 의존성은 없다. SHA-256과 난수는 이미 있는 `ring`, base64는 proxy의 것이다.
+
+### 로그인
+
+1. token 없이 `tools/list`를 보내 401을 받는다. `resource_metadata`가 같은 host면 그것을, 아니면 `/.well-known/oauth-protected-resource<경로>`와 뿌리의 것을 차례로 읽는다. `resource`는 `url`과 origin이 같고 경로가 그 앞부분이어야 한다.
+2. `authorization_servers`의 **첫째**로 간다. RFC 8414와 OpenID의 자리를 명세의 순서로 읽는다. 문서의 `issuer`가 요청한 것과 한 글자라도 다르거나, `code_challenge_methods_supported`에 `S256`이 없거나, endpoint가 https와 443이 아니면 그만둔다.
+3. `127.0.0.1`의 아무 port에 listener를 연다. 돌아올 주소는 `http://127.0.0.1:<port>/callback`.
+4. `client_id`가 있으면 쓴다. 없으면 **로그인할 때마다** 등록한다(이름 `PieCrust`, `token_endpoint_auth_method: none`, `application_type: native`, 위의 주소 하나). 그래서 등록을 따로 기억할 것이 없고 port가 바뀌어도 된다. 서버가 비밀이 있는 client만 주면 "이 서버는 아직 지원하지 않습니다".
+5. 권한: `scope`가 있으면 그것, 없으면 401이 말한 것, 없으면 `scopes_supported`. 다시 로그인할 때는 앞의 것과 합친다. 로그인 서버가 `offline_access`를 알리면 더한다.
+6. 주소: `state`와 PKCE verifier는 32바이트 난수. `resource`는 여기와 token 요청에 모두 넣는다.
+7. 돌아온 요청은 `GET /callback?…`이고 `Host`가 그 주소이고 `state`가 같을 때만 본다. 아니면 400을 주고 **계속 기다린다.** `iss`가 있으면 적어 둔 `issuer`와 글자대로 비교하고, 서버가 준다고 알렸는데 없으면 버린다. 이때 함께 온 오류 글은 보이지 않는다.
+8. code를 token으로 바꾸고, Keychain에 쓰고, 그다음 `로그인됨`이라고 한다.
+
+브라우저에 주는 것은 상수로 된 쪽 하나다(`Content-Security-Policy: default-src 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`). 로그인은 세션에 한 번에 하나, 10분. 다른 서버의 로그인을 시작하면 앞의 것은 버린다.
+
+### 데이터
+
+Keychain의 `PieCrust` / `mcp-oauth <주소>`에 JSON 하나, 16 KiB까지.
+
+```json
+{"version":1,"issuer":"…","token_endpoint":"…","revocation_endpoint":null,"client_id":"…",
+ "resource":"…","scope":"…","access":"…","expires":1766500000,"refresh":null}
+```
+
+```rust
+// 2절의 Ask::Mcp에 무엇을 할지가 붙는다. 답은 언제나 Found::Mcp(지금의 전체)다.
+pub enum McpAsk { Look, SignIn(Text), SignOut(Text) }
+// 3절의 Token에 더한다
+SignedOut, FindingOut, Ready { at: Text, scope: Text, page: Text }, SignedIn { at: Text, scope: Text, since: u64 },
+ScopeMissing { scope: Text }, SignInFailed(Text)
+```
+
+두 번 온 `SignIn`은 기다리는 로그인의 같은 주소를 답한다. 두 번 온 `SignOut`은 할 일이 없다.
+
+**갱신**: 보내기 직전에 남은 시간이 60초가 안 되면 한다. `~/…/oauth.lock`(PieCrust의 상태 폴더, 모든 세션이 함께 쓴다)을 잡고, Keychain을 다시 읽고, 다른 세션이 이미 바꿨으면 그것을 쓴다. 새 token은 **쓰기 전에 저장한다.** `invalid_grant`면 항목을 지우고 `로그인 필요`. 저장에 실패하면 이 세션에서만 쓰고 그렇게 말한다.
+
+**401을 받은 `tools/call`은 갱신한 뒤에도 다시 보내지 않는다.** 승인 하나는 한 번이다(CP-03). 실패라고 답하고, 다음 호출이 새 token을 쓴다.
+
+**로그아웃**: refresh token(없으면 access token)을 `revocation_endpoint`에 보내고, 답과 상관없이 지운다. 다른 세션이 들고 있던 token은 만료되거나 401을 받을 때까지 남는다.
+
+### 위협
+
+| 위협 | 막는 것 |
+|---|---|
+| 서버가 남의 로그인 서버를 가리켜 다른 서비스의 token을 얻는다 | 두 곳을 나란히 보인다. `resource`. 서버의 주소는 사용자가 적은 것이다. **나머지는 남는다**(ADR 0014) |
+| 안에서 로그인을 일으킨다 | 시작은 UI의 `SignIn`뿐이다. 401은 상태만 바꾼다 |
+| 다른 프로그램이나 웹페이지가 돌아올 자리에 답을 넣는다 | 32바이트 `state`, `Host` 확인. 틀린 답은 기다림을 끝내지 못한다 |
+| 안에서 그 자리에 닿는다 | 샌드박스는 proxy의 port에만 닿는다(CP-05). `loopback_ports`에 우연히 같은 port가 있어도 `state`를 모른다 |
+| code를 훔친다 | PKCE. verifier는 프로세스 밖으로 token 요청에만 간다 |
+| 로그인 서버를 바꿔친다(mix-up) | `issuer`와 `iss` 비교, 로그인마다 다른 `state` |
+| 서버가 열게 할 주소로 다른 것을 연다 | https와 443, 보이는 ASCII만. shell 없이 인수 하나. 사용자가 누른 뒤에만 |
+| 화면이나 로그에 token이 남는다 | `SecretString`. token endpoint의 답은 오류 code(`[a-z_]`)만 보인다 |
+
+### Critical path
+
+CP-06의 문장에 "OAuth의 code, verifier, refresh token"을 더한다. 새 **CP-22**: 로그인은 사용자가 누를 때만 시작하고 그 로그인에 온 답만 받는다. refresh token은 로그인한 곳의 token endpoint에만 간다.
+
+| 테스트 | crate |
+|---|---|
+| `cp22_sandbox_starts_a_sign_in` | session |
+| `cp22_answer_of_somebody_else_is_taken` (`state`, `Host`, `iss`, 두 번째 답, 다른 method) | proxy |
+| `cp22_wrong_answer_ends_the_wait` | proxy |
+| `cp22_metadata_of_another_issuer_is_used` (`issuer`, `resource`, S256 없음, http, 다른 port, redirect) | policy, proxy |
+| `cp22_refresh_token_goes_to_another_place` | boundary |
+| `cp22_two_sessions_refresh_at_once` | boundary |
+| `cp06_oauth_secret_is_shown_or_seen_inside` | session |
+| `cp03_mcp_call_is_sent_again_after_a_refresh` | boundary |
+
+시험은 loopback의 가짜 로그인 서버와 메모리의 가짜 저장소만 쓴다.
+
+### 확인하지 않은 것
+
+진짜 로그인 서버와는 한 번도 해 보지 않았다. 세션 프로세스가 만든 Keychain 항목을 다시 빌드한 프로그램이 읽을 때 물음이 뜨는지도 보지 않았다(에이전트는 Keychain을 쓰지 않는다). 만든 뒤 소유자가 진짜 서버 하나로 손으로 해 봐야 한다.
+
+### 뺀 것
+
+client 비밀, 기기 코드 로그인, 저절로 다시 로그인하기, 443이 아닌 로그인 서버, 로그인 서버가 여럿일 때 고르기, PieCrust의 client 문서, 계정 여럿.
+
+### 파일
+
+새로: `crates/{policy,proxy,boundary}/src/oauth.rs`. 고침: `policy/src/mcp.rs`의 필드 셋, `protocol/src/mcp.rs`, `boundary/src/macos.rs`의 저장, 두 UI의 MCP 패널.
+
+---
+
+## 5. 갈라내기와 되돌리기
+
+결정과 이유: [ADR 0013](adr/0013-undo-opens-a-new-session.md).
+
+### 실험으로 본 것
+
+**기록 자르기** (pi 1.10.0, 가짜 모델): 기록을 n번째 사용자 메시지의 줄 앞에서 자르고 `--session`으로 열면 모델은 그 앞의 대화와 새 메시지만 받는다. 압축 앞에서 자르면 원래 대화 전체가 돌아온다. 화면의 n번째 사용자 메시지는 기록의 n번째와 같다(도는 중에 보낸 것, 재시도, 중단이 든 기록 18개 메시지). 기록에는 가지가 생기지 않는다.
+
+**git으로 담고 되돌리기** (git 2.54.0, macOS):
+
+| 한 일 | 결과 |
+|---|---|
+| git이 무시하는 파일이 자리에 있을 때 `read-tree -m -u` | **말없이 덮어썼다.** 담아 둔 것도 없었다 |
+| 되돌릴 파일의 object가 하나 없을 때 | **반만 바꾸고 멈췄다** |
+| 검사가 끝나고 쓰는 동안 저장한 파일 | **잃었다** |
+| 사용자의 object를 빌린 저장소에서 사용자가 `gc --prune=now` | 지점이 깨지고 그 뒤로 담지 못했다 |
+| 안에 든 저장소의 설정에 프로그램이 있을 때 `add -A .` | **두 번째로 담을 때 그 프로그램이 돌았다** |
+| 같은 저장소를 아래의 "담기"로 | 돌지 않았다. git 말고는 띄우지 못하게만 해도 돌지 않았다 |
+| 에이전트가 `.gitignore`를 바꾼 뒤 | 전부터 있던 무시 파일이 "새 파일"로 보여 지워졌다 |
+| NFD로 된 한글 이름 | NFC로 바뀌었다. `core.precomposeunicode=false`면 그대로다 |
+| `*.txt`, `:(top)odd`, 줄바꿈이 든 이름, 파일↔폴더, 못 읽는 파일과 폴더, FIFO | "담기"가 맞게 담거나 담지 못했다고 말한다 |
+| 시간 | 바뀐 것이 적으면 0.1초 안팎, 파일 이만 개에 0.2초. 첫 번째만 이만 개에 20~45초 |
+
+그래서 **git은 담기만 하고, 되돌리는 것은 우리 프로그램이 한다.**
+
+### 사용자가 보는 것
+
+- 내 메시지에 `여기서 갈라내기`(GUI는 메시지의 메뉴, TUI는 `/되돌리기`가 메시지 목록을 연다). 에이전트가 쉴 때만 된다.
+
+```text
+이 메시지 앞에서 새 세션을 엽니다. 지금 세션은 목록에 그대로 남습니다.
+[ ] 파일도 그때로
+    바꿀 파일 7        고침 5 · 되살림 1 · 지움 1
+    그대로 둘 파일 2   에이전트가 돌지 않을 때도 바뀌었습니다
+되돌리지 않는 것: commit과 branch, git이 무시하는 파일, .env,
+이미 나간 push와 호스트 명령, MCP 호출
+```
+
+- 두 목록은 펼쳐서 이름을 모두 볼 수 있다.
+- 새 세션은 이름이 `<앞 이름> (갈라냄)`이고 그 메시지의 글이 입력창에 있다.
+- 파일을 되돌렸으면 대화 첫머리에 "파일 7개를 되돌렸습니다"와 `되돌리기 취소`. 누르면 같은 목록을 거쳐 **앞 세션**이 되돌리기 전의 파일로 열린다.
+- 지점이 없으면 까닭을 말하고 대화만 갈라낸다: "도는 중에 보낸 메시지입니다", "그때는 첫 저장이 끝나지 않았습니다", "30일이 지났습니다", "이 폴더는 커서 담지 않습니다".
+
+### 어디서 무엇이 도나
+
+| 조각 | 자리 | 하는 일 |
+|---|---|---|
+| `policy::points` | 순수 | 실행의 목록과 diff들로 바꿀 파일과 둘 파일을 정한다 |
+| `boundary::points` | 밖 | 저장소, 잠금, 담기, 목록, 갈라낸 세션 준비 |
+| 담는 git | 갇힌 채 | `read_repository`와 같은 샌드박스에 저장소를 쓰는 권한을 더하고, **git 말고 다른 프로그램을 띄우는 권한을 뺀다.** 네트워크가 없고 워크스페이스는 읽기만 한다 |
+| `piecrust-inside restore` | 갇힌 채 | 파일을 바꾼다. 워크스페이스에서 `.git`, `.env`, `denied_paths`를 뺀 곳만 보인다. 네트워크도 저장소도 없다 |
+
+이 저장소를 여는 git은 읽을 때도 언제나 갇힌 git이다. pi가 도는 샌드박스에는 이 폴더가 보이지 않는다(정책 폴더라 이미 닫혀 있다).
+
+### 담기
+
+`<정책 폴더>/points/`. 워크스페이스마다 하나이고 그 폴더의 모든 세션이 함께 쓴다. 안에 `git/`(object, index), `points.json`, `points.lock`.
+
+1. 갇힌 `git ls-files -z -o -m -d --exclude-standard`로 바뀐 이름을 받는다. `info/exclude`는 사용자의 것을 옮겨 둔다(`Host::hand`).
+2. 밖에서 고른다(`symlink_metadata`만 본다). `/`로 끝나는 것(안의 저장소), `commit_touches_closed`인 것, 32 MiB가 넘는 것은 뺀다. 파일이었는데 폴더가 된 이름은 지울 것으로 따로 둔다. 그대로 넘기면 안의 저장소가 링크로 들어간다.
+3. 지울 것은 `git update-index --force-remove -z --stdin`, 나머지는 `git add -A --ignore-errors --pathspec-from-file=- --pathspec-file-nul`(`GIT_LITERAL_PATHSPECS=1`). `ls-files -s`에 `160000`이 있으면 그 이름도 지운다. `write-tree`, `update-ref refs/points/<tree>`.
+4. 1을 한 번 더 한다. 남은 이름이 **담지 못한 파일**이다. index에는 옛 내용이 있을 수 있으므로 기록해 두고 결코 건드리지 않는다.
+
+설정은 상수다: `core.autocrlf=false`, `core.precomposeunicode=false`, `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `gc.auto=0`, `info/attributes`에 `* -text -ident -filter -working-tree-encoding -eol -export-subst`. 그래서 filter도 줄바꿈 변환도 돌지 않고 바이트가 그대로다.
+
+**언제**: 세션이 열리면 뒤에서 한 번(처음이면 오래 걸린다). `Submit`을 받으면 pi에 보내기 전에. 쉴 때 `settle` 뒤, `bring_out` 앞에. 모두 `spawn_blocking`이라 loop는 멈추지 않는다. 프롬프트는 3초까지만 기다리고, 넘으면 담기를 그만두고 지점 없이 보낸다.
+
+**한계**: 파일 5만 개나 2 GiB를 넘는 폴더는 담지 않고 그렇게 말한다. 30일이 지난 실행을 버리고, 저장소가 2 GiB를 넘으면 오래된 것부터 더 버리고, `git prune`한다. 세션을 지우면(`kept::delete`) 그 세션의 실행도 버린다.
+
+### 데이터
+
+```json
+{"version":1,"runs":[{"session":"16 hex","family":"16 hex","message":3,
+  "from":"<tree>","to":"<tree>","began":1766500000,"ended":1766500100,"not_taken":["big.bin"]}]}
+```
+
+- `message`는 그 세션의 몇 번째 사용자 메시지인지. 되돌리기도 실행 하나로 적고 `message`가 없다.
+- `from`이 없으면 지점이 없는 실행이다. `to`가 없으면 끝을 보지 못한 실행이다(프로세스가 죽었다).
+- `family`는 갈라져 나온 첫 세션의 ID다. `about.json`에 `from: Option<(SessionId, u32)>`를 더한다. 갈라낸 세션에서 더 앞의 메시지의 지점은 이것을 따라 앞 세션에서 찾는다.
+
+### 무엇을 되돌리나 (`policy::points::plan`)
+
+그 메시지의 지점 뒤에 있는 `family`의 실행을 시간 순서로 놓는다.
+
+- **에이전트의 것**: 실행마다 `from`과 `to` 사이에 바뀐 이름.
+- **남의 것**: 실행과 실행 사이, 마지막 실행과 지금 사이에 바뀐 이름. `from`이나 `to`가 없는 실행의 앞뒤에서 바뀐 이름과, `family` 밖의 세션이 함께 돌던 실행에서 바뀐 이름도.
+- 어떤 실행이 `.gitignore`를 바꿨으면 그 실행에서 **새로 보인** 파일은 남의 것이다. 전부터 있던 무시 파일일 수 있다.
+- **바꿀 파일** = 지점과 지금이 다르고, 에이전트의 것이고, 남의 것이 아니고, 닫힌 파일이 아니고, 어느 쪽에서도 담지 못한 파일이 아닌 것.
+
+바꿀 파일이 1만 개를 넘으면 하지 않는다. diff는 갇힌 `git diff-tree --stdin -r -z --raw --no-renames` 하나에 tree의 짝을 모두 넘겨 얻는다.
+
+### 갈라낸 세션을 여는 순서
+
+1. UI가 `Ask::Branch(Look(…))`을 보낸다. 세션 프로세스가 지금을 담고 목록을 만들어 답한다. 답에는 지점과 지금의 tree가 있다.
+2. 사용자가 고르면 `Ask::Branch(Make { … })`. **앞 세션의 프로세스**가 `sessions/<새 ID>/`를 만든다: 자른 기록, 자른 화면 기록, `about.json`(모델 선택과 `from`), 파일도 되돌리면 `restore.json`(지점의 tree, 지금의 tree, 바꿀 이름).
+3. 파일도 되돌리면 UI가 앞 세션을 끝낸다. 안의 프로세스가 모두 끝난다(CP-08).
+4. UI가 `Open::Existing(<새 ID>)`로 연다. 새 프로세스는 pi를 띄우기 **전에** `restore.json`을 한 번 처리하고 지운다. 이 폴더에서 다른 세션이 돌고 있으면(`index::is_running`) 하지 않는다. 지금을 다시 담아 적힌 tree와 다르면 하지 않는다: "그 사이 파일이 바뀌어 되돌리지 않았습니다. 다시 하세요".
+
+자르기는 밖에서 `run_dir::open_record`로 연 기록을 줄마다 JSON으로 읽어 `type`이 `message`이고 `role`이 `user`인 n번째 줄 앞까지 복사한다. 그 줄의 글이 화면의 글과 다르면 거절한다. `Ask`는 두 번 올 수 있으므로 새 ID는 UI가 정해 보내고, 이미 있으면 같은 답을 준다.
+
+`되돌리기 취소`는 같은 길이다. 갈라낸 세션의 프로세스가 앞 세션의 잠금을 잡고 그 폴더에 `restore.json`을 쓴다.
+
+```rust
+// protocol/src/branch.rs — Ask::Branch, Found::Branch(Result<Box<Branch>, Text>)
+pub enum BranchAsk { Look(Place), Make { id: SessionId, place: Place, files: Option<Trees> } }
+pub enum Place { Before(u32), BeforeUndo }
+pub struct Trees { pub then: TreeId, pub now: TreeId }
+pub struct Branch {
+    pub trees: Option<Trees>, pub changes: Vec<(FilePath, Change)>, pub stays: Vec<(FilePath, Text)>,
+    pub why_not: Option<Text>, pub made: Option<SessionId>,
+}
+```
+
+### 파일 하나를 바꾸는 법 (`piecrust-inside restore`)
+
+stdin으로 이름, 지금의 내용, 그때의 내용을 받는다. 두 내용은 갇힌 `git cat-file --batch`에서 온다. 이름마다 따로 하고, 하나가 안 되면 까닭을 적고 다음으로 간다.
+
+1. 폴더까지 링크를 따르지 않고 내려간다(`reader.rs`가 하는 법). 링크로 바뀌었으면 건너뛴다.
+2. 지금 파일을 같은 폴더의 `.piecrust-<16 hex>`로 `rename`한다. 이제 누가 원래 이름에 써도 부딪치지 않는다.
+3. 옮긴 것을 받은 "지금의 내용"과 비교한다. 다르면 `hard_link`로 제자리에 돌려놓고 건너뛴다.
+4. 그때의 내용을 다른 옆 이름에 쓰고 `fsync`한 뒤 `hard_link`로 제 이름을 준다. `hard_link`와 `symlink`는 이미 있는 이름에 실패하므로 그 사이 생긴 파일을 덮어쓰지 않는다. 실패하면 옮긴 것을 지우지 않고 어디 있는지 말한다.
+5. 옮긴 것을 한 번 더 비교하고 지운다. 파일을 연 채로 있던 프로그램이 그 사이 썼으면 지우지 않고 말한다(비교와 지우기 사이의 틈은 남는다. ADR 0013). 비게 된 폴더는 `remove_dir`로 지운다(비지 않았으면 실패한다).
+
+`std`만 쓴다. 새 `unsafe`가 없다. 실행 권한은 git의 것을, 나머지 mode는 지금 파일의 것을 따른다.
+
+### 위협
+
+| 위협 | 막는 것 |
+|---|---|
+| 사용자가 고친 파일을 되돌린다 | 남의 것은 두고, 목록을 보이고, 바꾸기 전을 담아 둔다 |
+| 보인 뒤에 저장한 파일을 잃는다 | tree가 다르면 시작하지 않는다. 그 뒤의 틈은 2~5번이 막는다 |
+| 안의 코드가 링크로 밖을 쓰게 한다 | 앞 세션의 프로세스는 모두 끝났고, 링크를 따르지 않고, 샌드박스가 워크스페이스 밖을 막는다 |
+| 담는 동안 워크스페이스가 프로그램을 돌린다 | 안의 저장소는 담지 않는다. 샌드박스가 git만 띄우게 한다. 하나가 깨져도 다른 하나가 막는 것을 보았다 |
+| 되돌리기로 닫힌 파일을 만든다 | `commit_touches_closed`와 샌드박스 규칙 |
+| 안에서 지점을 고친다 | 정책 폴더는 닫혀 있다 |
+| 파일의 사본에 비밀이 남는다 | 에이전트가 읽을 수 있던 파일만 담는다. 30일, 세션을 지울 때 |
+| 도중에 죽는다 | 이름마다 끝나 있거나 옆 이름이 남는다. 바꾸기 전 전체는 담겨 있다. 다음 시작이 옆 이름을 찾아 알린다 |
+
+### Critical path
+
+새 **CP-21**: 되돌리기는 사용자가 확인한 목록의 파일만, 보인 그때의 내용에서만 바꾼다. 어떤 순서로 멈추거나 겹쳐도 바꾸기 전의 내용이 남는다. commit, branch, index, 앞 세션은 그대로다.
+
+| 테스트 | crate |
+|---|---|
+| `cp21_file_that_the_user_changed_is_restored` (property: 실행과 틈의 모든 순서) | policy |
+| `cp21_ignored_file_is_taken_for_a_new_one` | policy, boundary |
+| `cp21_edit_is_lost_while_files_are_restored` (단계마다 끼어드는 쓰기, 지우기, 만들기, 폴더를 링크로) | sandbox |
+| `cp21_killed_restore_loses_a_file` (단계마다 `kill -9`) | sandbox |
+| `cp21_restore_starts_from_other_files_than_shown` | boundary |
+| `cp21_restore_runs_beside_another_session` | boundary |
+| `cp21_bytes_come_back_changed` (CRLF, filter, ident, NFD, 링크, 실행 권한, 이상한 이름) | boundary |
+| `cp21_undo_changes_a_commit_a_branch_or_the_index` | boundary |
+| `cp21_branch_changes_the_earlier_session` | session |
+| `cp21_model_hears_what_was_cut_off` (진짜 pi. 압축 앞과 뒤) | session |
+| `cp04_workspace_runs_a_program_while_files_are_taken` (두 방벽을 하나씩 끄고) | boundary, sandbox |
+| `cp04_restore_writes_outside_the_workspace_or_a_closed_file` | sandbox |
+| `cp04_points_are_seen_inside` | session |
+| `cp12_undo_and_the_undo_of_it` (두 UI) | tui, gui |
+
+### 뺀 것
+
+파일만 되돌리기, 파일을 골라 되돌리기, 남의 것도 되돌리기, 실행 중간의 지점, commit과 branch 되돌리기, 지점의 목록 화면, 목록에서 diff 보기, 갈라낸 세션의 나무 그림. 대소문자만 바꾼 이름과 빈 폴더는 되돌아오지 않는다.
+
+### 파일과 순서
+
+1. **갈라내기**(M): 기록 자르기, `Ask::Branch`, 두 UI. 파일 없이도 쓸모가 있다.
+2. **담기와 목록**(M): `policy/src/points.rs`, `boundary/src/points.rs`, 담는 git의 샌드박스 규칙.
+3. **되돌리기**(M): `crates/sandbox/src/restore.rs`와 그 규칙, `restore.json`, 취소.
+
+2와 3은 샌드박스 규칙을 더하므로 따로 검토받는다. Linux의 같은 규칙은 `m7/linux` 뒤에 더한다.
+
+---
+
+## 7. 서브에이전트
+
+**읽기만 하는 탐색자부터 만들고, 쓰는 서브에이전트는 만들지 않는다.** 얻는 것은 둘이다. 긴 탐색이 본 대화의 context를 채우지 않고, 찾는 일을 싼 모델이 한다. 둘 다 읽기만 해도 얻는다. 쓰는 것은 같은 작업 폴더에서 서로 덮어쓰고, 되돌리기(5절)가 누구의 일인지 가리지 못하고, 승인 카드에 누가 물었는지 적을 수도 없다(안에서 온 이름은 위조된다).
+
+### 실험으로 본 것 (pi 1.10.0, macOS, 진짜 Seatbelt 샌드박스)
+
+| 물음 | 결과 |
+|---|---|
+| 안에서 pi를 하나 더 띄울 수 있나 | 된다. 읽기 전용 `agent/`와 물려받은 환경으로 충분하다. proxy도 받는다 |
+| 필요한 것 | `--no-session`(없으면 `EPERM`), 닫힌 stdin(열린 pipe면 아무 일도 하지 않고 멈춘다), `--model`(없으면 설정의 기본 모델) |
+| 드는 것 | 첫 줄까지 0.35~0.38초, 둘이 함께면 0.62~0.74초. 하나에 133~145 MB |
+| 비용을 아는 법 | `message_end`마다 `usage`가 있고 합계는 없다. 더해야 한다 |
+| 중단하면 | 따로 session을 연 자식은 정리가 죽인다(0.13초). 확장이 그냥 띄운 자식은 pi의 session에 남아 정리를 피한다(코드로 읽었고 돌려 보지는 않았다) |
+
+pi의 `grep`과 `find`는 `rg`와 `fd`가 있어야 하는데 우리는 넣지 않고 샌드박스 안에서는 받지도 못한다. 그래서 탐색자에게는 `bash`를 주고 읽는 명령만 통과시킨다.
+
+### 사용자가 보는 것
+
+도구 호출 하나로 보인다. 새 화면이 없다. 도는 동안 줄이 바뀌고, 끝나면 답이 남는다. 다른 도구의 출력처럼 안에서 온 글로 그린다.
+
+```text
+explore
+ › 승인 기록을 읽는 곳 찾기   claude-haiku   7턴 · 3.1만 token · 읽는 중 crates/policy/src/recovery.rs
+ ✓ 시험 이름 규칙 찾기        claude-haiku   4턴 · 1.2만 token
+```
+
+세션의 token과 비용에는 이들의 것도 든다. 중단하면 함께 끝난다.
+
+### 어떻게 도나
+
+모두 안에서 돈다. 밖은 바뀌지 않는다.
+
+- 도구 `explore({tasks: [{task, model?}]})`. `tasks` 1~4개, `task` 1~8,000자. `model`은 `ctx.modelRegistry.getAvailable()`의 이름 가운데 하나이고 없으면 지금 모델이다. 도구 설명이 "찾는 일은 가장 싼 모델로"라고 말한다.
+- 하나마다 `m7/jobs`가 쓰는 감시자로 띄운다(`PIECRUST_INSIDE host`). 따로 된 session이라 중단과 세션 끝의 정리가 모두 닿는다. stdin은 닫는다.
+
+```text
+node <pi> --mode json -p --no-session --no-approve --no-context-files --offline
+  --no-extensions --extension <ro>/features/explore/child.ts --tools read,ls,bash
+  --model <모델> --thinking low --append-system-prompt <상수> "<task>"
+```
+
+- `<pi>`는 `process.argv[1]`, node는 `process.execPath`. `task`가 `-`나 `@`로 시작하면 인수로 읽히므로 앞에 `Task: `를 붙인다.
+- `child.ts`는 `bash`의 명령이 `m7/guidance`의 `onlyReads`를 지나지 않으면 막는다. **정직한 모델을 위한 것이고 경계가 아니다.** 경계는 같은 샌드박스다.
+- 자식에게는 `explore`, 호스트 명령, `remember`, MCP가 없다. 그래서 다시 가지를 치지 못하고 승인을 물을 도구도 없다. 저장소의 `.pi/agents`는 읽지 않는다.
+- 한계: 40턴 또는 10분이면 끝내고 그때까지의 마지막 말을 답으로 준다. 한 줄 1 MiB, 답 하나 16 KiB. 넘으면 자르고 그렇게 적는다.
+- `message_end`의 `usage`를 더해 자식이 끝날 때 `pi.appendUsage({kind: "explore", …})`로 한 번 적는다. 실패하거나 중단된 것도 적는다. pi의 `get_session_stats`가 이것을 세므로 지금의 비용 표시가 맞는다.
+- 계획 모드에서도 쓴다. `plan`의 읽는 도구 목록에 `explore`를 더한다.
+
+### 비용의 한계
+
+위의 한계는 안에서 지켜지므로 정직한 모델만 묶는다. **밖에서 강제하는 비용 한도는 지금도 없다.** 안의 코드는 서브에이전트 없이도 proxy로 모델을 얼마든지 부를 수 있고, 밖이 막는 것은 한꺼번에 32개뿐이다. 서브에이전트가 이것을 나쁘게 하지는 않는다. 한도가 필요하면 proxy가 답의 `usage`를 세는 별도의 일이다.
+
+### 위협
+
+| 위협 | 막는 것 |
+|---|---|
+| 자식이 부모보다 많은 것을 한다 | 같은 샌드박스, 같은 proxy, 같은 token이다. 도구는 더 적다 |
+| 읽은 파일이 자식을 조종한다 | 답이 오염될 수 있다. 부모가 그 파일을 직접 읽은 것과 같다 |
+| 자식이 중단 뒤에도 돈을 쓴다 | 따로 된 session과 감시자. `AbortSignal`에서도 끝낸다 |
+| 승인이 누구의 것인지 속인다 | 카드는 지금처럼 "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다"라고 한다. 이름을 받지 않는다 |
+| 끝없이 가지를 친다 | 자식에게 `explore`가 없다 |
+
+### Critical path
+
+새 CP는 없다.
+
+| 테스트 | crate |
+|---|---|
+| `cp08_explorer_outlives_a_stopped_run` (진짜 pi: 답을 기다리는 자식이 있을 때 중단) | session |
+| `cp08_explorer_outlives_its_session` | session |
+| `cp16_cost_of_explorers_is_left_out` (성공, 실패, 중단) | extension, session |
+| `cp19_explorer_changes_a_file` (`edit` 없음, 쓰는 `bash` 거부) | extension |
+| `cp12_explorer_says_more_than_the_limit` | extension |
+
+### 뺀 것
+
+쓰는 서브에이전트, 저장소나 사용자의 agent 파일, 뒤에서 계속 도는 것, 순서대로 잇기(chain), 자식의 대화 전체를 보는 화면, 자식을 하나씩 멈추기, 자식의 자식.
+
+### 파일
+
+새로: `packages/pi-extension/src/features/explore/{index,child}.ts`. 한두 줄: `EXTENSION_FILES`, `src/index.ts`, `plan`의 `READING`. `m7/jobs`와 `m7/guidance`가 먼저 있어야 한다. 크기 S~M.
