@@ -9,7 +9,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use piecrust_client::approval::{self, Answer, Question, RequestId, What};
-use piecrust_client::{Command, Commands, Config, Open, SessionEntry, Update, connect, here};
+use piecrust_client::{
+    Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
+};
 use piecrust_core::status::{Order, Report as Said};
 use piecrust_core::{Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
 use serde_json::json;
@@ -276,12 +278,9 @@ impl Run {
         let Phase::Finding { since, .. } = self.phase else {
             return;
         };
-        let folder = here().map(|folder| Text::new(&folder.to_string_lossy()));
         let found = match &self.args.session {
             Which::Id(id) => entries.iter().find(|entry| entry.id.to_string() == *id),
-            Which::Last | Which::New => entries
-                .iter()
-                .find(|entry| Some(&entry.workspace) == folder.as_ref()),
+            Which::Last | Which::New => here().and_then(|folder| last_in(entries, &folder)),
         };
         let Some(entry) = found else {
             let why = match &self.args.session {

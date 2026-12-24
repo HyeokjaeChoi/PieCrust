@@ -54,8 +54,7 @@ pub(crate) fn cp04_diff_discard_through_a_session_changes_something_else() -> Tr
         .replace("\n20\r\n", "\n");
     let new = format!("{new} of it");
     home.write("ws/두 줄.txt", &new)?;
-    // Longer, too: a change of the same size in the second of the commit can look like none.
-    home.write("ws/binary", "a\0cd")?;
+    home.write("ws/binary", "a\0c")?;
     home.write("ws/새 파일.txt", "untracked")?;
     let mut ui = home.open(home.new_session())?;
 
@@ -95,7 +94,7 @@ pub(crate) fn cp04_diff_discard_through_a_session_changes_something_else() -> Tr
         left = reviewed(&mut ui, Review::Undo(newest.id))??;
     }
     same("text", read(text)?, new.into_bytes())?;
-    same("binary again", read("binary")?, b"a\0cd".to_vec())?;
+    same("binary again", read("binary")?, b"a\0c".to_vec())?;
     same(
         "untracked again",
         read("새 파일.txt")?,

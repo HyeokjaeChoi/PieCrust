@@ -20,6 +20,7 @@ pub fn usage(name: &str) -> String {
     format!(
         "{name}                 이 폴더에서 새 세션을 시작합니다. 홈 폴더에서는 목록을 엽니다\n\
          {name} <폴더>          그 폴더에서 새 세션을 시작합니다\n\
+         {name} --continue      이 폴더의 마지막 세션을 이어서 합니다\n\
          {name} --resume        세션 목록에서 고릅니다\n\
          {name} --resume <ID>   그 세션을 이어서 합니다\n\
          {name} doctor          세션이 열리지 않을 까닭을 찾고 고치는 법을 알려 줍니다\n\
@@ -44,6 +45,11 @@ fn read(arguments: &[OsString], folder: &Path, home: Option<&Path>) -> Result<As
         // A folder of that name is `./doctor`.
         [Some("doctor")] => Ok(Asked::Doctor),
         [Some("--help" | "-h")] => Ok(Asked::Help),
+        [Some("--continue" | "-c")] => match is_project(folder, home) {
+            true => begin(Some(Open::Last(folder.to_owned()))),
+            // No session belongs here, so the list is all that there is to continue.
+            false => begin(None),
+        },
         [Some("--resume")] => begin(None),
         [Some("--resume"), Some(id)] => begin(Some(Open::Existing(id.to_owned()))),
         [Some(option)] if option.starts_with('-') => Err(format!("{option}: 모르는 옵션입니다")),
@@ -124,6 +130,11 @@ mod tests {
         assert_eq!(read(&[], root), Ok(Asked::Begin(None)));
         assert_eq!(read(&["--resume"], &here), Ok(Asked::Begin(None)));
         assert_eq!(read(&["doctor"], &here), Ok(Asked::Doctor));
+        for flag in ["--continue", "-c"] {
+            let last = Open::Last(here.clone());
+            assert_eq!(read(&[flag], &here), Ok(Asked::Begin(Some(last))));
+            assert_eq!(read(&[flag], &home), Ok(Asked::Begin(None)));
+        }
         let existing = Open::Existing("7f3a".into());
         assert_eq!(
             read(&["--resume", "7f3a"], &here),

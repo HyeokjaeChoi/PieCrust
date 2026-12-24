@@ -34,9 +34,9 @@ pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
     Align, App as Window, AppSpec, AutoComplete, ClipboardContent, Color, Cx, El,
-    FileDialogOptions, FocusGroupAxis, GrowthSpec, Icon, InputMode, Key, KeyEvent, LiveRegion,
-    PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, TextEdit, TextHighlight, Tx,
-    Waker, col, el, row,
+    FileDialogOptions, FileDialogResult, FocusGroupAxis, GrowthSpec, Icon, InputMode, Key,
+    KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, TextEdit,
+    TextHighlight, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
     Annotation, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff,
@@ -48,6 +48,10 @@ pub(crate) use rune_kit::{
 };
 
 #[cfg(test)]
-pub(crate) use rune::{ClipboardImage, ElementInfo, Env, Ime, Mods, Runtime, clipboard};
+pub(crate) use rune::file_dialog::choice::{DialogAnswer, SaveFileChoice};
+#[cfg(test)]
+pub(crate) use rune::{
+    ClipboardImage, ElementInfo, Env, FileDialogKind, Ime, Mods, Runtime, clipboard,
+};
 #[cfg(test)]
 pub(crate) use rune_kit::over;

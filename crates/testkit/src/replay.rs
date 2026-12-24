@@ -343,6 +343,7 @@ impl Process {
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
                 Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
+                Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
@@ -382,6 +383,11 @@ impl Process {
                     unread: 1,
                 }
             }
+            Kept::Export { file, .. } => KeptAnswer::Exported(Text::new(file)),
+            Kept::Import { .. } => match self.sessions.first() {
+                Some(entry) => KeptAnswer::Imported(entry.id.clone()),
+                None => KeptAnswer::Refused(Text::new("그런 파일이 없습니다")),
+            },
         }
     }
 

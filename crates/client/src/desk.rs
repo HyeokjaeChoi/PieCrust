@@ -54,7 +54,7 @@ type Sent = Result<(), &'static str>;
 impl Desk {
     pub fn new(mut dial: Dial, open: Option<Open>) -> Self {
         let folder = match &open {
-            Some(Open::New(folder)) => Some(folder.clone()),
+            Some(Open::New(folder) | Open::Last(folder)) => Some(folder.clone()),
             _ => here(),
         };
         Self {

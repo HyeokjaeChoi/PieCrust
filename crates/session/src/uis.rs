@@ -45,7 +45,7 @@ const LAST_WORDS: Duration = Duration::from_secs(2);
 /// Questions of one UI that are looked into at once.
 const MAX_ASKS: usize = 8;
 /// Characters of the first prompt that the list of sessions shows.
-const SHOWN_PROMPT: usize = 200;
+pub(crate) const SHOWN_PROMPT: usize = 200;
 
 /// One attached UI.
 struct Ui {

@@ -20,18 +20,18 @@ use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Notice, Open, SessionEntry,
-    SessionId, SettingsFile, State, Update, Watch,
+    SessionId, SettingsFile, State, Update, Watch, export_name,
 };
 use piecrust_core::status::{Order, Report};
-use piecrust_core::{Event, Session, Text, Turn};
+use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, FileDialogOptions, Key, KeyEvent, MenuState, TextEdit, Tx, Window,
-    on_click, speak_korean,
+    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
+    TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::{Change, Port, Request, Seat};
 
@@ -425,6 +425,22 @@ impl App {
                 self.sessions.found(&typed, hits, unread);
             }
             (_, KeptAnswer::Renamed) => self.list(),
+            (_, KeptAnswer::Exported(file)) => {
+                self.sessions.go_on();
+                let said = format!("저장했습니다. {SECRETS}: {}", file.as_str());
+                self.chat.tell(Text::new(&said));
+            }
+            (_, KeptAnswer::Imported(id)) => {
+                self.sessions.go_on();
+                self.list();
+                let sent = self.desk.open(Open::Existing(id.to_string()));
+                self.sent(sent);
+            }
+            // The list may be out of sight.
+            (Kept::Export { .. } | Kept::Import { .. }, KeptAnswer::Refused(why)) => {
+                self.sessions.go_on();
+                self.chat.tell(why);
+            }
             (kept, KeptAnswer::Deleted(lines)) => {
                 let said = lines.iter().map(Text::as_str);
                 let said: Vec<&str> = ["세션을 지웠습니다"].into_iter().chain(said).collect();
@@ -466,6 +482,59 @@ impl App {
         self.sessions.arrived(entries, SystemTime::now());
     }
 
+    /// Asks with the dialog of the system where the conversation of this session goes.
+    fn export(&mut self, id: SessionId, tx: &mut Tx) {
+        let title = self.sessions.title(id.as_str()).unwrap_or_default();
+        let options = FileDialogOptions {
+            title: "대화 내보내기".to_owned(),
+            file_name: Some(export_name(title)),
+            message: Some(format!("새 파일로만 저장합니다. {SECRETS}")),
+            ..FileDialogOptions::default()
+        };
+        tx.save_file(options, move |app: &mut Self, answer, tx| {
+            app.picked(answer, |file| Kept::Export { id, file }, tx);
+        });
+    }
+
+    fn export_open(&mut self, tx: &mut Tx) {
+        match self.desk.id().and_then(|id| id.parse().ok()) {
+            Some(id) => self.export(id, tx),
+            None => self.chat.say("내보낼 대화가 없습니다"),
+        }
+    }
+
+    /// Asks with the dialog of the system which file of another tool makes a new session in the
+    /// folder of this window.
+    fn import(&mut self, tx: &mut Tx) {
+        let Some(folder) = self.desk.folder() else {
+            return self
+                .chat
+                .say("프로젝트 폴더에서 연 세션이 있어야 가져올 수 있습니다");
+        };
+        let workspace = folder.as_str().to_owned();
+        let options = FileDialogOptions {
+            title: "대화 가져오기".to_owned(),
+            message: Some(
+                "Claude Code나 Codex의 세션 파일(.jsonl)을 고릅니다. 읽기만 합니다".to_owned(),
+            ),
+            ..FileDialogOptions::default()
+        };
+        tx.open_file(options, move |app: &mut Self, answer, tx| {
+            app.picked(answer, |file| Kept::Import { workspace, file }, tx);
+        });
+    }
+
+    /// What the user chose in a dialog for a file.
+    fn picked(&mut self, answer: FileDialogResult, kept: impl FnOnce(String) -> Kept, tx: &mut Tx) {
+        match answer.map(|path| path.map(|path| path.into_os_string().into_string())) {
+            Ok(Some(Ok(file))) => self.send(Command::Kept(kept(file)), tx),
+            Ok(Some(Err(_))) => self.chat.say("경로가 UTF-8이 아닙니다"),
+            // The user closed it.
+            Ok(None) => {}
+            Err(_) => self.chat.say("파일을 고르는 창을 열 수 없습니다"),
+        }
+    }
+
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
@@ -489,6 +558,7 @@ impl App {
                 name.set_selection(0, title.len());
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
+            Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
@@ -605,7 +675,7 @@ impl App {
             Command::Open(open) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words(id)),
-                    Open::New(_) => None,
+                    Open::New(_) | Open::Last(_) => None,
                 };
                 self.desk.open(open)
             }

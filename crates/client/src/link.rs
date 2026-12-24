@@ -309,10 +309,28 @@ impl Link {
 
     /// Shows this session, or says why not and leaves everything as it is.
     async fn open(&mut self, open: Open) -> Result<(), Gone> {
+        let mut nothing_to_continue = false;
+        let open = match open {
+            Open::Last(folder) => match list(self.reach.config()).await {
+                Ok(entries) => match crate::last_in(&entries, &folder) {
+                    Some(entry) => Open::Existing(entry.id.to_string()),
+                    None => {
+                        nothing_to_continue = true;
+                        Open::New(folder)
+                    }
+                },
+                Err(problem) => return self.problem(&problem),
+            },
+            open => open,
+        };
         match self.reach.open(open).await {
-            Ok(reached) => self.sit(reached).await,
-            Err(problem) => self.problem(&problem),
+            Ok(reached) => self.sit(reached).await?,
+            Err(problem) => return self.problem(&problem),
         }
+        if nothing_to_continue {
+            self.problem("이 폴더에는 이어서 할 세션이 없어 새로 시작합니다")?;
+        }
+        Ok(())
     }
 
     async fn sit(&mut self, reached: Reached) -> Result<(), Gone> {
