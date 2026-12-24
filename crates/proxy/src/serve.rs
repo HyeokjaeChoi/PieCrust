@@ -6,7 +6,7 @@
 //! wait. The other end learns of it by one byte, [`JOINED`], and everything behind that byte is
 //! the client's connection.
 //!
-//! Three kinds of client come to the table: code in the sandbox through the session's listener,
+//! Two kinds of client come to the table: code in the sandbox through the session's listener,
 //! which shows the token, and the user's own browser through a listener that exists only for as
 //! long as the user offers that one server, and that answers to one made-up name.
 //!

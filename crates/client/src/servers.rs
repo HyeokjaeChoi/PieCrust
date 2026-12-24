@@ -86,3 +86,64 @@ pub fn open_address(address: &str) -> Result<(), String> {
     thread::spawn(move || opening.wait());
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use piecrust_core::{Session, Text};
+
+    use super::*;
+
+    #[test]
+    fn cp12_hint_for_a_server_is_missing_or_stays() {
+        let mut servers = Servers::default();
+        let finished = |output: &str| {
+            Update::Event(Event::ToolFinished {
+                call: "1".into(),
+                output: output.into(),
+                failed: true,
+            })
+        };
+        servers.take(&finished("Operation not permitted"));
+        assert_eq!(servers.hint(), None);
+        servers.take(&finished("binding to a port: Operation not permitted"));
+        // What comes after it says nothing about it.
+        servers.take(&finished("done"));
+        assert!(servers.hint().unwrap().contains("--webpack"));
+        servers.take(&Update::Event(Event::UserMessage("go on".to_owned())));
+        assert_eq!(servers.hint(), None);
+    }
+
+    #[test]
+    fn cp25_server_of_another_session_is_still_listed() {
+        let server = Server {
+            port: 5173,
+            running: true,
+            address: Some("http://p-0.localhost:1/".to_owned()),
+        };
+        let attached = Update::Attached {
+            id: "1".to_owned(),
+            workspace: Text::new("~/work"),
+            session: Box::new(Session::default()),
+        };
+        for gone in [attached, Update::Event(Event::HarnessExited)] {
+            let mut servers = Servers::default();
+            servers.take(&Update::Servers(vec![server.clone()]));
+            assert!(servers.any_runs());
+            servers.take(&gone);
+            assert_eq!(servers.list(), []);
+        }
+    }
+
+    #[test]
+    fn cp10_address_that_is_not_of_the_web_starts_a_program() {
+        for address in [
+            "file:///etc/hosts",
+            "-a Calculator",
+            "vscode://x",
+            "/bin/sh",
+            "",
+        ] {
+            assert_eq!(open_address(address), Err("웹 주소가 아닙니다".to_owned()));
+        }
+    }
+}

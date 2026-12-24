@@ -129,7 +129,7 @@ pub use servers::Servers;
 #[cfg(unix)]
 pub use start::{Started, git_token, harden, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::{Commits, Files, Started, git_token, harden, llm_key, start};
+pub use unsupported::{Commits, Files, Servers, Started, git_token, harden, llm_key, start};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";

@@ -22,7 +22,7 @@
 
 ## 2. 듣지 않고 전화하기
 
-안의 서버가 proxy로 연결을 걸어 두고 기다리는 방법을 진짜와 같은 네트워크 규칙(proxy port로 나가기만 됨)에서 시험했다. Node에 `NODE_OPTIONS`로 끼운 파일이 `net.Server.prototype.listen`과 `net.Socket.prototype.connect`를 바꾼다. [끼운 파일](m7-browser/serve.cjs)은 안전을 맡지 않는다. 안전은 Seatbelt가 지키고, 이 파일을 거치지 않는 서버는 지금처럼 뜨지 못한다. 아래 표는 `connect`를 넣은 마지막 판을 진짜 샌드박스(`crates/sandbox`) 안에서 다시 돌린 것이다(27/27, `--require`와 `--import` 모두). 적힌 시간은 `connect`를 넣기 전 판에서 잰 것이다.
+안의 서버가 proxy로 연결을 걸어 두고 기다리는 방법을 진짜와 같은 네트워크 규칙(proxy port로 나가기만 됨)에서 시험했다. Node에 `NODE_OPTIONS`로 끼운 파일이 `net.Server.prototype.listen`과 `net.Socket.prototype.connect`를 바꾼다. [끼운 파일](../../packages/pi-extension/src/serve.cjs)은 안전을 맡지 않는다. 안전은 Seatbelt가 지키고, 이 파일을 거치지 않는 서버는 지금처럼 뜨지 못한다. 아래 표는 `connect`를 넣은 마지막 판을 진짜 샌드박스(`crates/sandbox`) 안에서 다시 돌린 것이다(27/27, `--require`와 `--import` 모두). 적힌 시간은 `connect`를 넣기 전 판에서 잰 것이다.
 
 | 경우 | 결과 |
 |---|---|
