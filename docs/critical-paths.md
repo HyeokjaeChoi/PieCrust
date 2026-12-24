@@ -1402,6 +1402,8 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-08 | `cp08_job_outlives_a_killed_session_process_or_starts_again` | linux |
 | CP-14 | `cp14_host_command_is_shown_with_an_end_that_it_did_not_have` | macos |
 | CP-14 | `cp14_host_command_is_shown_with_an_end_that_it_did_not_have` | linux |
+| CP-14 | `cp14_command_that_is_only_stopped_counts_as_ended` | macos |
+| CP-14 | `cp14_command_that_is_only_stopped_counts_as_ended` | linux |
 | CP-19 | `cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan` | macos |
 | CP-19 | `cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan` | linux |
 | CP-09 | `cp09_headless_run_waits_for_an_answer_that_nobody_gives` | macos |
