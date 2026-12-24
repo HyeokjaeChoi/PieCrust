@@ -172,6 +172,21 @@ fn look(place: &Place, open: &Open) -> Tried<Vec<(&'static str, String)>> {
     ])
 }
 
+/// Two files of the user speak against each other, and the one that closes counts.
+pub(crate) fn cp07_mcp_server_at_a_denied_host_is_reached() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [])?;
+    place.policy("denied_domains = ['mcp.example.com']")?;
+    fs::write(place.path("s/mcp.toml"), SERVERS).map_err(said)?;
+    on_runtime(async {
+        let refusal = place.refusal().await?.to_string();
+        for part in ["linear", "denied_domains", "mcp.example.com"] {
+            check(refusal.contains(part), part, &refusal)?;
+        }
+        same("sessions", place.session_directories()?.len(), 0)
+    })
+}
+
 /// "Stop" reaches a call that waits, and the session goes on working after it.
 pub(crate) fn cp08_mcp_call_waits_on_after_an_abort() -> Tried {
     let root = Root::new()?;

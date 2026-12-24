@@ -302,6 +302,29 @@ mod tests {
         Ok(())
     }
 
+    /// Each address has a file of its own beside the key, and none is a folder.
+    #[test]
+    fn cp06_mcp_token_of_one_address_is_used_for_another() -> Tried {
+        let home = Home::new()?;
+        let nowhere = home.0.join("nowhere");
+        let read = |address: &str| {
+            let account = format!("mcp {address}");
+            let minute = Duration::from_mins(1);
+            lookup(&nowhere, minute, &home.0, user_id(), &account)
+                .map(|secret| secret.expose_secret().to_owned())
+        };
+        home.file("mcp https:%2F%2Fa.example%2Fmcp", "token", 0o600)?;
+        assert_eq!(read("https://a.example/mcp"), Ok("token".to_owned()));
+        for other in [
+            "https://a.example/",
+            "https://a.example/mcp/",
+            "https://b.example/mcp",
+        ] {
+            assert!(matches!(read(other), Err(NoSecret::NotThere(_))), "{other}");
+        }
+        Ok(())
+    }
+
     /// Whoever has no token for GitHub is told that, and whoever has one hears what is wrong.
     #[test]
     fn cp06_secret_that_nobody_could_read_counts_as_none() -> Tried {
