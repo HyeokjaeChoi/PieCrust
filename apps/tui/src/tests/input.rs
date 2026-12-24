@@ -476,7 +476,12 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
         ui.key(KeyCode::Enter, NONE);
     };
     // As a terminal writes a dropped file.
-    attach(&mut ui, &format!("{path}/a\\ shot.png"));
+    let dropped = if cfg!(unix) {
+        format!("{path}/a\\ shot.png")
+    } else {
+        format!("\"{path}/a shot.png\"")
+    };
+    attach(&mut ui, &dropped);
     let screen = ui.screen();
     assert!(screen.contains("그림 · a shot.png · 8 B"), "{screen}");
     attach(&mut ui, "-");
