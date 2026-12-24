@@ -265,6 +265,11 @@ test("cp25_server_of_a_node_program_is_not_reached_or_loses_bytes", options, asy
   proxy.split.add(late);
   for (const port of ports) proxy.prompt.add(port); // the program's own server, below, is late
   const early = new Promise<Socket>((got) => proxy.ahead.set(ahead, got));
+  // What listens on a socket that a server of Node has just accepted.
+  const node = createTcp((c) => c.end(`${["data", "error", "end", "close"].map((name) => c.listenerCount(name))}`)).listen(0, "127.0.0.1");
+  await once(node, "listening");
+  t.after(() => node.close());
+  const inNode = await directly((node.address() as AddressInfo).port);
 
   const server = run(
     t,
@@ -285,7 +290,13 @@ test("cp25_server_of_a_node_program_is_not_reached_or_loses_bytes", options, asy
       const up = () => ++ups === 7 && say("up");
       http.createServer((request, response) => request.pipe(response)).listen(web, up);
       net.createServer((c) => c.end("hello")).listen(String(greets), up); // as from process.env.PORT
-      net.createServer((c) => c.once("data", (data) => c.end(`got ${data}`))).listen(ahead, up);
+      net
+        .createServer((c) => {
+          // None of the file's is left: it would swallow an error, or pile up what comes.
+          const has = ["data", "error", "end", "close"].map((name) => c.listenerCount(name));
+          c.once("data", (data) => c.end(`got ${data}, listeners ${has}`));
+        })
+        .listen(ahead, up);
       for (const [at, pauseOnConnect] of [[late, false], [paused, true]] as const) {
         net
           .createServer({ pauseOnConnect }, (c) => {
@@ -339,7 +350,7 @@ test("cp25_server_of_a_node_program_is_not_reached_or_loses_bytes", options, asy
   );
   const first = [await server.next(), await server.next()];
   assert.deepEqual(first.sort(), [["::1", "IPv6", "own", 1, true], "up"]);
-  assert.equal(await text(await early), "got ahead");
+  assert.equal(await text(await early), `got ahead, listeners ${inNode}`);
   for (const at of [web, greets, late, paused, half, ahead]) await proxy.waiting(at, 4);
   assert.equal(await directly(web), "ECONNREFUSED", "nothing listens outside");
   // The proxy ends one that waits: the program closes its side too, and one takes its place.
