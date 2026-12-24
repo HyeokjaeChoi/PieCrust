@@ -113,7 +113,7 @@ mod tests {
         // What is relative would be looked for in a workspace.
         assert_eq!(said(&whole), Some("/opt/bin:/usr/bin".into()));
         // Not all of it has arrived.
-        assert_eq!(said(&whole[..whole.len() - 1]), None);
+        assert_eq!(said(whole.trim_end()), None);
         assert_eq!(said(&format!("{MARK}\n\n{MARK}\n")), None);
         assert_eq!(said("/usr/bin\n"), None);
     }

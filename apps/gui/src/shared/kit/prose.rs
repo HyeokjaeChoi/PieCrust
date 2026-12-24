@@ -88,9 +88,9 @@ fn keep_words(source: &str) -> Vec<InputEdit> {
 fn join(source: &str, range: Range<usize>, before: &mut Option<char>, edits: &mut Vec<InputEdit>) {
     // From the start of the word, to see whether it is an address.
     let head = source.get(..range.start).unwrap_or_default();
-    let word_start = head.rfind(char::is_whitespace).map_or(0, |space| {
-        space + head[space..].chars().next().map_or(0, char::len_utf8)
-    });
+    let mut letters = head.char_indices().rev();
+    let space = letters.find(|(_, letter)| letter.is_whitespace());
+    let word_start = space.map_or(0, |(at, space)| at + space.len_utf8());
     let Some(words) = source.get(word_start..range.end) else {
         return;
     };
