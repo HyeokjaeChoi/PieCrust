@@ -87,6 +87,7 @@ impl Reach {
                 let unknown = |_| format!("{id}: 그런 세션이 없습니다");
                 (id.parse().map_err(unknown)?, None)
             }
+            Open::Last(_) => return Err("이어서 할 세션을 목록에서 찾지 않았습니다".to_owned()),
         };
         let socket = self.places.socket(&id);
         if socket.as_os_str().len() > MAX_SOCKET_PATH {

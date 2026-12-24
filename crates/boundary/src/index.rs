@@ -164,6 +164,11 @@ impl Held {
         self.directory.join(RECORD)
     }
 
+    /// For a session that begins with a conversation from elsewhere: what pi knows of it.
+    pub fn write_record(&self, record: &str) -> io::Result<()> {
+        replace(&self.record(), &mut record.as_bytes())
+    }
+
     /// For [`Start::journal`](crate::Start::journal).
     pub fn approvals(&self) -> PathBuf {
         self.directory.join("approvals")

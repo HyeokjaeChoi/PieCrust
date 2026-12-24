@@ -61,10 +61,10 @@ mod tree;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, usage};
+pub use asked::{Asked, asked, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
-pub use kept::what_goes;
+pub use kept::{export_name, what_goes};
 pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
@@ -138,6 +138,8 @@ pub enum Open {
     New(PathBuf),
     /// One of the list, by its id. If it runs, this attaches; otherwise it continues.
     Existing(String),
+    /// The last used one of this workspace, or a new one there if it has none.
+    Last(PathBuf),
 }
 
 /// From the session process, in this order.

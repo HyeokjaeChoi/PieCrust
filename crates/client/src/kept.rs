@@ -19,3 +19,34 @@ pub fn what_goes(weighed: Option<u32>) -> String {
          알아보지 못하게 이름을 바꾸고 알려 드립니다."
     )
 }
+
+/// A file name for the export of a session with this title, without the characters that a path
+/// gives a meaning to.
+pub fn export_name(title: &str) -> String {
+    let safe = |c: char| if "/\\:".contains(c) { ' ' } else { c };
+    let words: String = title.chars().map(safe).collect();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = words.trim_start_matches(['.', ' ']).chars().take(40).collect();
+    match name.trim() {
+        "" => "PieCrust 대화.md".to_owned(),
+        name => format!("{name}.md"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_of_an_export_is_one_that_stays_in_its_folder() {
+        for (title, name) in [
+            ("", "PieCrust 대화.md"),
+            ("../..", "PieCrust 대화.md"),
+            ("../../etc/passwd", "etc passwd.md"),
+            ("README를  고쳐 줘", "README를 고쳐 줘.md"),
+            (&"가".repeat(50), &format!("{}.md", "가".repeat(40))),
+        ] {
+            assert_eq!(export_name(title), name, "{title:?}");
+        }
+    }
+}

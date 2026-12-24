@@ -1,5 +1,5 @@
 //! What the user does with a session that is kept: gives it a name, deletes it, looks for words
-//! in all of them.
+//! in all of them, writes its conversation into a file.
 //!
 //! # How a session is deleted
 //!
@@ -13,14 +13,14 @@
 //! refs below `refs/piecrust/`.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use piecrust_core::find::{Words, excerpt};
-use piecrust_core::{Session, Text};
+use piecrust_core::{Session, Text, markdown};
 use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
 
 use crate::bring_out;
@@ -257,6 +257,94 @@ fn take_lock(directory: &Path) -> Result<File, String> {
         }
     }
     Err(RUNS.to_owned())
+}
+
+/// Bytes of a file of another tool that is read.
+const MAX_PICKED: u64 = 64 << 20;
+
+/// Writes the conversation of the session as Markdown into a new file at the absolute path that
+/// the user chose, and returns where it lies. It writes over nothing.
+pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, String> {
+    let directory = places.sessions().join(id.as_str());
+    let about: index::About = small_text(&directory.join(ABOUT), MAX_VIEW)
+        .ok()
+        .and_then(|about| serde_json::from_str(&about).ok())
+        .ok_or(UNKNOWN)?;
+    let view = small_text(&directory.join(VIEW), MAX_VIEW).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            "아직 저장된 대화가 없습니다. 첫 답이 끝난 뒤에 내보낼 수 있습니다".to_owned()
+        } else {
+            format!("대화를 읽지 못했습니다: {error}")
+        }
+    })?;
+    let view: Session =
+        serde_json::from_str(&view).map_err(|_| "지난 대화를 읽지 못했습니다".to_owned())?;
+    let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
+    let entry = entries.iter().find(|entry| entry.id == *id);
+    let title = entry.map_or("", |entry| entry.title());
+    let mut file = picked(places, &about.workspace, file)?;
+    // So that it is never a file that some program runs or reads as its settings.
+    if file.extension().is_none_or(|kind| !kind.eq_ignore_ascii_case("md")) {
+        file.as_mut_os_string().push(".md");
+    }
+    let text = markdown(&view, title);
+    let problem = |error: io::Error| match error.kind() {
+        io::ErrorKind::AlreadyExists => {
+            "같은 이름의 파일이 있습니다. 덮어쓰지 않으니 다른 이름을 고르세요".to_owned()
+        }
+        _ => format!("파일을 저장하지 못했습니다: {error}"),
+    };
+    let mut new = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .map_err(problem)?;
+    if let Err(error) = new.write_all(text.as_bytes()) {
+        drop(fs::remove_file(&file));
+        return Err(problem(error));
+    }
+    Ok(file)
+}
+
+/// The text of a file of another tool that the user picked for a session of this workspace. It is
+/// only read.
+pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<String, String> {
+    let file = picked(places, workspace, file)?;
+    small_text(&file, MAX_PICKED).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => "그런 파일이 없습니다".to_owned(),
+        io::ErrorKind::InvalidData => "글이 아닌 파일입니다".to_owned(),
+        _ => format!(
+            "파일을 읽지 못했습니다. 일반 파일이고 {}MiB를 넘지 않아야 합니다: {error}",
+            MAX_PICKED >> 20
+        ),
+    })
+}
+
+/// The path that the user named, with the links of its folders resolved. A path that goes through
+/// the workspace must end in it, because code in the sandbox puts links there. Nothing of
+/// PieCrust's own is named.
+fn picked(places: &Places, workspace: &Path, file: &str) -> Result<PathBuf, String> {
+    let file = Path::new(file);
+    let (true, Some(folder), Some(name)) = (file.is_absolute(), file.parent(), file.file_name())
+    else {
+        return Err("파일은 /나 ~/로 시작하는 경로로 적으세요".to_owned());
+    };
+    let folder = fs::canonicalize(folder).map_err(|_| "그런 폴더가 없습니다".to_owned())?;
+    let resolved = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let own = [places.kept(), places.running()];
+    if own.iter().any(|own| folder.starts_with(resolved(own))) {
+        return Err("PieCrust가 쓰는 폴더는 고를 수 없습니다".to_owned());
+    }
+    let workspace = resolved(workspace);
+    let through = file
+        .ancestors()
+        .skip(1)
+        .any(|above| fs::canonicalize(above).is_ok_and(|above| above.starts_with(&workspace)));
+    if through && !folder.starts_with(&workspace) {
+        return Err("작업 폴더 밖으로 나가는 링크가 있는 경로입니다".to_owned());
+    }
+    Ok(folder.join(name))
 }
 
 /// The sessions with these words in their name or in what the UI last showed of them, and how

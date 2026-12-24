@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc::SyncSender;
 use std::thread;
@@ -259,10 +260,28 @@ impl Link {
 
     /// Shows this session, or says why not and leaves everything as it is.
     async fn open(&mut self, open: Open) -> Result<(), Gone> {
+        let mut nothing_to_continue = false;
+        let open = match open {
+            Open::Last(folder) => match list(self.reach.config()).await {
+                Ok(entries) => match last_in(&entries, &folder) {
+                    Some(id) => Open::Existing(id.to_string()),
+                    None => {
+                        nothing_to_continue = true;
+                        Open::New(folder)
+                    }
+                },
+                Err(problem) => return self.problem(&problem),
+            },
+            open => open,
+        };
         match self.reach.open(open).await {
-            Ok(reached) => self.sit(reached).await,
-            Err(problem) => self.problem(&problem),
+            Ok(reached) => self.sit(reached).await?,
+            Err(problem) => return self.problem(&problem),
         }
+        if nothing_to_continue {
+            self.problem("이 폴더에는 이어서 할 세션이 없어 새로 시작합니다")?;
+        }
+        Ok(())
     }
 
     async fn sit(&mut self, reached: Reached) -> Result<(), Gone> {
@@ -432,6 +451,14 @@ impl Seat {
             self.sent.remove(at);
         }
     }
+}
+
+/// The one that was used last in this folder. The list begins with it, as `piecrust -p
+/// --continue` takes it too.
+fn last_in<'a>(entries: &'a [SessionEntry], folder: &Path) -> Option<&'a SessionId> {
+    let folder = Text::new(&folder.to_string_lossy());
+    let entry = entries.iter().find(|entry| entry.workspace == folder);
+    entry.map(|entry| &entry.id)
 }
 
 /// Asks the program for the list. Only it knows what is kept of a session.

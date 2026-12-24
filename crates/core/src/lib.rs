@@ -37,12 +37,14 @@
 
 mod file_path;
 pub mod find;
+mod markdown;
 mod session;
 mod source;
 pub mod status;
 mod transcript;
 
 pub use file_path::FilePath;
+pub use markdown::{SECRETS, markdown};
 pub use piecrust_policy::display::composed;
 pub use session::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Turn, step};
 pub use source::{Source, Sourced};
