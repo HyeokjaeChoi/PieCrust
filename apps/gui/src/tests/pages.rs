@@ -445,13 +445,11 @@ fn cp12_gui_escape_stops_work_that_is_out_of_sight() {
 
 #[test]
 fn cp12_gui_wish_for_less_motion_is_ignored() {
-    let width_at_once = |reduced_motion| {
+    // From the pointer: what a key does to a panel is done at once anyway.
+    let width_at_once = |reduced_motion, opener: &str| {
         let mut ui = Ui::new(WIDE);
         ui.window.set_system_reduced_motion(reduced_motion);
-        ui.window.key(KeyEvent {
-            key: Key::Command('b'),
-            mods: COMMAND,
-        });
+        ui.window.click_by_role("button", opener);
         ui.window.frame(FRAME);
         ui.window.frame(FRAME);
         let input = |ui: &Ui| {
@@ -463,9 +461,38 @@ fn cp12_gui_wish_for_less_motion_is_ignored() {
         ui.settle();
         at_once == input(&ui)
     };
-    assert!(width_at_once(true));
-    // Otherwise this test shows nothing.
-    assert!(!width_at_once(false));
+    // The column of the sessions closes, and a panel opens.
+    for opener in ["세션", "바뀐 내용"] {
+        assert!(width_at_once(true, opener), "{opener}");
+        // Otherwise this test shows nothing.
+        assert!(!width_at_once(false, opener), "{opener}");
+    }
+}
+
+#[test]
+fn cp12_gui_panel_from_the_keyboard_is_waited_for() {
+    let mut ui = Ui::new(WIDE);
+    let shift = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    // It opens, another one takes its place, and Esc leaves it in a window where it covers.
+    for (letter, name) in [('d', "바뀐 내용"), ('b', "브랜치")] {
+        ui.window.key(KeyEvent {
+            key: Key::Command(letter),
+            mods: shift,
+        });
+        ui.window.frame(FRAME);
+        let at_once = ui.region(name);
+        ui.settle();
+        assert_eq!(at_once, ui.region(name), "{name}");
+    }
+    // From the pointer it moves, or this test shows nothing.
+    ui.window.click_by_role("button", "바뀐 내용");
+    ui.window.frame(FRAME);
+    let at_once = ui.region("바뀐 내용");
+    ui.settle();
+    assert_ne!(at_once, ui.region("바뀐 내용"));
 }
 
 #[test]
@@ -612,6 +639,8 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         assert!(ui.texts().len() > 40);
         assert_eq!(faint(&ui), [""; 0], "dark {dark}");
         let elements = ui.window.elements();
+        // The ground of the open session is the strongest tint under any words. No link and
+        // nothing faint need be on it now, and either may come to be.
         // The frame of the input has its role too, and the border.
         let edges: Vec<f32> = elements
             .iter()
@@ -639,6 +668,10 @@ fn faint(ui: &Ui) -> Vec<String> {
     let mut faint = Vec::new();
     for element in ui.window.elements() {
         let Some(text) = element.text else { continue };
+        // A rolling number draws with the texts inside it, which are here too.
+        if element.role == "text" && element.text_color.is_none() {
+            continue;
+        }
         let ratio = contrast(element.text_color.unwrap(), ground(ui, &element.path));
         if ratio < 4.5 {
             faint.push(format!("{ratio} {} {text}", element.path));

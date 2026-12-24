@@ -9,9 +9,11 @@ use rune::{
     Transition, col, el, icon, row, text,
 };
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit, TextInput,
+    ButtonVariant, ControlSize, IconButtonMetrics, IconButtonVariant, Keybind, Kit, RollingText,
+    TextInput,
 };
 
+use super::pressed::{Button, IconButton};
 use super::theme;
 
 /// One line that ends in `…` when it does not fit. Then the pointer brings up all of it.
@@ -80,7 +82,7 @@ pub(crate) fn button(name: &str, k: &Kit) -> Button {
     let edge = k
         .is_increased_contrast()
         .then_some((1.0, k.c.border_strong));
-    Button::new(name)
+    Button::of(rune_kit::Button::new(name))
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
         .skin_with(move |skin| skin.fill(ground).ring(edge).shadows(Vec::new()))
@@ -107,7 +109,9 @@ pub(crate) fn field(input: TextInput, k: &Kit) -> El {
 
 /// A button that answers an approval: higher, and as wide as the others beside it.
 pub(crate) fn answer(name: &str, k: &Kit) -> Button {
-    button(name, k).control_size(ControlSize::ExtraLarge)
+    button(name, k)
+        .control_size(ControlSize::ExtraLarge)
+        .answers()
 }
 
 /// The keys of a shortcut, each on a cap of its own.
@@ -126,7 +130,15 @@ pub(crate) fn unfolding(content: Option<El>) -> El {
 
 /// A column that comes and goes at one side of the window. What is in it does not wrap again on
 /// the way.
-pub(crate) fn panel(key: &'static str, width: f32, content: Option<El>) -> El {
+///
+/// `content` is the panel there by its id. Another one takes its place at once, and comes the
+/// last `from` points from that side. A column that opens only gets wider.
+pub(crate) fn panel(
+    key: &'static str,
+    width: f32,
+    from: f32,
+    content: Option<(&'static str, El)>,
+) -> El {
     let shown = content.is_some();
     col()
         .key(key)
@@ -137,18 +149,69 @@ pub(crate) fn panel(key: &'static str, width: f32, content: Option<El>) -> El {
             theme::spring(theme::PANEL, shown),
         )
         .clip_x()
-        .children(content.map(|content| content.w(width).key("content")))
+        .children(content.map(|(id, content)| {
+            let comes = Transition::offset(from, 0.0).combined(Transition::opacity());
+            let content = content
+                .w(width)
+                .key(id)
+                .transition(comes)
+                .transition_motion(theme::SWAP.enter, Spring::NONE);
+            col()
+                .key("content")
+                .h_full()
+                .min_h(0.0)
+                .mount_whole()
+                .child(content)
+        }))
 }
 
 /// An icon by itself is as strong as the words beside others, not as a title.
 pub(crate) fn icon_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButton {
     let ink = k.c.icon_base;
-    IconButton::new(sign)
+    ghost(rune_kit::IconButton::new(sign), name).skin_with(move |skin| skin.icon(ink))
+}
+
+fn ghost(button: rune_kit::IconButton, name: &str) -> IconButton {
+    IconButton::of(button)
         .variant(IconButtonVariant::Ghost)
-        .skin_with(move |skin| skin.icon(ink))
         .control_size(ControlSize::Large)
         .label(name)
         .help(name)
+}
+
+/// An icon button of which one in its `group` is chosen. The ground of the chosen one is an
+/// element of its own under the icon, so that it can slide from one icon to another.
+pub(crate) fn choosing_button(
+    k: &Kit,
+    sign: &'static Icon,
+    name: &str,
+    group: &'static str,
+    chosen: bool,
+) -> IconButton {
+    let ink = k.c.icon_base;
+    let fill = k.alpha(k.c.text_base, theme::OPEN);
+    let radius = IconButtonMetrics::kit(k).large.radius;
+    let glyph = move |ink| {
+        // As large as the button around the icon.
+        let out = Some(-(theme::BUTTON - theme::ICON) / 2.0);
+        let ground = chosen.then(|| {
+            el().key("chosen")
+                .pin(out, out, out, out)
+                .radius(radius)
+                .fill(fill)
+                .matched(group)
+                .matched_in_place()
+                .matched_motion(theme::SLIDE)
+                .transition(Transition::opacity())
+        });
+        el().size(theme::ICON, theme::ICON)
+            .children(ground)
+            .child(icon(sign, theme::ICON).color(ink))
+    };
+    ghost(rune_kit::IconButton::from_el_with(glyph), name)
+        // rune would give a pressed toggle a ground too.
+        .skin_with(move |skin| skin.icon(ink).fill(rune::Color::TRANSPARENT))
+        .pressed(chosen)
 }
 
 /// What an icon says about what is behind it.
@@ -162,7 +225,8 @@ pub(crate) struct Sign {
 }
 
 /// An icon button with its sign in the corner, on a ground that keeps it apart from the icon.
-pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
+/// `name` is the button's alone, and stays while the count changes.
+pub(crate) fn signed(k: &Kit, name: &str, button: El, sign: Option<&Sign>) -> El {
     let Some(sign) = sign else { return button };
     let color = if sign.urgent {
         k.c.warning.fg
@@ -184,7 +248,12 @@ pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
                 .center()
                 .radius(theme::COUNT.line_height / 2.0)
                 .fill(k.c.bg_base)
-                .child(tag(words, theme::COUNT, color))
+                .child(
+                    RollingText::new(format!("count of {name}"), words)
+                        .font(theme::COUNT)
+                        .color(color)
+                        .build(k),
+                )
         }
         None => el()
             .pin(None, Some(theme::S1), Some(theme::S1), None)
@@ -192,7 +261,11 @@ pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
             .radius(theme::DOT / 2.0)
             .fill(color),
     };
-    button.child(mark.key("sign").a11y_hidden())
+    let motion = Transition::scale(theme::SWAP_SCALE)
+        .allow_small_scale()
+        .combined(Transition::opacity())
+        .springs(theme::SWAP);
+    button.child(mark.key("sign").transition(motion).a11y_hidden())
 }
 
 /// The edge of a panel, which the pointer moves, and the arrow keys once it has the keyboard. Two
@@ -258,12 +331,12 @@ pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> 
     let motion = Transition::scale(theme::SWAP_SCALE)
         .allow_small_scale()
         .springs(theme::SWAP);
-    IconButton::from_el_with(move |ink| {
+    IconButton::of(rune_kit::IconButton::from_el_with(move |ink| {
         icon(sign, theme::ICON)
             .color(ink)
             .key(sign.name)
             .transition(motion)
-    })
+    }))
     .variant(IconButtonVariant::Contrast)
     .control_size(ControlSize::ExtraLarge)
     // A flat ground, as everything else has.
@@ -309,10 +382,15 @@ pub(crate) fn chevron(k: &Kit, open: bool) -> El {
         .rotate_motion(theme::spring(theme::UNFOLD, open))
 }
 
+/// The grounds under the pointer of a row, which is too wide to shrink while pressed.
+fn pressable(k: &Kit, row: El) -> El {
+    k.interactive_with(row, k.c.hover, k.alpha(k.c.text_base, theme::PRESSED))
+}
+
 /// The line that shows and hides what belongs to it. Its words start where all text starts, and
 /// the ground under the pointer reaches out from there.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
-    row()
+    let line = row()
         .role("button")
         .label(name)
         .expanded(open)
@@ -325,14 +403,14 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .gap(theme::S1)
         .center_y()
         .radius(k.radius.md)
-        .hover(k.c.hover)
         .child(content.shrink().min_w(0.0))
-        .child(chevron(k, open))
+        .child(chevron(k, open));
+    pressable(k, line)
 }
 
 /// A button among small words, which it looks like until the pointer is on it.
 pub(crate) fn quiet(k: &Kit, name: String, words: String) -> El {
-    row()
+    let button = row()
         .role("button")
         .label(name)
         .focusable(true)
@@ -341,13 +419,13 @@ pub(crate) fn quiet(k: &Kit, name: String, words: String) -> El {
         .px(theme::S2)
         .center_y()
         .radius(k.radius.sm)
-        .hover(k.c.hover)
-        .child(label(words, theme::SMALL, k.c.text_muted))
+        .child(label(words, theme::SMALL, k.c.text_muted));
+    pressable(k, button)
 }
 
 /// A line of the column at the side: what it opens, in one line.
 pub(crate) fn side_row(k: &Kit, name: impl Into<String>) -> El {
-    row()
+    let line = row()
         .role("button")
         .label(name)
         .focusable(true)
@@ -357,8 +435,8 @@ pub(crate) fn side_row(k: &Kit, name: impl Into<String>) -> El {
         .px(theme::S2)
         .gap(theme::S2)
         .center_y()
-        .radius(k.radius.md)
-        .hover(k.c.hover)
+        .radius(k.radius.md);
+    pressable(k, line)
 }
 
 /// The ground of code and output.

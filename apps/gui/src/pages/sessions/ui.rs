@@ -65,7 +65,10 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
             }
             match key.key {
                 Key::Escape if !sessions.field.text.is_empty() => clear(state),
-                Key::Escape => (port.ask)(state, Request::Leave, tx),
+                Key::Escape => {
+                    (port.ask)(state, Request::Leave, tx);
+                    tx.instant();
+                }
                 Key::Down => focus(tx),
                 _ => return false,
             }

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Spring, SpringPair, TextStyle};
+use rune::{Anim, Color, Spring, SpringPair, TextStyle};
 use rune_kit::{
     ButtonMetrics, BySize, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit, KitEnv, KitTheme,
     MenuMetrics, Radius, TextAreaMetrics,
@@ -126,6 +126,10 @@ pub(crate) const UNFOLD: SpringPair =
     SpringPair::new(Spring::new(0.3, 0.0), Spring::new(0.24, 0.0));
 pub(crate) const PANEL: SpringPair =
     SpringPair::new(Spring::new(0.32, 0.0), Spring::new(0.26, 0.0));
+/// The ground of the chosen icon, on its way to another one.
+pub(crate) const SLIDE: Spring = Spring::new(0.22, 0.0);
+/// How far a panel that takes the place of another comes from its side.
+pub(crate) const PANEL_FROM: f32 = 8.0;
 /// A line of the conversation that arrives, and how far below its place it starts.
 pub(crate) const ARRIVE: Spring = Spring::new(0.28, 0.0);
 pub(crate) const ARRIVE_FROM: f32 = 6.0;
@@ -133,6 +137,14 @@ pub(crate) const ARRIVE_FROM: f32 = 6.0;
 pub(crate) const SWAP: SpringPair = SpringPair::new(Spring::new(0.18, 0.0), Spring::new(0.12, 0.0));
 /// How small a sign starts and ends when another takes its place.
 pub(crate) const SWAP_SCALE: f32 = 0.5;
+/// How small what is pressed gets, and how fast it goes down and comes back up.
+pub(crate) const PRESS_SCALE: f32 = 0.96;
+pub(crate) const PRESS: SpringPair = SpringPair::new(Spring::new(0.1, 0.0), Spring::new(0.2, 0.0));
+/// The ground under the pointer comes at once and goes this fast.
+const HOVER_OUT: Spring = Spring::new(0.12, 0.0);
+/// How much ink is in the ground of a row that is pressed. rune's own is less than the ground
+/// under the pointer on a dark page.
+pub(crate) const PRESSED: f32 = 0.12;
 /// Seconds before a note says that something is on its way.
 pub(crate) const PATIENCE: f32 = 0.4;
 
@@ -221,6 +233,11 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.ty.ui = UI;
     // The words of a button, and of an item of a menu, which takes the compact one. So does a
     // field, see `typing`.
+    // For every control, those of rune_kit too.
+    k.motion = k
+        .motion
+        .press_motion(PRESS.enter, PRESS.exit)
+        .hover_motion(Anim::INSTANT, HOVER_OUT);
     k.ty.ui_medium = LABEL;
     k.ty.ui_compact = LABEL;
     k.ty.small = SMALL;

@@ -157,15 +157,21 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
 impl App {
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let mut signs = None;
         for _ in 0..AT_ONCE {
             let Ok(update) = self.inbox.updates.try_recv() else {
                 break;
             };
+            signs.get_or_insert_with(|| self.signs());
             changed = true;
             match update {
                 Some(update) => self.update(update, tx),
                 None => self.link_lost(tx),
             }
+        }
+        // Nothing moves for what only arrived, but a sign that changes does.
+        if signs.is_some_and(|before| before != self.signs()) {
+            tx.animated();
         }
         self.follow_desk();
         if !self.waited {
@@ -186,6 +192,15 @@ impl App {
         changed |= self.beside.follow();
         changed |= panels::tick(self, now, tx);
         self.chat.tick(now, tx) || changed
+    }
+
+    /// What the icons of the panels show.
+    fn signs(&self) -> Vec<Option<(Option<usize>, bool)>> {
+        let shown = |panel: &Panel| panel.sign.and_then(|sign| sign(self));
+        let panels = self.layout.panels.iter();
+        panels
+            .map(|panel| shown(panel).map(|sign| (sign.count, sign.urgent)))
+            .collect()
     }
 
     /// The pages show what the desk knows.
@@ -687,19 +702,25 @@ impl App {
             return false;
         }
         match &key.key {
-            // What is on top goes first.
-            Key::Escape if self.go_back(tx) => {}
+            // What is on top goes first. What a key does to a panel is done at once.
+            Key::Escape if self.go_back(tx) => tx.instant(),
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
             Key::Command('n') => self.ask(Request::New, tx),
-            Key::Command('f') if !key.mods.shift => self.find(tx),
+            Key::Command('f') if !key.mods.shift => {
+                if self.layout.covers() || self.layout.page {
+                    tx.instant();
+                }
+                self.find(tx);
+            }
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
             Key::Command(letter)
                 if let Some(panel) = self.layout.of_key(*letter, key.mods.shift) =>
             {
                 self.toggle(panel, tx);
+                tx.instant();
             }
             _ => return false,
         }

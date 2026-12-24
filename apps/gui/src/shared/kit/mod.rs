@@ -7,6 +7,7 @@
 mod fonts;
 mod icons;
 mod parts;
+mod pressed;
 mod prose;
 pub(crate) mod theme;
 mod words;
@@ -19,9 +20,9 @@ pub(crate) use icons::{
     FOLDERS, LIST_CHECKS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TERMINAL, WARNING, WRITE,
 };
 pub(crate) use parts::{
-    Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,
-    keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
-    tag, unfolding, waits_for_another,
+    Sign, answer, arrives, boxed, button, chevron, choosing_button, disclosure, field, floating,
+    grip, icon_button, keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row,
+    signed, starts, swapping, tag, unfolding, waits_for_another,
 };
 pub(crate) use prose::{copies_words, prose};
 pub(crate) use theme::kit;

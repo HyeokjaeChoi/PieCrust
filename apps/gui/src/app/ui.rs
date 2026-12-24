@@ -10,8 +10,8 @@ use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
-    TextEdit, TextInput, Tx, WRITE, button, col, el, field, grip, icon_button, keycaps, kit, label,
-    mark, panel, paragraph, row, side_row, signed, waits_for_another,
+    TextEdit, TextInput, Tx, WRITE, button, choosing_button, col, el, field, grip, icon_button,
+    keycaps, kit, label, mark, panel, paragraph, row, side_row, signed, waits_for_another,
 };
 
 pub(super) const HELP: (&str, bool) = ("/", false);
@@ -164,7 +164,7 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
         };
         let name = format!("{} 너비", shown.name);
         let range = layout.range(shown);
-        row()
+        let content = row()
             .h_full()
             .child(el().w(line).h_full().fill(k.c.border_weak))
             .child((shown.view)(app, k, place).w(place.width))
@@ -180,13 +180,14 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
                         app.layout.save();
                     }
                 },
-            ))
+            ));
+        (shown.id, content)
     });
-    let key = match side {
-        Side::Left => "left",
-        Side::Right => "right",
+    let (key, from) = match side {
+        Side::Left => ("left", -theme::PANEL_FROM),
+        Side::Right => ("right", theme::PANEL_FROM),
     };
-    panel(key, width, content)
+    panel(key, width, from, content)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
@@ -197,25 +198,21 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
         None => shown.name.to_owned(),
     };
     let open = app.layout.shows(shown);
-    let button = icon_button(k, shown.icon, &name)
+    let group = match shown.side {
+        Side::Left => "chosen at the left",
+        Side::Right => "chosen at the right",
+    };
+    let button = choosing_button(k, shown.icon, &name, group, open)
         .shortcut(keys(shown.key))
         .press_on_return(true)
-        .pressed(open)
-        .on_press(move |app: &mut App, tx: &mut Tx| app.toggle(shown, tx));
-    // The same ground as under the open session, and a full line against the paler ones.
-    let ground = k.alpha(k.c.text_base, theme::OPEN);
-    let button = if open {
-        button.skin_with(move |skin| skin.fill(ground))
-    } else {
-        button
-    };
-    let button = button.build(k);
+        .on_press(move |app: &mut App, tx: &mut Tx| app.toggle(shown, tx))
+        .build(k);
     // Below, it would hide the next icon of the column.
     let button = match shown.side {
         Side::Left => button,
         Side::Right => button.help_side(HelpSide::Left),
     };
-    signed(k, button, sign.as_ref()).key(format!("icon of {}", shown.id))
+    signed(k, shown.id, button, sign.as_ref()).key(format!("icon of {}", shown.id))
 }
 
 /// The icons of the left side lie beside the buttons of the window, where a column of them would

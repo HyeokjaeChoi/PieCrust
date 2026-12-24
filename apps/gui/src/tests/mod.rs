@@ -195,6 +195,17 @@ impl Ui {
             .collect()
     }
 
+    /// Where the panel with this name is.
+    fn region(&self, name: &str) -> [f32; 4] {
+        let mut elements = self.window.elements().into_iter();
+        let found = elements.find(|element| {
+            element.role == "region"
+                && !element.exiting
+                && element.accessible_name.as_deref() == Some(name)
+        });
+        found.unwrap().rect
+    }
+
     fn shows(&self, text: &str) -> bool {
         self.texts().iter().any(|shown| shown.contains(text))
     }

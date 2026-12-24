@@ -387,3 +387,41 @@ fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
     });
     assert!(ui.shows("이것은 다른 요청입니다") && ui.shows("결과를 모르는 동작이 2건"));
 }
+
+/// A press that moves its button can end beside it, and a yes must not be taken by chance.
+#[test]
+fn cp13_gui_answer_moves_under_the_pointer() {
+    let [push, ..] = questions();
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    ui.seconds(3);
+    let held = |ui: &mut Ui, name: &str| {
+        let button = |ui: &Ui| {
+            let found = ui.window.find_all_by_role("button", name);
+            found.into_iter().next().unwrap()
+        };
+        let [x, y, width, height] = button(ui).rect;
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.shortly();
+        let at_rest = button(ui);
+        ui.window.pointer_down(x + width / 2.0, y + height / 2.0);
+        // Long enough for a shrinking button to arrive.
+        ui.seconds(1);
+        let pressed = button(ui);
+        // Off the button, so that nothing is answered.
+        ui.window.pointer_move(0.0, 0.0);
+        ui.window.pointer_up(0.0, 0.0);
+        ui.shortly();
+        (at_rest, pressed)
+    };
+    for name in ["거부하고 작업 중단", REFUSE, question_yes(&push)] {
+        let (at_rest, pressed) = held(&mut ui, name);
+        assert!(pressed.press > 0.0, "{name} is not pressed");
+        assert_eq!(pressed.rect, at_rest.rect, "{name}");
+        assert_eq!(pressed.scale, at_rest.scale, "{name}");
+    }
+    // Another button shrinks, or this test shows nothing.
+    let (at_rest, pressed) = held(&mut ui, WHOLE);
+    assert!(pressed.scale < at_rest.scale);
+    assert_eq!(ui.sent(), []);
+}
