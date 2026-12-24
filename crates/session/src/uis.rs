@@ -17,6 +17,7 @@ use piecrust_boundary::Choice;
 use piecrust_boundary::index::{About, Held};
 use piecrust_core::{Event, Session, Text, Turn};
 use piecrust_protocol::approval;
+use piecrust_protocol::attach;
 use piecrust_protocol::{
     Ask, Attached, Found, Incoming, MAX_PROMPT, MAX_TO_SESSION, SessionId, ToSession, ToUi, encode,
 };
@@ -203,7 +204,12 @@ impl Served {
             match event {
                 Event::Submit(text) => {
                     if self.about.first_prompt.is_empty() {
-                        self.about.first_prompt = text.chars().take(SHOWN_PROMPT).collect();
+                        // What the user wrote, not the list of the files that came with it.
+                        let written = match attach::written(text).trim() {
+                            "" => "첨부 파일",
+                            written => written,
+                        };
+                        self.about.first_prompt = written.chars().take(SHOWN_PROMPT).collect();
                     }
                     self.unsaved = true;
                     self.write_about();
@@ -263,6 +269,15 @@ impl Served {
     fn save(&self, session: Session) -> JoinHandle<io::Result<()>> {
         let held = Arc::clone(&self.held);
         spawn_blocking(move || held.write_view(&session))
+    }
+
+    pub(crate) fn images(&self) -> Vec<(String, usize)> {
+        self.held.images()
+    }
+
+    /// A disk that is full must not end the session.
+    pub(crate) fn keep_images(&self, images: &[(String, usize)]) {
+        drop(self.held.write_images(images));
     }
 
     /// The list is a convenience: a disk that is full must not end the session.
@@ -413,11 +428,31 @@ async fn converse(
                     }
                 }
                 ToSession::Pong => pong.notify_one(),
-                ToSession::Submit(text) => {
-                    let taken = if text.len() > MAX_PROMPT {
-                        Err(text)
-                    } else {
-                        handle.submit(text).await
+                ToSession::Unqueue => handle.unqueue().await,
+                ToSession::Attach {
+                    text,
+                    steers,
+                    files,
+                } => {
+                    let taken = match () {
+                        () if text.len() > MAX_PROMPT => Err(text),
+                        () => handle.attach(text, steers, files).await,
+                    };
+                    if let Err(text) = taken
+                        && back_in.send(ToUi::Returned(text)).await.is_err()
+                    {
+                        return;
+                    }
+                }
+                message @ (ToSession::Submit(_) | ToSession::Steer(_)) => {
+                    let steers = matches!(message, ToSession::Steer(_));
+                    let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
+                        continue;
+                    };
+                    let taken = match () {
+                        () if text.len() > MAX_PROMPT => Err(text),
+                        () if steers => handle.steer(text).await,
+                        () => handle.submit(text).await,
                     };
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()

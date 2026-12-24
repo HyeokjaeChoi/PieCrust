@@ -158,6 +158,12 @@ impl Draft {
         self.before().ends_with(|c: char| !c.is_whitespace())
     }
 
+    /// Writes something in place of what is between the byte `from` and the cursor.
+    pub(crate) fn rewrite(&mut self, from: usize, typed: &str) {
+        self.delete(from, self.cursor);
+        self.insert(typed);
+    }
+
     /// Like [`insert`](Self::insert), for a text of one line.
     pub(crate) fn insert_line(&mut self, typed: &str) {
         self.insert(&typed.replace(['\r', '\n'], " "));
@@ -196,7 +202,7 @@ impl Draft {
         });
     }
 
-    fn before(&self) -> &str {
+    pub(crate) fn before(&self) -> &str {
         self.text.get(..self.cursor).unwrap_or_default()
     }
 

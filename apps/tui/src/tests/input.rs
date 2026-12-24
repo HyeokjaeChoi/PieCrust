@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::{Ask, Command};
-use piecrust_core::Event;
 use piecrust_core::status::Order;
+use piecrust_core::{Event, PromptAnswer};
 use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
@@ -343,4 +343,87 @@ fn cp13_key_of_an_overlay_answers_an_approval_or_types_something() {
             assert!(seen.insert(format!("{code:?} {modifiers:?}")), "{code:?}");
         }
     }
+}
+
+#[test]
+fn cp12_waiting_message_is_lost_or_steering_is_not_told_apart() {
+    let mut ui = Ui::after(80, 24, fixtures::stream_without_breaks(1));
+    ui.write("테스트도 고쳐 줘");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("테스트도 고쳐 줘"));
+    ui.write("파서부터");
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(ui.sent(), [Command::Steer("파서부터".into())]);
+    let queued = Event::PromptAnswered(PromptAnswer::Queued);
+    ui.events([
+        Event::Submit("테스트도 고쳐 줘".into()),
+        queued.clone(),
+        Event::Steer("파서부터".into()),
+        queued,
+    ]);
+    let screen = ui.screen();
+    assert!(
+        screen.contains("대기 · 이어서  테스트도 고쳐 줘"),
+        "{screen}"
+    );
+    assert!(screen.contains("대기 · 방향 바꾸기  파서부터"), "{screen}");
+    ui.write("/되돌리기");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Unqueue]);
+    ui.events([Event::Unqueue]);
+    let screen = ui.screen();
+    assert!(!screen.contains("대기 ·"), "{screen}");
+    assert!(screen.contains("▸ 테스트도 고쳐 줘"), "{screen}");
+
+    // Without a run there is nothing to steer.
+    let mut ui = Ui::new(80, 24);
+    ui.write("일");
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
+fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
+    let folder = std::env::temp_dir().join(format!("piecrust-tui-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(folder.join(".env"), "TOKEN=x").unwrap();
+    let path = folder.display().to_string();
+    let mut ui = Ui::new(80, 24);
+    let attach = |ui: &mut Ui, what: &str| {
+        ui.write(&format!("/첨부 {what}"));
+        ui.key(KeyCode::Enter, NONE);
+    };
+    // As a terminal writes a dropped file.
+    attach(&mut ui, &format!("{path}/a\\ shot.png"));
+    let screen = ui.screen();
+    assert!(screen.contains("그림 · a shot.png · 8 B"), "{screen}");
+    attach(&mut ui, "-");
+    assert!(!ui.screen().contains("a shot.png"));
+
+    attach(&mut ui, &format!("'{path}/.env'"));
+    let screen = ui.screen();
+    assert!(screen.contains("비밀로 보입니다"), "{screen}");
+    ui.write("이거 봐");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    for _ in 0..5 {
+        ui.key(KeyCode::Backspace, NONE);
+    }
+    // Naming it again is the yes.
+    attach(&mut ui, &format!("{path}/.env"));
+    ui.write("이거 봐");
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Attach { text, files, .. }] if text == "이거 봐" && files.len() == 1),
+        "{sent:?}"
+    );
+    assert!(!ui.screen().contains(".env · "));
+
+    attach(&mut ui, &format!("{path}/missing"));
+    assert!(ui.screen().contains("파일을 읽을 수 없습니다"));
+    std::fs::remove_dir_all(folder).unwrap();
 }

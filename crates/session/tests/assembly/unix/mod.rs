@@ -1,4 +1,5 @@
 mod approvals;
+mod attach;
 mod bring_out;
 mod changes;
 mod cp04;
@@ -35,6 +36,9 @@ macro_rules! tests {
 }
 
 tests! {
+    attach:
+        cp04_attached_file_can_be_changed_or_does_not_reach_the_model
+        cp12_images_pile_up_until_the_model_takes_no_request;
     approvals:
         cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
         cp01_yes_to_one_session_sends_the_push_of_another

@@ -30,6 +30,8 @@ impl Menus {
 /// Only what the harness has said so far.
 pub(super) fn buttons<S: 'static>(
     chat: &Chat,
+    // Then the reasoning effort has no button, and is chosen with the model.
+    narrow: bool,
     k: &Kit,
     port: Port<S, Chat>,
     layers: &mut Vec<El>,
@@ -51,6 +53,14 @@ pub(super) fn buttons<S: 'static>(
             focus(tx);
         })
     };
+    let efforts = |menu: Menu, effort: Effort, before: &str| {
+        let offered = status.efforts.iter().map(|offered: &Effort| {
+            let words = format!("{before}{}", offered.words());
+            let item = MenuItem::new(words).radio(*offered == effort);
+            orders(item, Order::Effort(*offered))
+        });
+        offered.fold(menu, Menu::item)
+    };
     let model = status.model.as_ref().map(|model| {
         let name = model.name.as_str().to_owned();
         let offered = status.models.iter().map(|offered| {
@@ -58,23 +68,23 @@ pub(super) fn buttons<S: 'static>(
             orders(item, Order::Model(offered.id.as_str().to_owned()))
         });
         let menu = menu("모델", name, |menus| &mut menus.model, &chat.menus.model);
+        let mut menu = offered.fold(menu, Menu::item);
+        if let Some(effort) = status.effort.filter(|_| narrow) {
+            menu = efforts(menu.separator(), effort, "추론 ");
+        }
         // Its name is all that can be long.
-        let button = offered.fold(menu, Menu::item).build(k, layers);
+        let button = menu.build(k, layers);
         button.shrink().min_w(0.0)
     });
-    let effort = status.effort.map(|effort| {
+    let effort = status.effort.filter(|_| !narrow).map(|effort| {
         let words = format!("추론 {}", effort.words());
-        let offered = status.efforts.iter().map(|offered: &Effort| {
-            let item = MenuItem::new(offered.words()).radio(*offered == effort);
-            orders(item, Order::Effort(*offered))
-        });
         let menu = menu(
             "추론 강도",
             words,
             |menus| &mut menus.effort,
             &chat.menus.effort,
         );
-        offered.fold(menu, Menu::item).build(k, layers)
+        efforts(menu, effort, "").build(k, layers)
     });
     let usage = status.usage.as_ref().map(|usage| {
         let percent = usage.context.as_ref().and_then(|context| context.percent());

@@ -48,11 +48,13 @@
 
 mod asked;
 mod asking;
+pub mod attach;
 mod desk;
 mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+mod naming;
 #[cfg(unix)]
 mod reach;
 pub mod slash;
@@ -67,6 +69,7 @@ pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
 pub use layout::LayoutFile;
+pub use naming::{Named, Naming};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
@@ -179,6 +182,18 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Submit(String),
+    /// Like [`Submit`](Self::Submit), but a run that goes on gets it before its next step.
+    Steer(String),
+    /// Takes back what waits in the queue. It does nothing while the link is down.
+    Unqueue,
+    /// A prompt with files. It comes back like [`Submit`](Self::Submit), and as
+    /// [`Update::Returned`] with the text only: the UI still holds the files, see
+    /// [`attach::Tray`].
+    Attach {
+        text: String,
+        steers: bool,
+        files: Vec<attach::Upload>,
+    },
     /// Stops the run, everything queued and every request that waits for an approval. While the
     /// session is idle it stops what earlier runs left running, a server for example, so do not
     /// send it by accident then. It names the run that the UI shows, by [`Session::run`], and does

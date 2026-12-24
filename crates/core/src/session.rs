@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::queue::Queue;
 use crate::status::{Compacted, Compacting, Order, Question, Report, Status, tokens};
 use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};
 
@@ -18,6 +19,10 @@ pub enum Event {
     /// Send a prompt. During a run it waits for the end of that run. It does nothing unless
     /// [`Session::takes_prompts`], so check first and keep the input.
     Submit(String),
+    /// Like [`Event::Submit`], but during a run the harness gets it before its next step.
+    Steer(String),
+    /// Takes back all that waits in the queue. [`Session::queue`] still has the words.
+    Unqueue,
     /// Stop the run and everything queued. It counts while the session is [`Turn::Idle`] too: that
     /// the harness rests is only what the harness says.
     Abort,
@@ -34,6 +39,11 @@ pub enum Event {
 
     // From the harness, and so from anything inside the sandbox.
     PromptAnswered(PromptAnswer),
+    /// The harness says how many messages wait in it.
+    QueueHeld {
+        steering: u32,
+        follow_up: u32,
+    },
     /// The harness says that it is idle after an abort.
     AbortConfirmed,
     RunStarted,
@@ -120,6 +130,9 @@ pub enum MessageEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     SendPrompt(String),
+    SendSteer(String),
+    /// Empties the harness's queue.
+    SendUnqueue,
     /// Also empties the harness's queue.
     SendAbort,
     DismissDialog {
@@ -160,6 +173,8 @@ pub struct Session {
     tools: BTreeMap<String, ItemId>,
     #[serde(default)]
     status: Status,
+    #[serde(default)]
+    queue: Queue,
 }
 
 impl Session {
@@ -181,6 +196,10 @@ impl Session {
         &self.status
     }
 
+    pub fn queue(&self) -> &Queue {
+        &self.queue
+    }
+
     /// Whether something goes on that an abort stops: a run, or a compaction that the user
     /// ordered.
     pub fn works(&self) -> bool {
@@ -194,7 +213,7 @@ impl Session {
     /// Whether [`Event::Submit`] does anything now.
     pub fn takes_prompts(&self) -> bool {
         let compacts = self.status.compacting == Some(Compacting::Ordered);
-        !compacts && !matches!(self.turn, Turn::Stopping | Turn::Ended)
+        !compacts && self.queue.takes_more() && !matches!(self.turn, Turn::Stopping | Turn::Ended)
     }
 
     /// Whether [`Event::Ordered`] does anything now with this order. A compaction would end a run.
@@ -219,13 +238,23 @@ impl Session {
 
 pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
     match event {
-        Event::Submit(text) => return session.submit(text),
+        Event::Submit(text) => return session.submit(text, false),
+        Event::Steer(text) => return session.submit(text, true),
+        Event::Unqueue => {
+            session.queue.clear();
+            return vec![Effect::SendUnqueue];
+        }
+        Event::QueueHeld {
+            steering,
+            follow_up,
+        } => session.queue.held(steering, follow_up),
         Event::Abort => return session.abort(),
         Event::Ordered(order) => return session.order(order),
         Event::HarnessExited => {
             session.turn = Turn::Ended;
             session.cut_open_items();
             session.status.rest();
+            session.queue.clear();
         }
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
@@ -298,15 +327,20 @@ pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
 }
 
 impl Session {
-    fn submit(&mut self, text: String) -> Vec<Effect> {
+    fn submit(&mut self, text: String, steers: bool) -> Vec<Effect> {
         if !self.takes_prompts() {
             return Vec::new();
         }
+        self.queue.sent(&text, steers, self.turn != Turn::Idle);
         if self.turn == Turn::Idle {
             self.turn = Turn::Waiting;
         }
         self.prompts = self.prompts.saturating_add(1);
-        vec![Effect::SendPrompt(text)]
+        vec![if steers {
+            Effect::SendSteer(text)
+        } else {
+            Effect::SendPrompt(text)
+        }]
     }
 
     fn abort(&mut self) -> Vec<Effect> {
@@ -314,6 +348,7 @@ impl Session {
             Turn::Stopping | Turn::Ended => Vec::new(),
             Turn::Idle | Turn::Waiting | Turn::Running => {
                 self.turn = Turn::Stopping;
+                self.queue.clear();
                 self.send_abort()
             }
         }
@@ -370,6 +405,7 @@ impl Session {
 
     fn prompt_answered(&mut self, answer: PromptAnswer) -> Vec<Effect> {
         self.prompts = self.prompts.saturating_sub(1);
+        self.queue.answered(answer == PromptAnswer::Queued);
         match answer {
             // The harness confirms an abort while it is still preparing an earlier prompt, and
             // then runs that prompt. So abort again.

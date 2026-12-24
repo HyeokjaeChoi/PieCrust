@@ -7,6 +7,7 @@
 mod fonts;
 mod icons;
 mod parts;
+mod pictures;
 mod prose;
 pub(crate) mod theme;
 mod words;
@@ -18,19 +19,22 @@ pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF,
     FOLDERS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, WARNING, WRITE,
 };
+pub(crate) use icons::{CORNER_DOWN_RIGHT, PAPERCLIP, UNDO};
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,
     keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
     tag, unfolding, waits_for_another,
 };
+pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::prose;
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
-    Align, App as Window, AppSpec, AutoComplete, Color, Cx, El, FocusGroupAxis, GrowthSpec, Icon,
-    InputMode, Key, KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec,
-    Side as HelpSide, TextEdit, TextHighlight, Tx, Waker, col, el, row,
+    Align, App as Window, AppSpec, AutoComplete, ClipboardContent, Color, Cx, El,
+    FileDialogOptions, FocusGroupAxis, GrowthSpec, Icon, InputMode, Key, KeyEvent, LiveRegion,
+    PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, TextEdit, TextHighlight, Tx,
+    Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
     DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff, FileStatus,
@@ -42,6 +46,6 @@ pub(crate) use rune_kit::{
 };
 
 #[cfg(test)]
-pub(crate) use rune::{ElementInfo, Env, Ime, Mods, Runtime, clipboard};
+pub(crate) use rune::{ClipboardImage, ElementInfo, Env, Ime, Mods, Runtime, clipboard};
 #[cfg(test)]
 pub(crate) use rune_kit::over;

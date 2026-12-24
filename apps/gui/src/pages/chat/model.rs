@@ -1,15 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
+use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
-use piecrust_client::{Command, State};
-use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
+use piecrust_client::{Ask, Command, Naming, State};
+use piecrust_core::{Event, Item, ItemId, Session, Text, Turn, step};
 
 use super::call::{Part, parts};
 use super::find::Find;
 use super::harness::Menus;
 use crate::shared::kit::theme::FEW_STEPS;
-use crate::shared::kit::{TextEdit, Tx, starts};
+use crate::shared::kit::{ClipboardContent, Picture, Pictures, TextEdit, Tx, Waker, starts};
 use crate::shared::{Own, Request, Seat};
 
 /// A prompt longer than this many bytes starts folded.
@@ -33,13 +36,6 @@ struct Work {
     done: bool,
 }
 
-/// A prompt that the harness has not repeated yet.
-pub(super) struct Sent {
-    pub(super) text: Text,
-    /// Nothing until the harness answers, then whether it waits for the run before it.
-    waits: Option<bool>,
-}
-
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(crate) seat: Seat,
@@ -58,8 +54,6 @@ pub(crate) struct Chat {
     works: VecDeque<Work>,
     /// Work that is over and still shows its steps, by its first one.
     shown: BTreeSet<ItemId>,
-    /// Oldest first.
-    sent: VecDeque<Sent>,
     /// The end of the conversation is out of sight.
     pub(super) behind: bool,
     pub(super) draft: TextEdit,
@@ -73,7 +67,22 @@ pub(crate) struct Chat {
     /// What the window does itself when it is written behind a `/`.
     own: Rc<[Own]>,
     slash: slash::Menu,
+    /// The files behind an `@`.
+    pub(super) naming: Naming,
+    /// How wide the row below the input was drawn.
+    pub(super) row: f32,
+    /// The files that go with the next prompt.
+    pub(super) tray: Tray,
+    /// Beside the files of the tray, the small picture of each that is an image.
+    pub(super) pictures: Vec<Option<Picture>>,
+    /// `None` without a window: then no picture is made.
+    decoder: Option<Rc<Pictures>>,
+    /// The pictures of the prompts that this window sent with files, by what was written.
+    sent_pictures: Vec<(String, Vec<Option<Picture>>)>,
 }
+
+/// Prompts whose pictures are kept.
+const KEPT_PICTURES: usize = 8;
 
 impl Chat {
     pub(crate) fn new(own: Rc<[Own]>) -> Self {
@@ -92,9 +101,84 @@ impl Chat {
             attached: self.attached.wrapping_add(1),
             draft: std::mem::take(&mut self.draft),
             own: self.own.clone(),
+            // It is told only when it changes.
+            row: self.row,
+            // What was about to be sent stays with the input.
+            tray: std::mem::take(&mut self.tray),
+            pictures: std::mem::take(&mut self.pictures),
+            decoder: self.decoder.clone(),
             ..Self::default()
         };
         self.follow();
+    }
+
+    /// The window is there, and wakes when a picture is ready.
+    pub(crate) fn decodes(&mut self, waker: Waker) {
+        self.decoder = Some(Rc::new(Pictures::new(waker)));
+    }
+
+    /// Files that the user picked, dropped or pasted. Text of the workspace becomes its path.
+    pub(crate) fn attach_paths(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            match pick(path, Path::new(self.workspace.as_str())) {
+                Ok(Picked::Mention(file)) => self.mention(&file),
+                Ok(Picked::File(file)) => self.attach_file(file),
+                Err(why) => self.tell(Text::new(&why)),
+            }
+        }
+    }
+
+    pub(crate) fn attach_file(&mut self, file: Attachment) {
+        if let Err(why) = self.tray.add(file) {
+            self.tell(Text::new(&why));
+        }
+        self.look_at_tray();
+    }
+
+    /// An image or files are attached, and words go into the input.
+    pub(super) fn pasted(&mut self, content: &ClipboardContent) {
+        if !content.files().is_empty() {
+            self.attach_paths(content.files());
+        } else if let Some(image) = content.image() {
+            let name = "붙여넣은 그림.png".to_owned();
+            self.attach_file(Attachment::new(name, image.png().to_vec()));
+        } else if !content.text().is_empty() {
+            self.draft.insert(content.text());
+        }
+    }
+
+    pub(super) fn allow(&mut self, at: usize) {
+        self.tray.allow(at);
+    }
+
+    pub(super) fn detach(&mut self, at: usize) {
+        self.tray.remove(at);
+        self.look_at_tray();
+    }
+
+    /// The files of the tray changed. The same bytes are decoded once, as long as a picture of
+    /// them is held.
+    fn look_at_tray(&mut self) {
+        let decoder = self.decoder.as_deref();
+        let picture = |file: &Attachment| decoder?.of(&file.bytes);
+        self.pictures = self.tray.files().iter().map(picture).collect();
+    }
+
+    /// The pictures that go with a prompt of the conversation, as far as this window sent it.
+    pub(super) fn pictures_of(&self, prompt: &str) -> &[Option<Picture>] {
+        if listed(prompt).next().is_none() {
+            return &[];
+        }
+        let mut sent = self.sent_pictures.iter().rev();
+        let found = sent.find(|(text, _)| text == written(prompt));
+        found.map_or(&[], |(_, pictures)| pictures)
+    }
+
+    /// The session did not take a prompt. It and its files are in the input again.
+    pub(crate) fn refused(&mut self, prompt: &str) {
+        self.returned(prompt);
+        self.tray.returned();
+        self.look_at_tray();
     }
 
     pub(crate) fn session(&self) -> &Session {
@@ -148,7 +232,9 @@ impl Chat {
             Item::User(text) => Some(text.as_str()),
             _ => None,
         });
-        first?.lines().find(|line| !line.trim().is_empty())
+        let first = written(first?);
+        let line = first.lines().find(|line| !line.trim().is_empty());
+        Some(line.unwrap_or("첨부 파일"))
     }
 
     #[cfg(test)]
@@ -174,49 +260,15 @@ impl Chat {
 
     /// The effects belong to the session process, which carried them out.
     pub(crate) fn apply(&mut self, event: Event) {
-        self.follow_prompts(&event);
+        let back = self.session.queue().returned_by(&event);
         step(&mut self.session, event);
-        if matches!(self.session.turn(), Turn::Idle | Turn::Ended) {
-            self.sent.clear();
+        for message in &back {
+            self.returned(message);
+        }
+        if !back.is_empty() {
+            self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
         }
         self.follow();
-    }
-
-    /// The transcript has a prompt only once the harness repeats it, which can take a whole run.
-    fn follow_prompts(&mut self, event: &Event) {
-        match event {
-            Event::Submit(text) if !matches!(self.session.turn(), Turn::Stopping | Turn::Ended) => {
-                self.sent.push_back(Sent {
-                    text: Text::new(text),
-                    waits: None,
-                });
-            }
-            // The answers come in the order of the prompts.
-            Event::PromptAnswered(answer) => {
-                let asked = self.sent.iter().position(|sent| sent.waits.is_none());
-                let Some(asked) = asked else { return };
-                match answer {
-                    PromptAnswer::Started | PromptAnswer::Queued => {
-                        if let Some(sent) = self.sent.get_mut(asked) {
-                            sent.waits = Some(*answer == PromptAnswer::Queued);
-                        }
-                    }
-                    PromptAnswer::Handled | PromptAnswer::Refused(_) => {
-                        self.sent.remove(asked);
-                    }
-                }
-            }
-            Event::UserMessage(_) => {
-                self.sent.pop_front();
-            }
-            _ => {}
-        }
-    }
-
-    /// The prompts that wait for the end of this run.
-    pub(super) fn waiting(&self) -> impl Iterator<Item = &Text> {
-        let waiting = self.sent.iter().filter(|sent| sent.waits == Some(true));
-        waiting.map(|sent| &sent.text)
     }
 
     /// Costs what is new, not what is there.
@@ -378,6 +430,43 @@ impl Chat {
         self.draft.display().0
     }
 
+    /// Call it with each frame: nobody is told of a syllable that is being composed.
+    pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.follow_naming();
+        self.naming.ask()
+    }
+
+    pub(super) fn follow_naming(&mut self) {
+        let (written, composed) = self.draft.display();
+        let caret = match composed {
+            Some((_, end)) => end,
+            None if self.draft.anchor == self.draft.focus => self.draft.focus,
+            None => 0,
+        };
+        self.naming.follow(written.get(..caret).unwrap_or_default())
+    }
+
+    /// Whether the files that it asked for have not come.
+    pub(crate) fn waits_for_files(&self) -> bool {
+        self.naming.waits()
+    }
+
+    pub(crate) fn files_arrived(&mut self, files: Result<Files, Text>) {
+        self.naming.arrived(files);
+    }
+
+    /// Writes the file in place of the `@` and what is typed behind it. Returns whether there was
+    /// one.
+    pub(super) fn name(&mut self, at: usize) -> bool {
+        let Some((from, file)) = self.naming.take(at) else {
+            return false;
+        };
+        self.draft.finish_composition();
+        self.draft.set_selection(from, self.draft.focus);
+        self.draft.insert(&file);
+        true
+    }
+
     /// The commands that fit what is written, and the one that Enter takes. Nothing while there
     /// are none, or after the user closed them.
     pub(super) fn open_menu(&self) -> Option<(Vec<Offer<'_, '_, Own>>, usize)> {
@@ -426,7 +515,8 @@ impl Chat {
     }
 
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
-    pub(super) fn submit(&mut self) -> Option<Request> {
+    /// With `steers` a run that goes on gets it before its next step.
+    pub(super) fn submit(&mut self, steers: bool) -> Option<Request> {
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
@@ -445,11 +535,37 @@ impl Chat {
             Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
         let prompt = self.draft.text.as_str();
-        (self.note.is_none() && !prompt.trim().is_empty())
-            .then(|| Request::Send(Command::Submit(prompt.into())))
+        let goes = matches!(self.session.turn(), Turn::Waiting | Turn::Running);
+        let files = !self.tray.files().is_empty();
+        let command = if files {
+            Command::Attach {
+                text: prompt.into(),
+                steers: steers && goes,
+                files: self.tray.uploads(),
+            }
+        } else if steers && goes {
+            Command::Steer(prompt.into())
+        } else {
+            Command::Submit(prompt.into())
+        };
+        if let Some(why) = self.tray.held() {
+            self.told = Some(Text::new(&why));
+            return None;
+        }
+        let something = files || !prompt.trim().is_empty();
+        (self.note.is_none() && something).then_some(Request::Send(command))
     }
 
     pub(crate) fn sent(&mut self) {
+        if self.pictures.iter().any(Option::is_some) {
+            let pictures = std::mem::take(&mut self.pictures);
+            self.sent_pictures.push((self.draft.text.clone(), pictures));
+            if self.sent_pictures.len() > KEPT_PICTURES {
+                self.sent_pictures.remove(0);
+            }
+        }
+        self.tray.sent();
+        self.pictures.clear();
         self.draft.clear();
         self.note = None;
     }

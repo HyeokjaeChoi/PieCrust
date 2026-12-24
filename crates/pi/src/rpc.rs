@@ -8,7 +8,7 @@ use std::fmt;
 
 use piecrust_core::status::{Compacted, Effort, Order, Question, Report};
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer};
-use serde::de::{Deserializer, Error, SeqAccess, Visitor};
+use serde::de::{Deserializer, Error, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -79,11 +79,17 @@ pub(crate) fn decode(line: &[u8]) -> Result<Option<Event>, Rejected> {
             Event::Problem(format!("{}: {}", record.path, record.error))
         }
         "extension_ui_request" => return extension_ui(&whole),
+        "queue_update" => {
+            let record: QueueUpdate = parse(&whole, "queue_update")?;
+            Event::QueueHeld {
+                steering: record.steering.len().try_into().unwrap_or(u32::MAX),
+                follow_up: record.follow_up.len().try_into().unwrap_or(u32::MAX),
+            }
+        }
         "response" => return response(&whole),
         "agent_end"
         | "turn_start"
         | "turn_end"
-        | "queue_update"
         | "entry_appended"
         | "session_info_changed"
         | "summarization_retry_attempt_start"
@@ -375,14 +381,23 @@ fn surrogate(escape: &str) -> Option<Half> {
     }
 }
 
-pub(crate) fn encode(effect: &Effect) -> Vec<u8> {
+pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
+    let images = (!images.is_empty()).then_some(images);
     match effect {
         // During a run the prompt waits for its end. pi ignores the field when none is going on.
         Effect::SendPrompt(message) => line(&Command {
             streaming: Some("followUp"),
             message: Some(message),
+            images,
             ..Command::new("prompt")
         }),
+        Effect::SendSteer(message) => line(&Command {
+            streaming: Some("steer"),
+            message: Some(message),
+            images,
+            ..Command::new("prompt")
+        }),
+        Effect::SendUnqueue => line(&Command::new("clear_queue")),
         // pi's abort leaves queued prompts where they are, and they would run with the next one.
         Effect::SendAbort => {
             let mut lines = line(&Command::new("clear_queue"));
@@ -421,6 +436,16 @@ fn line(command: &Command<'_>) -> Vec<u8> {
     line
 }
 
+/// An image that goes with a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename = "image")]
+pub struct Image {
+    #[serde(rename = "mimeType")]
+    pub mime: &'static str,
+    /// The bytes in base64.
+    pub data: String,
+}
+
 #[derive(Serialize)]
 struct Command<'a> {
     #[serde(rename = "type")]
@@ -429,6 +454,8 @@ struct Command<'a> {
     id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    images: Option<&'a [Image]>,
     #[serde(rename = "streamingBehavior", skip_serializing_if = "Option::is_none")]
     streaming: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -447,6 +474,7 @@ impl Command<'_> {
             kind,
             id: None,
             message: None,
+            images: None,
             streaming: None,
             cancelled: None,
             provider: None,
@@ -546,6 +574,13 @@ struct ToolEnd<'a> {
 struct ToolResult<'a> {
     #[serde(borrow)]
     content: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct QueueUpdate {
+    steering: Vec<IgnoredAny>,
+    #[serde(rename = "followUp")]
+    follow_up: Vec<IgnoredAny>,
 }
 
 #[derive(Deserialize)]

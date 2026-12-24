@@ -1,8 +1,10 @@
 //! Where the reader is in the conversation, and what the keys do.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::Command;
+use piecrust_client::attach::Tray;
+use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
+use piecrust_client::{Ask, Command, Naming};
 use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 
 use super::find::Find;
@@ -27,12 +29,20 @@ pub(super) struct Shown {
     pub(super) to: usize,
 }
 
+/// Whether a run goes on that a message can follow or steer.
+pub(super) fn goes_on(session: &Session) -> bool {
+    matches!(session.turn(), Turn::Waiting | Turn::Running)
+}
+
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(super) draft: Draft,
     /// What the UI does itself when it is written behind a `/`.
     commands: &'static [Entry],
     menu: slash::Menu,
+    /// The files behind an `@`.
+    pub(super) naming: Naming,
+    /// Of the one list that is open.
     pub(super) menu_scroll: Scroll,
     pub(super) shelf: Shelf,
     /// The first row on the screen. Without one the screen follows the end.
@@ -47,6 +57,30 @@ pub(crate) struct Chat {
     pub(super) height: usize,
     /// Columns of the whole page. The transcript may have fewer.
     pub(super) width: usize,
+    /// The files that go with the next prompt.
+    pub(crate) tray: Tray,
+}
+
+/// The path behind `/첨부` or `/attach`, as a terminal writes a file that was dropped on it: in
+/// quotes, or with `\` before blanks.
+fn attached_path(written: &str) -> Option<String> {
+    let rest = written.strip_prefix("/첨부 ");
+    let rest = rest.or_else(|| written.strip_prefix("/attach "))?.trim();
+    let quoted = ['\'', '"']
+        .into_iter()
+        .find_map(|quote| rest.strip_prefix(quote)?.strip_suffix(quote));
+    let path = quoted.map_or_else(
+        || {
+            let mut escaped = false;
+            let kept = rest.chars().filter(|c| {
+                escaped = !escaped && *c == '\\';
+                !escaped
+            });
+            kept.collect()
+        },
+        str::to_owned,
+    );
+    (!path.is_empty()).then_some(path)
 }
 
 impl Chat {
@@ -68,6 +102,7 @@ impl Chat {
             commands: self.commands,
             height: self.height,
             width: self.width,
+            tray: std::mem::take(&mut self.tray),
             ..Self::default()
         };
     }
@@ -75,6 +110,21 @@ impl Chat {
     /// Call it after each event of the session.
     pub(crate) fn session_changed(&mut self, event_grew_text: bool) {
         self.shelf.session_changed(event_grew_text);
+    }
+
+    /// Call it after each input. The app asks the session.
+    pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.naming.follow(self.draft.before());
+        self.naming.ask()
+    }
+
+    /// Whether the files that it asked for have not come.
+    pub(crate) fn waits_for_files(&self) -> bool {
+        self.naming.waits()
+    }
+
+    pub(crate) fn files_arrived(&mut self, files: Result<Files, Text>) {
+        self.naming.arrived(files);
     }
 
     pub(crate) fn grows_text(event: &Event) -> bool {
@@ -122,6 +172,7 @@ impl Chat {
 
     /// The submitted prompt is on its way.
     pub(crate) fn sent(&mut self) {
+        self.tray.sent();
         self.clear_draft();
         self.anchor = None;
     }
@@ -130,6 +181,12 @@ impl Chat {
     pub(crate) fn returned(&mut self, prompt: &str) {
         self.recalled = None;
         self.draft.append(prompt);
+    }
+
+    /// The session did not take a prompt. It and its files are in the composer again.
+    pub(crate) fn refused(&mut self, prompt: &str) {
+        self.returned(prompt);
+        self.tray.returned();
     }
 
     pub(crate) fn has_draft(&self) -> bool {
@@ -166,7 +223,10 @@ impl Chat {
             return reply;
         }
         if keys::ENTER.is(key) {
-            return self.submit(session);
+            return self.submit(session, false);
+        }
+        if keys::STEER.is(key) && goes_on(session) && self.has_draft() {
+            return self.submit(session, true);
         }
         if keys::OLDER.is(key) || keys::NEWER.is(key) {
             return Reply::redraw_if(self.recall(session, keys::OLDER.is(key)));
@@ -233,17 +293,49 @@ impl Chat {
         Some((offers, picked.min(last)))
     }
 
-    /// Returns whether it was open.
+    /// The files that fit the name behind an `@`, while the keys go to the input.
+    pub(super) fn open_naming(&self) -> Option<&Naming> {
+        let writes = self.picked.is_none() && self.find.is_none();
+        (writes && self.naming.open().is_some()).then_some(&self.naming)
+    }
+
+    /// Returns whether one was open.
     pub(crate) fn close_menu(&mut self, session: &Session) -> bool {
-        let open = self.open_menu(session).is_some();
-        if open {
+        if self.open_menu(session).is_some() {
             self.menu.close(self.draft.text());
+        } else if self.open_naming().is_some() {
+            self.naming.close();
+        } else {
+            return false;
         }
-        open
+        true
+    }
+
+    fn naming_key(&mut self, key: &KeyEvent) -> Option<Reply> {
+        let naming = self.open_naming()?;
+        let picked = naming.picked();
+        let next = if keys::UP.is(key) {
+            picked.saturating_sub(1)
+        } else if keys::DOWN.is(key) {
+            picked + 1
+        } else if keys::ENTER.is(key) {
+            if let Some((at, file)) = naming.take(picked) {
+                self.draft.rewrite(at, &file);
+                return Some(Reply::Redraw);
+            }
+            // Whoever is faster than the list does not mean to send half of a name.
+            return naming.waits().then_some(Reply::Nothing);
+        } else {
+            return None;
+        };
+        self.naming.pick(next);
+        Some(Reply::redraw_if(self.naming.picked() != picked))
     }
 
     fn menu_key(&mut self, key: &KeyEvent, session: &Session) -> Option<Reply> {
-        let (offers, picked) = self.open_menu(session)?;
+        let Some((offers, picked)) = self.open_menu(session) else {
+            return self.naming_key(key);
+        };
         let next = if keys::UP.is(key) {
             picked.saturating_sub(1)
         } else if keys::DOWN.is(key) {
@@ -266,9 +358,13 @@ impl Chat {
         Some(Reply::redraw_if(next != picked))
     }
 
-    fn submit(&mut self, session: &Session) -> Reply {
-        if self.draft.text().trim().is_empty() {
+    fn submit(&mut self, session: &Session, steers: bool) -> Reply {
+        let files = !self.tray.files().is_empty();
+        if self.draft.text().trim().is_empty() && !files {
             return Reply::Nothing;
+        }
+        if let Some(path) = attached_path(self.draft.text()) {
+            return Reply::Attach(path);
         }
         match meaning(self.draft.text(), self.commands, session) {
             Meaning::Prompt => {}
@@ -281,8 +377,23 @@ impl Chat {
             Turn::Idle if !session.takes_prompts() => {
                 Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
             }
+            Turn::Idle | Turn::Waiting | Turn::Running if self.tray.held().is_some() => {
+                Reply::Say("비밀이 든 파일로 보입니다. 보내려면 같은 /첨부를 한 번 더 하세요")
+            }
             Turn::Idle | Turn::Waiting | Turn::Running => {
-                Reply::Send(Command::Submit(self.draft.text().to_owned()))
+                let (text, steers) = (self.draft.text().to_owned(), steers && goes_on(session));
+                Reply::Send(if files {
+                    let files = self.tray.uploads();
+                    Command::Attach {
+                        text,
+                        steers,
+                        files,
+                    }
+                } else if steers {
+                    Command::Steer(text)
+                } else {
+                    Command::Submit(text)
+                })
             }
             Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
             Turn::Ended => Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다"),
