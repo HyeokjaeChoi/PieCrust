@@ -29,6 +29,7 @@ use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
 use crate::instructions;
+use crate::memory::{self, Notes};
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
@@ -88,6 +89,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/features/todo/index.ts"),
     ),
     (
+        "features/remember/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/remember/index.ts"),
+    ),
+    (
         "features/jobs/index.ts",
         include_str!("../../../packages/pi-extension/src/features/jobs/index.ts"),
     ),
@@ -122,11 +127,14 @@ pub struct Started {
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
     /// The repository uses git LFS, and git inside does not. Tell the user when it starts.
     pub uses_lfs: bool,
+    /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
+    pub no_memory: Option<String>,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
     files: Files,
     instructions: Instructions,
+    notes: Notes,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -282,6 +290,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     // Beside what is kept of the session, so it goes with it.
     let copies = record.as_deref().and_then(Path::parent);
     let copies = copies.map(|session| session.join("discarded"));
+    let own_id = session.clone();
 
     let own = Own {
         private,
@@ -345,6 +354,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         ))
     })
     .await?;
+    let notes = Notes {
+        state_dir: inputs.state_dir.clone(),
+        session: own_id,
+    };
     let files = Files {
         commits: commits.as_ref().ok().cloned(),
         workspace: inputs.workspace.clone(),
@@ -454,14 +467,19 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let environment = environment.map_err(Refusal::Harness)?;
     let given = inputs.state_dir.join(INSTRUCTIONS_GIVEN);
     let by = commits.is_ok().then_some(name);
-    let (instructions, prompt) = part(move || {
-        Ok(instructions::gather(
+    let of_notes = inputs.state_dir.clone();
+    let (instructions, prompt, no_memory) = part(move || {
+        let (instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
             &given,
             &environment,
             by.as_deref(),
-        ))
+        );
+        // A session goes on without them, and says so.
+        let notes = memory::prompt(&of_notes);
+        prompt.push_str(notes.as_deref().unwrap_or_default());
+        Ok((instructions, prompt, notes.err()))
     })
     .await?;
     settings_file(PROMPT, &prompt).map_err(settings)?;
@@ -564,6 +582,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         driver,
         inside,
         uses_lfs,
+        no_memory,
+        notes,
         earlier: Vec::new(),
     })
 }
@@ -834,6 +854,11 @@ impl Started {
     /// Reads the workspace for the user.
     pub fn files(&self) -> Files {
         self.files.clone()
+    }
+
+    /// The notes that the user keeps for the workspace.
+    pub fn notes(&self) -> Notes {
+        self.notes.clone()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after

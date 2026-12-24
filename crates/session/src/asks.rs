@@ -51,6 +51,10 @@ impl Handle {
                 let read = beside(move || files.folders(&paths, READ_TIME)).await;
                 read.map_or_else(|why| Found::failed(ask, why), Found::Folders)
             }
+            Ask::Memory(asked) => {
+                let (notes, asked) = (self.notes.clone(), asked.clone());
+                Found::Memory(beside(move || notes.answer(&asked)).await)
+            }
             // Read when the session began, so there is nothing to wait for.
             Ask::Instructions => Found::Instructions(Ok(Box::new((*self.instructions).clone()))),
             Ask::File(path) => {

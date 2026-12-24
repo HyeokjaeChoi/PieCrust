@@ -119,7 +119,7 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `short`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `short`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
@@ -141,6 +141,7 @@ impl Replay {
         Some(match self.name.as_str() {
             "short" => fixtures::short_session(),
             "plan" => fixtures::planning_session(),
+            "memory" => fixtures::remembering_session(),
             "long" => fixtures::long_session(500),
             "line" => fixtures::long_line(20_000),
             "stream" => fixtures::stream_without_breaks(20_000),
@@ -485,6 +486,7 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Instructions => Found::Instructions(Ok(Box::new(fixtures::instructions()))),
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
+        Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
     }
 }
 

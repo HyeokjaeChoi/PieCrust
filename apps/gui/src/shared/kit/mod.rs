@@ -39,7 +39,7 @@ pub(crate) use rune_kit::diff::{
 };
 pub(crate) use rune_kit::{
     ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
-    PopupList, StateColors, TextArea, TextInput, context_menu, glyphs,
+    PopupList, SegmentedControl, StateColors, TextArea, TextInput, context_menu, glyphs,
 };
 
 #[cfg(test)]

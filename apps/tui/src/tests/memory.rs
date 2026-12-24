@@ -1,0 +1,174 @@
+use std::time::{Duration, Instant};
+
+use crossterm::event::KeyCode;
+use piecrust_client::memory::{Memory, Remember};
+use piecrust_client::{Ask, Command, Found, SessionEntry, SessionId, Update};
+use piecrust_core::Text;
+use piecrust_testkit::{fixtures, replay};
+
+use super::{NONE, Ui};
+
+fn asked(memory: Remember) -> Command {
+    Command::Ask(Ask::Memory(memory))
+}
+
+fn notes(memory: Memory) -> Update {
+    Update::Found(Ask::Memory(Remember::List), Found::Memory(Ok(memory)))
+}
+
+/// The page of memory with the notes on it, and the time that it takes until a key counts.
+struct Page {
+    ui: Ui,
+    now: Instant,
+}
+
+impl Page {
+    fn open(height: u16, proposals: &[&str]) -> Self {
+        let mut ui = Ui::after(80, height, fixtures::remembering(proposals));
+        ui.command("/기억");
+        assert_eq!(ui.sent(), [Command::ListSessions, asked(Remember::List)]);
+        ui.update(Update::Found(
+            Ask::Memory(Remember::List),
+            replay::found(&Ask::Memory(Remember::List)),
+        ));
+        Self {
+            ui,
+            now: Instant::now(),
+        }
+    }
+
+    fn wait(&mut self) {
+        self.now += Duration::from_secs(1);
+        self.ui.app.tick(self.now);
+    }
+
+    /// Presses the key, and gives what was sent.
+    fn key(&mut self, code: KeyCode) -> Vec<Command> {
+        self.ui.key(code, NONE);
+        self.ui.sent()
+    }
+
+    /// Moves the mark down by this many.
+    fn down(&mut self, steps: usize) {
+        for _ in 0..steps {
+            self.ui.key(KeyCode::Down, NONE);
+        }
+    }
+}
+
+const KEYS: [KeyCode; 6] = [
+    KeyCode::Char('s'),
+    KeyCode::Char('ㄴ'),
+    KeyCode::Char('a'),
+    KeyCode::Char('ㅁ'),
+    KeyCode::Delete,
+    KeyCode::Enter,
+];
+
+#[test]
+fn cp17_key_from_before_the_page_keeps_a_proposal() {
+    let mut page = Page::open(60, &fixtures::PROPOSALS);
+    page.wait();
+    // Nothing is picked, so what was typed before the page came does nothing.
+    for code in KEYS {
+        assert_eq!(page.key(code), [], "{code:?}");
+    }
+    let screen = page.ui.screen();
+    for line in [
+        "저장한 기억",
+        "이 저장소의 main에는",
+        "이번 세션의 제안",
+        "[문서](https://example.com)",
+        "저장됨",
+        "저장 전",
+        "비밀은",
+        "안에서 온 내용",
+        "남은 공간 15.0 KiB",
+    ] {
+        assert!(screen.contains(line), "{line}:\n{screen}");
+    }
+}
+
+#[test]
+fn cp17_tui_key_keeps_or_forgets_what_is_not_picked() {
+    let mut page = Page::open(60, &fixtures::PROPOSALS);
+    let first = fixtures::PROPOSALS[0];
+    page.down(1);
+    page.wait();
+    // A kept note can be forgotten, alone or with all of its session.
+    assert_eq!(page.key(KeyCode::Char('s')), []);
+    let forget = asked(Remember::Forget(first.into()));
+    assert_eq!(page.key(KeyCode::Delete), [forget]);
+    assert!(page.ui.screen().contains("제안한 대화에는 남아 있습니다"));
+    let from = asked(Remember::ForgetFrom(SessionId::new(1)));
+    assert_eq!(page.key(KeyCode::Char('ㅁ')), [from]);
+
+    // The third is the proposal that is kept already, the fourth is not kept yet.
+    page.down(2);
+    assert_eq!(page.key(KeyCode::Char('s')), []);
+    assert_eq!(page.key(KeyCode::Delete), []);
+    page.down(1);
+    assert_eq!(page.key(KeyCode::Delete), []);
+    let keep = asked(Remember::Keep(fixtures::PROPOSALS[1].into()));
+    assert_eq!(page.key(KeyCode::Char('ㄴ')), [keep]);
+}
+
+#[test]
+fn cp17_click_after_the_list_moved_keeps_another_proposal() {
+    let mut page = Page::open(60, &fixtures::PROPOSALS);
+    page.down(4);
+    page.wait();
+    // Another window forgot a note, so everything below it moves.
+    let mut fewer = fixtures::memory();
+    fewer.entries.pop();
+    page.ui.update(notes(fewer));
+    assert_eq!(page.key(KeyCode::Char('s')), []);
+    page.wait();
+    // The mark has stayed with its text.
+    let keep = asked(Remember::Keep(fixtures::PROPOSALS[1].into()));
+    assert_eq!(page.key(KeyCode::Char('s')), [keep]);
+    // A failure to keep it leaves the notes on the screen.
+    let why = Text::new("기억이 가득 차 저장하지 않았습니다");
+    let ask = Ask::Memory(Remember::List);
+    page.ui.update(Update::Found(ask.clone(), Found::failed(&ask, why)));
+    let screen = page.ui.screen();
+    assert!(
+        screen.contains("가득 차") && screen.contains("cargo test -p parser"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn cp17_tui_proposal_is_kept_before_its_end_was_on_the_screen() {
+    let long = format!("{}끝줄", "줄\n".repeat(40));
+    let mut page = Page::open(20, &[&long]);
+    page.down(3);
+    page.wait();
+    assert_eq!(page.key(KeyCode::Char('s')), []);
+    assert!(page.ui.screen().contains("끝까지 읽어야"), "{}", page.ui.screen());
+    for _ in 0..5 {
+        page.ui.key(KeyCode::PageDown, NONE);
+    }
+    assert!(page.ui.screen().contains("끝줄"), "{}", page.ui.screen());
+    page.wait();
+    assert_eq!(page.key(KeyCode::Char('s')), [asked(Remember::Keep(long.clone()))]);
+}
+
+#[test]
+fn cp17_tui_note_names_another_session_than_its_own() {
+    let mut page = Page::open(60, &[]);
+    let entry = SessionEntry {
+        id: SessionId::new(1),
+        workspace: Text::new("/w"),
+        name: Some(Text::new("파서 고치기")),
+        first_prompt: Text::new("p"),
+        last_used: 1,
+        running: true,
+        approvals: 0,
+    };
+    page.ui.update(Update::Sessions(vec![entry]));
+    let screen = page.ui.screen();
+    let (titled, _) = page.ui.find("· 파서 고치기").unwrap();
+    let (gone, _) = page.ui.find("· 지워진 세션").unwrap();
+    assert!(titled < gone, "{screen}");
+}

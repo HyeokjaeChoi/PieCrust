@@ -15,6 +15,7 @@ use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
 use piecrust_protocol::jobs::{Commands, Job, State};
+use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
@@ -591,6 +592,17 @@ fn instructions() -> Instructions {
     }
 }
 
+fn memory() -> Memory {
+    Memory {
+        entries: vec![Note {
+            text: Text::new("가\n나"),
+            session: id(),
+            kept: 2,
+        }],
+        room: 3,
+    }
+}
+
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
 const VERSION: u32 = 5;
 const TO_SESSION: &str = include_str!("../messages/v5-to-session.jsonl");
@@ -624,6 +636,10 @@ fn cp11_message_changes_without_a_new_version() {
             Some(hunk()),
         ))))),
         ToSession::Ask(Ask::Review(Review::Undo(3))),
+        ToSession::Ask(Ask::Memory(Remember::List)),
+        ToSession::Ask(Ask::Memory(Remember::Keep("가\n나".into()))),
+        ToSession::Ask(Ask::Memory(Remember::Forget("가".into()))),
+        ToSession::Ask(Ask::Memory(Remember::ForgetFrom(id()))),
     ];
     let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
@@ -678,6 +694,9 @@ fn cp11_message_changes_without_a_new_version() {
     let asked = Ask::Review(Review::Discarded);
     to_ui.push(found(asked.clone(), Found::Review(Ok(vec![discarded]))));
     to_ui.push(failed(asked));
+    let asked = Ask::Memory(Remember::List);
+    to_ui.push(found(asked.clone(), Found::Memory(Ok(memory()))));
+    to_ui.push(failed(asked));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -686,7 +705,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
-            ToSession::Ask(Ask::Review(_)) => {}
+            ToSession::Ask(Ask::Review(_) | Ask::Memory(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -699,7 +718,7 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
-                Found::Review(_) => {}
+                Found::Review(_) | Found::Memory(_) => {}
             },
         }
     }

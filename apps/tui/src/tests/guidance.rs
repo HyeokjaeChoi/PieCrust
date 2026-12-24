@@ -10,7 +10,7 @@ impl Ui {
         Ui::after(80, 40, fixtures::planning_session())
     }
 
-    fn command(&mut self, name: &str) {
+    pub(super) fn command(&mut self, name: &str) {
         self.write(name);
         self.key(KeyCode::Enter, NONE);
     }

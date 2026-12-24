@@ -72,7 +72,8 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
-    Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
+    Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Notes, Outside, Programs, Settle,
+    Started,
     Surroundings, UserEnvironment, WithoutGit,
 };
 use piecrust_core::status::{Order, Question};
@@ -165,6 +166,7 @@ pub struct Handle {
     surroundings: Surroundings,
     files: Files,
     instructions: Arc<Instructions>,
+    notes: Notes,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -301,6 +303,7 @@ fn begin(
     let about_git = without_git.or(large_files).filter(|line| !known(line));
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
+    let no_memory = started.no_memory.clone().filter(|line| !known(line));
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -330,6 +333,7 @@ fn begin(
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
         commands: commands_in,
         session: seen,
@@ -350,7 +354,8 @@ fn begin(
         logged: 0,
     };
     let earlier = started.earlier.iter().flat_map(Left::lines);
-    running.explain_all(about_git.into_iter().chain(changed).chain(earlier));
+    let at_start = about_git.into_iter().chain(changed).chain(no_memory);
+    running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
     (handle, ended)

@@ -53,6 +53,7 @@ mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+pub mod memory;
 #[cfg(unix)]
 mod reach;
 mod reviewing;

@@ -1,7 +1,9 @@
 //! What a slash command and a key open or do, and what an overlay is.
 
+use std::time::Instant;
+
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Command, Found, slash};
+use piecrust_client::{Ask, Command, Found, SessionEntry, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -58,6 +60,17 @@ pub(crate) trait Overlay {
 
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
+
+    /// Whether it names sessions, so that the list is asked for when it opens.
+    fn lists(&self) -> bool {
+        false
+    }
+
+    /// The list that was asked for.
+    fn listed(&mut self, _sessions: &[SessionEntry]) {}
+
+    /// The time, before each key and frame. For a page where a key counts only after a while.
+    fn tick(&mut self, _now: Instant) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the
     /// session, and if its sections say it themselves.

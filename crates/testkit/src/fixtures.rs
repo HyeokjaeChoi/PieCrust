@@ -9,6 +9,7 @@ use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usag
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::memory::{Memory, Note};
 use piecrust_protocol::{Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
@@ -169,6 +170,60 @@ pub fn planning_session() -> Vec<Event> {
          확실하지 않은 것: 마지막 줄에 줄바꿈이 없는 파일.",
     ));
     events
+}
+
+/// Proposals of a session. The first is kept already, and the second has more lines than one.
+pub const PROPOSALS: [&str; 3] = [
+    "테스트는 `cargo test -p parser`로 돌린다.",
+    "줄 나누기는 `lines()`를 쓴다.\nCRLF 파일도 읽어야 한다. [문서](https://example.com)",
+    "커밋 메시지는 한국어로 쓴다.",
+];
+
+/// The tool `remember` called once for each of [`PROPOSALS`].
+pub fn remembering_session() -> Vec<Event> {
+    remembering(&PROPOSALS)
+}
+
+/// The tool `remember` called once for each text.
+pub fn remembering(texts: &[&str]) -> Vec<Event> {
+    let mut events = prompt("다음에도 알아야 할 것을 기억해 줘");
+    for (at, text) in texts.iter().enumerate() {
+        let (call, name) = (at.to_string(), "remember".to_owned());
+        let input = serde_json::json!({ "text": text }).to_string();
+        events.extend(message(&[Block::Tool {
+            call: call.clone(),
+            name: name.clone(),
+            input: input.clone(),
+        }]));
+        events.push(Event::ToolStarted {
+            call: call.clone(),
+            name,
+            input,
+        });
+        events.push(Event::ToolFinished {
+            call,
+            output: "Proposed.".into(),
+            failed: false,
+        });
+    }
+    events.push(Event::RunSettled);
+    events
+}
+
+/// The notes that the user keeps: one of this session and one of a session that is gone.
+pub fn memory() -> Memory {
+    let note = |text: &str, session, kept| Note {
+        text: Text::new(text),
+        session: SessionId::new(session),
+        kept,
+    };
+    Memory {
+        entries: vec![
+            note(PROPOSALS[0], 1, 1_766_500_000),
+            note("이 저장소의 main에는 직접 push하지 않는다.", 99, 1_766_000_000),
+        ],
+        room: 15 << 10,
+    }
 }
 
 /// What a model was told: the user's own file, and one of the workspace that changed.

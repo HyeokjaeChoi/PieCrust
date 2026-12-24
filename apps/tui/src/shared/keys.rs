@@ -2,8 +2,8 @@
 //! that it compares keys with, so the two cannot drift apart.
 //!
 //! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`. `?`,
-//! `[` and `]` are the same in both, and the one letter, `x` on the page of jobs, is bound with its
-//! `ㅌ` too. Raw mode turns off the terminal's own meaning of Ctrl+S.
+//! `[` and `]` are the same in both, and each letter, `x` on the page of jobs and `s` and `a` on
+//! the page of memory, is bound with what the Korean one sends in its place. Raw mode turns off the terminal's own meaning of Ctrl+S.
 //!
 //! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval and must not agree to anything elsewhere.
 
@@ -186,6 +186,17 @@ pub(crate) const DISCARD: Key = key(
     "Delete",
     "버리기",
     &[(KeyCode::Backspace, NONE), (KeyCode::Delete, NONE)],
+);
+/// On the page of memory, and only for what is picked there.
+pub(crate) const KEEP_NOTE: Key = key(
+    "s",
+    "저장",
+    &[(KeyCode::Char('s'), NONE), (KeyCode::Char('ㄴ'), NONE)],
+);
+pub(crate) const FORGET_SESSION: Key = key(
+    "a",
+    "이 세션 것 모두 지우기",
+    &[(KeyCode::Char('a'), NONE), (KeyCode::Char('ㅁ'), NONE)],
 );
 pub(crate) const UNDO: Key = key("Ctrl+Z", "되돌리기", &[(KeyCode::Char('z'), CTRL)]);
 

@@ -62,3 +62,5 @@
 {"Found":{"ask":"Commands","found":{"Commands":{"Err":{"shown":"no git","dropped":0}}}}}
 {"Found":{"ask":{"Review":"Discarded"},"found":{"Review":{"Ok":[{"id":3,"path":"d/가","hunk":{"old":[1,2],"new":[1,0]}}]}}}}
 {"Found":{"ask":{"Review":"Discarded"},"found":{"Review":{"Err":{"shown":"no git","dropped":0}}}}}
+{"Found":{"ask":{"Memory":"List"},"found":{"Memory":{"Ok":{"entries":[{"text":{"shown":"가\n나","dropped":0},"session":"0123456789abcdef","kept":2}],"room":3}}}}}
+{"Found":{"ask":{"Memory":"List"},"found":{"Memory":{"Err":{"shown":"no git","dropped":0}}}}}
