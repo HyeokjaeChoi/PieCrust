@@ -1535,3 +1535,9 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | linux |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | macos |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | linux |
+| CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | macos |
+| CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | linux |
+| CP-04 | `cp04_file_above_the_workspace_stops_or_steers_node` | macos |
+| CP-04 | `cp04_file_above_the_workspace_stops_or_steers_node` | linux |
+| CP-05 | `cp05_sandbox_that_reads_a_denied_path_once_it_is_there_starts_a_session` | macos |
+| CP-05 | `cp05_denied_path_that_a_link_leads_elsewhere_starts_a_session` | macos |
