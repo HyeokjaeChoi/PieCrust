@@ -33,7 +33,7 @@ pub(crate) fn view<S: 'static>(
         source: known.then_some(Environment::SOURCE),
         covers,
     };
-    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
     let content = match &page.0 {
         None => vec![note("실행 환경을 읽는 중입니다")],
         Some(Err(why)) => vec![note(why.as_str())],
@@ -60,9 +60,9 @@ pub(crate) fn view<S: 'static>(
 }
 
 fn section(part: &Section, k: &Kit) -> El {
-    let line = |line: &String| paragraph(line, theme::UI, k.c.text_base);
+    let line = |line: &String| paragraph(line, theme::NOTE, k.c.text_base);
     let none = part.lines.is_empty();
-    let none = none.then(|| paragraph("없음", theme::UI, k.c.text_muted));
+    let none = none.then(|| paragraph("없음", theme::NOTE, k.c.text_muted));
     col()
         .key(part.title)
         .role("group")
@@ -76,5 +76,5 @@ fn section(part: &Section, k: &Kit) -> El {
         )
         .children(part.lines.iter().map(line))
         .children(none)
-        .child(paragraph(part.note, theme::SMALL, k.c.text_muted))
+        .child(paragraph(part.note, theme::SMALL_NOTE, k.c.text_muted))
 }

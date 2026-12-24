@@ -42,7 +42,7 @@ pub(crate) fn view<S: 'static>(
     let asks = asks.map(|(sign, name, prompt)| writes(k, port, sign, name, prompt));
     let page_of_panel = panel(top, k, port.ask, asks);
     let note = |words: &str| {
-        let words = paragraph(words, theme::UI, k.c.text_muted);
+        let words = paragraph(words, theme::NOTE, k.c.text_muted);
         col().w_full().px(S4).py(S2).child(words)
     };
     let body = match &page.found {
@@ -100,7 +100,7 @@ fn parts<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
 }
 
 fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
-    let muted = |words: &str| paragraph(words, theme::SMALL, k.c.text_muted);
+    let muted = |words: &str| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
     let title = |words: &str, note: Option<&str>| {
         let title = tag(words, theme::UI_STRONG, k.c.text_base);
         col()
@@ -134,7 +134,7 @@ fn part<S: 'static>(git: &Git, part: Part, now: u64, k: &Kit) -> Option<El> {
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
             let words = format!("새 commit을 아직 저장소로 옮기지 못했습니다: {why}");
-            paragraph(words, theme::SMALL, k.c.warning.fg).mt(S3)
+            paragraph(words, theme::SMALL_NOTE, k.c.warning.fg).mt(S3)
         }
         Part::Commits => {
             let none = git.commits.is_empty();
@@ -171,7 +171,7 @@ fn wrote(wrote: &Wrote, now: u64, k: &Kit) -> El {
     let rest = format!("{} · {}", wrote.age(now), wrote.changed());
     quoted(k, subject)
         .w_full()
-        .child(paragraph(rest, theme::SMALL, k.c.text_muted))
+        .child(paragraph(rest, theme::SMALL_NOTE, k.c.text_muted))
 }
 
 fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
@@ -188,8 +188,8 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
         .py(S2)
         .gap(S1)
         .child(wrote(&commit.wrote, now, k))
-        .child(paragraph(commit.to_string(), theme::SMALL, color))
-        .children(because.map(|because| paragraph(because, theme::SMALL, k.c.text_muted)))
+        .child(paragraph(commit.to_string(), theme::SMALL_NOTE, color))
+        .children(because.map(|because| paragraph(because, theme::SMALL_NOTE, k.c.text_muted)))
 }
 
 fn push(push: &Push, k: &Kit) -> El {
@@ -197,7 +197,7 @@ fn push(push: &Push, k: &Kit) -> El {
         Pushed::Running | Pushed::Done | Pushed::NotSent => k.c.text_base,
         Pushed::Refused | Pushed::Unknown => k.c.warning.fg,
     };
-    paragraph(push.to_string(), theme::SMALL, color).py(S1)
+    paragraph(push.to_string(), theme::SMALL_NOTE, color).py(S1)
 }
 
 fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
@@ -224,7 +224,11 @@ fn kept<S: 'static>(kept: &Kept, now: u64, k: &Kit) -> El {
         .py(S2)
         .gap(S1)
         .child(wrote(&kept.wrote, now, k))
-        .child(paragraph(kept.to_string(), theme::SMALL, k.c.text_muted))
-        .children(warning.map(|warning| paragraph(warning, theme::SMALL, k.c.warning.fg)))
+        .child(paragraph(
+            kept.to_string(),
+            theme::SMALL_NOTE,
+            k.c.text_muted,
+        ))
+        .children(warning.map(|warning| paragraph(warning, theme::SMALL_NOTE, k.c.warning.fg)))
         .child(boxed(k, commands).pr(S1))
 }

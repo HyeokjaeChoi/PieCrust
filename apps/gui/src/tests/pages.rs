@@ -3,6 +3,7 @@ use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_core::status::{Effort, Order, Report, Retry};
 
 use super::*;
+use crate::shared::kit::{KitEnv, theme};
 
 #[test]
 fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
@@ -594,6 +595,19 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         ui.open_all();
         assert!(ui.shows("지금 열린 세션"));
         ui.click("button", "작업 3단계, 실패 1");
+        // The ground of the open session is the strongest tint under any words. No link and
+        // nothing faint need be on it now, and either may come to be.
+        let elements = ui.window.elements();
+        let open = elements.iter().find(|element| {
+            let name = element.accessible_name.as_deref();
+            name.is_some_and(|name| name.contains("지금 열린 세션"))
+        });
+        let open = ground(&ui, &open.unwrap().path);
+        let k = theme::build(&KitEnv::new(dark));
+        for color in [k.c.text_faint, k.c.text_accent] {
+            assert!(contrast(color, open) >= 4.5, "dark {dark}");
+        }
+        // The menu takes the names from what is under it.
         ui.click("button", "더 보기");
         assert!(ui.texts().len() > 40);
         assert_eq!(faint(&ui), [""; 0], "dark {dark}");

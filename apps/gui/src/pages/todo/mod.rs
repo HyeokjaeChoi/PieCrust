@@ -89,14 +89,14 @@ fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx
         "꺼짐"
     };
     section("계획 모드", k)
-        .child(paragraph(now, theme::UI, k.c.text_base))
+        .child(paragraph(now, theme::NOTE, k.c.text_base))
         .child(row().child(does(words, k, ask, move || {
             Request::Send(Command::Order(Order::Plan(!plans)))
         })))
         .child(paragraph(
             "push, 새 host, 호스트 명령은 PieCrust가 막습니다. 파일을 바꾸지 않는 것은 에이전트 안의 \
              확장이 지키는 것이라 보장이 아닙니다.",
-            theme::SMALL,
+            theme::SMALL_NOTE,
             k.c.text_muted,
         ))
 }
@@ -125,10 +125,10 @@ fn proposal<S: 'static>(
         section("에이전트가 제안한 계획", k)
             .child(paragraph(
                 Source::Inside.words(),
-                theme::SMALL,
+                theme::SMALL_NOTE,
                 k.c.text_muted,
             ))
-            .child(paragraph(plan, theme::UI, k.c.text_base))
+            .child(paragraph(plan, theme::NOTE, k.c.text_base))
             .child(buttons),
     )
 }
@@ -136,7 +136,7 @@ fn proposal<S: 'static>(
 fn steps(session: &Session, k: &Kit) -> El {
     let steps = session.status().todo();
     let none = steps.is_empty();
-    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::UI, k.c.text_muted));
+    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::NOTE, k.c.text_muted));
     let line = |(at, (step, words)): (usize, (Step, &str))| {
         let (state, color) = match step {
             Step::Done => ("완료", k.c.text_muted),
@@ -148,12 +148,12 @@ fn steps(session: &Session, k: &Kit) -> El {
             .w_full()
             .gap(S2)
             .child(tag(state, theme::SMALL_STRONG, k.c.text_muted).pt(S1 / 2.0))
-            .child(paragraph(words, theme::UI, color).grow(1.0))
+            .child(paragraph(words, theme::NOTE, color).grow(1.0))
     };
     section("에이전트의 할 일", k)
         .child(paragraph(
             Source::Inside.words(),
-            theme::SMALL,
+            theme::SMALL_NOTE,
             k.c.text_muted,
         ))
         .children(none)

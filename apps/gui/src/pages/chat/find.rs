@@ -142,7 +142,6 @@ impl Chat {
         }
         let Some(row) = self.row_key(id) else { return };
         tx.release_stick_bottom(super::ui::TRANSCRIPT);
-        tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
         // A long text has rows of its own in a box.
         let starts = self.unfolded.get(&id).and_then(|unfolded| match at.part {
             Part::Text => None,
@@ -154,6 +153,8 @@ impl Chat {
             let line = line.saturating_sub(1).to_string();
             tx.scroll_center_highlight_unless_visible_in(scope, line, HERE);
         }
+        // After the box, so that the conversation sees where the line ends up in it.
+        tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
     }
 
     pub(super) fn row_key(&self, id: ItemId) -> Option<String> {

@@ -121,7 +121,7 @@ fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
             .child(
                 paragraph(
                     "에이전트의 명령은 샌드박스 안에서 돌고, 정책이 허용한 곳만 쓰고 접속합니다.",
-                    theme::UI,
+                    theme::NOTE,
                     k.c.text_muted,
                 )
                 .align(Align::Center),
@@ -183,7 +183,7 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
             get_mut(state).close_find();
             focus(tx);
         })
-        .build(k)
+        .build(&theme::typing(k))
         .fill(k.c.bg_base);
     row()
         .key("find")
@@ -225,7 +225,7 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         .virtual_rows_version((chat.attached, chat.forgotten));
     let forgotten = (chat.forgotten > 0).then(|| {
         let words = format!("오래된 기록 {}개는 지워졌습니다", chat.forgotten);
-        measured(paragraph(words, theme::SMALL, k.c.text_muted))
+        measured(paragraph(words, theme::SMALL_NOTE, k.c.text_muted))
     });
     col()
         .key(TRANSCRIPT)
@@ -271,7 +271,7 @@ impl<S: 'static> Row<S> {
                 let last = chat.items.back() == Some(&id);
                 let next = (last && chat.session.turn() == Turn::Idle).then(|| {
                     let words = "메시지를 보내면 여기서 이어집니다.";
-                    paragraph(words, theme::UI, k.c.text_base)
+                    paragraph(words, theme::NOTE, k.c.text_base)
                 });
                 self.event(chat, id, Some(sign), "오류", text)
                     .children(next)
@@ -304,7 +304,7 @@ impl<S: 'static> Row<S> {
         let mut line = row()
             .gap(S2)
             .center_y()
-            .child(tag(name, theme::UI, k.c.text_muted));
+            .child(tag(name, theme::LABEL, k.c.text_muted));
         for (words, _, color) in bad {
             spoken = format!("{spoken}, {words}");
             line = line.child(tag(words, theme::SMALL, color));
@@ -386,7 +386,7 @@ impl<S: 'static> Row<S> {
         let line = row()
             .gap(S2)
             .center_y()
-            .child(tag("생각", theme::UI, k.c.text_muted).min_w(theme::TOOL_NAME.0))
+            .child(tag("생각", theme::LABEL, k.c.text_muted).min_w(theme::TOOL_NAME.0))
             .children((!open).then(|| label(first_line(text), theme::UI, k.c.text_faint)));
         let words = open.then(|| {
             let words = self.prose(chat, id, "thinking", text, progress == Progress::Streaming);
@@ -417,7 +417,7 @@ impl<S: 'static> Row<S> {
             (None, _) => Text::new(first_line(&tool.input)),
         };
         let about = about.as_str();
-        let called = tag(name, theme::UI, k.c.text_muted)
+        let called = tag(name, theme::LABEL, k.c.text_muted)
             .help_when_truncated(name)
             .truncate()
             .min_w(theme::TOOL_NAME.0)
@@ -455,7 +455,7 @@ impl<S: 'static> Row<S> {
             .center_y()
             .children(sign.map(|(sign, color)| mark(sign, color)))
             .child(tag(name, theme::UI_STRONG, k.c.text_base));
-        let text = paragraph(text.as_str(), theme::UI, k.c.text_muted);
+        let text = paragraph(text.as_str(), theme::NOTE, k.c.text_muted);
         col()
             .role("note")
             .label(name)
@@ -808,7 +808,7 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
                 .w_full()
                 .max_h(theme::NOTICE)
                 .scroll(ScrollSpec::default())
-                .child(paragraph(text, theme::UI, k.c.text_muted)),
+                .child(paragraph(text, theme::NOTE, k.c.text_muted)),
         );
     row()
         .key("notice")

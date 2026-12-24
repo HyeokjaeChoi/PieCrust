@@ -104,7 +104,7 @@ fn section(title: &'static str, source: Source, k: &Kit) -> El {
         .gap(S3)
         .child(col().w_full().gap(S1).child(title_line).child(paragraph(
             source.words(),
-            theme::SMALL,
+            theme::SMALL_NOTE,
             k.c.text_muted,
         )))
 }
@@ -115,10 +115,10 @@ fn jobs_inside<S: 'static>(
     k: &Kit,
     port: Port<S, Page>,
 ) -> El {
-    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
-    let small = |words: &str| paragraph(words, theme::SMALL, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
+    let small = |words: &str| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
     let content = match inside {
-        Err(why) => vec![paragraph(why, theme::UI, k.c.warning.fg)],
+        Err(why) => vec![paragraph(why, theme::NOTE, k.c.warning.fg)],
         Ok(Inside(jobs)) if jobs.is_empty() => vec![note("안에서 돌린 작업이 없습니다")],
         Ok(Inside(jobs)) => {
             let each = |(id, job): &(u32, Job)| {
@@ -145,11 +145,11 @@ fn host_commands<S: 'static>(
     k: &Kit,
     port: Port<S, Page>,
 ) -> El {
-    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
-    let small = |words: String| paragraph(words, theme::SMALL, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
+    let small = |words: String| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
     let content = match found {
         None => vec![note("호스트 명령을 읽는 중입니다")],
-        Some(Err(why)) => vec![paragraph(why.as_str(), theme::UI, k.c.warning.fg)],
+        Some(Err(why)) => vec![paragraph(why.as_str(), theme::NOTE, k.c.warning.fg)],
         Some(Ok(found)) => {
             let found = found.now(session);
             let each = |(at, job): (usize, &Job)| {
@@ -231,6 +231,6 @@ fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
         .py(S1)
         .gap(S1)
         .child(head)
-        .child(paragraph(job.standing(now), theme::SMALL, color))
+        .child(paragraph(job.standing(now), theme::SMALL_NOTE, color))
         .children(output)
 }

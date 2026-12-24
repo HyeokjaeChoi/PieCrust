@@ -82,7 +82,7 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
     }
     let note = sessions.note.as_ref().map(Text::as_str);
     let note = note.map(|note| {
-        paragraph(note, theme::SMALL, k.c.text_muted)
+        paragraph(note, theme::SMALL_NOTE, k.c.text_muted)
             .key("note")
             .px(S2)
             .pt(S2)
@@ -166,7 +166,7 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
         .w_full()
         .grow(1.0)
         .min_h(0.0);
-    let note = |words: &str, color| paragraph(words, theme::SMALL, color);
+    let note = |words: &str, color| paragraph(words, theme::SMALL_NOTE, color);
     let note = match &sessions.entries {
         None if waited && sessions.waits => {
             Some(note("세션 목록을 불러오는 중입니다", k.c.text_muted))

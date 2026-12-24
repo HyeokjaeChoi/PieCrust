@@ -86,7 +86,7 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
             }
             clears
         })
-        .build(k)
+        .build(&theme::typing(k))
         .border(theme::HAIR, k.c.border_strong)
         .fill(k.c.bg_base);
     let of_row = k.clone();
@@ -114,7 +114,7 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
         )
         .virtual_rows_version(page.version);
     let note = page.tree.note();
-    let note = note.map(|note| paragraph(note, theme::SMALL, k.c.text_muted));
+    let note = note.map(|note| paragraph(note, theme::SMALL_NOTE, k.c.text_muted));
     col()
         .key("tree")
         .role("navigation")
@@ -152,7 +152,7 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
     let inset = (line.depth as f32 * S4).min(theme::TREE_INSET);
     let words = line.words.as_str();
     let Some(entry) = line.entry.clone() else {
-        let note = paragraph(words, theme::SMALL, k.c.text_muted);
+        let note = paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
         return col().w_full().px(S2).py(S1).pl(S2 + inset).child(note);
     };
     let about = entry.about();
@@ -250,7 +250,7 @@ fn content<S: 'static>(
                 .build(k),
         );
     let note = file.note().map(|note| {
-        let note = paragraph(note, theme::SMALL, k.c.text_muted);
+        let note = paragraph(note, theme::SMALL_NOTE, k.c.text_muted);
         col().w_full().px(S4).pb(S2).child(note)
     });
     col()

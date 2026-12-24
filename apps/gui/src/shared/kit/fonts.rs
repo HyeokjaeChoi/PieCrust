@@ -3,7 +3,8 @@
 
 pub(crate) const FILES: &[&[u8]] = &[
     include_bytes!("../../../fonts/Pretendard-Regular.otf"),
-    include_bytes!("../../../fonts/Pretendard-Bold.otf"),
+    include_bytes!("../../../fonts/Pretendard-Medium.otf"),
+    include_bytes!("../../../fonts/Pretendard-SemiBold.otf"),
     include_bytes!("../../../fonts/D2Coding.ttf"),
 ];
 

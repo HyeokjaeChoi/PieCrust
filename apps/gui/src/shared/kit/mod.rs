@@ -44,4 +44,4 @@ pub(crate) use rune_kit::{
 #[cfg(test)]
 pub(crate) use rune::{ElementInfo, Env, Ime, Mods, Runtime, clipboard};
 #[cfg(test)]
-pub(crate) use rune_kit::over;
+pub(crate) use rune_kit::{KitEnv, over};

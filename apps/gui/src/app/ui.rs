@@ -252,7 +252,7 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
     let new = side_row(k, "새 세션")
         .help(format!("새 세션 {}", keys(NEW)))
         .child(mark(&WRITE, k.c.icon_base))
-        .child(label("새 세션", theme::UI, k.c.text_base))
+        .child(label("새 세션", theme::LABEL, k.c.text_base))
         .on_press(new_session);
     col()
         .key("sidebar")
@@ -495,7 +495,7 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
                         .child(field(input, k))
                         .child(paragraph(
                             "비워 두면 첫 메시지가 이름이 됩니다.",
-                            theme::UI,
+                            theme::NOTE,
                             k.c.text_muted,
                         )),
                 )
@@ -540,7 +540,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
                 paragraph(
                     "작업 중에 창을 닫으면 작업은 끝까지 돕니다. 쉴 때 닫으면 에이전트가 띄운 \
                      서버도 끝납니다.",
-                    theme::UI,
+                    theme::NOTE,
                     k.c.text_muted,
                 )
                 .pt(S2),

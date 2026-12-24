@@ -39,9 +39,13 @@ pub(crate) fn view<S: 'static>(
             .w_full()
             .px(S4)
             .pb(S2)
-            .child(paragraph(Changes::LEFT_OUT, theme::SMALL, k.c.text_muted))
-            .children(hiding.map(|hiding| paragraph(hiding, theme::SMALL, k.c.text_muted)))
-            .children(cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.warning.fg))),
+            .child(paragraph(
+                Changes::LEFT_OUT,
+                theme::SMALL_NOTE,
+                k.c.text_muted,
+            ))
+            .children(hiding.map(|hiding| paragraph(hiding, theme::SMALL_NOTE, k.c.text_muted)))
+            .children(cut.map(|cut| paragraph(cut.as_str(), theme::SMALL_NOTE, k.c.warning.fg))),
     );
     if diff.files == 0 {
         let words = match &diff.found {
@@ -49,7 +53,7 @@ pub(crate) fn view<S: 'static>(
             Some(Ok(_)) => "바뀐 것이 없습니다",
             Some(Err(why)) => why.as_str(),
         };
-        let note = paragraph(words, theme::UI, k.c.text_muted);
+        let note = paragraph(words, theme::NOTE, k.c.text_muted);
         return page.child(col().w_full().grow(1.0).center().px(S4).child(note));
     }
     let lines = signed(rows(port), k, port, lines_width)

@@ -157,7 +157,7 @@ pub(crate) fn view<S: 'static>(
                         )
                         .child(paragraph(
                             format!("{}.", card.until),
-                            theme::UI,
+                            theme::NOTE,
                             k.c.text_muted,
                         )),
                 )
@@ -189,7 +189,7 @@ pub(crate) fn view<S: 'static>(
         .pb(S5)
         .gap(S3)
         .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.c.border_weak)
-        .child(paragraph(note, theme::UI, k.c.text_muted))
+        .child(paragraph(note, theme::NOTE, k.c.text_muted))
         .child(
             row()
                 .w_full()
@@ -219,11 +219,7 @@ fn field(field: &Field, k: &Kit) -> El {
         .label(field.name.clone())
         .w_full()
         .gap(S3)
-        .child(
-            paragraph(field.name.clone(), theme::UI, k.c.text_muted)
-                .w(theme::FIELD)
-                .pt(theme::HAIR),
-        )
+        .child(paragraph(field.name.clone(), theme::NOTE, k.c.text_muted).w(theme::FIELD))
         .child(
             col()
                 .grow(1.0)
@@ -241,8 +237,13 @@ fn line(line: &Line, k: &Kit) -> El {
             .radius(k.radius.xs)
             .fill(k.c.pressed),
     });
-    let note = (!line.note.is_empty())
-        .then(|| paragraph(format!("({})", line.note), theme::SMALL, k.c.text_muted));
+    let note = (!line.note.is_empty()).then(|| {
+        paragraph(
+            format!("({})", line.note),
+            theme::SMALL_NOTE,
+            k.c.text_muted,
+        )
+    });
     col()
         .w_full()
         .child(row().w_full().children(parts))

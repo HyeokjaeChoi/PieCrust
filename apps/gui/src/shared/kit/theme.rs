@@ -44,9 +44,9 @@ pub(crate) const ANSWER: f32 = 104.0;
 /// In a lower window hardly a line of an approval is in sight.
 pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 /// The names of the fields of an approval.
-pub(crate) const FIELD: f32 = 104.0;
+pub(crate) const FIELD: f32 = 112.0;
 /// The width of a shortcut in the list of them.
-pub(crate) const KEYS: f32 = 120.0;
+pub(crate) const KEYS: f32 = 128.0;
 /// The widest a message of the user gets. The empty side says whose it is.
 pub(crate) const PROMPT: f32 = 600.0;
 /// How far the button of the input reaches into the space around the text, so that a single line
@@ -82,7 +82,7 @@ pub(crate) const ICON: f32 = 16.0;
 /// How far the sign of PieCrust's own words is out in the margin: the icon and the gap to them.
 pub(crate) const MARGIN_SIGN: f32 = ICON + S1;
 /// The output of a tool scrolls inside this height.
-pub(crate) const OUTPUT: f32 = 324.0;
+pub(crate) const OUTPUT: f32 = 356.0;
 /// As many lines of code as fit in it.
 pub(crate) const OUTPUT_LINES: usize = 17;
 /// The lines at the end of an output that a job shows.
@@ -91,7 +91,7 @@ pub(crate) const JOB_LINES: usize = 8;
 pub(crate) const FADE: f32 = 16.0;
 /// The least and the most of a line that the name of a tool takes. The short names are the common
 /// ones, and what they work on starts at one edge.
-pub(crate) const TOOL_NAME: (f32, f32) = (36.0, 200.0);
+pub(crate) const TOOL_NAME: (f32, f32) = (40.0, 200.0);
 /// How much ink is in the ground of the open session. More would leave its faint words unreadable.
 pub(crate) const OPEN: f32 = 0.08;
 /// How much ink is in a button.
@@ -140,27 +140,45 @@ pub(crate) fn spring(pair: SpringPair, enters: bool) -> Spring {
     if enters { pair.enter } else { pair.exit }
 }
 
-// The two weights that the files have.
+// A Hangul syllable has up to three times the strokes of a Latin letter in the same box, so it
+// looks thin where text is small or grey. There it gets size, a darker grey or Medium. What is
+// read stays Regular. These are the three weights that the files have.
 const REGULAR: f32 = 400.0;
-const STRONG: f32 = 700.0;
+const MEDIUM: f32 = 500.0;
+const STRONG: f32 = 600.0;
 
-pub(crate) const TITLE: TextStyle = TextStyle::new(22.0, STRONG).lh(32.0);
-pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0);
+pub(crate) const TITLE: TextStyle = TextStyle::new(22.0, STRONG).lh(32.0).tracking(-0.22);
+pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
 /// A host, a path or an argument that is agreed to.
 pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0).mono();
 /// The title of a dialog.
 const HEADING: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0);
 pub(crate) const BODY: TextStyle = TextStyle::new(15.0, REGULAR).lh(24.0);
 pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(15.0, STRONG).lh(24.0);
-pub(crate) const UI: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
-pub(crate) const UI_STRONG: TextStyle = TextStyle::new(13.0, STRONG).lh(20.0);
-/// The smallest text there is. Its digits are all as wide.
-pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).features("'tnum' 1");
+/// One line of a list, or a field.
+pub(crate) const UI: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
+/// Sentences in panels and dialogs.
+pub(crate) const NOTE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0);
+/// What is pressed: the words of a button, an item of a menu, a line that opens.
+pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, MEDIUM).lh(20.0);
+pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
+/// A fact in one line, in the smallest text there is. Its digits are all as wide.
+pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, MEDIUM).lh(18.0).features("'tnum' 1");
+pub(crate) const SMALL_STRONG: TextStyle =
+    TextStyle::new(12.0, STRONG).lh(18.0).features("'tnum' 1");
+/// A small sentence, which wraps.
+pub(crate) const SMALL_NOTE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
 /// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
-pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
-pub(crate) const CODE: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).mono();
+pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
+
+/// For a field, whose words are typed and not pressed.
+pub(crate) fn typing(k: &Kit) -> Kit {
+    let mut k = k.clone();
+    k.ty.ui_compact = UI;
+    k
+}
 
 /// The tokens for the appearance that the system asks for.
 pub(crate) fn kit<S>(cx: &Cx<S>) -> Rc<Kit> {
@@ -188,9 +206,9 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     // increased contrast rune already goes further than these.
     if !env.increased_contrast {
         let (muted, faint, edge, link) = if env.dark {
-            (0x00A4_A5A4, 0x0095_9695, 0x006E_6F6E, 0x004A_97F8)
+            (0x00AC_ADAC, 0x009C_9D9C, 0x006E_6F6E, 0x004A_97F8)
         } else {
-            (0x005F_605F, 0x006A_6B6A, 0x008E_8F8E, 0x0018_6CCE)
+            (0x0052_5352, 0x005E_5F5E, 0x008E_8F8E, 0x0016_64C0)
         };
         k.c.text_muted = Color::srgb(muted);
         k.c.text_faint = Color::srgb(faint);
@@ -201,9 +219,10 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         k.roles.link = Some(Color::srgb(link));
     }
     k.ty.ui = UI;
-    // The label of a button. Its ground says what it is, not its weight.
-    k.ty.ui_medium = UI;
-    k.ty.ui_compact = UI;
+    // The words of a button, and of an item of a menu, which takes the compact one. So does a
+    // field, see `typing`.
+    k.ty.ui_medium = LABEL;
+    k.ty.ui_compact = LABEL;
     k.ty.small = SMALL;
     k.ty.small_medium = SMALL_STRONG;
     k.ty.body = BODY;

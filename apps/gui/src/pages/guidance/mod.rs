@@ -33,7 +33,7 @@ pub(crate) fn view<S: 'static>(
         source: known.then_some(Instructions::SOURCE),
         covers,
     };
-    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
     let content = match &page.0 {
         None => vec![note("지침을 읽는 중입니다")],
         Some(Err(why)) => vec![note(why.as_str())],
@@ -57,22 +57,26 @@ pub(crate) fn view<S: 'static>(
 }
 
 fn sections(shown: &Instructions, k: &Kit) -> Vec<El> {
-    let small = |words: &str| paragraph(words, theme::SMALL, k.c.text_muted);
+    let small = |words: &str| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
     let mut sections = vec![small(
         "세션을 시작할 때 읽은 것입니다. 에이전트가 받은 그대로 보입니다.\n상위 폴더와 하위 \
          폴더의 지침 파일은 주지 않습니다.",
     )];
     if shown.files.is_empty() && shown.left_out.is_empty() {
-        sections.push(paragraph("지침 파일이 없습니다", theme::UI, k.c.text_base));
+        sections.push(paragraph(
+            "지침 파일이 없습니다",
+            theme::NOTE,
+            k.c.text_base,
+        ));
     }
     let files = shown.files.iter().enumerate();
     sections.extend(files.map(|(at, file)| instruction(at, file, k)));
     let why = shown.left_out.iter();
-    sections.extend(why.map(|why| paragraph(why.as_str(), theme::UI, k.c.danger.fg)));
+    sections.extend(why.map(|why| paragraph(why.as_str(), theme::NOTE, k.c.danger.fg)));
     let title = "PieCrust가 덧붙인 설명";
     sections.push(section("own".into(), title.into(), k).child(paragraph(
         shown.own.as_str(),
-        theme::UI,
+        theme::NOTE,
         k.c.text_base,
     )));
     sections
@@ -96,7 +100,7 @@ fn instruction(at: usize, file: &Instruction, k: &Kit) -> El {
     let badge = file.badge().map(|badge| format!(" · {badge}"));
     let title = format!("{}{}", file.title(), badge.unwrap_or_default());
     let cut = file.cut.as_ref();
-    let cut = cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.text_muted));
+    let cut = cut.map(|cut| paragraph(cut.as_str(), theme::SMALL_NOTE, k.c.text_muted));
     let mut body = section(format!("file {at}"), title, k).children(cut);
     if let Change::Changed(changed) = &file.change {
         let line = |line: &str| {
@@ -117,5 +121,5 @@ fn instruction(at: usize, file: &Instruction, k: &Kit) -> El {
             .child(tag("지금의 내용", theme::SMALL_STRONG, k.c.text_muted));
     }
     let text = file.text.as_str().trim_end();
-    body.children((!text.is_empty()).then(|| paragraph(text, theme::UI, k.c.text_base)))
+    body.children((!text.is_empty()).then(|| paragraph(text, theme::NOTE, k.c.text_base)))
 }

@@ -67,7 +67,7 @@ pub(crate) fn panel<S: 'static>(
         .fill(k.c.bg_base)
         .child(bar)
         .children(source.map(|source| {
-            let words = paragraph(source.words(), theme::SMALL, k.c.text_muted);
+            let words = paragraph(source.words(), theme::SMALL_NOTE, k.c.text_muted);
             col().w_full().px(S4).child(words)
         }))
 }

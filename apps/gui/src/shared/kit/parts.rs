@@ -98,7 +98,7 @@ pub(crate) fn field(input: TextInput, k: &Kit) -> El {
         .plain()
         .width(None)
         .height(theme::BUTTON)
-        .build(k)
+        .build(&theme::typing(k))
         .fill(k.alpha(k.c.text_base, theme::BUTTON_INK))
         .border(edge, k.c.border_strong)
         .radius(k.radius.md)
