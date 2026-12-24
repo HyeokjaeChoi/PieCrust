@@ -123,6 +123,41 @@ pub fn quoted(untrusted: &str) -> String {
     quoted
 }
 
+/// A string of JSON that is drawn exactly as it is written: whatever [`DisplayText`] would change
+/// in it is an escape, which means the same to whoever reads the JSON.
+///
+/// A combining mark is written as itself only behind a character that is, so the text can be broken
+/// into lines behind any escape.
+pub(crate) fn quote_visibly(untrusted: &str, out: &mut String) {
+    out.push('"');
+    // At the start of a string and behind an escape there is nothing for a mark to stand on.
+    let mut marks = MAX_MARKS;
+    for c in untrusted.chars() {
+        let changes = is_form_selector(c) || is_invisible(c) || visible(c) != c;
+        let escape = match c {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            _ if changes || (is_mark(c) && marks == MAX_MARKS) => "\\u",
+            _ => {
+                out.push(c);
+                marks = if is_mark(c) { marks + 1 } else { 0 };
+                continue;
+            }
+        };
+        marks = MAX_MARKS;
+        if escape == "\\u" {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("{escape}{unit:04x}"));
+            }
+        } else {
+            out.push_str(escape);
+        }
+    }
+    out.push('"');
+}
+
 /// The same letters, each as one character where there is one. macOS hands out many names of files
 /// in parts, and git and people write them whole.
 pub fn composed(name: &str) -> String {

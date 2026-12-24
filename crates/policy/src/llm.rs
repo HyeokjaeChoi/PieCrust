@@ -573,7 +573,12 @@ fn hex4(chars: &mut Chars<'_>) -> Option<u16> {
 }
 
 /// Writes the value in one form only: no space, and the escapes `JSON.stringify` uses.
-fn write(json: &Json<'_>, out: &mut String) {
+pub(crate) fn write(json: &Json<'_>, out: &mut String) {
+    write_with(json, out, quote);
+}
+
+/// The same with another way to write a string.
+pub(crate) fn write_with(json: &Json<'_>, out: &mut String, quote: fn(&str, &mut String)) {
     match json {
         Json::Null => out.push_str("null"),
         Json::Bool(true) => out.push_str("true"),
@@ -586,7 +591,7 @@ fn write(json: &Json<'_>, out: &mut String) {
             for item in items {
                 out.push_str(comma);
                 comma = ",";
-                write(item, out);
+                write_with(item, out, quote);
             }
             out.push(']');
         }
@@ -598,7 +603,7 @@ fn write(json: &Json<'_>, out: &mut String) {
                 comma = ",";
                 quote(name, out);
                 out.push(':');
-                write(value, out);
+                write_with(value, out, quote);
             }
             out.push('}');
         }
