@@ -123,7 +123,6 @@ pub(super) fn run(args: Args, prompt: String) -> ExitCode {
         ending: None,
         lock: None,
     };
-    let mut problem = None;
     loop {
         let now = Instant::now();
         if run.ending.is_none() {
@@ -146,18 +145,14 @@ pub(super) fn run(args: Args, prompt: String) -> ExitCode {
             break;
         }
         match link.updates.recv_timeout(LOOK) {
-            Ok(Update::Problem(sentence)) => {
-                run.say("problem", sentence.as_str());
-                problem = Some(sentence.as_str().to_owned());
-            }
             Ok(update) => run.take(update),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    let lost = || problem.unwrap_or_else(|| "세션 프로세스와의 연결이 끊겼습니다".to_owned());
     let ending = run.ending.take().map(|(outcome, _)| outcome);
-    run.finish(ending.unwrap_or_else(|| Outcome::Failed(lost())))
+    let lost = || Outcome::Failed("세션 프로세스와의 연결이 끊겼습니다".to_owned());
+    run.finish(ending.unwrap_or_else(lost))
 }
 
 fn fail(problem: &str) -> ExitCode {
@@ -219,7 +214,14 @@ impl Run {
             Update::OtherBuild => {
                 self.leave("다른 빌드의 세션 프로세스가 이 세션을 돌리고 있습니다".to_owned());
             }
-            Update::Approval(_) | Update::Found(..) | Update::Kept(..) | Update::Problem(_) => {}
+            // Before a session is open this is why none is, and the link may stay.
+            Update::Problem(sentence) => match self.phase {
+                Phase::Finding { .. } | Phase::Opening if self.ending.is_none() => {
+                    self.leave(sentence.as_str().to_owned());
+                }
+                _ => self.say("problem", sentence.as_str()),
+            },
+            Update::Approval(_) | Update::Found(..) | Update::Kept(..) => {}
         }
     }
 

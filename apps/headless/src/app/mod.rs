@@ -4,7 +4,7 @@ mod run;
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::shared::args::{self, Args, Schedule, USAGE};
@@ -73,7 +73,11 @@ fn schedule(args: &Args, wanted: &Schedule, prompt: &str) -> Result<(), String> 
         arguments: &arguments,
         when: wanted.when,
     };
-    let at = wanted.out.as_ref().map(|out| folder.join(out));
+    // Without the `.` of `--out .`.
+    let at = wanted
+        .out
+        .as_ref()
+        .map(|out| folder.join(out).components().collect::<PathBuf>());
     let Written { files, how } = if wanted.systemd {
         job.systemd(at.as_deref())?
     } else {
@@ -99,6 +103,12 @@ fn schedule(args: &Args, wanted: &Schedule, prompt: &str) -> Result<(), String> 
         }
     }
     out.flush().map_err(error)?;
+    if at.is_none() && files.len() > 1 {
+        drop(writeln!(
+            io::stderr(),
+            "파일로 받으려면 --out <폴더> 를 붙이세요."
+        ));
+    }
     drop(writeln!(
         io::stderr(),
         "아직 아무것도 설치하지 않았습니다.\n{how}"

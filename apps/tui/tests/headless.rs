@@ -9,6 +9,7 @@
 )]
 
 use std::error::Error;
+use std::fs;
 use std::io::Write;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
@@ -129,6 +130,10 @@ fn cp12_headless_run_does_not_give_the_answer_or_go_on_with_the_conversation() -
     let (status, raw) = shell.ended();
     assert_eq!(status, "0");
     assert!(!String::from_utf8_lossy(&raw).contains("\u{1b}[31m"));
+    // A session that cannot start again ends the run, and does not leave it waiting.
+    fs::write(home.path().join("bin/piecrust-inside"), "broken")?;
+    let (code, out, err) = run(&home, &["-p", "x", "--continue", "--timeout", "90s"])?;
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
     Ok(())
 }
 
