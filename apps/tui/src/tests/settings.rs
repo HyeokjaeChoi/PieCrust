@@ -254,9 +254,6 @@ fn cp12_status_line_shows_what_was_switched_off_or_not_what_was_switched_on() {
     ui.key(KeyCode::Esc, NONE);
     ui.shows("추론 높음 · 컨텍스트 25% · $1.23");
     assert!(!ui.screen().contains("Sonnet"), "{}", ui.screen());
-    // A narrow terminal shows as much of its end as fits.
-    ui.resize(30, 40);
-    ui.shows("컨텍스트 25% · $1.23");
 }
 
 #[test]
@@ -268,7 +265,7 @@ fn cp12_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     ui.shows("확인하는 중입니다");
     ui.update(Update::Diagnosis(checks()));
     ui.shows("[문제] LLM key");
-    ui.shows("security add-generic-password");
+    ui.shows("add-generic-password -s PieCrust");
     ui.shows("xcode-select --install");
     ui.key(KeyCode::Enter, NONE);
     assert!(ui.sent().iter().any(asks));

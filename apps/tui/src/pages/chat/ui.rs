@@ -295,20 +295,16 @@ impl Chat {
                 x = paint(buffer, indent(area, x + 2 - area.x), &note, theme::ACCENT);
             }
         }
-        // Only where it leaves the rest alone. Where not all of it fits, its end does.
-        let room = usize::from(area.right().saturating_sub(x));
-        let mut status = Some(about.status).filter(|status| !status.is_empty());
-        while let Some(words) = status {
-            let padded = format!(" {words} ");
-            if width(&padded) < room {
+        // Only where it leaves the rest alone.
+        if !about.status.is_empty() {
+            let words = format!(" {} ", about.status);
+            if width(&words) < usize::from(area.right().saturating_sub(x)) {
                 let end = Rect {
                     width: area.width - 1,
                     ..area
                 };
-                paint_right(buffer, end, &padded);
-                break;
+                paint_right(buffer, end, &words);
             }
-            status = words.split_once(" · ").map(|(_, rest)| rest);
         }
     }
 
