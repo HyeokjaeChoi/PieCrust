@@ -24,6 +24,8 @@ pub struct Changed {
     deleted: bool,
     /// Not all of it is in the diff.
     cut: bool,
+    /// It had another name at the commit.
+    moved: bool,
     pub hunks: Vec<Part>,
 }
 
@@ -44,7 +46,7 @@ pub struct Line {
     pub new: u32,
 }
 
-/// The files of a diff as git writes it, without renames.
+/// The files of a diff as git writes it.
 pub fn read(changes: &Changes) -> Vec<Changed> {
     let mut files: Vec<Changed> = Vec::new();
     // Lines of the old and the new file that the current hunk still has, and the next of each.
@@ -93,7 +95,9 @@ pub fn read(changes: &Changes) -> Vec<Changed> {
         }
         let Some(file) = file else { continue };
         let mode = |word: &str| u32::from_str_radix(word, 8).ok();
-        if let Some(was) = text.strip_prefix("old mode ") {
+        if let Some(to) = text.strip_prefix("rename to ") {
+            (file.name, file.moved) = (to.to_owned(), true);
+        } else if let Some(was) = text.strip_prefix("old mode ") {
             file.mode = mode(was);
         } else if let Some(was) = text.strip_prefix("deleted file mode ") {
             (file.mode, file.deleted) = (mode(was), true);
@@ -156,6 +160,10 @@ impl Changed {
             Some(at) if !whole => Some(self.hunks.get(at)?.hunk),
             _ => None,
         };
+        // All of a moved file would need both names.
+        if self.moved && hunk.is_none() {
+            return None;
+        }
         Some(Discard {
             path: FilePath::new(&self.name)?,
             blobs: self.blobs.clone(),
@@ -370,6 +378,13 @@ mod tests {
 
     #[test]
     fn cp12_discard_names_something_else_than_what_is_shown() {
+        let moved = "diff --git a/old b/new\nsimilarity index 90%\nrename from old\nrename to new\n\
+            index 1111111..2222222 100644\n--- a/old\n+++ b/new\n@@ -1 +1 @@\n-a\n+b\n";
+        let moved = read(&changes(moved, false));
+        assert_eq!(moved[0].discard(None), None);
+        let hunk = moved[0].discard(Some(0)).unwrap();
+        assert_eq!(hunk.path, FilePath::new("new").unwrap());
+
         let files = read(&changes(DIFF, false));
         let names: Vec<&str> = files.iter().map(|file| &*file.name).collect();
         assert_eq!(names[..4], ["a b/한 글.rs", "new", "gone", "run"]);

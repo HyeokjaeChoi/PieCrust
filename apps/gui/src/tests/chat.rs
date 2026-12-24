@@ -1,8 +1,6 @@
 use piecrust_core::status::Order;
 
-use super::asked_for_the_diff;
 use super::*;
-use piecrust_client::review::Review;
 
 #[test]
 fn cp12_gui_part_of_the_conversation_is_missing() {
@@ -243,11 +241,7 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     ui.click("button", "보내기");
     assert_eq!(
         ui.sent(),
-        [
-            Command::Ask(Ask::Changes),
-            Command::Ask(Ask::Review(Review::Discarded)),
-            Command::Submit("둘".into())
-        ]
+        [Command::Ask(Ask::Changes), Command::Submit("둘".into())]
     );
 
     // Nobody takes the commands out.
@@ -286,7 +280,7 @@ fn cp12_gui_work_cannot_be_stopped() {
     assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(1)]);
     // Nothing runs, so there is nothing to stop. An abort would end what earlier runs left.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
-    assert_eq!(ui.sent(), asked_for_the_diff());
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
     assert!(ui.shows("멈출 작업이 없습니다"));

@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use piecrust_client::review::Review;
 use piecrust_client::{Ask, Command};
 use piecrust_core::Event;
 use piecrust_core::status::Order;
@@ -130,7 +131,8 @@ fn cp08_stop_key_does_not_reach_the_session() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
     ui.ctrl('t');
     ui.ctrl('c');
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(0)]);
+    let asked = [Ask::Changes, Ask::Review(Review::Discarded)].map(Command::Ask);
+    assert_eq!(ui.sent(), [&asked[..], &[Command::Abort(0)]].concat());
 }
 
 #[test]
@@ -168,7 +170,12 @@ fn cp12_one_key_press_closes_the_app_and_loses_the_input() {
 fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
     let mut ui = Ui::new(80, 24);
     for (command, sent) in [
-        ("/변경", vec![Command::Ask(Ask::Changes)]),
+        (
+            "/변경",
+            [Ask::Changes, Ask::Review(Review::Discarded)]
+                .map(Command::Ask)
+                .into(),
+        ),
         ("/sessions ", vec![Command::ListSessions]),
         ("/도움말", vec![]),
     ] {

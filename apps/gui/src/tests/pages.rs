@@ -2,7 +2,6 @@ use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_core::status::{Effort, Order, Report, Retry};
 
-use super::asked_for_the_diff;
 use super::*;
 
 #[test]
@@ -218,7 +217,7 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     ui.events(fixtures::prompt("더 고쳐 줘"));
     drop(ui.sent());
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), asked_for_the_diff());
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     ui.changes(&fixtures::large_diff(12, 3));
     assert!(ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");

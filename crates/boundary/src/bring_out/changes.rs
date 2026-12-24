@@ -200,8 +200,6 @@ impl Session {
             "-c",
             "core.abbrev=20",
             "diff",
-            // A moved file is one that is gone and one that is new: each can be discarded.
-            "--no-renames",
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
