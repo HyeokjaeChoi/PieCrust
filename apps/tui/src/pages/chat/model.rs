@@ -85,7 +85,7 @@ pub(crate) struct Chat {
 }
 
 /// The path behind `/첨부` or `/attach`, as a terminal writes a file that was dropped on it: in
-/// quotes, or with `\` before blanks.
+/// quotes, or with `\` before blanks. On Windows `\` separates folders, and a terminal quotes.
 fn attached_path(written: &str) -> Option<String> {
     let rest = written.strip_prefix("/첨부 ");
     let rest = rest.or_else(|| written.strip_prefix("/attach "))?.trim();
@@ -96,7 +96,7 @@ fn attached_path(written: &str) -> Option<String> {
         || {
             let mut escaped = false;
             let kept = rest.chars().filter(|c| {
-                escaped = !escaped && *c == '\\';
+                escaped = cfg!(unix) && !escaped && *c == '\\';
                 !escaped
             });
             kept.collect()
