@@ -12,8 +12,12 @@ const PI_CLI: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../packages/pi-extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
 );
-/// What `xcode-select` chose.
-const DEVELOPER_DIR: &str = "/var/db/xcode_select_link";
+/// What `xcode-select` chose, and where Linux has its tools.
+const DEVELOPER_DIR: &str = if cfg!(target_os = "macos") {
+    "/var/db/xcode_select_link"
+} else {
+    "/usr"
+};
 
 /// Finds the programs that a session needs. `helper` is `piecrust-inside` or a program that acts
 /// as it, `executables` is every other PieCrust program that takes part. An error says what the
@@ -55,6 +59,7 @@ pub fn environment() -> Result<UserEnvironment, String> {
     Ok(UserEnvironment {
         path: std::env::var_os("PATH").unwrap_or_default(),
         home: std::env::home_dir().ok_or("this user has no home directory")?,
+        config_home: std::env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()),
         language: std::env::var_os("LANG"),
     })
 }

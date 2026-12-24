@@ -147,6 +147,19 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends \
             libfontconfig1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers xvfb xauth
       - run: scripts/gate.sh full
+      # The oldest git that a session works with. That of a runner is always new.
+      - name: Bring commits out with git 2.34
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' }}
+        env:
+          CARGO_TARGET_DIR: target/gate
+        run: |
+          curl -fsSLo git.deb http://archive.ubuntu.com/ubuntu/pool/main/g/git/git_2.34.1-1ubuntu1_amd64.deb
+          echo "0a0bd5c85eafb688025d68e69f49919591b22abf8b7d608d7e64307714d361ca  git.deb" | sha256sum -c
+          sudo dpkg-deb -x git.deb /
+          test "$(/usr/bin/git version)" = 'git version 2.34.1'
+          # The diff says that it needs git 2.41.
+          cargo nextest run --locked -p piecrust-boundary -p piecrust-session \
+            -E 'test(/^cp04_/) - test(/^cp04_diff_/)'
       # Headless tests do not see a window that cannot open.
       - name: Open a real window once
         # Also when a test failed: this tells something else.
@@ -267,10 +280,95 @@ jobs:
           node scripts/spec-traces.mjs "$RUNNER_TEMP/traces" 1 1000
           TRACE_DIR=$RUNNER_TEMP/traces cargo nextest run -p piecrust-policy --locked recorded_run
 
+  # A stock Ubuntu, where a session must be refused with words that help.
+  sandbox-linux-restricted:
+    needs: changes
+    if: needs.changes.outputs.kind != 'docs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Without bwrap
+        run: |
+          test ! -e /usr/bin/bwrap
+          cargo test --locked -p piecrust-sandbox --test restricted
+      # The package alone. The AppArmor profile that lets bwrap work is in another one.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends bubblewrap
+      - name: With a bwrap that AppArmor blocks
+        run: |
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          if bwrap --unshare-user --unshare-net --ro-bind / / /usr/bin/true; then exit 1; fi
+          cargo test --locked -p piecrust-sandbox --test restricted
+
+  # WSL2 uses the Linux build. What is different there is the kernel and the way to Windows.
+  sandbox-wsl:
+    needs: changes
+    if: needs.changes.outputs.kind != 'docs'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      WSL_UTF8: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: wsl --install -d Ubuntu-26.04 --no-launch --web-download
+      # Outside /mnt/c, where a file has no owner and no mode.
+      - name: Prepare the distribution
+        run: |
+          wsl -d Ubuntu-26.04 -u root -- bash -eux -s <<'EOF'
+          test -d /run/WSL
+          apt-get update -qq </dev/null
+          apt-get install -y -qq --no-install-recommends bubblewrap ca-certificates curl gcc git libc6-dev python3 rustup xz-utils </dev/null
+          useradd -m -s /bin/bash dev
+          cp -r . /home/dev/piecrust
+          chown -R dev: /home/dev/piecrust
+          cd /opt
+          curl -fsSLo node.tar.xz https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
+          echo "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6  node.tar.xz" | sha256sum -c
+          mkdir node && tar -xJf node.tar.xz -C node --strip-components=1
+          node/bin/node node/bin/corepack enable
+          # As on a machine of a user: the drives of Windows belong to the default account.
+          printf '[user]\ndefault=dev\n' > /etc/wsl.conf
+          EOF
+          wsl --terminate Ubuntu-26.04
+      # In CI the suite fails where it would be skipped elsewhere.
+      - name: Run the escape suite and whole sessions
+        run: |
+          wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
+          cd ~/piecrust
+          export PATH="/opt/node/bin:$PATH"
+          COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile --prod </dev/null
+          # One at a time: a test that stops everything it has started may not meet another.
+          CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -p piecrust-boundary -p piecrust-session -- --test-threads=1 </dev/null
+          EOF
+      # The rest of their tests see nothing of WSL. The step above has built the other programs.
+      # WSLg shows the window to a user of Windows, and nothing is installed for it above.
+      - name: Run both UIs with whole sessions and open a real window once
+        run: |
+          wsl -d Ubuntu-26.04 -u dev -- bash -eux -s <<'EOF'
+          cd ~/piecrust
+          export CI=1 PATH="/opt/node/bin:$PATH"
+          cargo test --locked -p piecrust-tui --test real -- --test-threads=1 </dev/null
+          cargo test --locked -p piecrust-gui --lib -- --test-threads=1 tests::real </dev/null
+          cargo build --locked -p piecrust-gui --example gui-replay </dev/null
+          node scripts/open-window.mjs target/debug/examples/gui-replay </dev/null
+          EOF
+      - name: Start a session as root
+        run: |
+          wsl -d Ubuntu-26.04 -u root -- bash -eux -s <<'EOF'
+          cd /home/dev/piecrust/crates/sandbox
+          suite=$(find ../../target/debug -path '*/out/linux-*' -type f -executable)
+          CI=1 "$suite" --exact cp04::cp04_secret_of_the_system_is_read_by_a_session_of_root </dev/null
+          EOF
+
   # The only required check. It must need every other job; check-repo-rules.sh compares the lists.
   ci-required:
     if: always()
-    needs: [changes, repo-rules, rust, deps, harness, mutation-critical, spec]
+    needs: [changes, repo-rules, rust, sandbox-linux-restricted, sandbox-wsl, deps, harness, mutation-critical, spec]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -283,5 +381,6 @@ jobs:
             (.changes.result == "success" and .changes.outputs.kind == "docs") as $docs
             | all(to_entries[];
                 .value.result == "success"
-                or ($docs and .value.result == "skipped" and (.key == "rust" or .key == "deps")))
+                or ($docs and .value.result == "skipped"
+                    and (.key | IN("rust", "sandbox-linux-restricted", "sandbox-wsl", "deps"))))
           ' <<<"$NEEDS"

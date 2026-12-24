@@ -21,6 +21,7 @@ pub(crate) fn focus(tx: &mut Tx) {
 
 pub(crate) fn view<S: 'static>(
     page: &Page,
+    chosen: Option<&Text>,
     k: &Kit,
     port: Port<S, Page>,
     covers: Option<f32>,
@@ -37,7 +38,7 @@ pub(crate) fn view<S: 'static>(
         None => vec![note("실행 환경을 읽는 중입니다")],
         Some(Err(why)) => vec![note(why.as_str())],
         Some(Ok(environment)) => {
-            let sections = environment.sections();
+            let sections = environment.sections(chosen);
             sections.iter().map(|part| section(part, k)).collect()
         }
     };

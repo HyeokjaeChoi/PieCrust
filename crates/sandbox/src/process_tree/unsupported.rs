@@ -1,4 +1,4 @@
-//! Linux and Windows until M4: no host command starts.
+//! Windows: no host command starts.
 
 use std::convert::Infallible;
 use std::io;
