@@ -113,7 +113,7 @@ fn names(files: &[Changed]) -> Vec<&str> {
 
 /// One line of a new file reads as the diff of two others. They are not in the diff, and a UI that
 /// takes them for changed gets nothing thrown away.
-pub(crate) fn cp04_discard_changes_a_file_that_no_diff_names() -> Tried {
+pub(crate) fn cp04_diff_discard_changes_a_file_that_no_diff_names() -> Tried {
     let root = Root::new()?;
     let home = Home::with_git(&root, [done()])?;
     let read = |name: &str| fs::read_to_string(home.place.path(&format!("ws/{name}")));
@@ -232,7 +232,7 @@ pub(crate) fn cp04_discard_changes_a_file_that_no_diff_names() -> Tried {
 }
 
 /// Below a line as long as a screen takes, the hunk of the next file is not one of this file.
-pub(crate) fn cp04_discard_of_a_hunk_changes_lines_of_another_file() -> Tried {
+pub(crate) fn cp04_diff_discard_of_a_hunk_changes_lines_of_another_file() -> Tried {
     let root = Root::new()?;
     let home = Home::with_git(&root, [done()])?;
     let read = |name: &str| fs::read_to_string(home.place.path(&format!("ws/{name}")));
@@ -257,7 +257,7 @@ pub(crate) fn cp04_discard_of_a_hunk_changes_lines_of_another_file() -> Tried {
 }
 
 /// The names of two files differ by what no screen shows.
-pub(crate) fn cp04_discard_of_a_new_file_takes_its_look_alike() -> Tried {
+pub(crate) fn cp04_diff_discard_of_a_new_file_takes_its_look_alike() -> Tried {
     let root = Root::new()?;
     let home = Home::with_git(&root, [done()])?;
     let there = |name: &str| home.place.path(&format!("ws/{name}")).exists();
