@@ -104,9 +104,8 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
     assert!(ui.shows("바뀐 것이 없습니다") && !ui.shows(".gitignore"));
     // A session that hides its only new file does not look like one that changed nothing.
     let hides = Changes {
-        diff: Text::new(""),
-        cut: None,
         hidden: Some(1),
+        ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
     assert!(ui.shows("새 파일이나 폴더: 1개"));
@@ -119,9 +118,9 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
     ui.update(Update::Found(
         Ask::Changes,
         Found::Changes(Ok(Changes {
-            diff: Text::new(&fixtures::large_diff(1, 3)),
             cut: Some(Text::new("너무 깁니다. 여기까지만")),
             hidden: None,
+            ..fixtures::changes(&fixtures::large_diff(1, 3))
         })),
     ));
     assert!(ui.shows("너무 깁니다. 여기까지만") && ui.shows(Changes::LEFT_OUT));

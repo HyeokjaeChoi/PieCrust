@@ -49,7 +49,7 @@ pub fn inside() -> ExitCode {
         (Some("read"), Some((what, paths))) => reader::read(what, paths)
             .unwrap_or(Ok(complain(USAGE)))
             .unwrap_or(ExitCode::FAILURE),
-        (Some("put"), None) => writer::write().unwrap_or(ExitCode::FAILURE),
+        (Some("put"), None) => writer::write(&[]).unwrap_or(ExitCode::FAILURE),
         (Some("host"), Some((program, rest))) => match rest.split_first() {
             Some((name, arguments)) => host(os::lifeline_with_answer(), program, name, arguments),
             None => complain(USAGE),

@@ -7,12 +7,13 @@ use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wro
 use piecrust_client::jobs::{Commands, Job, NOTE, State};
 use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
 use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
 };
-use piecrust_protocol::{Environment, SessionId};
+use piecrust_protocol::{Changes, Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 3] {
@@ -317,6 +318,17 @@ pub fn large_diff(files: usize, lines: usize) -> String {
         diff += &format!("-짧은 끝 {file}\n+{}끝{file}\n", "긴 줄 ".repeat(2000));
     }
     diff
+}
+
+/// What a UI gets when git writes this.
+pub fn changes(diff: &str) -> Changes {
+    let (diff, paths) = shown(diff.as_bytes());
+    Changes {
+        diff,
+        paths,
+        cut: None,
+        hidden: Some(0),
+    }
 }
 
 /// A commit in every place, pushes with every result, and commits that an earlier session kept.

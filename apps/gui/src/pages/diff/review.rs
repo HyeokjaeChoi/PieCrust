@@ -29,7 +29,7 @@ pub(super) struct Writing {
     hunk: usize,
     from: usize,
     to: usize,
-    /// The file and the line of the view that the field is under.
+    /// The file and its line that the field is under.
     under: (usize, LineRef),
 }
 
@@ -49,20 +49,6 @@ impl Diff {
         }
     }
 
-    /// Where a file of the diff is in the view.
-    fn view_of(&self, path: &str) -> Option<usize> {
-        self.state
-            .files()
-            .iter()
-            .position(|file| file.path() == path)
-    }
-
-    /// Where a file of the view is in the diff.
-    pub(super) fn file_of(&self, view: usize) -> Option<usize> {
-        let name = self.state.files().get(view)?.path();
-        self.review.files.iter().position(|file| file.name == name)
-    }
-
     /// Puts below their lines: the comments, the field for one, and what a hunk offers.
     fn annotate(&mut self) {
         let mut below = Vec::new();
@@ -72,9 +58,11 @@ impl Diff {
             } else {
                 Side::New
             };
-            if let Some(view) = self.view_of(&comment.path).filter(|_| !comment.gone) {
+            let mut files = self.review.files.iter();
+            let file = files.position(|file| file.name == comment.path);
+            if let Some(file) = file.filter(|_| !comment.gone) {
                 let at = LineRef::new(side, comment.lines.1);
-                below.push(Annotation::new(view, at, format!("c {number}")));
+                below.push(Annotation::new(file, at, format!("c {number}")));
             }
         }
         if let Some(writing) = &self.review.writing {
@@ -82,9 +70,6 @@ impl Diff {
             below.push(Annotation::new(view, at, "w"));
         }
         for (at, file) in self.review.files.iter().enumerate() {
-            let Some(view) = self.view_of(&file.name) else {
-                continue;
-            };
             for (hunk, part) in file.hunks.iter().enumerate() {
                 let Some(last) = part.lines.last() else {
                     continue;
@@ -94,7 +79,7 @@ impl Diff {
                 } else {
                     LineRef::new(Side::Old, last.old)
                 };
-                below.push(Annotation::new(view, under, format!("h {at} {hunk}")));
+                below.push(Annotation::new(at, under, format!("h {at} {hunk}")));
             }
         }
         self.state.set_annotations(below);
@@ -103,8 +88,8 @@ impl Diff {
     /// Returns whether there is a field to write into now.
     pub(super) fn write(&mut self, range: LineRange) -> bool {
         self.review.problem = None;
-        let found = self.file_of(range.file).and_then(|at| {
-            let file = self.review.files.get(at)?.clone();
+        let found = self.review.files.get(range.file).and_then(|file| {
+            let file = file.clone();
             let line = |at: LineRef| file.find(at.side == Side::Old, at.line);
             let (hunk, from) = line(range.start)?;
             // A comment stays within a hunk.

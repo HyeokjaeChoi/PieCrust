@@ -43,8 +43,33 @@ fn cp12_gui_discard_names_another_file_or_cannot_be_undone() {
     // The workspace is another one now.
     let again = ui.sent();
     assert!(again.contains(&Command::Ask(Ask::Changes)), "{again:?}");
-    ui.click("button", "버린 것 되돌리기: a.rs");
+    ui.click("button", "버린 내용 되돌리기: a.rs");
     assert_eq!(asked(ui.sent()), Review::Undo(7));
+}
+
+/// Below a line as long as a screen takes, and a name that differs by what no screen shows.
+#[test]
+fn cp12_gui_discard_below_a_long_line_names_the_next_file() {
+    let mut ui = Ui::new(WIDE);
+    ui.click("button", "바뀐 내용");
+    let file = |name: &str, first: &str| {
+        format!(
+            "diff --git a/{name} b/{name}\nindex 1111111..2222222 100644\n--- a/{name}\n\
+             +++ b/{name}\n@@ -1,2 +1,2 @@\n {first}\n-old\n+new\n"
+        )
+    };
+    for long in [4095, 9000] {
+        let diff = file("a b", &"x".repeat(long)) + &file("a\u{a0}b", "y") + &file("c", "z");
+        ui.changes(&diff);
+        drop(ui.sent());
+        for (shown, path) in [("a b", "a b"), ("a\\u{a0}b", "a\u{a0}b"), ("c", "c")] {
+            ui.click("button", &format!("{shown}의 바뀐 것 모두 버리기"));
+            let Review::Discard(discard) = asked(ui.sent()) else {
+                panic!("not a discard")
+            };
+            assert_eq!(discard.path.as_str(), path);
+        }
+    }
 }
 
 #[test]
