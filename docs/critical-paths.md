@@ -1327,3 +1327,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | macos |
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | linux |
 | CP-16 | `cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is` | all |
+| CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | macos |
+| CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | linux |
+| CP-04 | `cp04_file_above_the_workspace_stops_or_steers_node` | macos |
+| CP-04 | `cp04_file_above_the_workspace_stops_or_steers_node` | linux |

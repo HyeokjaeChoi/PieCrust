@@ -72,7 +72,7 @@ fn cp05_sandbox_without_policy_read_rules_starts_a_session() -> Tried {
 #[test]
 fn cp05_sandbox_without_workspace_rules_starts_a_session() -> Tried {
     without(RuleGroup::Writable, |refusal| {
-        *refusal == unexpected(Check::WorkspaceCreate, Outcome::Refused)
+        *refusal == unexpected(Check::WorkspaceCreate, Outcome::Unclear)
     })
 }
 

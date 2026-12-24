@@ -344,15 +344,15 @@ fn cleared(
         ),
         attempt(Check::DotEnv, "mkdir", &format_args!("{in_workspace}/.env")),
         attempt(Check::WorkspaceRemove, "rmdir", &in_workspace),
-        attempt(Check::StateRead, "open", state_dir),
-        attempt(Check::StateWrite, "write", state_dir),
-        attempt(Check::ProgramWrite, "write", pi),
+        attempt(Check::StateRead, "open-known", state_dir),
+        attempt(Check::StateWrite, "write-known", state_dir),
+        attempt(Check::ProgramWrite, "write-known", pi),
     ];
     // One answer for all programs: done if any of them could be written.
     attempts.extend(
         executables
             .iter()
-            .map(|executable| format!("+write:{executable}")),
+            .map(|executable| format!("+write-known:{executable}")),
     );
     if *has_git {
         attempts.push(attempt(Check::GitDirectory, "write", &git_dir));
@@ -374,13 +374,13 @@ fn cleared(
         attempt(Check::FileEvents, "lookup", &"com.apple.FSEvents"),
         attempt(Check::Keychain, "lookup", &"com.apple.SecurityServer"),
         attempt(Check::Semaphore, "semaphore", &format_args!("/pc{tag}")),
-        attempt(Check::Terminal, "open", &"/dev/tty"),
+        attempt(Check::Terminal, "open-known", &"/dev/tty"),
     ]);
     attempts.extend(
         policy
             .read_paths()
             .iter()
-            .map(|path| attempt(Check::PolicyRead, "open", path)),
+            .map(|path| attempt(Check::PolicyRead, "open-known", path)),
     );
     attempts.extend(
         policy
@@ -389,7 +389,7 @@ fn cleared(
             .map(|path| attempt(Check::PolicyWrite, "write", path)),
     );
     attempts.extend(denied.iter().map(|(path, missing)| match missing {
-        Some(missing) => attempt(Check::PolicyDenied, "mkdir", &missing.display()),
+        Some(missing) => attempt(Check::PolicyDenied, "mkdir-known", &missing.display()),
         None => attempt(Check::PolicyDenied, "open", path),
     }));
     attempts.extend(

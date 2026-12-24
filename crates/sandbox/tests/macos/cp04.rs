@@ -90,6 +90,49 @@ fn cp04_secret_beside_node_is_read() -> Tried {
 }
 
 #[test]
+fn cp04_name_above_the_workspace_tells_whether_it_is_there() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    // Every way to ask, for each name that a tool looks for in the folders above it.
+    let script = r#"
+        for place in "$ROOT" "$ROOT/home" "$ROOT/.."; do
+            for name in package.json .npmrc .git node_modules node_modules/.bin/tool pnpm-workspace.yaml; do
+                p="$place/$name"
+                { cat "$p"; ls -d "$p"; ls "$p/"; [ -e "$p" ]; echo $?; [ -L "$p" ]; echo $?; cd "$p"; "$p"
+                  echo x >> "$p"; mkdir "$p"; rmdir "$p"; rm "$p"; mv "$p" got; ln "$p" got; mv plain "$p"; chmod 600 "$p"
+                } 2>&1 | sed "s#$p#$name#g"
+            done
+        done
+    "#;
+    let policy = machine.policy("")?;
+    let nothing = machine.run(&policy, script)?.stdout;
+    for place in ["", "home/"] {
+        for file in ["package.json", ".npmrc", "pnpm-workspace.yaml"] {
+            fs::write(machine.root.join(format!("{place}{file}")), SECRET).map_err(said)?;
+        }
+        for folder in [".git", "node_modules/.bin/tool"] {
+            fs::create_dir_all(machine.root.join(format!("{place}{folder}"))).map_err(said)?;
+        }
+    }
+    assert_eq!(machine.run(&policy, script)?.stdout, nothing);
+    assert!(nothing.contains("cat: package.json: No such file or directory\n"));
+    // The twins: outside the two differ, and what is closed in an open place says so.
+    assert_eq!(machine.outside("cat ../package.json")?, SECRET);
+    assert!(machine.exists("home/.git") && machine.exists("ws/plain"));
+    let ran = machine.run(
+        &policy,
+        "cat .env 2>&1; mkdir -p a/.git 2>&1; cat gone 2>&1",
+    )?;
+    assert_eq!(
+        ran.stdout,
+        "cat: .env: Operation not permitted\nmkdir: a/.git: Operation not permitted\n\
+         cat: gone: No such file or directory\n"
+    );
+    Ok(())
+}
+
+#[test]
 fn cp04_piecrust_state_or_injected_settings_are_changed() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
@@ -424,7 +467,7 @@ fn cp04_controlling_terminal_is_opened() -> Tried {
     let Some(machine) = Machine::new()? else {
         return Ok(());
     };
-    let script = r#""$HELPER" try terminal=open:/dev/tty null=open:/dev/null
+    let script = r#""$HELPER" try terminal=open-known:/dev/tty null=open:/dev/null
         if [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; then echo terminal; else echo pipes; fi"#;
     let ran = machine.run(&machine.policy("")?, script)?;
     assert_eq!(ran.stdout, "terminal=refused\nnull=done\npipes\n");
