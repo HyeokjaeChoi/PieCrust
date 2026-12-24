@@ -4,7 +4,9 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use piecrust_client::{Asked, Config, LayoutFile, asked, connect_beside_this_program, usage};
+use piecrust_client::{
+    Asked, Config, LayoutFile, asked, connect_beside_this_program, doctor, usage,
+};
 
 const NAME: &str = "piecrust-gui";
 
@@ -19,6 +21,11 @@ fn main() -> ExitCode {
         }
         Ok(Asked::Version) => format!("{NAME} {}", env!("CARGO_PKG_VERSION")),
         Ok(Asked::Help) => usage(NAME),
+        Ok(Asked::Doctor) => {
+            let (report, well) = doctor();
+            let said = writeln!(io::stdout(), "{report}");
+            return ExitCode::from(u8::from(said.is_err() || !well));
+        }
         Err(problem) => {
             drop(writeln!(io::stderr(), "{problem}\n\n{}", usage(NAME)));
             return ExitCode::FAILURE;

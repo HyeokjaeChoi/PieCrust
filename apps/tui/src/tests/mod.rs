@@ -13,6 +13,7 @@ mod other_pages;
 mod redraw;
 mod review;
 mod sessions;
+mod settings;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::{Command, Open, Update};

@@ -765,7 +765,7 @@ impl Host {
 
 /// Whether this version of git does all that is asked of it here. `update-ref --stdin` answers at
 /// once since 2.34, and [`Host::hold`] waits for the answer. `GIT_CONFIG_GLOBAL` is from 2.32.
-fn new_enough(version: &str) -> bool {
+pub(crate) fn new_enough(version: &str) -> bool {
     let number = |text: &str| text.parse::<u32>().ok();
     let mut numbers = version
         .strip_prefix("git version ")

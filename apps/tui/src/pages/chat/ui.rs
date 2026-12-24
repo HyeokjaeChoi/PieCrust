@@ -15,7 +15,7 @@ use super::model::{Chat, draft_width};
 use crate::shared::aim;
 use crate::shared::keys::Key;
 use crate::shared::text::{
-    indent, mark, paint, paint_clipped, paint_right, paint_rule, paint_wrapped, row,
+    indent, mark, paint, paint_clipped, paint_right, paint_rule, paint_wrapped, row, width,
 };
 use crate::shared::{keys, theme};
 
@@ -28,6 +28,8 @@ pub(crate) struct About<'a> {
     pub(crate) input: Option<&'a str>,
     /// How long the work has gone on, if that is known.
     pub(crate) seconds: Option<u64>,
+    /// At the right end of the line over the input.
+    pub(crate) status: &'a str,
 }
 
 impl Chat {
@@ -100,7 +102,7 @@ impl Chat {
         if let Some(words) = &aim {
             aim::draw(buffer, row(area, above_aim), words);
         }
-        self.draw_divider(buffer, row(area, above), session, about.seconds);
+        self.draw_divider(buffer, row(area, above), session, about);
         let space = Rect {
             height: u16::try_from(above_aim).unwrap_or(area.height),
             ..area
@@ -124,7 +126,7 @@ impl Chat {
                 Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
                 Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
                 Turn::Stopping => "멈추는 중입니다",
-                Turn::Ended => "끝난 세션입니다. Ctrl+S에서 고르면 이어집니다",
+                Turn::Ended => "끝난 세션입니다. /세션에서 고르면 이어집니다",
             });
             let place = indent(input(0), theme::INDENT);
             paint_clipped(buffer, place, hint, theme::QUIET);
@@ -193,8 +195,9 @@ impl Chat {
         buffer: &mut Buffer,
         area: Rect,
         session: &Session,
-        seconds: Option<u64>,
+        about: &About,
     ) {
+        let seconds = about.seconds;
         paint_rule(buffer, area);
         let work = session.status().work();
         let (state, style) = match session.turn() {
@@ -236,6 +239,17 @@ impl Chat {
         ] {
             if !note.is_empty() {
                 x = paint(buffer, indent(area, x + 2 - area.x), &note, theme::ACCENT);
+            }
+        }
+        // Only where it leaves the rest alone.
+        if !about.status.is_empty() {
+            let words = format!(" {} ", about.status);
+            if width(&words) < usize::from(area.right().saturating_sub(x)) {
+                let end = Rect {
+                    width: area.width - 1,
+                    ..area
+                };
+                paint_right(buffer, end, &words);
             }
         }
     }

@@ -86,7 +86,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 use news::News;
 pub use programs::{environment, programs};
 #[cfg(unix)]
-pub use serve::run;
+pub use serve::{doctor, run};
 pub use stop::told_to_stop;
 pub use turn::one_turn;
 use uis::Served;

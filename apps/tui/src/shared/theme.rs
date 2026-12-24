@@ -1,9 +1,11 @@
 //! Every colour, sign and distance. Only the 16 colours that a terminal theme defines, on short
-//! words and signs, and never a meaning that the words do not give as well.
+//! words and signs, and never a meaning that the words do not give as well. If the user chose
+//! light or dark, [`of`] paints those over with colours of its own.
 //!
 //! The first [`INDENT`] columns belong to PieCrust: text from the session starts behind them, so
 //! it cannot pass for a mark of ours.
 
+use piecrust_client::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 
@@ -80,5 +82,99 @@ pub(crate) const COMMAND: u16 = 16;
 pub(crate) fn without_colour(buffer: &mut Buffer) {
     for cell in &mut buffer.content {
         (cell.fg, cell.bg) = (Color::Reset, Color::Reset);
+    }
+}
+
+/// Of the 256 colours of a terminal, those above the first 16, which every theme of a terminal
+/// leaves alone.
+struct Palette {
+    ground: u8,
+    text: u8,
+    quiet: u8,
+    accent: u8,
+    good: u8,
+    bad: u8,
+}
+
+const LIGHT: Palette = Palette {
+    ground: 231,
+    text: 234,
+    quiet: 241,
+    accent: 24,
+    good: 22,
+    bad: 124,
+};
+const DARK: Palette = Palette {
+    ground: 234,
+    text: 253,
+    quiet: 246,
+    accent: 80,
+    good: 114,
+    bad: 210,
+};
+
+/// Paints every cell in the colours of the theme that the user chose. Dim becomes a colour, as
+/// terminals dim it too far on a light ground.
+pub(crate) fn of(buffer: &mut Buffer, theme: Theme) {
+    let palette = match theme {
+        Theme::System => return,
+        Theme::Light => LIGHT,
+        Theme::Dark => DARK,
+    };
+    for cell in &mut buffer.content {
+        let dim = cell.modifier.contains(Modifier::DIM);
+        cell.modifier.remove(Modifier::DIM);
+        let colour = match cell.fg {
+            Color::Cyan => palette.accent,
+            Color::Green => palette.good,
+            Color::Red => palette.bad,
+            _ if dim => palette.quiet,
+            _ => palette.text,
+        };
+        (cell.fg, cell.bg) = (Color::Indexed(colour), Color::Indexed(palette.ground));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of a colour of the cube or of the grays, as WCAG 2 weighs it.
+    fn luminance(index: u8) -> f64 {
+        let channels = match index {
+            232.. => [8 + 10 * u32::from(index - 232); 3],
+            _ => {
+                let at = u32::from(index - 16);
+                [at / 36, at / 6 % 6, at % 6].map(|step| if step == 0 { 0 } else { 55 + 40 * step })
+            }
+        };
+        let linear = channels.map(|channel| {
+            let part = f64::from(channel) / 255.0;
+            if part <= 0.040_45 {
+                part / 12.92
+            } else {
+                ((part + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+
+    #[test]
+    fn cp12_words_of_a_chosen_theme_cannot_be_read() {
+        for palette in [LIGHT, DARK] {
+            let ground = luminance(palette.ground);
+            let words = [
+                palette.text,
+                palette.quiet,
+                palette.accent,
+                palette.good,
+                palette.bad,
+            ];
+            for colour in words {
+                let (a, b) = (luminance(colour), ground);
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 4.5, "{colour} on {}: {contrast}", palette.ground);
+            }
+        }
     }
 }

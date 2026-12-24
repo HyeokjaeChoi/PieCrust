@@ -285,7 +285,7 @@ impl Chat {
                 Reply::Send(Command::Submit(self.draft.text().to_owned()))
             }
             Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
-            Turn::Ended => Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다"),
+            Turn::Ended => Reply::Say("끝난 세션입니다. /세션에서 고르면 이어집니다"),
         }
     }
 

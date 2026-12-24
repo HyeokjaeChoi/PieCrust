@@ -53,34 +53,43 @@ mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+mod notice;
 #[cfg(unix)]
 mod reach;
 mod reviewing;
+mod settings;
 #[cfg(unix)]
 mod shell;
+mod shortcuts;
 pub mod slash;
 mod tree;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, here, usage};
+pub use asked::{Asked, asked, doctor, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
 pub use layout::LayoutFile;
+#[cfg(unix)]
+pub use link::diagnose;
+pub use notice::{Notice, Watch};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
     jobs, review,
 };
+pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 pub use reviewing::{
     Changed, Comment, Comments, Line as DiffLine, Part as DiffPart, Seen, read as read_diff,
 };
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
+pub use settings::{StatusPart, Settings, SettingsFile, Theme};
+pub use shortcuts::{Action, bound, rebind};
 
 /// What a UI says while a session opens: why that can take as long as the user does.
 pub const OPENING: &str = if cfg!(target_os = "macos") {
@@ -174,6 +183,8 @@ pub enum Update {
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.
     Kept(Kept, KeptAnswer),
+    /// The answer to [`Command::Diagnose`].
+    Diagnosis(Vec<Check>),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
     /// ends that process with everything that runs in it, and continues in a new one.
     OtherBuild,
@@ -217,6 +228,9 @@ pub enum Command {
     Kept(Kept),
     /// Leaves this session and shows another one. If that fails, this one stays.
     Open(Open),
+    /// Looks what would stop a session in this folder, without a key being read.
+    /// [`Update::Diagnosis`] answers, and the link goes on meanwhile.
+    Diagnose(String),
 }
 
 /// For any thread: `try_send` never waits. A command that does not fit, or comes after the link has
@@ -257,6 +271,12 @@ pub fn connect_beside_this_program(open: Option<Open>) -> Link {
 
 #[cfg(unix)]
 use link::start;
+
+/// Refuses: this system has no sandbox, and so nothing to look at.
+#[cfg(not(unix))]
+pub fn diagnose(_: &Config, _: &std::path::Path) -> Vec<Check> {
+    Vec::new()
+}
 
 /// Refuses: this system has no sandbox, and so no session process.
 #[cfg(not(unix))]

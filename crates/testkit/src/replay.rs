@@ -11,7 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::{
-    Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, Update,
+    Ask, Changes, Check, Command, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
+    SessionEntry, Update,
 };
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
@@ -308,6 +309,7 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
@@ -520,4 +522,25 @@ fn sessions() -> Vec<SessionEntry> {
         )
     };
     (1..).zip(entries).map(entry).collect()
+}
+
+/// A made-up diagnosis with something of each kind.
+pub fn checks() -> Vec<Check> {
+    let check = |name: &str, health, said: &str, fix: Option<&str>| Check {
+        name: Text::new(name),
+        health,
+        said: Text::new(said),
+        fix: fix.map(Text::new),
+    };
+    vec![
+        check("PieCrust", Health::Ok, "0.0.0 · macos aarch64", None),
+        check("git", Health::Warn, "git version 2.30.1", Some("xcode-select --install")),
+        check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
+        check(
+            "LLM key",
+            Health::Fail,
+            "없습니다",
+            Some("이 명령으로 넣으세요: security add-generic-password -s PieCrust"),
+        ),
+    ]
 }
