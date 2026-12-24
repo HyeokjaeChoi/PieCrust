@@ -139,7 +139,7 @@ impl Files {
             if by_keys {
                 strokes(&composed(text))
             } else {
-                text.to_lowercase()
+                composed(text).to_lowercase()
             }
         };
         let typed = form(typed);
@@ -216,6 +216,7 @@ mod tests {
                 "src/domain.rs",
                 "src/main.rs",
                 "문서",
+                "\u{1100}\u{1161}",
             ]),
             ..Files::default()
         };
@@ -238,6 +239,9 @@ mod tests {
             assert_eq!(found(typed, 9), ["문서"], "{typed}");
         }
         assert_eq!(found("뭇", 9), [""; 0]);
+        // On a disk that keeps the parts of a letter, its name is still the parts.
+        let parts = FilePath::new("\u{1100}\u{1161}").unwrap();
+        assert_eq!(found("가", 9), [parts.as_str()]);
         assert_eq!(found(" ", 9), [""; 0]);
         assert_eq!(found("nothing", 9), [""; 0]);
     }

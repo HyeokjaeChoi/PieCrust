@@ -456,11 +456,14 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
 }
 
-/// A folder of its own with a picture of one black pixel and a text.
-fn to_attach(name: &str) -> PathBuf {
-    const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
+/// One black pixel.
+const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
         \x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\
         \xb4\x00\x00\x00\x00IEND\xae\x42\x60\x82";
+
+/// A folder of its own with a picture of one black pixel and a text.
+#[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
+fn to_attach(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("piecrust-gui-{}-{name}", std::process::id()));
     drop(std::fs::remove_dir_all(&folder));
     std::fs::create_dir_all(&folder).unwrap();
@@ -468,6 +471,11 @@ fn to_attach(name: &str) -> PathBuf {
     std::fs::write(folder.join("note.txt"), "a note").unwrap();
     std::fs::write(folder.join("server.pem"), "a key").unwrap();
     folder
+}
+
+#[expect(clippy::disallowed_methods, reason = "what the test prepared")]
+fn remove(folder: PathBuf) {
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 fn drops(ui: &mut Ui, files: &[PathBuf]) {
@@ -521,7 +529,7 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     assert!(!ui.shows("note.txt · 6 B"));
     ui.update(Update::Returned(String::new()));
     assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
-    std::fs::remove_dir_all(folder).unwrap();
+    remove(folder);
 }
 
 #[test]
@@ -537,13 +545,13 @@ fn cp06_gui_secret_is_sent_without_a_second_yes() {
     ui.press(Key::Enter);
     let sent = ui.sent();
     assert_eq!(attached_names(&sent[0]), ["server.pem"]);
-    std::fs::remove_dir_all(folder).unwrap();
+    remove(folder);
 }
 
 #[test]
 fn cp12_gui_pasted_image_or_file_is_lost() {
     let folder = to_attach("pasted");
-    let png = std::fs::read(folder.join("shot.png")).unwrap();
+    let png = PIXEL.to_vec();
     let mut ui = Ui::new(USUAL);
     let clipboard = clipboard::memory();
     ui.window.use_clipboard(&clipboard);
@@ -560,7 +568,7 @@ fn cp12_gui_pasted_image_or_file_is_lost() {
         matches!(&sent[..], [Command::Attach { text, .. }] if text == "붙인 글"),
         "{sent:?}"
     );
-    std::fs::remove_dir_all(folder).unwrap();
+    remove(folder);
 }
 
 #[test]

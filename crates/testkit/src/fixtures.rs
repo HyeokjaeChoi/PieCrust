@@ -277,6 +277,7 @@ pub fn git() -> Git {
         id: id(number),
         ours,
         stash,
+        warning: None,
         wrote,
     };
     let push = |number, branch: &str, ended| Push {
@@ -332,12 +333,15 @@ pub fn git() -> Git {
         cut: None,
         stuck: None,
         kept: vec![
-            kept(
-                0xd5,
-                true,
-                false,
-                wrote("다른 방법을 시험한다", 4, &["src/lexer.rs"]),
-            ),
+            Kept {
+                warning: Some(Text::new("가져오면 세션에 닫힌 파일을 바꿉니다: \".env\"")),
+                ..kept(
+                    0xd5,
+                    true,
+                    false,
+                    wrote("다른 방법을 시험한다", 4, &[".env", "src/lexer.rs"]),
+                )
+            },
             kept(
                 0x91,
                 false,
@@ -416,6 +420,7 @@ pub fn environment() -> Environment {
         programs: [("node", "24.22.1"), ("pi", "1.10.0"), ("git", "2.54.0")]
             .map(|(name, version)| (Text::new(name), Text::new(version)))
             .to_vec(),
+        models: texts(&["claude-sonnet-5-5"]),
     }
 }
 

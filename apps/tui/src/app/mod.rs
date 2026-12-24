@@ -13,8 +13,8 @@ use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Picked, pick};
 use piecrust_client::{
-    Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Open, SessionEntry, SessionId, State,
-    Update,
+    Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
+    State, Update,
 };
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
@@ -633,8 +633,8 @@ impl App {
             self.chat.tray.clear();
             return self.chat.clear_draft();
         }
-        let path = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-            (Some(rest), Some(home)) => Path::new(&home).join(rest),
+        let path = match (path.strip_prefix("~/"), std::env::home_dir()) {
+            (Some(rest), Some(home)) => home.join(rest),
             _ => PathBuf::from(path),
         };
         match pick(&path, Path::new(self.workspace.as_str())) {
@@ -877,7 +877,7 @@ impl App {
         match self.link() {
             State::Opening => (
                 "세션을 여는 중입니다",
-                "macOS가 키체인 접근을 물을 수 있습니다.",
+                OPENING,
                 Some("세션이 열리면 보낼 수 있습니다"),
             ),
             State::Choosing => (

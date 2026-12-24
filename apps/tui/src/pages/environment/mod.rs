@@ -27,14 +27,14 @@ struct Page {
 }
 
 impl Page {
-    fn lines(&self) -> Vec<(String, Style)> {
+    fn lines(&self, chosen: Option<&Text>) -> Vec<(String, Style)> {
         let environment = match &self.found {
             None => return vec![("실행 환경을 읽는 중입니다".into(), theme::QUIET)],
             Some(Err(why)) => return vec![(why.as_str().into(), theme::PLAIN)],
             Some(Ok(environment)) => environment,
         };
         let mut lines = Vec::new();
-        for section in environment.sections() {
+        for section in environment.sections(chosen) {
             lines.push((section.title.into(), theme::STRONG));
             if section.lines.is_empty() {
                 lines.push(("없음".into(), theme::PLAIN));
@@ -75,9 +75,10 @@ impl Overlay for Page {
         self.scroll.key(key)
     }
 
-    fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
+    fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
         let area = indent(area, theme::INDENT);
-        let lines = self.lines();
+        let chosen = session.status().model.as_ref().map(|model| &model.id);
+        let lines = self.lines(chosen);
         let mut rows = Vec::new();
         for (line, style) in &lines {
             wrap(line, 0, area.width.into(), |start, end| {

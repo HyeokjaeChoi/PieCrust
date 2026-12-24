@@ -1,4 +1,4 @@
-//! Linux and Windows until their sandboxes exist: the same names, and every start refuses.
+//! Windows until its sandbox exists: the same names, and every start refuses.
 
 use std::convert::Infallible;
 use std::io;
@@ -20,11 +20,9 @@ use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings,
 use crate::{Commits, Files};
 
 /// Never made on this system.
-#[cfg(not(unix))]
 #[derive(Debug, Clone)]
 pub struct Commits(Infallible);
 
-#[cfg(not(unix))]
 impl Commits {
     pub fn bring_out(&self) -> Result<Vec<Brought>, NotBrought> {
         match self.0 {}
@@ -108,12 +106,12 @@ pub fn harden() -> Result<(), Refusal> {
 }
 
 /// Refuses: this system has no sandbox yet, so nothing needs the key.
-pub fn llm_key() -> Result<SecretString, Refusal> {
+pub fn llm_key(_kept: &std::path::Path) -> Result<SecretString, Refusal> {
     Err(unsupported())
 }
 
 /// Refuses: this system has no sandbox yet, so nothing needs the token.
-pub fn git_token() -> Result<Option<SecretString>, String> {
+pub fn git_token(_kept: &std::path::Path) -> Result<Option<SecretString>, String> {
     Err(unsupported().to_string())
 }
 

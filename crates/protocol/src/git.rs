@@ -105,7 +105,7 @@ pub struct Commit {
 pub enum Place {
     /// On the user's branch.
     Branch,
-    /// Under a ref of `PieCrust`, for this reason if this session process knows it.
+    /// Under a ref of `PieCrust`, for this reason if it can be told.
     Kept(Option<Text>),
     /// In the repository, and no branch or ref of the two leads to it.
     Loose,
@@ -181,6 +181,11 @@ pub struct Kept {
     pub ours: bool,
     /// Uncommitted work that a session has put aside.
     pub stash: bool,
+    /// What [`take`](Kept::take) would change of the user's that nobody expects: files that a
+    /// sandbox closes, and files of the user in the way. A sentence for the user. It is found
+    /// out anew for every look, whichever process has kept the commit.
+    pub warning: Option<Text>,
+    /// The files are all that `take` brings, and not those of the last commit alone.
     pub wrote: Wrote,
 }
 
@@ -197,20 +202,24 @@ impl fmt::Display for Kept {
 }
 
 impl Kept {
-    /// What to look at first: the commits may hold a file that a sandbox closes.
+    /// What to look at first: all that [`take`](Self::take) brings. A log would leave out what a
+    /// merge has changed. Where git could show only a part, because the two have more than one
+    /// commit in common to begin with, it says so and shows nothing.
     pub fn look(&self) -> String {
         match self.stash {
             true => format!("git stash show -p -u {}", self.id.as_str()),
-            false => format!("git log -p ..{}", self.id.as_str()),
+            false => format!("git diff --merge-base HEAD {}", self.id.as_str()),
         }
     }
 
     /// What brings them into the branch that is checked out. It names the commit and not the ref:
-    /// the session chose the end of that name, and a shell obeys some that git takes.
+    /// the session chose the end of that name, and a shell obeys some that git takes. With the
+    /// option git does not replace an ignored file, but only where the branch just moves forward:
+    /// what else would be replaced is in the [`warning`](Self::warning).
     pub fn take(&self) -> String {
         match self.stash {
             true => format!("git stash apply {}", self.id.as_str()),
-            false => format!("git merge {}", self.id.as_str()),
+            false => format!("git merge --no-overwrite-ignore {}", self.id.as_str()),
         }
     }
 }

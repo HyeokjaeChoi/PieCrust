@@ -99,7 +99,15 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
     assert!(lines.contains(&long));
 
     ui.changes("");
-    assert!(ui.shows("바뀐 것이 없습니다"));
+    assert!(ui.shows("바뀐 것이 없습니다") && !ui.shows(".gitignore"));
+    // A session that hides its only new file does not look like one that changed nothing.
+    let hides = Changes {
+        diff: Text::new(""),
+        cut: None,
+        hidden: Some(1),
+    };
+    ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
+    assert!(ui.shows("새 파일이나 폴더: 1개"));
 }
 
 #[test]
@@ -111,9 +119,11 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
         Found::Changes(Ok(Changes {
             diff: Text::new(&fixtures::large_diff(1, 3)),
             cut: Some(Text::new("너무 깁니다. 여기까지만")),
+            hidden: None,
         })),
     ));
     assert!(ui.shows("너무 깁니다. 여기까지만") && ui.shows(Changes::LEFT_OUT));
+    assert!(ui.shows("다 확인하지 못했습니다"));
     // There is none, and that does not look like a workspace without a change.
     ui.update(Update::Found(
         Ask::Changes,
@@ -244,7 +254,7 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     let known = fixtures::environment();
     ui.update(found(Ok(Box::new(known.clone()))));
     assert!(ui.shows("밖에서 확인한"));
-    for section in known.sections() {
+    for section in known.sections(None) {
         assert!(ui.shows(section.title), "{}", section.title);
         for line in section.lines {
             assert!(ui.shows(&line), "{line}");
@@ -259,6 +269,10 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     assert!(ui.sent().contains(&Command::Ask(Ask::Environment)));
     ui.events([Event::RunSettled]);
     assert!(ui.sent().contains(&Command::Ask(Ask::Environment)));
+    // The requests named another model than the one that pi says it uses.
+    assert!(!ui.shows("다릅니다"));
+    ui.events(fixtures::status());
+    assert!(ui.shows("다릅니다"));
     // It is of one session.
     ui.update(attached(2, "~/work/site", Session::default()));
     assert!(!ui.shows("macOS Seatbelt"));
@@ -307,6 +321,10 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     for line in lines {
         assert!(seen.contains(&line), "{line}: {seen:#?}");
     }
+    // What taking it would replace stands before the command that takes it.
+    let warning = known.kept[0].warning.as_ref().unwrap().as_str();
+    let at = |words: &str| seen.iter().position(|line| line == words);
+    assert!(at(warning).unwrap() < at(&known.kept[0].take()).unwrap());
     for part in ["submodule link", "commit이 더 있습니다", "보관한 까닭"] {
         assert!(seen.iter().any(|line| line.contains(part)), "{part}");
     }

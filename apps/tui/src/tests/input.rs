@@ -383,6 +383,7 @@ fn cp12_waiting_message_is_lost_or_steering_is_not_told_apart() {
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
 fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     let folder = std::env::temp_dir().join(format!("piecrust-tui-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&folder));
@@ -391,7 +392,7 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     std::fs::write(folder.join(".env"), "TOKEN=x").unwrap();
     let path = folder.display().to_string();
     let mut ui = Ui::new(80, 24);
-    let mut attach = |ui: &mut Ui, what: &str| {
+    let attach = |ui: &mut Ui, what: &str| {
         ui.write(&format!("/첨부 {what}"));
         ui.key(KeyCode::Enter, NONE);
     };

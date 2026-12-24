@@ -506,6 +506,7 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Changes => Found::Changes(Ok(Changes {
             diff: Text::new(&fixtures::large_diff(2, 3)),
             cut: None,
+            hidden: Some(2),
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
         Ask::Files => Found::Files(Ok(fixtures::files())),

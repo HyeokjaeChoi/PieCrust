@@ -47,6 +47,8 @@ pub struct UserEnvironment {
     /// directories that the sandbox can write.
     pub path: OsString,
     pub home: PathBuf,
+    /// `XDG_CONFIG_HOME`, for the git that is asked who the user is.
+    pub config_home: Option<OsString>,
     /// `LANG`.
     pub language: Option<OsString>,
 }
@@ -109,6 +111,18 @@ impl Commands {
             workspace,
             state_dir,
         })
+    }
+
+    /// The settings of git that name the user as the user's own does in the workspace.
+    #[cfg(unix)]
+    pub(crate) fn author(&self, git: &Path, git_dir: Option<&Path>) -> String {
+        let asked = crate::author::Asked {
+            program: git,
+            git_dir,
+            user: &self.environment,
+            reach: &self.reach,
+        };
+        asked.settings()
     }
 
     /// Reads the disk.
@@ -351,16 +365,16 @@ fn places(path: &str) -> Option<Vec<String>> {
     way.is_there.then_some(way.places)
 }
 
-struct Way {
+pub(crate) struct Way {
     /// Where every symlink on it lies, and last where it ends.
-    places: Vec<String>,
+    pub(crate) places: Vec<String>,
     is_there: bool,
 }
 
 /// Follows a path from this directory, which has no symlink above it. What is not there cannot
 /// be a link, so the way goes on behind it as the path spells it. `None` if it has too many
-/// links, or if a link could lie where nobody can look.
-fn way(from: &Path, path: &str) -> Option<Way> {
+/// links, if a link could lie where nobody can look, or if one leads each process elsewhere.
+pub(crate) fn way(from: &Path, path: &str) -> Option<Way> {
     let path = Path::new(path);
     let mut rest: VecDeque<OsString> = names(path);
     let mut resolved = if path.is_absolute() {
@@ -387,6 +401,10 @@ fn way(from: &Path, path: &str) -> Option<Way> {
         if !is_link {
             resolved = next;
             continue;
+        }
+        // On Linux: `/proc/self/cwd` is another directory for the command than for this process.
+        if next.starts_with("/proc") {
+            return None;
         }
         let target = fs::read_link(&next).ok()?;
         places.push(next.to_str()?.to_owned());

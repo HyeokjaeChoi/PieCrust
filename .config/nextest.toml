@@ -10,3 +10,10 @@ flaky-result = "fail"
 [[profile.default.overrides]]
 filter = 'package(piecrust-sandbox) | package(piecrust-session)'
 success-output = "immediate"
+
+# Each start of a session ends what host commands have left, in other tests too. So a command that
+# leaves something behind is seen only where nothing else runs.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(piecrust-sandbox) & binary(host_command) & test(/^cp08_/)'
+threads-required = "num-test-threads"

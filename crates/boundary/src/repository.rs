@@ -9,7 +9,7 @@
 //! starts.
 //!
 //! Both systems use this. What differs is the path under which the host's objects are seen
-//! inside, so that comes from the caller.
+//! inside, which [`alternates`] knows.
 
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -27,6 +27,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
 
 use crate::commits::WithoutGit;
+use crate::start::alternates;
 
 /// The longest file of a git directory that is read whole, in bytes: `shallow`, `alternates`.
 const SMALL: u64 = 16 << 20;
@@ -50,7 +51,6 @@ const SETTINGS: [&str; 4] = [
 /// The repository of a workspace.
 #[derive(Debug)]
 pub struct Host {
-    /// git itself, and not the program of that name that looks for it.
     program: PathBuf,
     /// The repository's own directory, or a linked worktree's.
     pub(crate) git_dir: PathBuf,
@@ -109,6 +109,15 @@ pub(crate) fn problem(error: impl Display) -> String {
     format!("git: {error}")
 }
 
+/// git itself, and not the program that looks for it, which macOS has under this name in `/usr`.
+pub(crate) fn git_of(developer_dir: &Path) -> PathBuf {
+    developer_dir.join(if cfg!(target_os = "macos") {
+        "usr/bin/git"
+    } else {
+        "bin/git"
+    })
+}
+
 fn at(path: &Path) -> impl Fn(io::Error) -> String {
     move |error| format!("{}: {error}", path.display())
 }
@@ -116,7 +125,12 @@ fn at(path: &Path) -> impl Fn(io::Error) -> String {
 /// Runs the host's git on this repository, in `directory`, without a hook, without a setting of
 /// the machine or the user, and without a way to reach a network or start a helper. The
 /// repository is named, never looked for: looking for one would find what has been planted.
-fn command(program: &Path, directory: &Path, git_dir: &Path, arguments: &[&str]) -> Command {
+pub(crate) fn command(
+    program: &Path,
+    directory: &Path,
+    git_dir: &Path,
+    arguments: &[&str],
+) -> Command {
     #[expect(
         clippy::disallowed_methods,
         reason = "git is the only program that reads a repository as the user's git does"
@@ -134,6 +148,8 @@ fn command(program: &Path, directory: &Path, git_dir: &Path, arguments: &[&str])
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_ATTR_NOSYSTEM", "1"),
+            // For a `~` in the repository's settings, which git has to replace. Nothing is there.
+            ("HOME", "/dev/null"),
             // None is allowed: a repository could fetch a missing object by itself.
             ("GIT_ALLOW_PROTOCOL", ""),
             ("GIT_NO_LAZY_FETCH", "1"),
@@ -165,14 +181,19 @@ fn kill(git: &mut Child) -> io::Result<()> {
     git.kill()
 }
 
-/// Runs the git of a [`command`] to its end.
-fn answer(mut command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
+/// Runs a program to its end, which has a group of its own: the git of a [`command`].
+pub(crate) fn answer(command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
+    answer_of(command, input, ANSWER_LIMIT, until)
+}
+
+/// The same, if it says no more than this.
+fn answer_of(mut command: Command, input: Stdio, limit: u64, until: Instant) -> io::Result<Answer> {
     let mut child = command.stdin(input).stderr(Stdio::piped()).spawn()?;
     let read = read_all(
         child.stdout.take(),
         child.stderr.take(),
         Vec::new(),
-        ANSWER_LIMIT,
+        limit,
         until,
     );
     if read.is_err() {
@@ -317,12 +338,12 @@ pub(crate) fn write_whole(file: &Path, content: &[u8]) -> Result<(), String> {
 
 impl Host {
     /// Asks git about the repository of a workspace. Both directories are resolved, and the
-    /// caller has made sure that they are the workspace's. `developer_dir` holds `usr/bin/git`.
+    /// caller has made sure that they are the workspace's.
     ///
     /// The error says why the repository cannot be used.
     pub fn ask(developer_dir: &Path, git_dir: &Path, common: &Path) -> Result<Self, Unusable> {
         let mut host = Self {
-            program: developer_dir.join("usr/bin/git"),
+            program: git_of(developer_dir),
             git_dir: git_dir.to_owned(),
             common: common.to_owned(),
             inode: fs::metadata(git_dir).map_err(at(git_dir))?.ino(),
@@ -364,6 +385,18 @@ impl Host {
         self.stays()?;
         let command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
         answer(command, input, self.until).map_err(problem)
+    }
+
+    /// The same git, for an answer that may be long or come late and is not needed then.
+    pub(crate) fn run_within(
+        &self,
+        arguments: &[&str],
+        limit: u64,
+        until: Instant,
+    ) -> Result<Answer, String> {
+        self.stays()?;
+        let command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
+        answer_of(command, Stdio::null(), limit, until).map_err(problem)
     }
 
     /// Locks a branch that is to go from `old` to `new`. All zeros stand for no branch. `None` if
@@ -478,8 +511,8 @@ impl Host {
         Ok(stores)
     }
 
-    /// The `.git` of each submodule that is checked out in this workspace: a file, or a folder where
-    /// a repository was added as it was.
+    /// The `.git` of each submodule in this workspace: a file, or a folder where a repository was
+    /// added as it was. One that is not checked out has none yet.
     pub fn submodules(&self, workspace: &Path) -> Result<Vec<PathBuf>, String> {
         let listed = self.run(&["ls-files", "--stage", "-z"])?;
         if listed.code != Some(0) {
@@ -494,7 +527,6 @@ impl Host {
             // A link on the way would lead to another place than the rules are for.
             .filter(|path| fs::canonicalize(path).is_ok_and(|resolved| resolved == *path))
             .map(|path| path.join(".git"))
-            .filter(|dot_git| dot_git.symlink_metadata().is_ok())
             .collect())
     }
 
@@ -531,12 +563,12 @@ impl Host {
             .as_ref()
             .and_then(|b| b.strip_prefix("refs/heads/"));
         let mut refs = String::new();
-        let mut remote = String::new();
+        let mut more = String::new();
         if let Some(origin) = origin(policy, told("remote.origin.url")) {
-            remote = format!(
+            more.push_str(&format!(
                 "[remote \"origin\"]\n\turl = https://{origin}.git\n\
                  \tfetch = +refs/heads/*:refs/remotes/origin/*\n"
-            );
+            ));
             if let Some(short) = short {
                 let quoted = short.replace('\\', "\\\\").replace('"', "\\\"");
                 let follows = told(&format!("branch.{short}.remote")) == Some("origin");
@@ -545,7 +577,7 @@ impl Host {
                     .and_then(|merge| merge.strip_prefix("refs/heads/"))
                     .unwrap_or(short);
                 let merge_quoted = merge.replace('\\', "\\\\").replace('"', "\\\"");
-                remote.push_str(&format!(
+                more.push_str(&format!(
                     "[branch \"{quoted}\"]\n\tremote = origin\n\tmerge = \"refs/heads/{merge_quoted}\"\n"
                 ));
                 // Without it `git status` calls the upstream gone.
@@ -555,7 +587,7 @@ impl Host {
                 }
             }
         }
-        self.layout(directory, &core(&settings), &remote)?;
+        self.layout(directory, &core(&settings), &more)?;
         // What the user keeps out of `git status`.
         self.hand(directory, "info/exclude")?;
         let head = match (&self.branch, &self.start) {
@@ -578,16 +610,17 @@ impl Host {
         Ok(())
     }
 
-    /// Makes a git directory of our own that compares the workspace with the commit at HEAD.
-    pub(crate) fn for_a_look(&self, directory: &Path) -> Result<(), String> {
+    /// Makes a git directory of our own that compares the workspace with the commit at HEAD, in a
+    /// sandbox. It borrows from `stores`.
+    pub(crate) fn for_a_look(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
         self.layout(directory, &core(&self.settings()?), "")?;
         self.hand(directory, "info/exclude")?;
         write(&directory.join("HEAD"), b"ref: refs/heads/none\n")?;
         self.borrow_objects(directory)?;
-        match &self.start {
-            Some(start) => self.index(directory, start),
-            None => Ok(()),
+        if let Some(start) = &self.start {
+            self.index(directory, start)?;
         }
+        self.borrow_inside(directory, stores)
     }
 
     /// Writes the index of the commit at HEAD, without what the user has staged. It begins as a
@@ -675,6 +708,18 @@ impl Host {
         write(&directory.join("objects/info/alternates"), here.as_bytes())
     }
 
+    /// Names them by the paths that they have in a sandbox.
+    fn borrow_inside(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
+        let inside = alternates(&self.common, stores);
+        write(&directory.join("objects/info/alternates"), &inside)
+    }
+
+    /// As [`Host::empty`], for a git in a sandbox.
+    pub(crate) fn empty_inside(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
+        self.empty(directory)?;
+        self.borrow_inside(directory, stores)
+    }
+
     /// Makes an empty bare repository that knows this one's objects and the commit at HEAD.
     pub(crate) fn empty(&self, directory: &Path) -> Result<(), String> {
         self.layout(directory, "\tbare = true\n", "")?;
@@ -704,7 +749,7 @@ impl Host {
         let path = |name| Some(PathBuf::from(std::ffi::OsStr::from_bytes(&field(name)?)));
         let text = |name| String::from_utf8(field(name)?).ok();
         Some(Self {
-            program: developer_dir.join("usr/bin/git"),
+            program: git_of(developer_dir),
             git_dir: path("git-dir")?,
             common: path("common")?,
             inode: text("inode")?.parse().ok()?,

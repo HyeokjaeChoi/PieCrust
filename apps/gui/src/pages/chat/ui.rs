@@ -3,7 +3,7 @@ use std::rc::Rc;
 use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{Command, State};
+use piecrust_client::{Command, OPENING, State};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::call::about;
@@ -112,11 +112,7 @@ fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
         _ if chat.seat.opening && !waited => page,
         _ if chat.seat.opening => page
             .child(label("세션을 여는 중입니다", theme::UI, k.c.text_muted))
-            .child(label(
-                "macOS가 키체인 접근을 물을 수 있습니다.",
-                theme::SMALL,
-                k.c.text_muted,
-            )),
+            .child(label(OPENING, theme::SMALL, k.c.text_muted)),
         // It is said above the input.
         State::Opening | State::Choosing | State::OtherBuild | State::Lost => page,
         State::Attached => page

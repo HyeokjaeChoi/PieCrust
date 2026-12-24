@@ -3,7 +3,7 @@
 | Where | Means | Result |
 |---|---|---|
 | Linux, `ubuntu-26.04` | `bwrap` as installed, plus a seccomp filter | **Pass.** The whole coding cycle, every denial, and a `.git` rule that stopped all 22 tricks |
-| WSL2 on `windows-2025` | The same code, unchanged | **Pass**, including Windows programs, `/mnt/c` and the interop sockets |
+| WSL2 on `windows-2025` | The same code, unchanged | **Pass**, including Windows programs, the interop sockets and a `/mnt/c` that is not mounted. A workspace **on** `/mnt/c` was not tried |
 | Windows native, `windows-2025` | AppContainer plus Job Object | **Fail.** The denials hold, but pi cannot finish one prompt on an unmodified system, and no shell it could use works. Same result as administrator and as a standard user |
 
 So D-5 applies: **Windows is supported through WSL2, with the Linux means.**
@@ -179,7 +179,7 @@ Spawn to the first `get_state` answer, median, compile cache warm (cold in brack
 
 **WSL2 only**
 
-6. Do not mount `/mnt/c`, `/run/WSL`, `/init` or `/mnt/wslg`. A private root does this without extra rules.
+6. Do not mount `/mnt/c`, `/run/WSL`, `/init` or `/mnt/wslg`. A private root does this without extra rules. It says nothing about a workspace that lies on `/mnt/c`, which is then mounted because it is the workspace. The product refuses that one (M4).
 7. Treat the WSL distribution as the host: PieCrust, the workspace and git live in it.
 
 **Windows native**: nothing to build now. Look again when a Node release contains libuv 1.53.0 and Git Bash, `NUL` and `realpath` work in a container.
@@ -197,8 +197,8 @@ Spawn to the first `get_state` answer, median, compile cache warm (cold in brack
 
 ## Not tested
 
-- Real Windows 11, a desktop Ubuntu, any other distribution, ARM, a WSL2 on a user's machine. The seccomp filter is x86-64 only.
-- The TUI inside WSL2: Korean input, clipboard, opening a browser. Workspaces on `/mnt/c`.
+- Real Windows 11, a desktop Ubuntu, any other distribution, ARM, a WSL2 on a user's machine. The seccomp filter of the spike is x86-64 only. The one of the product also has a list for aarch64, which no machine has run.
+- The TUI inside WSL2: Korean input, clipboard, opening a browser. Workspaces on `/mnt/c`: M4 tried them. Capitals do not matter there, so a covered `.env` opens as `.ENV`, and the start is refused.
 - Other Windows means: a separate restricted user with firewall rules, which needs an administrator once, or Windows Sandbox. If native Windows matters later, I would try the separate user first.
 - Git LFS, SHA-256 repositories, sparse checkout, and the bring-out step against a branch the user has moved.
 - Package installs, real toolchains beyond `cc`, `make`, `npm run` and Python, third-party extensions, MCP servers.

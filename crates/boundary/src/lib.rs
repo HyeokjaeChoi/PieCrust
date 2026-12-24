@@ -1,7 +1,7 @@
 //! Starts and ends one session: everything between "the user picked a workspace" and "pi runs
 //! inside the sandbox with its three pipes", and back to nothing.
 //!
-//! macOS only so far. Linux and Windows compile and refuse, like `piecrust-sandbox`.
+//! On macOS and Linux. Windows compiles and refuses, like `piecrust-sandbox`.
 //!
 //! ```no_run
 //! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::NotStarted> {
@@ -33,7 +33,8 @@
 //!    killed. Their commits are brought out, repositories that they have left in a workspace are
 //!    disarmed ([`repositories`]), and then they are removed. What there is to say about that is in
 //!    [`Started::earlier`], or in [`NotStarted`] if one of the next steps refuses.
-//! 7. The session gets a git directory of its own ([`repository`]) and a `git` that uses it.
+//! 7. The session gets a git directory of its own ([`repository`]) and a `git` that knows it. The
+//!    user's git says who the user is.
 //! 8. The journal of the approvals is opened, and whoever asks is heard from then on.
 //! 9. [`Start::llm_key`] is asked. The system may put a question before the user for that, so
 //!    nothing that is known to be refused gets here.
@@ -42,12 +43,13 @@
 //! 11. `piecrust_sandbox::clear` probes a sandbox built from exactly these inputs. Meanwhile the
 //!     workspace is searched for repositories, so that the end of the session can tell new ones.
 //! 12. pi starts inside it. Its key is the session token; the user's key and git token stay in
-//!     the proxy. git finds the way to the proxy in the `.gitconfig` of its home.
+//!     the proxy. git finds the way to the proxy, and who makes a commit, in the `.gitconfig` of
+//!     its home.
 //!
 //! A refusal at any step leaves no process, no listener and no session directory. A start that
 //! gets no answer is refused as well, after 10 seconds for the probe and 30 for everything else,
 //! and what it holds then goes as soon as the answer comes. Only the question for the key waits
-//! for as long as the user does.
+//! for as long as the user does, and on Linux for 30 seconds.
 //!
 //! # What still gets through
 //!
@@ -59,7 +61,10 @@
 //!   configuration runs, such as `.husky/`, `Makefile` or `.gitattributes`, are among them, and
 //!   so is a folder that is laid out like a bare repository.
 //! - Such a folder works from when the session makes it until the session ends, and for good where
-//!   only a policy write path leads to it: nobody looks there.
+//!   only a policy write path leads to it: nobody looks there. On Linux so does a folder with a
+//!   `.git`.
+//! - Linux without a Secret Service: the user's key lies in a file as plain text, for every program
+//!   of the user outside a sandbox.
 //! - Everything `piecrust_sandbox` lists.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
@@ -67,6 +72,7 @@
 pub mod approvals;
 #[cfg(unix)]
 mod attach;
+mod author;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
@@ -74,24 +80,26 @@ mod environment;
 #[cfg(unix)]
 mod files;
 pub mod host_command;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub mod index;
 pub mod journal;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub mod kept;
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
 pub mod repository;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod run_dir;
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "linux")]
+mod secret;
+#[cfg(unix)]
 mod shim;
-#[cfg(not(target_os = "macos"))]
+#[cfg(unix)]
+mod start;
+#[cfg(not(unix))]
 mod unsupported;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod versions;
 
 use std::fmt;
@@ -117,12 +125,10 @@ pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
-#[cfg(target_os = "macos")]
-pub use macos::{Started, git_token, harden, llm_key, start};
+#[cfg(unix)]
+pub use start::{Started, git_token, harden, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::{Attachments, Commits, Files};
-#[cfg(not(target_os = "macos"))]
-pub use unsupported::{Started, git_token, harden, llm_key, start};
+pub use unsupported::{Attachments, Commits, Files, Started, git_token, harden, llm_key, start};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";
@@ -157,7 +163,8 @@ pub struct Start {
     pub programs: Programs,
     /// What approved host commands get of the user's environment.
     pub environment: UserEnvironment,
-    /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it.
+    /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it. The directory
+    /// that a file with the key lies in belongs in `private`.
     pub llm_key: LlmKey,
     /// Reads the user's token for GitHub, like [`git_token`]. Only the proxy calls it, for the
     /// first fetch or push. If it gives none, git reaches no repository, and says why.
@@ -183,7 +190,7 @@ pub struct Programs {
     pub pi_cli: PathBuf,
     /// The node installation, which has `bin/node`.
     pub node: PathBuf,
-    /// Xcode's developer directory or the command line tools.
+    /// Xcode's developer directory or the command line tools. On Linux `/usr`.
     pub developer_dir: PathBuf,
     /// The executable that is `piecrust-inside` when its first argument is `try`, `watch` or
     /// `read`.
@@ -249,6 +256,7 @@ impl fmt::Display for Refusal {
             Self::Process(problem) => {
                 write!(f, "여기서는 PieCrust를 실행할 수 없습니다: {problem}")
             }
+            #[cfg(not(target_os = "linux"))]
             Self::Key(problem) => write!(
                 f,
                 "LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: security \
@@ -256,6 +264,20 @@ impl fmt::Display for Refusal {
                  `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
                  항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
                  delete-generic-password -s {KEY_SERVICE} -a {KEY_ACCOUNT}"
+            ),
+            #[cfg(target_os = "linux")]
+            Self::Key(problem) => write!(
+                f,
+                "LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: secret-tool store \
+                 --label={KEY_SERVICE} service {KEY_SERVICE} account {KEY_ACCOUNT}\nkey를 물어본 \
+                 뒤 이 시스템의 Secret Service에 넣습니다. 둘 가운데 없는 것이 있으면 \
+                 Ubuntu에서는: sudo apt install libsecret-tools gnome-keyring\n\
+                 Secret Service를 둘 수 없는 시스템이면 파일에 넣으세요. 이 명령은 입력을 \
+                 기다리고, 입력한 것을 화면에 보이지 않습니다:\n\
+                 (umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; \
+                 echo \"$key\" > ~/.local/share/piecrust/{KEY_ACCOUNT})\n\
+                 그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 모든 프로그램이 읽을 수 \
+                 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 때만 씁니다"
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -346,10 +368,10 @@ impl From<Refusal> for NotStarted {
 /// Where the LLM key and the git token lie in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
 const KEY_ACCOUNT: &str = "anthropic-api-key";
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 const GIT_ACCOUNT: &str = "github-token";
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "linux")))]
 mod tests {
     use super::Refusal;
 

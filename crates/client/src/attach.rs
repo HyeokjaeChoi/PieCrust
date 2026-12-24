@@ -389,9 +389,10 @@ mod tests {
             ))
             .unwrap();
         }
-        assert!(!tray.files()[2].secret);
+        let secrets =
+            |tray: &Tray| -> Vec<bool> { tray.files().iter().map(|f| f.secret).collect() };
         tray.allow(1);
-        assert!(tray.files()[0].secret && !tray.files()[1].secret);
+        assert_eq!(secrets(&tray), [true, false, false]);
         tray.remove(3);
         tray.remove(0);
         let names: Vec<&str> = tray.files().iter().map(|file| file.name.as_str()).collect();

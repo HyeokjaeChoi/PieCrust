@@ -92,6 +92,10 @@ impl Overlay for Diff {
                 if self.lines.is_empty() || area.height >= theme::HEADER_FROM {
                     note(Changes::LEFT_OUT, theme::QUIET);
                 }
+                // Also on a low screen: a new file may be there that the lines do not show.
+                if let Some(hiding) = changes.hiding() {
+                    note(&hiding, theme::QUIET);
+                }
             }
         }
         // The notes stay while the lines scroll.
