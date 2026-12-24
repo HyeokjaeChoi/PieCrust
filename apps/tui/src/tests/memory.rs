@@ -130,7 +130,7 @@ fn cp17_click_after_the_list_moved_keeps_another_proposal() {
         page.ui.key(KeyCode::Up, NONE);
     }
     assert_eq!(page.key(KeyCode::Delete), []);
-    page.down(3);
+    page.down(2);
     page.wait();
     // The mark has stayed with its text.
     let keep = asked(Remember::Keep(fixtures::PROPOSALS[1].into()));
