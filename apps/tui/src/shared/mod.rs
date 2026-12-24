@@ -23,6 +23,8 @@ pub(crate) enum Place {
     Find,
     /// Plan mode on, or off again.
     Plan,
+    /// Voice input, on or off.
+    Dictate,
 }
 
 /// What a page asks of the app after a key.

@@ -55,6 +55,12 @@ pub(crate) const MENU: &[Entry] = &[
         does: Does::Write(ATTACH),
     },
     Entry {
+        names: ["받아쓰기", "dictate"],
+        key: None,
+        about: "말한 것을 입력란에. Enter로 끝내고 Esc로 버립니다",
+        does: Does::Go(Place::Dictate),
+    },
+    Entry {
         names: ["실행", "run"],
         key: None,
         about: "!명령: 샌드박스 안에서 바로 실행",

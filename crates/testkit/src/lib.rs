@@ -32,6 +32,8 @@ pub mod replay;
 #[cfg(unix)]
 mod shell;
 mod tls;
+#[cfg(unix)]
+mod voice;
 
 pub use allocations::CountingAllocator;
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};
@@ -42,3 +44,5 @@ pub use place::{GITHUB, Place, SERVER};
 pub use real::RealHome;
 #[cfg(unix)]
 pub use shell::{Shell, Signal};
+#[cfg(unix)]
+pub use voice::FakeVoice;

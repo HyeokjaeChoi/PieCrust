@@ -20,7 +20,7 @@ pub(crate) use icons::{
     FOLDERS, LIST_CHECKS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TERMINAL, TO_INPUT, TRASH,
     UNDO, WARNING, WRITE,
 };
-pub(crate) use icons::{CORNER_DOWN_RIGHT, PAPERCLIP};
+pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,
     keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,

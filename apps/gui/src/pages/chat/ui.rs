@@ -14,10 +14,10 @@ use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
-    FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion, PAPERCLIP, Placement, PopupItem,
-    PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button, col,
-    copies_words, disclosure, el, floating, glyphs, icon_button, label, lines, mark, paragraph,
-    path, prose, row, swapping, tag, thumbnail, unfolding, waits_for_another,
+    FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Placement,
+    PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
+    col, copies_words, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
+    paragraph, path, prose, row, swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -652,12 +652,17 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             if chat.draft.is_composing() {
                 return chat.is_busy();
             }
+            // A recording goes first, and the run goes on.
+            if (port.get_mut)(state).drop_dictation() {
+                return true;
+            }
             (port.ask)(state, Request::Stop, tx);
             true
         })
         .trailing(
             row()
                 .gap(S1)
+                .children(microphone(chat, k, port))
                 .child(attach)
                 .children(steer)
                 .child(button.build(k))
@@ -678,10 +683,65 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             .children(aim::line(&chat.session, k))
             .children(asked(chat, k, port))
             .children(attached(chat, k, port))
+            .children(dictation(chat, k, port))
             .children(chat.writes_shell().then(|| shell_note(k)))
             .child(input)
             .child(status(chat, k, port, layers)),
     )
+}
+
+fn microphone<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let voice = chat.voice.as_ref()?;
+    let name = if voice.is_recording() {
+        "받아쓰기 끝내기"
+    } else {
+        "받아쓰기"
+    };
+    let button = icon_button(k, &MIC, name).on_press(move |state: &mut S, tx: &mut Tx| {
+        (port.get_mut)(state).dictate();
+        focus(tx);
+    });
+    Some(button.build(k))
+}
+
+/// What voice input is doing, or why it could not.
+fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let voice = chat.voice.as_ref()?;
+    let words = voice.status()?;
+    let act = |name, does: fn(&mut Chat)| {
+        let press = move |state: &mut S, tx: &mut Tx| {
+            does((port.get_mut)(state));
+            focus(tx);
+        };
+        button(name, k).on_press(press).build(k)
+    };
+    let get = voice
+        .offers_install()
+        .then(|| act("받기", Chat::get_voice_model));
+    let close = (!voice.is_live()).then(|| act("닫기", Chat::close_voice_note));
+    // The seconds of a recording are not read out one by one.
+    let said = if voice.is_live() {
+        LiveRegion::Off
+    } else {
+        LiveRegion::Polite
+    };
+    let words = col()
+        .role("status")
+        .live_region(said)
+        .grow(1.0)
+        .min_w(0.0)
+        .child(paragraph(&words, theme::SMALL, k.c.text_muted));
+    let row = row()
+        .key("dictation")
+        .w_full()
+        .gap(S2)
+        .px(S4)
+        .pb(S1)
+        .center_y()
+        .child(words)
+        .children(get)
+        .children(close);
+    Some(row)
 }
 
 /// Said while a command is written, because it does not go to the model first.
@@ -820,6 +880,10 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
 }
 
 fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {
+    // Enter ends a recording. What was said is read before it is sent.
+    if (port.get_mut)(state).stop_dictating() {
+        return;
+    }
     let seat = (port.get)(state).seat;
     let instead = match seat.state {
         _ if seat.opening => None,

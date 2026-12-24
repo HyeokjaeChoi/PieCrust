@@ -13,6 +13,7 @@ use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Picked, pick};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
     State, Update, review::Review,
@@ -45,6 +46,9 @@ enum Page {
     Over,
     Ask,
 }
+
+/// How soon voice input is asked again while it works.
+const HEARD_AGAIN: Duration = Duration::from_millis(200);
 
 /// What stays on the screen until the user closes it or goes on.
 enum Told {
@@ -128,6 +132,10 @@ impl App {
             app.go(Place::Sessions);
         }
         app
+    }
+
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.chat.listens(voice);
     }
 
     pub(crate) fn link(&self) -> State {
@@ -227,11 +235,12 @@ impl App {
         if self.approval.is_open() {
             return self.approval.next_change();
         }
-        if let Some(at) = self.moves_at() {
-            return Some(at);
-        }
-        let since = self.busy_since.filter(|_| self.page == Page::Chat)?;
-        Some(since + Duration::from_secs(self.seconds()? + 1))
+        let heard = self.chat.is_dictating().then(|| self.now + HEARD_AGAIN);
+        let since = self.busy_since.filter(|_| self.page == Page::Chat);
+        let second = since
+            .zip(self.seconds())
+            .map(|(since, seconds)| since + Duration::from_secs(seconds + 1));
+        self.moves_at().into_iter().chain(heard).chain(second).min()
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
@@ -242,6 +251,14 @@ impl App {
             (self.moved, self.changed) = (now, true);
         }
         self.changed |= self.approval.tick(now);
+        if self.page != Page::Chat {
+            self.chat.drop_dictation();
+        }
+        // The card takes the keys, so a recording ends with what it has.
+        if self.approval.is_open() {
+            self.chat.stop_dictating();
+        }
+        self.changed |= self.chat.hear();
     }
 
     /// Whether there is work that a key can stop.
@@ -541,6 +558,10 @@ impl App {
             }
             return;
         }
+        if self.page == Page::Chat && !asked && self.chat.dictation_key(key, busy) {
+            self.changed = true;
+            return;
+        }
         if self.page == Page::Chat && !self.chat.is_picking() {
             if keys::ESCAPE.is(key) {
                 if !self.chat.close_menu(&self.session) && (busy || self.told.take().is_none()) {
@@ -753,6 +774,10 @@ impl App {
                 self.page = Page::Chat;
                 self.changed = true;
                 return;
+            }
+            Place::Dictate => {
+                self.chat.dictate();
+                Page::Chat
             }
             Place::End if self.has_ended() => return self.say("이미 끝난 세션입니다"),
             Place::End if self.link() == State::Attached => return self.ask(Question::End),

@@ -22,6 +22,7 @@ use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, SetTitle, disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{execute, queue};
+use piecrust_client::voice::Dictation;
 use piecrust_client::{Desk, Link, Open, State, Update};
 use ratatui::backend::CrosstermBackend;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -99,6 +100,7 @@ pub fn run(connect: impl Fn(Option<Open>) -> Link + 'static, open: Option<Open>)
     #[expect(clippy::disallowed_methods, reason = "the one place that reads it")]
     let colour = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
     let mut app = App::new(Desk::new(Box::new(dial), open), colour);
+    app.listens(std::env::home_dir().map(|home| Dictation::new(&home)));
     let status = drive(&mut app, &messages, sender, Viewport::Fullscreen, Screen);
     // Otherwise the terminal takes no output, or a panic has restored it.
     let ours = ENTERED.load(Ordering::SeqCst);
