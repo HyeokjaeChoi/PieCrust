@@ -205,8 +205,8 @@ impl fmt::Display for McpError {
             Self::UnknownKey(key) => write!(f, "'{key}'라는 설정은 없습니다"),
             Self::Secret(key) => write!(
                 f,
-                "'{key}'는 쓸 수 없습니다. 비밀은 샌드박스에 넣지 않습니다. 비밀이 필요한 서버는 \
-                 url로 적으세요"
+                "'{key}'는 쓸 수 없습니다. 비밀은 샌드박스에 넣지 않습니다. command에 적은 글도 \
+                 안에서 모두 읽힙니다. 비밀이 필요한 서버는 url로 적으세요"
             ),
             Self::WrongType(key) => write!(f, "'{key}'의 형이 틀렸습니다"),
             Self::Name(name) => write!(
