@@ -1,5 +1,6 @@
 //! How the conversation looks.
 
+use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
 use piecrust_core::find::Words;
@@ -89,7 +90,8 @@ impl Chat {
         };
         let input_rows = rows.min(most.into());
         // What waits in the queue stands between the line and the input.
-        let waiting = queued(session, most.into());
+        let mut waiting = queued(session, most.into());
+        waiting.extend(attached(&self.tray, most.into()));
         let above = usize::from(area.height).saturating_sub(input_rows + 1 + waiting.len());
         let transcript = Rect {
             width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),
@@ -335,6 +337,33 @@ fn queued(session: &Session, most: usize) -> Vec<String> {
         "{}/되돌리기: 대기 중인 글을 입력란으로",
         more.unwrap_or_default()
     ));
+    lines
+}
+
+/// The files that go with the next message, above the input.
+fn attached(tray: &Tray, most: usize) -> Vec<String> {
+    let files = tray.files();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let shown = most.min(4);
+    let line = |file: &Attachment| {
+        let kind = if file.is_image() { "그림" } else { "첨부" };
+        let label = Text::new(&file.label());
+        let secret = if file.secret {
+            "  비밀로 보입니다. 보내려면 같은 /첨부를 한 번 더"
+        } else {
+            ""
+        };
+        format!("{kind} · {}{secret}", label.as_str())
+    };
+    // One that waits for a yes is never among those left out.
+    let secrets = files.iter().filter(|file| file.secret);
+    let others = files.iter().filter(|file| !file.secret);
+    let mut lines: Vec<String> = secrets.chain(others).take(shown).map(line).collect();
+    let more = files.len().saturating_sub(shown);
+    let more = (more > 0).then(|| format!("외 {more}개 · "));
+    lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));
     lines
 }
 

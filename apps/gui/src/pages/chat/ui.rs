@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
 use piecrust_client::{Command, State};
@@ -11,11 +12,11 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FindBar, GrowthSpec,
-    Icon, Key, KeyEvent, Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP,
-    ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button, col, disclosure, el, floating, glyphs,
-    icon_button, label, lines, mark, paragraph, path, prose, row, swapping, tag, unfolding,
-    waits_for_another,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
+    FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion, PAPERCLIP, Placement, PopupItem,
+    PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button, col,
+    disclosure, el, floating, glyphs, icon_button, label, lines, mark, paragraph, path, prose, row,
+    swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -61,6 +62,7 @@ pub(crate) fn view<S: 'static>(
         .key("chat")
         .role("main")
         .label("대화")
+        .on_drop_files(move |state: &mut S, paths, _| (port.get_mut)(state).attach_paths(paths))
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -347,7 +349,22 @@ impl<S: 'static> Row<S> {
 
     fn prompt(&self, chat: &Chat, id: ItemId, text: &Text) -> El {
         let k = &*self.k;
-        let whole = text.as_str();
+        // The files that came with it are shown by their names, after what was written.
+        let pictures = chat.pictures_of(text.as_str());
+        let files = listed(text.as_str()).enumerate().map(|(at, path)| {
+            let picture = pictures.get(at).and_then(Option::as_ref);
+            let sign = picture.and_then(thumbnail);
+            let sign = sign.unwrap_or_else(|| mark(&glyphs::FILE, k.c.icon_muted));
+            let name = path.rsplit('/').next().unwrap_or(path);
+            row()
+                .gap(S2)
+                .center_y()
+                .max_w_full()
+                .child(sign)
+                .child(label(name, theme::SMALL, k.c.text_muted))
+        });
+        let files: Vec<El> = files.collect();
+        let whole = written(text.as_str());
         let long = whole.len() > LONG_PROMPT;
         let open = chat.unfolded.contains_key(&id);
         let shown = if long && !open {
@@ -374,12 +391,11 @@ impl<S: 'static> Row<S> {
                 .py(S2)
                 .radius(theme::PROMPT_ROUND)
                 .fill(k.c.layer_01)
-                .child(self.marked(
-                    chat,
-                    id,
-                    Part::Text,
-                    paragraph(shown, theme::BODY, k.c.text_base),
-                ))
+                .children((!shown.is_empty()).then(|| {
+                    let words = paragraph(shown, theme::BODY, k.c.text_base);
+                    self.marked(chat, id, Part::Text, words)
+                }))
+                .children(files)
                 .children(button)
                 .children(shortened(k, text)),
         )
@@ -587,6 +603,9 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             .on_press(move |state: &mut S, tx: &mut Tx| send(state, port, true, tx))
             .build(k)
     });
+    let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
+        .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
+        .build(k);
     let input = TextArea::new(&chat.draft)
         .label("메시지")
         .placeholder(match (chat.seat.state, chat.session.turn()) {
@@ -613,6 +632,13 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             if menu_key(state, port, key, tx) {
                 return true;
             }
+            // The field would paste the words only, and an image or a file not at all.
+            if matches!(&key.key, Key::Text(letter) if letter == "v") && key.mods.cmd {
+                tx.read_clipboard(move |state: &mut S, content, _| {
+                    (port.get_mut)(state).pasted(content);
+                });
+                return true;
+            }
             // Without a run it sends, as Enter does.
             if key.key == Key::Enter && key.mods.cmd && !(port.get)(state).draft.is_composing() {
                 send(state, port, true, tx);
@@ -632,6 +658,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
         .trailing(
             row()
                 .gap(S1)
+                .child(attach)
                 .children(steer)
                 .child(button.build(k))
                 .my(-theme::BUTTON_REACH)
@@ -648,9 +675,73 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
     measured(
         col()
             .children(above(chat, k, port))
+            .children(attached(chat, k, port))
             .child(input)
             .child(status(chat, k, port, layers)),
     )
+}
+
+/// The dialog of the system for files.
+fn choose<S: 'static>(port: Port<S, Chat>, tx: &mut Tx) {
+    tx.open_files(
+        FileDialogOptions::default(),
+        move |state: &mut S, chosen, tx| {
+            let chat = (port.get_mut)(state);
+            match chosen {
+                Ok(Some(paths)) => chat.attach_paths(&paths),
+                Ok(None) => {}
+                Err(_) => chat.say("파일 선택 창을 열 수 없습니다. 파일을 끌어다 놓으세요"),
+            }
+            focus(tx);
+        },
+    );
+}
+
+/// The files that go with the next message, above the input.
+fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let files = chat.tray.files();
+    let chips = files.iter().enumerate().map(|(at, file)| {
+        let name = Text::new(&file.name);
+        let picture = chat.pictures.get(at).and_then(Option::as_ref);
+        let sign = picture.and_then(thumbnail);
+        let sign = sign.unwrap_or_else(|| mark(&glyphs::FILE, k.c.icon_muted));
+        let remove = icon_button(k, &glyphs::CLOSE, &format!("첨부 빼기: {}", name.as_str()))
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                (port.get_mut)(state).detach(at);
+                focus(tx);
+            });
+        // A secret goes only after one more yes.
+        let allow = file.secret.then(|| {
+            let allow = format!("비밀로 보이지만 보내기: {}", name.as_str());
+            icon_button(k, &glyphs::CHECK, &allow)
+                .on_press(move |state: &mut S, tx: &mut Tx| {
+                    (port.get_mut)(state).allow(at);
+                    focus(tx);
+                })
+                .build(k)
+        });
+        let warning = file
+            .secret
+            .then(|| tag("비밀로 보입니다", theme::SMALL, k.c.warning.fg));
+        let label = Text::new(&file.label());
+        row()
+            .key(format!("attached {at} {}", name.as_str()))
+            .role("group")
+            .label(label.as_str().to_owned())
+            .max_w_full()
+            .gap(S2)
+            .center_y()
+            .pl(S2)
+            .radius(theme::THUMBNAIL_ROUND)
+            .border(theme::HAIR, k.c.border_muted)
+            .child(sign)
+            .child(tag(label.as_str(), theme::SMALL, k.c.text_base))
+            .children(warning)
+            .children(allow)
+            .child(remove.build(k))
+    });
+    let chips: Vec<El> = chips.collect();
+    (!chips.is_empty()).then(|| row().w_full().flex_wrap().gap(S2).pb(S2).children(chips))
 }
 
 fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {

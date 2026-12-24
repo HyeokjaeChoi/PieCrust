@@ -30,6 +30,9 @@ use crate::{Choice, Left, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
+/// Some hundred bytes for each image.
+const IMAGES: &str = "images";
+const MAX_IMAGES: u64 = 1 << 20;
 /// A transcript is 16 MiB at most, and JSON at most doubles that.
 pub(crate) const MAX_VIEW: u64 = 64 << 20;
 /// Four bytes for a character at most.
@@ -148,6 +151,15 @@ impl Held {
 
     pub fn write_about(&self, about: &About) -> io::Result<()> {
         self.write(ABOUT, about)
+    }
+
+    /// The images that the model of the session has: their copies and their bytes in base64.
+    pub fn images(&self) -> Vec<(String, usize)> {
+        read(&self.directory.join(IMAGES), MAX_IMAGES).unwrap_or_default()
+    }
+
+    pub fn write_images(&self, images: &[(String, usize)]) -> io::Result<()> {
+        self.write(IMAGES, &images)
     }
 
     /// The session as it was last kept, if this build still understands it.

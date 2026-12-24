@@ -6,10 +6,12 @@ mod help;
 pub(crate) mod menu;
 mod terminal;
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
+use piecrust_client::attach::{Picked, pick};
 use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Open, SessionEntry, SessionId, State,
     Update,
@@ -293,7 +295,7 @@ impl App {
                 self.changed |= self.page == Page::Chat || reported && self.page == Page::Over;
             }
             Update::Returned(prompt) => {
-                self.chat.returned(&prompt);
+                self.chat.refused(&prompt);
                 self.tell(Told::Hint(
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요",
                 ));
@@ -624,10 +626,35 @@ impl App {
         self.sent(sent)
     }
 
+    /// Text of the workspace becomes its path in the input. Anything else waits above it.
+    fn attach(&mut self, path: &str) {
+        self.changed = true;
+        if path == "-" {
+            self.chat.tray.clear();
+            return self.chat.clear_draft();
+        }
+        let path = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => Path::new(&home).join(rest),
+            _ => PathBuf::from(path),
+        };
+        match pick(&path, Path::new(self.workspace.as_str())) {
+            Ok(Picked::Mention(file)) => {
+                self.chat.clear_draft();
+                self.chat.mention(&file);
+            }
+            Ok(Picked::File(file)) => match self.chat.tray.add(file) {
+                Ok(()) => self.chat.clear_draft(),
+                Err(why) => self.tell(Told::Problem(Text::new(&why))),
+            },
+            Err(why) => self.tell(Told::Problem(Text::new(&why))),
+        }
+    }
+
     fn run(&mut self, entry: &'static Entry) {
         match entry.does {
             Does::Go(place) => self.go(place),
             Does::Send(command) => self.obey(Reply::Send(command())),
+            Does::Write(words) => self.obey(Reply::Write(words)),
             Does::Open(overlay) => {
                 self.over = Some((entry, overlay()));
                 self.page = Page::Over;
@@ -709,7 +736,10 @@ impl App {
                 self.sent(sent);
             }
             Reply::Send(command) => {
-                let submits = matches!(command, Command::Submit(_) | Command::Steer(_));
+                let submits = matches!(
+                    command,
+                    Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }
+                );
                 if self.send(command) && submits {
                     self.chat.sent();
                     self.changed = true;
@@ -726,6 +756,7 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Attach(path) => self.attach(&path),
             Reply::Mention(file) => {
                 self.page = Page::Chat;
                 self.chat.mention(&file);

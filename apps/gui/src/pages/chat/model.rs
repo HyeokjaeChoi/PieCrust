@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::{Ask, Command, Naming, State};
@@ -10,7 +12,7 @@ use super::call::{Part, parts};
 use super::find::Find;
 use super::harness::Menus;
 use crate::shared::kit::theme::FEW_STEPS;
-use crate::shared::kit::{TextEdit, Tx, starts};
+use crate::shared::kit::{ClipboardContent, Picture, Pictures, TextEdit, Tx, Waker, starts};
 use crate::shared::{Own, Request, Seat};
 
 /// A prompt longer than this many bytes starts folded.
@@ -69,7 +71,18 @@ pub(crate) struct Chat {
     pub(super) naming: Naming,
     /// How wide the row below the input was drawn.
     pub(super) row: f32,
+    /// The files that go with the next prompt.
+    pub(super) tray: Tray,
+    /// Beside the files of the tray, the small picture of each that is an image.
+    pub(super) pictures: Vec<Option<Picture>>,
+    /// `None` without a window: then no picture is made.
+    decoder: Option<Rc<Pictures>>,
+    /// The pictures of the prompts that this window sent with files, by what was written.
+    sent_pictures: Vec<(String, Vec<Option<Picture>>)>,
 }
+
+/// Prompts whose pictures are kept.
+const KEPT_PICTURES: usize = 8;
 
 impl Chat {
     pub(crate) fn new(own: Rc<[Own]>) -> Self {
@@ -90,9 +103,82 @@ impl Chat {
             own: self.own.clone(),
             // It is told only when it changes.
             row: self.row,
+            // What was about to be sent stays with the input.
+            tray: std::mem::take(&mut self.tray),
+            pictures: std::mem::take(&mut self.pictures),
+            decoder: self.decoder.clone(),
             ..Self::default()
         };
         self.follow();
+    }
+
+    /// The window is there, and wakes when a picture is ready.
+    pub(crate) fn decodes(&mut self, waker: Waker) {
+        self.decoder = Some(Rc::new(Pictures::new(waker)));
+    }
+
+    /// Files that the user picked, dropped or pasted. Text of the workspace becomes its path.
+    pub(crate) fn attach_paths(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            match pick(path, Path::new(self.workspace.as_str())) {
+                Ok(Picked::Mention(file)) => self.mention(&file),
+                Ok(Picked::File(file)) => self.attach_file(file),
+                Err(why) => self.tell(Text::new(&why)),
+            }
+        }
+    }
+
+    pub(crate) fn attach_file(&mut self, file: Attachment) {
+        if let Err(why) = self.tray.add(file) {
+            self.tell(Text::new(&why));
+        }
+        self.look_at_tray();
+    }
+
+    /// An image or files are attached, and words go into the input.
+    pub(super) fn pasted(&mut self, content: &ClipboardContent) {
+        if !content.files().is_empty() {
+            self.attach_paths(content.files());
+        } else if let Some(image) = content.image() {
+            let name = "붙여넣은 그림.png".to_owned();
+            self.attach_file(Attachment::new(name, image.png().to_vec()));
+        } else if !content.text().is_empty() {
+            self.draft.insert(content.text());
+        }
+    }
+
+    pub(super) fn allow(&mut self, at: usize) {
+        self.tray.allow(at);
+    }
+
+    pub(super) fn detach(&mut self, at: usize) {
+        self.tray.remove(at);
+        self.look_at_tray();
+    }
+
+    /// The files of the tray changed. The same bytes are decoded once, as long as a picture of
+    /// them is held.
+    fn look_at_tray(&mut self) {
+        let decoder = self.decoder.as_deref();
+        let picture = |file: &Attachment| decoder?.of(&file.bytes);
+        self.pictures = self.tray.files().iter().map(picture).collect();
+    }
+
+    /// The pictures that go with a prompt of the conversation, as far as this window sent it.
+    pub(super) fn pictures_of(&self, prompt: &str) -> &[Option<Picture>] {
+        if listed(prompt).next().is_none() {
+            return &[];
+        }
+        let mut sent = self.sent_pictures.iter().rev();
+        let found = sent.find(|(text, _)| text == written(prompt));
+        found.map_or(&[], |(_, pictures)| pictures)
+    }
+
+    /// The session did not take a prompt. It and its files are in the input again.
+    pub(crate) fn refused(&mut self, prompt: &str) {
+        self.returned(prompt);
+        self.tray.returned();
+        self.look_at_tray();
     }
 
     pub(crate) fn session(&self) -> &Session {
@@ -146,7 +232,9 @@ impl Chat {
             Item::User(text) => Some(text.as_str()),
             _ => None,
         });
-        first?.lines().find(|line| !line.trim().is_empty())
+        let first = written(first?);
+        let line = first.lines().find(|line| !line.trim().is_empty());
+        Some(line.unwrap_or("첨부 파일"))
     }
 
     #[cfg(test)]
@@ -448,15 +536,36 @@ impl Chat {
         };
         let prompt = self.draft.text.as_str();
         let goes = matches!(self.session.turn(), Turn::Waiting | Turn::Running);
-        let command = if steers && goes {
+        let files = !self.tray.files().is_empty();
+        let command = if files {
+            Command::Attach {
+                text: prompt.into(),
+                steers: steers && goes,
+                files: self.tray.uploads(),
+            }
+        } else if steers && goes {
             Command::Steer(prompt.into())
         } else {
             Command::Submit(prompt.into())
         };
-        (self.note.is_none() && !prompt.trim().is_empty()).then_some(Request::Send(command))
+        if let Some(why) = self.tray.held() {
+            self.told = Some(Text::new(&why));
+            return None;
+        }
+        let something = files || !prompt.trim().is_empty();
+        (self.note.is_none() && something).then_some(Request::Send(command))
     }
 
     pub(crate) fn sent(&mut self) {
+        if self.pictures.iter().any(Option::is_some) {
+            let pictures = std::mem::take(&mut self.pictures);
+            self.sent_pictures.push((self.draft.text.clone(), pictures));
+            if self.sent_pictures.len() > KEPT_PICTURES {
+                self.sent_pictures.remove(0);
+            }
+        }
+        self.tray.sent();
+        self.pictures.clear();
         self.draft.clear();
         self.note = None;
     }

@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
+use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::{
     Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, Update,
 };
@@ -268,6 +269,18 @@ impl Process {
                     _ => self.submit(text, false)?,
                 },
                 Ok(Command::Steer(text)) => self.submit(text, true)?,
+                // As the session does, with paths that no disk has.
+                Ok(Command::Attach {
+                    text,
+                    steers,
+                    files,
+                }) => {
+                    let mut prompt = format!("{text}{ATTACHED_MARK}");
+                    for (number, file) in files.iter().enumerate() {
+                        prompt.push_str(&format!("\n- /attached/{number}/{}", file.name));
+                    }
+                    self.submit(prompt, steers)?;
+                }
                 Ok(Command::Unqueue) => {
                     self.event(Event::Unqueue)?;
                     self.queued.clear();

@@ -8,6 +8,7 @@ use std::thread;
 
 use piecrust_core::{Event, Text};
 use piecrust_protocol::approval::{self, RequestId};
+use piecrust_protocol::attach::written;
 use piecrust_protocol::{
     Ask, Attached, Found, Kept, KeptAnswer, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi,
 };
@@ -158,26 +159,36 @@ impl Link {
         let stale = self.stale > 0;
         self.stale = self.stale.saturating_sub(1);
         match command {
-            Command::Submit(text) | Command::Steer(text) if text.len() > MAX_PROMPT => {
+            Command::Submit(text) | Command::Steer(text) | Command::Attach { text, .. }
+                if text.len() > MAX_PROMPT =>
+            {
                 self.tell(Update::Returned(text))?;
                 let limit = MAX_PROMPT >> 10;
                 self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"))
             }
-            command @ (Command::Submit(_) | Command::Steer(_)) => {
-                let steers = matches!(command, Command::Steer(_));
-                let (Command::Submit(text) | Command::Steer(text)) = command else {
-                    return Ok(());
+            command @ (Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }) => {
+                let (text, message) = match command {
+                    Command::Submit(text) => (text.clone(), ToSession::Submit(text)),
+                    Command::Steer(text) => (text.clone(), ToSession::Steer(text)),
+                    Command::Attach {
+                        text,
+                        steers,
+                        files,
+                    } => {
+                        let message = ToSession::Attach {
+                            text: text.clone(),
+                            steers,
+                            files,
+                        };
+                        (text, message)
+                    }
+                    _ => return Ok(()),
                 };
                 let takes = |seat: &&mut Seat| seat.next.is_some() && !seat.connection.is_behind();
                 let Some(seat) = self.seat.as_mut().filter(takes) else {
                     return self.tell(Update::Returned(text));
                 };
-                seat.sent.push(text.clone());
-                let message = if steers {
-                    ToSession::Steer(text)
-                } else {
-                    ToSession::Submit(text)
-                };
+                seat.sent.push(text);
                 seat.connection.send(&message);
                 Ok(())
             }
@@ -318,7 +329,8 @@ impl Link {
                 seat.next = Some(first + events.len() as u64);
                 for event in &events {
                     match event {
-                        Event::Submit(text) | Event::Steer(text) => seat.answered(text),
+                        // With files, the list of them follows what was sent.
+                        Event::Submit(text) | Event::Steer(text) => seat.answered(written(text)),
                         Event::Abort if matches!(seat.asked, Some(ToSession::Abort(_))) => {
                             seat.asked = None;
                         }

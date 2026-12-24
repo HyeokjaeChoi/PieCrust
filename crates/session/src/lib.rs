@@ -52,6 +52,7 @@
 #![forbid(unsafe_code)]
 
 mod asks;
+mod attached;
 #[cfg(target_os = "macos")]
 mod door;
 mod news;
@@ -71,12 +72,13 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
-    Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
-    Surroundings, UserEnvironment, WithoutGit,
+    Attachments, Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Outside, Programs,
+    Settle, Started, Surroundings, UserEnvironment, WithoutGit,
 };
-use piecrust_core::status::{Order, Question};
+use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
-use piecrust_pi::{Decoder, Rejected, encode};
+use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
+use piecrust_protocol::attach::Upload;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -147,8 +149,13 @@ pub const SILENCE: Duration = Duration::from_secs(60);
 
 enum Command {
     /// Hands the text back when the session cannot take it.
-    /// The flag says to steer.
-    Submit(String, bool, oneshot::Sender<Result<(), String>>),
+    /// The flag says to steer. The images go with it to the harness, and to no UI.
+    Submit(
+        String,
+        bool,
+        Vec<(String, Image)>,
+        oneshot::Sender<Result<(), String>>,
+    ),
     Unqueue,
     /// Names the run that it means.
     Abort(u64),
@@ -164,6 +171,7 @@ pub struct Handle {
     commits: Result<piecrust_boundary::Commits, String>,
     surroundings: Surroundings,
     files: Files,
+    attachments: Attachments,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -178,17 +186,38 @@ impl Handle {
     /// Sends a prompt. When this returns, the session is no longer idle. While it is stopping or
     /// over, the text comes back.
     pub async fn submit(&self, text: String) -> Result<(), String> {
-        self.prompt(text, false).await
+        self.prompt(text, false, Vec::new()).await
     }
 
     /// Like [`submit`](Self::submit), but a run that goes on gets it before its next step.
     pub async fn steer(&self, text: String) -> Result<(), String> {
-        self.prompt(text, true).await
+        self.prompt(text, true, Vec::new()).await
     }
 
-    async fn prompt(&self, text: String, steers: bool) -> Result<(), String> {
+    /// Like the two above, with files. They are kept where the sandbox reads them and cannot
+    /// write, and the prompt lists them.
+    pub async fn attach(
+        &self,
+        text: String,
+        steers: bool,
+        files: Vec<Upload>,
+    ) -> Result<(), String> {
+        let (kept, said) = (self.attachments.clone(), text.clone());
+        let made = spawn_blocking(move || attached::prompt(&kept, &said, files)).await;
+        let Ok(Ok((prompt, images))) = made else {
+            return Err(text);
+        };
+        self.prompt(prompt, steers, images).await.map_err(|_| text)
+    }
+
+    async fn prompt(
+        &self,
+        text: String,
+        steers: bool,
+        images: Vec<(String, Image)>,
+    ) -> Result<(), String> {
         let (answer, answered) = oneshot::channel();
-        let command = Command::Submit(text, steers, answer);
+        let command = Command::Submit(text, steers, images, answer);
         match self.commands.send(command).await {
             // The loop answers every command that it took, so there is an answer.
             Ok(()) => answered.await.unwrap_or(Ok(())),
@@ -285,6 +314,10 @@ struct Loop {
     before_push: mpsc::Receiver<Commits>,
     /// Why that failed the last time. Said once, not after every turn.
     not_brought: Option<NotBrought>,
+    /// Go with the prompt that the next step sends.
+    images: Vec<Image>,
+    /// Every image that the model still has, also from earlier runs of the session.
+    sent: Vec<attached::Sent>,
     logged: usize,
 }
 
@@ -342,6 +375,7 @@ fn begin(
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        attachments: started.attachments(),
         commands: commands_in,
         session: seen,
     };
@@ -359,7 +393,12 @@ fn begin(
         bringing: None,
         not_brought: None,
         logged: 0,
+        images: Vec::new(),
+        sent: Vec::new(),
     };
+    if let Some(served) = &running.served {
+        running.sent = served.images();
+    }
     let earlier = started.earlier.iter().flat_map(Left::lines);
     running.explain_all(about_git.into_iter().chain(earlier));
     let runtime = tokio::runtime::Handle::current();
@@ -434,7 +473,7 @@ impl Loop {
         // Prompts that were on their way go back to who wrote them.
         self.commands.close();
         while let Some(command) = self.commands.recv().await {
-            if let Command::Submit(text, _, answer) = command {
+            if let Command::Submit(text, .., answer) = command {
                 drop(answer.send(Err(text)));
             }
         }
@@ -595,9 +634,20 @@ impl Loop {
                     }
                     self.step(Event::Unqueue)
                 }
-                Next::Command(Some(Command::Submit(text, steers, answer))) => {
-                    let takes = self.has_room() && self.session.borrow().takes_prompts();
+                Next::Command(Some(Command::Submit(text, steers, images, answer))) => {
+                    let mut takes = self.has_room() && self.session.borrow().takes_prompts();
+                    if takes && attached::full(&self.sent, &images) {
+                        takes = false;
+                        self.explain_all([attached::FULL.to_owned()]);
+                    }
                     let (told, answered) = if takes {
+                        if !images.is_empty() {
+                            let sizes = images.iter();
+                            let sizes = sizes.map(|(path, image)| (path.clone(), image.data.len()));
+                            self.sent.extend(sizes);
+                            self.keep_sent();
+                        }
+                        self.images = images.into_iter().map(|(_, image)| image).collect();
                         let event = if steers {
                             Event::Steer(text)
                         } else {
@@ -636,6 +686,13 @@ impl Loop {
         }
     }
 
+    /// So that a session that is opened again knows what its model already has.
+    fn keep_sent(&self) {
+        if let Some(served) = &self.served {
+            served.keep_images(&self.sent);
+        }
+    }
+
     /// A UI that sends without end must not fill the queue: pi would look as if it did not read.
     fn has_room(&self) -> bool {
         self.to_harness.capacity() > WAITING_WRITES / 2
@@ -664,15 +721,24 @@ impl Loop {
         };
         let events = records.decoded.into_iter().filter_map(understood);
         let mut events: Vec<Event> = events.collect();
+        let compacted = |event: &Event| {
+            matches!(
+                event,
+                Event::Reported(Report::Compacted(Compacted::Done { .. }))
+            )
+        };
+        let compacted = events.iter().any(compacted);
         if let Some(served) = &mut self.served {
             events = served.send(events);
         }
+        // Of the prompt in this very step, if one is.
+        let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
         let change = |session: &mut Session| {
             for event in events {
                 let before = session.turn();
                 for effect in step(session, event) {
-                    told.extend(encode(&effect));
+                    told.extend(encode_with(&effect, &images));
                 }
                 // Here, because the next event may say that pi runs again.
                 if before != Turn::Idle && session.turn() == Turn::Idle {
@@ -695,6 +761,13 @@ impl Loop {
         }
         if let Some(served) = &mut self.served {
             served.keep(&self.session.borrow());
+        }
+        if compacted && !self.sent.is_empty() {
+            let session = self.session.borrow();
+            let transcript = session.transcript().iter().map(|(_, item)| item);
+            attached::compacted(&mut self.sent, transcript);
+            drop(session);
+            self.keep_sent();
         }
         told
     }

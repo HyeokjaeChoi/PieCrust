@@ -8,6 +8,9 @@ use crate::pages::{diff, environment, files, git, model};
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
 
+/// What the menu puts into the input, and the path follows.
+const ATTACH: &str = "/첨부 ";
+
 /// In the order in which the help shows them. An overlay is one line here and a module in
 /// `pages`.
 pub(crate) const MENU: &[Entry] = &[
@@ -40,6 +43,12 @@ pub(crate) const MENU: &[Entry] = &[
         key: None,
         about: "이 대화에서 찾기. Ctrl+O 다음 /도 됩니다",
         does: Does::Go(Place::Find),
+    },
+    Entry {
+        names: ["첨부", "attach"],
+        key: None,
+        about: "파일, 그림 붙이기: /첨부 경로. -는 모두 빼기",
+        does: Does::Write(ATTACH),
     },
     Entry {
         names: ["되돌리기", "unqueue"],

@@ -11,6 +11,7 @@ use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::attach::Upload;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::{
@@ -531,6 +532,11 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Git),
         ToSession::Steer("가".into()),
         ToSession::Unqueue,
+        ToSession::Attach {
+            text: "가".into(),
+            steers: true,
+            files: vec![Upload::new("그림.png".into(), b"\x89PNG")],
+        },
     ];
     let changes = |cut| {
         let diff = Text::new("+가\n");
@@ -574,7 +580,7 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
-            ToSession::Steer(_) | ToSession::Unqueue => {}
+            ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}

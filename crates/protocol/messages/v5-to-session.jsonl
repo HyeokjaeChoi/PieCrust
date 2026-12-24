@@ -12,3 +12,4 @@
 {"Ask":"Git"}
 {"Steer":"가"}
 "Unqueue"
+{"Attach":{"text":"가","steers":true,"files":[{"name":"그림.png","data":"iVBORw=="}]}}

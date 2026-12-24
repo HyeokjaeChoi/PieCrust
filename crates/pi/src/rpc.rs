@@ -381,17 +381,20 @@ fn surrogate(escape: &str) -> Option<Half> {
     }
 }
 
-pub(crate) fn encode(effect: &Effect) -> Vec<u8> {
+pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
+    let images = (!images.is_empty()).then_some(images);
     match effect {
         // During a run the prompt waits for its end. pi ignores the field when none is going on.
         Effect::SendPrompt(message) => line(&Command {
             streaming: Some("followUp"),
             message: Some(message),
+            images,
             ..Command::new("prompt")
         }),
         Effect::SendSteer(message) => line(&Command {
             streaming: Some("steer"),
             message: Some(message),
+            images,
             ..Command::new("prompt")
         }),
         Effect::SendUnqueue => line(&Command::new("clear_queue")),
@@ -433,6 +436,16 @@ fn line(command: &Command<'_>) -> Vec<u8> {
     line
 }
 
+/// An image that goes with a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename = "image")]
+pub struct Image {
+    #[serde(rename = "mimeType")]
+    pub mime: &'static str,
+    /// The bytes in base64.
+    pub data: String,
+}
+
 #[derive(Serialize)]
 struct Command<'a> {
     #[serde(rename = "type")]
@@ -441,6 +454,8 @@ struct Command<'a> {
     id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    images: Option<&'a [Image]>,
     #[serde(rename = "streamingBehavior", skip_serializing_if = "Option::is_none")]
     streaming: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -459,6 +474,7 @@ impl Command<'_> {
             kind,
             id: None,
             message: None,
+            images: None,
             streaming: None,
             cancelled: None,
             provider: None,

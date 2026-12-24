@@ -1,6 +1,7 @@
 //! Where the reader is in the conversation, and what the keys do.
 
 use crossterm::event::KeyEvent;
+use piecrust_client::attach::Tray;
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::{Ask, Command, Naming};
@@ -56,6 +57,30 @@ pub(crate) struct Chat {
     pub(super) height: usize,
     /// Columns of the whole page. The transcript may have fewer.
     pub(super) width: usize,
+    /// The files that go with the next prompt.
+    pub(crate) tray: Tray,
+}
+
+/// The path behind `/첨부` or `/attach`, as a terminal writes a file that was dropped on it: in
+/// quotes, or with `\` before blanks.
+fn attached_path(written: &str) -> Option<String> {
+    let rest = written.strip_prefix("/첨부 ");
+    let rest = rest.or_else(|| written.strip_prefix("/attach "))?.trim();
+    let quoted = ['\'', '"']
+        .into_iter()
+        .find_map(|quote| rest.strip_prefix(quote)?.strip_suffix(quote));
+    let path = quoted.map_or_else(
+        || {
+            let mut escaped = false;
+            let kept = rest.chars().filter(|c| {
+                escaped = !escaped && *c == '\\';
+                !escaped
+            });
+            kept.collect()
+        },
+        str::to_owned,
+    );
+    (!path.is_empty()).then_some(path)
 }
 
 impl Chat {
@@ -77,6 +102,7 @@ impl Chat {
             commands: self.commands,
             height: self.height,
             width: self.width,
+            tray: std::mem::take(&mut self.tray),
             ..Self::default()
         };
     }
@@ -146,6 +172,7 @@ impl Chat {
 
     /// The submitted prompt is on its way.
     pub(crate) fn sent(&mut self) {
+        self.tray.sent();
         self.clear_draft();
         self.anchor = None;
     }
@@ -154,6 +181,12 @@ impl Chat {
     pub(crate) fn returned(&mut self, prompt: &str) {
         self.recalled = None;
         self.draft.append(prompt);
+    }
+
+    /// The session did not take a prompt. It and its files are in the composer again.
+    pub(crate) fn refused(&mut self, prompt: &str) {
+        self.returned(prompt);
+        self.tray.returned();
     }
 
     pub(crate) fn has_draft(&self) -> bool {
@@ -326,8 +359,12 @@ impl Chat {
     }
 
     fn submit(&mut self, session: &Session, steers: bool) -> Reply {
-        if self.draft.text().trim().is_empty() {
+        let files = !self.tray.files().is_empty();
+        if self.draft.text().trim().is_empty() && !files {
             return Reply::Nothing;
+        }
+        if let Some(path) = attached_path(self.draft.text()) {
+            return Reply::Attach(path);
         }
         match meaning(self.draft.text(), self.commands, session) {
             Meaning::Prompt => {}
@@ -340,12 +377,22 @@ impl Chat {
             Turn::Idle if !session.takes_prompts() => {
                 Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
             }
+            Turn::Idle | Turn::Waiting | Turn::Running if self.tray.held().is_some() => {
+                Reply::Say("비밀이 든 파일로 보입니다. 보내려면 같은 /첨부를 한 번 더 하세요")
+            }
             Turn::Idle | Turn::Waiting | Turn::Running => {
-                let prompt = self.draft.text().to_owned();
-                Reply::Send(if steers && goes_on(session) {
-                    Command::Steer(prompt)
+                let (text, steers) = (self.draft.text().to_owned(), steers && goes_on(session));
+                Reply::Send(if files {
+                    let files = self.tray.uploads();
+                    Command::Attach {
+                        text,
+                        steers,
+                        files,
+                    }
+                } else if steers {
+                    Command::Steer(text)
                 } else {
-                    Command::Submit(prompt)
+                    Command::Submit(text)
                 })
             }
             Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),

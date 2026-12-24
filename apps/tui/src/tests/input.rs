@@ -381,3 +381,48 @@ fn cp12_waiting_message_is_lost_or_steering_is_not_told_apart() {
     ui.key(KeyCode::Tab, NONE);
     assert_eq!(ui.sent(), []);
 }
+
+#[test]
+fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
+    let folder = std::env::temp_dir().join(format!("piecrust-tui-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(folder.join(".env"), "TOKEN=x").unwrap();
+    let path = folder.display().to_string();
+    let mut ui = Ui::new(80, 24);
+    let mut attach = |ui: &mut Ui, what: &str| {
+        ui.write(&format!("/첨부 {what}"));
+        ui.key(KeyCode::Enter, NONE);
+    };
+    // As a terminal writes a dropped file.
+    attach(&mut ui, &format!("{path}/a\\ shot.png"));
+    let screen = ui.screen();
+    assert!(screen.contains("그림 · a shot.png · 8 B"), "{screen}");
+    attach(&mut ui, "-");
+    assert!(!ui.screen().contains("a shot.png"));
+
+    attach(&mut ui, &format!("'{path}/.env'"));
+    let screen = ui.screen();
+    assert!(screen.contains("비밀로 보입니다"), "{screen}");
+    ui.write("이거 봐");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    for _ in 0..5 {
+        ui.key(KeyCode::Backspace, NONE);
+    }
+    // Naming it again is the yes.
+    attach(&mut ui, &format!("{path}/.env"));
+    ui.write("이거 봐");
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Attach { text, files, .. }] if text == "이거 봐" && files.len() == 1),
+        "{sent:?}"
+    );
+    assert!(!ui.screen().contains(".env · "));
+
+    attach(&mut ui, &format!("{path}/missing"));
+    assert!(ui.screen().contains("파일을 읽을 수 없습니다"));
+    std::fs::remove_dir_all(folder).unwrap();
+}

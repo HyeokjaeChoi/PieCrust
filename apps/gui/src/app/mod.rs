@@ -143,7 +143,10 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
         min_size: Some(SMALLEST),
         fonts: FONTS,
         families: FAMILIES,
-        setup: Some(|app: &mut App, waker| app.inbox.open(waker)),
+        setup: Some(|app: &mut App, waker| {
+            app.chat.decodes(waker.clone());
+            app.inbox.open(waker);
+        }),
         poll: Some(App::poll),
         on_key: Some(App::key),
         ..AppSpec::without_init("PieCrust", WINDOW, ui::view)
@@ -252,7 +255,7 @@ impl App {
                 }
             }
             Update::Returned(prompt) => {
-                self.chat.returned(&prompt);
+                self.chat.refused(&prompt);
                 self.chat.tell(Text::new(
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
@@ -425,7 +428,10 @@ impl App {
     }
 
     fn send(&mut self, command: Command, tx: &mut Tx) {
-        let prompt = matches!(command, Command::Submit(_) | Command::Steer(_));
+        let prompt = matches!(
+            command,
+            Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }
+        );
         let sent = match command {
             Command::Open(Open::Existing(id))
                 if self.desk.state() == State::Attached

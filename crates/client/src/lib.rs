@@ -48,6 +48,7 @@
 
 mod asked;
 mod asking;
+pub mod attach;
 mod desk;
 mod kept;
 mod layout;
@@ -177,6 +178,14 @@ pub enum Command {
     Steer(String),
     /// Takes back what waits in the queue. It does nothing while the link is down.
     Unqueue,
+    /// A prompt with files. It comes back like [`Submit`](Self::Submit), and as
+    /// [`Update::Returned`] with the text only: the UI still holds the files, see
+    /// [`attach::Tray`].
+    Attach {
+        text: String,
+        steers: bool,
+        files: Vec<attach::Upload>,
+    },
     /// Stops the run, everything queued and every request that waits for an approval. While the
     /// session is idle it stops what earlier runs left running, a server for example, so do not
     /// send it by accident then. It names the run that the UI shows, by [`Session::run`], and does

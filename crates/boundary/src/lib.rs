@@ -66,6 +66,8 @@
 
 pub mod approvals;
 #[cfg(unix)]
+mod attach;
+#[cfg(unix)]
 pub mod bring_out;
 mod commits;
 mod environment;
@@ -97,6 +99,8 @@ use std::path::PathBuf;
 
 use approvals::{RequestId, What};
 #[cfg(unix)]
+pub use attach::Attachments;
+#[cfg(unix)]
 pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
@@ -116,7 +120,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "macos")]
 pub use macos::{Started, git_token, harden, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::{Commits, Files};
+pub use unsupported::{Attachments, Commits, Files};
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{Started, git_token, harden, llm_key, start};
 

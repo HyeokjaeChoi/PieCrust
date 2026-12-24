@@ -30,8 +30,8 @@ use crate::repository::{Host, Unusable};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::versions::versions;
 use crate::{
-    Files, GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal,
-    Start, Surroundings, WithoutGit, shim,
+    Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs,
+    Refusal, Start, Surroundings, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -88,6 +88,7 @@ pub struct Started {
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
     files: Files,
+    attachments: Attachments,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -259,6 +260,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         inputs.state_dir.clone(),
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
+    let attachments = Attachments::new(inputs.session_dir.join("ro").join("attached"));
     let files = Files {
         commits: commits.as_ref().ok().cloned(),
         workspace: inputs.workspace.clone(),
@@ -453,6 +455,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         brought,
         surroundings,
         files,
+        attachments,
         proxy,
         driver,
         inside,
@@ -663,6 +666,11 @@ impl Started {
     /// What the sandbox opens, for the user to see.
     pub fn surroundings(&self) -> Surroundings {
         self.surroundings.clone()
+    }
+
+    /// Keeps the files that the user attaches.
+    pub fn attachments(&self) -> Attachments {
+        self.attachments.clone()
     }
 
     /// Reads the workspace for the user.

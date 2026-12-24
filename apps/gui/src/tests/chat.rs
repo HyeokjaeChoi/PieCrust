@@ -1,6 +1,10 @@
+use std::path::PathBuf;
+
+use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_core::status::Order;
 
 use super::*;
+use crate::shared::kit::{ClipboardContent, ClipboardImage, Pictures};
 
 #[test]
 fn cp12_gui_part_of_the_conversation_is_missing() {
@@ -450,4 +454,135 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
+}
+
+/// A folder of its own with a picture of one black pixel and a text.
+fn to_attach(name: &str) -> PathBuf {
+    const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
+        \x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\
+        \xb4\x00\x00\x00\x00IEND\xae\x42\x60\x82";
+    let folder = std::env::temp_dir().join(format!("piecrust-gui-{}-{name}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("shot.png"), PIXEL).unwrap();
+    std::fs::write(folder.join("note.txt"), "a note").unwrap();
+    std::fs::write(folder.join("server.pem"), "a key").unwrap();
+    folder
+}
+
+fn drops(ui: &mut Ui, files: &[PathBuf]) {
+    ui.window.drop_files(files.to_vec(), Some((600.0, 300.0)));
+    ui.settle();
+}
+
+fn attached_names(command: &Command) -> Vec<&str> {
+    match command {
+        Command::Attach { files, .. } => files.iter().map(|file| file.name.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
+    let folder = to_attach("sent");
+    let mut ui = Ui::new(USUAL);
+    ui.click("button", "파일 첨부");
+    assert!(ui.window.file_dialog().is_some());
+    drops(&mut ui, &[folder.join("shot.png"), folder.join("note.txt")]);
+    assert!(
+        ui.shows("shot.png · 67 B") && ui.shows("note.txt · 6 B"),
+        "{:?}",
+        ui.texts()
+    );
+    ui.click("button", "첨부 빼기: note.txt");
+    assert!(!ui.shows("note.txt"));
+    ui.write("이거 봐");
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Attach { text, steers: false, .. }] if text == "이거 봐")
+    );
+    assert_eq!(attached_names(&sent[0]), ["shot.png"]);
+    assert!(!ui.shows("shot.png · 67 B"));
+
+    // The message names the file without the way to it.
+    let prompt = format!("이거 봐{ATTACHED_MARK}\n- /s/ro/attached/0/shot.png");
+    ui.events([Event::UserMessage(prompt)]);
+    assert!(
+        ui.shows("shot.png") && !ui.shows("/s/ro"),
+        "{:?}",
+        ui.texts()
+    );
+
+    // What the session does not take is in the input again, with its files.
+    drops(&mut ui, &[folder.join("note.txt")]);
+    ui.press(Key::Enter);
+    drop(ui.sent());
+    assert!(!ui.shows("note.txt · 6 B"));
+    ui.update(Update::Returned(String::new()));
+    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn cp06_gui_secret_is_sent_without_a_second_yes() {
+    let folder = to_attach("secret");
+    let mut ui = Ui::new(USUAL);
+    drops(&mut ui, &[folder.join("server.pem")]);
+    assert!(ui.shows("비밀로 보입니다"));
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    ui.click("button", "비밀로 보이지만 보내기: server.pem");
+    assert!(!ui.shows("비밀로 보입니다"));
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert_eq!(attached_names(&sent[0]), ["server.pem"]);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn cp12_gui_pasted_image_or_file_is_lost() {
+    let folder = to_attach("pasted");
+    let png = std::fs::read(folder.join("shot.png")).unwrap();
+    let mut ui = Ui::new(USUAL);
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let paste = |ui: &mut Ui| ui.chord(Key::Text("v".into()), COMMAND);
+    let image = ClipboardImage::from_png(png).unwrap();
+    clipboard.set_content(ClipboardContent::default().with_image(image));
+    paste(&mut ui);
+    assert!(ui.shows("붙여넣은 그림.png · 67 B"), "{:?}", ui.texts());
+    clipboard.set_text("붙인 글");
+    paste(&mut ui);
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Attach { text, .. }] if text == "붙인 글"),
+        "{sent:?}"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn cp10_gui_broken_or_huge_picture_is_decoded() {
+    let pictures = Pictures::new(std::sync::Arc::new(|| {}));
+    let header = |side: u32| {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        png.extend_from_slice(&side.to_be_bytes());
+        png.extend_from_slice(&side.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89]);
+        std::sync::Arc::<[u8]>::from(png)
+    };
+    // Claims far more than it is.
+    assert!(pictures.of(&header(100_000)).is_none());
+    assert!(pictures.of(&header(8_000)).is_none());
+    assert!(
+        pictures
+            .of(&std::sync::Arc::from(&b"not an image"[..]))
+            .is_none()
+    );
+    // Ends after its header: no picture comes of it.
+    if let Some(cut) = pictures.of(&header(1)) {
+        assert!(cut.wait().is_err());
+    }
 }
