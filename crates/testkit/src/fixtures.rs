@@ -148,6 +148,49 @@ pub fn short_session() -> Vec<Event> {
     events
 }
 
+/// An ordinary conversation, long enough to scroll, for films that a person judges.
+pub fn talk() -> Vec<Event> {
+    let mut events = Vec::new();
+    events.extend(prompt(
+        "설정 파일을 읽는 부분이 느린 것 같아. 어디서 시간이 걸리는지 봐 줘.",
+    ));
+    events.extend(message(&[Block::Answer("시작할 때 설정을 세 번 읽고 있었습니다. 창을 열 때 한 번, 정책을 만들 때 한 번, 그리고 세션 목록을 채울 때 폴더마다 다시 읽습니다. 파일 하나는 1밀리초도 걸리지 않지만 폴더가 많으면 목록이 그만큼 늦게 뜹니다.\n\n가장 큰 몫은 `sessions::list()`입니다. 폴더가 40개일 때 전체 118밀리초 가운데 96밀리초를 여기서 씁니다. 나머지는 글꼴을 읽는 시간이라 지금 손댈 곳은 아닙니다.".into())]));
+    events.push(Event::RunSettled);
+    events.extend(prompt("한 번만 읽게 바꾸면 되겠네. 다른 데 영향은 없어?"));
+    events.extend(message(&[Block::Answer("한 군데만 조심하면 됩니다. 사용자가 창을 열어 둔 채 설정 파일을 고치면, 지금은 목록을 새로 고칠 때 바뀐 값이 들어옵니다. 한 번만 읽으면 그 값이 다음 시작까지 들어오지 않습니다.\n\n그래서 처음에 읽은 값을 들고 있다가 파일의 수정 시각이 달라졌을 때만 다시 읽는 방법을 권합니다. 고칠 곳은 두 곳입니다.\n\n- `settings.rs`에서 읽은 값과 수정 시각을 함께 둡니다.\n- `sessions.rs`는 파일 대신 그 값을 받습니다.\n\n정책을 만드는 쪽은 그대로 둡니다. 거기서는 늘 디스크의 값을 봐야 안전합니다.".into())]));
+    events.push(Event::RunSettled);
+    events.extend(prompt("좋아, 그렇게 해 줘. 테스트도 하나 넣고."));
+    let tool = call(
+        "1",
+        "edit",
+        r#"{"path":"src/settings.rs","oldText":"read(path)","newText":"cached(path)"}"#,
+    );
+    events.extend(message(std::slice::from_ref(&tool)));
+    events.extend(ran(tool, "src/settings.rs 1곳을 바꿨습니다.", false));
+    let tool = call(
+        "2",
+        "edit",
+        r#"{"path":"src/sessions.rs","oldText":"list(folder)","newText":"list(folder, &settings)"}"#,
+    );
+    events.extend(message(std::slice::from_ref(&tool)));
+    events.extend(ran(tool, "src/sessions.rs 1곳을 바꿨습니다.", false));
+    let tool = call("3", "bash", r#"{"command":"cargo test -p settings"}"#);
+    events.extend(message(std::slice::from_ref(&tool)));
+    events.extend(ran(
+        tool,
+        "running 32 tests\n\ntest result: ok. 32 passed; 0 failed",
+        false,
+    ));
+    events.extend(message(&[Block::Answer("바꿨습니다. 폴더 40개에서 목록이 뜨는 시간이 118밀리초에서 24밀리초로 줄었습니다.\n\n테스트는 설정 파일을 읽은 뒤 내용을 고치고, 다음에 목록을 만들 때 새 값이 보이는지 확인합니다. 수정 시각을 비교하는 줄을 지우면 이 테스트가 실패합니다. 지금은 전체 32개가 모두 통과합니다.\n\n수정 시각은 초 단위로만 기록하는 파일 시스템이 있어서, 같은 초 안에 두 번 고치면 두 번째 값을 놓칠 수 있습니다. 설정 파일은 손으로 고치는 것이라 실제로 걸릴 일은 드물지만, 필요하면 파일 크기도 함께 비교하도록 바꿀 수 있습니다.".into())]));
+    events.push(Event::RunSettled);
+    events.extend(prompt(
+        "크기도 같이 비교해 줘. 그리고 바뀐 내용을 짧게 정리해 줘.",
+    ));
+    events.extend(message(&[Block::Answer("크기도 비교하도록 했습니다. 정리하면 이렇습니다.\n\n설정은 시작할 때 한 번 읽고, 파일의 수정 시각이나 크기가 달라졌을 때만 다시 읽습니다. 세션 목록은 폴더마다 파일을 열지 않고 이미 읽은 값을 씁니다. 정책은 전과 같이 늘 디스크에서 읽습니다.\n\n파일 두 개에서 41줄을 더하고 17줄을 지웠습니다. 아직 commit하지 않았으니 바뀐 내용을 먼저 보고 결정하세요.".into())]));
+    events.push(Event::RunSettled);
+    events
+}
+
 /// The session of [`short_session`], then in plan mode with a list of steps and a plan that waits.
 pub fn planning_session() -> Vec<Event> {
     let note = |key: &str, text: &str| {

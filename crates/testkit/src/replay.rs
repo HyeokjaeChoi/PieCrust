@@ -119,7 +119,7 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `short`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `short`, `talk`, `plan`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
@@ -140,6 +140,7 @@ impl Replay {
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
             "short" => fixtures::short_session(),
+            "talk" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "long" => fixtures::long_session(500),
             "line" => fixtures::long_line(20_000),
