@@ -275,8 +275,7 @@ impl Session {
         let rules: Vec<&[u8]> = rules.split(|byte| *byte == 0).collect();
         let mut earlier: BTreeMap<&[u8], Option<Vec<u8>>> = BTreeMap::new();
         let mut hidden = 0;
-        for rule in rules.chunks_exact(4) {
-            let [file, _, rule, _] = rule else { continue };
+        for [file, _, rule, _] in rules.as_chunks::<4>().0 {
             // The others are the user's own, and not in the workspace.
             if *file != b".gitignore" && !file.ends_with(b"/.gitignore") {
                 continue;

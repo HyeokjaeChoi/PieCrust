@@ -375,6 +375,7 @@ pub(crate) fn cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes
     check(ran.brought.is_ok(), "brought", &ran)?;
 
     // Another session, which knows nothing of the first two.
+    machine.host("echo mine > local.json")?;
     let (_later, commits) = machine.session("true")?;
     let git = look(&commits)?;
     same("kept", git.kept.len(), 3)?;
@@ -414,7 +415,7 @@ pub(crate) fn cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes
 
     // Two commits with the same two parents have two in common. git would show what is new
     // against one of them, and says nothing instead.
-    let (_, commits) = {
+    let (_last, commits) = {
         machine.host("git reset -q --hard; git for-each-ref --format='delete %(refname)' refs/piecrust | git update-ref --stdin")?;
         machine.session(
             "a=$(git commit-tree -p HEAD -m a HEAD^{tree}); b=$(git commit-tree -p HEAD -m b HEAD^{tree})

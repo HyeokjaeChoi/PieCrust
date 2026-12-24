@@ -89,10 +89,13 @@ async fn cp06_body_as_pi_writes_it_is_changed_on_the_way() {
 
 #[tokio::test]
 async fn cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is() {
-    let (world, _requests) = world_with_llm(OK).await;
-    let ask = async |model: &str| {
+    let (world, mut requests) = world_with_llm(OK).await;
+    let mut ask = async |model: &str| {
         let body = BODY.replace("claude-opus-5-5", model);
-        world.exchange(&world.request(&body)).await.status
+        let status = world.exchange(&world.request(&body)).await.status;
+        // The API of the tests waits until it is read.
+        drop(requests.try_recv());
+        status
     };
     assert_eq!(world.proxy.models().seen(), [""; 0]);
     for (model, status) in [

@@ -140,11 +140,11 @@ pub(crate) fn cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of(
             "printf '*\\n!.gitignore\\n' > neg/.gitignore; echo x > neg/keep",
             1,
         ),
-        // What the sandbox closes is not told of either.
-        ("echo '.env*' >> .gitignore; echo x > .env.example", 0),
+        // What the sandbox closes is not told of either: there is a .env, too.
+        ("echo '.env*' >> .gitignore; echo x > .env.example", 1),
     ] {
         machine
-            .host("git reset -q --hard \"$(git log --format=%h --grep=three)\"; git clean -qfdx")?;
+            .host("git reset -q --hard \"$(git log --format=%h --grep=three)\"; git clean -qfdx; echo x > .env")?;
         let (_started, changes) = machine.changes(script)?;
         same(script, changes.hidden, Some(hidden))?;
         check(
