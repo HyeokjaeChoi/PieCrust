@@ -57,11 +57,7 @@ fn rows(shown: &Shown) -> Vec<(Option<Choice>, String, String)> {
         heading("화면"),
         choice(Choice::Theme, "테마", settings.theme.words()),
         heading("알림"),
-        choice(
-            Choice::Notify,
-            "터미널이 앞에 없을 때",
-            on(settings.notify),
-        ),
+        choice(Choice::Notify, "터미널이 앞에 없을 때", on(settings.notify)),
         heading("상태 줄"),
     ];
     rows.extend(StatusPart::ALL.into_iter().map(|part| {

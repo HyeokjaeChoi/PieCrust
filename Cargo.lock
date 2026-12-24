@@ -884,6 +884,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-markdown",
+ "rune-notify",
  "serde_json",
 ]
 
@@ -921,6 +922,7 @@ dependencies = [
 name = "piecrust-protocol"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "piecrust-core",
  "proptest",
  "serde",
@@ -1229,8 +1231,10 @@ dependencies = [
  "procwatch",
  "raw-window-handle",
  "rune-a11y",
+ "rune-codecs",
  "rune-core",
  "rune-cpu-boot",
+ "rune-dbus",
  "rune-devtools",
  "rune-edit",
  "rune-el",
@@ -1279,6 +1283,14 @@ dependencies = [
 name = "rune-alloc"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
+
+[[package]]
+name = "rune-codecs"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
+dependencies = [
+ "rune-deflate",
+]
 
 [[package]]
 name = "rune-core"
@@ -1331,6 +1343,7 @@ dependencies = [
  "bytemuck",
  "libc",
  "procwatch",
+ "rune-codecs",
  "rune-core",
  "rune-el",
  "rune-gpu",
@@ -1430,8 +1443,10 @@ dependencies = [
  "procwatch",
  "raw-window-handle",
  "rune-a11y",
+ "rune-codecs",
  "rune-core",
  "rune-cpu-boot",
+ "rune-dbus",
  "rune-el",
  "rune-gpu",
  "rune-image",
@@ -1462,12 +1477,20 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
 dependencies = [
  "procwatch",
+ "rune-codecs",
  "rune-core",
  "rune-deflate",
+ "rune-jpeg",
  "rune-objc",
  "rune-vector",
+ "rune-webp",
  "rune-win32",
 ]
+
+[[package]]
+name = "rune-jpeg"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
 
 [[package]]
 name = "rune-json"
@@ -1548,6 +1571,19 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
 dependencies = [
  "rune-alloc",
+]
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1700,6 +1736,7 @@ dependencies = [
  "libc",
  "raw-window-handle",
  "rune-core",
+ "rune-dbus",
  "rune-el",
  "rune-gpu",
  "rune-host",
@@ -1816,6 +1853,7 @@ source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035
 dependencies = [
  "js-sys",
  "libc",
+ "rune-codecs",
  "rune-core",
  "rune-image",
  "rune-json",
@@ -1866,6 +1904,11 @@ source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rune-webp"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
 
 [[package]]
 name = "rune-win-com"

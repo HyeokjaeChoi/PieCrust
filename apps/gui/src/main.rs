@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use piecrust_client::{
-    Asked, Config, LayoutFile, asked, connect_beside_this_program, doctor, usage,
+    Asked, Config, LayoutFile, SettingsFile, asked, connect_beside_this_program, doctor, usage,
 };
 
 const NAME: &str = "piecrust-gui";
@@ -14,9 +14,10 @@ fn main() -> ExitCode {
     let words = match asked() {
         Ok(Asked::Begin(open)) => {
             // The window says why there is no session: nobody may see a terminal.
-            let layout = Config::beside_this_program().ok();
-            let layout = layout.map(|config| LayoutFile::new(&config));
-            piecrust_gui::run(connect_beside_this_program, open, layout);
+            let config = Config::beside_this_program().ok();
+            let layout = config.as_ref().map(LayoutFile::new);
+            let settings = config.map(|config| SettingsFile::new(&config, "gui"));
+            piecrust_gui::run(connect_beside_this_program, open, layout, settings);
             return ExitCode::SUCCESS;
         }
         Ok(Asked::Version) => format!("{NAME} {}", env!("CARGO_PKG_VERSION")),

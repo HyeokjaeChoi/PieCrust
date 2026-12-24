@@ -173,7 +173,11 @@ mod tests {
             for colour in words {
                 let (a, b) = (luminance(colour), ground);
                 let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                assert!(contrast >= 4.5, "{colour} on {}: {contrast}", palette.ground);
+                assert!(
+                    contrast >= 4.5,
+                    "{colour} on {}: {contrast}",
+                    palette.ground
+                );
             }
         }
     }

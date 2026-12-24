@@ -33,6 +33,9 @@ clippy() {
   CARGO_BUILD_WARNINGS=deny cargo clippy "${what[@]}" --all-targets --locked --keep-going
 }
 
+# The helper for voice input, warnings as errors. It builds where there is a Swift compiler.
+voice() { [ "$(uname -s)" != Darwin ] || scripts/build-voice.sh target/gate/voice; }
+
 test_names() {
   cargo nextest list "${what[@]}" --locked --message-format oneline |
     scripts/check-repo-rules.sh tests ${without_gui[@]+"${without_gui[@]}"}
@@ -67,6 +70,7 @@ case "${1:-}" in
     fmt
     arch
     clippy
+    voice
     test_names
     cargo nextest run -p piecrust-policy -p piecrust-core -p piecrust-pi -p piecrust-protocol --locked
     ;;
@@ -82,6 +86,7 @@ case "${1:-}" in
     arch
     node --test scripts/*.test.mjs .claude/hooks/*.test.mjs packages/pi-extension/test/*.test.ts
     clippy
+    voice
     test_names
     cargo nextest run "${what[@]}" --locked
     cargo test --doc "${what[@]}" --locked

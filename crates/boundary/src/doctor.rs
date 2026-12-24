@@ -65,18 +65,25 @@ pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
     }
     checks.extend([folder("PieCrust 폴더", kept), folder("세션 폴더", run_dir)]);
     checks.extend(state_dir.map(policy));
-    checks.push(match programs.map(|programs| probe(kept, run_dir, programs)) {
-        Ok(Ok(())) => check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
-        Ok(Err(refusal)) => check("샌드박스", Health::Fail, &refusal.to_string(), None),
-        Err(_) => check(
-            "샌드박스",
-            Health::Warn,
-            "프로그램을 찾지 못해 시험하지 않았습니다",
+    checks.push(
+        match programs.map(|programs| probe(kept, run_dir, programs)) {
+            Ok(Ok(())) => check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
+            Ok(Err(refusal)) => check("샌드박스", Health::Fail, &refusal.to_string(), None),
+            Err(_) => check(
+                "샌드박스",
+                Health::Warn,
+                "프로그램을 찾지 못해 시험하지 않았습니다",
+                None,
+            ),
+        },
+    );
+    checks.push(match key {
+        Some(true) => check(
+            "LLM key",
+            Health::Ok,
+            "있습니다. 값은 읽지 않았습니다",
             None,
         ),
-    });
-    checks.push(match key {
-        Some(true) => check("LLM key", Health::Ok, "있습니다. 값은 읽지 않았습니다", None),
         // The words of a session that does not start for it, which name the command.
         Some(false) => check(
             "LLM key",
@@ -155,7 +162,12 @@ fn folder(name: &str, path: &Path) -> Check {
 fn policy(state_dir: &Path) -> Check {
     match own_policy(state_dir) {
         Ok(true) => check("정책 파일", Health::Ok, "읽었습니다", None),
-        Ok(false) => check("정책 파일", Health::Ok, "없습니다. 빈 정책으로 시작합니다", None),
+        Ok(false) => check(
+            "정책 파일",
+            Health::Ok,
+            "없습니다. 빈 정책으로 시작합니다",
+            None,
+        ),
         Err(refusal) => check("정책 파일", Health::Fail, &refusal.to_string(), None),
     }
 }

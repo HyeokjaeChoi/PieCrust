@@ -75,7 +75,13 @@ pub(crate) const TOOL_ROW: f32 = 28.0;
 pub(crate) const BUTTON: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
+/// The highest that the question of the model and its choices get before they scroll.
+pub(crate) const ASKED: f32 = 220.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;
+/// From this width on the row below the input has room for all of its buttons, and the most
+/// letters of the folder that it names.
+pub(crate) const ROOMY: f32 = 480.0;
+pub(crate) const FOLDER: usize = 24;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;
@@ -98,6 +104,9 @@ pub(crate) const OPEN: f32 = 0.08;
 pub(crate) const BUTTON_INK: f32 = 0.06;
 /// The input, and a message of the user.
 pub(crate) const INPUT_ROUND: f32 = 20.0;
+/// The side of the small picture of an attached image.
+pub(crate) const THUMBNAIL: f32 = 32.0;
+pub(crate) const THUMBNAIL_ROUND: f32 = 8.0;
 pub(crate) const PROMPT_ROUND: f32 = 16.0;
 /// The shadow under what lies over the text, as offset, blur and strength.
 pub(crate) const FLOATS: (f32, f32, f32) = (2.0, 8.0, 0.08);
@@ -162,12 +171,15 @@ pub(crate) const DOT: f32 = 6.0;
 pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
 pub(crate) const CODE: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).mono();
 
-/// The tokens for the appearance that the system asks for.
-pub(crate) fn kit<S>(cx: &Cx<S>) -> Rc<Kit> {
+/// The tokens for the appearance that the user chose, or else the one that the system asks for.
+pub(crate) fn kit<S>(cx: &Cx<S>, dark: Option<bool>) -> Rc<Kit> {
     thread_local! {
         static THEME: KitTheme = KitTheme::new(build);
     }
-    THEME.with(|theme| theme.kit(&KitEnv::of(cx)))
+    let mut env = KitEnv::of(cx);
+    // Not every system repaints a window in the scheme that it was told to have.
+    env.dark = dark.unwrap_or(env.dark);
+    THEME.with(|theme| theme.kit(&env))
 }
 
 pub(crate) fn build(env: &KitEnv) -> Kit {

@@ -25,6 +25,9 @@ const LOOK: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(60);
 /// How long the cost of the last request may take to arrive.
 const LAST_COST: Duration = Duration::from_secs(3);
+/// What a question of the model gets here. A run that waited for an answer would never end.
+const NOBODY: &str = "no one is there: this run has no user. Decide yourself, and say what you \
+    assumed.";
 /// A run that has just ended takes a moment to leave its session.
 const STILL_RUNNING: Duration = Duration::from_secs(5);
 
@@ -199,7 +202,9 @@ impl Run {
             } => self.attached(id, &workspace, *session),
             Update::Event(event) => {
                 self.observe(&event);
+                let asked = self.session.question().map(|asked| asked.id.clone());
                 drop(step(&mut self.session, event));
+                self.pass_question(asked.as_deref());
             }
             Update::Approval(approval::Event::Asked(question)) => self.refuse(question),
             Update::Approval(approval::Event::Unknown(unknown)) => {
@@ -223,6 +228,23 @@ impl Run {
             },
             Update::Approval(_) | Update::Found(..) | Update::Kept(..) | Update::Diagnosis(_) => {}
         }
+    }
+
+    /// Answers a question of the model that the last event brought.
+    fn pass_question(&mut self, before: Option<&str>) {
+        let Some(asked) = self.session.question() else {
+            return;
+        };
+        if before == Some(&asked.id) {
+            return;
+        }
+        let (id, words) = (asked.id.clone(), clean(asked.text.as_str()));
+        self.send(Command::Reply {
+            id,
+            answer: Some(NOBODY.to_owned()),
+        });
+        let line = format!("답할 사람이 없어 에이전트의 질문을 넘겼습니다: {words}");
+        self.say("notice", &line);
     }
 
     /// Nobody is here to answer.

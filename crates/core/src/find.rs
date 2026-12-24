@@ -108,6 +108,43 @@ pub fn excerpt(text: &str, found: &Range<usize>) -> Text {
     ))
 }
 
+/// The keys that type a text on the usual Korean keyboard, in small letters. A syllable that is
+/// being composed looks like another one: on the way to `도움말` there is `동`, and only the keys
+/// say that it is the way there.
+pub fn strokes(text: &str) -> String {
+    const FIRST: [&str; 19] = [
+        "ㄱ", "ㄲ", "ㄴ", "ㄷ", "ㄸ", "ㄹ", "ㅁ", "ㅂ", "ㅃ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅉ", "ㅊ",
+        "ㅋ", "ㅌ", "ㅍ", "ㅎ",
+    ];
+    const VOWELS: [&str; 21] = [
+        "ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅗㅏ", "ㅗㅐ", "ㅗㅣ", "ㅛ", "ㅜ",
+        "ㅜㅓ", "ㅜㅔ", "ㅜㅣ", "ㅠ", "ㅡ", "ㅡㅣ", "ㅣ",
+    ];
+    const LAST: [&str; 28] = [
+        "", "ㄱ", "ㄲ", "ㄱㅅ", "ㄴ", "ㄴㅈ", "ㄴㅎ", "ㄷ", "ㄹ", "ㄹㄱ", "ㄹㅁ", "ㄹㅂ", "ㄹㅅ",
+        "ㄹㅌ", "ㄹㅍ", "ㄹㅎ", "ㅁ", "ㅂ", "ㅂㅅ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ",
+        "ㅎ",
+    ];
+    let mut strokes = String::new();
+    for c in text.chars() {
+        let at = |first: char| (u32::from(c) - u32::from(first)) as usize;
+        let key = |keys: &[&'static str], at: usize| keys.get(at).copied().unwrap_or_default();
+        match c {
+            '가'..='힣' => strokes.extend([
+                key(&FIRST, at('가') / 588),
+                key(&VOWELS, at('가') % 588 / 28),
+                key(&LAST, at('가') % 28),
+            ]),
+            // Some terminals send a syllable as its parts.
+            '\u{1100}'..='\u{1112}' => strokes.push_str(key(&FIRST, at('\u{1100}'))),
+            '\u{1161}'..='\u{1175}' => strokes.push_str(key(&VOWELS, at('\u{1161}'))),
+            '\u{11a8}'..='\u{11c2}' => strokes.push_str(key(&LAST, at('\u{11a7}'))),
+            _ => strokes.extend(c.to_lowercase()),
+        }
+    }
+    strokes
+}
+
 impl Item {
     /// Everything that it says, in the order in which it is shown.
     pub fn texts(&self) -> impl Iterator<Item = &Text> {

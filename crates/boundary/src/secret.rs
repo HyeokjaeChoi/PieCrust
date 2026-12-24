@@ -403,13 +403,21 @@ mod tests {
         let home = Home::new()?;
         let there = |finds: &str| -> Tried<Option<bool>> {
             let tool = home.tool_that_finds("exit 3", finds)?;
-            Ok(look_for(&tool, Duration::from_secs(10), &home.0, KEY_ACCOUNT))
+            Ok(look_for(
+                &tool,
+                Duration::from_secs(10),
+                &home.0,
+                KEY_ACCOUNT,
+            ))
         };
         // As `secret-tool search` writes an item, and then goes on for as long as it likes.
         let item = "printf '[/org/x/1]\\nsecret = sk-ant-MARKER\\n'; exec sleep 30";
         let began = Instant::now();
         assert_eq!(there(item)?, Some(true));
-        assert!(began.elapsed() < Duration::from_secs(10), "it waited for the rest");
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "it waited for the rest"
+        );
         assert_eq!(there("exit 0")?, Some(false));
         // No service answers: the file counts.
         assert_eq!(there("exit 1")?, Some(false));

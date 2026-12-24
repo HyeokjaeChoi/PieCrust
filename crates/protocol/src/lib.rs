@@ -51,6 +51,7 @@
 
 pub mod approval;
 mod ask;
+pub mod attach;
 pub mod doctor;
 mod environment;
 pub mod files;
@@ -83,7 +84,8 @@ pub const MAX_HELLO: usize = 4 << 10;
 /// Bytes of a prompt.
 pub const MAX_PROMPT: usize = 256 << 10;
 /// Bytes of a message to the session process. JSON writes some characters as six bytes.
-pub const MAX_TO_SESSION: usize = 6 * MAX_PROMPT + 64;
+pub const MAX_TO_SESSION: usize =
+    6 * MAX_PROMPT + attach::MAX_ATTACHED_BYTES.div_ceil(3) * 4 + (16 << 10);
 /// Bytes of a message to a UI: a full transcript of 16 MiB, in which JSON doubles every quote, or
 /// the events of the longest record that pi may write.
 pub const MAX_TO_UI: usize = 64 << 20;
@@ -129,6 +131,21 @@ pub enum ToSession {
     },
     /// The answer to [`ToUi::Ping`].
     Pong,
+    /// Like [`Submit`](Self::Submit), but a run that goes on gets it before its next step.
+    Steer(String),
+    /// Takes back what waits in the queue. The event names none of it: [`Session::queue`] had it.
+    Unqueue,
+    /// A prompt with files, within the limits of [`attach`]. It comes back as the event of a
+    /// prompt whose text also lists the files, or as [`ToUi::Returned`] with the text.
+    Attach {
+        text: String,
+        steers: bool,
+        files: Vec<attach::Upload>,
+    },
+    /// The answer to the question of the model with this id, or `None` to pass it over.
+    Reply { id: String, answer: Option<String> },
+    /// A command that the user runs inside the sandbox with `!`.
+    Shell(String),
 }
 
 /// From the session process to a UI.

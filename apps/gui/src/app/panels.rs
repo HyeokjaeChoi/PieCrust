@@ -223,15 +223,6 @@ impl Layout {
         self.panels.iter().find(|panel| panel.id == id)
     }
 
-    /// The panel with this shortcut.
-    pub(super) fn of_key(&self, letter: char, shift: bool) -> Option<&'static Panel> {
-        let mut letters = [0; 4];
-        let letter = &*letter.to_ascii_uppercase().encode_utf8(&mut letters);
-        self.panels
-            .iter()
-            .find(|panel| panel.key == (letter, shift))
-    }
-
     /// The panel that the one icon of the right side opens in a narrow window.
     pub(super) fn last(&self) -> &'static Panel {
         self.right.panel

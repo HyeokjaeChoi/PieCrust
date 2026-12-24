@@ -16,3 +16,8 @@
 {"Ask":{"Review":{"Discard":{"path":"d/가","blobs":["00","0a"],"mode":33261,"hunk":null}}}}
 {"Ask":{"Review":{"Discard":{"path":"d/가","blobs":["00","0a"],"mode":33261,"hunk":{"old":[1,2],"new":[1,0]}}}}}
 {"Ask":{"Review":{"Undo":3}}}
+{"Steer":"가"}
+"Unqueue"
+{"Attach":{"text":"가","steers":true,"files":[{"name":"그림.png","data":"iVBORw=="}]}}
+{"Reply":{"id":"가","answer":null}}
+{"Shell":"ls 가"}

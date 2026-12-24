@@ -25,6 +25,7 @@ use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, SetTitle, disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{execute, queue};
+use piecrust_client::voice::Dictation;
 use piecrust_client::{Desk, Link, Notice, Open, SettingsFile, State, Update};
 use ratatui::backend::CrosstermBackend;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -117,6 +118,7 @@ pub fn run(
     if let Some(settings) = settings {
         app.settings_from(settings);
     }
+    app.listens(std::env::home_dir().map(|home| Dictation::new(&home)));
     let status = drive(&mut app, &messages, sender, Viewport::Fullscreen, Screen);
     // Otherwise the terminal takes no output, or a panic has restored it.
     let ours = ENTERED.load(Ordering::SeqCst);

@@ -2,14 +2,16 @@
 //! notification shows outside the window, so nothing of the session is in one, and none can answer
 //! anything.
 
-use piecrust_core::{Event, MessageEnd, PromptAnswer, Session, Turn, step};
+use piecrust_core::{Event, MessageEnd, PromptAnswer, Session, Turn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
     /// An approval waits.
     Approval,
-    /// The run is over and its plan waits for an answer.
+    /// The model has asked something, and its run waits.
     Question,
+    /// The run is over and its plan waits for an answer.
+    Plan,
     Done,
     Failed,
 }
@@ -18,23 +20,31 @@ impl Notice {
     pub fn words(self) -> &'static str {
         match self {
             Self::Approval => "승인을 기다립니다",
-            Self::Question => "제안한 계획이 답을 기다립니다",
+            Self::Question => "질문이 답을 기다립니다",
+            Self::Plan => "제안한 계획이 답을 기다립니다",
             Self::Done => "작업이 끝났습니다",
             Self::Failed => "작업이 실패했습니다",
         }
     }
 }
 
-/// Follows the events of one session, to say how a run has ended.
+/// Follows the events of one session, to say what a run waits for and how it has ended.
 #[derive(Debug, Default)]
 pub struct Watch {
     failed: bool,
 }
 
+/// How the session was before an event.
+#[derive(Debug, Clone, Copy)]
+pub struct Before {
+    turn: Turn,
+    asked: bool,
+}
+
 impl Watch {
-    /// `core::step`, and what of it the user is told of.
-    pub fn step(&mut self, session: &mut Session, event: Event) -> Option<Notice> {
-        match &event {
+    /// Call it with each event before the session takes it in, and [`Self::after`] behind that.
+    pub fn before(&mut self, session: &Session, event: &Event) -> Before {
+        match event {
             Event::RunStarted => self.failed = false,
             Event::MessageFinished { end, .. } => {
                 self.failed = matches!(end, MessageEnd::Failed(_));
@@ -42,17 +52,25 @@ impl Watch {
             Event::PromptAnswered(PromptAnswer::Refused(_)) => self.failed = true,
             _ => {}
         }
-        let before = session.turn();
-        // A UI carries out no effects.
-        drop(step(session, event));
+        Before {
+            turn: session.turn(),
+            asked: session.question().is_some(),
+        }
+    }
+
+    /// What the user is told of what the event did.
+    pub fn after(&mut self, before: Before, session: &Session) -> Option<Notice> {
+        if !before.asked && session.question().is_some() {
+            return Some(Notice::Question);
+        }
         // A run that the user stops ends before their eyes.
-        if !matches!(before, Turn::Waiting | Turn::Running) {
+        if !matches!(before.turn, Turn::Waiting | Turn::Running) {
             return None;
         }
         let notice = match session.turn() {
             Turn::Ended => Notice::Failed,
             Turn::Idle if self.failed => Notice::Failed,
-            Turn::Idle if session.proposal().is_some() => Notice::Question,
+            Turn::Idle if session.proposal().is_some() => Notice::Plan,
             Turn::Idle => Notice::Done,
             Turn::Waiting | Turn::Running | Turn::Stopping => return None,
         };
@@ -71,7 +89,9 @@ mod tests {
             let (mut session, mut watch) = (Session::default(), Watch::default());
             let mut told = Vec::new();
             for event in events {
-                told.extend(watch.step(&mut session, event));
+                let before = watch.before(&session, &event);
+                drop(piecrust_core::step(&mut session, event));
+                told.extend(watch.after(before, &session));
             }
             told
         };
@@ -81,7 +101,10 @@ mod tests {
             blocks: Vec::new(),
             end: MessageEnd::Failed("529".into()),
         };
-        assert_eq!(told(vec![asked(), started(), Event::RunSettled]), [Notice::Done]);
+        assert_eq!(
+            told(vec![asked(), started(), Event::RunSettled]),
+            [Notice::Done]
+        );
         assert_eq!(
             told(vec![asked(), started(), failed, Event::RunSettled]),
             [Notice::Failed]
@@ -92,5 +115,19 @@ mod tests {
         );
         let stopped = vec![asked(), started(), Event::Abort, Event::RunSettled];
         assert_eq!(told(stopped), []);
+        let question = Event::Asked {
+            id: "1".into(),
+            question: "secret words".into(),
+            choices: Vec::new(),
+        };
+        // It is said once, and the end of its run after it.
+        let asking = vec![
+            asked(),
+            started(),
+            Event::RunStarted,
+            question,
+            Event::RunSettled,
+        ];
+        assert_eq!(told(asking), [Notice::Question, Notice::Done]);
     }
 }

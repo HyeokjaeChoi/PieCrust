@@ -14,6 +14,8 @@ mod redraw;
 mod review;
 mod sessions;
 mod settings;
+#[cfg(unix)]
+mod voice;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::{Command, Open, Update};

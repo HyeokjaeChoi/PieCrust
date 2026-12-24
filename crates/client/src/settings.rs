@@ -231,7 +231,10 @@ mod tests {
 
     #[test]
     fn cp12_setting_is_lost_or_a_broken_file_is_written_over() {
-        let name = format!("piecrust-settings-{:016x}", RandomState::new().hash_one(0_u8));
+        let name = format!(
+            "piecrust-settings-{:016x}",
+            RandomState::new().hash_one(0_u8)
+        );
         let home = std::env::temp_dir().join(name);
         let config = Config {
             program: PathBuf::new(),

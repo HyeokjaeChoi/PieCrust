@@ -58,8 +58,15 @@ pub(crate) fn cp06_doctor_says_more_of_the_key_than_whether_it_is_there() -> Tri
     } else {
         "security add-generic-password"
     };
-    let named = key.fix.as_ref().is_some_and(|fix| fix.as_str().contains(remedy));
-    check(key.health == Health::Fail && named, "no key, no remedy", key)
+    let named = key
+        .fix
+        .as_ref()
+        .is_some_and(|fix| fix.as_str().contains(remedy));
+    check(
+        key.health == Health::Fail && named,
+        "no key, no remedy",
+        key,
+    )
 }
 
 pub(crate) fn cp12_doctor_finds_nothing_where_a_session_cannot_start() -> Tried {
@@ -73,7 +80,11 @@ pub(crate) fn cp12_doctor_finds_nothing_where_a_session_cannot_start() -> Tried 
     fs::set_permissions(home.places.kept(), Permissions::from_mode(0o755)).map_err(said)?;
     let checks = diagnosis(&home)?;
     let policy = of(&checks, "정책 파일")?;
-    check(policy.health == Health::Fail, "a broken policy file", policy)?;
+    check(
+        policy.health == Health::Fail,
+        "a broken policy file",
+        policy,
+    )?;
     let folder = of(&checks, "PieCrust 폴더")?;
     let closes = |fix: &str| fix.starts_with("chmod 700");
     let named = folder.fix.as_ref().is_some_and(|fix| closes(fix.as_str()));

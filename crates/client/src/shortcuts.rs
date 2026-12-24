@@ -40,7 +40,9 @@ pub fn bound<'a>(
     }
     // One whose choice did not count keeps its own, if that is still free.
     for (at, action) in actions.iter().enumerate() {
-        let default = action.default.filter(|default| !bound.contains(&Some(default)));
+        let default = action
+            .default
+            .filter(|default| !bound.contains(&Some(default)));
         if let Some(slot) = bound.get_mut(at)
             && slot.is_none()
         {
@@ -68,9 +70,10 @@ pub fn rebind(
             return Err("승인에 답하거나 다른 일에 쓰는 키라서 바꿀 수 없습니다".to_owned());
         }
         let now = bound(actions, chosen, &reserved);
-        let taken = actions.iter().zip(now).find(|(other, has)| {
-            other.id != id && *has == Some(wanted)
-        });
+        let taken = actions
+            .iter()
+            .zip(now)
+            .find(|(other, has)| other.id != id && *has == Some(wanted));
         if let Some((other, _)) = taken {
             return Err(format!(
                 "이미 '{}'에 쓰는 키입니다. 그쪽을 먼저 바꾸세요",

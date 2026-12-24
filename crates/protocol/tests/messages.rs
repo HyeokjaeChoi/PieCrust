@@ -11,6 +11,7 @@ use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::attach::Upload;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
@@ -66,7 +67,13 @@ fn events() -> Vec<Event> {
     let mut last = Event::Submit("go".into());
     loop {
         let next = match &last {
-            Event::Submit(_) => Event::Ordered(Order::Model("m".into())),
+            Event::Submit(_) => Event::Steer("가".into()),
+            Event::Steer(_) => Event::Unqueue,
+            Event::Unqueue => Event::QueueHeld {
+                steering: 1,
+                follow_up: 2,
+            },
+            Event::QueueHeld { .. } => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
             Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
@@ -91,7 +98,22 @@ fn events() -> Vec<Event> {
                 id: "d".into(),
                 title: "Sure?".into(),
             },
-            Event::DialogOpened { .. } => Event::MessageStarted,
+            Event::DialogOpened { .. } => Event::Asked {
+                id: "q".into(),
+                question: "Which?".into(),
+                choices: vec!["a".into(), "가".into()],
+            },
+            Event::Asked { .. } => Event::Reply {
+                id: "q".into(),
+                answer: Some("a".into()),
+            },
+            Event::Reply { .. } => Event::Shell("ls".into()),
+            Event::Shell(_) => Event::ShellDone {
+                output: "가".into(),
+                failed: false,
+                cancelled: false,
+            },
+            Event::ShellDone { .. } => Event::MessageStarted,
             Event::MessageStarted => Event::MessageFinished {
                 blocks: blocks(),
                 end: MessageEnd::Complete,
@@ -624,6 +646,18 @@ fn cp11_message_changes_without_a_new_version() {
             Some(hunk()),
         ))))),
         ToSession::Ask(Ask::Review(Review::Undo(3))),
+        ToSession::Steer("가".into()),
+        ToSession::Unqueue,
+        ToSession::Attach {
+            text: "가".into(),
+            steers: true,
+            files: vec![Upload::new("그림.png".into(), b"\x89PNG")],
+        },
+        ToSession::Reply {
+            id: "가".into(),
+            answer: None,
+        },
+        ToSession::Shell("ls 가".into()),
     ];
     let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
@@ -683,6 +717,8 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
+            ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
+            ToSession::Reply { .. } | ToSession::Shell(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
@@ -924,6 +960,12 @@ fn any_event() -> impl Strategy<Value = Event> {
     prop_oneof![
         Just(Event::Submit("p".into())),
         Just(Event::Abort),
+        Just(Event::Steer("s".into())),
+        Just(Event::Unqueue),
+        (0..3_u32, 0..3_u32).prop_map(|(steering, follow_up)| Event::QueueHeld {
+            steering,
+            follow_up
+        }),
         Just(Event::AbortConfirmed),
         Just(Event::RunStarted),
         Just(Event::RunSettled),

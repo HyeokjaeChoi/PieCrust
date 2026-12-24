@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -10,9 +11,10 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
+use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::{
-    Ask, Changes, Check, Command, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
-    SessionEntry, Update,
+    Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
+    SessionEntry, SettingsFile, Update,
 };
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
@@ -204,7 +206,8 @@ struct Process {
     /// What is left of the answer, last piece first.
     answer: Vec<String>,
     said: String,
-    queued: VecDeque<String>,
+    /// The flag says that it steers.
+    queued: VecDeque<(String, bool)>,
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
 }
@@ -272,8 +275,38 @@ impl Process {
                     "say" => {
                         self.event(Event::Announced(ANNOUNCED.into()))?;
                     }
-                    _ => self.submit(text)?,
+                    _ => self.submit(text, false)?,
                 },
+                Ok(Command::Steer(text)) => self.submit(text, true)?,
+                // As the session does, with paths that no disk has.
+                Ok(Command::Attach {
+                    text,
+                    steers,
+                    files,
+                }) => {
+                    let mut prompt = format!("{text}{ATTACHED_MARK}");
+                    for (number, file) in files.iter().enumerate() {
+                        prompt.push_str(&format!("\n- /attached/{number}/{}", file.name));
+                    }
+                    self.submit(prompt, steers)?;
+                }
+                Ok(Command::Shell(command)) => {
+                    if !self.event(Event::Shell(command))?.is_empty() {
+                        self.event(Event::ShellDone {
+                            output: "replay".into(),
+                            failed: false,
+                            cancelled: false,
+                        })?;
+                    }
+                }
+                Ok(Command::Reply { id, answer }) => {
+                    self.event(Event::Reply { id, answer })?;
+                }
+                Ok(Command::Unqueue) => {
+                    self.event(Event::Unqueue)?;
+                    self.queued.clear();
+                    self.held()?;
+                }
                 Ok(Command::Abort(_)) => self.abort()?,
                 Ok(Command::Answer { id, answer, .. }) => {
                     let ending = match answer {
@@ -377,12 +410,32 @@ impl Process {
         self.attach(number, entry.workspace.as_str(), events)
     }
 
-    fn submit(&mut self, text: String) -> Sent {
-        if self.event(Event::Submit(text.clone()))?.is_empty() {
+    fn held(&mut self) -> Sent {
+        let steering = self.queued.iter().filter(|(_, steers)| *steers).count();
+        self.event(Event::QueueHeld {
+            steering: steering.try_into().unwrap_or(u32::MAX),
+            follow_up: (self.queued.len() - steering)
+                .try_into()
+                .unwrap_or(u32::MAX),
+        })?;
+        Ok(())
+    }
+
+    fn submit(&mut self, text: String, steers: bool) -> Sent {
+        let event = if steers {
+            Event::Steer(text.clone())
+        } else {
+            Event::Submit(text.clone())
+        };
+        if self.event(event)?.is_empty() {
             return Ok(());
         }
         if !self.answer.is_empty() {
-            self.queued.push_back(text);
+            // What steers is taken before what follows.
+            let after = self.queued.iter().filter(|(_, steers)| *steers).count();
+            let at = if steers { after } else { self.queued.len() };
+            self.queued.insert(at, (text, steers));
+            self.held()?;
             self.event(Event::PromptAnswered(PromptAnswer::Queued))?;
             return Ok(());
         }
@@ -418,7 +471,8 @@ impl Process {
                 blocks: vec![Block::Answer(said)],
                 end: MessageEnd::Complete,
             })?;
-            if let Some(next) = self.queued.pop_front() {
+            if let Some((next, _)) = self.queued.pop_front() {
+                self.held()?;
                 return self.answer_to(&next);
             }
             self.event(Event::RunSettled)?;
@@ -534,7 +588,12 @@ pub fn checks() -> Vec<Check> {
     };
     vec![
         check("PieCrust", Health::Ok, "0.0.0 · macos aarch64", None),
-        check("git", Health::Warn, "git version 2.30.1", Some("xcode-select --install")),
+        check(
+            "git",
+            Health::Warn,
+            "git version 2.30.1",
+            Some("xcode-select --install"),
+        ),
         check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
         check(
             "LLM key",
@@ -543,4 +602,34 @@ pub fn checks() -> Vec<Check> {
             Some("이 명령으로 넣으세요: security add-generic-password -s PieCrust"),
         ),
     ]
+}
+
+/// A home of nobody, for the file of the settings. Its folder goes with it.
+#[derive(Default)]
+pub struct Home(Folder);
+
+struct Folder(std::path::PathBuf);
+
+impl Default for Folder {
+    fn default() -> Self {
+        let random = RandomState::new().hash_one(0_u8);
+        Self(std::env::temp_dir().join(format!("piecrust-home-{random:016x}")))
+    }
+}
+
+impl Home {
+    /// The file as this UI sees it.
+    pub fn settings(&self, ui: &'static str) -> SettingsFile {
+        let config = Config {
+            program: std::path::PathBuf::new(),
+            home: self.0.0.clone(),
+        };
+        SettingsFile::new(&config, ui)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
 }

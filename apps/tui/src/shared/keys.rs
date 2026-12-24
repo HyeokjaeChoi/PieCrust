@@ -98,7 +98,9 @@ fn pressed_by(chord: &str) -> Option<(KeyCode, KeyModifiers)> {
         letter(name).map(|code| (code, ALT))
     } else {
         let number = chord.strip_prefix('f')?.parse().ok()?;
-        (1..=12).contains(&number).then_some((KeyCode::F(number), NONE))
+        (1..=12)
+            .contains(&number)
+            .then_some((KeyCode::F(number), NONE))
     }
 }
 
@@ -117,9 +119,34 @@ pub(crate) fn of_chord(chord: &str) -> Option<Key> {
 
 /// Keys that mean something that does not change. Those that answer an approval are among them.
 const FIXED: &[Key] = &[
-    ENTER, NEWLINE, ESCAPE, INTERRUPT, LEAVE, MENTION, SHOW_APPROVAL, REPAINT, OLDER, NEWER,
-    APPROVE, REFUSE, REFUSE_AND_STOP, PICK, PAGE_UP, PAGE_DOWN, TOP, BOTTOM, HOME, END, BACKSPACE,
-    DELETE, DELETE_WORD, DELETE_LINE, DELETE_REST, WORD_LEFT, WORD_RIGHT, UNDO,
+    ENTER,
+    NEWLINE,
+    ESCAPE,
+    INTERRUPT,
+    LEAVE,
+    MENTION,
+    SHOW_APPROVAL,
+    REPAINT,
+    OLDER,
+    NEWER,
+    APPROVE,
+    REFUSE,
+    REFUSE_AND_STOP,
+    PICK,
+    PAGE_UP,
+    PAGE_DOWN,
+    TOP,
+    BOTTOM,
+    HOME,
+    END,
+    BACKSPACE,
+    DELETE,
+    DELETE_WORD,
+    DELETE_LINE,
+    DELETE_REST,
+    WORD_LEFT,
+    WORD_RIGHT,
+    UNDO,
 ];
 
 /// Whether a chord is never given to a command.
@@ -151,6 +178,8 @@ const fn key(
 }
 
 pub(crate) const ENTER: Key = key("Enter", "보내기", &[(KeyCode::Enter, NONE)]);
+/// Only while a run goes on: what is written reaches the agent before its next step.
+pub(crate) const STEER: Key = key("Tab", "지금 방향 바꾸기", &[(KeyCode::Tab, NONE)]);
 /// Most terminals send plain Enter for Shift+Enter. Ctrl+J works in all of them.
 pub(crate) const NEWLINE: Key = key(
     "Ctrl+J",
@@ -176,6 +205,9 @@ pub(crate) const FILES: Key =
 pub(crate) const MENTION: Key = key("Tab", "대화에 넣기", &[(KeyCode::Tab, NONE)]);
 pub(crate) const GIT: Key =
     key("Ctrl+R", "브랜치", &[(KeyCode::Char('r'), CTRL)]).changeable("git");
+/// Only right after dictated words have come.
+pub(crate) const UNDO_DICTATION: Key =
+    key("Ctrl+Z", "받아쓴 글 빼기", &[(KeyCode::Char('z'), CTRL)]);
 pub(crate) const HELP: Key = key(
     "?",
     "도움말",

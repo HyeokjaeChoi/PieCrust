@@ -25,6 +25,8 @@ pub(crate) enum Place {
     Plan,
     /// The page of the diagnosis.
     Doctor,
+    /// Voice input, on or off.
+    Dictate,
 }
 
 /// What the page of the settings asks for.
@@ -52,6 +54,8 @@ pub(crate) enum Reply {
     Say(&'static str),
     /// Puts the words for a file into the message that is being written, and goes there.
     Mention(String),
+    /// A file that the user named behind `/첨부`, or `-` to take all of them off.
+    Attach(String),
     /// Back to the chat, with this in the input behind what is there. The user sends it or not.
     Write(&'static str),
     /// Plan mode off, this prompt to the model, and back to the chat.

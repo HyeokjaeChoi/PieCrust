@@ -1,43 +1,16 @@
 //! Settings, the keys that the user changed, notifications, the status line and the diagnosis.
 
-use std::hash::{BuildHasher, RandomState};
-use std::path::PathBuf;
-
 use crossterm::event::{Event as Input, KeyCode};
 use piecrust_client::approval::{Answer, Event as Decision};
-use piecrust_client::{Command, Config, Notice, SettingsFile, Update};
+use piecrust_client::{Command, Notice, Update};
 use piecrust_core::status::{Context, Effort, Model, Report, Usage};
 use piecrust_core::{Event, PromptAnswer, Text};
-use piecrust_testkit::replay::checks;
 use piecrust_testkit::fixtures;
+use piecrust_testkit::replay::{Home, checks};
 use ratatui::style::Color;
 
 use super::{NONE, Ui};
 use crate::shared::text::width;
-
-/// A home of nobody, for the file of the settings.
-struct Home(PathBuf);
-
-impl Home {
-    fn new() -> Self {
-        let name = format!("piecrust-tui-{:016x}", RandomState::new().hash_one(0_u8));
-        Self(std::env::temp_dir().join(name))
-    }
-
-    fn settings(&self) -> SettingsFile {
-        let config = Config {
-            program: PathBuf::new(),
-            home: self.0.clone(),
-        };
-        SettingsFile::new(&config, "tui")
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
 
 impl Ui {
     /// Moves to the row of the settings that says this.
@@ -45,7 +18,10 @@ impl Ui {
         for direction in [KeyCode::Up, KeyCode::Down] {
             for _ in 0..30 {
                 let rows = self.rows();
-                if rows.iter().any(|row| row.starts_with('▌') && row.contains(words)) {
+                if rows
+                    .iter()
+                    .any(|row| row.starts_with('▌') && row.contains(words))
+                {
                     return;
                 }
                 self.key(direction, NONE);
@@ -110,7 +86,11 @@ fn cp13_changed_key_answers_an_approval_or_takes_another_commands_key() {
         ui.key(KeyCode::Enter, NONE);
         ui.ctrl(approval);
         ui.shows("승인에 답하거나");
-        assert!(ui.row_of("/바뀐 내용").ends_with("Ctrl+T"), "{}", ui.screen());
+        assert!(
+            ui.row_of("/바뀐 내용").ends_with("Ctrl+T"),
+            "{}",
+            ui.screen()
+        );
     }
     // What is typed is no key for a command.
     ui.key(KeyCode::Enter, NONE);
@@ -125,7 +105,11 @@ fn cp13_changed_key_answers_an_approval_or_takes_another_commands_key() {
     ui.pick("/바뀐 내용");
     ui.key(KeyCode::Enter, NONE);
     ui.ctrl('b');
-    assert!(ui.row_of("/바뀐 내용").ends_with("Ctrl+B"), "{}", ui.screen());
+    assert!(
+        ui.row_of("/바뀐 내용").ends_with("Ctrl+B"),
+        "{}",
+        ui.screen()
+    );
     ui.key(KeyCode::Esc, NONE);
     ui.ctrl('t');
     assert!(ui.title().contains("PieCrust"), "{}", ui.screen());
@@ -142,7 +126,11 @@ fn cp13_changed_key_answers_an_approval_or_takes_another_commands_key() {
     ui.command("/설정");
     ui.pick("/바뀐 내용");
     ui.key(KeyCode::Delete, NONE);
-    assert!(ui.row_of("/바뀐 내용").ends_with("Ctrl+T"), "{}", ui.screen());
+    assert!(
+        ui.row_of("/바뀐 내용").ends_with("Ctrl+T"),
+        "{}",
+        ui.screen()
+    );
 }
 
 #[test]
@@ -177,7 +165,11 @@ fn cp12_notification_comes_while_in_front_or_says_what_was_asked() {
     ui.command("/설정");
     ui.pick("터미널이 앞에 없을 때");
     ui.key(KeyCode::Enter, NONE);
-    assert!(ui.row_of("터미널이 앞에").ends_with('끔'), "{}", ui.screen());
+    assert!(
+        ui.row_of("터미널이 앞에").ends_with('끔'),
+        "{}",
+        ui.screen()
+    );
     ui.focus(false);
     ui.run_one();
     ui.update(Update::Approval(Decision::Asked(question)));
@@ -187,9 +179,9 @@ fn cp12_notification_comes_while_in_front_or_says_what_was_asked() {
 
 #[test]
 fn cp12_chosen_theme_or_key_is_not_painted_or_forgotten() {
-    let home = Home::new();
+    let home = Home::default();
     let mut ui = Ui::new(80, 40);
-    ui.app.settings_from(home.settings());
+    ui.app.settings_from(home.settings("tui"));
     ui.command("/설정");
     assert_eq!(ui.grounds(), [Color::Reset]);
     ui.pick("테마");
@@ -202,7 +194,7 @@ fn cp12_chosen_theme_or_key_is_not_painted_or_forgotten() {
     ui.ctrl('b');
     // The next UI of this user, with the page of an approval too.
     let mut next = Ui::new(80, 24);
-    next.app.settings_from(home.settings());
+    next.app.settings_from(home.settings("tui"));
     next.ctrl('b');
     assert!(next.title().contains("바뀐 내용"), "{}", next.screen());
     let (question, _) = fixtures::questions()[0].clone();
@@ -211,7 +203,7 @@ fn cp12_chosen_theme_or_key_is_not_painted_or_forgotten() {
     // `NO_COLOR` counts for more.
     let (desk, _links) = piecrust_testkit::replay::desk(None);
     next.app = crate::app::App::new(desk, false);
-    next.app.settings_from(home.settings());
+    next.app.settings_from(home.settings("tui"));
     next.draw();
     assert_eq!(next.grounds(), [Color::Reset]);
 }
@@ -227,17 +219,19 @@ fn cp12_status_line_shows_what_was_switched_off_or_not_what_was_switched_on() {
         }),
         ..Usage::default()
     };
-    ui.events([
-        Report::Uses {
-            model: Some(Model {
-                id: Text::new("claude-sonnet-5-5"),
-                name: Text::new("Sonnet"),
-            }),
-            effort: Effort::High,
-        },
-        Report::Usage(usage),
-    ]
-    .map(Event::Reported));
+    ui.events(
+        [
+            Report::Uses {
+                model: Some(Model {
+                    id: Text::new("claude-sonnet-5-5"),
+                    name: Text::new("Sonnet"),
+                }),
+                effort: Effort::High,
+            },
+            Report::Usage(usage),
+        ]
+        .map(Event::Reported),
+    );
     ui.shows("Sonnet · 추론 높음 · 컨텍스트 25%");
     assert!(!ui.screen().contains("$1.23"), "{}", ui.screen());
     ui.command("/설정");

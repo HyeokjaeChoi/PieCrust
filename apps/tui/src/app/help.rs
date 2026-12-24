@@ -25,6 +25,7 @@ type Line = (&'static [&'static Key], &'static str);
 const KEYS: &[Line] = &[
     (&[&keys::ENTER], "보내기. 작업 중이면 끝난 뒤에 이어집니다"),
     (&[&keys::SLASH], "맨 앞에 쓰면 명령 고르기"),
+    (&[&keys::PICK], "지난 기록을 골라 펼치거나 복사하기"),
     (
         &[&keys::NEWLINE],
         "줄바꿈. 터미널에 따라 Shift+Enter도 됩니다",
@@ -42,7 +43,6 @@ const KEYS: &[Line] = &[
         &[&keys::SHOW_APPROVAL],
         "기다리는 승인 보기. 답하는 키는 그 화면에 있습니다",
     ),
-    (&[&keys::PICK], "지난 기록을 골라 펼치거나 복사하기"),
     (
         &[&keys::PAGE_UP, &keys::PAGE_DOWN],
         "한 화면씩 넘기기. Alt+↑ Alt+↓도 됩니다",

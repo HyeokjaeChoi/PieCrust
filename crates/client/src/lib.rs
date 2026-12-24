@@ -48,11 +48,13 @@
 
 mod asked;
 mod asking;
+pub mod attach;
 mod desk;
 mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+mod naming;
 mod notice;
 #[cfg(unix)]
 mod reach;
@@ -63,6 +65,7 @@ mod shell;
 mod shortcuts;
 pub mod slash;
 mod tree;
+pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
@@ -74,22 +77,23 @@ pub use kept::what_goes;
 pub use layout::LayoutFile;
 #[cfg(unix)]
 pub use link::diagnose;
-pub use notice::{Notice, Watch};
+pub use naming::{Named, Naming};
+pub use notice::{Before, Notice, Watch};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
     jobs, review,
 };
-pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 pub use reviewing::{
     Changed, Comment, Comments, Line as DiffLine, Part as DiffPart, Seen, read as read_diff,
 };
+pub use settings::{Settings, SettingsFile, StatusPart, Theme};
+pub use shortcuts::{Action, bound, rebind};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
-pub use settings::{StatusPart, Settings, SettingsFile, Theme};
-pub use shortcuts::{Action, bound, rebind};
 
 /// What a UI says while a session opens: why that can take as long as the user does.
 pub const OPENING: &str = if cfg!(target_os = "macos") {
@@ -196,6 +200,25 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Submit(String),
+    /// Like [`Submit`](Self::Submit), but a run that goes on gets it before its next step.
+    Steer(String),
+    /// Takes back what waits in the queue. It does nothing while the link is down.
+    Unqueue,
+    /// The answer to the question of the model with this id, or `None` to pass it over.
+    Reply {
+        id: String,
+        answer: Option<String>,
+    },
+    /// A command that the user runs inside the sandbox.
+    Shell(String),
+    /// A prompt with files. It comes back like [`Submit`](Self::Submit), and as
+    /// [`Update::Returned`] with the text only: the UI still holds the files, see
+    /// [`attach::Tray`].
+    Attach {
+        text: String,
+        steers: bool,
+        files: Vec<attach::Upload>,
+    },
     /// Stops the run, everything queued and every request that waits for an approval. While the
     /// session is idle it stops what earlier runs left running, a server for example, so do not
     /// send it by accident then. It names the run that the UI shows, by [`Session::run`], and does
