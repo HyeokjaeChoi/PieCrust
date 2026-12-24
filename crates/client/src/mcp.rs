@@ -4,7 +4,7 @@
 use piecrust_core::Text;
 use piecrust_core::status::Status;
 use piecrust_protocol::mcp::{Mcp, Place, Remote, State, Token};
-use serde::Deserialize;
+use serde_json::Value;
 
 use crate::asking::clock;
 
@@ -54,13 +54,30 @@ pub enum Tone {
 }
 
 /// What the extension puts in the note of a local server.
-#[derive(Deserialize)]
 struct Report {
     state: String,
     error: String,
     output: Vec<String>,
+    /// Name and description.
     tools: Vec<(String, String)>,
     more: u64,
+}
+
+impl Report {
+    /// `None` if it is not what the extension writes.
+    fn read(note: &str) -> Option<Self> {
+        let report: Value = serde_json::from_str(note).ok()?;
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let list = |key: &str| report.get(key)?.as_array();
+        let tool = |tool: &Value| Some((text(tool.get(0)?)?, text(tool.get(1)?)?));
+        Some(Self {
+            state: text(report.get("state")?)?,
+            error: text(report.get("error")?)?,
+            output: list("output")?.iter().map(text).collect::<Option<_>>()?,
+            tools: list("tools")?.iter().map(tool).collect::<Option<_>>()?,
+            more: report.get("more")?.as_u64()?,
+        })
+    }
 }
 
 const INSIDE: &str = "샌드박스 안의 보고";
@@ -100,14 +117,14 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
         tools: Vec::new(),
         more: None,
     };
-    let report = match note.map(serde_json::from_str::<Report>) {
+    let report = match note.map(Report::read) {
         None => return shown,
-        Some(Err(_)) => {
+        Some(None) => {
             shown.state = "보고를 읽을 수 없습니다".to_owned();
             shown.tone = Tone::Bad;
             return shown;
         }
-        Some(Ok(report)) => report,
+        Some(Some(report)) => report,
     };
     let count = report.tools.len() as u64 + report.more;
     (shown.state, shown.tone) = match report.state.as_str() {
