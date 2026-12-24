@@ -40,7 +40,9 @@ macro_rules! tests {
 tests! {
     attach:
         cp04_attached_file_can_be_changed_or_does_not_reach_the_model
-        cp12_images_pile_up_until_the_model_takes_no_request;
+        cp12_images_pile_up_until_the_model_takes_no_request
+        cp12_images_that_the_model_never_got_fill_its_budget
+        cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name;
     approvals:
         cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
         cp01_yes_to_one_session_sends_the_push_of_another

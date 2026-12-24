@@ -79,6 +79,7 @@ pub fn attached(number: u64, workspace: &str, session: Session) -> Update {
     Update::Attached {
         id: id(number),
         workspace: Text::new(workspace),
+        folder: workspace.into(),
         session: Box::new(session),
     }
 }

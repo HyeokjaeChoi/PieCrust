@@ -17,6 +17,8 @@ time = { version = "0.3.55", default-features = false, features = ["local-offset
 tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
 
 [target.'cfg(unix)'.dependencies]
+# Opening without following or waiting, and on macOS where an open file is. std has neither.
+rustix = { version = "1.1.6", features = ["fs"] }
 serde_json = "1.0.157"
 # One loop over the socket, the UI's commands and time. std has no stable way to ask who is at the
 # other end of a socket.

@@ -1359,3 +1359,15 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_tui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown` | all |
 | CP-12 | `cp12_gui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown` | macos |
 | CP-12 | `cp12_gui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown` | linux |
+| CP-07 | `cp07_attached_link_out_is_named_by_another_spelling` | macos |
+| CP-07 | `cp07_attached_link_out_is_named_by_another_spelling` | linux |
+| CP-07 | `cp07_attached_without_a_workspace_that_can_be_found` | all |
+| CP-07 | `cp07_attached_file_is_swapped_for_a_link_while_it_is_opened` | macos |
+| CP-07 | `cp07_attached_file_is_swapped_for_a_link_while_it_is_opened` | linux |
+| CP-07 | `cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name` | macos |
+| CP-07 | `cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name` | linux |
+| CP-08 | `cp08_attached_file_is_swapped_for_a_pipe_before_it_is_opened` | macos |
+| CP-08 | `cp08_attached_file_is_swapped_for_a_pipe_before_it_is_opened` | linux |
+| CP-12 | `cp12_images_that_the_model_never_got_fill_its_budget` | macos |
+| CP-12 | `cp12_images_that_the_model_never_got_fill_its_budget` | linux |
+| CP-10 | `cp10_gui_small_picture_takes_huge_memory_to_decode` | all |

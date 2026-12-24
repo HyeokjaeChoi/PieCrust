@@ -6,7 +6,7 @@ mod help;
 pub(crate) mod menu;
 mod terminal;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
@@ -63,6 +63,8 @@ pub(crate) struct App {
     /// Over the page, whichever it is.
     approval: Approval,
     workspace: Text,
+    /// The same as it is named on the disk, for the files that are attached. Empty before.
+    folder: PathBuf,
     session: Session,
     desk: Desk,
     told: Option<Told>,
@@ -99,6 +101,7 @@ impl App {
             ask: Ask::new(Question::End),
             approval: Approval::new(Instant::now()),
             workspace: Text::default(),
+            folder: PathBuf::new(),
             session: Session::default(),
             desk,
             told: None,
@@ -252,8 +255,12 @@ impl App {
         self.approval.leave(self.desk.is_opening());
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
+                self.folder = folder;
                 self.show(workspace, *session);
                 // A list that the user is waiting for says it as well.
                 if self.desk.is_new() && self.desk.send(Command::ListSessions).is_ok() {
@@ -318,6 +325,7 @@ impl App {
                 self.changed = true;
             }
             Update::OtherBuild => {
+                self.folder = PathBuf::new();
                 self.show(Text::default(), Session::default());
                 self.ask(Question::Restart);
             }
@@ -637,7 +645,7 @@ impl App {
             (Some(rest), Some(home)) => home.join(rest),
             _ => PathBuf::from(path),
         };
-        match pick(&path, Path::new(self.workspace.as_str())) {
+        match pick(&path, &self.folder) {
             Ok(Picked::Mention(file)) => {
                 self.chat.clear_draft();
                 self.chat.mention(&file);
