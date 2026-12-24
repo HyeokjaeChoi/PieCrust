@@ -1371,3 +1371,5 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_gui_discard_below_a_long_line_names_the_next_file` | all |
 | CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | macos |
 | CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | linux |
+| CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | macos |
+| CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | linux |
