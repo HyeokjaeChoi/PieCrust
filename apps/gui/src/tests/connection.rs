@@ -199,7 +199,7 @@ fn cp10_gui_text_of_the_agent_passes_for_piecrusts_own() {
             element
                 .text
                 .as_deref()
-                .is_some_and(|shown| shown.contains(text))
+                .is_some_and(|shown| shown.replace('\u{2060}', "").contains(text))
         });
         shown.map(|element| element.rect[0]).collect()
     };

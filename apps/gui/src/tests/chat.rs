@@ -91,7 +91,7 @@ fn cp12_gui_new_text_pulls_the_reader_away() {
     let in_sight = |ui: &Ui| -> Vec<(String, f32)> {
         let elements = ui.window.elements().into_iter();
         elements
-            .filter_map(|element| Some((element.text?, element.rect[1])))
+            .filter_map(|element| Some((element.text?.replace('\u{2060}', ""), element.rect[1])))
             .filter(|(text, y)| text.contains("한글과 English") && (0.0..ui.size.1).contains(y))
             .collect()
     };
@@ -317,7 +317,7 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
         element
             .text
             .as_deref()
-            .is_some_and(|text| text.contains("남긴 것입니다."))
+            .is_some_and(|text| text.replace('\u{2060}', "").contains("남긴 것입니다."))
     });
     let [x, y, _, _] = answer.unwrap().rect;
     ui.window.pointer_move(x + 4.0, y + 8.0);
