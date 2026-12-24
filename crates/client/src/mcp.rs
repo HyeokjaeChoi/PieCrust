@@ -4,7 +4,7 @@
 use piecrust_core::Text;
 use piecrust_core::status::Status;
 use piecrust_protocol::mcp::{Mcp, Place, Remote, State, Token};
-use serde::Deserialize;
+use serde_json::Value;
 
 use crate::asking::clock;
 
@@ -54,13 +54,30 @@ pub enum Tone {
 }
 
 /// What the extension puts in the note of a local server.
-#[derive(Deserialize)]
 struct Report {
     state: String,
     error: String,
     output: Vec<String>,
+    /// Name and description.
     tools: Vec<(String, String)>,
     more: u64,
+}
+
+impl Report {
+    /// `None` if it is not what the extension writes.
+    fn read(note: &str) -> Option<Self> {
+        let report: Value = serde_json::from_str(note).ok()?;
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let list = |key: &str| report.get(key)?.as_array();
+        let tool = |tool: &Value| Some((text(tool.get(0)?)?, text(tool.get(1)?)?));
+        Some(Self {
+            state: text(report.get("state")?)?,
+            error: text(report.get("error")?)?,
+            output: list("output")?.iter().map(text).collect::<Option<_>>()?,
+            tools: list("tools")?.iter().map(tool).collect::<Option<_>>()?,
+            more: report.get("more")?.as_u64()?,
+        })
+    }
 }
 
 const INSIDE: &str = "샌드박스 안의 보고";
@@ -100,14 +117,14 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
         tools: Vec::new(),
         more: None,
     };
-    let report = match note.map(serde_json::from_str::<Report>) {
+    let report = match note.map(Report::read) {
         None => return shown,
-        Some(Err(_)) => {
+        Some(None) => {
             shown.state = "보고를 읽을 수 없습니다".to_owned();
             shown.tone = Tone::Bad;
             return shown;
         }
-        Some(Ok(report)) => report,
+        Some(Some(report)) => report,
     };
     let count = report.tools.len() as u64 + report.more;
     (shown.state, shown.tone) = match report.state.as_str() {
@@ -224,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn a_local_server_is_what_is_reported_from_inside() {
+    fn cp12_local_server_is_shown_otherwise_than_reported() {
         let mcp = mcp(vec![("docs", local())]);
         let note = |state: &str| {
             format!(
@@ -258,7 +275,7 @@ mod tests {
 
     /// A report of a server that the user did not write down is not one.
     #[test]
-    fn a_report_from_inside_adds_a_server() {
+    fn cp18_report_from_inside_adds_a_server() {
         let mcp = mcp(vec![("docs", local())]);
         let note = r#"{"state":"running","error":"","output":[],"more":0,"tools":[]}"#;
         let servers = shown(&mcp, "piecrust.mcp.evil", note);
@@ -287,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_server_is_what_is_known_outside() {
+    fn cp12_remote_server_is_shown_otherwise_than_known() {
         let remote = |token, state| {
             let tool = |name: &str, asks, sent| Tool {
                 name: Text::new(name),
