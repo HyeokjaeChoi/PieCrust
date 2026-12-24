@@ -1,4 +1,4 @@
-//! The start and the end of a session on macOS.
+//! The start and the end of a session.
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
@@ -21,17 +21,23 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
+#[cfg(target_os = "macos")]
+use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
 use crate::repositories::{DotGit, remember};
-use crate::repository::{Host, Unusable};
+#[cfg(target_os = "linux")]
+use crate::repository::make as make_directory;
+use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
+#[cfg(target_os = "linux")]
+use crate::secret::{NoSecret, secret};
 use crate::versions::versions;
 use crate::{
-    Files, GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal,
-    Start, Surroundings, WithoutGit, shim,
+    Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal, Start,
+    Surroundings, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -49,6 +55,17 @@ const END_PATIENCE: Duration = Duration::from_mins(2);
 /// ponytail: about 1 GB of commits at most, or else the directory stays and the user hears of it
 /// each time.
 pub(crate) const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
+/// What the sandbox is like here.
+#[cfg(target_os = "macos")]
+const HERE: (PathFlavor, DotGit) = (PathFlavor::MacOs, DotGit::Closed);
+#[cfg(not(target_os = "macos"))]
+const HERE: (PathFlavor, DotGit) = (PathFlavor::Linux, DotGit::Open);
+/// Its name for the user.
+const SANDBOX: &str = if cfg!(target_os = "macos") {
+    "macOS Seatbelt"
+} else {
+    "Linux bubblewrap"
+};
 /// What PieCrust adds to pi, below [`EXTENSION`] in the session directory. It is a part of this
 /// program, so what runs is what was built, and nothing inside writes there.
 const EXTENSION_FILES: &[(&str, &str)] = &[
@@ -143,34 +160,61 @@ pub fn harden() -> Result<(), Refusal> {
 
 /// The user's key for the LLM API, from the Keychain (ADR 0007). The system may ask the user
 /// to allow it. Only the session process calls this, once, when it starts.
-pub fn llm_key() -> Result<SecretString, Refusal> {
+#[cfg(target_os = "macos")]
+pub fn llm_key(_kept: &Path) -> Result<SecretString, Refusal> {
     let key = security_framework::passwords::get_generic_password(KEY_SERVICE, KEY_ACCOUNT)
         .map_err(|error| Refusal::Key(error.to_string()))?;
     let key = String::from_utf8(key).map_err(|_| Refusal::Key("텍스트가 아닙니다".to_owned()))?;
     Ok(key.into())
 }
 
+/// The user's key for the LLM API, from the Secret Service, or from a file in `kept` where none
+/// answers (ADR 0007). The system may ask the user to unlock it. Only the session process calls
+/// this, once, when it starts.
+#[cfg(target_os = "linux")]
+pub fn llm_key(kept: &Path) -> Result<SecretString, Refusal> {
+    secret(kept, KEY_ACCOUNT)
+        .map_err(|(NoSecret::NotThere(problem) | NoSecret::Unread(problem))| Refusal::Key(problem))
+}
+
+/// What whoever runs git hears if the token cannot be read.
+fn unread_token(advice: &str, problem: &str) -> String {
+    format!(
+        "the token for GitHub cannot be read, and this session does not ask for it again. A new \
+         session does. {advice}: {problem}"
+    )
+}
+
+/// The same for the user's token for GitHub, or `None` if there is none. Only the session process
+/// calls this, once, for the first fetch or push. The error is for whoever runs git.
+#[cfg(target_os = "linux")]
+pub fn git_token(kept: &Path) -> Result<Option<SecretString>, String> {
+    match secret(kept, GIT_ACCOUNT) {
+        Ok(token) => Ok(Some(token)),
+        Err(NoSecret::NotThere(_)) => Ok(None),
+        Err(NoSecret::Unread(problem)) => Err(unread_token("Put it right before that", &problem)),
+    }
+}
+
 /// From `<Security/SecBase.h>`: there is no such entry.
+#[cfg(target_os = "macos")]
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
 /// The user's token for GitHub, from the Keychain (ADR 0007), or `None` if there is none. The
 /// system may ask the user to allow it. Only the session process calls this, once, for the first
 /// fetch or push. The error is for whoever runs git.
-pub fn git_token() -> Result<Option<SecretString>, String> {
-    let unread = |problem: &str| {
-        format!(
-            "the token for GitHub cannot be read, and this session does not ask for it again. A \
-             new session does. Allow it there, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} \
-             from the Keychain: {problem}"
-        )
-    };
+#[cfg(target_os = "macos")]
+pub fn git_token(_kept: &Path) -> Result<Option<SecretString>, String> {
+    let advice = format!(
+        "Allow it there, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} from the Keychain"
+    );
     match security_framework::passwords::get_generic_password(KEY_SERVICE, GIT_ACCOUNT) {
         Ok(token) => match String::from_utf8(token) {
             Ok(token) => Ok(Some(token.into())),
-            Err(_) => Err(unread("it is not text")),
+            Err(_) => Err(unread_token(&advice, "it is not text")),
         },
         Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-        Err(error) => Err(unread(&error.to_string())),
+        Err(error) => Err(unread_token(&advice, &error.to_string())),
     }
 }
 
@@ -228,27 +272,17 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         own,
         mut directory,
     } = prepared;
+    // A command whose session process and watcher were killed may still work in the workspace.
+    #[cfg(target_os = "linux")]
+    part(|| {
+        piecrust_sandbox::process_tree::end_leftovers();
+        Ok(())
+    })
+    .await?;
     // First, because the session's git directory begins where the user's branch is then, and
     // because one of them may have held the record that goes in here.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
-    let kept = record.clone();
-    let cli = pi_cli.clone();
-    let (policy, mut inputs, commits, uses_lfs, programs) = part(move || {
-        if let Some(record) = &kept {
-            continue_record(record, &inputs.session_dir)?;
-        }
-        let commits = match own {
-            None => Err(WithoutGit::NotTheRoot),
-            Some(own) => own_git(&own, &mut inputs, &policy)?,
-        };
-        let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
-        let git = commits.as_ref().ok().map(Commits::git_version);
-        let programs = versions(&node_dir, &cli, git);
-        Ok((policy, inputs, commits, uses_lfs, programs))
-    })
-    .await?;
-
     let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
     let commands = Commands::new(
         &policy,
@@ -259,6 +293,32 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         inputs.state_dir.clone(),
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
+    let kept = record.clone();
+    let cli = pi_cli.clone();
+    let (policy, mut inputs, commits, uses_lfs, commands, author, programs) = part(move || {
+        if let Some(record) = &kept {
+            continue_record(record, &inputs.session_dir)?;
+        }
+        let author = commands.author(&git_of(&inputs.developer_dir), own.as_deref());
+        let commits = match own {
+            None => {
+                // The sandbox keeps the name taken. What is there before the look at the
+                // repositories counts as the user's, also if they run `git init` meanwhile.
+                #[cfg(target_os = "linux")]
+                make_directory(&inputs.git_dir)
+                    .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
+                Err(WithoutGit::NotTheRoot)
+            }
+            Some(own) => own_git(&own, &mut inputs, &policy)?,
+        };
+        let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
+        let git = commits.as_ref().ok().map(Commits::git_version);
+        let programs = versions(&node_dir, &cli, git);
+        Ok((
+            policy, inputs, commits, uses_lfs, commands, author, programs,
+        ))
+    })
+    .await?;
     let files = Files {
         commits: commits.as_ref().ok().cloned(),
         workspace: inputs.workspace.clone(),
@@ -298,7 +358,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     })
     .await?;
 
-    // Without a limit: a person may have to answer.
+    // Without a limit here: a person may have to answer.
     let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;
@@ -326,7 +386,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     };
     drop(set_aside);
     let surroundings = Surroundings {
-        sandbox: "macOS Seatbelt",
+        sandbox: SANDBOX,
         workspace: inputs.workspace.clone(),
         policy: Arc::clone(&policy),
         programs,
@@ -359,8 +419,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
     settings_file("agent/settings.json", &defaults.to_string()).map_err(settings)?;
-    let git_config = proxy.git_config().expose_secret();
-    settings_file("home/.gitconfig", git_config).map_err(settings)?;
+    let git_config = format!("{}{author}", proxy.git_config().expose_secret());
+    settings_file("home/.gitconfig", &git_config).map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
@@ -396,12 +456,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             // In a large workspace this takes longer than the probe.
             let look = scope.spawn(|| {
                 let common = Some(&*inputs.git_dir);
-                remember(
-                    &inputs.workspace,
-                    common,
-                    DotGit::Closed,
-                    &inputs.session_dir,
-                )
+                remember(&inputs.workspace, common, HERE.1, &inputs.session_dir)
             });
             (piecrust_sandbox::clear(&inputs, &policy), look.join())
         });
@@ -588,18 +643,23 @@ fn own_git(
         let host = Host::ask(&developer_dir, own, &git_dir)?;
         let stores = host.stores(policy)?;
         let session = inputs.session_dir.join(PRIVATE);
-        let objects = [git_dir.join("objects").as_os_str().as_bytes(), b"\n"].concat();
-        host.private(&session, &objects, policy)?;
+        host.private(&session, &alternates(&git_dir, &stores), policy)?;
         inputs.submodules = host.submodules(&inputs.workspace)?;
 
         let word = |path: &Path| {
             let not_text = || format!("{} is not UTF-8", path.display());
             path.to_str().map(str::to_owned).ok_or_else(not_text)
         };
+        // On Linux it has the name of the workspace's.
+        let named = if cfg!(target_os = "macos") {
+            word(&session)?
+        } else {
+            String::new()
+        };
         let shim = shim::text(
-            &word(&developer_dir.join("usr/bin/git"))?,
+            &word(&git_of(&developer_dir))?,
             &word(&inputs.workspace)?,
-            &word(&session)?,
+            &named,
             &inputs.submodules,
         );
         let programs = inputs.session_dir.join("ro/bin");
@@ -631,6 +691,22 @@ fn own_git(
     }
 }
 
+/// The object stores that the session's git directory borrows from, under the names that they have
+/// inside.
+#[cfg(target_os = "macos")]
+pub(crate) fn alternates(git_dir: &Path, _stores: &[PathBuf]) -> Vec<u8> {
+    [git_dir.join("objects").as_os_str().as_bytes(), b"\n"].concat()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn alternates(_git_dir: &Path, stores: &[PathBuf]) -> Vec<u8> {
+    // The first is the repository's own.
+    let others = stores.iter().skip(1).map(|store| store.as_os_str());
+    let all = std::iter::once(piecrust_sandbox::HOST_OBJECTS.as_ref()).chain(others);
+    all.flat_map(|store| [store.as_bytes(), b"\n"].concat())
+        .collect()
+}
+
 impl Started {
     /// The session directory, for [`index::Held::recover`](crate::index::Held::recover) should
     /// this process be killed.
@@ -639,10 +715,20 @@ impl Started {
         Some(&inside.directory.path)
     }
 
-    /// Returns when the proxy takes no more connections, so the sandbox has lost its way out.
-    /// End the session then.
+    /// Returns when the proxy, or on Linux what lies before it, takes no more connections, so the
+    /// sandbox has lost its way out. End the session then.
     pub async fn way_out_lost(&self) {
-        self.proxy.stalled().await;
+        let relay = async {
+            #[cfg(target_os = "linux")]
+            if let Some(inside) = &self.inside.0 {
+                return inside.running.way_out_lost().await;
+            }
+            std::future::pending().await
+        };
+        tokio::select! {
+            () = self.proxy.stalled() => {}
+            () = relay => {}
+        }
     }
 
     /// Call it whenever pi has come to rest, before pi gets anything new to do. `ends` says what
@@ -821,12 +907,25 @@ pub(crate) fn private_file(path: &Path) -> io::Result<fs::File> {
         .open(path)
 }
 
-/// From `<sys/fcntl.h>`. std has no names for them, and only the sandbox crate has `libc`.
-pub(crate) const O_NONBLOCK: i32 = 0x4;
-pub(crate) const O_NOFOLLOW: i32 = 0x100;
-/// Fails on a link anywhere in the path, not only at its end.
-pub(crate) const O_NOFOLLOW_ANY: i32 = 0x2000_0000;
-pub(crate) const O_DIRECTORY: i32 = 0x10_0000;
+/// Flags of `open` that std has no names for.
+#[cfg(target_os = "linux")]
+mod flags {
+    pub(crate) use piecrust_sandbox::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
+    /// Linux has none that goes for the whole path. There every folder of the session directory
+    /// that the sandbox writes is a mount of its own, so nothing inside can put a link in its
+    /// place.
+    pub(crate) const O_NOFOLLOW_ANY: i32 = O_NOFOLLOW;
+}
+/// Flags of `open` that std has no names for, from `<sys/fcntl.h>`.
+#[cfg(target_os = "macos")]
+mod flags {
+    pub(crate) const O_NONBLOCK: i32 = 0x4;
+    pub(crate) const O_NOFOLLOW: i32 = 0x100;
+    /// Fails on a link anywhere in the path, not only at its end.
+    pub(crate) const O_NOFOLLOW_ANY: i32 = 0x2000_0000;
+    pub(crate) const O_DIRECTORY: i32 = 0x10_0000;
+}
+pub(crate) use flags::{O_DIRECTORY, O_NOFOLLOW, O_NOFOLLOW_ANY, O_NONBLOCK};
 
 /// The text of a regular file of at most `limit` bytes. Some of these files lie where code in a
 /// sandbox writes, so what is judged is the file that was opened: no link is followed, and a
@@ -858,12 +957,13 @@ fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
             problem: error.to_string(),
         })?,
     };
-    Policy::parse(&text, PathFlavor::MacOs, piecrust_sandbox::on_disk)
+    Policy::parse(&text, HERE.0, piecrust_sandbox::on_disk)
         .map_err(|error| Refusal::Policy { file, error })
 }
 
 /// The repository of the workspace: its own directory or that of the linked worktree, and the
-/// common one, both resolved. `None` if the workspace has no `.git`.
+/// common one, both resolved. `None` if the workspace has no `.git`, or an empty folder of that
+/// name, which git does not see either: a session on Linux leaves one.
 ///
 /// `.git` is part of the workspace, so a link is not followed: it could name any repository of
 /// the user, and the session's commits go into the one that is returned here.
@@ -871,6 +971,7 @@ fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
     let dot_git = workspace.join(".git");
     let found = match fs::symlink_metadata(&dot_git) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(found) if found.is_dir() && is_empty(&dot_git) => return Ok(None),
         // It may have become a link since.
         Ok(found) if found.is_dir() => fs::canonicalize(&dot_git)
             .ok()
@@ -880,6 +981,10 @@ fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
         _ => None,
     };
     found.map(Some).ok_or(Refusal::Git(dot_git))
+}
+
+fn is_empty(directory: &Path) -> bool {
+    fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 /// The repository of a linked worktree, from the worktree's `.git` file: the worktree's

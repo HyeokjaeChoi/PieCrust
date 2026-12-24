@@ -126,7 +126,7 @@ impl Session {
             .mode(0o700)
             .create(&look.0)
             .map_err(problem)?;
-        self.host.for_a_look(&look.0)?;
+        self.host.for_a_look(&look.0, &self.stores)?;
         Ok(look)
     }
 
@@ -281,7 +281,7 @@ impl Session {
                 continue;
             }
             if !earlier.contains_key(file) && earlier.len() < IGNORE_FILES {
-                earlier.insert(file, self.at_the_start(look, file));
+                earlier.insert(file, self.at_the_start(file));
             }
             let same = match earlier.get(file) {
                 Some(Some(_)) if !changed.contains(file) => true,
@@ -298,12 +298,10 @@ impl Session {
     }
 
     /// The content of a file when the session was opened, if it was there.
-    fn at_the_start(&self, look: &Staging, file: &[u8]) -> Option<Vec<u8>> {
+    fn at_the_start(&self, file: &[u8]) -> Option<Vec<u8>> {
         let name = format!("{}:{}", self.since(), str::from_utf8(file).ok()?);
         let ask = ["cat-file", "blob", &name];
-        let answer = self
-            .host
-            .run_elsewhere(&look.0, &look.0, &ask, Stdio::null());
+        let answer = self.host.run(&ask);
         let answer = answer.ok().filter(|answer| answer.code == Some(0))?;
         Some(answer.stdout)
     }

@@ -71,7 +71,7 @@ impl Environment {
             section(
                 "읽기만 하는 곳",
                 shown(&self.read),
-                "운영체제, 개발 도구, node와 pi도 읽습니다. 홈 폴더의 나머지는 읽지 못합니다.",
+                "운영체제, 개발 도구, node와 pi, git에 설정한 이름과 이메일도 읽습니다. 홈 폴더의 나머지는 읽지 못합니다.",
             ),
             section(
                 "허용한 도메인",

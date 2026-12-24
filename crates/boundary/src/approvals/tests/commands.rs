@@ -209,6 +209,11 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
         });
         Ok(ways_out.collect::<Vec<_>>())
     };
+    let too_long = find(&steep, "workspace");
+    // Before the next build cargo empties the directory in which this lies, and it cannot follow
+    // a path of this length.
+    fs::remove_dir_all(ws.join("d".repeat(199))).unwrap();
+    assert_eq!(too_long, Err(Refusal::WayOut(2)));
     let absolute = |name: &str| ws.join(name).to_str().unwrap().to_owned();
     for (argument, end) in [
         ("notes.txt", "key"),
@@ -249,7 +254,13 @@ fn cp14_link_in_an_argument_is_followed_to_another_end() {
     ] {
         assert_eq!(find(argument, "workspace"), Ok(vec![]), "{argument}");
     }
-    for argument in ["circle", &steep] {
+    let mut refused = vec!["circle"];
+    if cfg!(target_os = "linux") {
+        // This process has another working directory than the command.
+        symlink("/proc/self/cwd/../home/key", ws.join("own")).unwrap();
+        refused.extend(["/proc/self/cwd/notes.txt", "own"]);
+    }
+    for argument in refused {
         let refused = Err(Refusal::WayOut(2));
         assert_eq!(find(argument, "workspace"), refused, "{argument}");
     }
@@ -428,7 +439,6 @@ async fn cp08_command_starts_after_it_was_stopped() {
 }
 
 /// The watcher in this test ends without a word, like one that was killed.
-#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn cp03_command_without_a_known_end_is_told_as_done_or_failed() {
     let outer = Outer::new("command-unknown", at_once);
@@ -443,7 +453,12 @@ async fn cp03_command_without_a_known_end_is_told_as_done_or_failed() {
     assert!(failed && text.contains("nobody knows") && text.contains("Do not run it again"));
     let arguments = outer.host("bin/tool-1.2").display().to_string()
         + &format!(" {} one two  a\nb\n", outer.host("bin/tool").display());
-    assert_eq!(outer.ran(), format!("host {arguments}"));
+    let ran = outer.ran();
+    // On Linux the number of a descriptor stands between the two.
+    assert!(
+        ran.starts_with("host ") && ran.ends_with(&arguments),
+        "{ran}"
+    );
     // The next question says that one is open, and the next process knows which.
     let next_one = wants(&session, BODY);
     assert_eq!(asked(&mut ui).await.unknown, 1);

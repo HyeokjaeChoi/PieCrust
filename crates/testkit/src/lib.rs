@@ -26,7 +26,7 @@ mod github;
     reason = "a fixture that cannot be made is a failed test"
 )]
 mod place;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod real;
 pub mod replay;
 #[cfg(unix)]
@@ -38,7 +38,7 @@ pub use anthropic::{Block, FakeAnthropic, Reply, Request};
 pub use github::{FakeGitHub, Fate, GitRequest, feed, git_backend};
 #[cfg(unix)]
 pub use place::{GITHUB, Place, SERVER};
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub use real::RealHome;
 #[cfg(unix)]
 pub use shell::{Shell, Signal};

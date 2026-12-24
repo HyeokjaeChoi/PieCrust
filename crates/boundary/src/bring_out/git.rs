@@ -76,7 +76,7 @@ impl Commits {
 impl Session {
     fn git(&self, mut pushes: Vec<Push>) -> Result<Git, String> {
         let look = Staging(self.session_dir.join(LOOK));
-        self.host.empty(&look.0)?;
+        self.host.empty_inside(&look.0, &self.stores)?;
 
         let head = self.host.commit("HEAD")?;
         let branch = self.host.run(&["symbolic-ref", "--quiet", "HEAD"])?;
@@ -181,7 +181,7 @@ impl Session {
         for (name, id) in first {
             let mut wrote = said.get(id).cloned().unwrap_or_default();
             let stash = name.split('/').nth(3) == Some("stash");
-            let brings = self.brings(look, head, id, stash, until);
+            let brings = self.brings(head, id, stash, until);
             if let Ok(brings) = &brings {
                 (wrote.files, wrote.more_files) = some(&brings.files);
             }
@@ -211,14 +211,13 @@ impl Session {
     /// file goes by its old name here.
     fn brings(
         &self,
-        look: &Path,
         head: Option<&str>,
         id: &str,
         stash: bool,
         until: Instant,
     ) -> Result<Brings, String> {
         let line = |arguments: &[&str]| {
-            let answer = self.host.run_within(arguments, until)?;
+            let answer = self.host.run_within(arguments, LIST_LIMIT, until)?;
             Ok::<_, String>(answer.line().unwrap_or_default())
         };
         let from = if stash {
@@ -245,14 +244,16 @@ impl Session {
                 "--raw",
                 "-z",
                 "--no-renames",
+                "--ignore-submodules=none",
                 from,
                 to,
                 "--",
             ];
-            let raw = self
-                .host
-                .read_elsewhere(look, look, &ask, LIST_LIMIT, until)?;
-            Ok::<_, String>(changed(&raw))
+            let answer = self.host.run_within(&ask, LIST_LIMIT, until)?;
+            match answer.code {
+                Some(0) => Ok(changed(&answer.stdout)),
+                _ => Err(problem(answer.said)),
+            }
         };
         let mut brings = Brings::default();
         let closes = |path: &str| commit_touches_closed(path, &self.denied);

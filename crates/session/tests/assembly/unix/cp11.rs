@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -149,6 +149,16 @@ fn until_kept(home: &Home, id: &str) -> Tried {
     Ok(())
 }
 
+/// The next update that is no report of pi's: what the turn has cost may come only after it.
+fn next_but_reports(ui: &mut Ui) -> Tried<Update> {
+    loop {
+        let next = ui.next()?;
+        if !matches!(next, Update::Event(Event::Reported(_))) {
+            return Ok(next);
+        }
+    }
+}
+
 /// How many messages the last request has of the user and the model. For some models pi says the
 /// effort between them.
 fn remembered(home: &Home) -> Tried<usize> {
@@ -173,8 +183,9 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     process.wait().map_err(said)?;
 
     // Whoever was attached is told, and the link ends.
-    let Update::Problem(sentence) = ui.next()? else {
-        return Err("no word about the end".to_owned());
+    let next = next_but_reports(&mut ui)?;
+    let Update::Problem(sentence) = next else {
+        return Err(format!("no word about the end but {next:?}"));
     };
     check(
         sentence.as_str().contains("다시 열면"),
@@ -352,13 +363,20 @@ pub(crate) fn cp11_prompts_that_come_back_hold_the_link() -> Tried {
     come_back(&mut ui, PROMPTS - 1)
 }
 
-/// The same program under another signature is another file, as after a new build.
+/// The same program under another signature, or with one more byte, is another file, as after a new
+/// build.
 fn other_build(root: &Root, config: &Config) -> Tried<Config> {
     let program = root.0.join("other-build");
     fs::copy(&config.program, &program).map_err(said)?;
-    let name = program.to_str().ok_or("not UTF-8")?;
-    let sign = ["--force", "--sign", "-", "--identifier", "other", name];
-    outside("/usr/bin/codesign", &sign, &root.0)?;
+    if cfg!(target_os = "macos") {
+        let name = program.to_str().ok_or("not UTF-8")?;
+        let sign = ["--force", "--sign", "-", "--identifier", "other", name];
+        outside("/usr/bin/codesign", &sign, &root.0)?;
+    } else {
+        let copy = fs::OpenOptions::new().append(true).open(&program);
+        copy.and_then(|mut copy| copy.write_all(b"\n"))
+            .map_err(said)?;
+    }
     Ok(Config {
         program,
         ..config.clone()
@@ -506,8 +524,14 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
 /// As many as there may be, and none of them reads or says anything any more.
 pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     let root = Root::new()?;
-    // More than a socket holds.
-    let long = Block::Text(Box::leak("long ".repeat(10_000).into_boxed_str()));
+    // More than a socket holds, which is some 200 KiB on Linux, and no more than that takes: all
+    // eight have to be there before the first of them is given up.
+    let words = if cfg!(target_os = "linux") {
+        60_000
+    } else {
+        10_000
+    };
+    let long = Block::Text(Box::leak("long ".repeat(words).into_boxed_str()));
     let home = Home::new(&root, [Reply::Message(vec![long])])?;
     home.silence(Duration::from_secs(3))?;
     let id = SessionId::new(8);
@@ -533,11 +557,7 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     same("half of the session", deaf.receive()?, None)?;
     // It answered, or it would have come back since.
     lives.send(Command::Submit("again".to_owned()))?;
-    let mut next = lives.next()?;
-    // What the turn has cost may have come only now.
-    while matches!(next, Update::Event(Event::Reported(_))) {
-        next = lives.next()?;
-    }
+    let next = next_but_reports(&mut lives)?;
     let submitted = Event::Submit("again".to_owned());
     check(next == Update::Event(submitted), "the UI that lives", next)?;
     home.open(Open::Existing(id.to_string()))?;
@@ -877,7 +897,7 @@ pub(crate) fn cp11_start_that_fails_gives_no_reason() -> Tried {
 
     // Refused by the session process itself, after the UI has connected.
     let policy = home.places.policy(&home.place.path("ws"));
-    let private = Path::new("Library/Application Support/PieCrust");
+    let private = home.places.kept().strip_prefix(&root.0).map_err(said)?;
     home.place.private(private.to_str().ok_or("not UTF-8")?)?;
     fs::create_dir_all(&policy).map_err(said)?;
     outside(

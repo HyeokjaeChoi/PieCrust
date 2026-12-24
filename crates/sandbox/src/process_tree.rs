@@ -39,14 +39,20 @@
 //! # How it ends
 //!
 //! `piecrust-inside host` stands between the session process and the command. The command leads
-//! an operating system session of its own, and every process in that session belongs to it. When
-//! the program exits, when its [`Stop`] is let go, and when the session process dies, even by
-//! SIGKILL, the watcher sends SIGTERM to each of them, waits [`GRACE`], and kills what is left.
-//! Only then does it report.
+//! an operating system session of its own. When the program exits, when its [`Stop`] is let go,
+//! and when the session process dies, even by SIGKILL, the watcher sends SIGTERM to every process
+//! of the command, waits [`GRACE`], and kills what is left. Only then does it report.
 //!
-//! What gets away: a process that calls `setsid` itself, and everything if the watcher is
-//! killed. What the command asked a daemon to do, like a container or a simulator, never was
-//! part of it.
+//! - macOS: the processes of a command are those in its session. One that calls `setsid` itself
+//!   gets away, and so does everything if the watcher is killed.
+//! - Linux: they are all that descend from the program, also those that call `setsid` and lose
+//!   their parents. So a server that the command leaves in the background, like Gradle's, ends
+//!   with it. If the watcher is killed, `end_leftovers` finds them: this process calls it once it
+//!   notices, and the next session before it starts. What gets away is a process of another user,
+//!   as `sudo` starts them, and if the watcher is killed also one that changes the
+//!   `RLIMIT_MSGQUEUE` it was given.
+//!
+//! What the command asked a daemon to do, like a container or a simulator, never was part of it.
 
 use std::ffi::OsStr;
 use std::io;
@@ -56,10 +62,10 @@ use std::time::Duration;
 use piecrust_policy::approval::Approved;
 use piecrust_policy::host_command::HostCommand;
 
-#[cfg(target_os = "macos")]
-#[path = "process_tree/macos.rs"]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "process_tree/unix.rs"]
 pub(crate) mod system;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[path = "process_tree/unsupported.rs"]
 mod system;
 
@@ -96,7 +102,7 @@ pub struct Finished {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
-    /// The program exited with this code. Nothing of its session is left, and so for every
+    /// The program exited with this code. Nothing of the command is left, and so for every
     /// other end but [`Unknown`](Self::Unknown).
     Exited(i32),
     /// A signal ended the program, and it was not ours.
@@ -122,4 +128,6 @@ pub fn run(
     system::run(&command, surroundings)
 }
 
+#[cfg(target_os = "linux")]
+pub use system::end_leftovers;
 pub use system::{Running, Stop};

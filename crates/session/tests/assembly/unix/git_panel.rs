@@ -437,7 +437,7 @@ pub(crate) fn cp09_git_directory_of_the_session_hides_what_is_known_outside() ->
         "git switch -qc other; git commit -q --allow-empty -m aside; git switch -q main; echo ready
          read line; P=$(git rev-parse --absolute-git-dir); ln -s /dev/zero $P/refs/heads/zz
          printf 'ref: refs/heads/zz\\n' > $P/HEAD; echo ready
-         read line; unlink $P/refs/heads/zz; dd if=/dev/zero of=$P/refs/heads/zz bs=1 count=0 seek=3g
+         read line; unlink $P/refs/heads/zz; dd if=/dev/zero of=$P/refs/heads/zz bs=1 count=0 seek=3221225472
          echo ready; read line; unlink $P/refs/heads/zz
          mkfifo $P/late; printf '[include]\\n\\tpath=late\\n' >> $P/config; echo ready",
     )?;

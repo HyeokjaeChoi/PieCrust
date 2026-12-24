@@ -239,8 +239,8 @@ fn closed_because(said: &[u8]) -> Text {
         Some(1) => "샌드박스가 닫아 둔 곳이라 열지 않습니다".to_owned(),
         Some(2) => "지금은 없습니다".to_owned(),
         Some(13) => "읽을 권한이 없습니다".to_owned(),
-        // Another thing has the name now: a folder, a file or a link.
-        Some(20 | 21 | 62) => "그사이에 바뀌었습니다. 목록에서 다시 여세요".to_owned(),
+        // Another thing has the name now: a folder, a file or a link, which is 40 on Linux.
+        Some(20 | 21 | 40 | 62) => "그사이에 바뀌었습니다. 목록에서 다시 여세요".to_owned(),
         Some(number) => format!("읽지 못했습니다: {}", io::Error::from_raw_os_error(number)),
     })
 }
