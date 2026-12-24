@@ -43,7 +43,7 @@ impl Ui {
 }
 
 #[test]
-fn cp12_window_tells_while_in_front_or_more_than_what_waits() {
+fn cp12_gui_notification_comes_while_in_front_or_says_more_than_what_waits() {
     let mut ui = Ui::new(USUAL);
     let session = id(9);
     let told = |notice: Notice| format!("{session} {}", notice.words());
@@ -88,7 +88,7 @@ fn cp12_window_tells_while_in_front_or_more_than_what_waits() {
 }
 
 #[test]
-fn cp12_click_on_a_notification_does_not_bring_its_session_to_the_front() {
+fn cp12_gui_click_on_a_notification_does_not_bring_its_session_to_the_front() {
     let mut ui = Ui::new(USUAL);
     (ui.clicks)(id(9));
     ui.settle();
@@ -102,7 +102,7 @@ fn cp12_click_on_a_notification_does_not_bring_its_session_to_the_front() {
 }
 
 #[test]
-fn cp13_window_shortcut_takes_the_key_of_the_system_or_of_another_action() {
+fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     let home = Home::default();
     let mut ui = Ui::of(&home);
     let shifted = Mods {
@@ -145,7 +145,7 @@ fn cp13_window_shortcut_takes_the_key_of_the_system_or_of_another_action() {
 }
 
 #[test]
-fn cp12_window_theme_or_status_line_is_not_what_was_chosen() {
+fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     let home = Home::default();
     let mut ui = Ui::of(&home);
     ui.events(fixtures::status());
@@ -177,7 +177,7 @@ fn cp12_window_theme_or_status_line_is_not_what_was_chosen() {
 }
 
 #[test]
-fn cp12_window_diagnosis_is_not_asked_for_or_shows_no_remedy() {
+fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     // Tall enough for all of the settings.
     let mut ui = Ui::after((1120.0, 1400.0), []);
     let asks = [Command::Diagnose("~/work".to_owned())];
