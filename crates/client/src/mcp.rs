@@ -187,6 +187,7 @@ fn remote(name: &str, server: &Remote) -> McpServer {
 }
 
 #[cfg(test)]
+#[expect(clippy::indexing_slicing, reason = "a test may panic")]
 mod tests {
     use piecrust_core::status::Report;
     use piecrust_core::{Event, Session, Text, step};

@@ -16,9 +16,9 @@ use crate::shared::text::{indent, paint, row, wrap};
 use crate::shared::{Reply, theme};
 
 pub(crate) const ENTRY: Entry = Entry {
-    names: ["MCP", "mcp"],
+    names: ["MCP 서버", "mcp"],
     key: None,
-    about: "MCP 서버와 도구",
+    about: "서버의 상태와 도구",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -73,11 +73,12 @@ impl Page {
             lines.extend(found.map(|path| (path.as_str().into(), theme::PLAIN, 2)));
             lines.push((String::new(), theme::PLAIN, 0));
         }
-        if mcp.servers.is_empty() {
+        let servers = mcp_servers(mcp, session.status());
+        if servers.is_empty() {
             lines.push((NO_SERVERS.into(), theme::PLAIN, 0));
-            return lines;
+            lines.push((String::new(), theme::PLAIN, 0));
         }
-        for shown in mcp_servers(mcp, session.status()) {
+        for shown in servers {
             server(shown, &mut lines);
         }
         let notes = MCP_NOTES.into_iter();
@@ -88,7 +89,7 @@ impl Page {
 
 impl Overlay for Page {
     fn title(&self) -> &'static str {
-        "MCP"
+        "MCP 서버"
     }
 
     fn ask(&self) -> Option<Ask> {

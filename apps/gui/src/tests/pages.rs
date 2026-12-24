@@ -1,8 +1,10 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
+use piecrust_client::{Mcp, mcp_servers};
 use piecrust_core::status::{Effort, Order, Report, Retry};
 
 use super::*;
+use piecrust_core::step;
 
 #[test]
 fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
@@ -586,7 +588,7 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         events.push(Event::Notice("알립니다".into()));
         events.push(Event::Announced("PieCrust가 알립니다".into()));
         for event in events {
-            piecrust_core::step(&mut session, event);
+            step(&mut session, event);
         }
         let mut ui = Ui::with(WIDE, dark, Session::default());
         ui.update(attached(1, "~/work/parser", session));
@@ -642,4 +644,35 @@ fn contrast(a: Color, b: Color) -> f32 {
     let luminance = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn cp18_gui_panel_of_the_mcp_servers_leaves_out_a_server_or_what_became_of_it() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("button", "MCP 서버");
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Mcp)]);
+    assert!(ui.shows("읽는 중"));
+    let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
+    let known = fixtures::mcp();
+    ui.update(mcp(Mcp {
+        servers: Vec::new(),
+        not_read: Vec::new(),
+        ..known.clone()
+    }));
+    assert!(ui.shows("MCP 서버가 없습니다") && !ui.shows(".cursor/mcp.json"));
+    ui.events(fixtures::status());
+    ui.update(mcp(known.clone()));
+    let mut session = Session::default();
+    for event in fixtures::status() {
+        step(&mut session, event);
+    }
+    for server in mcp_servers(&known, session.status()) {
+        for words in [&server.name, &server.state, &server.how] {
+            assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
+        }
+        for tool in &server.tools {
+            assert!(ui.shows(&tool.name), "{}: {:#?}", tool.name, ui.texts());
+        }
+    }
+    assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
 }

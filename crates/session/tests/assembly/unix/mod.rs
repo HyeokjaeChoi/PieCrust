@@ -16,6 +16,7 @@ mod git;
 mod git_panel;
 mod host_command;
 mod kept;
+mod mcp;
 mod program;
 mod push;
 mod served;
@@ -209,6 +210,13 @@ tests! {
         cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
+    mcp:
+        cp08_local_server_outlives_its_session
+        cp12_panel_of_the_servers_shows_another_state_than_theirs
+        cp18_local_server_runs_outside_the_sandbox
+        cp18_sandbox_changes_the_servers
+        cp18_server_of_the_repository_starts
+        cp18_unreadable_configuration_starts_a_session;
 }
 
 pub(crate) fn main() -> ExitCode {

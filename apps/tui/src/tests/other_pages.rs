@@ -2,7 +2,9 @@
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
-use piecrust_client::{Ask, Changes, Command, Environment, Found, Open, Update, approval};
+use piecrust_client::{
+    Ask, Changes, Command, Environment, Found, Mcp, Open, Update, approval, mcp_servers,
+};
 use piecrust_core::status::{Effort, Order, Report, Retry};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
@@ -463,4 +465,43 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
     ui.key(KeyCode::Esc, NONE);
     ui.events([Event::Notice("대화로 돌아옴".into())]);
     assert!(ui.screen().contains("대화로 돌아옴"));
+}
+
+#[test]
+fn cp18_panel_of_the_mcp_servers_leaves_out_a_server_or_what_became_of_it() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("/mcp");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Mcp)]);
+    assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+    let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
+    let known = fixtures::mcp();
+    ui.update(mcp(Mcp {
+        servers: Vec::new(),
+        not_read: Vec::new(),
+        ..known.clone()
+    }));
+    assert!(
+        ui.screen().contains("MCP 서버가 없습니다"),
+        "{}",
+        ui.screen()
+    );
+    ui.events(fixtures::status());
+    ui.update(mcp(known.clone()));
+    // All of it, from the top to the end.
+    let mut seen = ui.screen();
+    while ui.screen().contains("아래로") {
+        ui.key(KeyCode::PageDown, NONE);
+        seen.push_str(&ui.screen());
+    }
+    for server in mcp_servers(&known, session_after(fixtures::status()).status()) {
+        for words in [&server.name, &server.state, &server.how] {
+            assert!(seen.contains(words.as_str()), "{words}:\n{seen}");
+        }
+        for tool in &server.tools {
+            assert!(seen.contains(&tool.name), "{}:\n{seen}", tool.name);
+        }
+    }
+    assert!(seen.contains(".cursor/mcp.json"), "{seen}");
+    assert!(seen.contains("EPERM"), "{seen}");
 }

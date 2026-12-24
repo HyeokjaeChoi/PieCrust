@@ -3,4 +3,5 @@ pub(crate) mod diff;
 pub(crate) mod environment;
 pub(crate) mod files;
 pub(crate) mod git;
+pub(crate) mod mcp;
 pub(crate) mod sessions;
