@@ -365,7 +365,7 @@ struct Hands {
     /// The request that is being submitted in this very step, and whether the user can look at it.
     asking: Option<(Request, bool)>,
     open: BTreeMap<rules::RequestId, Open>,
-    /// The last host commands that were started.
+    /// The last host commands that were approved.
     ran: BTreeMap<rules::RequestId, Job>,
     /// With the wait for the UI to leave.
     uis: BTreeMap<UiId, (mpsc::Sender<Event>, AbortHandle)>,
@@ -696,6 +696,21 @@ impl Hands {
                 if let Some(open) = self.open.get_mut(&id) {
                     open.approved = true;
                 }
+                // It starts when the disk has the intent. A UI asks as soon as it hears of the yes.
+                if let Some(Waiting::Command { .. }) = self.waiting(id) {
+                    let job = Job {
+                        // The journal holds it.
+                        command: Text::default(),
+                        state: State::Running,
+                        since: Some(seconds()),
+                        until: None,
+                        output: Text::default(),
+                    };
+                    self.ran.insert(id, job);
+                    if self.ran.len() > COMMANDS {
+                        self.ran.pop_first();
+                    }
+                }
                 self.tell_all(&Event::Approved(self.sent(id)));
             }
             Effect::Record(record) => {
@@ -740,19 +755,6 @@ impl Hands {
                     let outcome = Some(rules::Outcome::Failed);
                     return events.push_back(rules::Event::ActionFinished { id, outcome });
                 };
-                let command = approved.value();
-                let command = command_line(command.program(), command.arguments());
-                let job = Job {
-                    command: Text::new(&command),
-                    state: State::Running,
-                    since: Some(seconds()),
-                    until: None,
-                    output: Text::default(),
-                };
-                self.ran.insert(id, job);
-                if self.ran.len() > COMMANDS {
-                    self.ran.pop_first();
-                }
                 let commands = Arc::clone(&self.commands);
                 self.tasks.spawn(async move {
                     let ended = commands.carry_out(approved, request, stopped).await;
@@ -988,7 +990,7 @@ fn seconds() -> u64 {
 /// disk.
 fn listed<T>(
     journal: &Mutex<Journal>,
-    read: fn(&[u8]) -> Result<Vec<Listed<T>>, recovery::Unreadable>,
+    read: impl Fn(&[u8]) -> Result<Vec<Listed<T>>, recovery::Unreadable>,
 ) -> Result<Vec<Listed<T>>, String> {
     let text = lock(journal).text().map_err(|error| error.to_string())?;
     let mut found = read(&text).map_err(|at| OpenError::Unreadable(at).to_string())?;
@@ -1014,7 +1016,8 @@ fn commands_in(
         let state = match conclusion {
             Some(Conclusion::Ran(rules::Outcome::Succeeded)) => State::Exited(0),
             Some(Conclusion::Ran(rules::Outcome::Failed)) => {
-                known.as_ref().map_or(State::Failed, |job| job.state)
+                let ended = known.as_ref().filter(|job| !job.runs());
+                ended.map_or(State::Failed, |job| job.state)
             }
             Some(Conclusion::Ran(rules::Outcome::Cut(_))) => State::Stopped,
             Some(Conclusion::DidNotRun(_)) => State::NotStarted,

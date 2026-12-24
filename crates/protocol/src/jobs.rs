@@ -5,8 +5,9 @@
 //! forge. [`Commands`] is the answer to [`Ask::Commands`](crate::Ask::Commands) and comes from the
 //! journal of the approvals and from the session process that runs them.
 
-use piecrust_core::status::Status;
-use piecrust_core::{Source, Sourced, Text};
+use std::borrow::Cow;
+
+use piecrust_core::{Session, Source, Sourced, Text, Turn};
 use serde::{Deserialize, Serialize};
 
 /// The name of the note.
@@ -22,6 +23,8 @@ pub const NO_PORTS: &str = "macOS에서는 샌드박스 안에서 포트를 열 
 pub const STOPS_WITH_THE_RUN: &str = "호스트 명령은 지금 작업을 중단하면 함께 끝납니다.";
 /// The line in the app when [`Inside::ended_since`] says so. Nothing from inside is in it.
 pub const ENDED: &str = "안에서 돌던 작업이 끝났다고 합니다. 작업 패널에서 볼 수 있습니다";
+/// A [`stop`] that did not reach the session.
+pub const NOT_STOPPED: &str = "작업을 멈추라는 요청이 닿지 않았습니다. 다시 눌러 주세요";
 
 /// The commands that the extension runs in the background, the newest first, each with its number.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,6 +78,13 @@ pub enum State {
 impl Job {
     pub fn runs(&self) -> bool {
         self.state == State::Running
+    }
+
+    /// If it ran until now, when it ended is not known.
+    fn end(&mut self, state: State) {
+        if self.runs() {
+            (self.state, self.since) = (state, None);
+        }
     }
 
     /// Whether it did not do what it was meant to.
@@ -131,22 +141,26 @@ struct Told {
 
 impl Inside {
     /// Without a note there is no job. `Err` is a sentence for the user: something else than our
-    /// extension wrote the note.
-    pub fn read(status: &Status) -> Result<Self, &'static str> {
-        let Some(note) = status.note(NOTE) else {
+    /// extension wrote the note. With the harness all of them have ended, whatever its last note
+    /// says.
+    pub fn read(session: &Session) -> Result<Self, &'static str> {
+        let Some(note) = session.status().note(NOTE) else {
             return Ok(Self::default());
         };
         let told: Vec<Told> = serde_json::from_str(note.as_str())
             .map_err(|_| "안에서 온 작업 목록을 읽을 수 없습니다")?;
         // JSON can spell what the note itself could not hold, so all of it is made safe again.
         let job = |told: Told| {
-            let job = Job {
+            let mut job = Job {
                 command: Text::new(&told.command),
                 state: told.state,
                 since: Some(told.since),
                 until: told.until,
                 output: Text::new(&told.output.join("\n")),
             };
+            if session.turn() == Turn::Ended {
+                job.end(State::Stopped);
+            }
             (told.id, job)
         };
         Ok(Self(told.into_iter().map(job).collect()))
@@ -164,6 +178,19 @@ impl Inside {
 }
 
 impl Commands {
+    /// What to show and count of them. After the session has ended none runs, and how one ended
+    /// that ran was not heard of here.
+    pub fn now(&self, session: &Session) -> Cow<'_, Self> {
+        if session.turn() != Turn::Ended || self.running() == 0 {
+            return Cow::Borrowed(self);
+        }
+        let mut ended = self.clone();
+        for job in &mut ended.commands {
+            job.end(State::Unknown);
+        }
+        Cow::Owned(ended)
+    }
+
     pub fn running(&self) -> usize {
         self.commands.iter().filter(|job| job.runs()).count()
     }
@@ -172,4 +199,11 @@ impl Commands {
 /// The prompt that ends one job inside. The extension takes it, and it never reaches the model.
 pub fn stop(id: u32) -> String {
     format!("/piecrust-job-stop {id}")
+}
+
+/// Whether this is what [`stop`] made. A session that did not take it gives it back, and it is
+/// no words of the user.
+pub fn stops(prompt: &str) -> bool {
+    let id = prompt.rsplit(' ').next().and_then(|id| id.parse().ok());
+    id.is_some_and(|id| stop(id) == prompt)
 }

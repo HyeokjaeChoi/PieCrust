@@ -6,7 +6,7 @@ use crossterm::event::KeyCode;
 use piecrust_client::jobs::{self, Commands, Job, State};
 use piecrust_client::{Ask, Command, Found, Update, approval};
 use piecrust_core::status::Report;
-use piecrust_core::{Event, Session, Text};
+use piecrust_core::{Event, PromptAnswer, Session, Text};
 use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
@@ -110,7 +110,7 @@ fn cp08_stop_of_a_job_hits_another_one() {
     }
     // What the session did not take is not put into the input, which nobody wrote it into.
     ui.update(Update::Returned(jobs::stop(2)));
-    assert!(ui.screen().contains("닿지 않았습니다"), "{}", ui.screen());
+    assert!(ui.screen().contains(jobs::NOT_STOPPED), "{}", ui.screen());
     // What has ended cannot be stopped.
     ui.events([told(&[(2, "two", ENDED)])]);
     ui.write("x");
@@ -192,4 +192,41 @@ fn cp12_page_of_jobs_shows_what_is_no_longer_so() {
     assert!(ui.app.needs_frame());
     ui.draw();
     assert_eq!(ui.app.next_change(), Some(at + Duration::from_secs(1)));
+}
+
+#[test]
+fn cp09_ended_session_shows_something_running() {
+    let mut ui = Ui::after(80, 40, [told(&[(1, "one", RUNS)])]);
+    open(&mut ui);
+    ui.update(commands(fixtures::commands()));
+    ui.sent();
+    assert!(ui.screen().contains("실행 중"), "{}", ui.screen());
+    ui.events([Event::HarnessExited]);
+    let screen = ui.screen();
+    assert!(!screen.contains("실행 중"), "{screen}");
+    assert!(screen.contains("결과를 모름"), "{screen}");
+    assert!(!screen.contains(jobs::STOPS_WITH_THE_RUN), "{screen}");
+    // Neither the job inside nor a host command is stopped.
+    for _ in 0..3 {
+        ui.write("x");
+        ui.key(KeyCode::Down, NONE);
+    }
+    assert_eq!(ui.sent(), []);
+    assert_eq!(ui.app.next_change(), None);
+}
+
+/// The stop of a job while nothing runs is no run that has finished.
+#[test]
+fn cp12_stop_of_a_job_is_told_as_a_finished_run() {
+    let mut ui = Ui::after(80, 24, [told(&[(1, "one", RUNS)])]);
+    open(&mut ui);
+    ui.sent();
+    ui.write("x");
+    ui.events([
+        Event::Submit(jobs::stop(1)),
+        Event::PromptAnswered(PromptAnswer::Handled),
+    ]);
+    // No bell and no title, and nothing is read as after a run.
+    assert_eq!(ui.app.take_news(), None);
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
 }

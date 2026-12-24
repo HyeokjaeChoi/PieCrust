@@ -4,7 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_client::jobs::{Commands, Inside, Job, NO_PORTS, NOT_ALL, STOPS_WITH_THE_RUN};
-use piecrust_core::{Source, Sourced, Text};
+use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
@@ -29,10 +29,11 @@ impl Page {
         self.found = Some(found);
     }
 
-    /// Host commands that run, as far as the last answer knows.
-    pub(crate) fn running(&self) -> usize {
+    /// The jobs that run, inside and on the host, as far as the last answer knows.
+    pub(crate) fn running(&self, session: &Session) -> usize {
+        let inside = Inside::read(session).map_or(0, |inside| inside.running());
         let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
-        found.map_or(0, Commands::running)
+        inside + found.map_or(0, |found| found.now(session).running())
     }
 
     /// Lets the run times go on while the page is in sight and `runs`. Returns whether another
@@ -59,7 +60,7 @@ pub(crate) fn focus(tx: &mut Tx) {
 
 pub(crate) fn view<S: 'static>(
     page: &Page,
-    inside: Result<Inside, &'static str>,
+    session: &Session,
     k: &Kit,
     port: Port<S, Page>,
     covers: Option<f32>,
@@ -86,8 +87,8 @@ pub(crate) fn view<S: 'static>(
         .gap(S5)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
-        .child(jobs_inside(inside, now, k, port))
-        .child(host_commands(page.found.as_ref(), now, k, port));
+        .child(jobs_inside(Inside::read(session), now, k, port))
+        .child(host_commands(page.found.as_ref(), session, now, k, port));
     panel(top, k, port.ask, None).child(body)
 }
 
@@ -123,11 +124,8 @@ fn jobs_inside<S: 'static>(
             let each = |(id, job): &(u32, Job)| {
                 let id = *id;
                 let stop = job.runs().then(|| {
-                    stop_button(job, "작업 멈추기", k)
-                        .on_press(move |state: &mut S, tx: &mut Tx| {
-                            (port.ask)(state, Request::StopJob(id), tx);
-                        })
-                        .build(k)
+                    let request = move || Request::StopJob(id);
+                    stop_button(job, "작업 멈추기", request, k, port)
                 });
                 shown(job, now, stop, k).key(format!("inside {id}"))
             };
@@ -142,6 +140,7 @@ fn jobs_inside<S: 'static>(
 
 fn host_commands<S: 'static>(
     found: Option<&Result<Commands, Text>>,
+    session: &Session,
     now: u64,
     k: &Kit,
     port: Port<S, Page>,
@@ -152,13 +151,11 @@ fn host_commands<S: 'static>(
         None => vec![note("호스트 명령을 읽는 중입니다")],
         Some(Err(why)) => vec![paragraph(why.as_str(), theme::UI, k.c.warning.fg)],
         Some(Ok(found)) => {
+            let found = found.now(session);
             let each = |(at, job): (usize, &Job)| {
                 let stop = job.runs().then(|| {
-                    stop_button(job, "지금 작업 중단", k)
-                        .on_press(move |state: &mut S, tx: &mut Tx| {
-                            (port.ask)(state, Request::Stop, tx);
-                        })
-                        .build(k)
+                    let request = || Request::Stop;
+                    stop_button(job, "지금 작업 중단", request, k, port)
                 });
                 // A new one comes in above, so they are counted from the oldest.
                 shown(job, now, stop, k).key(format!("host {}", found.more + at))
@@ -186,11 +183,19 @@ fn first_line(text: &str) -> &str {
 }
 
 /// Its name says which command it is for, and its tooltip only what it does.
-fn stop_button(job: &Job, does: &str, k: &Kit) -> rune_kit::IconButton {
+fn stop_button<S: 'static>(
+    job: &Job,
+    does: &str,
+    request: impl Fn() -> Request + 'static,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
     let name = format!("{does}: {}", first_line(job.command.as_str()));
     icon_button(k, &STOP, &name)
         .help(does)
         .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
+        .build(k)
 }
 
 /// The command, how it goes and the end of what it wrote.

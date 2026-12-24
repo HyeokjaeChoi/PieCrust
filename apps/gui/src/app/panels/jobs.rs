@@ -1,6 +1,4 @@
 use piecrust_client::Ask;
-use piecrust_client::jobs::{Inside, State};
-use piecrust_core::Turn;
 
 use super::{Panel, Side};
 use crate::app::App;
@@ -23,7 +21,7 @@ pub(super) const PANEL: Panel = Panel {
     focus: jobs::focus,
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
-        let page = jobs::view(&app.beside.jobs, inside(app), k, PORT, covers);
+        let page = jobs::view(&app.beside.jobs, app.chat.session(), k, PORT, covers);
         col().key("jobs").min_h(0.0).w(place.width).child(page)
     },
 };
@@ -34,21 +32,8 @@ const PORT: Port<App, Page> = Port {
     ask: App::ask,
 };
 
-/// The jobs inside as the session says now. With the harness all of them have ended, whatever its
-/// last note says.
-fn inside(app: &App) -> Result<Inside, &'static str> {
-    let session = app.chat.session();
-    let mut inside = Inside::read(session.status())?;
-    if session.turn() == Turn::Ended {
-        for (_, job) in inside.0.iter_mut().filter(|(_, job)| job.runs()) {
-            (job.state, job.since) = (State::Stopped, None);
-        }
-    }
-    Ok(inside)
-}
-
 fn running(app: &App) -> usize {
-    inside(app).map_or(0, |inside| inside.running()) + app.beside.jobs.running()
+    app.beside.jobs.running(app.chat.session())
 }
 
 fn sign(app: &App) -> Option<Sign> {

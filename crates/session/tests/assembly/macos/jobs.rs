@@ -115,7 +115,7 @@ pub(crate) fn cp08_stop_of_a_job_leaves_a_process_or_ends_another_job() -> Tried
     );
 
     ui.send(Command::Submit(jobs::stop(1)))?;
-    same("the first", &*on_runtime(hear(one))?.trim(), "")?;
+    same("the first", &*on_runtime(hear(one))?, "")?;
     ui.until(|session| states(session) == [(2, State::Running), (1, State::Stopped)])?;
     ui.until_turn(Turn::Idle)?;
     check(held(place, "two")?, "the second job", "is gone")?;
@@ -138,7 +138,7 @@ pub(crate) fn cp08_stop_of_a_job_leaves_a_process_or_ends_another_job() -> Tried
     check(held(place, "two")?, "the second job after a run", "is gone")?;
 
     ui.send(Command::Abort(ui.session.run()))?;
-    same("the second", &*on_runtime(hear(two))?.trim(), "")?;
+    same("the second", &*on_runtime(hear(two))?, "")?;
     ui.until(|session| states(session) == [(2, State::Killed(15)), (1, State::Stopped)])?;
     ui.turn()?;
     let told = heard(place)?;

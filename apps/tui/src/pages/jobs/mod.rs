@@ -31,6 +31,9 @@ pub(crate) const ENTRY: Entry = Entry {
 /// Lines of output below each job in the list.
 const LAST: usize = 2;
 
+/// The host commands as they are drawn. `None` until the first answer.
+type Answer<'a> = Option<Result<&'a Commands, &'a Text>>;
+
 /// Which job, so that a list that changed meanwhile does not move the mark to another one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Id {
@@ -130,17 +133,13 @@ fn host(commands: &Commands) -> impl Iterator<Item = (Id, &Job)> {
 }
 
 impl Page {
-    fn commands(&self) -> Option<&Commands> {
-        self.found.as_ref()?.as_ref().ok()
-    }
-
     /// The picked job, if it runs.
     fn running(&self) -> Option<Id> {
         let is = |(id, runs): &&(Id, bool)| *runs && Some(*id) == self.picked;
         self.drawn.iter().find(is).map(|(id, _)| *id)
     }
 
-    fn list(&self, inside: &Result<Inside, &str>, now: u64) -> Vec<Line> {
+    fn list(&self, inside: &Result<Inside, &str>, found: Answer<'_>, now: u64) -> Vec<Line> {
         let mut lines = Vec::new();
         section(&mut lines, "샌드박스 안의 작업", Inside::SOURCE);
         match inside {
@@ -161,7 +160,7 @@ impl Page {
 
         lines.push(line("", theme::PLAIN));
         section(&mut lines, "승인한 호스트 명령", Commands::SOURCE);
-        let commands = match &self.found {
+        let commands = match found {
             None => {
                 lines.push(line("호스트 명령을 읽는 중입니다", theme::QUIET));
                 return lines;
@@ -189,13 +188,14 @@ impl Page {
     }
 
     /// All of the picked job.
-    fn whole(&self, inside: &Result<Inside, &str>, now: u64) -> Vec<Line> {
+    fn whole(&self, inside: &Result<Inside, &str>, found: Answer<'_>, now: u64) -> Vec<Line> {
+        let commands = found.and_then(Result::ok);
         let found = match self.picked {
             Some(id @ Id::Inside(number)) => inside.as_ref().ok().and_then(|Inside(jobs)| {
                 let job = jobs.iter().find(|(other, _)| *other == number);
                 job.map(|(_, job)| (id, job, Inside::SOURCE))
             }),
-            Some(picked) => self.commands().and_then(|commands| {
+            Some(picked) => commands.and_then(|commands| {
                 let job = host(commands).find(|(id, _)| *id == picked);
                 job.map(|(id, job)| (id, job, Commands::SOURCE))
             }),
@@ -309,13 +309,19 @@ impl Overlay for Page {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
         // Read anew each time, so that it is never older than the session.
-        let inside = Inside::read(session.status());
+        let inside = Inside::read(session);
+        let found = self.found.as_ref();
+        let found = found.map(|found| found.as_ref().map(|commands| commands.now(session)));
+        let found = found
+            .as_ref()
+            .map(|found| found.as_deref().map_err(|why| *why));
+        let commands = found.and_then(Result::ok);
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| now.as_secs());
 
         let jobs = inside.iter().flat_map(|Inside(jobs)| jobs);
         let jobs = jobs.map(|(number, job)| (Id::Inside(*number), job));
-        let all = jobs.chain(self.commands().into_iter().flat_map(host));
+        let all = jobs.chain(commands.into_iter().flat_map(host));
         self.drawn = all.map(|(id, job)| (id, job.runs())).collect();
         if !self.drawn.iter().any(|(id, _)| Some(*id) == self.picked) {
             self.picked = self.drawn.first().map(|(id, _)| *id);
@@ -323,9 +329,9 @@ impl Overlay for Page {
         }
 
         let lines = if self.open {
-            self.whole(&inside, now)
+            self.whole(&inside, found, now)
         } else {
-            self.list(&inside, now)
+            self.list(&inside, found, now)
         };
         let mut rows = Vec::new();
         for line in &lines {

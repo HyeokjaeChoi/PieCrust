@@ -229,6 +229,12 @@ fn cp14_host_command_is_shown_with_an_end_that_it_did_not_have() {
             None,
             State::NotStarted,
         ),
+        (
+            8,
+            ran(rules::Outcome::Failed),
+            Some(State::Running),
+            State::Failed,
+        ),
     ] {
         let fields = ["empty", "/bin/echo", "/bin/echo", &number.to_string()];
         let action = Action::HostCommand(HostCommand::from_fields(&fields).unwrap());
@@ -257,7 +263,7 @@ fn cp14_host_command_is_shown_with_an_end_that_it_did_not_have() {
     assert_eq!(shown, expected);
 
     // Only the last of many, and it says that there are more.
-    for number in 8..=30 {
+    for number in 9..=30 {
         let fields = ["empty", "/bin/echo", "/bin/echo", &number.to_string()];
         let action = Action::HostCommand(HostCommand::from_fields(&fields).unwrap());
         let id = id(number);
@@ -265,7 +271,8 @@ fn cp14_host_command_is_shown_with_an_end_that_it_did_not_have() {
     }
     let shown = show(BTreeMap::new()).unwrap();
     assert_eq!((shown.commands.len(), shown.more), (20, 10));
-    assert_eq!(shown.commands[0].command.as_str(), "/bin/echo 30");
+    let last = shown.commands.first().unwrap();
+    assert_eq!(last.command.as_str(), "/bin/echo 30");
 }
 
 /// Where the session process is killed.

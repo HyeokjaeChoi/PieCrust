@@ -281,7 +281,7 @@ impl App {
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
-                let jobs_before = tells_of_jobs.then(|| Inside::read(self.session.status()));
+                let jobs_before = tells_of_jobs.then(|| Inside::read(&self.session));
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
                 match (was_busy, self.is_busy()) {
@@ -292,7 +292,7 @@ impl App {
                 }
                 // After the above, which takes back what was said about work that is over.
                 if let Some(Ok(before)) = jobs_before
-                    && Inside::read(self.session.status()).is_ok_and(|now| now.ended_since(&before))
+                    && Inside::read(&self.session).is_ok_and(|now| now.ended_since(&before))
                 {
                     self.say(jobs::ENDED);
                 }
@@ -305,8 +305,8 @@ impl App {
                 self.changed |= self.page == Page::Chat || reported && self.page == Page::Over;
             }
             // Nobody wrote it, so it does not go into the input.
-            Update::Returned(prompt) if stops_a_job(&prompt) => {
-                self.say("작업을 멈추라는 요청이 닿지 않았습니다. 다시 눌러 주세요");
+            Update::Returned(prompt) if jobs::stops(&prompt) => {
+                self.say(jobs::NOT_STOPPED);
             }
             Update::Returned(prompt) => {
                 self.chat.returned(&prompt);
@@ -994,10 +994,4 @@ impl App {
         };
         paint_hints(buffer, area, &hints);
     }
-}
-
-/// Whether this is what [`Reply::StopJob`] sent.
-fn stops_a_job(prompt: &str) -> bool {
-    let id = prompt.rsplit(' ').next().and_then(|id| id.parse().ok());
-    id.is_some_and(|id| jobs::stop(id) == prompt)
 }

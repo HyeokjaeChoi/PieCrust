@@ -2,19 +2,23 @@
 
 use piecrust_core::status::Report;
 use piecrust_core::{Event, Session, Source, Sourced, Text, step};
-use piecrust_protocol::jobs::{Commands, Inside, Job, NOTE, State};
+use piecrust_protocol::jobs::{Commands, Inside, Job, NOTE, State, stop, stops};
 
 /// What `packages/pi-extension` writes. Its test compares it with the same file.
 const WRITTEN: &str = include_str!("fixtures/jobs_note.json");
 
 fn read(note: &str) -> Result<Inside, &'static str> {
+    Inside::read(&told(note))
+}
+
+fn told(note: &str) -> Session {
     let mut session = Session::default();
     let report = Report::Note {
         key: NOTE.to_owned(),
         text: Some(note.to_owned()),
     };
     step(&mut session, Event::Reported(report));
-    Inside::read(session.status())
+    session
 }
 
 fn job(command: &str, state: State, since: u64, until: Option<u64>, output: &str) -> Job {
@@ -43,7 +47,7 @@ fn cp09_job_is_shown_with_another_state_than_the_extension_wrote() {
     let inside = read(WRITTEN).unwrap();
     assert_eq!(inside.0, expected);
     assert_eq!(inside.running(), 1);
-    assert_eq!(Inside::read(Session::default().status()).unwrap().0, []);
+    assert_eq!(Inside::read(&Session::default()).unwrap().0, []);
     assert_eq!(read("[]").unwrap().0, []);
 }
 
@@ -131,4 +135,51 @@ fn cp03_end_of_a_command_reads_like_another_one() {
         more: 0,
     };
     assert_eq!(commands.running(), 1);
+}
+
+#[test]
+fn cp09_job_of_an_ended_session_is_still_running() {
+    let mut session = told(WRITTEN);
+    step(&mut session, Event::HarnessExited);
+    let inside = Inside::read(&session).unwrap();
+    assert_eq!(inside.running(), 0);
+    let [(6, watch), rest @ ..] = &inside.0[..] else {
+        panic!("{inside:?}");
+    };
+    assert_eq!((watch.state, watch.since), (State::Stopped, None));
+    assert_eq!(watch.standing(9), "멈춤");
+    // What had ended before stays as it was.
+    assert_eq!(rest, &read(WRITTEN).unwrap().0[1..]);
+
+    let commands = Commands {
+        commands: vec![
+            job("x", State::Running, 5, None, ""),
+            job("x", State::Exited(0), 5, Some(9), ""),
+        ],
+        more: 2,
+    };
+    assert_eq!(*commands.now(&Session::default()), commands);
+    let now = commands.now(&session);
+    assert_eq!((now.running(), now.more), (0, 2));
+    assert_eq!(now.commands[0].standing(9), "결과를 모름");
+    assert_eq!(now.commands[1], commands.commands[1]);
+}
+
+/// What is taken for a stop is not put back into the input.
+#[test]
+fn cp08_words_of_the_user_are_taken_for_the_stop_of_a_job() {
+    assert!(stops(&stop(0)) && stops(&stop(u32::MAX)));
+    for words in [
+        "",
+        "1",
+        "/piecrust-job-stop",
+        "/piecrust-job-stop 01",
+        "/piecrust-job-stop +1",
+        "/piecrust-job-stop -1",
+        "/piecrust-job-stop 1 ",
+        "/piecrust-job-stop  1",
+        "please /piecrust-job-stop 1",
+    ] {
+        assert!(!stops(words), "{words:?}");
+    }
 }

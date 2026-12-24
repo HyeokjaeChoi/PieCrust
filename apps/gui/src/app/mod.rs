@@ -32,7 +32,6 @@ use crate::shared::{Port, Request, Seat};
 const AT_ONCE: usize = 4096;
 /// How long a closed window waits until the last commands are written.
 const LAST_COMMANDS: Duration = Duration::from_secs(1);
-const NOT_STOPPED: &str = "작업을 멈추지 못했습니다. 잠시 뒤에 다시 누르세요";
 
 pub(crate) struct App {
     chat: Chat,
@@ -251,9 +250,9 @@ impl App {
                     self.read_again();
                 }
             }
-            // A stop that was not taken is no words of the user.
-            Update::Returned(prompt) if self.stops_a_job(&prompt) => {
-                self.chat.say(NOT_STOPPED);
+            // Nobody wrote it, so it does not go into the input.
+            Update::Returned(prompt) if jobs::stops(&prompt) => {
+                self.chat.say(jobs::NOT_STOPPED);
             }
             Update::Returned(prompt) => {
                 self.chat.returned(&prompt);
@@ -302,19 +301,14 @@ impl App {
             &event,
             Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE
         );
-        let before = of_jobs.then(|| Inside::read(self.chat.session().status()));
+        let before = of_jobs.then(|| Inside::read(self.chat.session()));
         self.chat.apply(event);
         if let Some(Ok(before)) = before
-            && let Ok(after) = Inside::read(self.chat.session().status())
+            && let Ok(after) = Inside::read(self.chat.session())
             && after.ended_since(&before)
         {
             self.chat.say(jobs::ENDED);
         }
-    }
-
-    fn stops_a_job(&self, prompt: &str) -> bool {
-        let inside = Inside::read(self.chat.session().status()).unwrap_or_default();
-        inside.0.iter().any(|(id, _)| jobs::stop(*id) == prompt)
     }
 
     /// The extension takes the prompt, so it is no message of the conversation, and what is in the
@@ -322,7 +316,7 @@ impl App {
     fn stop_job(&mut self, id: u32) {
         // The session would drop it without a word.
         if !self.chat.session().takes_prompts() {
-            self.chat.say(NOT_STOPPED);
+            self.chat.say(jobs::NOT_STOPPED);
         } else if let Err(why) = self.desk.send(Command::Submit(jobs::stop(id))) {
             self.chat.say(why);
         }

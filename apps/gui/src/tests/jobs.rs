@@ -96,7 +96,7 @@ fn cp08_gui_stop_of_a_job_hits_another_one() {
     // A session that did not take it gives it back, and it is no words of the user.
     ui.update(Update::Returned(jobs::stop(7)));
     assert_eq!(ui.window.state.draft(), "쓰던 글");
-    assert!(ui.shows("작업을 멈추지 못했습니다"));
+    assert!(ui.shows(jobs::NOT_STOPPED));
 
     // A host command ends with the run, so its button is the stop of the run.
     ui.events(fixtures::prompt("빌드해 줘"));
@@ -112,14 +112,26 @@ fn cp08_gui_stop_of_a_job_hits_another_one() {
         "지금 작업 중단: /usr/local/bin/docker build -t parser .",
     );
     assert_eq!(ui.sent(), [Command::Abort(0)]);
+}
 
-    // Nothing runs on in a session that has ended.
+#[test]
+fn cp09_gui_ended_session_shows_something_running() {
+    let mut ui = Ui::new(WIDE);
+    open_jobs(&mut ui);
+    ui.events([told(&[(1, "sleep 1", RUNS)])]);
+    ui.update(commands(fixtures::commands()));
+    let stops = |ui: &Ui| -> usize {
+        let names = ui.names("button").into_iter();
+        names
+            .filter(|name| name.contains("sleep 1") || name.contains("docker"))
+            .count()
+    };
+    let runs = |ui: &Ui| ui.texts().iter().any(|text| text.starts_with("실행 중 · "));
+    assert!(stops(&ui) == 2 && runs(&ui), "{:#?}", ui.texts());
     ui.events([Event::HarnessExited]);
-    let buttons = ui.names("button");
-    assert!(
-        !buttons.iter().any(|name| name.starts_with("작업 멈추기")),
-        "{buttons:#?}"
-    );
+    assert!(stops(&ui) == 0 && !runs(&ui), "{:#?}", ui.texts());
+    assert!(ui.shows("결과를 모름") && !ui.shows(jobs::STOPS_WITH_THE_RUN));
+    assert!(ui.names("button").contains(&"작업".into()));
 }
 
 #[test]
