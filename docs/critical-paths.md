@@ -1345,3 +1345,10 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-10 | `cp10_report_of_a_server_hides_characters` | all |
 | CP-12 | `cp12_mcp_panel_leaves_out_a_server_or_what_became_of_it` | all |
 | CP-12 | `cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it` | all |
+| CP-12 | `cp12_local_server_is_shown_otherwise_than_reported` | all |
+| CP-18 | `cp18_report_from_inside_adds_a_server` | all |
+| CP-12 | `cp12_remote_server_is_shown_otherwise_than_known` | all |
+| CP-18 | `cp18_server_of_mcp_toml_is_read_otherwise_than_written` | all |
+| CP-18 | `cp18_address_says_more_than_a_host_and_a_path` | all |
+| CP-18 | `cp18_name_is_read_by_pi_as_another` | all |
+| CP-18 | `cp18_command_runs_otherwise_than_written` | all |

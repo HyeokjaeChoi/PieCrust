@@ -324,7 +324,7 @@ mod tests {
     use crate::PolicyError;
 
     #[test]
-    fn reads_both_kinds() {
+    fn cp18_server_of_mcp_toml_is_read_otherwise_than_written() {
         let text = "[servers.docs]\ncommand = ['/bin/docs', '--quiet']\n\n\
                     [servers.linear-2]\nurl = 'https://MCP.example.com./mcp'\ntoken = true\n\
                     allow = ['get_issue', 'list.issues']\n\n\
@@ -379,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn an_address_that_says_more_than_a_host_and_a_path() {
+    fn cp18_address_says_more_than_a_host_and_a_path() {
         for url in [
             "http://a.example/",
             "HTTPS://a.example/",
@@ -483,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_pi_would_read_otherwise() {
+    fn cp18_name_is_read_by_pi_as_another() {
         let named = |name: &str| parse(&format!("[servers.'{name}']\ncommand = ['x']\n"));
         for name in ["a", "0", "a-b-0", &"a".repeat(32)] {
             assert!(named(name).is_ok(), "{name}");
@@ -510,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_that_would_not_be_what_was_written() {
+    fn cp18_command_runs_otherwise_than_written() {
         let command = |parts: &[String]| {
             let parts: Vec<String> = parts.iter().map(|part| format!("'{part}'")).collect();
             parse(&format!("[servers.a]\ncommand = [{}]\n", parts.join(",")))

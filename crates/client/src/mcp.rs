@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn a_local_server_is_what_is_reported_from_inside() {
+    fn cp12_local_server_is_shown_otherwise_than_reported() {
         let mcp = mcp(vec![("docs", local())]);
         let note = |state: &str| {
             format!(
@@ -272,7 +272,7 @@ mod tests {
 
     /// A report of a server that the user did not write down is not one.
     #[test]
-    fn a_report_from_inside_adds_a_server() {
+    fn cp18_report_from_inside_adds_a_server() {
         let mcp = mcp(vec![("docs", local())]);
         let note = r#"{"state":"running","error":"","output":[],"more":0,"tools":[]}"#;
         let servers = shown(&mcp, "piecrust.mcp.evil", note);
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_server_is_what_is_known_outside() {
+    fn cp12_remote_server_is_shown_otherwise_than_known() {
         let remote = |token, state| {
             let tool = |name: &str, asks, sent| Tool {
                 name: Text::new(name),
