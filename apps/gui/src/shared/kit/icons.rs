@@ -103,16 +103,17 @@ pub(crate) static COPY: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>"#,
 };
 
+pub(crate) static TERMINAL: Icon = Icon {
+    name: "square-terminal",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
+};
+
 /// For panels that are still to come. Whoever builds one takes its icon out of here.
 #[cfg(feature = "tooling")]
 pub(crate) mod planned {
     use super::Icon;
 
-    pub(crate) static TERMINAL: Icon = Icon {
-        name: "square-terminal",
-        view: 24.0,
-        body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
-    };
     pub(crate) static BOOK: Icon = Icon {
         name: "book-open",
         view: 24.0,

@@ -148,6 +148,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "바뀐 내용",
         "파일",
         "브랜치",
+        "작업",
         "실행 환경",
         "모델",
         "대화 압축",
@@ -189,7 +190,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
     ui.write("/");
-    for _ in 0..4 {
+    for _ in 0..5 {
         ui.press(Key::Down);
     }
     ui.press(Key::Enter);
@@ -241,7 +242,11 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     ui.click("button", "보내기");
     assert_eq!(
         ui.sent(),
-        [Command::Ask(Ask::Changes), Command::Submit("둘".into())]
+        [
+            Command::Ask(Ask::Changes),
+            Command::Ask(Ask::Commands),
+            Command::Submit("둘".into())
+        ]
     );
 
     // Nobody takes the commands out.
@@ -277,10 +282,11 @@ fn cp12_gui_work_cannot_be_stopped() {
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.events(fixtures::stream_without_breaks(3));
     ui.click("button", "작업 중단");
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(1)]);
+    let looks = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    assert_eq!(ui.sent(), [&looks[..], &[Command::Abort(1)]].concat());
     // Nothing runs, so there is nothing to stop. An abort would end what earlier runs left.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), looks);
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
     assert!(ui.shows("멈출 작업이 없습니다"));

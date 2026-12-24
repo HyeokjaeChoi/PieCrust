@@ -3,7 +3,7 @@
 use crossterm::event::KeyEvent;
 
 use crate::app::help;
-use crate::pages::{diff, environment, files, git, model};
+use crate::pages::{diff, environment, files, git, jobs, model};
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
 
@@ -13,6 +13,7 @@ pub(crate) const MENU: &[Entry] = &[
     diff::ENTRY,
     files::ENTRY,
     git::ENTRY,
+    jobs::ENTRY,
     environment::ENTRY,
     model::ENTRY,
     model::COMPACT,

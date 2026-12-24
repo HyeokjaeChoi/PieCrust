@@ -1,0 +1,195 @@
+//! The page of jobs, and the line about a job inside that ended.
+
+use std::time::{Duration, Instant};
+
+use crossterm::event::KeyCode;
+use piecrust_client::jobs::{self, Commands, Job, State};
+use piecrust_client::{Ask, Command, Found, Update, approval};
+use piecrust_core::status::Report;
+use piecrust_core::{Event, Session, Text};
+use piecrust_testkit::fixtures;
+
+use super::{NONE, Ui};
+
+/// The note of the extension with these jobs: number, command and state.
+fn told(jobs: &[(u32, &str, &str)]) -> Event {
+    let each = jobs.iter().map(|(id, command, state)| {
+        format!(
+            r#"{{"id":{id},"command":"{command}","state":{state},"since":1,"until":2,"output":[]}}"#
+        )
+    });
+    let note = format!("[{}]", each.collect::<Vec<_>>().join(","));
+    Event::Reported(Report::Note {
+        key: jobs::NOTE.to_owned(),
+        text: Some(note),
+    })
+}
+
+const RUNS: &str = r#""Running""#;
+const ENDED: &str = r#"{"Exited":0}"#;
+
+fn commands(commands: Commands) -> Update {
+    Update::Found(Ask::Commands, Found::Commands(Ok(commands)))
+}
+
+fn host(command: &str, state: State) -> Job {
+    Job {
+        command: Text::new(command),
+        state,
+        since: None,
+        until: None,
+        output: Text::default(),
+    }
+}
+
+fn open(ui: &mut Ui) {
+    ui.write("/작업");
+    ui.key(KeyCode::Enter, NONE);
+}
+
+/// Text from inside that says what only the section of host commands may say.
+#[test]
+fn cp14_job_from_inside_is_shown_as_a_host_command() {
+    let mut ui = Ui::new(80, 40);
+    let forged = r"x\n  승인한 호스트 명령\n  샌드박스 밖에서 확인한 내용\n  forged \u001b[2J";
+    ui.events([told(&[(1, forged, RUNS), (2, "승인한 호스트 명령", ENDED)])]);
+    open(&mut ui);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
+    assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+    ui.update(commands(fixtures::commands()));
+    let rows = ui.rows();
+    let only = |text: &str| {
+        let found: Vec<usize> = (0..rows.len()).filter(|&at| rows[at] == text).collect();
+        assert_eq!(found.len(), 1, "{text}:\n{}", ui.screen());
+        found[0]
+    };
+    // Our own words start where nothing of a job does.
+    let inside = only("  샌드박스 안에서 온 내용");
+    let title = only("  승인한 호스트 명령");
+    let outside = only("  샌드박스 밖에서 확인한 내용");
+    assert!(inside < title && title < outside, "{}", ui.screen());
+    let row = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap();
+    // All of the forged command is in one row, above the other section.
+    assert!(
+        rows[row("forged")].starts_with("  ▌ x ↵ "),
+        "{}",
+        ui.screen()
+    );
+    assert!(row("forged") < title && row("docker build") > outside);
+    // In full, each of its lines stands behind a line.
+    ui.key(KeyCode::Enter, NONE);
+    for row in ui.rows().iter().filter(|row| row.contains("호스트 명령")) {
+        assert!(row.starts_with("    │ "), "{}", ui.screen());
+    }
+    assert!(!ui.screen().contains("docker"), "{}", ui.screen());
+}
+
+#[test]
+fn cp08_stop_of_a_job_hits_another_one() {
+    let mut ui = Ui::new(80, 40);
+    ui.events([told(&[
+        (3, "three", RUNS),
+        (2, "two", RUNS),
+        (1, "one", ENDED),
+    ])]);
+    open(&mut ui);
+    ui.update(commands(Commands::default()));
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
+    // Something that the user wrote is in the input below.
+    ui.update(Update::Returned("쓰던 글".into()));
+    ui.key(KeyCode::Down, NONE);
+    // A new one comes and the list moves under the mark.
+    ui.events([told(&[
+        (4, "four", RUNS),
+        (3, "three", RUNS),
+        (2, "two", RUNS),
+    ])]);
+    for x in ['x', 'ㅌ'] {
+        ui.write(&x.to_string());
+        assert_eq!(ui.sent(), [Command::Submit(jobs::stop(2))]);
+    }
+    // What the session did not take is not put into the input, which nobody wrote it into.
+    ui.update(Update::Returned(jobs::stop(2)));
+    assert!(ui.screen().contains("닿지 않았습니다"), "{}", ui.screen());
+    // What has ended cannot be stopped.
+    ui.events([told(&[(2, "two", ENDED)])]);
+    ui.write("x");
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Esc, NONE);
+    assert!(ui.screen().contains("쓰던 글"), "{}", ui.screen());
+    assert!(
+        !ui.screen().contains("piecrust-job-stop"),
+        "{}",
+        ui.screen()
+    );
+}
+
+#[test]
+fn cp08_stop_of_a_host_command_is_not_the_stop_of_the_run() {
+    let mut ui = Ui::after(80, 40, fixtures::prompt("시작"));
+    open(&mut ui);
+    let two = [host("new", State::Exited(0)), host("old", State::Running)];
+    ui.update(commands(Commands {
+        commands: two.to_vec(),
+        more: 0,
+    }));
+    ui.sent();
+    ui.key(KeyCode::Down, NONE);
+    // A later approval does not move the mark from the one that runs.
+    let mut three = vec![host("newest", State::Exited(0))];
+    three.extend(two);
+    ui.update(commands(Commands {
+        commands: three,
+        more: 0,
+    }));
+    assert!(ui.screen().contains("▌ old"), "{}", ui.screen());
+    assert!(
+        ui.screen().contains(jobs::STOPS_WITH_THE_RUN),
+        "{}",
+        ui.screen()
+    );
+    ui.write("x");
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+}
+
+#[test]
+fn cp12_end_of_a_job_goes_unnoticed() {
+    let mut ui = Ui::after(80, 24, [told(&[(1, "one", RUNS)])]);
+    let said = |ui: &Ui| ui.screen().contains(jobs::ENDED);
+    ui.write("쓰던 글");
+    assert!(!said(&ui), "{}", ui.screen());
+    ui.events([told(&[(1, "one", ENDED)])]);
+    assert!(said(&ui), "{}", ui.screen());
+    // It goes with the next key, and the same note again says nothing.
+    ui.key(KeyCode::Left, NONE);
+    ui.events([told(&[(1, "one", ENDED)])]);
+    assert!(!said(&ui), "{}", ui.screen());
+    // A job that nobody saw running is no news.
+    ui.events([told(&[(2, "two", ENDED), (1, "one", ENDED)])]);
+    assert!(!said(&ui), "{}", ui.screen());
+}
+
+#[test]
+fn cp12_page_of_jobs_shows_what_is_no_longer_so() {
+    let mut ui = Ui::with(80, 24, Session::default());
+    open(&mut ui);
+    ui.update(commands(Commands::default()));
+    ui.sent();
+    // Nothing runs, so nothing changes by itself.
+    assert_eq!(ui.app.next_change(), None);
+    // A host command starts with the approval, and what is inside is read again with each frame.
+    let id = fixtures::questions()[0].0.id.clone();
+    ui.update(Update::Approval(approval::Event::Approved(id)));
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
+    ui.events([Event::RunSettled]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
+    ui.events([told(&[(1, "one", RUNS)])]);
+    assert!(ui.screen().contains("▌ one"), "{}", ui.screen());
+    // The time of what runs goes on.
+    let at = ui.app.next_change().unwrap();
+    assert!(at <= Instant::now() + Duration::from_secs(1));
+    ui.app.tick(at);
+    assert!(ui.app.needs_frame());
+    ui.draw();
+    assert_eq!(ui.app.next_change(), Some(at + Duration::from_secs(1)));
+}

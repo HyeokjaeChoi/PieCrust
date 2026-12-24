@@ -64,6 +64,8 @@ pub(crate) enum Request {
     Run(&'static str),
     /// Stop the run, if one goes on.
     Stop,
+    /// End one job inside, by its number.
+    StopJob(u32),
     /// Another session in the same folder.
     New,
     /// The session of the window again, after its link or itself has ended.

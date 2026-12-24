@@ -7,6 +7,7 @@ mod chat;
 mod connection;
 mod files;
 mod input;
+mod jobs;
 mod other_pages;
 mod redraw;
 mod sessions;

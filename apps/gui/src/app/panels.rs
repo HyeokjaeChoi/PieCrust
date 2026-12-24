@@ -10,6 +10,7 @@ mod changes;
 mod environment;
 mod files;
 mod git;
+mod jobs;
 mod sessions;
 
 use std::cell::Cell;
@@ -67,8 +68,15 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     files::PANEL,
     git::PANEL,
+    jobs::PANEL,
     environment::PANEL,
 ];
+
+/// Runs with every turn of the window. Returns whether a run time on a panel moved.
+pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
+    let runs = jobs::counts(app);
+    app.beside.jobs.tick(now, runs, tx)
+}
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
@@ -77,6 +85,7 @@ pub(super) struct Beside {
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
+    jobs: jobs::Page,
 }
 
 impl Beside {
@@ -93,6 +102,7 @@ impl Beside {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
+            Found::Commands(found) => self.jobs.arrived(found),
         }
     }
 }
@@ -305,9 +315,9 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, sessions};
+    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, jobs, sessions};
     use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, PLUG, TERMINAL};
+    use crate::shared::kit::planned::{BOOK, PLUG};
 
     const fn panel(
         id: &'static str,
@@ -340,7 +350,7 @@ pub(super) mod planned {
         git::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
-            ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
+            ..jobs::PANEL
         },
         panel("memory", "메모리와 지침", &BOOK, "M"),
         Panel {
