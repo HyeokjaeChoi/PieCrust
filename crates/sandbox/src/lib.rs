@@ -134,6 +134,8 @@ use std::io;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod browser;
 #[cfg(target_os = "macos")]
 mod inside;
 #[cfg(target_os = "linux")]
@@ -157,6 +159,8 @@ mod start;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use browser::Browser;
 #[cfg(target_os = "macos")]
 pub use inside::inside;
 /// For `OpenOptions::custom_flags`. Their values differ between the processors that Linux runs on.

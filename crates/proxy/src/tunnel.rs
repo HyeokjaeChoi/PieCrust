@@ -124,7 +124,7 @@ fn decide(shared: &Shared, authority: &str) -> Result<Host, Denial> {
 }
 
 /// Waits for the answer about this host, for as long as whoever asks takes.
-async fn ask(shared: &Shared, host: Host) -> Result<(), &'static str> {
+pub(crate) async fn ask(shared: &Shared, host: Host) -> Result<(), &'static str> {
     let (answer, answered) = oneshot::channel();
     let question = Question::Host(HostQuestion { host, answer });
     let not_listed = "it is not in the policy's domains";
@@ -138,15 +138,18 @@ async fn ask(shared: &Shared, host: Host) -> Result<(), &'static str> {
 
 /// The host's end of the tunnel that an authenticated `CONNECT` asks for.
 pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
-    let mut decision = decide(shared, authority);
-    if let Err(Denial::NotListed(host)) = decision {
+    if let Err(Denial::NotListed(host)) = decide(shared, authority) {
         ask(shared, host).await.map_err(|reason| {
             let message = format!("PieCrust refused this host: {reason}");
             refusal(StatusCode::FORBIDDEN, &message)
         })?;
-        decision = decide(shared, authority);
     }
-    let name = decision.map_err(|denial| {
+    decided(shared, authority).await
+}
+
+/// The same for a host that is open already. Nobody is asked about another one.
+pub(crate) async fn decided(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
+    let name = decide(shared, authority).map_err(|denial| {
         let message = match denial {
             Denial::Port => "PieCrust refused this tunnel: only port 443 of a host is tunnelled",
             Denial::Host => "PieCrust refused this tunnel: the target is not a host name",
@@ -178,6 +181,18 @@ impl Tunnel {
                 }
                 leave(&shared.limits, client).await;
             }
+        }
+    }
+
+    /// The same for a client that is trusted to name the host it was given: nothing is read.
+    pub(crate) async fn carry_unread(
+        mut self,
+        shared: &Arc<Shared>,
+        client: TcpStream,
+        early: &[u8],
+    ) {
+        if self.host.write_all(early).await.is_ok() {
+            self.relay(shared, client).await;
         }
     }
 

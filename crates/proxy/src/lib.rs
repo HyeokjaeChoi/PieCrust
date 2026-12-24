@@ -1,5 +1,5 @@
 //! The sandbox's only way out. One loopback listener per session, on a port the system
-//! picks, with four routes:
+//! picks, with these routes:
 //!
 //! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
 //!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
@@ -16,6 +16,8 @@
 //! - **Host commands**: `POST /host-command` with the session token as its API key. One that
 //!   `piecrust_policy::host_command` understands is a [`Question`]. Nothing runs here: the owner
 //!   finds the program, asks, runs it and tells the [`Requester`].
+//!
+//! - **The browser**: `POST /browser` in the same way brings a [`PageRequest`].
 //!
 //! Beside them is the table of the servers in the sandbox (`serve.rs`): `GET /serve/<port>`
 //! enters one, and requests to this proxy for `http://localhost:<port>` or with
@@ -123,6 +125,7 @@
 #[cfg(all(feature = "fake-outside", not(debug_assertions)))]
 compile_error!("the feature fake-outside is for tests, and this is a release build");
 
+mod browser;
 mod git;
 mod host_command;
 mod llm;
@@ -163,6 +166,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
+pub use crate::browser::{PageRequest, Pages};
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
 pub use crate::llm::Models;
@@ -194,6 +198,8 @@ pub struct Config {
     /// Where the proxy asks. Once the other end is dropped, everything that would be asked
     /// about is refused.
     pub questions: mpsc::Sender<Question>,
+    /// Where the agent's requests for its browser go. Once the other end is dropped, there is none.
+    pub browser: mpsc::Sender<PageRequest>,
     pub outside: Outside,
 }
 
@@ -261,6 +267,8 @@ struct Limits {
     kept: Duration,
     /// Connections to all offered servers together that have not named one yet.
     strangers: usize,
+    /// Connections of the browser that shows pages of the project.
+    pages: usize,
     /// From one sign of life to the next while a host command waits or runs.
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
@@ -284,8 +292,9 @@ impl Limits {
     /// 128 + 2 * (128 + 32 + 16) = 480. A push has its pack too, and its connection to GitHub
     /// may outlive its client: 2 * 2 more. A host command has its connection and three for the
     /// program: 8 * 4 more. Servers in the sandbox wait with 32 * 8, their clients have two each,
-    /// 2 * 128, and an offered one has three for its listener: 32 * 3, and 32 strangers. That is
-    /// 1,156 in all. macOS gives a process 256 for everything, so its
+    /// 2 * 128, and an offered one has three for its listener: 32 * 3, and 32 strangers. Pages
+    /// have two for each connection and three for their listener: 2 * 64 + 3. That is
+    /// 1,287 in all. macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
     const PRODUCT: Self = Self {
@@ -306,6 +315,7 @@ impl Limits {
         joined: 128,
         kept: Duration::from_secs(1),
         strangers: 32,
+        pages: 64,
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
         bodies_kib: 64 << 10,
@@ -346,6 +356,7 @@ struct Shared {
     advertised: Mutex<Advertised>,
     packs: PathBuf,
     questions: mpsc::Sender<Question>,
+    browser: mpsc::Sender<PageRequest>,
 }
 
 /// What a connection holds while its one request is answered.
@@ -360,6 +371,8 @@ struct Connection {
 
 enum Next {
     Tunnel(Tunnel),
+    /// The same, unread.
+    Relay(Tunnel),
     Wait(serve::Waiting),
     Join(serve::Joined),
 }
@@ -371,6 +384,8 @@ enum Door {
     Session,
     /// One for the user's own browser, with one server behind it.
     Offered(Arc<serve::Offered>),
+    /// The one for the browser that shows pages of the project.
+    Pages(Arc<browser::Pass>),
 }
 
 /// An answer to the client: made here, the LLM API's passed on, or git's.
@@ -430,6 +445,7 @@ impl Proxy {
             advertised: Mutex::default(),
             packs: config.packs,
             questions: config.questions,
+            browser: config.browser,
         });
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
@@ -538,6 +554,7 @@ async fn accept(
     let places = match door {
         Door::Session => Arc::new(Semaphore::new(shared.limits.pending)),
         Door::Offered(_) => Arc::clone(&shared.strangers),
+        Door::Pages(ref pass) => Arc::clone(&pass.places),
     };
     let mut connections = JoinSet::new();
     let mut spare = Some(spare);
@@ -632,6 +649,7 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePerm
     };
     match state.next {
         Some(Next::Tunnel(tunnel)) => tunnel.carry(&shared, client, &read_buf).await,
+        Some(Next::Relay(tunnel)) => tunnel.carry_unread(&shared, client, &read_buf).await,
         // It gives the place back as soon as the connection is somebody else's.
         Some(Next::Wait(waiting)) => return waiting.carry(client, &read_buf, state.place).await,
         Some(Next::Join(joined)) => joined.carry(client, &read_buf).await,
@@ -661,6 +679,7 @@ async fn answer(
     let answer = match door {
         Door::Session => route(shared, connection, request).await,
         Door::Offered(offered) => serve::from_outside(shared, connection, request, offered).await,
+        Door::Pages(pass) => browser::from_page(shared, connection, request, pass).await,
     };
     Ok(answer.unwrap_or_else(|refused| refused))
 }
@@ -745,6 +764,10 @@ async fn route(
     if request.uri() == host_command::TARGET {
         admit(shared, connection, &shared.commands).await?;
         return host_command::ask(shared, request).await;
+    }
+    if request.uri() == browser::TARGET {
+        admit(shared, connection, &shared.commands).await?;
+        return browser::ask(shared, request).await;
     }
     if request.uri().path().starts_with(serve::PREFIX) {
         return serve::wait(shared, connection, &request).await;

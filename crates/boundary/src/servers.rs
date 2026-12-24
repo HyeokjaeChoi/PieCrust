@@ -92,6 +92,20 @@ impl Servers {
             })
     }
 
+    /// The way out of the pages of a browser. Reads a file, like [`offer`](Self::offer).
+    pub(crate) fn pages(&self) -> io::Result<proxy::Pages> {
+        self.proxy
+            .pages(|port| Ok(ports(&self.run_dir)?.contains(&port)))
+    }
+
+    /// The ports on which something runs now.
+    pub(crate) fn running(&self) -> Vec<u16> {
+        let servers = self.proxy.list();
+        let running = servers.borrow();
+        let running = running.iter().filter(|server| server.running);
+        running.map(|server| server.port).collect()
+    }
+
     pub fn withdraw(&self, port: u16) {
         self.proxy.withdraw(port);
     }

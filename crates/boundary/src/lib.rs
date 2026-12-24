@@ -74,6 +74,8 @@ pub mod approvals;
 mod author;
 #[cfg(unix)]
 pub mod bring_out;
+#[cfg(unix)]
+mod browser;
 mod commits;
 mod environment;
 #[cfg(unix)]

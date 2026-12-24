@@ -20,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::bring_out::{self, Commits};
+use crate::browser;
 use crate::commits::{Left, NotBrought, NotRemoved, Stays};
 use crate::repositories;
 use crate::start::{
@@ -157,7 +158,11 @@ impl Directory {
             stays = removed.err().map(|error| Stays::Files(error.to_string()));
         }
         if stays.is_none() {
-            // If this fails, the next start does it.
+            // If one of these fails, the next start does it.
+            let browser = browser::beside(&self.path);
+            if is_directory(&browser) {
+                drop(piecrust_sandbox::remove(&browser, patience()));
+            }
             drop(fs::remove_file(lock_of(&self.path)));
         }
         left.not_removed = stays.map(|because| NotRemoved {
@@ -222,9 +227,13 @@ pub(crate) fn make(run_dir: &Path) -> io::Result<(Directory, Vec<Directory>)> {
     for entry in fs::read_dir(run_dir)? {
         let path = entry?.path();
         let of = path.with_extension("");
-        if path == lock_of(&of) && is_session(&of) && !is_directory(&of) {
-            // Whoever took the directory away did not get to this.
-            drop(fs::remove_file(&path));
+        if is_session(&of) && !is_directory(&of) {
+            // Whoever took the directory away did not get to these.
+            if path == lock_of(&of) {
+                drop(fs::remove_file(&path));
+            } else if path == browser::beside(&of) {
+                drop(piecrust_sandbox::remove(&path, LOCK_PATIENCE));
+            }
         }
         if left.len() < MOST_LEFT
             && is_session(&path)

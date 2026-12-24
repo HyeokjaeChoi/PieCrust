@@ -4,6 +4,7 @@
 //! broken when the test fails.
 
 mod ask;
+mod browser;
 mod decisions;
 mod git;
 mod host_command;
@@ -36,7 +37,7 @@ use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
-use crate::{Config, Fake, GitToken, Limits, Proxy, Question, provider};
+use crate::{Config, Fake, GitToken, Limits, PageRequest, Proxy, Question, provider};
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
 const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
@@ -134,6 +135,8 @@ struct World {
     policy: Arc<Mutex<Policy>>,
     asked: Arc<Mutex<Vec<String>>>,
     dialed: Arc<Mutex<Vec<SocketAddr>>>,
+    /// What the agent asks of its browser.
+    browser: mpsc::Receiver<PageRequest>,
     /// Where the packs of waiting pushes are stored. Of this world alone.
     packs: Packs,
 }
@@ -181,12 +184,14 @@ impl World {
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
         let packs = std::env::temp_dir().join(packs);
         std::fs::create_dir(&packs).unwrap();
+        let (ask, browser) = mpsc::channel(1);
         let config = Config {
             llm_key: KEY.into(),
             git_token,
             policy: policy.clone(),
             packs: packs.clone(),
             questions,
+            browser: ask,
             outside: fake.into(),
         };
         let proxy = Proxy::start_with(config, limits).await.unwrap();
@@ -197,6 +202,7 @@ impl World {
             policy,
             asked,
             dialed,
+            browser,
             packs: Packs(packs),
         }
     }

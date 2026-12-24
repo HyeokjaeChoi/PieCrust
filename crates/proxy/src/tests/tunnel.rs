@@ -115,7 +115,7 @@ pub(super) fn names(listed: &[(&str, &[IpAddr])], at: SocketAddr) -> Fake {
 }
 
 /// Base64 by its table, as the tools do it.
-fn tool_base64(text: &str) -> String {
+pub(super) fn tool_base64(text: &str) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut encoded = String::new();
     for group in text.as_bytes().chunks(3) {

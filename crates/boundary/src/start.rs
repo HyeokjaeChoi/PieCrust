@@ -25,6 +25,7 @@ use tokio::time::timeout;
 use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
+use crate::browser::{Browser, Maker, Seat};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
 use crate::repositories::{DotGit, remember};
@@ -110,6 +111,7 @@ pub struct Started {
     // because of a yes, the files last.
     proxy: Proxy,
     driver: Driver,
+    browser: Browser,
     inside: Ending,
 }
 
@@ -117,6 +119,7 @@ pub struct Started {
 #[derive(Debug)]
 struct Inside {
     running: Running,
+    seat: Seat,
     directory: Directory,
     port: NonZeroU16,
     commits: Result<Commits, WithoutGit>,
@@ -129,7 +132,9 @@ struct Ending(Option<Inside>);
 impl Inside {
     /// The one order in which a session goes, once its proxy is closed.
     fn end(self) -> (Ended, Left) {
+        // Both take a moment, and what runs inside goes first.
         let ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        self.seat.end();
         let run_dir = self.directory.path.parent().map(Path::to_owned);
         let until = Instant::now() + END_PATIENCE;
         let left = self.directory.take_away(Ok(self.commits.ok()), until);
@@ -284,6 +289,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     // because one of them may have held the record that goes in here.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
+    let home = environment.home.clone();
     let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
     let commands = Commands::new(
         &policy,
@@ -294,6 +300,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         inputs.state_dir.clone(),
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
+    let reach = commands.reach().clone();
     let kept = record.clone();
     let cli = pi_cli.clone();
     let (policy, mut inputs, commits, uses_lfs, commands, author, programs) = part(move || {
@@ -365,6 +372,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         .map_err(|error| Refusal::Key(error.to_string()))??;
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
+    let (ask, pages) = mpsc::channel(1);
     let proxy = loop {
         let config = Config {
             llm_key: llm_key.clone(),
@@ -372,6 +380,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),
+            browser: ask.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)
@@ -397,6 +406,15 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         proxy: proxy.servers(),
         run_dir: inputs.run_dir.clone(),
     };
+    let seat = Seat::new(&inputs.session_dir);
+    let maker = Maker {
+        seat: seat.clone(),
+        servers: servers.clone(),
+        policy: Arc::clone(&policy),
+        reach,
+        home,
+    };
+    let browser = Browser::new(maker, pages);
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
     inputs.proxy_port = port;
@@ -501,6 +519,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         directory.used = true;
         Ok(Ending(Some(Inside {
             running,
+            seat,
             directory,
             port,
             commits,
@@ -520,6 +539,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         servers,
         proxy,
         driver,
+        browser,
         inside,
         uses_lfs,
         earlier: Vec::new(),
@@ -792,6 +812,7 @@ impl Started {
             stdin,
             proxy,
             driver,
+            browser,
             mut inside,
             ..
         } = self;
@@ -799,6 +820,7 @@ impl Started {
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
         drop(driver);
+        drop(browser);
         let inside = inside.0.take();
         inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end)
     }
