@@ -44,7 +44,7 @@
 | 동시 200개 | 14 ms | 32 ms |
 | 50 MB 내려받기 | 32 ms | 55 ms |
 
-- 안의 `curl`, Node의 `fetch`, Python의 `urllib`은 `http_proxy`가 있으면 안의 서버에 닿는다. 없으면 지금처럼 `EPERM`이다.
+- 안의 `curl`, Node의 `fetch`, Python의 `urllib`은 `http_proxy`가 있으면 안의 서버에 닿는다. 없으면 지금처럼 `EPERM`이다. **`http_proxy`만 두면 proxy 자신(`127.0.0.1:<proxy port>`)을 부르는 http도 proxy로 간다**: Node는 `CONNECT 127.0.0.1:<port>`를 보내고 `curl`, git, Python은 절대 주소로 보낸다. pi의 LLM 요청과 git이 그 길이다. `no_proxy=127.0.0.1`을 함께 두면 넷 다 바로 가고 `localhost:5173`은 그대로 proxy로 간다.
 - Python에도 같은 일을 하는 파일(104줄, `sitecustomize`)을 만들어 `http.server`와 `asyncio`가 도는 것을 봤다. fork한 뒤의 서버, `-I`로 띄운 것, Django와 uvicorn은 보지 않았다.
 - **`vite`와 `next`는 이 컴퓨터에 없어서 해 보지 못했다.** Next가 자기 port에 바로 붙는 일이 있는지도 모른다.
 
