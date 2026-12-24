@@ -16,6 +16,8 @@ use piecrust_protocol::{
 };
 use tokio::task::spawn_blocking;
 
+mod import;
+
 use crate::door::Door;
 use crate::uis::{Served, now};
 use crate::{World, begin, told_to_stop};
@@ -84,9 +86,22 @@ fn do_with_kept(
             let found = kept::search(places, &words, Instant::now() + SEARCH_TIME);
             found.map(|(hits, unread)| KeptAnswer::Hits { hits, unread })
         }
+        Kept::Export { id, file } => kept::export(places, &id, &from_home(&file))
+            .map(|file| KeptAnswer::Exported(Text::new(&file.to_string_lossy()))),
+        Kept::Import { workspace, file } => {
+            import::import(places, &workspace, &from_home(&file)).map(KeptAnswer::Imported)
+        }
     };
     let answer = done.unwrap_or_else(|why| KeptAnswer::Refused(Text::new(&why)));
     print(serde_json::to_vec(&answer))
+}
+
+/// `~/` as a shell writes it, for a path that the user typed.
+fn from_home(file: &str) -> String {
+    match (file.strip_prefix("~/"), std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        _ => file.to_owned(),
+    }
 }
 
 fn serve(

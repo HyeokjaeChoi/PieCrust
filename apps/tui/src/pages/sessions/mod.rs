@@ -1,10 +1,11 @@
 //! The list of sessions to pick from, and a new one before them. Words are looked for in all of
-//! them, and the picked one is named or deleted.
+//! them, and the picked one is named, exported or deleted. A conversation of another tool is
+//! imported from a file whose path the user writes.
 
 use std::time::{Duration, SystemTime};
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Command, Hit, Kept, Open, SessionEntry, SessionId};
+use piecrust_client::{Command, Hit, Kept, Open, SessionEntry, SessionId, export_name};
 use piecrust_core::Text;
 use piecrust_core::find::Words;
 use ratatui::Frame;
@@ -38,6 +39,8 @@ pub(crate) struct Sessions {
     looks_for: Option<String>,
     found: Option<Hits>,
     does: Does,
+    /// The session whose export was asked for before the list was here.
+    exports: Option<String>,
 }
 
 /// The answer to a search. Only these sessions are shown.
@@ -54,11 +57,27 @@ enum Does {
     #[default]
     Pick,
     /// They pick what to do with the picked one.
-    Choose {
-        delete: bool,
-    },
+    Choose(Action),
     Name(Draft),
+    /// They write where the conversation of the picked one goes.
+    Export(Draft),
+    /// They write which file makes a new session of this workspace.
+    Import(Draft, String),
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Rename,
+    Export,
+    Delete,
+}
+
+/// As they stand beside each other.
+const CHOICES: [(Action, &str); 3] = [
+    (Action::Rename, "이름 바꾸기"),
+    (Action::Export, "내보내기"),
+    (Action::Delete, "세션 지우기"),
+];
 
 impl Sessions {
     pub(crate) fn requested(&mut self) {
@@ -87,11 +106,40 @@ impl Sessions {
             stays.unwrap_or(self.picked)
         };
         self.picked = to.min(shown.len());
-        if stays.is_none() {
+        // The field for a file to import is about no session of the list.
+        if stays.is_none() && !matches!(self.does, Does::Import(..)) {
             self.does = Does::Pick;
         }
         self.waits = false;
         self.arrived = Some(now);
+        if let Some(id) = self.exports.take()
+            && let Some(at) = self
+                .shown()
+                .iter()
+                .position(|(entry, _)| entry.id.as_str() == id)
+        {
+            self.picked = at + 1;
+            self.begin_export();
+        }
+    }
+
+    /// Asks where the conversation of this session goes, as soon as the list is here.
+    pub(crate) fn export(&mut self, id: &str) {
+        self.exports = Some(id.to_owned());
+    }
+
+    /// Asks which file makes a new session of this workspace.
+    pub(crate) fn import(&mut self, workspace: String) {
+        self.does = Does::Import(Draft::default(), workspace);
+    }
+
+    fn begin_export(&mut self) {
+        let Some(entry) = self.entry() else {
+            return;
+        };
+        let mut file = Draft::default();
+        file.insert_line(&format!("~/{}", export_name(entry.title())));
+        self.does = Does::Export(file);
     }
 
     /// Something went wrong.
@@ -160,7 +208,13 @@ impl Sessions {
             Does::Name(_) => {
                 return vec![keys::ENTER.to("이름 저장"), keys::ESCAPE.to("그대로 두기")];
             }
-            Does::Choose { .. } => {
+            Does::Export(_) => {
+                return vec![keys::ENTER.to("저장"), keys::ESCAPE.to("그만두기")];
+            }
+            Does::Import(..) => {
+                return vec![keys::ENTER.to("가져오기"), keys::ESCAPE.to("그만두기")];
+            }
+            Does::Choose(_) => {
                 return vec![
                     keys::ENTER.to("고르기"),
                     keys::LEFT,
@@ -201,8 +255,10 @@ impl Sessions {
 
     pub(crate) fn paste(&mut self, pasted: &str) -> Reply {
         match &mut self.does {
-            Does::Name(name) => name.insert_line(pasted),
-            Does::Choose { .. } => return Reply::Nothing,
+            Does::Name(field) | Does::Export(field) | Does::Import(field, _) => {
+                field.insert_line(pasted);
+            }
+            Does::Choose(_) => return Reply::Nothing,
             Does::Pick => self.field.insert_line(pasted),
         }
         Reply::Redraw
@@ -222,25 +278,64 @@ impl Sessions {
                 }
                 return Reply::redraw_if(name.line_key(key));
             }
-            Does::Choose { delete } => {
-                let delete = *delete;
-                if keys::ENTER.is(key) && delete {
+            Does::Export(file) => {
+                if keys::ENTER.is(key) {
+                    let file = file.text().trim().to_owned();
                     self.does = Does::Pick;
-                    return self.keep(Kept::Weigh);
+                    return self.keep(|id| Kept::Export { id, file });
                 }
-                self.does = if keys::ENTER.is(key) {
-                    let mut name = Draft::default();
-                    name.insert_line(&self.entry().map(title).unwrap_or_default());
-                    Does::Name(name)
-                } else if keys::LEFT.is(key) || keys::RIGHT.is(key) {
-                    Does::Choose {
-                        delete: keys::RIGHT.is(key),
+                if keys::ESCAPE.is(key) {
+                    self.does = Does::Pick;
+                    return Reply::Redraw;
+                }
+                return Reply::redraw_if(file.line_key(key));
+            }
+            Does::Import(file, workspace) => {
+                if keys::ENTER.is(key) {
+                    let file = file.text().trim().to_owned();
+                    if file.is_empty() {
+                        return Reply::Nothing;
                     }
+                    let workspace = std::mem::take(workspace);
+                    self.does = Does::Pick;
+                    return Reply::Send(Command::Kept(Kept::Import { workspace, file }));
+                }
+                if keys::ESCAPE.is(key) {
+                    self.does = Does::Pick;
+                    return Reply::Redraw;
+                }
+                return Reply::redraw_if(file.line_key(key));
+            }
+            Does::Choose(action) => {
+                let action = *action;
+                if keys::ENTER.is(key) {
+                    match action {
+                        Action::Delete => {
+                            self.does = Does::Pick;
+                            return self.keep(Kept::Weigh);
+                        }
+                        Action::Export => self.begin_export(),
+                        Action::Rename => {
+                            let mut name = Draft::default();
+                            name.insert_line(&self.entry().map(title).unwrap_or_default());
+                            self.does = Does::Name(name);
+                        }
+                    }
+                } else if keys::LEFT.is(key) || keys::RIGHT.is(key) {
+                    let at = CHOICES.iter().position(|(choice, _)| *choice == action);
+                    let at = at.unwrap_or(0);
+                    let to = if keys::RIGHT.is(key) {
+                        at + 1
+                    } else {
+                        at.saturating_sub(1)
+                    };
+                    let to = CHOICES.get(to).map_or(action, |(choice, _)| *choice);
+                    self.does = Does::Choose(to);
                 } else if keys::ESCAPE.is(key) || keys::ACTIONS.is(key) {
-                    Does::Pick
+                    self.does = Does::Pick;
                 } else {
                     return Reply::Nothing;
-                };
+                }
                 return Reply::Redraw;
             }
             Does::Pick => {}
@@ -257,7 +352,7 @@ impl Sessions {
         } else if keys::ENTER.is(key) {
             return self.enter();
         } else if keys::ACTIONS.is(key) && self.entry().is_some() {
-            self.does = Does::Choose { delete: false };
+            self.does = Does::Choose(Action::Rename);
             return Reply::Redraw;
         } else if keys::SESSIONS.is(key) || keys::ESCAPE.is(key) && self.field.text().is_empty() {
             return Reply::Leave;
@@ -320,10 +415,15 @@ impl Sessions {
         open: Option<&str>,
     ) {
         let place = row(area, 0);
-        paint(frame.buffer_mut(), place, keys::FIND.label, theme::USER);
         let field = indent(place, theme::INDENT);
-        self.field
-            .draw_line(frame, field, "모든 세션의 이름과 대화에서 찾을 말");
+        if let Does::Import(file, _) = &self.does {
+            paint(frame.buffer_mut(), place, "+", theme::USER);
+            file.draw_line(frame, field, "Claude Code·Codex의 .jsonl 파일 경로");
+        } else {
+            paint(frame.buffer_mut(), place, keys::FIND.label, theme::USER);
+            self.field
+                .draw_line(frame, field, "모든 세션의 이름과 대화에서 찾을 말");
+        }
         let entry_rows = ENTRY_ROWS + usize::from(self.found.is_some());
         self.fit = (usize::from(area.height.saturating_sub(1)) / entry_rows).max(1);
         let fit = self.fit;
@@ -358,7 +458,12 @@ impl Sessions {
             }
             let about = place(entry_rows - 2);
             match &self.does {
-                Does::Choose { delete } if picked => draw_choice(buffer, about, *delete),
+                Does::Choose(action) if picked => draw_choice(buffer, about, *action),
+                Does::Export(_) if picked => {
+                    // A narrow terminal cuts the end off, so the warning comes first.
+                    let warning = "비밀이 들어 있을 수 있습니다. 새 파일에만 저장합니다";
+                    paint_clipped(buffer, about, warning, theme::BUSY);
+                }
                 _ => {
                     let age = age_text(self.arrived, entry.last_used);
                     let is_open = Some(entry.id.as_str()) == open;
@@ -370,12 +475,18 @@ impl Sessions {
                 Does::Name(name) if picked => {
                     name.draw_line(frame, place(0), "비워 두면 첫 메시지가 이름이 됩니다");
                 }
+                Does::Export(file) if picked => {
+                    file.draw_line(frame, place(0), "저장할 파일의 경로");
+                }
                 _ => {
                     paint_clipped(buffer, place(0), &title(entry), style);
                 }
             }
         }
         let note = match (&self.entries, &self.found) {
+            _ if matches!(self.does, Does::Import(..)) => {
+                "도구는 다시 실행하지 않고, 읽기만 합니다".to_owned()
+            }
             _ if self.looks_for.is_some() => "찾는 중입니다".to_owned(),
             (Some(_), Some(found)) if found.unread > 0 => {
                 format!("세션 {}개는 끝까지 찾아보지 못했습니다", found.unread)
@@ -398,10 +509,10 @@ fn title(entry: &SessionEntry) -> String {
     }
 }
 
-fn draw_choice(buffer: &mut Buffer, area: Rect, delete: bool) {
+fn draw_choice(buffer: &mut Buffer, area: Rect, action: Action) {
     let mut x = area.x;
-    for (words, picked) in [("이름 바꾸기", !delete), ("세션 지우기", delete)] {
-        let (sign, style) = if picked {
+    for (choice, words) in CHOICES {
+        let (sign, style) = if choice == action {
             (theme::PROMPT, theme::ACCENT)
         } else {
             (" ", theme::QUIET)

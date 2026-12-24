@@ -30,6 +30,7 @@
 #![deny(clippy::indexing_slicing)]
 
 mod frame;
+mod import;
 mod rpc;
 mod status;
 
@@ -38,6 +39,7 @@ use std::fmt;
 use piecrust_core::{Effect, Event};
 
 pub use frame::MAX_LINE;
+pub use import::{Foreign, foreign, record};
 pub use rpc::Image;
 
 /// Turns pi's stdout into events. Keep one for the life of the process.

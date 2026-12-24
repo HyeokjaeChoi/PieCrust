@@ -201,7 +201,10 @@ tests! {
         cp09_git_directory_without_an_end_holds_up_the_deletion
         cp11_deletion_that_is_killed_leaves_half_a_session
         cp11_two_uis_delete_open_or_name_one_session_at_once
-        cp12_search_misses_a_session_or_shows_what_nobody_said;
+        cp12_search_misses_a_session_or_shows_what_nobody_said
+        cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model
+        cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user
+        cp12_continue_opens_another_session_than_the_last_one;
     shell:
         cp01_command_of_the_user_pushes_or_reaches_a_new_host_without_a_yes
         cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_the_model;
