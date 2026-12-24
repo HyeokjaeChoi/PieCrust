@@ -11,12 +11,14 @@ mod jobs;
 mod pages;
 #[cfg(unix)]
 mod real;
+mod review;
 mod sessions;
 mod untrusted;
 
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Duration;
 
+use piecrust_client::review::Review;
 use piecrust_client::{Ask, Changes, Command, Found, Open, SessionEntry, Update};
 use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
 use piecrust_testkit::replay::{Links, attached, desk, entry, id};
@@ -212,6 +214,14 @@ impl Ui {
 }
 
 /// Two workspaces, newest first, as the session index gives them.
+/// What the panel of the diff asks for.
+fn asked_for_the_diff() -> [Command; 2] {
+    [
+        Command::Ask(Ask::Changes),
+        Command::Ask(Ask::Review(Review::Discarded)),
+    ]
+}
+
 fn sessions() -> Vec<SessionEntry> {
     vec![
         entry(1, "~/work/parser", "파서를 고쳐 줘", 5, true),

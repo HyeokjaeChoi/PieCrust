@@ -950,6 +950,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "piecrust-policy",
+ "rustix",
 ]
 
 [[package]]

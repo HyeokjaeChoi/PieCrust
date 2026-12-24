@@ -46,6 +46,8 @@ pub(crate) enum Reply {
     Proceed(&'static str),
     /// Plan mode off, and back to the chat with this in the input, for the user to change.
     Edit(String),
+    /// Back to the chat, with this in the input behind what is there.
+    Compose(String),
     /// Back to the chat.
     Leave,
     /// What Esc does in the chat while work goes on.

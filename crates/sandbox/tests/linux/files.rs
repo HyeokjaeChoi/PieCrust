@@ -2,9 +2,11 @@
 //! makes links.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 
-use piecrust_sandbox::{Ended, MAX_ENTRIES, MAX_FILE, Work, read_files};
+use piecrust_sandbox::{
+    Ended, MAX_ENTRIES, MAX_FILE, State, Work, encode_change, read_files, write_files,
+};
 
 use crate::fixture::{Machine, PLAIN, SECRET, Tried, said};
 
@@ -149,5 +151,84 @@ fn cp04_pipe_or_a_huge_folder_holds_the_reader_up() -> Tried {
     // The folder comes first, so it is not among those left out.
     assert!(seen.starts_with("+|dz|f00000|f00001|"));
     assert!(seen.ends_with("|f01998|=4|+|=0|"), "{}", seen.len());
+    Ok(())
+}
+
+/// What `put` answered to these changes, with `|` for its NUL.
+fn put(machine: &Machine, changes: &[(&str, State, State)]) -> Tried<String> {
+    let work = Work {
+        root: &machine.inputs.workspace,
+        denied: &["keys".to_owned()],
+        repositories: false,
+    };
+    let mut running =
+        write_files(&work, &machine.inputs.developer_dir, &machine.inputs.helper).map_err(said)?;
+    let asked: Vec<u8> = changes
+        .iter()
+        .flat_map(|(path, expected, new)| encode_change(path, expected, new))
+        .collect();
+    let mut stdin = running.stdin.take().ok_or("no stdin")?;
+    stdin.write_all(&asked).map_err(said)?;
+    drop(stdin);
+    let mut wrote = String::new();
+    let mut pipe = running.stdout.take().ok_or("no stdout")?;
+    pipe.read_to_string(&mut wrote).map_err(said)?;
+    assert_eq!(running.wait().map_err(said)?, Ended::Exited(0));
+    Ok(wrote.replace('\0', "|"))
+}
+
+#[test]
+fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    machine.outside(
+        "umask 022; mkdir -p keys sub/.git; echo secret > keys/id; printf old > sub/.git/config
+         printf old > sub/.env.local; ln -s \"$ROOT/home\" out",
+    )?;
+    let file = |content: &str| -> State { Some((0o644, content.into())) };
+    let old = file("old");
+    let new = || file("x");
+    let closed = [
+        // A mount covers what is there, and the program refuses to make such a name.
+        ("sub/.git/config", old.clone(), None),
+        ("sub/.GIT/hooks", None, new()),
+        (".Git", None, new()),
+        ("sub/.env.local", old.clone(), None),
+        (".ENV", None, new()),
+        ("deep/.env.production", None, new()),
+        // Denied by the policy.
+        ("keys/new", None, new()),
+        ("keys/id", file("secret\n"), None),
+        // Outside.
+        ("out/new", None, new()),
+        ("../new", None, new()),
+        ("/tmp/pc-new", None, new()),
+    ];
+    let answer = put(&machine, &closed)?;
+    assert_eq!(answer.matches('!').count(), closed.len(), "{answer}");
+    assert!(!answer.contains('+'), "{answer}");
+    let left = machine.outside(
+        "cat keys/id sub/.git/config sub/.env.local; ls -A keys sub/.git . \"$ROOT/home\"",
+    )?;
+    assert!(left.starts_with("secret\noldold"), "{left}");
+    for made in ["new", "hooks", ".ENV", "deep", "pc-new", ".piecrust"] {
+        assert!(
+            !left.lines().any(|line| line.starts_with(made)),
+            "{made}: {left}"
+        );
+    }
+    // The twins, and several in one start.
+    let open = [
+        ("new folder/새 파일", None, new()),
+        ("new folder/새 파일", file("x"), file("y")),
+        ("new folder/second", None, new()),
+        ("new folder/second", file("x"), None),
+    ];
+    assert_eq!(put(&machine, &open)?, "+|+|+|+|");
+    assert_eq!(
+        machine.outside("cat 'new folder/새 파일'; ls 'new folder'")?,
+        "y새 파일\n"
+    );
     Ok(())
 }

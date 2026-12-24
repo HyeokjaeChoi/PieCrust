@@ -154,6 +154,31 @@ pub(crate) fn for_reading(
     arguments
 }
 
+/// Turns the arguments of [`for_reading`], for a workspace without its repositories and with so
+/// many denied paths, into those of [`write_files`](crate::write_files): the workspace can be
+/// written too, and nothing but the helper can be run.
+pub(crate) fn also_writes(arguments: &mut [String], denied: usize) {
+    let Some(text) = arguments.get_mut(1) else {
+        return;
+    };
+    text.push_str(&WRITES.replace('@', "WORK_0"));
+    // Below the rules that allow writing: the last one wins.
+    for index in 0..denied {
+        text.push_str(&POLICY_DENIED.replace('@', &format!("DENY_{index}")));
+    }
+}
+
+/// `@` stands for the workspace. No `.git` and no `.env` file, as in [`GIT`] and [`DOT_ENV`], and
+/// the workspace itself stays where it is.
+const WRITES: &str = r###"(deny process-exec*)
+(allow process-exec* (literal (param "HELPER")))
+(allow file-write* (subpath (param "@")))
+(deny file-write-create file-write-unlink (literal (param "@")))
+(deny file-write* file-link file-clone (regex #"/\.[gG][iI][tT](/|$)"))
+(deny file-write* file-link file-clone (require-all (subpath (param "@"))
+  (regex #"/\.[eE][nN][vV](\.[^/]*)?$") (require-not (regex #"/\.env\.(example|sample|template)$"))))
+"###;
+
 /// A link to one of these, in place of a file that git reads whole, would fill the memory.
 const NO_ENDLESS_FILE: &str = r###"(deny file-read* (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
 "###;

@@ -17,6 +17,7 @@
 
 mod changes;
 mod git;
+mod review;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

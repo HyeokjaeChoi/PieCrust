@@ -55,6 +55,7 @@ mod layout;
 mod link;
 #[cfg(unix)]
 mod reach;
+mod reviewing;
 #[cfg(unix)]
 mod shell;
 pub mod slash;
@@ -72,9 +73,12 @@ use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
-    jobs,
+    jobs, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
+pub use reviewing::{
+    Changed, Comment, Comments, Line as DiffLine, Part as DiffPart, Seen, read as read_diff,
+};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
 
