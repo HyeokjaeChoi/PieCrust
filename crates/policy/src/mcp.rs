@@ -376,6 +376,13 @@ mod tests {
         );
         assert!(parse("").unwrap().is_empty());
         assert!(parse("[servers]\n").unwrap().is_empty());
+        // As the other crates name them.
+        assert!(!servers.is_empty() && parse("").unwrap().is_empty());
+        let name = super::Name::parse("docs").unwrap();
+        assert_eq!(std::borrow::Borrow::<str>::borrow(&name), "docs");
+        let tool = ToolName::parse("list.issues").unwrap();
+        let text = "list.issues".to_owned();
+        assert_eq!((tool.as_str(), tool.to_string()), ("list.issues", text));
     }
 
     #[test]

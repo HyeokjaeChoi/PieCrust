@@ -2,7 +2,7 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::{
-    Ask, Found, MCP_NOTES, Mcp, McpServer, NO_SERVERS, NOT_READ, Tone, mcp_servers,
+    Ask, COMMAND_NOTE, Found, Mcp, McpServer, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
 };
 use piecrust_core::{Session, Source, Text};
 use ratatui::Frame;
@@ -65,6 +65,7 @@ impl Page {
         };
         let mut lines = vec![
             (format!("설정 {}", mcp.file.as_str()), theme::QUIET, 0),
+            (COMMAND_NOTE.into(), theme::QUIET, 0),
             (String::new(), theme::PLAIN, 0),
         ];
         if !mcp.not_read.is_empty() {
@@ -81,8 +82,7 @@ impl Page {
         for shown in servers {
             server(shown, &mut lines);
         }
-        let notes = MCP_NOTES.into_iter();
-        lines.extend(notes.map(|note| (note.into(), theme::QUIET, 0)));
+        lines.push((SCHEMA_NOTE.into(), theme::QUIET, 0));
         lines
     }
 }

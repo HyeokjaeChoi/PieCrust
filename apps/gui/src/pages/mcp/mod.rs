@@ -1,7 +1,7 @@
 //! The MCP servers of the session: what each is, where it runs and what it offers.
 
 use piecrust_client::{
-    MCP_NOTES, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, Tone, mcp_servers,
+    COMMAND_NOTE, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
 };
 use piecrust_core::Text;
 use piecrust_core::status::Status;
@@ -64,7 +64,8 @@ fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {
     let mut file = col()
         .w_full()
         .gap(S1)
-        .child(quiet(format!("설정 {}", mcp.file.as_str())));
+        .child(quiet(format!("설정 {}", mcp.file.as_str())))
+        .child(quiet(COMMAND_NOTE.to_owned()));
     if !mcp.not_read.is_empty() {
         let paths = mcp.not_read.iter().map(|path| path.as_str());
         let paths = paths.collect::<Vec<_>>().join(", ");
@@ -78,8 +79,7 @@ fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {
         content.push(paragraph(NO_SERVERS, theme::UI, k.c.text_muted));
     }
     content.extend(servers.iter().map(|server| one(server, k)));
-    let notes = MCP_NOTES.iter().map(|words| quiet((*words).to_owned()));
-    content.push(col().w_full().gap(S2).children(notes));
+    content.push(quiet(SCHEMA_NOTE.to_owned()));
     content
 }
 

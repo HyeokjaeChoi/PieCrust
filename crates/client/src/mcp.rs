@@ -12,11 +12,11 @@ use crate::asking::clock;
 pub const NO_SERVERS: &str = "MCP 서버가 없습니다. 이 파일에 적으면 다음 세션부터 씁니다.";
 /// Before the configurations that the workspace brings.
 pub const NOT_READ: &str = "이 폴더에 MCP 설정이 있습니다. PieCrust는 읽지 않습니다.";
-/// What is true of every panel with a server, one paragraph each.
-pub const MCP_NOTES: [&str; 2] = [
-    "command에 적은 글은 모두 샌드박스 안에서 읽힙니다. 비밀을 적지 마세요.",
-    "모델은 도구의 설명과 입력 형식에 서버가 적은 글을 읽습니다. 입력 형식은 여기에 보이지 않습니다.",
-];
+/// Beside the path of the configuration: where a command is written.
+pub const COMMAND_NOTE: &str =
+    "command에 적은 글은 모두 샌드박스 안에서 읽힙니다. 비밀을 적지 마세요.";
+/// Below the servers.
+pub const SCHEMA_NOTE: &str = "모델은 도구의 설명과 입력 형식에 서버가 적은 글을 읽습니다. 입력 형식은 여기에 보이지 않습니다.";
 
 /// One server, ready to draw. All text in it is clean.
 #[derive(Debug, Clone, PartialEq, Eq)]

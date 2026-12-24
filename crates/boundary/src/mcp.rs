@@ -9,10 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use piecrust_core::Text;
 use piecrust_policy::mcp::{Place, Remote, Servers, Tool};
 use piecrust_protocol::mcp;
-use piecrust_proxy::{MCP_PREFIX, MCP_TIME, McpKnown, McpServers, McpState, McpTokenState};
-use serde_json::{Map, Value, json};
+use piecrust_proxy::{McpKnown, McpServers, McpState, McpTokenState};
 
-use crate::approvals::WAIT;
 use crate::start::mcp_account;
 
 /// The name of the file of the servers in [`Start::state_dir`](crate::Start::state_dir).
@@ -39,7 +37,13 @@ pub(crate) struct Mcp {
 impl Mcp {
     /// The `mcp.json` of pi. A remote server is the proxy, as far as pi can tell. `None` if there
     /// are no servers.
+    #[cfg(unix)] // where a session starts
     pub(crate) fn config(&self, proxy: &str, token: &str) -> Option<String> {
+        use piecrust_proxy::{MCP_PREFIX, MCP_TIME};
+        use serde_json::{Map, Value, json};
+
+        use crate::approvals::WAIT;
+
         let servers = self.servers.iter().filter_map(|(name, place)| {
             // Declared to the model, so that every call is in the conversation as it is.
             let server = match place {

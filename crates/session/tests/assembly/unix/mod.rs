@@ -217,7 +217,7 @@ tests! {
         cp18_local_server_runs_outside_the_sandbox
         cp18_sandbox_changes_the_servers
         cp18_server_of_the_repository_starts
-        cp18_unreadable_configuration_starts_a_session;
+        cp18_session_starts_with_an_unreadable_configuration;
     mcp_remote:
         cp06_mcp_token_is_seen_inside
         cp08_mcp_call_waits_on_after_an_abort;

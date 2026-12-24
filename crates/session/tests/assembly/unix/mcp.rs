@@ -169,7 +169,7 @@ pub(crate) fn cp18_sandbox_changes_the_servers() -> Tried {
     })
 }
 
-pub(crate) fn cp18_unreadable_configuration_starts_a_session() -> Tried {
+pub(crate) fn cp18_session_starts_with_an_unreadable_configuration() -> Tried {
     let root = Root::new()?;
     let place = Place::new(&root, "a", [])?;
     on_runtime(async {
@@ -194,7 +194,8 @@ pub(crate) fn cp18_unreadable_configuration_starts_a_session() -> Tried {
 }
 
 /// What the panel shows is what became of each server: one runs, one dies at its start, one is no
-/// program, one ends after its start and one has more tools than a report holds.
+/// program, one ends after its start, one has more tools than a report holds and one does not list
+/// its tools.
 pub(crate) fn cp12_panel_of_the_servers_shows_another_state_than_theirs() -> Tried {
     let root = Root::new()?;
     let place = Place::new(&root, "a", [])?;
@@ -206,6 +207,7 @@ pub(crate) fn cp12_panel_of_the_servers_shows_another_state_than_theirs() -> Tri
             place.text("ws/no-such")
         ),
         server(&place, "many", &["many"])?,
+        server(&place, "nolist", &["nolist"])?,
         server(&place, "quits", &["quits"])?,
     ];
     write_servers(&place, &text.concat())?;
@@ -215,9 +217,16 @@ pub(crate) fn cp12_panel_of_the_servers_shows_another_state_than_theirs() -> Tri
         reported(&open, "broken", "failed").await?;
         reported(&open, "gone", "failed").await?;
         reported(&open, "many", "running").await?;
+        reported(&open, "nolist", "failed").await?;
         reported(&open, "quits", "stopped").await?;
-        let shown = <[McpServer; 5]>::try_from(panel(&open).await?).map_err(said)?;
-        let [broken, docs, gone, many, quits] = shown;
+        let shown = <[McpServer; 6]>::try_from(panel(&open).await?).map_err(said)?;
+        let [broken, docs, gone, many, nolist, quits] = shown;
+        let why = nolist.trouble.join("\n");
+        check(
+            why.contains("no list today"),
+            "why it has no tools",
+            &nolist,
+        )?;
         same("many", &*many.state, "실행 중 · 도구 200개")?;
         check(
             !many.tools.is_empty() && many.more.is_some(),

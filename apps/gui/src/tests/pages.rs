@@ -647,7 +647,7 @@ fn contrast(a: Color, b: Color) -> f32 {
 }
 
 #[test]
-fn cp18_gui_panel_of_the_mcp_servers_leaves_out_a_server_or_what_became_of_it() {
+fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
     let mut ui = Ui::new(USUAL);
     ui.click("button", "MCP 서버");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Mcp)]);

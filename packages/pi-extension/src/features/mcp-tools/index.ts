@@ -97,6 +97,8 @@ function watch(transport: Transport, tell: (note: string) => void): void {
     if (request.method !== "initialize" && request.method !== "tools/list") return;
     if (message.error) {
       server.error = String(message.error.message);
+      // Without a first list the session has no tool of this server.
+      if (server.state !== "running") server.state = "failed";
     } else if (request.method === "tools/list") {
       // The first page begins the list anew.
       if (request.params?.cursor === undefined) server.tools = [];
