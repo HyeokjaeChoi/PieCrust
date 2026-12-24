@@ -714,7 +714,9 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-05 | `cp05_linked_worktree_starts_without_its_repository` | macos |
 | CP-05 | `cp05_linked_worktree_starts_without_its_repository` | linux |
 | CP-05 | `cp05_directory_of_all_sessions_is_open_to_one_of_them` | macos |
+| CP-05 | `cp05_run_of_a_test_that_is_not_there_passes` | macos |
 | CP-05 | `cp05_directory_of_all_sessions_is_open_to_one_of_them` | linux |
+| CP-05 | `cp05_run_of_a_test_that_is_not_there_passes` | linux |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | linux |
 | CP-06 | `cp06_advice_for_the_key_lets_every_program_read_it` | macos |
