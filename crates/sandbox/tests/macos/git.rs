@@ -553,7 +553,7 @@ fn cp09_git_that_reads_a_long_file_of_a_session_fills_the_memory() -> Tried {
             developer_dir: &machine.inputs.developer_dir,
             helper: &machine.inputs.helper,
         };
-        let mut running = read_repository(&reading, &["show-ref", "--heads"]).map_err(said)?;
+        let mut running = read_repository(&reading, &["show-ref", "--head"]).map_err(said)?;
         let mut stdout = String::new();
         let mut pipe = running.stdout.take().ok_or("no stdout")?;
         pipe.read_to_string(&mut stdout).map_err(said)?;
@@ -564,7 +564,9 @@ fn cp09_git_that_reads_a_long_file_of_a_session_fills_the_memory() -> Tried {
         .host("dd if=/dev/zero of=\"$ROOT/look/refs/heads/zz\" bs=1 count=0 seek=3g 2>/dev/null")?;
     assert_eq!(heads()?, (String::new(), Ended::Exited(128 + 9)));
     // A device has no end at all, and it cannot be opened.
-    machine.host("ln -sf /dev/zero \"$ROOT/look/refs/heads/zz\"")?;
+    machine.host(
+        "cd \"$ROOT/look\"; ln -sf /dev/zero refs/heads/zz; echo 'ref: refs/heads/zz' > HEAD",
+    )?;
     let (_, ended) = heads()?;
     assert!(matches!(ended, Ended::Exited(0..=128)), "{ended:?}");
     Ok(())
