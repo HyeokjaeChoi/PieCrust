@@ -42,6 +42,15 @@ cd <프로젝트 폴더>
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
 
+## 앱으로 쓰기 (macOS)
+
+```sh
+scripts/bundle-macos.sh          # target/bundle/PieCrust.app
+open target/bundle/PieCrust.app
+```
+
+앱에는 창, 세션 프로세스, `piecrust-inside`, pi와 PieCrust의 확장, 글꼴, 라이선스 고지가 들어 있고 이 저장소를 가리키는 것이 없어 옮겨도 된다. node, git, 그 밖의 도구는 컴퓨터의 것을 쓴다. Finder에서 띄우면 로그인 셸의 `PATH`를 한 번 물어 쓴다. 서명은 ad hoc이고 notarize하지 않았으므로 만든 컴퓨터에서 쓰는 것이다. 다시 만들 때마다 Keychain이 key를 읽어도 되는지 다시 물을 수 있다.
+
 ## 세션과 git
 
 에이전트는 세션마다 따로 만든 git 디렉터리에서 일한다. 사용자의 `.git`은 고치지 못한다.
