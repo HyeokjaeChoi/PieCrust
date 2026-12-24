@@ -201,6 +201,7 @@ impl Run {
                 id,
                 workspace,
                 session,
+                ..
             } => self.attached(id, &workspace, *session),
             Update::Event(event) => {
                 self.observe(&event);
