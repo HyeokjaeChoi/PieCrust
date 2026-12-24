@@ -1,5 +1,5 @@
 //! A remote MCP server for a test, behind TLS. It has the tools `create_issue` and `get_issue`,
-//! and does nothing but remember what it was asked for.
+//! and does nothing but remember what it was asked for. A call without arguments fails.
 
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -135,9 +135,12 @@ fn answer(request: &Request, sessions: bool) -> String {
             ]}),
         ),
         Some("tools/call") => {
-            let name = &request.body["params"]["name"];
-            let text = format!("done: {}", name.as_str().unwrap_or_default());
-            result("", json!({"content": [{"type": "text", "text": text}]}))
+            let params = &request.body["params"];
+            let fails = params["arguments"] == json!({});
+            let how = if fails { "no title" } else { "done" };
+            let text = format!("{how}: {}", params["name"].as_str().unwrap_or_default());
+            let content = json!([{"type": "text", "text": text}]);
+            result("", json!({"content": content, "isError": fails}))
         }
         _ => http("404", "", "{}"),
     }

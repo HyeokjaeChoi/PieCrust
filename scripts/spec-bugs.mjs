@@ -171,7 +171,7 @@ const RUST = [
   ['a restart calls an approved host unknown', RECOVERY,
     'Action::OpenHost(_) => false,', 'Action::OpenHost(_) => true,'],
   ['a restart takes an aborted request for unknown', RECOVERY,
-    '&& intents.get_mut(&id).is_some_and(|a| a.take().is_some())', '&& intents.get_mut(&id).is_some()'],
+    'result.is_none() && may_have_run(action)', '(result.is_none() || true) && may_have_run(action)'],
 ];
 
 function run(command, args, options) {

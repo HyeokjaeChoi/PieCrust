@@ -1376,6 +1376,8 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-03 | `cp03_mcp_call_is_sent_twice` | all |
 | CP-03 | `cp03_mcp_call_moves_unlike_a_push` | all |
 | CP-03 | `cp03_mcp_call_that_never_left_is_unknown` | all |
+| CP-03 | `cp03_failed_mcp_call_is_told_as_done` | macos |
+| CP-03 | `cp03_failed_mcp_call_is_told_as_done` | linux |
 | CP-03 | `cp03_next_process_forgets_an_mcp_call` | macos |
 | CP-03 | `cp03_next_process_forgets_an_mcp_call` | linux |
 | CP-03 | `cp03_server_refuses_and_it_counts_as_done` | all |
