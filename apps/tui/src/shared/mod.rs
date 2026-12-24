@@ -1,5 +1,6 @@
 //! What every page uses. Knows no page.
 
+pub(crate) mod aim;
 pub(crate) mod draft;
 pub(crate) mod keys;
 pub(crate) mod menu;
@@ -20,6 +21,8 @@ pub(crate) enum Place {
     End,
     /// Looking for words in the conversation.
     Find,
+    /// Plan mode on, or off again.
+    Plan,
 }
 
 /// What a page asks of the app after a key.
@@ -39,6 +42,10 @@ pub(crate) enum Reply {
     Mention(String),
     /// Back to the chat, with this in the input behind what is there. The user sends it or not.
     Write(&'static str),
+    /// Plan mode off, this prompt to the model, and back to the chat.
+    Proceed(&'static str),
+    /// Plan mode off, and back to the chat with this in the input, for the user to change.
+    Edit(String),
     /// Back to the chat.
     Leave,
 }

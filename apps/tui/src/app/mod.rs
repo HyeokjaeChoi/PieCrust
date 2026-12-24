@@ -14,6 +14,7 @@ use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Open, SessionEntry, SessionId, State,
     Update,
 };
+use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -638,6 +639,20 @@ impl App {
                 self.chat.find("");
                 Page::Chat
             }
+            Place::Plan => {
+                let plans = !self.session.plans();
+                let sent = self.desk.order(&self.session, Order::Plan(plans));
+                if self.sent(sent) {
+                    self.say(if plans {
+                        "계획 모드를 켰습니다. 에이전트는 읽고 계획만 합니다"
+                    } else {
+                        "계획 모드를 껐습니다"
+                    });
+                }
+                self.page = Page::Chat;
+                self.changed = true;
+                return;
+            }
             Place::End if self.has_ended() => return self.say("이미 끝난 세션입니다"),
             Place::End if self.link() == State::Attached => return self.ask(Question::End),
             Place::End => return self.say("연결된 세션이 없습니다"),
@@ -717,6 +732,22 @@ impl App {
             Reply::Write(prompt) => {
                 self.chat.returned(prompt);
                 self.page = Page::Chat;
+                self.changed = true;
+            }
+            Reply::Proceed(prompt) => {
+                self.obey(Reply::Send(Command::Order(Order::Plan(false))));
+                if self.send(Command::Submit(prompt.to_owned())) {
+                    self.page = Page::Chat;
+                }
+                self.changed = true;
+            }
+            Reply::Edit(prompt) => {
+                self.page = Page::Chat;
+                self.chat.returned(&prompt);
+                let sent = self.desk.order(&self.session, Order::Plan(false));
+                if self.sent(sent) {
+                    self.say("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
+                }
                 self.changed = true;
             }
             Reply::Leave => {
