@@ -56,7 +56,13 @@ fn events() -> Vec<Event> {
     let mut last = Event::Submit("go".into());
     loop {
         let next = match &last {
-            Event::Submit(_) => Event::Ordered(Order::Model("m".into())),
+            Event::Submit(_) => Event::Steer("가".into()),
+            Event::Steer(_) => Event::Unqueue,
+            Event::Unqueue => Event::QueueHeld {
+                steering: 1,
+                follow_up: 2,
+            },
+            Event::QueueHeld { .. } => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
             Event::Ordered(Order::Compact) => Event::PromptAnswered(PromptAnswer::Started),
@@ -523,6 +529,8 @@ fn cp11_message_changes_without_a_new_version() {
         answer(0, Answer::Deny),
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
+        ToSession::Steer("가".into()),
+        ToSession::Unqueue,
     ];
     let changes = |cut| {
         let diff = Text::new("+가\n");
@@ -566,6 +574,7 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
+            ToSession::Steer(_) | ToSession::Unqueue => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
@@ -803,6 +812,12 @@ fn any_event() -> impl Strategy<Value = Event> {
     prop_oneof![
         Just(Event::Submit("p".into())),
         Just(Event::Abort),
+        Just(Event::Steer("s".into())),
+        Just(Event::Unqueue),
+        (0..3_u32, 0..3_u32).prop_map(|(steering, follow_up)| Event::QueueHeld {
+            steering,
+            follow_up
+        }),
         Just(Event::AbortConfirmed),
         Just(Event::RunStarted),
         Just(Event::RunSettled),

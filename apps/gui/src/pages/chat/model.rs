@@ -4,7 +4,7 @@ use std::rc::Rc;
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::{Ask, Command, Naming, State};
-use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
+use piecrust_core::{Event, Item, ItemId, Session, Text, Turn, step};
 
 use super::call::{Part, parts};
 use super::find::Find;
@@ -34,13 +34,6 @@ struct Work {
     done: bool,
 }
 
-/// A prompt that the harness has not repeated yet.
-pub(super) struct Sent {
-    pub(super) text: Text,
-    /// Nothing until the harness answers, then whether it waits for the run before it.
-    waits: Option<bool>,
-}
-
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(crate) seat: Seat,
@@ -59,8 +52,6 @@ pub(crate) struct Chat {
     works: VecDeque<Work>,
     /// Work that is over and still shows its steps, by its first one.
     shown: BTreeSet<ItemId>,
-    /// Oldest first.
-    sent: VecDeque<Sent>,
     /// The end of the conversation is out of sight.
     pub(super) behind: bool,
     pub(super) draft: TextEdit,
@@ -181,49 +172,15 @@ impl Chat {
 
     /// The effects belong to the session process, which carried them out.
     pub(crate) fn apply(&mut self, event: Event) {
-        self.follow_prompts(&event);
+        let back = self.session.queue().returned_by(&event);
         step(&mut self.session, event);
-        if matches!(self.session.turn(), Turn::Idle | Turn::Ended) {
-            self.sent.clear();
+        for message in &back {
+            self.returned(message);
+        }
+        if !back.is_empty() {
+            self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
         }
         self.follow();
-    }
-
-    /// The transcript has a prompt only once the harness repeats it, which can take a whole run.
-    fn follow_prompts(&mut self, event: &Event) {
-        match event {
-            Event::Submit(text) if !matches!(self.session.turn(), Turn::Stopping | Turn::Ended) => {
-                self.sent.push_back(Sent {
-                    text: Text::new(text),
-                    waits: None,
-                });
-            }
-            // The answers come in the order of the prompts.
-            Event::PromptAnswered(answer) => {
-                let asked = self.sent.iter().position(|sent| sent.waits.is_none());
-                let Some(asked) = asked else { return };
-                match answer {
-                    PromptAnswer::Started | PromptAnswer::Queued => {
-                        if let Some(sent) = self.sent.get_mut(asked) {
-                            sent.waits = Some(*answer == PromptAnswer::Queued);
-                        }
-                    }
-                    PromptAnswer::Handled | PromptAnswer::Refused(_) => {
-                        self.sent.remove(asked);
-                    }
-                }
-            }
-            Event::UserMessage(_) => {
-                self.sent.pop_front();
-            }
-            _ => {}
-        }
-    }
-
-    /// The prompts that wait for the end of this run.
-    pub(super) fn waiting(&self) -> impl Iterator<Item = &Text> {
-        let waiting = self.sent.iter().filter(|sent| sent.waits == Some(true));
-        waiting.map(|sent| &sent.text)
     }
 
     /// Costs what is new, not what is there.
@@ -470,7 +427,8 @@ impl Chat {
     }
 
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
-    pub(super) fn submit(&mut self) -> Option<Request> {
+    /// With `steers` a run that goes on gets it before its next step.
+    pub(super) fn submit(&mut self, steers: bool) -> Option<Request> {
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
@@ -489,8 +447,13 @@ impl Chat {
             Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
         let prompt = self.draft.text.as_str();
-        (self.note.is_none() && !prompt.trim().is_empty())
-            .then(|| Request::Send(Command::Submit(prompt.into())))
+        let goes = matches!(self.session.turn(), Turn::Waiting | Turn::Running);
+        let command = if steers && goes {
+            Command::Steer(prompt.into())
+        } else {
+            Command::Submit(prompt.into())
+        };
+        (self.note.is_none() && !prompt.trim().is_empty()).then_some(Request::Send(command))
     }
 
     pub(crate) fn sent(&mut self) {

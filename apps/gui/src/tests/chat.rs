@@ -394,15 +394,53 @@ fn cp12_gui_reader_finds_no_way_back_to_the_newest_text() {
 #[test]
 fn cp12_gui_waiting_prompt_is_gone_from_the_window() {
     let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    let held = |follow_up| Event::QueueHeld {
+        steering: 0,
+        follow_up,
+    };
     ui.events([
         Event::Submit("테스트도 고쳐 줘".into()),
+        held(1),
         Event::PromptAnswered(PromptAnswer::Queued),
     ]);
-    assert!(ui.shows("다음 차례") && ui.shows("테스트도 고쳐 줘"));
+    assert!(ui.shows("대기 중 1개") && ui.shows("테스트도 고쳐 줘"));
     // Its turn has come, and it is part of the conversation.
-    ui.events([Event::UserMessage("테스트도 고쳐 줘".into())]);
-    assert!(!ui.shows("다음 차례"));
+    ui.events([held(0), Event::UserMessage("테스트도 고쳐 줘".into())]);
+    assert!(!ui.shows("대기 중 1개"));
     assert!(ui.shows("테스트도 고쳐 줘"));
+}
+
+#[test]
+fn cp12_gui_waiting_message_is_lost_or_steering_is_not_told_apart() {
+    let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    ui.click("textbox", "메시지");
+    ui.write("테스트도 고쳐 줘");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("테스트도 고쳐 줘".into())]);
+    ui.write("파서부터");
+    ui.click("button", "지금 방향 바꾸기");
+    assert_eq!(ui.sent(), [Command::Steer("파서부터".into())]);
+    ui.write("그리고 문서");
+    ui.chord(Key::Enter, COMMAND);
+    assert_eq!(ui.sent(), [Command::Steer("그리고 문서".into())]);
+
+    let queued = Event::PromptAnswered(PromptAnswer::Queued);
+    ui.events([
+        Event::Submit("테스트도 고쳐 줘".into()),
+        queued.clone(),
+        Event::Steer("파서부터".into()),
+        queued,
+    ]);
+    for shown in ["대기 중 2개", "이어서", "방향 바꾸기", "파서부터"] {
+        assert!(ui.shows(shown), "{shown}");
+    }
+    ui.write("쓰던 글");
+    ui.click("button", "대기 중인 메시지를 입력란으로 되돌리기");
+    assert_eq!(ui.sent(), [Command::Unqueue]);
+    ui.events([Event::Unqueue]);
+    assert!(!ui.shows("대기 중 2개"));
+    let back = "쓰던 글\n테스트도 고쳐 줘\n파서부터";
+    assert_eq!(ui.window.state.draft(), back);
 }
 
 #[test]

@@ -56,7 +56,7 @@ pub(crate) fn start(
                 commands.close();
                 let mut left = Vec::new();
                 while let Some(command) = commands.recv().await {
-                    if let Command::Submit(text) = command {
+                    if let Command::Submit(text) | Command::Steer(text) = command {
                         left.push(text);
                     }
                 }
@@ -158,18 +158,33 @@ impl Link {
         let stale = self.stale > 0;
         self.stale = self.stale.saturating_sub(1);
         match command {
-            Command::Submit(text) if text.len() > MAX_PROMPT => {
+            Command::Submit(text) | Command::Steer(text) if text.len() > MAX_PROMPT => {
                 self.tell(Update::Returned(text))?;
                 let limit = MAX_PROMPT >> 10;
                 self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"))
             }
-            Command::Submit(text) => {
+            command @ (Command::Submit(_) | Command::Steer(_)) => {
+                let steers = matches!(command, Command::Steer(_));
+                let (Command::Submit(text) | Command::Steer(text)) = command else {
+                    return Ok(());
+                };
                 let takes = |seat: &&mut Seat| seat.next.is_some() && !seat.connection.is_behind();
                 let Some(seat) = self.seat.as_mut().filter(takes) else {
                     return self.tell(Update::Returned(text));
                 };
                 seat.sent.push(text.clone());
-                seat.connection.send(&ToSession::Submit(text));
+                let message = if steers {
+                    ToSession::Steer(text)
+                } else {
+                    ToSession::Submit(text)
+                };
+                seat.connection.send(&message);
+                Ok(())
+            }
+            Command::Unqueue => {
+                if let Some(seat) = &mut self.seat {
+                    seat.connection.send(&ToSession::Unqueue);
+                }
                 Ok(())
             }
             Command::Abort(run) => {
@@ -303,7 +318,7 @@ impl Link {
                 seat.next = Some(first + events.len() as u64);
                 for event in &events {
                     match event {
-                        Event::Submit(text) => seat.answered(text),
+                        Event::Submit(text) | Event::Steer(text) => seat.answered(text),
                         Event::Abort if matches!(seat.asked, Some(ToSession::Abort(_))) => {
                             seat.asked = None;
                         }

@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::{Ask, Command};
-use piecrust_core::Event;
 use piecrust_core::status::Order;
+use piecrust_core::{Event, PromptAnswer};
 use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
@@ -343,4 +343,41 @@ fn cp13_key_of_an_overlay_answers_an_approval_or_types_something() {
             assert!(seen.insert(format!("{code:?} {modifiers:?}")), "{code:?}");
         }
     }
+}
+
+#[test]
+fn cp12_waiting_message_is_lost_or_steering_is_not_told_apart() {
+    let mut ui = Ui::after(80, 24, fixtures::stream_without_breaks(1));
+    ui.write("테스트도 고쳐 줘");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("테스트도 고쳐 줘"));
+    ui.write("파서부터");
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(ui.sent(), [Command::Steer("파서부터".into())]);
+    let queued = Event::PromptAnswered(PromptAnswer::Queued);
+    ui.events([
+        Event::Submit("테스트도 고쳐 줘".into()),
+        queued.clone(),
+        Event::Steer("파서부터".into()),
+        queued,
+    ]);
+    let screen = ui.screen();
+    assert!(
+        screen.contains("대기 · 이어서  테스트도 고쳐 줘"),
+        "{screen}"
+    );
+    assert!(screen.contains("대기 · 방향 바꾸기  파서부터"), "{screen}");
+    ui.write("/되돌리기");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Unqueue]);
+    ui.events([Event::Unqueue]);
+    let screen = ui.screen();
+    assert!(!screen.contains("대기 ·"), "{screen}");
+    assert!(screen.contains("▸ 테스트도 고쳐 줘"), "{screen}");
+
+    // Without a run there is nothing to steer.
+    let mut ui = Ui::new(80, 24);
+    ui.write("일");
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(ui.sent(), []);
 }

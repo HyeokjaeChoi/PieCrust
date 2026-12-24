@@ -125,6 +125,10 @@ pub enum ToSession {
     },
     /// The answer to [`ToUi::Ping`].
     Pong,
+    /// Like [`Submit`](Self::Submit), but a run that goes on gets it before its next step.
+    Steer(String),
+    /// Takes back what waits in the queue. The event names none of it: [`Session::queue`] had it.
+    Unqueue,
 }
 
 /// From the session process to a UI.

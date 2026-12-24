@@ -28,6 +28,11 @@ pub(super) struct Shown {
     pub(super) to: usize,
 }
 
+/// Whether a run goes on that a message can follow or steer.
+pub(super) fn goes_on(session: &Session) -> bool {
+    matches!(session.turn(), Turn::Waiting | Turn::Running)
+}
+
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(super) draft: Draft,
@@ -185,7 +190,10 @@ impl Chat {
             return reply;
         }
         if keys::ENTER.is(key) {
-            return self.submit(session);
+            return self.submit(session, false);
+        }
+        if keys::STEER.is(key) && goes_on(session) && self.has_draft() {
+            return self.submit(session, true);
         }
         if keys::OLDER.is(key) || keys::NEWER.is(key) {
             return Reply::redraw_if(self.recall(session, keys::OLDER.is(key)));
@@ -317,7 +325,7 @@ impl Chat {
         Some(Reply::redraw_if(next != picked))
     }
 
-    fn submit(&mut self, session: &Session) -> Reply {
+    fn submit(&mut self, session: &Session, steers: bool) -> Reply {
         if self.draft.text().trim().is_empty() {
             return Reply::Nothing;
         }
@@ -333,7 +341,12 @@ impl Chat {
                 Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
             }
             Turn::Idle | Turn::Waiting | Turn::Running => {
-                Reply::Send(Command::Submit(self.draft.text().to_owned()))
+                let prompt = self.draft.text().to_owned();
+                Reply::Send(if steers && goes_on(session) {
+                    Command::Steer(prompt)
+                } else {
+                    Command::Submit(prompt)
+                })
             }
             Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
             Turn::Ended => Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다"),

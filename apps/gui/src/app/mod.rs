@@ -425,7 +425,7 @@ impl App {
     }
 
     fn send(&mut self, command: Command, tx: &mut Tx) {
-        let prompt = matches!(command, Command::Submit(_));
+        let prompt = matches!(command, Command::Submit(_) | Command::Steer(_));
         let sent = match command {
             Command::Open(Open::Existing(id))
                 if self.desk.state() == State::Attached

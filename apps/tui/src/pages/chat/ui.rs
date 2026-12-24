@@ -3,7 +3,7 @@
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
 use piecrust_core::find::Words;
-use piecrust_core::{Item, Session, Sourced, ToolState, Turn};
+use piecrust_core::{Item, Session, Sourced, Text, ToolState, Turn};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -12,7 +12,7 @@ use ratatui::widgets::{Clear, Widget};
 
 use super::find::Find;
 use super::layout::{Part, Row};
-use super::model::{Chat, draft_width};
+use super::model::{Chat, draft_width, goes_on};
 use crate::shared::keys::Key;
 use crate::shared::text::{
     indent, mark, paint, paint_clipped, paint_path, paint_right, paint_rule, paint_wrapped, row,
@@ -62,7 +62,13 @@ impl Chat {
         if session.works() {
             hints.push(keys::ESCAPE);
         }
-        if self.has_draft() {
+        if self.has_draft() && goes_on(session) {
+            hints.extend([
+                keys::ENTER.to("이 작업 뒤에 이어서"),
+                keys::STEER,
+                keys::NEWLINE,
+            ]);
+        } else if self.has_draft() {
             hints.extend([keys::ENTER, keys::NEWLINE]);
         }
         hints.extend([keys::DIFF, keys::SESSIONS, keys::PICK, keys::PAGE_UP]);
@@ -82,7 +88,9 @@ impl Chat {
             shape.rows.len()
         };
         let input_rows = rows.min(most.into());
-        let above = usize::from(area.height).saturating_sub(input_rows + 1);
+        // What waits in the queue stands between the line and the input.
+        let waiting = queued(session, most.into());
+        let above = usize::from(area.height).saturating_sub(input_rows + 1 + waiting.len());
         let transcript = Rect {
             width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),
             ..area
@@ -99,7 +107,11 @@ impl Chat {
         self.draw_menu(buffer, space, session);
         self.draw_naming(buffer, space);
 
-        let input = |at| row(area, above + 1 + at);
+        for (at, line) in waiting.iter().enumerate() {
+            let place = indent(row(area, above + 1 + at), theme::INDENT);
+            paint_clipped(buffer, place, line, theme::QUIET);
+        }
+        let input = |at| row(area, above + 1 + waiting.len() + at);
         if let Some(find) = &self.find {
             draw_find(frame, input(0), find);
             return;
@@ -114,7 +126,9 @@ impl Chat {
             let hint = about.input.unwrap_or(match session.turn() {
                 Turn::Idle if !session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
                 Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
-                Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
+                Turn::Waiting | Turn::Running => {
+                    "Enter는 이 작업 뒤에 이어서, Tab은 지금 방향 바꾸기"
+                }
                 Turn::Stopping => "멈추는 중입니다",
                 Turn::Ended => "끝난 세션입니다. Ctrl+S에서 고르면 이어집니다",
             });
@@ -292,6 +306,36 @@ impl Chat {
             paint_wrapped(buffer, inner, 2, about.below, theme::QUIET);
         }
     }
+}
+
+/// A line for each message that waits, of at most `most`, and how to take them back.
+fn queued(session: &Session, most: usize) -> Vec<String> {
+    let waiting: Vec<_> = session.queue().waiting().collect();
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let shown = most.min(3);
+    let mut lines: Vec<String> = waiting
+        .iter()
+        .take(shown)
+        .map(|message| {
+            let how = if message.steers {
+                "방향 바꾸기"
+            } else {
+                "이어서"
+            };
+            let words = Text::new(&message.text);
+            let first = words.as_str().lines().next().unwrap_or_default();
+            format!("대기 · {how}  {first}")
+        })
+        .collect();
+    let more = waiting.len().saturating_sub(shown);
+    let more = (more > 0).then(|| format!("외 {more}개 · "));
+    lines.push(format!(
+        "{}/되돌리기: 대기 중인 글을 입력란으로",
+        more.unwrap_or_default()
+    ));
+    lines
 }
 
 /// Room for a list of so many rows below a line, at the end of `space`.

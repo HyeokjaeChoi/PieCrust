@@ -268,8 +268,16 @@ impl App {
                 let reported = matches!(event, Event::Reported(_));
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
+                let back = self.session.queue().returned_by(&event);
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
+                for message in &back {
+                    self.chat.returned(message);
+                }
+                if !back.is_empty() {
+                    self.tell(Told::Hint("대기 중이던 메시지를 입력란에 돌려놓았습니다"));
+                    self.changed = true;
+                }
                 match (was_busy, self.is_busy()) {
                     (false, true) => self.busy_since = Some(self.now),
                     // What was said is about the work that is over now.
@@ -701,7 +709,7 @@ impl App {
                 self.sent(sent);
             }
             Reply::Send(command) => {
-                let submits = matches!(command, Command::Submit(_));
+                let submits = matches!(command, Command::Submit(_) | Command::Steer(_));
                 if self.send(command) && submits {
                     self.chat.sent();
                     self.changed = true;

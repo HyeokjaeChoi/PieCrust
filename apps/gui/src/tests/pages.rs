@@ -64,7 +64,11 @@ fn cp16_gui_narrow_window_loses_the_folder_or_the_reasoning_effort() {
     ui.events(fixtures::status());
     // The name of the folder stays, and the effort moves to the menu of the model.
     assert!(ui.shows("work"), "{:?}", ui.names("button"));
-    assert!(!ui.names("button").iter().any(|name| name.starts_with("추론")));
+    assert!(
+        !ui.names("button")
+            .iter()
+            .any(|name| name.starts_with("추론"))
+    );
     ui.click("button", "모델, Claude Sonnet 4.6");
     ui.click("menuitemradio", "추론 높음");
     assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);

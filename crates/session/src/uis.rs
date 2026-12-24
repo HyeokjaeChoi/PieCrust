@@ -413,11 +413,16 @@ async fn converse(
                     }
                 }
                 ToSession::Pong => pong.notify_one(),
-                ToSession::Submit(text) => {
-                    let taken = if text.len() > MAX_PROMPT {
-                        Err(text)
-                    } else {
-                        handle.submit(text).await
+                ToSession::Unqueue => handle.unqueue().await,
+                message @ (ToSession::Submit(_) | ToSession::Steer(_)) => {
+                    let steers = matches!(message, ToSession::Steer(_));
+                    let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
+                        continue;
+                    };
+                    let taken = match () {
+                        () if text.len() > MAX_PROMPT => Err(text),
+                        () if steers => handle.steer(text).await,
+                        () => handle.submit(text).await,
                     };
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use piecrust_client::State;
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
+use piecrust_client::{Command, State};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::call::about;
@@ -11,10 +11,11 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent,
-    Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx,
-    arrives, boxed, button, col, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
-    paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FindBar, GrowthSpec,
+    Icon, Key, KeyEvent, Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP,
+    ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button, col, disclosure, el, floating, glyphs,
+    icon_button, label, lines, mark, paragraph, path, prose, row, swapping, tag, unfolding,
+    waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -563,31 +564,29 @@ fn first_line(text: &Text) -> &str {
 }
 
 fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Vec<El>) -> El {
-    let submit = move |state: &mut S, tx: &mut Tx| {
-        let seat = (port.get)(state).seat;
-        let instead = match seat.state {
-            _ if seat.opening => None,
-            State::Lost => Some(Request::Again),
-            State::OtherBuild => Some(Request::Restart),
-            _ => None,
-        };
-        // What was typed stays until there is a session to read it.
-        if let Some(request) = instead {
-            (port.ask)(state, request, tx);
-        } else if let Some(request) = (port.get_mut)(state).submit() {
-            (port.ask)(state, request, tx);
-        }
-    };
+    let submit = move |state: &mut S, tx: &mut Tx| send(state, port, false, tx);
     let active = commands(chat, k, port, layers).or_else(|| files(chat, k, port, layers));
     let get_mut = port.get_mut;
     let nothing = chat.draft.text.trim().is_empty();
+    let goes_on = matches!(chat.session.turn(), Turn::Waiting | Turn::Running);
     let button = if chat.is_busy() && nothing {
         swapping(&STOP, "작업 중단", false, k).on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::Stop, tx);
         })
     } else {
-        swapping(&ARROW_UP, "보내기", nothing, k).on_press(submit)
+        let name = if goes_on {
+            "이 작업 뒤에 이어서 보내기"
+        } else {
+            "보내기"
+        };
+        swapping(&ARROW_UP, name, nothing, k).on_press(submit)
     };
+    // Beside it while a run goes on: what is written can also reach the agent now.
+    let steer = (goes_on && !nothing).then(|| {
+        icon_button(k, &CORNER_DOWN_RIGHT, "지금 방향 바꾸기")
+            .on_press(move |state: &mut S, tx: &mut Tx| send(state, port, true, tx))
+            .build(k)
+    });
     let input = TextArea::new(&chat.draft)
         .label("메시지")
         .placeholder(match (chat.seat.state, chat.session.turn()) {
@@ -595,7 +594,9 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
             (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
             (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
-            (_, Turn::Waiting | Turn::Running) => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
+            (_, Turn::Waiting | Turn::Running) => {
+                "Enter는 이 작업 뒤에 이어서, ⌘Enter는 지금 방향 바꾸기"
+            }
             (_, Turn::Stopping) => "멈추는 중입니다",
             (_, Turn::Ended) => "끝난 세션입니다",
             (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
@@ -612,6 +613,11 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             if menu_key(state, port, key, tx) {
                 return true;
             }
+            // Without a run it sends, as Enter does.
+            if key.key == Key::Enter && key.mods.cmd && !(port.get)(state).draft.is_composing() {
+                send(state, port, true, tx);
+                return true;
+            }
             let chat = (port.get)(state);
             if key.key != Key::Escape {
                 return false;
@@ -624,8 +630,10 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             true
         })
         .trailing(
-            button
-                .build(k)
+            row()
+                .gap(S1)
+                .children(steer)
+                .child(button.build(k))
                 .my(-theme::BUTTON_REACH)
                 .mr(-theme::BUTTON_REACH),
         )
@@ -643,6 +651,22 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             .child(input)
             .child(status(chat, k, port, layers)),
     )
+}
+
+fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {
+    let seat = (port.get)(state).seat;
+    let instead = match seat.state {
+        _ if seat.opening => None,
+        State::Lost => Some(Request::Again),
+        State::OtherBuild => Some(Request::Restart),
+        _ => None,
+    };
+    // What was typed stays until there is a session to read it.
+    if let Some(request) = instead {
+        (port.ask)(state, request, tx);
+    } else if let Some(request) = (port.get_mut)(state).submit(steers) {
+        (port.ask)(state, request, tx);
+    }
 }
 
 /// The menu of the commands above the input, which keeps the keyboard. Returns the key of the row
@@ -844,26 +868,55 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         let next = "이어서 하면 에이전트가 이 대화에서 다시 시작합니다.";
         return Some(notice(k, "끝난 세션입니다", next, again("이어서 하기")));
     }
-    let mut waiting = chat.waiting();
-    let next = first_line(waiting.next()?).to_owned();
-    let more = match waiting.count() {
-        0 => String::new(),
-        more => format!("외 {more}개"),
-    };
-    Some(
+    queued(chat, k, port)
+}
+
+/// The messages that wait in the queue of the harness, and the way to take them back.
+fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    /// Named one by one. The rest are counted.
+    const SHOWN: usize = 3;
+    let waiting: Vec<_> = chat.session.queue().waiting().collect();
+    let more = waiting.len().saturating_sub(SHOWN);
+    let title = (!waiting.is_empty()).then(|| format!("대기 중 {}개", waiting.len()))?;
+    let back = icon_button(k, &UNDO, "대기 중인 메시지를 입력란으로 되돌리기").on_press(
+        move |state: &mut S, tx: &mut Tx| {
+            (port.ask)(state, Request::Send(Command::Unqueue), tx);
+            focus(tx);
+        },
+    );
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .child(tag(title, theme::SMALL, k.c.text_muted))
+        .child(el().grow(1.0))
+        .child(back.build(k));
+    let rows = waiting.iter().take(SHOWN).map(|message| {
+        let how = if message.steers {
+            "방향 바꾸기"
+        } else {
+            "이어서"
+        };
+        let words = Text::new(&message.text);
         row()
-            .key("next")
-            .role("note")
-            .label("다음 차례")
             .w_full()
             .gap(S2)
-            .px(S4)
-            .pb(S1)
             .center_y()
-            .child(tag("다음 차례", theme::SMALL, k.c.text_muted))
-            .child(label(next, theme::SMALL, k.c.text_base))
-            .child(tag(more, theme::SMALL, k.c.text_muted)),
-    )
+            .child(tag(how, theme::SMALL, k.c.text_muted))
+            .child(label(first_line(&words), theme::SMALL, k.c.text_base))
+    });
+    let more = (more > 0).then(|| tag(format!("외 {more}개"), theme::SMALL, k.c.text_muted));
+    let list = col()
+        .key("queue")
+        .role("note")
+        .label("대기 중")
+        .w_full()
+        .px(S4)
+        .pb(S1)
+        .child(head)
+        .children(rows)
+        .children(more);
+    Some(list)
 }
 
 /// Said by PieCrust, and what to do about it.

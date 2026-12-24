@@ -196,7 +196,8 @@ struct Process {
     /// What is left of the answer, last piece first.
     answer: Vec<String>,
     said: String,
-    queued: VecDeque<String>,
+    /// The flag says that it steers.
+    queued: VecDeque<(String, bool)>,
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
 }
@@ -264,8 +265,14 @@ impl Process {
                     "say" => {
                         self.event(Event::Announced(ANNOUNCED.into()))?;
                     }
-                    _ => self.submit(text)?,
+                    _ => self.submit(text, false)?,
                 },
+                Ok(Command::Steer(text)) => self.submit(text, true)?,
+                Ok(Command::Unqueue) => {
+                    self.event(Event::Unqueue)?;
+                    self.queued.clear();
+                    self.held()?;
+                }
                 Ok(Command::Abort(_)) => self.abort()?,
                 Ok(Command::Answer { id, answer, .. }) => {
                     let ending = match answer {
@@ -368,12 +375,32 @@ impl Process {
         self.attach(number, entry.workspace.as_str(), events)
     }
 
-    fn submit(&mut self, text: String) -> Sent {
-        if self.event(Event::Submit(text.clone()))?.is_empty() {
+    fn held(&mut self) -> Sent {
+        let steering = self.queued.iter().filter(|(_, steers)| *steers).count();
+        self.event(Event::QueueHeld {
+            steering: steering.try_into().unwrap_or(u32::MAX),
+            follow_up: (self.queued.len() - steering)
+                .try_into()
+                .unwrap_or(u32::MAX),
+        })?;
+        Ok(())
+    }
+
+    fn submit(&mut self, text: String, steers: bool) -> Sent {
+        let event = if steers {
+            Event::Steer(text.clone())
+        } else {
+            Event::Submit(text.clone())
+        };
+        if self.event(event)?.is_empty() {
             return Ok(());
         }
         if !self.answer.is_empty() {
-            self.queued.push_back(text);
+            // What steers is taken before what follows.
+            let after = self.queued.iter().filter(|(_, steers)| *steers).count();
+            let at = if steers { after } else { self.queued.len() };
+            self.queued.insert(at, (text, steers));
+            self.held()?;
             self.event(Event::PromptAnswered(PromptAnswer::Queued))?;
             return Ok(());
         }
@@ -409,7 +436,8 @@ impl Process {
                 blocks: vec![Block::Answer(said)],
                 end: MessageEnd::Complete,
             })?;
-            if let Some(next) = self.queued.pop_front() {
+            if let Some((next, _)) = self.queued.pop_front() {
+                self.held()?;
                 return self.answer_to(&next);
             }
             self.event(Event::RunSettled)?;

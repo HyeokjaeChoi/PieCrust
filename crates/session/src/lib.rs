@@ -147,7 +147,9 @@ pub const SILENCE: Duration = Duration::from_secs(60);
 
 enum Command {
     /// Hands the text back when the session cannot take it.
-    Submit(String, oneshot::Sender<Result<(), String>>),
+    /// The flag says to steer.
+    Submit(String, bool, oneshot::Sender<Result<(), String>>),
+    Unqueue,
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
@@ -176,13 +178,28 @@ impl Handle {
     /// Sends a prompt. When this returns, the session is no longer idle. While it is stopping or
     /// over, the text comes back.
     pub async fn submit(&self, text: String) -> Result<(), String> {
+        self.prompt(text, false).await
+    }
+
+    /// Like [`submit`](Self::submit), but a run that goes on gets it before its next step.
+    pub async fn steer(&self, text: String) -> Result<(), String> {
+        self.prompt(text, true).await
+    }
+
+    async fn prompt(&self, text: String, steers: bool) -> Result<(), String> {
         let (answer, answered) = oneshot::channel();
-        match self.commands.send(Command::Submit(text, answer)).await {
+        let command = Command::Submit(text, steers, answer);
+        match self.commands.send(command).await {
             // The loop answers every command that it took, so there is an answer.
             Ok(()) => answered.await.unwrap_or(Ok(())),
-            Err(mpsc::error::SendError(Command::Submit(text, _))) => Err(text),
+            Err(mpsc::error::SendError(Command::Submit(text, ..))) => Err(text),
             Err(_) => Ok(()),
         }
+    }
+
+    /// Takes back what waits in the queue.
+    pub async fn unqueue(&self) {
+        drop(self.commands.send(Command::Unqueue).await);
     }
 
     /// What waits for the user to approve it. A UI attaches to this, beside
@@ -417,7 +434,7 @@ impl Loop {
         // Prompts that were on their way go back to who wrote them.
         self.commands.close();
         while let Some(command) = self.commands.recv().await {
-            if let Command::Submit(text, answer) = command {
+            if let Command::Submit(text, _, answer) = command {
                 drop(answer.send(Err(text)));
             }
         }
@@ -572,10 +589,21 @@ impl Loop {
                     }
                     self.abort().await
                 }
-                Next::Command(Some(Command::Submit(text, answer))) => {
+                Next::Command(Some(Command::Unqueue)) => {
+                    if !self.has_room() {
+                        continue;
+                    }
+                    self.step(Event::Unqueue)
+                }
+                Next::Command(Some(Command::Submit(text, steers, answer))) => {
                     let takes = self.has_room() && self.session.borrow().takes_prompts();
                     let (told, answered) = if takes {
-                        (self.step(Event::Submit(text)), Ok(()))
+                        let event = if steers {
+                            Event::Steer(text)
+                        } else {
+                            Event::Submit(text)
+                        };
+                        (self.step(event), Ok(()))
                     } else {
                         (Vec::new(), Err(text))
                     };

@@ -1,6 +1,7 @@
 //! Every slash command, with its key. The help is written from it.
 
 use crossterm::event::KeyEvent;
+use piecrust_client::Command;
 
 use crate::app::help;
 use crate::pages::{diff, environment, files, git, model};
@@ -39,6 +40,12 @@ pub(crate) const MENU: &[Entry] = &[
         key: None,
         about: "이 대화에서 찾기. Ctrl+O 다음 /도 됩니다",
         does: Does::Go(Place::Find),
+    },
+    Entry {
+        names: ["되돌리기", "unqueue"],
+        key: None,
+        about: "대기 중인 메시지를 입력란으로 되돌리기",
+        does: Does::Send(|| Command::Unqueue),
     },
     help::ENTRY,
 ];

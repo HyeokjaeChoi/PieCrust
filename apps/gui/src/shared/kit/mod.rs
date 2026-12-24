@@ -18,6 +18,7 @@ pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF,
     FOLDERS, MORE, PULL_REQUEST, SHIELD, SIDEBAR, STOP, WARNING, WRITE,
 };
+pub(crate) use icons::{CORNER_DOWN_RIGHT, UNDO};
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,
     keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
