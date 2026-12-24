@@ -64,6 +64,8 @@ pub(crate) enum Request {
     Run(&'static str),
     /// Stop the run, if one goes on.
     Stop,
+    /// End one job inside, by its number.
+    StopJob(u32),
     /// Another session in the same folder.
     New,
     /// The session of the window again, after its link or itself has ended.
@@ -82,6 +84,10 @@ pub(crate) enum Request {
     Mention(String),
     /// This into the input, behind what is there. The user sends it or not.
     Write(&'static str),
+    /// Plan mode off, and this prompt to the model.
+    Proceed(&'static str),
+    /// Plan mode off, and this into the input for the user to change.
+    Edit(String),
     /// Back to the conversation.
     Leave,
     /// Answer the question on the screen.

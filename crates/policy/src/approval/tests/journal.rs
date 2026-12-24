@@ -167,7 +167,13 @@ fn cp03_push_is_listed_with_another_result_than_it_had() {
     let Action::Push(expected) = push("main") else {
         panic!("no push");
     };
-    assert!(found.iter().all(|one| one.push == expected));
+    assert!(found.iter().all(|one| one.action == expected));
+    let Action::HostCommand(expected) = command("test") else {
+        panic!("no command");
+    };
+    let found = recovery::commands(journal.as_bytes()).unwrap();
+    let listed: Vec<_> = found.iter().map(|one| (one.id, &one.action)).collect();
+    assert_eq!(listed, [(id(9), &expected)]);
     assert!(recovery::pushes(b"not a journal\nat all\n").is_err());
 }
 

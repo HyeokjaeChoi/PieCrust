@@ -6,6 +6,7 @@ mod commands;
 mod crash;
 mod hosts;
 mod mcp;
+mod plan;
 mod uis;
 
 use std::io::{Read, Write};

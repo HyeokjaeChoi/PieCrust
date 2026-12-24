@@ -11,10 +11,12 @@ use std::time::{Duration, SystemTime};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
+use piecrust_client::jobs::{self, Inside};
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
     State, Update,
 };
+use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
@@ -22,7 +24,8 @@ use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, Key, KeyEvent, MenuState, TextEdit, Tx, Window, speak_korean,
+    AppSpec, FAMILIES, FONTS, FileDialogOptions, Key, KeyEvent, MenuState, TextEdit, Tx, Window,
+    speak_korean,
 };
 use crate::shared::{Port, Request, Seat};
 
@@ -181,6 +184,7 @@ impl App {
             });
         }
         changed |= self.beside.follow();
+        changed |= panels::tick(self, now, tx);
         self.chat.tick(now, tx) || changed
     }
 
@@ -231,7 +235,7 @@ impl App {
                 if !matches!(event, Event::BlockGrew { .. } | Event::ToolOutput { .. }) {
                     tx.animated();
                 }
-                self.chat.apply(event);
+                self.apply(event);
                 let ended = self.chat.turn() == Turn::Ended;
                 // Another window has ended it.
                 if ended && matches!(self.dialog, Some(Dialog::Ask(Question::End))) {
@@ -247,6 +251,10 @@ impl App {
                     self.read_again();
                 }
             }
+            // Nobody wrote it, so it does not go into the input.
+            Update::Returned(prompt) if jobs::stops(&prompt) => {
+                self.chat.say(jobs::NOT_STOPPED);
+            }
             Update::Returned(prompt) => {
                 self.chat.returned(&prompt);
                 self.chat.tell(Text::new(
@@ -260,6 +268,10 @@ impl App {
                 // What was approved may have changed it, too.
                 if matches!(event, Decision::Ended { .. }) {
                     self.read_again();
+                }
+                // A host command starts with the yes.
+                if matches!(event, Decision::Approved(_)) {
+                    self.look(Ask::Commands);
                 }
                 let was_open = self.approval.is_open();
                 // Whoever writes goes on writing, and opens it from the row below.
@@ -284,13 +296,43 @@ impl App {
         }
     }
 
+    /// Takes the event in, and says so if it tells that a job inside has ended.
+    fn apply(&mut self, event: Event) {
+        let of_jobs = matches!(
+            &event,
+            Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE
+        );
+        let before = of_jobs.then(|| Inside::read(self.chat.session()));
+        self.chat.apply(event);
+        if let Some(Ok(before)) = before
+            && let Ok(after) = Inside::read(self.chat.session())
+            && after.ended_since(&before)
+        {
+            self.chat.say(jobs::ENDED);
+        }
+    }
+
+    /// The extension takes the prompt, so it is no message of the conversation, and what is in the
+    /// input stays there.
+    fn stop_job(&mut self, id: u32) {
+        // The session would drop it without a word.
+        if !self.chat.session().takes_prompts() {
+            self.chat.say(jobs::NOT_STOPPED);
+        } else if let Err(why) = self.desk.send(Command::Submit(jobs::stop(id))) {
+            self.chat.say(why);
+        }
+    }
+
     fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
         self.approval.forget();
         self.chat.attach(workspace, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         self.beside = Beside::default();
-        if let Some(panel) = self.layout.right() {
+        // A host command may run already, and the icon of the jobs has to count it.
+        if self.chat.turn() == Turn::Running {
+            self.read_again();
+        } else if let Some(panel) = self.layout.right() {
             (panel.read)(self);
         }
         self.dialog = None;
@@ -358,6 +400,8 @@ impl App {
             Request::Send(command) => self.send(command, tx),
             Request::Run(name) => self.run(name, tx),
             Request::Stop => self.stop(),
+            Request::StopJob(id) => self.stop_job(id),
+            Request::New if self.desk.folder().is_none() => self.pick_folder(tx),
             Request::New => {
                 let sent = self.desk.open_new();
                 self.sent(sent);
@@ -389,6 +433,22 @@ impl App {
                 self.go_back(tx);
                 chat::focus(tx);
             }
+            Request::Proceed(prompt) => {
+                self.send(Command::Order(Order::Plan(false)), tx);
+                // Not `send`: what is in the input stays.
+                let sent = self.desk.send(Command::Submit(prompt.into()));
+                self.sent(sent);
+            }
+            Request::Edit(prompt) => {
+                let sent = self.desk.order(self.chat.session(), Order::Plan(false));
+                if self.sent(sent) {
+                    self.chat.returned(&prompt);
+                    self.go_back(tx);
+                    chat::focus(tx);
+                    self.chat
+                        .say("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
+                }
+            }
             Request::Leave => {
                 if !self.go_back(tx) {
                     chat::focus(tx);
@@ -408,6 +468,24 @@ impl App {
             }
         }
         self.follow_desk();
+    }
+
+    /// A new session in a folder that the user picks. An app that was started from Finder is in
+    /// none.
+    fn pick_folder(&mut self, tx: &mut Tx) {
+        let mut options = FileDialogOptions::new().confirm_label("이 폴더에서 시작");
+        options.message = Some("에이전트가 일할 폴더를 고르세요".to_owned());
+        tx.open_folder(options, |app: &mut App, picked, _| match picked {
+            Ok(Some(folder)) => {
+                let sent = app.desk.open(Open::New(folder));
+                app.sent(sent);
+                app.follow_desk();
+            }
+            Ok(None) => {}
+            Err(problem) => app.chat.tell(Text::new(&format!(
+                "폴더를 고를 창을 열지 못했습니다: {problem}"
+            ))),
+        });
     }
 
     /// Returns whether the answer is on its way.

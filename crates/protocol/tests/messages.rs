@@ -13,6 +13,8 @@ use piecrust_core::{
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
@@ -67,7 +69,9 @@ fn events() -> Vec<Event> {
             Event::Submit(_) => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
-            Event::Ordered(Order::Compact) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
+            Event::Ordered(Order::Plan(_)) => Event::Ordered(Order::RefusePlan),
+            Event::Ordered(Order::RefusePlan) => Event::PromptAnswered(PromptAnswer::Started),
             Event::PromptAnswered(PromptAnswer::Started) => {
                 Event::PromptAnswered(PromptAnswer::Queued)
             }
@@ -566,6 +570,30 @@ fn git() -> Git {
     }
 }
 
+/// Every state of a command. The match has no wildcard, as above.
+fn commands() -> Commands {
+    let (mut commands, mut state) = (Vec::new(), Some(State::Running));
+    while let Some(now) = state {
+        state = match now {
+            State::Running => Some(State::Exited(3)),
+            State::Exited(_) => Some(State::Killed(9)),
+            State::Killed(_) => Some(State::Stopped),
+            State::Stopped => Some(State::NotStarted),
+            State::NotStarted => Some(State::Failed),
+            State::Failed => Some(State::Unknown),
+            State::Unknown => None,
+        };
+        commands.push(Job {
+            command: Text::new("/bin/docker ps"),
+            state: now,
+            since: Some(1_766_500_000),
+            until: (now != State::Running).then_some(1_766_500_007),
+            output: Text::new("가\n"),
+        });
+    }
+    Commands { commands, more: 1 }
+}
+
 fn hello() -> Hello {
     Hello {
         protocol: 7,
@@ -584,6 +612,26 @@ fn lines<T: Serialize>(messages: &[T]) -> serde_json::Result<String> {
 
 fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
     lines.lines().map(serde_json::from_str).collect()
+}
+
+fn instructions() -> Instructions {
+    let file = |origin, change| Instruction {
+        origin,
+        name: Text::new("AGENTS.md"),
+        text: Text::new("가\n"),
+        cut: Some(Text::new("c")),
+        change,
+    };
+    Instructions {
+        own: Text::new("o"),
+        files: vec![
+            file(Origin::User, Since::Same),
+            file(Origin::User, Since::New),
+            file(Origin::Folder, Since::Changed(Text::new("+ 가\n"))),
+            file(Origin::Folder, Since::Gone),
+        ],
+        left_out: vec![Text::new("l")],
+    }
 }
 
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
@@ -612,6 +660,8 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
         ToSession::Ask(Ask::Mcp),
+        ToSession::Ask(Ask::Instructions),
+        ToSession::Ask(Ask::Commands),
     ];
     let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
@@ -653,6 +703,13 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(Ask::Git));
     to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
     to_ui.push(failed(Ask::Mcp));
+    to_ui.push(found(
+        Ask::Instructions,
+        Found::Instructions(Ok(Box::new(instructions()))),
+    ));
+    to_ui.push(failed(Ask::Instructions));
+    to_ui.push(found(Ask::Commands, Found::Commands(Ok(commands()))));
+    to_ui.push(failed(Ask::Commands));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -660,6 +717,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
+            ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -671,6 +729,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
+                Found::Instructions(_) | Found::Commands(_) => {}
             },
         }
     }
@@ -903,6 +962,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::PromptAnswered(PromptAnswer::Queued)),
         hostile_text().prop_map(Event::Notice),
         Just(Event::Ordered(Order::Compact)),
+        any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),

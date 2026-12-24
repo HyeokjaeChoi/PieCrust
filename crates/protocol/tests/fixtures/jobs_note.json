@@ -1,0 +1,68 @@
+[
+ {
+  "id": 6,
+  "command": "npm run watch",
+  "state": "Running",
+  "since": 5,
+  "until": null,
+  "output": [
+   "up"
+  ]
+ },
+ {
+  "id": 5,
+  "command": "x",
+  "state": "Unknown",
+  "since": 5,
+  "until": 5,
+  "output": [
+   ""
+  ]
+ },
+ {
+  "id": 4,
+  "command": "x",
+  "state": "NotStarted",
+  "since": 5,
+  "until": 5,
+  "output": [
+   ""
+  ]
+ },
+ {
+  "id": 3,
+  "command": "x",
+  "state": "Stopped",
+  "since": 5,
+  "until": 5,
+  "output": [
+   ""
+  ]
+ },
+ {
+  "id": 2,
+  "command": "a\u2028b",
+  "state": {
+   "Killed": 9
+  },
+  "since": 5,
+  "until": 5,
+  "output": [
+   ""
+  ]
+ },
+ {
+  "id": 1,
+  "command": "npm test",
+  "state": {
+   "Exited": 1
+  },
+  "since": 5,
+  "until": 70,
+  "output": [
+   "a",
+   "red",
+   "99%"
+  ]
+ }
+]

@@ -884,7 +884,18 @@ dependencies = [
  "piecrust-testkit",
  "rune",
  "rune-kit",
+ "rune-markdown",
  "serde_json",
+]
+
+[[package]]
+name = "piecrust-headless"
+version = "0.0.0"
+dependencies = [
+ "piecrust-client",
+ "piecrust-core",
+ "serde_json",
+ "signal-hook",
 ]
 
 [[package]]
@@ -983,6 +994,7 @@ dependencies = [
  "crossterm",
  "piecrust-client",
  "piecrust-core",
+ "piecrust-headless",
  "piecrust-testkit",
  "proptest",
  "ratatui",

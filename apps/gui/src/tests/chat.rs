@@ -1,3 +1,4 @@
+use piecrust_core::Block;
 use piecrust_core::status::Order;
 
 use super::*;
@@ -90,7 +91,7 @@ fn cp12_gui_new_text_pulls_the_reader_away() {
     let in_sight = |ui: &Ui| -> Vec<(String, f32)> {
         let elements = ui.window.elements().into_iter();
         elements
-            .filter_map(|element| Some((element.text?, element.rect[1])))
+            .filter_map(|element| Some((element.text?.replace('\u{2060}', ""), element.rect[1])))
             .filter(|(text, y)| text.contains("한글과 English") && (0.0..ui.size.1).contains(y))
             .collect()
     };
@@ -148,11 +149,16 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "바뀐 내용",
         "파일",
         "브랜치",
+        "작업",
+        "할 일",
+        "지침과 기억",
         "MCP 서버",
         "실행 환경",
         "모델",
         "대화 압축",
+        "계획",
         "새 세션",
+        "다른 폴더에서 새 세션",
         "세션 끝내기",
         "대화에서 찾기",
         "도움말과 단축키",
@@ -190,7 +196,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
     ui.write("/");
-    for _ in 0..5 {
+    for _ in 0..8 {
         ui.press(Key::Down);
     }
     ui.press(Key::Enter);
@@ -242,7 +248,11 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     ui.click("button", "보내기");
     assert_eq!(
         ui.sent(),
-        [Command::Ask(Ask::Changes), Command::Submit("둘".into())]
+        [
+            Command::Ask(Ask::Changes),
+            Command::Ask(Ask::Commands),
+            Command::Submit("둘".into())
+        ]
     );
 
     // Nobody takes the commands out.
@@ -278,10 +288,11 @@ fn cp12_gui_work_cannot_be_stopped() {
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.events(fixtures::stream_without_breaks(3));
     ui.click("button", "작업 중단");
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(1)]);
+    let looks = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    assert_eq!(ui.sent(), [&looks[..], &[Command::Abort(1)]].concat());
     // Nothing runs, so there is nothing to stop. An abort would end what earlier runs left.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), looks);
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
     assert!(ui.shows("멈출 작업이 없습니다"));
@@ -316,7 +327,7 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
         element
             .text
             .as_deref()
-            .is_some_and(|text| text.contains("남긴 것입니다."))
+            .is_some_and(|text| text.replace('\u{2060}', "").contains("남긴 것입니다."))
     });
     let [x, y, _, _] = answer.unwrap().rect;
     ui.window.pointer_move(x + 4.0, y + 8.0);
@@ -332,6 +343,34 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
          원인은 split('\\n')이 Windows 줄바꿈의 \\r을 남긴 것입니다.\n\n\
          src/parser.rs에서 lines()로 바꿨고, 이제 테스트 셋이 모두 통과합니다."
     );
+}
+
+#[test]
+fn cp12_gui_copy_of_a_korean_answer_is_not_what_was_written() {
+    let answer = "저장소의 `parser`를 고쳤고 **테스트**도 통과합니다.";
+    let mut ui = Ui::after(USUAL, fixtures::message(&[Block::Answer(answer.into())]));
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let drawn = ui.window.elements().into_iter().find(|element| {
+        let text = element.text.as_deref();
+        text.is_some_and(|text| text.contains('\u{2060}'))
+    });
+    // The joiners that keep the words whole are in what is drawn.
+    let [x, y, _, _] = drawn.expect("an answer with joiners").rect;
+    ui.window.pointer_move(x + 4.0, y + 8.0);
+    ui.window.pointer_down(x + 4.0, y + 8.0);
+    ui.window.pointer_up(x + 4.0, y + 8.0);
+    ui.settle();
+    ui.chord(Key::Command('a'), COMMAND);
+    ui.chord(Key::Command('c'), COMMAND);
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "저장소의 parser를 고쳤고 테스트도 통과합니다."
+    );
+    // What is looked for is still found.
+    ui.chord(Key::Command('f'), COMMAND);
+    ui.write("통과합니다");
+    assert!(ui.shows("1개 중 1번째"), "{:?}", ui.texts());
 }
 
 #[test]

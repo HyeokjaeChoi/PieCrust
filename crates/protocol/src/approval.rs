@@ -137,21 +137,25 @@ impl What {
             Self::Command {
                 program, arguments, ..
             } => {
-                // With its borders, as in a question.
-                let whole = arguments.iter().fold(program.clone(), |whole, one| {
-                    let plain = !one.is_empty() && !one.contains([' ', '\n', '"', '\'', '\\']);
-                    if plain {
-                        format!("{whole} {one}")
-                    } else {
-                        format!("{whole} {one:?}")
-                    }
-                });
+                let whole = command_line(program, arguments);
                 let short: String = whole.chars().take(SHORT).collect();
                 let cut = if short.len() < whole.len() { "…" } else { "" };
                 format!("호스트 명령 · {short}{cut}")
             }
         }
     }
+}
+
+/// A command in one line, with the borders of its arguments as in a question.
+pub fn command_line(program: &str, arguments: &[String]) -> String {
+    arguments.iter().fold(program.to_owned(), |whole, one| {
+        let plain = !one.is_empty() && !one.contains([' ', '\n', '"', '\'', '\\']);
+        if plain {
+            format!("{whole} {one}")
+        } else {
+            format!("{whole} {one:?}")
+        }
+    })
 }
 
 /// Where a host command runs.

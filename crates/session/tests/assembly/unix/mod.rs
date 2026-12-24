@@ -14,7 +14,9 @@ mod files;
 mod fixture;
 mod git;
 mod git_panel;
+mod guidance;
 mod host_command;
+mod jobs;
 mod kept;
 mod mcp;
 mod mcp_remote;
@@ -85,6 +87,10 @@ tests! {
         cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
+    guidance:
+        cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one
+        cp12_instructions_shown_are_not_those_that_the_model_got
+        cp19_agent_changes_a_file_while_the_session_only_plans;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
@@ -175,6 +181,11 @@ tests! {
         cp14_command_runs_without_a_yes_or_with_more_than_was_shown
         cp14_empty_directory_lies_beside_the_policy
         cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen;
+    jobs:
+        cp08_abort_ends_a_job_of_an_earlier_run_or_spares_its_own
+        cp08_job_outlives_a_killed_session_process_or_starts_again
+        cp08_stop_of_a_job_leaves_a_process_or_ends_another_job
+        cp12_output_or_exit_status_of_a_job_is_lost;
     kept:
         cp04_deleted_session_takes_more_along_than_the_user_was_told
         cp04_deletion_follows_a_link_out_of_the_session
@@ -193,6 +204,7 @@ tests! {
         cp04_nobody_hears_about_large_files_or_again_and_again
         cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back;
     cp11:
+        cp11_ui_is_not_told_how_to_store_the_missing_key
         cp11_ui_that_attaches_during_a_turn_shows_another_state
         cp11_two_uis_start_two_processes_for_one_session
         cp11_ui_that_comes_while_the_session_ends_finds_none

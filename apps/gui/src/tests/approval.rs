@@ -164,7 +164,8 @@ fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
         .unwrap();
     ui.asks(&host);
     ui.quickly("이 세션 동안 허용");
-    assert_eq!(ui.sent(), []);
+    // The yes may have started a command, so the panel of the jobs asks.
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
     ui.quickly(REFUSE);
     assert_eq!(ui.sent(), [answer(&host, Answer::Deny)]);
 

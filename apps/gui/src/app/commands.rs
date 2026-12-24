@@ -31,9 +31,22 @@ const COMMANDS: &[Entry] = &[
         does: |app, tx| app.ask(Request::Send(Command::Order(Order::Compact)), tx),
     },
     Entry {
+        names: ["계획", "plan"],
+        key: None,
+        does: |app, tx| {
+            let plans = !app.chat.session().plans();
+            app.ask(Request::Send(Command::Order(Order::Plan(plans))), tx);
+        },
+    },
+    Entry {
         names: ["새 세션", "new"],
         key: Some(NEW),
         does: |app, tx| app.ask(Request::New, tx),
+    },
+    Entry {
+        names: ["다른 폴더에서 새 세션", "folder"],
+        key: None,
+        does: |app, tx| app.pick_folder(tx),
     },
     Entry {
         names: ["세션 끝내기", "end"],

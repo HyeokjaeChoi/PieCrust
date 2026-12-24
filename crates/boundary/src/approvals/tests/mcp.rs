@@ -396,3 +396,37 @@ async fn cp20_allowed_mcp_calls_have_no_end() {
     running.line().await;
     assert!(answer(tool).await.contains(NOT_TOLD));
 }
+
+/// Nor does one go out that the user has allowed by name: PieCrust cannot know that it only reads.
+#[tokio::test]
+async fn cp19_mcp_call_is_asked_about_while_the_session_only_plans() {
+    let host = Host::new("mcp-plan");
+    let mut running = host.session().await;
+    let approvals = running.session.approvals.clone();
+    approvals.prompted().await;
+    // One waits for the user, and one for its line in the conversation.
+    let waits = call(&running, "linear", ASKED);
+    let question = asked(&mut running.ui).await;
+    let untold = call(&running, "linear", ALLOWED);
+    let line = running.line().await;
+    approvals.plan(true).await;
+    line.kept.send(()).ok();
+    running.approve(&question).await;
+    assert_eq!(ended(&mut running.ui).await, Ending::Aborted);
+    assert!(answer(waits).await.contains(STOPPED));
+    assert!(answer(untold).await.contains(PLANS));
+
+    for (server, what) in [("linear", ASKED), ("linear", ALLOWED), ("open", ASKED)] {
+        let said = answer(call(&running, server, what)).await;
+        assert!(said.contains(PLANS), "{said}");
+    }
+    assert_eq!(heard(&mut running.ui, &approvals).await, []);
+    assert!(running.unasked.try_recv().is_err());
+    assert_eq!(host.sent(), 0);
+
+    approvals.plan(false).await;
+    host.go.send(Fate::Answered).unwrap();
+    let goes = call(&running, "linear", ALLOWED);
+    running.line().await.kept.send(()).unwrap();
+    assert!(answer(goes).await.contains("done: get_issue"));
+}

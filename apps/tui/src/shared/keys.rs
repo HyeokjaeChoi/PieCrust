@@ -2,7 +2,8 @@
 //! that it compares keys with, so the two cannot drift apart.
 //!
 //! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`. `?`,
-//! `[` and `]` are the same in both. Raw mode turns off the terminal's own meaning of Ctrl+S.
+//! `[` and `]` are the same in both, and the one letter, `x` on the page of jobs, is bound with its
+//! `ㅌ` too. Raw mode turns off the terminal's own meaning of Ctrl+S.
 //!
 //! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval and must not agree to anything elsewhere.
 
@@ -122,6 +123,13 @@ pub(crate) const PREVIOUS_FILE: Key = key(
 );
 pub(crate) const NEXT_HUNK: Key = key("]", "다음 묶음", &[(KeyCode::Char(']'), NONE)]);
 pub(crate) const PREVIOUS_HUNK: Key = key("[", "이전 묶음", &[(KeyCode::Char('['), NONE)]);
+
+/// On a job that runs. With a Korean input source the same key types `ㅌ`.
+pub(crate) const STOP_JOB: Key = key(
+    "x",
+    "멈추기",
+    &[(KeyCode::Char('x'), NONE), (KeyCode::Char('ㅌ'), NONE)],
+);
 
 pub(crate) const BACKSPACE: Key = key(
     "Backspace",

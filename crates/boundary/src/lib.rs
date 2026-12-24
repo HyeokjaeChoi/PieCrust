@@ -82,6 +82,8 @@ mod files;
 pub mod host_command;
 #[cfg(unix)]
 pub mod index;
+#[cfg(unix)]
+mod instructions;
 pub mod journal;
 #[cfg(unix)]
 pub mod kept;
@@ -124,6 +126,8 @@ pub use piecrust_proxy::{GitToken, McpToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+pub use versions::node_version;
 
 #[cfg(unix)]
 pub use start::{Started, git_token, harden, llm_key, mcp_token, start};
@@ -145,6 +149,9 @@ pub struct Start {
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file. A push that waits lies here too, in a file without a name.
     /// Made if it is not there.
     pub state_dir: PathBuf,
+    /// The instructions of the user for every session, a file outside every workspace. No file is
+    /// none.
+    pub instructions: PathBuf,
     /// The [`journal`] of this session's approvals, one file for each session. Made if it is not
     /// there. The session does not start if something inside could reach its directory.
     pub journal: PathBuf,

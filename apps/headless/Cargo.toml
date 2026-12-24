@@ -1,0 +1,19 @@
+[package]
+name = "piecrust-headless"
+description = "One prompt without a screen: `piecrust -p`"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+piecrust-client = { path = "../../crates/client", version = "0.0.0" }
+piecrust-core = { path = "../../crates/core", version = "0.0.0" }
+serde_json = "1.0.157"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3.18"
+
+[lints]
+workspace = true

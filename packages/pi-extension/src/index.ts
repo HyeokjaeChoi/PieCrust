@@ -1,7 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { hostCommand } from "./features/host-command/index.ts";
+import { jobs } from "./features/jobs/index.ts";
 import { mcpTools } from "./features/mcp-tools/index.ts";
+import { plan } from "./features/plan/index.ts";
+import { todo } from "./features/todo/index.ts";
 
 /**
  * What PieCrust adds to pi. It runs in the sandbox beside code that nobody trusts, so it decides
@@ -16,4 +19,7 @@ import { mcpTools } from "./features/mcp-tools/index.ts";
 export default async function piecrust(pi: ExtensionAPI): Promise<void> {
   hostCommand(pi);
   await mcpTools(pi);
+  plan(pi);
+  todo(pi);
+  jobs(pi);
 }

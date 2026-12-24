@@ -1,0 +1,253 @@
+//! `piecrust -p` as a script starts it, with the real session process, the real sandbox and the
+//! real pi. Only the home, the key and the model are made up.
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::disallowed_methods,
+    reason = "clippy exempts test functions, but not the helpers they share. The test is the \
+              script around the program"
+)]
+
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use piecrust_client::{Command as Ask, Open, Update, connect};
+use piecrust_core::Event;
+use piecrust_core::status::Order;
+use piecrust_testkit::{Block, RealHome, Reply, Shell};
+use serde_json::Value;
+
+type Tried = Result<(), Box<dyn Error>>;
+
+/// No test waits longer for anything.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+fn bash(command: &str) -> Reply {
+    let input = format!("{{\"command\":\"{command}\"}}");
+    Reply::Message(vec![Block::tool("bash", input)])
+}
+
+fn says(words: &'static str) -> Reply {
+    Reply::Message(vec![Block::Text(words)])
+}
+
+/// `piecrust` with these arguments, in the workspace, with this on stdin.
+fn start(home: &RealHome, arguments: &[&str], input: &str) -> std::io::Result<Child> {
+    let mut child = Command::new(home.product("piecrust")?)
+        .args(arguments)
+        .current_dir(home.workspace())
+        .env("HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().unwrap().write_all(input.as_bytes())?;
+    Ok(child)
+}
+
+/// Exit code, stdout and stderr, once it has ended by itself.
+fn ended(mut child: Child) -> std::io::Result<(i32, String, String)> {
+    until("the run ends", || child.try_wait().unwrap().is_some());
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = child.wait_with_output()?;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Ok((status.code().unwrap_or(-1), text(stdout), text(stderr)))
+}
+
+fn run(home: &RealHome, arguments: &[&str]) -> std::io::Result<(i32, String, String)> {
+    ended(start(home, arguments, "")?)
+}
+
+fn until(what: &str, mut holds: impl FnMut() -> bool) {
+    let until = Instant::now() + PATIENCE;
+    while !holds() {
+        assert!(Instant::now() < until, "{what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether a process with this in its command line runs.
+fn runs(what: &str) -> bool {
+    let found = Command::new("/usr/bin/pgrep")
+        .args(["-f", what])
+        .stdout(Stdio::null())
+        .status();
+    found.unwrap().success()
+}
+
+fn events(out: &str) -> Vec<Value> {
+    out.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn cp12_headless_run_does_not_give_the_answer_or_go_on_with_the_conversation() -> Tried {
+    let home = RealHome::new([
+        says("첫 답\u{1b}[31m\t끝"),
+        says("이어서 한 답"),
+        says("\u{9b}31m셋째 답"),
+        says("화면의 답\u{1b}[31m"),
+    ])?;
+    let Some(home) = home else { return Ok(()) };
+    // In a pipe the answer is what the model wrote, and nothing else is on stdout.
+    let (code, out, err) = run(&home, &["-p", "첫째 질문"])?;
+    assert_eq!((code, out.as_str()), (0, "첫 답\u{1b}[31m\t끝\n"), "{err}");
+    // At once again: the process of the first run may still be on its way out.
+    let (code, out, err) = ended(start(&home, &["-p", "--continue"], "둘째 질문")?)?;
+    assert_eq!((code, out.as_str()), (0, "이어서 한 답\n"), "{err}");
+    let asked = home.model.requests().pop().unwrap().body.to_string();
+    assert!(
+        asked.contains("첫째 질문") && asked.contains("둘째 질문"),
+        "{asked}"
+    );
+    // One event on each line, and the strings are safe to print.
+    let (code, out, err) = run(&home, &["--json", "-p", "셋째 질문"])?;
+    assert_eq!(code, 0, "{out}{err}");
+    let all = events(&out);
+    assert_eq!(all.first().unwrap()["type"], "start");
+    assert_eq!(all.first().unwrap()["format"], 1);
+    let end = all.last().unwrap();
+    assert_eq!(
+        (&end["type"], &end["status"]),
+        (&"end".into(), &"done".into())
+    );
+    let answer = end["answer"].as_str().unwrap();
+    assert!(
+        answer.ends_with("31m셋째 답") && !answer.contains('\u{9b}'),
+        "{answer:?}"
+    );
+    assert!(all.iter().any(|event| event["type"] == "text"), "{out}");
+    // On a terminal no control sequence of the model reaches it.
+    let program = home.product("piecrust")?;
+    let environment = [("HOME", home.path().as_os_str())];
+    let mut shell = Shell::run(&program, &["-p", "x"], &home.workspace(), &environment);
+    shell.until_shows("화면의 답␛[31m");
+    let (status, raw) = shell.ended();
+    assert_eq!(status, "0");
+    assert!(!String::from_utf8_lossy(&raw).contains("\u{1b}[31m"));
+    // A session that cannot start again ends the run, and does not leave it waiting.
+    fs::write(home.path().join("bin/piecrust-inside"), "broken")?;
+    let (code, out, err) = run(&home, &["-p", "x", "--continue", "--timeout", "90s"])?;
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    Ok(())
+}
+
+#[test]
+fn cp02_headless_run_carries_out_what_nobody_approved() -> Tried {
+    let home = RealHome::new([
+        bash("git commit -q --allow-empty -m next && git push origin main 2>&1"),
+        says("push는 거절됐습니다"),
+    ])?;
+    let Some(home) = home else { return Ok(()) };
+    let _github = home.on_github()?;
+    let [old, _] = home.main()?;
+    let (code, out, err) = run(&home, &["-p", "push해 줘", "--json"])?;
+    assert_eq!(code, 3, "{out}{err}");
+    let all = events(&out);
+    let refused = all.iter().find(|event| event["type"] == "refused").unwrap();
+    assert_eq!(refused["kind"], "push");
+    let end = all.last().unwrap();
+    assert_eq!(end["status"], "refused");
+    assert_eq!(end["refused"][0], refused["what"]);
+    let [server, new] = home.main()?;
+    assert_eq!(server, old, "nobody said yes");
+    assert_ne!(new, old, "what the sandbox may do is done");
+    Ok(())
+}
+
+#[test]
+fn cp08_headless_run_that_is_stopped_leaves_something_running() -> Tried {
+    let home = RealHome::new([bash("touch running; sleep 6173")])?;
+    let Some(home) = home else { return Ok(()) };
+    let session = home
+        .path()
+        .join("bin/piecrust-session")
+        .display()
+        .to_string();
+    let child = start(&home, &["-p", "오래 걸리는 일"], "")?;
+    until("the command runs", || {
+        home.workspace().join("running").exists()
+    });
+    // Two runs do not share a conversation that is under way.
+    let (code, _, err) = run(&home, &["-p", "끼어들기", "--continue"])?;
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("지금 열려 있습니다"), "{err}");
+    let interrupted = Command::new("/bin/kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()?;
+    assert!(interrupted.success());
+    let (code, out, err) = ended(child)?;
+    assert_eq!((code, out.as_str()), (130, ""), "{err}");
+    until("the session process is gone", || !runs(&session));
+    assert!(!runs("sleep 6173"));
+    Ok(())
+}
+
+#[test]
+fn cp08_headless_run_goes_on_past_its_limit_of_time_or_cost() -> Tried {
+    let home = RealHome::new([bash("true"), Reply::Hang(Vec::new()), bash("sleep 6174")])?;
+    let Some(home) = home else { return Ok(()) };
+    let (code, out, err) = run(&home, &["-p", "x", "--max-cost", "0"])?;
+    assert_eq!((code, out.as_str()), (4, ""), "{err}");
+    assert!(err.contains("비용 한도"), "{err}");
+    let (code, out, err) = run(&home, &["-p", "y", "--timeout", "20s", "--json"])?;
+    assert_eq!(code, 4, "{out}{err}");
+    assert_eq!(events(&out).last().unwrap()["status"], "limit");
+    until("nothing is left", || !runs("sleep 6174"));
+    Ok(())
+}
+
+#[test]
+fn cp12_two_headless_runs_in_one_folder_get_in_each_others_way() -> Tried {
+    let home = RealHome::new([says("같은 답"), says("같은 답")])?;
+    let Some(home) = home else { return Ok(()) };
+    let first = start(&home, &["-p", "하나", "--json"], "")?;
+    let second = start(&home, &["-p", "둘", "--json"], "")?;
+    let mut sessions = Vec::new();
+    for child in [first, second] {
+        let (code, out, err) = ended(child)?;
+        assert_eq!(code, 0, "{out}{err}");
+        let end = events(&out).pop().unwrap();
+        assert_eq!(end["answer"], "같은 답");
+        sessions.push(end["session"].clone());
+    }
+    assert_ne!(sessions[0], sessions[1]);
+    Ok(())
+}
+
+#[test]
+fn cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan() -> Tried {
+    let plan = Block::tool("propose_plan", r#"{"plan":"1. 고친다"}"#);
+    let home = RealHome::new([says("첫 답"), Reply::Message(vec![plan])])?;
+    let Some(home) = home else { return Ok(()) };
+    let (code, out, err) = run(&home, &["-p", "첫째", "--json"])?;
+    assert_eq!(code, 0, "{out}{err}");
+    let end = events(&out).pop().unwrap();
+    // A UI turns plan mode on, and ends the session.
+    let id = end["session"].as_str().unwrap().to_owned();
+    let link = connect(home.config(), Some(Open::Existing(id)));
+    let next = || link.updates.recv_timeout(PATIENCE);
+    while !matches!(next()?, Update::Attached { .. }) {}
+    link.commands.try_send(Ask::Order(Order::Plan(true)))?;
+    link.commands.try_send(Ask::End)?;
+    // The link says that the session is over, one way or the other.
+    while !matches!(
+        next()?,
+        Update::Problem(_) | Update::Event(Event::HarnessExited)
+    ) {}
+
+    let (code, out, err) = run(&home, &["-p", "둘째", "--continue"])?;
+    assert_eq!((code, out.as_str()), (0, "1. 고친다\n"), "{err}");
+    assert!(err.contains("계획 모드"), "{err}");
+    let asked = home.model.requests().pop().unwrap().body.to_string();
+    assert!(asked.contains("Plan mode is on"), "{asked}");
+    Ok(())
+}

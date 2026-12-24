@@ -85,6 +85,8 @@ pub(crate) const MARGIN_SIGN: f32 = ICON + S1;
 pub(crate) const OUTPUT: f32 = 324.0;
 /// As many lines of code as fit in it.
 pub(crate) const OUTPUT_LINES: usize = 17;
+/// The lines at the end of an output that a job shows.
+pub(crate) const JOB_LINES: usize = 8;
 /// How soft the edge is under which a list goes on.
 pub(crate) const FADE: f32 = 16.0;
 /// The least and the most of a line that the name of a tool takes. The short names are the common

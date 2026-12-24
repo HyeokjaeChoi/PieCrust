@@ -457,6 +457,7 @@ fn ask_program(config: &Config, what: &str, told: &[u8]) -> io::Result<Vec<u8>> 
     let mut child = std::process::Command::new(&config.program)
         .arg(what)
         .env("HOME", &config.home)
+        .envs(crate::shell::path_for(&config.program).map(|path| ("PATH", path)))
         // The Ctrl+C of a terminal is for the UI, and must not cut a deletion short.
         .process_group(0)
         .stdin(Stdio::piped())

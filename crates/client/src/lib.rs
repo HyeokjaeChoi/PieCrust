@@ -56,13 +56,15 @@ mod link;
 mod mcp;
 #[cfg(unix)]
 mod reach;
+#[cfg(unix)]
+mod shell;
 pub mod slash;
 mod tree;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, usage};
+pub use asked::{Asked, asked, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
@@ -73,7 +75,8 @@ pub use mcp::{
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, mcp::Mcp,
+    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
+    jobs, mcp::Mcp,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 use tokio::sync::mpsc;

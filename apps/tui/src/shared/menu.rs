@@ -61,6 +61,11 @@ pub(crate) trait Overlay {
         String::new()
     }
 
+    /// Whether it changes with each second, as the run time of what goes on does.
+    fn moves(&self) -> bool {
+        false
+    }
+
     fn hints(&self) -> Vec<Key>;
 
     fn key(&mut self, key: &KeyEvent) -> Reply;

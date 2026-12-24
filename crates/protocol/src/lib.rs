@@ -55,6 +55,8 @@ mod environment;
 pub mod files;
 mod frame;
 pub mod git;
+pub mod instructions;
+pub mod jobs;
 mod kept;
 pub mod mcp;
 mod places;

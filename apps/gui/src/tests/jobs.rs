@@ -1,0 +1,199 @@
+use piecrust_client::approval::{Ending, Event as Decision};
+use piecrust_client::jobs::{self, Commands, Inside};
+use piecrust_core::Sourced;
+use piecrust_core::status::Report;
+
+use super::*;
+
+/// What the extension, or anything else inside, says about the jobs.
+fn told(jobs: &[(u32, &str, &str)]) -> Event {
+    let one = |(id, command, state): &(u32, &str, &str)| {
+        format!(
+            r#"{{"id":{id},"command":"{command}","state":{state},"since":0,"until":1,"output":[]}}"#
+        )
+    };
+    let note: Vec<String> = jobs.iter().map(one).collect();
+    Event::Reported(Report::Note {
+        key: jobs::NOTE.into(),
+        text: Some(format!("[{}]", note.join(","))),
+    })
+}
+
+const RUNS: &str = r#""Running""#;
+const OVER: &str = r#"{"Exited":0}"#;
+
+fn commands(found: Commands) -> Update {
+    Update::Found(Ask::Commands, Found::Commands(Ok(found)))
+}
+
+fn open_jobs(ui: &mut Ui) {
+    ui.chord(
+        Key::Command('j'),
+        Mods {
+            shift: true,
+            ..COMMAND
+        },
+    );
+}
+
+#[test]
+fn cp14_gui_job_from_inside_is_shown_as_a_host_command() {
+    // High enough to build all of it.
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
+    assert!(ui.shows("호스트 명령을 읽는 중입니다") && ui.shows("안에서 돌린 작업이 없습니다"));
+    // It names itself after the other section, and after what a host command looks like.
+    ui.events([told(&[(1, "승인한 호스트 명령: docker push", RUNS)])]);
+    ui.update(commands(fixtures::commands()));
+    let texts = ui.texts();
+    let at = |words: &str| {
+        let found = texts.iter().position(|text| text == words);
+        found.unwrap_or_else(|| panic!("{words}: {texts:#?}"))
+    };
+    let host = at("승인한 호스트 명령");
+    let forged = at("승인한 호스트 명령: docker push");
+    assert!(
+        at("안에서 돌린 작업") < forged && forged < host,
+        "{texts:#?}"
+    );
+    assert!(at(Inside::SOURCE.words()) < host && host < at(Commands::SOURCE.words()));
+    assert!(host < at(fixtures::commands().commands[0].command.as_str()));
+    assert!(ui.shows(jobs::NOT_ALL) && ui.shows(jobs::STOPS_WITH_THE_RUN));
+    assert_eq!(ui.shows(jobs::NO_PORTS), cfg!(target_os = "macos"));
+    // Its button stops a job inside, never the run.
+    ui.click("button", "작업 멈추기: 승인한 호스트 명령: docker push");
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
+
+    // What is no list of ours is said, and the host commands stay.
+    ui.events([Event::Reported(Report::Note {
+        key: jobs::NOTE.into(),
+        text: Some("{}".into()),
+    })]);
+    assert!(ui.shows("읽을 수 없습니다") && ui.shows("docker build"));
+    ui.update(Update::Found(
+        Ask::Commands,
+        Found::Commands(Err(Text::new("기록을 읽지 못했습니다"))),
+    ));
+    assert!(ui.shows("기록을 읽지 못했습니다") && !ui.shows("docker build"));
+    ui.update(commands(Commands {
+        more: 3,
+        ..Commands::default()
+    }));
+    assert!(ui.shows("승인한 호스트 명령이 없습니다") && ui.shows("앞의 3개는 보이지 않습니다"));
+}
+
+#[test]
+fn cp08_gui_stop_of_a_job_hits_another_one() {
+    let mut ui = Ui::new(WIDE);
+    ui.write("쓰던 글");
+    open_jobs(&mut ui);
+    ui.events([told(&[(9, "sleep 9", RUNS), (7, "sleep 7", RUNS)])]);
+    drop(ui.sent());
+    ui.click("button", "작업 멈추기: sleep 7");
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop(7))]);
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    // A session that did not take it gives it back, and it is no words of the user.
+    ui.update(Update::Returned(jobs::stop(7)));
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    assert!(ui.shows(jobs::NOT_STOPPED));
+
+    // A host command ends with the run, so its button is the stop of the run.
+    ui.events(fixtures::prompt("빌드해 줘"));
+    ui.update(commands(fixtures::commands()));
+    let buttons = ui.names("button");
+    let of_host = buttons
+        .iter()
+        .filter(|name| name.starts_with("지금 작업 중단"));
+    assert_eq!(of_host.count(), 1, "{buttons:#?}");
+    drop(ui.sent());
+    ui.click(
+        "button",
+        "지금 작업 중단: /usr/local/bin/docker build -t parser .",
+    );
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+}
+
+#[test]
+fn cp09_gui_ended_session_shows_something_running() {
+    let mut ui = Ui::new(WIDE);
+    open_jobs(&mut ui);
+    ui.events([told(&[(1, "sleep 1", RUNS)])]);
+    ui.update(commands(fixtures::commands()));
+    let stops = |ui: &Ui| -> usize {
+        let names = ui.names("button").into_iter();
+        names
+            .filter(|name| name.contains("sleep 1") || name.contains("docker"))
+            .count()
+    };
+    let runs = |ui: &Ui| ui.texts().iter().any(|text| text.starts_with("실행 중 · "));
+    assert!(stops(&ui) == 2 && runs(&ui), "{:#?}", ui.texts());
+    ui.events([Event::HarnessExited]);
+    assert!(stops(&ui) == 0 && !runs(&ui), "{:#?}", ui.texts());
+    assert!(ui.shows("결과를 모름") && !ui.shows(jobs::STOPS_WITH_THE_RUN));
+    assert!(ui.names("button").contains(&"작업".into()));
+}
+
+#[test]
+fn cp12_gui_end_of_a_job_goes_unnoticed() {
+    let mut ui = Ui::new(WIDE);
+    open_jobs(&mut ui);
+    ui.events([told(&[(1, "cargo test", RUNS)])]);
+    assert!(!ui.shows(jobs::ENDED));
+    drop(ui.sent());
+    ui.click("button", "작업 멈추기: cargo test");
+    // Sent while nothing runs, it makes no run that would end.
+    ui.events([
+        Event::Submit(jobs::stop(1)),
+        Event::PromptAnswered(PromptAnswer::Handled),
+    ]);
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
+    ui.events([told(&[(1, "cargo test", r#""Stopped""#)])]);
+    assert!(ui.shows(jobs::ENDED), "{:#?}", ui.texts());
+    // It is said once: the same list again says nothing new.
+    ui.click("textbox", "메시지");
+    ui.write("다음");
+    ui.press(Key::Enter);
+    assert!(!ui.shows(jobs::ENDED));
+    ui.events([told(&[(1, "cargo test", r#""Stopped""#)])]);
+    assert!(!ui.shows(jobs::ENDED));
+}
+
+#[test]
+fn cp12_gui_icon_of_the_jobs_counts_something_else() {
+    let icon = |ui: &Ui| -> String {
+        let names = ui.names("button").into_iter();
+        let mut icons = names.filter(|name| name == "작업" || name.starts_with("작업, "));
+        icons.next().unwrap()
+    };
+    // The panel stays closed all along.
+    let mut ui = Ui::after(WIDE, fixtures::prompt("빌드해 줘"));
+    assert_eq!(icon(&ui), "작업");
+    ui.events([told(&[(2, "a", RUNS), (1, "b", OVER)])]);
+    assert_eq!(icon(&ui), "작업, 실행 중 1");
+    // A host command starts with the yes, and can end before the run does.
+    let id = fixtures::questions()[0].0.id.clone();
+    let ended = Decision::Ended {
+        id: id.clone(),
+        ending: Ending::Done,
+    };
+    for decision in [Decision::Approved(id), ended] {
+        ui.update(Update::Approval(decision));
+        assert!(ui.sent().contains(&Command::Ask(Ask::Commands)));
+    }
+    ui.update(commands(fixtures::commands()));
+    assert_eq!(icon(&ui), "작업, 실행 중 2");
+    ui.events([Event::RunSettled]);
+    assert!(ui.sent().contains(&Command::Ask(Ask::Commands)));
+    ui.events([Event::HarnessExited]);
+    ui.update(commands(Commands::default()));
+    assert_eq!(icon(&ui), "작업");
+
+    // A window that comes in the middle of a run asks by itself.
+    let mut session = Session::default();
+    for event in fixtures::prompt("빌드해 줘") {
+        piecrust_core::step(&mut session, event);
+    }
+    ui.update(attached(2, "~/work/site", session));
+    assert!(ui.sent().contains(&Command::Ask(Ask::Commands)));
+}

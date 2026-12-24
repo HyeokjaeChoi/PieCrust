@@ -10,8 +10,11 @@ mod changes;
 mod environment;
 mod files;
 mod git;
+mod guidance;
+mod jobs;
 mod mcp;
 mod sessions;
+mod todo;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -68,9 +71,18 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     files::PANEL,
     git::PANEL,
+    jobs::PANEL,
+    todo::PANEL,
+    guidance::PANEL,
     mcp::PANEL,
     environment::PANEL,
 ];
+
+/// Runs with every turn of the window. Returns whether a run time on a panel moved.
+pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
+    let runs = jobs::counts(app);
+    app.beside.jobs.tick(now, runs, tx)
+}
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
@@ -80,6 +92,8 @@ pub(super) struct Beside {
     files: files::Page,
     git: git::Page,
     mcp: mcp::Page,
+    guidance: guidance::Page,
+    jobs: jobs::Page,
 }
 
 impl Beside {
@@ -97,6 +111,8 @@ impl Beside {
             }
             Found::Git(found) => self.git.arrived(found),
             Found::Mcp(found) => self.mcp.0 = Some(found),
+            Found::Instructions(found) => self.guidance.0 = Some(found),
+            Found::Commands(found) => self.jobs.arrived(found),
         }
     }
 }
@@ -309,45 +325,35 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, mcp, sessions};
-    use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, TERMINAL};
+    use super::{
+        Panel, Sign, changes, environment, files, git, guidance, jobs, mcp, sessions, todo,
+    };
 
-    const fn panel(
-        id: &'static str,
-        name: &'static str,
-        icon: &'static Icon,
-        key: &'static str,
-    ) -> Panel {
-        Panel {
-            id,
-            side: Side::Right,
-            name,
-            icon,
-            key: (key, true),
-            width: (240.0, 320.0, 640.0),
-            sign: None,
-            read: |_| {},
-            focus: |_| {},
-            view: |_, _, _| -> El { el() },
-        }
-    }
-
-    pub(crate) static PLANNED: [Panel; 8] = [
+    pub(crate) static PLANNED: [Panel; 9] = [
         sessions::PANEL,
-        files::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
             ..changes::PANEL
         },
-        environment::PANEL,
+        files::PANEL,
         git::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
-            ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
+            ..jobs::PANEL
         },
-        panel("memory", "메모리와 지침", &BOOK, "M"),
-        mcp::PANEL,
+        todo::PANEL,
+        guidance::PANEL,
+        Panel {
+            sign: Some(|_| {
+                let lost = sign(None, "연결 끊김 1");
+                Some(Sign {
+                    urgent: true,
+                    ..lost
+                })
+            }),
+            ..mcp::PANEL
+        },
+        environment::PANEL,
     ];
 
     fn sign(count: Option<usize>, words: &str) -> Sign {

@@ -66,6 +66,7 @@ mod uis;
 use std::future::pending;
 use std::io::{self, Read, Write};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -77,6 +78,7 @@ use piecrust_boundary::{
 use piecrust_core::status::{Order, Question};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
+use piecrust_protocol::instructions::Instructions;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -163,6 +165,7 @@ pub struct Handle {
     commits: Result<piecrust_boundary::Commits, String>,
     surroundings: Surroundings,
     files: Files,
+    instructions: Arc<Instructions>,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -300,6 +303,8 @@ fn begin(
     let without_git = started.without_git().map(WithoutGit::to_string);
     let large_files = started.uses_lfs.then(|| LARGE_FILES.to_owned());
     let about_git = without_git.or(large_files).filter(|line| !known(line));
+    // Each process compares with the one before it, so this is said once for a change.
+    let changed = started.instructions().announcement();
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -329,6 +334,7 @@ fn begin(
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        instructions: Arc::new(started.instructions().clone()),
         commands: commands_in,
         session: seen,
     };
@@ -349,7 +355,7 @@ fn begin(
         logged: 0,
     };
     let earlier = started.earlier.iter().flat_map(Left::lines);
-    running.explain_all(about_git.into_iter().chain(earlier));
+    running.explain_all(about_git.into_iter().chain(changed).chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
     (handle, ended)
@@ -358,6 +364,10 @@ fn begin(
 impl Loop {
     async fn run(mut self, started: Started, said: oneshot::Receiver<String>) -> Ended {
         let mut news = News::new(self.approvals.clone(), &self.session.borrow().clone()).await;
+        // A session that goes on planning. pi has been told nothing yet.
+        if self.session.borrow().plans() {
+            self.plan(&started, true).await;
+        }
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
@@ -602,7 +612,15 @@ impl Loop {
                     if !self.has_room() || !self.session.borrow().takes(&order) {
                         continue;
                     }
-                    self.step(Event::Ordered(order))
+                    // Before any screen says that it plans, and after all say that it does not.
+                    if let Order::Plan(true) = order {
+                        self.plan(started, true).await;
+                    }
+                    let told = self.step(Event::Ordered(order.clone()));
+                    if let Order::Plan(false) = order {
+                        self.plan(started, false).await;
+                    }
+                    told
                 }
                 Next::Records(Some(records)) => self.take(records),
             };
@@ -633,6 +651,15 @@ impl Loop {
     async fn abort(&mut self) -> Vec<u8> {
         self.approvals.abort().await;
         self.step(Event::Abort)
+    }
+
+    async fn plan(&mut self, started: &Started, plans: bool) {
+        if let Err(error) = started.plan(plans).await {
+            self.explain(format!(
+                "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 host, 호스트 명령에는 \
+                 그대로 적용됩니다."
+            ));
+        }
     }
 
     /// Changes the state by one event. Returns the bytes that pi must be told.

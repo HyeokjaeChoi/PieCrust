@@ -44,6 +44,7 @@ use std::num::NonZeroU64;
 
 use crate::Policy;
 use crate::approval::{Action, Approvals, Conclusion, Outcome, RequestId, Stop};
+use crate::host_command::HostCommand;
 use crate::push::Push;
 
 /// What the journal is told while the session runs.
@@ -156,29 +157,45 @@ pub fn read(journal: &[u8]) -> Result<Past, Unreadable> {
     })
 }
 
-/// An approved push in a journal, for showing.
+/// An approved push or host command in a journal, for showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pushed {
+pub struct Listed<T> {
     pub id: RequestId,
-    pub push: Push,
+    pub action: T,
     /// `None` while there is no result: it is still on its way, or nobody knows.
     pub conclusion: Option<Conclusion>,
 }
 
 /// Every approved push of a session, the first one first. What nobody approved was never sent,
 /// and is not in the journal.
-pub fn pushes(journal: &[u8]) -> Result<Vec<Pushed>, Unreadable> {
+pub fn pushes(journal: &[u8]) -> Result<Vec<Listed<Push>>, Unreadable> {
+    list(journal, |action| match action {
+        Action::Push(push) => Some(push),
+        Action::HostCommand(_) | Action::OpenHost(_) | Action::McpCall(_) => None,
+    })
+}
+
+/// The same for host commands.
+pub fn commands(journal: &[u8]) -> Result<Vec<Listed<HostCommand>>, Unreadable> {
+    list(journal, |action| match action {
+        Action::HostCommand(command) => Some(command),
+        Action::Push(_) | Action::OpenHost(_) | Action::McpCall(_) => None,
+    })
+}
+
+fn list<T>(
+    journal: &[u8],
+    pick: impl Fn(Action) -> Option<T>,
+) -> Result<Vec<Listed<T>>, Unreadable> {
     let intents = Intents::read(journal)?.intents.into_iter();
-    Ok(intents
-        .filter_map(|(id, (action, conclusion))| match action {
-            Action::Push(push) => Some(Pushed {
-                id,
-                push,
-                conclusion,
-            }),
-            Action::HostCommand(_) | Action::OpenHost(_) | Action::McpCall(_) => None,
+    let listed = intents.filter_map(|(id, (action, conclusion))| {
+        Some(Listed {
+            id,
+            action: pick(action)?,
+            conclusion,
         })
-        .collect())
+    });
+    Ok(listed.collect())
 }
 
 /// The state of a new session process, from the policy file and the journal alone.

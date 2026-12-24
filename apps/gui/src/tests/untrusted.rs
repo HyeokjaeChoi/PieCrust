@@ -2,6 +2,9 @@ use std::io::ErrorKind;
 
 use super::*;
 
+/// The name of the link, with the joiner that keeps the Korean word whole.
+const LINK: &str = "링\u{2060}크";
+
 #[expect(clippy::disallowed_types, reason = "the server that nobody may reach")]
 #[test]
 fn cp10_gui_link_or_image_is_fetched_or_opened_without_asking() {
@@ -10,14 +13,14 @@ fn cp10_gui_link_or_image_is_fetched_or_opened_without_asking() {
     let base = format!("http://{}", server.local_addr().unwrap());
     let mut ui = Ui::after(USUAL, fixtures::images_and_links(&base));
     assert!(ui.shows("그림"), "the words of the image stand in for it");
-    let links = ui.window.find_all_by_role("link", "링크");
+    let links = ui.window.find_all_by_role("link", LINK);
     let [x, y, _, _] = links.first().unwrap().rect;
     ui.window.pointer_move(x + 2.0, y + 2.0);
     ui.settle();
     assert!(ui.window.take_url_requests().is_empty());
 
     // The whole address is there before anything is opened, and Enter does not open it.
-    ui.click("link", "링크");
+    ui.click("link", LINK);
     assert!(
         ui.names("alertdialog")
             .contains(&"이 주소를 열까요?".into())
@@ -27,12 +30,12 @@ fn cp10_gui_link_or_image_is_fetched_or_opened_without_asking() {
     assert!(ui.names("alertdialog").is_empty());
     assert!(ui.window.take_url_requests().is_empty());
 
-    ui.click("link", "링크");
+    ui.click("link", LINK);
     ui.press(Key::Escape);
     assert!(ui.names("alertdialog").is_empty());
     assert!(ui.window.take_url_requests().is_empty());
 
-    ui.click("link", "링크");
+    ui.click("link", LINK);
     ui.click("button", "브라우저에서 열기");
     assert_eq!(ui.window.take_url_requests(), [format!("{base}/link")]);
     // The system would be the one to connect.

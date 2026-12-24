@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::Environment;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
+use crate::instructions::Instructions;
+use crate::jobs::Commands;
 use crate::mcp::Mcp;
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
@@ -29,6 +31,10 @@ pub enum Ask {
     File(FilePath),
     Git,
     Mcp,
+    /// What the model was told beside the conversation.
+    Instructions,
+    /// The host commands that the user approved.
+    Commands,
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -42,6 +48,8 @@ pub enum Found {
     File(FilePath, Result<File, Text>),
     Git(Result<Box<Git>, Text>),
     Mcp(Result<Box<Mcp>, Text>),
+    Instructions(Result<Box<Instructions>, Text>),
+    Commands(Result<Commands, Text>),
 }
 
 impl Found {
@@ -57,6 +65,8 @@ impl Found {
             Ask::File(path) => Self::File(path.clone(), Err(why)),
             Ask::Git => Self::Git(Err(why)),
             Ask::Mcp => Self::Mcp(Err(why)),
+            Ask::Instructions => Self::Instructions(Err(why)),
+            Ask::Commands => Self::Commands(Err(why)),
         }
     }
 }

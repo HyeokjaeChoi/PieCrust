@@ -9,10 +9,15 @@ use piecrust_client::{Asked, Config, asked, connect_beside_this_program, usage};
 const NAME: &str = "piecrust";
 
 fn main() -> ExitCode {
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    // Without a screen, and in a crate of its own.
+    if arguments.iter().any(|argument| argument == "-p") {
+        return piecrust_headless::run(&arguments);
+    }
     let open = match asked() {
         Ok(Asked::Begin(open)) => open,
         Ok(Asked::Version) => return say(&format!("{NAME} {}", env!("CARGO_PKG_VERSION"))),
-        Ok(Asked::Help) => return say(&usage(NAME)),
+        Ok(Asked::Help) => return say(&format!("{}\n\n{}", usage(NAME), piecrust_headless::USAGE)),
         Err(problem) => return fail(&format!("{problem}\n\n{}", usage(NAME))),
     };
     // Said here, before the screen is taken: the remedy is a command to copy.

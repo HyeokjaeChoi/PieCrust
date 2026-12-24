@@ -10,10 +10,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
+use piecrust_client::jobs::{self, Inside};
 use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
     State, Update,
 };
+use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -76,6 +78,8 @@ pub(crate) struct App {
     /// before this UI came.
     now: Instant,
     busy_since: Option<Instant>,
+    /// When the overlay last moved on by itself.
+    moved: Instant,
     /// `NO_COLOR` is not set.
     colour: bool,
     /// The next frame sends every cell, for a terminal that something else wrote to.
@@ -106,6 +110,7 @@ impl App {
             leaving: false,
             now: Instant::now(),
             busy_since: None,
+            moved: Instant::now(),
             colour,
             repaint: false,
             changed: true,
@@ -196,11 +201,21 @@ impl App {
         self.approval.take_news()
     }
 
+    /// When the overlay on the screen has to be drawn again because time goes on.
+    fn moves_at(&self) -> Option<Instant> {
+        let (_, over) = self.over.as_ref()?;
+        let moves = self.page == Page::Over && over.moves();
+        moves.then(|| self.moved + Duration::from_secs(1))
+    }
+
     /// When the screen changes by itself: with each second of work, and when an approval can be
     /// given.
     pub(crate) fn next_change(&self) -> Option<Instant> {
         if self.approval.is_open() {
             return self.approval.next_change();
+        }
+        if let Some(at) = self.moves_at() {
+            return Some(at);
         }
         let since = self.busy_since.filter(|_| self.page == Page::Chat)?;
         Some(since + Duration::from_secs(self.seconds()? + 1))
@@ -210,6 +225,9 @@ impl App {
         let before = self.seconds();
         self.now = now;
         self.changed |= self.page == Page::Chat && self.seconds() != before;
+        if self.moves_at().is_some_and(|at| now >= at) {
+            (self.moved, self.changed) = (now, true);
+        }
         self.changed |= self.approval.tick(now);
     }
 
@@ -262,6 +280,8 @@ impl App {
                 let reported = matches!(event, Event::Reported(_));
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
+                let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
+                let jobs_before = tells_of_jobs.then(|| Inside::read(&self.session));
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
                 match (was_busy, self.is_busy()) {
@@ -270,6 +290,12 @@ impl App {
                     (true, false) => (self.busy_since, self.note) = (None, None),
                     _ => {}
                 }
+                // After the above, which takes back what was said about work that is over.
+                if let Some(Ok(before)) = jobs_before
+                    && Inside::read(&self.session).is_ok_and(|now| now.ended_since(&before))
+                {
+                    self.say(jobs::ENDED);
+                }
                 self.chat.session_changed(grew);
                 // Another UI has ended it.
                 let about_it = !matches!(self.ask.question, Question::Delete { .. });
@@ -277,6 +303,10 @@ impl App {
                     self.page = Page::Chat;
                 }
                 self.changed |= self.page == Page::Chat || reported && self.page == Page::Over;
+            }
+            // Nobody wrote it, so it does not go into the input.
+            Update::Returned(prompt) if jobs::stops(&prompt) => {
+                self.say(jobs::NOT_STOPPED);
             }
             Update::Returned(prompt) => {
                 self.chat.returned(&prompt);
@@ -287,8 +317,9 @@ impl App {
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
-                // What was approved may have changed what is on the page.
-                if matches!(event, Decision::Ended { .. }) {
+                // What was approved may have changed what is on the page, and a host command
+                // starts with the approval.
+                if matches!(event, Decision::Approved(_) | Decision::Ended { .. }) {
                     self.look();
                 }
                 if self.approval.take(event) {
@@ -638,6 +669,20 @@ impl App {
                 self.chat.find("");
                 Page::Chat
             }
+            Place::Plan => {
+                let plans = !self.session.plans();
+                let sent = self.desk.order(&self.session, Order::Plan(plans));
+                if self.sent(sent) {
+                    self.say(if plans {
+                        "계획 모드를 켰습니다. 에이전트는 읽고 계획만 합니다"
+                    } else {
+                        "계획 모드를 껐습니다"
+                    });
+                }
+                self.page = Page::Chat;
+                self.changed = true;
+                return;
+            }
             Place::End if self.has_ended() => return self.say("이미 끝난 세션입니다"),
             Place::End if self.link() == State::Attached => return self.ask(Question::End),
             Place::End => return self.say("연결된 세션이 없습니다"),
@@ -719,9 +764,30 @@ impl App {
                 self.page = Page::Chat;
                 self.changed = true;
             }
+            Reply::Proceed(prompt) => {
+                self.obey(Reply::Send(Command::Order(Order::Plan(false))));
+                if self.send(Command::Submit(prompt.to_owned())) {
+                    self.page = Page::Chat;
+                }
+                self.changed = true;
+            }
+            Reply::Edit(prompt) => {
+                self.page = Page::Chat;
+                self.chat.returned(&prompt);
+                let sent = self.desk.order(&self.session, Order::Plan(false));
+                if self.sent(sent) {
+                    self.say("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
+                }
+                self.changed = true;
+            }
             Reply::Leave => {
                 self.page = Page::Chat;
                 self.changed = true;
+            }
+            Reply::Stop => self.stop(),
+            // Not as `Send`, which empties the input after a prompt.
+            Reply::StopJob(id) => {
+                self.send(Command::Submit(jobs::stop(id)));
             }
         }
     }

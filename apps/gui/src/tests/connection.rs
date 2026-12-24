@@ -129,6 +129,39 @@ fn cp12_gui_new_session_cannot_be_started_or_starts_elsewhere() {
     }
 }
 
+/// As Finder starts it. nextest gives every test a process of its own, so this moves no other.
+#[test]
+fn cp12_gui_started_outside_a_project_cannot_start_a_session() {
+    std::env::set_current_dir("/").unwrap();
+    let folder = |name: &str| Command::Open(Open::New(name.into()));
+    let mut ui = Ui::begin(USUAL, false, None);
+    ui.update(Update::Sessions(Vec::new()));
+    assert!(ui.shows("작업할 폴더를 고르세요"));
+    ui.sent();
+    ui.click("button", "새 세션 시작");
+    assert_eq!(ui.sent(), []);
+    ui.window
+        .resolve_file_dialog(Some("/work/a".into()))
+        .unwrap();
+    ui.settle();
+    assert_eq!(ui.sent(), [folder("/work/a")]);
+    assert!(ui.shows("세션을 여는 중입니다"));
+    ui.update(attached(1, "/work/a", Session::default()));
+    ui.sent();
+    // Then ⌘N stays in the folder, and another one is a command away.
+    ui.chord(Key::Command('n'), COMMAND);
+    assert_eq!(ui.sent(), [folder("/work/a")]);
+    ui.update(attached(2, "/work/a", Session::default()));
+    ui.sent();
+    ui.write("/folder");
+    ui.press(Key::Enter);
+    ui.window
+        .resolve_file_dialog(Some("/work/b".into()))
+        .unwrap();
+    ui.settle();
+    assert_eq!(ui.sent(), [folder("/work/b")]);
+}
+
 #[test]
 fn cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation() {
     let mut ui = Ui::begin(SMALL, false, Some(Open::New("/work".into())));
@@ -170,7 +203,7 @@ fn cp10_gui_text_of_the_agent_passes_for_piecrusts_own() {
             element
                 .text
                 .as_deref()
-                .is_some_and(|shown| shown.contains(text))
+                .is_some_and(|shown| shown.replace('\u{2060}', "").contains(text))
         });
         shown.map(|element| element.rect[0]).collect()
     };

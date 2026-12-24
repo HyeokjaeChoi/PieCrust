@@ -27,6 +27,7 @@
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델, 추론 강도, 비용은 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
@@ -62,6 +63,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS와 Linux(WSL2 안 포함)에 있다. Linux에서는 스스로 `setsid`를 부른 프로세스도 명령과 함께 끝나야 하고, 감시 프로세스가 `kill -9`로 죽어 남은 것은 다음 세션이 시작할 때 끝나야 한다(`cp08_command_without_session_process_and_watcher_outlives_the_next_start`). 네이티브 Windows에는 세션이 없다.
 
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
+M7의 지침과 계획이 더한 것은 CP-19와, 모델이 받은 지침이 화면에 보이는 것과 같고 워크스페이스 밖이나 닫힌 파일이 섞이지 않는 것(CP-12, CP-04)이다. CP-19는 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분이다. `policy::mcp`의 테스트는 순수 함수를 본다. 안에서 온 요청, 화면에 보일 인수, 서버의 목록과 답이다. `proxy`의 테스트는 답마다 어긋나는 서버로 결과의 뜻과 두 번 보내지 않는 것을 두 판에서 본다. `boundary::approvals`의 테스트는 순서와 묻지 않는 호출의 줄과 수를 본다. 조립한 세션에서는 진짜 pi가 부르고 표식 token을 찾는다. 진짜 서버와 진짜 token은 쓰지 않는다.
@@ -1313,6 +1315,25 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-04 | `cp04_deleted_session_is_kept_open_or_another_one_is_left` | all |
 | CP-04 | `cp04_session_that_was_deleted_stays_on_the_screen` | all |
 | CP-04 | `cp04_gui_session_that_was_deleted_stays_on_the_screen` | all |
+| CP-05 | `cp05_app_looks_for_pi_in_the_checkout` | macos |
+| CP-05 | `cp05_app_looks_for_pi_in_the_checkout` | linux |
+| CP-05 | `cp05_node_that_is_too_old_for_pi_starts` | macos |
+| CP-05 | `cp05_node_that_is_too_old_for_pi_starts` | linux |
+| CP-11 | `cp11_ui_is_not_told_how_to_store_the_missing_key` | macos |
+| CP-11 | `cp11_ui_is_not_told_how_to_store_the_missing_key` | linux |
+| CP-11 | `cp11_ui_is_not_told_how_to_store_the_missing_key` | linux |
+| CP-12 | `cp12_gui_started_outside_a_project_cannot_start_a_session` | macos |
+| CP-12 | `cp12_gui_started_outside_a_project_cannot_start_a_session` | linux |
+| CP-12 | `cp12_gui_korean_word_breaks_in_the_middle_or_code_is_changed` | macos |
+| CP-12 | `cp12_gui_korean_word_breaks_in_the_middle_or_code_is_changed` | linux |
+| CP-12 | `cp12_gui_copy_of_a_korean_answer_is_not_what_was_written` | macos |
+| CP-12 | `cp12_gui_copy_of_a_korean_answer_is_not_what_was_written` | linux |
+| CP-14 | `cp14_path_of_the_login_shell_is_what_its_files_print` | macos |
+| CP-14 | `cp14_path_of_the_login_shell_is_what_its_files_print` | linux |
+| CP-14 | `cp14_shell_that_never_answers_holds_the_start` | macos |
+| CP-14 | `cp14_shell_that_never_answers_holds_the_start` | linux |
+| CP-14 | `cp14_program_outside_an_app_takes_another_path` | macos |
+| CP-14 | `cp14_program_outside_an_app_takes_another_path` | linux |
 | CP-04 | `cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes` | macos |
 | CP-04 | `cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes` | linux |
 | CP-09 | `cp09_git_directory_of_the_session_hides_what_is_known_outside` | macos |
@@ -1330,6 +1351,67 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | macos |
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | linux |
 | CP-16 | `cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is` | all |
+| CP-19 | `cp19_push_host_or_command_is_asked_about_while_the_session_only_plans` | macos |
+| CP-19 | `cp19_push_host_or_command_is_asked_about_while_the_session_only_plans` | linux |
+| CP-19 | `cp19_push_that_nobody_saw_is_asked_about_after_the_switch` | macos |
+| CP-19 | `cp19_push_that_nobody_saw_is_asked_about_after_the_switch` | linux |
+| CP-19 | `cp19_session_plans_or_stops_planning_without_the_user` | all |
+| CP-19 | `cp19_agent_changes_a_file_while_the_session_only_plans` | macos |
+| CP-19 | `cp19_agent_changes_a_file_while_the_session_only_plans` | linux |
+| CP-12 | `cp12_list_of_what_is_to_do_is_misread` | all |
+| CP-04 | `cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one` | macos |
+| CP-04 | `cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one` | linux |
+| CP-12 | `cp12_instructions_shown_are_not_those_that_the_model_got` | macos |
+| CP-12 | `cp12_instructions_shown_are_not_those_that_the_model_got` | linux |
+| CP-12 | `cp12_changed_lines_of_a_file_are_shown_as_others` | macos |
+| CP-12 | `cp12_changed_lines_of_a_file_are_shown_as_others` | linux |
+| CP-01 | `cp01_request_reads_like_another_one_in_one_line` | all |
+| CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | macos |
+| CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | linux |
+| CP-12 | `cp12_changed_instructions_are_not_announced` | all |
+| CP-12 | `cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing` | all |
+| CP-12 | `cp12_instructions_are_not_shown_as_the_model_got_them` | all |
+| CP-12 | `cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing` | all |
+| CP-12 | `cp12_gui_command_for_plan_mode_does_not_switch_it` | all |
+| CP-12 | `cp12_gui_instructions_are_not_shown_as_the_model_got_them` | all |
+| CP-09 | `cp09_job_is_shown_with_another_state_than_the_extension_wrote` | all |
+| CP-14 | `cp14_note_from_inside_speaks_for_a_host_command_or_draws_over_the_screen` | all |
+| CP-09 | `cp09_end_of_a_job_is_missed_or_told_twice` | all |
+| CP-03 | `cp03_end_of_a_command_reads_like_another_one` | all |
+| CP-09 | `cp09_job_of_an_ended_session_is_still_running` | all |
+| CP-08 | `cp08_words_of_the_user_are_taken_for_the_stop_of_a_job` | all |
+| CP-14 | `cp14_job_from_inside_is_shown_as_a_host_command` | all |
+| CP-08 | `cp08_stop_of_a_job_hits_another_one` | all |
+| CP-08 | `cp08_stop_of_a_host_command_is_not_the_stop_of_the_run` | all |
+| CP-12 | `cp12_end_of_a_job_goes_unnoticed` | all |
+| CP-12 | `cp12_page_of_jobs_shows_what_is_no_longer_so` | all |
+| CP-09 | `cp09_ended_session_shows_something_running` | all |
+| CP-12 | `cp12_stop_of_a_job_is_told_as_a_finished_run` | all |
+| CP-14 | `cp14_gui_job_from_inside_is_shown_as_a_host_command` | all |
+| CP-08 | `cp08_gui_stop_of_a_job_hits_another_one` | all |
+| CP-09 | `cp09_gui_ended_session_shows_something_running` | all |
+| CP-12 | `cp12_gui_end_of_a_job_goes_unnoticed` | all |
+| CP-12 | `cp12_gui_icon_of_the_jobs_counts_something_else` | all |
+| CP-12 | `cp12_output_or_exit_status_of_a_job_is_lost` | macos |
+| CP-12 | `cp12_output_or_exit_status_of_a_job_is_lost` | linux |
+| CP-08 | `cp08_stop_of_a_job_leaves_a_process_or_ends_another_job` | macos |
+| CP-08 | `cp08_stop_of_a_job_leaves_a_process_or_ends_another_job` | linux |
+| CP-08 | `cp08_abort_ends_a_job_of_an_earlier_run_or_spares_its_own` | macos |
+| CP-08 | `cp08_abort_ends_a_job_of_an_earlier_run_or_spares_its_own` | linux |
+| CP-08 | `cp08_job_outlives_a_killed_session_process_or_starts_again` | macos |
+| CP-08 | `cp08_job_outlives_a_killed_session_process_or_starts_again` | linux |
+| CP-14 | `cp14_host_command_is_shown_with_an_end_that_it_did_not_have` | macos |
+| CP-14 | `cp14_host_command_is_shown_with_an_end_that_it_did_not_have` | linux |
+| CP-19 | `cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan` | macos |
+| CP-19 | `cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan` | linux |
+| CP-02 | `cp02_headless_run_carries_out_what_nobody_approved` | macos |
+| CP-02 | `cp02_headless_run_carries_out_what_nobody_approved` | linux |
+| CP-08 | `cp08_headless_run_that_is_stopped_leaves_something_running` | macos |
+| CP-08 | `cp08_headless_run_that_is_stopped_leaves_something_running` | linux |
+| CP-08 | `cp08_headless_run_goes_on_past_its_limit_of_time_or_cost` | macos |
+| CP-08 | `cp08_headless_run_goes_on_past_its_limit_of_time_or_cost` | linux |
+| CP-12 | `cp12_headless_run_does_not_give_the_answer_or_go_on_with_the_conversation` | macos |
+| CP-12 | `cp12_headless_run_does_not_give_the_answer_or_go_on_with_the_conversation` | linux |
 | CP-18 | `cp18_server_of_the_repository_starts` | macos |
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |
@@ -1398,3 +1480,5 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-20 | `cp20_something_else_reaches_the_server` | all |
 | CP-20 | `cp20_tool_reaches_the_model_unlike_the_panel` | all |
 | CP-20 | `cp20_waiting_mcp_call_says_nothing` | all |
+| CP-19 | `cp19_mcp_call_is_asked_about_while_the_session_only_plans` | macos |
+| CP-19 | `cp19_mcp_call_is_asked_about_while_the_session_only_plans` | linux |
