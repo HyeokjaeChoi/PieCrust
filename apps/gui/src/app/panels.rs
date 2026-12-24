@@ -10,7 +10,9 @@ mod changes;
 mod environment;
 mod files;
 mod git;
+mod guidance;
 mod sessions;
+mod todo;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -67,6 +69,8 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     files::PANEL,
     git::PANEL,
+    todo::PANEL,
+    guidance::PANEL,
     environment::PANEL,
 ];
 
@@ -77,6 +81,7 @@ pub(super) struct Beside {
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
+    guidance: guidance::Page,
 }
 
 impl Beside {
@@ -93,6 +98,7 @@ impl Beside {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
+            Found::Instructions(found) => self.guidance.0 = Some(found),
         }
     }
 }
@@ -305,9 +311,11 @@ impl Layout {
 /// moves its icon and its entry from here to the real ones.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, sessions};
+    use super::{
+        El, Icon, Panel, Side, Sign, changes, environment, files, git, guidance, sessions, todo,
+    };
     use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, PLUG, TERMINAL};
+    use crate::shared::kit::planned::{PLUG, TERMINAL};
 
     const fn panel(
         id: &'static str,
@@ -329,7 +337,7 @@ pub(super) mod planned {
         }
     }
 
-    pub(crate) static PLANNED: [Panel; 8] = [
+    pub(crate) static PLANNED: [Panel; 9] = [
         sessions::PANEL,
         files::PANEL,
         Panel {
@@ -342,7 +350,8 @@ pub(super) mod planned {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
             ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
         },
-        panel("memory", "메모리와 지침", &BOOK, "M"),
+        todo::PANEL,
+        guidance::PANEL,
         Panel {
             sign: Some(|_| {
                 let lost = sign(None, "연결 끊김 1");

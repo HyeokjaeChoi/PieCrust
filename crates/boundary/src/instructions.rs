@@ -201,45 +201,58 @@ fn changed_lines(old: &str, new: &str) -> String {
     let old: Vec<&str> = old.lines().collect();
     let new: Vec<&str> = new.lines().collect();
     let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-    let (old, new) = (&old[start..], &new[start..]);
+    let rest = |lines: &[_]| lines.get(start..).unwrap_or_default().to_vec();
+    let (old, new): (Vec<&str>, Vec<&str>) = (rest(&old), rest(&new));
     let same = old.iter().rev().zip(new.iter().rev());
     let end = same.take_while(|(a, b)| a == b).count();
-    let (old, new) = (&old[..old.len() - end], &new[..new.len() - end]);
+    let old = old.get(..old.len() - end).unwrap_or_default();
+    let new = new.get(..new.len() - end).unwrap_or_default();
 
     // The longest run of lines that both have, from each pair of places to the end.
     let width = new.len() + 1;
     let compared = (old.len() + 1).saturating_mul(width) <= MOST_COMPARED;
     let mut common = vec![0_u32; if compared { (old.len() + 1) * width } else { 0 }];
+    let longest = |common: &[u32], a: usize, b: usize| {
+        let cell = common.get(a * width + b);
+        cell.copied().unwrap_or_default()
+    };
     if compared {
-        for a in (0..old.len()).rev() {
-            for b in (0..new.len()).rev() {
-                common[a * width + b] = if old[a] == new[b] {
-                    common[(a + 1) * width + b + 1] + 1
+        for (a, one) in old.iter().enumerate().rev() {
+            for (b, other) in new.iter().enumerate().rev() {
+                let run = if one == other {
+                    longest(&common, a + 1, b + 1) + 1
                 } else {
-                    common[(a + 1) * width + b].max(common[a * width + b + 1])
+                    longest(&common, a + 1, b).max(longest(&common, a, b + 1))
                 };
+                if let Some(cell) = common.get_mut(a * width + b) {
+                    *cell = run;
+                }
             }
         }
     }
     let (mut a, mut b) = (0, 0);
     let mut out = String::new();
     let mut apart = false;
-    while a < old.len() || b < new.len() {
-        if compared && a < old.len() && b < new.len() && old[a] == new[b] {
-            (a, b) = (a + 1, b + 1);
-            apart = !out.is_empty();
-            continue;
-        }
-        let gone = a < old.len()
-            && (b >= new.len()
-                || !compared
-                || common[(a + 1) * width + b] >= common[a * width + b + 1]);
-        let (mark, line) = if gone {
-            a += 1;
-            ("- ", old[a - 1])
-        } else {
-            b += 1;
-            ("+ ", new[b - 1])
+    loop {
+        let (mark, line) = match (old.get(a), new.get(b)) {
+            (Some(one), Some(other)) if compared && one == other => {
+                (a, b) = (a + 1, b + 1);
+                apart = !out.is_empty();
+                continue;
+            }
+            (Some(one), other)
+                if other.is_none()
+                    || !compared
+                    || longest(&common, a + 1, b) >= longest(&common, a, b + 1) =>
+            {
+                a += 1;
+                ("- ", one)
+            }
+            (_, Some(other)) => {
+                b += 1;
+                ("+ ", other)
+            }
+            _ => break,
         };
         if apart {
             out.push_str("…\n");

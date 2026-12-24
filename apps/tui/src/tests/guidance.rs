@@ -41,7 +41,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
     }
     let off = Command::Order(Order::Plan(false));
     ui.key(KeyCode::Char(' '), NONE);
-    assert_eq!(ui.sent(), [off.clone()]);
+    assert_eq!(ui.sent(), std::slice::from_ref(&off));
     ui.key(KeyCode::Backspace, NONE);
     assert_eq!(ui.sent(), [Command::Order(Order::RefusePlan)]);
     // Taken as it is: the mode goes off before the model hears of it.
@@ -52,7 +52,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
     let mut ui = Ui::planning();
     ui.command("/할 일");
     ui.key(KeyCode::Tab, NONE);
-    assert_eq!(ui.sent(), [off.clone()]);
+    assert_eq!(ui.sent(), std::slice::from_ref(&off));
     let screen = ui.screen();
     assert!(screen.contains("아래 계획대로 진행해 주세요."), "{screen}");
     assert!(screen.contains("CRLF 테스트"), "{screen}");

@@ -82,6 +82,10 @@ pub(crate) enum Request {
     Mention(String),
     /// This into the input, behind what is there. The user sends it or not.
     Write(&'static str),
+    /// Plan mode off, and this prompt to the model.
+    Proceed(&'static str),
+    /// Plan mode off, and this into the input for the user to change.
+    Edit(String),
     /// Back to the conversation.
     Leave,
     /// Answer the question on the screen.

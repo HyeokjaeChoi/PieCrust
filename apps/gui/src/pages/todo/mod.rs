@@ -1,0 +1,161 @@
+//! Plan mode, the plan that the model proposes, and its list of what is to do.
+
+use piecrust_client::Command;
+use piecrust_core::status::{Order, Step};
+use piecrust_core::{Session, Source};
+
+use crate::shared::Request;
+use crate::shared::kit::theme::{self, S1, S2, S4, S5};
+use crate::shared::kit::{El, Kit, ScrollSpec, Tx, button, col, paragraph, row, tag};
+use crate::shared::panel::{Top, panel};
+
+pub(crate) const NAME: &str = "할 일";
+const BODY: &str = "todo";
+/// What goes to the model when the user takes the plan as it is.
+const ACCEPT: &str = "제안한 계획대로 진행해 주세요.";
+
+pub(crate) fn focus(tx: &mut Tx) {
+    tx.focus(BODY, true);
+}
+
+pub(crate) fn view<S: 'static>(
+    session: &Session,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+    covers: Option<f32>,
+) -> El {
+    let top = Top {
+        name: NAME,
+        summary: String::new(),
+        // Each section says it itself.
+        source: None,
+        covers,
+    };
+    let content = [Some(mode(session, k, ask)), proposal(session, k, ask)];
+    let body = col()
+        .key(BODY)
+        .role("group")
+        .label("할 일의 내용")
+        .focusable(true)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(S4)
+        .py(S4)
+        .gap(S5)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .children(content.into_iter().flatten())
+        .child(steps(session, k));
+    panel(top, k, ask, None).child(body)
+}
+
+fn section(title: &'static str, k: &Kit) -> El {
+    col()
+        .key(title)
+        .role("group")
+        .label(title)
+        .w_full()
+        .gap(S2)
+        .child(
+            tag(title, theme::UI_STRONG, k.c.text_base)
+                .role("heading")
+                .level(2),
+        )
+}
+
+/// A button that sends this.
+fn does<S: 'static>(
+    words: &str,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+    request: impl Fn() -> Request + 'static,
+) -> El {
+    button(words, k)
+        .on_press(move |state: &mut S, tx: &mut Tx| ask(state, request(), tx))
+        .build(k)
+}
+
+fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
+    let plans = session.plans();
+    let words = if plans {
+        "계획 모드 끄기"
+    } else {
+        "계획 모드 켜기"
+    };
+    let now = if plans {
+        "켜짐. 에이전트는 읽고 계획만 합니다."
+    } else {
+        "꺼짐"
+    };
+    section("계획 모드", k)
+        .child(paragraph(now, theme::UI, k.c.text_base))
+        .child(row().child(does(words, k, ask, move || {
+            Request::Send(Command::Order(Order::Plan(!plans)))
+        })))
+        .child(paragraph(
+            "push, 새 host, 호스트 명령은 PieCrust가 막습니다. 파일을 바꾸지 않는 것은 에이전트 안의 \
+             확장이 지키는 것이라 보장이 아닙니다.",
+            theme::SMALL,
+            k.c.text_muted,
+        ))
+}
+
+fn proposal<S: 'static>(
+    session: &Session,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+) -> Option<El> {
+    let plan = session.proposal()?.as_str().to_owned();
+    let edited = format!("아래 계획대로 진행해 주세요.\n\n{plan}");
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .flex_wrap()
+        .child(does("계획 받고 진행", k, ask, || {
+            Request::Proceed(ACCEPT)
+        }))
+        .child(does("고치기", k, ask, move || {
+            Request::Edit(edited.clone())
+        }))
+        .child(does("계획 버리기", k, ask, || {
+            Request::Send(Command::Order(Order::RefusePlan))
+        }));
+    Some(
+        section("에이전트가 제안한 계획", k)
+            .child(paragraph(
+                Source::Inside.words(),
+                theme::SMALL,
+                k.c.text_muted,
+            ))
+            .child(paragraph(plan, theme::UI, k.c.text_base))
+            .child(buttons),
+    )
+}
+
+fn steps(session: &Session, k: &Kit) -> El {
+    let steps = session.status().todo();
+    let none = steps.is_empty();
+    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::UI, k.c.text_muted));
+    let line = |(at, (step, words)): (usize, (Step, &str))| {
+        let (state, color) = match step {
+            Step::Done => ("완료", k.c.text_muted),
+            Step::Doing => ("지금", k.c.text_base),
+            Step::Open => ("남음", k.c.text_base),
+        };
+        row()
+            .key(format!("step {at}"))
+            .w_full()
+            .gap(S2)
+            .child(tag(state, theme::SMALL_STRONG, k.c.text_muted).pt(S1 / 2.0))
+            .child(paragraph(words, theme::UI, color).grow(1.0))
+    };
+    section("에이전트의 할 일", k)
+        .child(paragraph(
+            Source::Inside.words(),
+            theme::SMALL,
+            k.c.text_muted,
+        ))
+        .children(none)
+        .children(steps.into_iter().enumerate().map(line))
+}

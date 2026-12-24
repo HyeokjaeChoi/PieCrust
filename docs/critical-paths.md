@@ -1051,3 +1051,8 @@ M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이�
 | CP-04 | `cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one` | macos |
 | CP-12 | `cp12_instructions_shown_are_not_those_that_the_model_got` | macos |
 | CP-12 | `cp12_changed_lines_of_a_file_are_shown_as_others` | macos |
+| CP-12 | `cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing` | all |
+| CP-12 | `cp12_instructions_are_not_shown_as_the_model_got_them` | all |
+| CP-12 | `cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing` | all |
+| CP-12 | `cp12_gui_command_for_plan_mode_does_not_switch_it` | all |
+| CP-12 | `cp12_gui_instructions_are_not_shown_as_the_model_got_them` | all |
