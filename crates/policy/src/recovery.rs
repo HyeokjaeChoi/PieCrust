@@ -1,8 +1,8 @@
 //! The approval journal as text, and what a new session process concludes from the one that it
 //! finds.
 //!
-//! Nothing read here starts anything. A push or host command with an intent and no result ran or
-//! may have run: it is unknown, it is shown as such ([`Approvals::unknown`]), and it is never
+//! Nothing read here starts anything. A push, a host command or a call of an MCP tool with an
+//! intent and no result ran or may have run: it is unknown, it is shown as such ([`Approvals::unknown`]), and it is never
 //! carried out by itself. An open host ended with the process that opened it, so its intent says
 //! only that somebody approved it. Requests that had no answer yet are not in the journal, and
 //! are gone.
@@ -16,6 +16,7 @@
 //! <checksum> intent  <process> <number> push    <repository> <branch> <old> <new> <bytes of the pack>
 //! <checksum> intent  <process> <number> command <workspace|empty> <found path> <real path> <argument>...
 //! <checksum> intent  <process> <number> host    <host>
+//! <checksum> intent  <process> <number> mcp     <server> <address> <tool> <arguments>
 //! <checksum> result  <process> <number> <succeeded|failed|cut-aborted|cut-abandoned|aborted|abandoned>
 //! ```
 //!
@@ -141,7 +142,7 @@ pub fn read(journal: &[u8]) -> Result<Past, Unreadable> {
     } = Intents::read(journal)?;
     let process = last_process.checked_add(1).and_then(NonZeroU64::new);
     let may_have_run = |action: &Action| match action {
-        Action::Push(_) | Action::HostCommand(_) => true,
+        Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_) => true,
         Action::OpenHost(_) => false,
     };
     Ok(Past {
@@ -175,7 +176,7 @@ pub fn pushes(journal: &[u8]) -> Result<Vec<Pushed>, Unreadable> {
                 push,
                 conclusion,
             }),
-            Action::HostCommand(_) | Action::OpenHost(_) => None,
+            Action::HostCommand(_) | Action::OpenHost(_) | Action::McpCall(_) => None,
         })
         .collect())
 }
