@@ -4,6 +4,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+use piecrust_boundary::node_version;
 use piecrust_boundary::{Programs, UserEnvironment};
 
 /// The checkout that this program was built from, where `pnpm install` puts pi. `None` in the
@@ -47,6 +49,12 @@ pub fn programs(helper: PathBuf, executables: Vec<PathBuf>) -> Result<Programs, 
         helper,
         executables,
     })
+}
+
+/// The boundaries of the other systems do not say a version. pi says it there.
+#[cfg(not(target_os = "macos"))]
+fn node_version(_installation: &Path) -> Option<String> {
+    None
 }
 
 /// Where pi is, for the helper at this place, and what to do if it is not there.
@@ -121,7 +129,7 @@ fn node(path: &OsStr, home: Option<&Path>) -> Result<PathBuf, String> {
         ));
     }
     // Read from a file, so that no program runs. One that does not say it is left to pi.
-    if let Some(version) = piecrust_boundary::node_version(installation)
+    if let Some(version) = node_version(installation)
         && too_old(&version)
     {
         return Err(format!(
@@ -149,6 +157,7 @@ mod tests {
 
     use super::{installation, node};
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn cp05_node_that_is_too_old_for_pi_starts() {
         let root = fs::canonicalize(std::env::temp_dir()).unwrap();
