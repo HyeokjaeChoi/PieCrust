@@ -14,6 +14,7 @@ mod files;
 mod fixture;
 mod git;
 mod git_panel;
+mod guidance;
 mod host_command;
 mod kept;
 mod program;
@@ -82,6 +83,10 @@ tests! {
         cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
+    guidance:
+        cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one
+        cp12_instructions_shown_are_not_those_that_the_model_got
+        cp19_agent_changes_a_file_while_the_session_only_plans;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
