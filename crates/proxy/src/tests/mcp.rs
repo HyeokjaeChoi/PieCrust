@@ -1161,7 +1161,7 @@ async fn cp02_mcp_calls_fill_the_screen() {
 
 /// Which revision a server speaks, and all its pages.
 #[tokio::test]
-async fn mcp_server_is_not_understood() {
+async fn cp12_mcp_server_is_not_understood() {
     let page = |id: u64, name: &str, next: &str| {
         let next = if next.is_empty() {
             String::new()

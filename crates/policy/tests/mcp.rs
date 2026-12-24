@@ -352,7 +352,7 @@ fn cp20_other_method_is_passed_on() {
 }
 
 #[test]
-fn pi_gets_no_constant_answer_to_initialize() {
+fn cp20_answer_to_initialize_is_not_constant() {
     for (asked, expected) in [
         ("\"2025-03-26\"", "2025-03-26"),
         ("\"2025-06-18\"", "2025-06-18"),
@@ -515,7 +515,7 @@ fn cp03_server_refuses_and_it_counts_as_done() {
 }
 
 #[test]
-fn a_revision_that_nobody_agreed_on() {
+fn cp20_revision_that_nobody_agreed_on_is_spoken() {
     let error =
         |code: i64| json!({ "id": 3, "error": { "code": code, "message": "m" } }).to_string();
     for code in [-32020, -32021, -32022] {
@@ -627,7 +627,7 @@ fn cp20_tool_reaches_the_model_unlike_the_panel() {
 }
 
 #[test]
-fn an_event_that_is_cut_or_joined_wrongly() {
+fn cp03_event_is_cut_or_joined_wrongly() {
     let stream = b": hello\r\nevent: message\r\nid: 5\r\ndata: {\"a\":\r\ndata:1}\r\n\r\n\
                    retry: 3\n\ndata: b\n\ndata\n\ndata: \xff\n\ndata: c\r\rdata: never\n";
     let expected = [" {\"a\":\n1}\n", " b\n", " c\n"];

@@ -1407,3 +1407,7 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 | CP-20 | `cp20_something_else_reaches_the_server` | all |
 | CP-20 | `cp20_tool_reaches_the_model_unlike_the_panel` | all |
 | CP-20 | `cp20_waiting_mcp_call_says_nothing` | all |
+| CP-20 | `cp20_revision_that_nobody_agreed_on_is_spoken` | all |
+| CP-03 | `cp03_event_is_cut_or_joined_wrongly` | all |
+| CP-20 | `cp20_answer_to_initialize_is_not_constant` | all |
+| CP-12 | `cp12_mcp_server_is_not_understood` | all |
