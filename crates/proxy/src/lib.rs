@@ -234,6 +234,8 @@ pub struct Proxy {
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
     _accepting: JoinSet<()>,
+    /// Its other end is [`Shared::proxy`].
+    _here: watch::Sender<()>,
 }
 
 /// Bounds on what one session's sandbox can make this process hold.
@@ -278,6 +280,8 @@ struct Limits {
     /// For a server to answer a call, and the bytes of the answer.
     mcp_call_time: Duration,
     mcp_answer: usize,
+    /// For how long a cancellation is kept that came ahead of its call.
+    mcp_early: Duration,
     /// From one sign of life to the next while a host command or an MCP call waits or runs.
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
@@ -323,6 +327,7 @@ impl Limits {
         mcp_list_time: Duration::from_secs(60),
         mcp_call_time: Duration::from_secs(600),
         mcp_answer: 8 << 20,
+        mcp_early: Duration::from_secs(10),
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
         bodies_kib: 64 << 10,
@@ -381,6 +386,8 @@ struct Shared {
     advertised: Mutex<Advertised>,
     packs: PathBuf,
     questions: mpsc::Sender<Question>,
+    /// Closed once the [`Proxy`] is dropped, for what no connection's task owns.
+    proxy: watch::Receiver<()>,
 }
 
 /// What a connection holds while its one request is answered.
@@ -432,6 +439,7 @@ impl Proxy {
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
 
         let models = llm::Models::default();
+        let (here, proxy) = watch::channel(());
         let mcp = mcp::Servers::new(config.mcp, limits.mcp_allowed);
         let shared = Arc::new(Shared {
             port,
@@ -463,6 +471,7 @@ impl Proxy {
             advertised: Mutex::default(),
             packs: config.packs,
             questions: config.questions,
+            proxy,
         });
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
@@ -476,6 +485,7 @@ impl Proxy {
             models,
             mcp,
             _accepting: accepting,
+            _here: here,
         })
     }
 

@@ -9,10 +9,10 @@
 pub(crate) mod held;
 pub(crate) mod upstream;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -48,10 +48,21 @@ pub(crate) struct Server {
     authorization: OnceLock<Option<HeaderValue>>,
     speech: Mutex<Speech>,
     known: Mutex<Known>,
-    /// The calls that somebody in the sandbox waits for. To drop a sender ends the waiting.
-    waiting: Mutex<Vec<(Id, oneshot::Sender<()>)>>,
+    waiting: Mutex<Waiting>,
     allowed: Arc<Semaphore>,
 }
+
+#[derive(Default)]
+struct Waiting {
+    /// The calls that somebody in the sandbox waits for. To drop a sender ends the waiting.
+    calls: Vec<(Id, oneshot::Sender<()>)>,
+    /// Cancellations of calls that have not come, and when they came. pi sends each message over a
+    /// connection of its own, so one can be ahead of its call.
+    early: VecDeque<(Id, Instant)>,
+}
+
+/// Cancellations of a server that are kept at most.
+const MOST_EARLY: usize = 64;
 
 /// The tools of the server in this session. An error is for the model.
 type Opened = Result<Arc<Tools>, String>;
@@ -159,7 +170,12 @@ impl Server {
             let (server, shared) = (Arc::clone(self), Arc::clone(shared));
             // A client that leaves meanwhile does not take the answer along.
             tokio::spawn(async move {
-                let tools = upstream::list(&shared, &server).await.map(Arc::new);
+                let mut proxy = shared.proxy.clone();
+                let tools = tokio::select! {
+                    tools = upstream::list(&shared, &server) => tools.map(Arc::new),
+                    // The proxy is gone, and the token goes nowhere any more.
+                    _ = proxy.changed() => return,
+                };
                 if let Ok(tools) = &tools {
                     server.known().tools = Arc::clone(tools);
                 }
@@ -175,17 +191,36 @@ impl Server {
     }
 
     /// Ends the waiting for every call with this ID, as if its client had left. A call that is on
-    /// its way goes on.
-    fn cancel(&self, id: &Id) {
-        lock(&self.waiting).retain(|(of, _)| of != id);
+    /// its way goes on. Without such a call it counts for the next one, if that comes soon.
+    fn cancel(&self, id: Id) {
+        let mut waiting = lock(&self.waiting);
+        let before = waiting.calls.len();
+        waiting.calls.retain(|(of, _)| *of != id);
+        if waiting.calls.len() == before {
+            if waiting.early.len() == MOST_EARLY {
+                waiting.early.pop_front();
+            }
+            waiting.early.push_back((id, Instant::now()));
+        }
     }
 
-    /// Resolves when the call is cancelled.
-    fn waits(&self, id: Id) -> oneshot::Receiver<()> {
+    /// A client begins, and numbers its requests from 1 again: what the one before it cancelled
+    /// says nothing of these.
+    fn begins(&self) {
+        lock(&self.waiting).early.clear();
+    }
+
+    /// Resolves when the call is cancelled: at once if that came within `early` before it.
+    fn waits(&self, id: Id, early: Duration) -> oneshot::Receiver<()> {
         let (end, ended) = oneshot::channel();
         let mut waiting = lock(&self.waiting);
-        waiting.retain(|(_, end)| !end.is_closed());
-        waiting.push((id, end));
+        waiting.calls.retain(|(_, end)| !end.is_closed());
+        waiting.early.retain(|(_, came)| came.elapsed() < early);
+        let before = waiting.early.len();
+        waiting.early.retain(|(of, _)| *of != id);
+        if waiting.early.len() == before {
+            waiting.calls.push((id, end));
+        }
         ended
     }
 }
@@ -222,11 +257,14 @@ pub(crate) async fn serve(
     let read = inside(std::str::from_utf8(&body).unwrap_or_default());
     Ok(match read {
         Err(error) => json(error),
-        Ok(Inside::Initialize(id, revision)) => json(id.initialized(revision)),
+        Ok(Inside::Initialize(id, revision)) => {
+            server.begins();
+            json(id.initialized(revision))
+        }
         Ok(Inside::Ping(id)) => json(id.pong()),
         Ok(Inside::Notification) => accepted(),
         Ok(Inside::Cancelled(id)) => {
-            server.cancel(&id);
+            server.cancel(id);
             accepted()
         }
         Ok(Inside::ListTools(id)) => json(match server.open(shared).await {
@@ -235,7 +273,7 @@ pub(crate) async fn serve(
         }),
         Ok(Inside::Call(id, params)) => {
             // Before anything waits, so that a cancellation of it finds it.
-            let cancelled = server.waits(id.clone());
+            let cancelled = server.waits(id.clone(), shared.limits.mcp_early);
             let opened = server.open(shared).await;
             let decided = opened.and_then(|tools| {
                 let decided = decide(&server.name, &server.remote, &tools, params);

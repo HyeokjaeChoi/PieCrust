@@ -43,7 +43,7 @@ pub mod status;
 mod transcript;
 
 pub use file_path::FilePath;
-pub use piecrust_policy::display::composed;
+pub use piecrust_policy::display::{MAX_MARKS, composed, joins};
 pub use session::{Block, Effect, Event, MessageEnd, PromptAnswer, STOP_JOB, Session, Turn, step};
 pub use source::{Source, Sourced};
 pub use transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};

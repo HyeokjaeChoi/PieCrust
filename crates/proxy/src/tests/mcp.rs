@@ -332,7 +332,6 @@ async fn cp03_mcp_call_is_sent_twice() {
     let of = |status: &str, body: &str| Says(http(status, plain, body));
     let failed = |why: &str| CallEnd::Failed(why.to_owned());
     let long = format!("data: {}\n\n", "a".repeat(200));
-    let moved = "서버가 다른 주소를 가리켰고, 따라가지 않았습니다";
     let refused = "서버가 token을 받지 않았습니다";
     let status = |status: u16| failed(&format!("서버가 상태 {status}로 답했습니다"));
     let after = |headers: &str, body: &str| Says(http("200 OK", headers, body));
@@ -386,8 +385,8 @@ async fn cp03_mcp_call_is_sent_twice() {
         ("401", of("401 Unauthorized", ""), failed(refused)),
         ("403", of("403 Forbidden", ""), status(403)),
         ("404", of("404 Not Found", ""), status(404)),
-        ("408", of("408 Request Timeout", ""), status(408)),
         ("429", of("429 Too Many Requests", ""), status(429)),
+        // Nobody knows, from here on.
         (
             "307 to another host",
             Says(http(
@@ -395,14 +394,20 @@ async fn cp03_mcp_call_is_sent_twice() {
                 "location: https://elsewhere.example/v1/mcp\r\n",
                 "",
             )),
-            failed(moved),
+            CallEnd::Unknown,
         ),
         (
             "302 to itself",
             Says(http("302 Found", "location: /v1/mcp\r\n", "")),
-            failed(moved),
+            CallEnd::Unknown,
         ),
-        // Nobody knows, from here on.
+        (
+            "303 to the result",
+            Says(http("303 See Other", "location: /v1/mcp/done\r\n", "")),
+            CallEnd::Unknown,
+        ),
+        ("304", of("304 Not Modified", ""), CallEnd::Unknown),
+        ("408", of("408 Request Timeout", ""), CallEnd::Unknown),
         ("nothing", Says(String::new()), CallEnd::Unknown),
         (
             "half a head",
@@ -971,6 +976,36 @@ async fn cp06_mcp_token_goes_to_another_address() {
     assert!(remote.tokens.lock().unwrap().is_empty());
 }
 
+/// Whoever holds the token here is gone when the session is, also while the server is asked for its
+/// tools and says nothing.
+#[tokio::test]
+async fn cp06_mcp_token_is_sent_after_the_end_of_the_proxy() {
+    let (came, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (tell, wait) = (Arc::clone(&came), Arc::clone(&go));
+    let script: Script = Arc::new(move |_| {
+        tell.notify_one();
+        Does::Waits(Arc::clone(&wait), http("400 Bad Request", "", "old"))
+    });
+    let remote = Remote::new(script).await;
+    let mut client = remote.world.connect().await;
+    let list = remote.post("linear", &request(1, "tools/list", "{}"));
+    client.write_all(&list).await.unwrap();
+    timeout(PATIENCE, came.notified()).await.unwrap();
+    let (tokens, got) = (Arc::clone(&remote.tokens), Arc::clone(&remote.got));
+    drop((client, remote));
+    // Whoever can still ask for the token has a hand on this.
+    let gone = async {
+        while Arc::strong_count(&tokens) > 1 {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(PATIENCE, gone)
+        .await
+        .expect("the token is still held");
+    go.notify_one();
+    assert_eq!(got.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn cp06_mcp_token_writes_a_header_of_its_own() {
     for (token, state) in [
@@ -1029,11 +1064,63 @@ async fn cp02_cancelled_mcp_call_goes_on_waiting() {
     timeout(PATIENCE, held.caller().gone()).await.unwrap();
 
     // One that hangs up.
-    let client = remote.call(7, ASKED).await;
+    let client = remote.call(8, ASKED).await;
     let held = remote.asked().await;
     drop(client);
     timeout(PATIENCE, held.caller().gone()).await.unwrap();
     assert_eq!(remote.calls(), 0);
+}
+
+/// pi sends a call and its cancellation over two connections, and the second can be faster. pi
+/// numbers the requests of each client from 1, so the same number comes again later.
+#[tokio::test]
+async fn cp02_cancellation_ahead_of_its_call_is_forgotten_or_ends_another() {
+    let cancel = |id: u64| {
+        format!(
+            r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{id}}}}}"#
+        )
+    };
+    let hello = request(0, "initialize", r#"{"protocolVersion":"2025-06-18"}"#);
+    let mut remote = Remote::new(new(good)).await;
+    for (id, tool) in [(4, ASKED), (5, ALLOWED)] {
+        remote.say(&cancel(id)).await;
+        // It ends without a word, and nobody is asked: the next question is about the next call.
+        let mut cancelled = remote.call(id, tool).await;
+        let reply = timeout(PATIENCE, Reply::read(&mut cancelled)).await;
+        assert_eq!(reply.unwrap().body, "");
+        // It counted for that one.
+        let _again = remote.call(id, ASKED).await;
+        remote.asked().await.caller().refuse("no");
+    }
+    // Nor for a call of another client,
+    remote.say(&cancel(6)).await;
+    remote.say(&hello).await;
+    let _client = remote.call(6, ASKED).await;
+    remote.asked().await.caller().refuse("no");
+    // one of a call that had come,
+    let _client = remote.call(7, ASKED).await;
+    let held = remote.asked().await;
+    remote.say(&cancel(7)).await;
+    timeout(PATIENCE, held.caller().gone()).await.unwrap();
+    let _client = remote.call(7, ASKED).await;
+    remote.asked().await.caller().refuse("no");
+    // or one of very many.
+    for id in 100..=164 {
+        remote.say(&cancel(id)).await;
+    }
+    let _client = remote.call(100, ASKED).await;
+    remote.asked().await.caller().refuse("no");
+    assert_eq!(remote.calls(), 0);
+
+    // Nor much later.
+    let limits = Limits {
+        mcp_early: Duration::ZERO,
+        ..QUICK
+    };
+    let mut remote = Remote::with(new(good), limits, |_| {}).await;
+    remote.say(&cancel(5)).await;
+    let _client = remote.call(5, ASKED).await;
+    remote.asked().await.caller().refuse("no");
 }
 
 /// A call that is on its way when its client leaves goes on, so its end is known.

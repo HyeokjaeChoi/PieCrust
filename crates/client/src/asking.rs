@@ -7,6 +7,7 @@ use piecrust_protocol::approval::{Answer, Directory, Ending, Event, Question, Re
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::Command;
+use piecrust_core::{MAX_MARKS, joins};
 
 /// Follows [`Update::Approval`](crate::Update::Approval). Start anew with every
 /// [`Update::Attached`](crate::Update::Attached), and when the link is lost.
@@ -287,8 +288,10 @@ const ARROW: &str = "↳ ";
 /// Breaks JSON that has no space between its parts into lines. The values of all parts together
 /// are the text, to the last character.
 ///
-/// Only what is outside a string makes a line of its own. A line that begins inside one says so
-/// with an arrow: without it what follows could look like another member.
+/// Only what is outside a string makes a line of its own. A line that begins inside one, or after
+/// a name that left no room for its value, says so with an arrow: without it what follows could
+/// look like another member. For the same reason every line has room: one that the GUI has to wrap
+/// goes on without an arrow.
 fn json_lines(text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     let (mut depth, mut in_string) = (0_usize, false);
@@ -299,9 +302,10 @@ fn json_lines(text: &str) -> Vec<Line> {
     let mut rest = text.chars().peekable();
     while let Some(one) = rest.next() {
         value.push(one);
-        columns += if one.is_ascii() { 1 } else { 2 };
+        columns += if one.is_ascii() || joins(one) { 1 } else { 2 };
         let next = rest.peek().copied();
-        let mut ends = false;
+        let room = COLUMNS - depth.min(DEEPEST) * LEVEL;
+        let (mut ends, mut inside) = (false, false);
         if in_string {
             let ends_escape = escape == 1;
             escape = match one {
@@ -315,11 +319,11 @@ fn json_lines(text: &str) -> Vec<Line> {
             in_string = one == '"';
         }
         if in_string {
-            // Not before a mark that belongs to the sign in front of it.
-            let whole = next.is_some_and(
-                |next| matches!(next, '\0'..='\x7f' | '\u{3000}'..='\u{9fff}' | '가'..='힣'),
-            );
-            ends |= columns + depth.min(DEEPEST) * LEVEL >= COLUMNS && escape == 0 && whole;
+            // Not before a mark that belongs to the sign in front of it, unless there are more than
+            // a sign can have.
+            let whole = !next.is_some_and(joins) || columns >= room + MAX_MARKS;
+            ends |= columns >= room && escape == 0 && whole;
+            inside = true;
         } else {
             let closes = matches!(next, Some('}' | ']'));
             (ends, depth) = match one {
@@ -328,13 +332,18 @@ fn json_lines(text: &str) -> Vec<Line> {
                 '{' | '[' => (true, depth + 1),
                 ',' => (true, depth),
                 _ if closes => (true, depth.saturating_sub(1)),
+                // A long number.
+                _ if columns >= room && one != '"' && next != Some(',') => {
+                    inside = true;
+                    (true, depth)
+                }
                 _ => (false, depth),
             };
         }
         if ends || next.is_none() {
             let indent = " ".repeat(depth.min(DEEPEST) * LEVEL);
             let goes_on = format!("{indent}{ARROW}");
-            let arrow = if in_string { ARROW } else { "" };
+            let arrow = if inside { ARROW } else { "" };
             let ours = std::mem::replace(&mut before, [indent, arrow.to_owned()]);
             let ours = ours.into_iter().filter(|ours| !ours.is_empty());
             let value = Part::Value(std::mem::take(&mut value));
@@ -725,7 +734,11 @@ mod tests {
         assert_eq!(drawn("{}").0, ["{}"]);
 
         // A long one goes on in lines that every UI has room for, and no sign of it is cut apart.
-        for part in ["a", "가", "e\u{301}", r"\u202e", r"\\", r#"\""#] {
+        let signs = ["a", "가", "e\u{301}", r"\u202e", r"\\", r#"\""#];
+        let others = ["я", "α", "ก", "ا", "ａ", "\u{2ba}", "😀"];
+        // No sign can have as many marks as these are.
+        let marks = ["\u{301}", "\u{200d}", "\u{fe0f}"];
+        for part in signs.into_iter().chain(others).chain(marks) {
             let sent = format!(r#"{{"a":"{}"}}"#, part.repeat(400));
             let (lines, value) = drawn(&sent);
             assert_eq!(value, sent);
@@ -737,6 +750,29 @@ mod tests {
                 assert!((20..=52).contains(&line.chars().count()), "{line}");
             }
         }
+    }
+
+    #[test]
+    fn cp11_long_number_in_an_mcp_argument_leaves_its_line_without_a_sign() {
+        let number = "-1.2345678901234567e-300";
+        let name = |length: usize| "k".repeat(length);
+        for length in 0..60 {
+            let sent = format!(r#"{{"{}":{number},"b":[{number}]}}"#, name(length));
+            let (lines, value) = drawn(&sent);
+            assert_eq!(value, sent);
+            assert!(
+                lines.iter().all(|line| line.chars().count() <= COLUMNS + 4),
+                "{lines:#?}"
+            );
+        }
+        let (lines, _) = drawn(&format!(r#"{{"{}":{number}}}"#, name(36)));
+        let expected = [
+            "{".to_owned(),
+            format!(r#"  "{}":-"#, name(36)),
+            "  ↳ 1.2345678901234567e-300".to_owned(),
+            "}".to_owned(),
+        ];
+        assert_eq!(lines, expected);
     }
 
     /// For any braces and strings, also where they make no JSON.

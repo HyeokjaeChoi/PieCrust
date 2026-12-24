@@ -442,15 +442,17 @@ pub(super) async fn call(
             server.works();
             (failed.map_or(CallEnd::Succeeded, CallEnd::Failed), result)
         }
+        // What it did can be told at the address that it names, which is not followed.
         Heard::Status(300..=399, _) => {
             server.failed(MOVED);
-            failed(MOVED, "it named another address, which is not followed")
+            (CallEnd::Unknown, refusal(UNKNOWN))
         }
         Heard::Status(401, _) => {
             server.refused_token();
             failed(REFUSED, NO_TOKEN)
         }
-        Heard::Status(status @ 400..=499, body) => {
+        // 408 can come from something in front of the server, which waited for it in vain.
+        Heard::Status(status @ 400..=499, body) if status != 408 => {
             // The session is over. This call was not carried out, and is not sent again.
             if status == 404 && revision != Revision::New {
                 *lock(&server.speech) = Speech::Unknown;

@@ -184,6 +184,11 @@ fn is_invisible(c: char) -> bool {
         || u32::from(c) & 0xfffe == 0xfffe
 }
 
+/// Whether it is drawn as a part of the character before it, and not as one of its own.
+pub fn joins(c: char) -> bool {
+    is_mark(c) || is_form_selector(c)
+}
+
 /// Also the vowels and finals of decomposed Hangul, which join the letter before them.
 fn is_mark(c: char) -> bool {
     is_combining_mark(c) || matches!(c, '\u{1161}'..='\u{11ff}' | '\u{d7b0}'..='\u{d7ff}')
