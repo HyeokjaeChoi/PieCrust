@@ -67,7 +67,9 @@ pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;
 pub use layout::LayoutFile;
-pub use mcp::{MCP_NOTES, McpServer, McpTool, NO_SERVERS, NOT_READ, Tone, mcp_servers};
+pub use mcp::{
+    COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
+};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{

@@ -468,7 +468,7 @@ fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
 }
 
 #[test]
-fn cp18_panel_of_the_mcp_servers_leaves_out_a_server_or_what_became_of_it() {
+fn cp12_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
     let mut ui = Ui::new(80, 24);
     ui.write("/mcp");
     ui.key(KeyCode::Enter, NONE);

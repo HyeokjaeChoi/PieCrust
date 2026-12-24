@@ -44,6 +44,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         serverInfo: { name: "test", version: "1" },
       },
     });
+  } else if (method === "tools/list" && mode === "nolist") {
+    answer({ error: { code: -32603, message: "no list today" } });
   } else if (method === "tools/list") {
     const tool = (name, description) => ({ name, description, inputSchema: { type: "object", properties: {} } });
     const many = Array.from({ length: 200 }, (_, n) => tool(`t${n}`, "긴 설명 ".repeat(100)));
