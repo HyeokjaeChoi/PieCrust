@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn session_of_claude_code_is_read() {
+    fn cp12_session_of_claude_code_is_not_read() {
         let mut meta = claude_line("user", json!("a note of its own"));
         meta["isMeta"] = json!(true);
         let mut side = claude_line("assistant", json!([{ "type": "text", "text": "sub" }]));
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn rollout_of_codex_is_read() {
+    fn cp12_rollout_of_codex_is_not_read() {
         let file = lines(&[
             json!({ "type": "session_meta", "payload": { "cwd": "/w" } }),
             message("developer", "rules of the tool"),
@@ -409,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn file_of_something_else_is_not_read() {
+    fn cp12_file_of_something_else_is_taken_for_a_conversation() {
         for file in [
             "",
             "plain words\nmore",
@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn record_tells_of_the_conversation_and_holds_no_call() {
+    fn cp10_record_of_an_imported_conversation_holds_a_call() {
         let lines = told(&session([
             Event::UserMessage("first".into()),
             Event::ToolStarted {
@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn record_of_a_long_conversation_keeps_its_end() {
+    fn cp12_record_of_a_long_conversation_loses_its_end() {
         let said = (0..30).map(|at| Event::UserMessage(format!("{at}:{}", "y".repeat(MAX_PART))));
         let lines = told(&session(said));
         let entries = &lines[1..];

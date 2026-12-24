@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_left_out_is_said() {
+    fn cp12_export_leaves_something_out_without_saying_so() {
         let long = "a".repeat((1 << 20) + 3);
         let file = told([Event::UserMessage(long)]);
         assert!(file.contains("뒤의 3바이트"), "the count is missing");
@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn answer_that_was_cut_off_says_so() {
+    fn cp12_answer_that_was_cut_off_looks_whole() {
         let answer = |end| {
             let blocks = vec![crate::Block::Answer("답".into())];
             told([

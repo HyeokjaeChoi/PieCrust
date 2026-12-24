@@ -42,7 +42,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn name_of_an_export_is_one_that_stays_in_its_folder() {
+    fn cp04_name_of_an_export_leads_out_of_its_folder() {
         for (title, name) in [
             ("", "PieCrust 대화.md"),
             ("../..", "PieCrust 대화.md"),

@@ -276,7 +276,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn title_is_taken_from_the_words_of_the_first_prompt() {
+    fn cp12_title_is_not_taken_from_the_words_of_the_first_prompt() {
         for (prompt, title) in [
             ("", ""),
             ("\n\n## 작업\n내용", "작업"),

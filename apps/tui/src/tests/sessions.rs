@@ -316,7 +316,7 @@ fn cp04_tui_export_is_written_without_saying_what_it_may_hold() {
 }
 
 #[test]
-fn slash_menu_exports_the_open_session_and_imports_a_file() {
+fn cp12_tui_session_cannot_be_exported_or_imported_by_the_menu() {
     let mut ui = Ui::new(80, 24);
     ui.update(attached(2, "/work/project", Session::default()));
     ui.sent();
