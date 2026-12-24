@@ -211,6 +211,11 @@ pub(crate) fn view<S: 'static>(
         .child(question)
         .child(answers)
         .build(k, layers);
+    // The next question may come together with something that moves. Its card would grow out of
+    // the old one, with both questions over one another and answers that pass under the pointer.
+    if let Some(card) = layers.pop() {
+        layers.push(card.instant_changes());
+    }
 }
 
 fn field(field: &Field, k: &Kit) -> El {

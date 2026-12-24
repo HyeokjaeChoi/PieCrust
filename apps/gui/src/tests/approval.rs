@@ -1,6 +1,7 @@
 //! CP-11 and CP-13 on the approval card.
 
 use piecrust_client::approval::{Answer, Ending, Event as Approval, Question, RequestId, What};
+use piecrust_core::status::Report;
 use piecrust_testkit::fixtures;
 
 use super::*;
@@ -424,6 +425,84 @@ fn cp13_gui_answer_moves_under_the_pointer() {
     let (at_rest, pressed) = held(&mut ui, WHOLE);
     assert!(pressed.scale < at_rest.scale);
     assert_eq!(ui.sent(), []);
+}
+
+/// The card is in its place from its first frame on, and so is the next question. Nothing of the
+/// old one is left under it: a hand on its way to an answer must not find another one there, and
+/// two questions over one another are none.
+#[test]
+fn cp12_gui_approval_moves_under_the_pointer() {
+    let [push, host, command] = questions();
+    let asked = |question: &Question| Update::Approval(Approval::Asked(question.clone()));
+    let mut wrong = Vec::new();
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        let mut follow = |ui: &mut Ui, updates: Vec<Update>, case: &str, yes: &str| {
+            for update in updates {
+                ui.updates.try_send(Some(update)).unwrap();
+            }
+            // Something new in the conversation makes what comes with it move.
+            let said = Update::Event(Event::Reported(Report::Note {
+                key: "todo".into(),
+                text: Some(case.into()),
+            }));
+            ui.updates.try_send(Some(said)).unwrap();
+            let seen = |ui: &Ui| {
+                let elements = ui.window.elements();
+                let card = elements.iter().find(|one| one.role == "alertdialog");
+                let card = card.map(|card| (card.path.clone(), card.rect));
+                let inside = elements.into_iter().filter(|one| {
+                    // The hint over the answers says something else once the end was on screen.
+                    let hint = |text: &String| text.contains("승인할 수") || text.contains("Enter");
+                    let texts = one.text.as_ref().is_some_and(|text| !hint(text));
+                    let texts = texts || one.role == "button";
+                    texts && card.iter().any(|(path, _)| one.path.starts_with(path))
+                });
+                let inside = inside
+                    .map(|one| (one.text.or(one.accessible_name), one.rect, one.scale))
+                    .collect::<Vec<_>>();
+                (card.map(|(_, rect)| rect), inside)
+            };
+            let mut frames = Vec::new();
+            for _ in 0..30 {
+                ui.frame(PresentedOutcome::Presented(None));
+                frames.push(seen(ui));
+            }
+            ui.seconds(1);
+            let rest = seen(ui);
+            let button = |name: &str| {
+                rest.1
+                    .iter()
+                    .any(|(text, ..)| text.as_deref() == Some(name))
+            };
+            assert!(button(REFUSE) && button(yes), "{case}: {rest:#?}");
+            for (frame, now) in frames.iter().enumerate().filter(|(_, now)| **now != rest) {
+                let (card, inside) = now;
+                let other = inside.iter().filter(|one| !rest.1.contains(one)).count();
+                wrong.push(format!(
+                    "{size:?} {case}, frame {}: {card:?} for {:?}, {other} of {} are not as they stay",
+                    frame + 1,
+                    rest.0,
+                    inside.len()
+                ));
+            }
+        };
+        follow(&mut ui, vec![asked(&push)], "comes", question_yes(&push));
+        ui.window.click_by_role("button", REFUSE);
+        let ended = Update::Approval(Approval::Ended {
+            id: push.id.clone(),
+            ending: Ending::Refused,
+        });
+        let next = vec![ended, asked(&host)];
+        follow(&mut ui, next, "next", question_yes(&host));
+        let next = vec![asked(&command)];
+        follow(&mut ui, next, "in its place", question_yes(&command));
+        ui.quickly(WHOLE);
+        assert!(!ui.is_asking());
+        ui.window.click_by_role("button", "승인 보기");
+        follow(&mut ui, Vec::new(), "shown again", question_yes(&command));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// The panel was there and nothing of it was seen: its column stayed at the width it had.
