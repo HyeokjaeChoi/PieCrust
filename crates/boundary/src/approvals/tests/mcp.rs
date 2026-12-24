@@ -442,6 +442,8 @@ async fn cp19_mcp_call_is_asked_about_while_the_session_only_plans() {
     assert_eq!(host.sent(), 0);
 
     approvals.plan(false).await;
+    // `heard` has aborted the work.
+    approvals.prompted().await;
     host.go.send(Fate::Answered).unwrap();
     let goes = call(&running, "linear", ALLOWED);
     running.line().await.kept.send(()).unwrap();
