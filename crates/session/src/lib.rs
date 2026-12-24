@@ -52,15 +52,15 @@
 #![forbid(unsafe_code)]
 
 mod asks;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod door;
 mod news;
 mod programs;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod serve;
 mod stop;
 mod turn;
-#[cfg_attr(not(target_os = "macos"), path = "no_uis.rs")]
+#[cfg_attr(not(unix), path = "no_uis.rs")]
 mod uis;
 
 use std::future::pending;
@@ -83,7 +83,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use news::News;
 pub use programs::{environment, programs};
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub use serve::run;
 pub use stop::told_to_stop;
 pub use turn::one_turn;
@@ -91,10 +91,10 @@ use uis::Served;
 
 /// Git in a session runs no filter of the user's: a filter is a program. So it takes a large file
 /// for what is on the disk, and a pointer for the file.
-const LARGE_FILES: &str = "This repository uses git LFS, and git in a session does not. A large \
-    file that the agent changes or adds is committed as an ordinary file. One that its git checks \
-    out, as with git switch or git stash, turns into a short pointer in your folder: run \
-    `git lfs pull` outside the session to get it back. Uploads to LFS are refused.";
+const LARGE_FILES: &str = "이 저장소는 git LFS를 쓰는데, 세션 안의 git은 LFS를 쓰지 않습니다. \
+    에이전트가 고치거나 더한 큰 파일은 보통 파일로 commit됩니다. 안에서 git switch나 git \
+    stash로 꺼낸 큰 파일은 폴더에서 짧은 포인터로 바뀝니다. 세션 밖에서 `git lfs pull`을 하면 \
+    돌아옵니다. LFS로 올리는 요청은 거부합니다.";
 /// One read of a pipe.
 const READ: usize = 64 << 10;
 /// Reads that wait for the loop, decoded. One can end a record of

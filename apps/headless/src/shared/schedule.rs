@@ -10,6 +10,8 @@ use crate::shared::args::When;
 pub(crate) struct Job<'a> {
     pub(crate) program: &'a str,
     pub(crate) folder: &'a str,
+    /// The `PATH` of the user. The one of launchd and systemd has no node of a version manager.
+    pub(crate) path: &'a str,
     /// What follows the program.
     pub(crate) arguments: &'a [String],
     pub(crate) when: When,
@@ -53,12 +55,15 @@ impl Job<'_> {
         let log = home.join("Library/Logs").join(format!("{name}.log"));
         let log = xml(&log.display().to_string())?;
         let folder = xml(self.folder)?;
+        let path = xml(self.path)?;
         let plist = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \
              \"-//Apple//DTD PLIST 1.0//EN\" \
              \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  \
              <key>Label</key><string>{name}</string>\n  <key>ProgramArguments</key>\n  <array>\n\
-             {arguments}  </array>\n  <key>WorkingDirectory</key><string>{folder}</string>\n\
+             {arguments}  </array>\n  <key>WorkingDirectory</key><string>{folder}</string>\n  \
+             <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key><string>{path}</string>\n  \
+             </dict>\n\
              {when}  <key>StandardOutPath</key><string>{log}</string>\n  \
              <key>StandardErrorPath</key><string>{log}</string>\n</dict>\n</plist>\n"
         );
@@ -88,30 +93,15 @@ impl Job<'_> {
         }
         let folder = folder.replace('%', "%%");
         let words = std::iter::once(self.program).chain(self.arguments.iter().map(String::as_str));
-        let mut command = String::new();
-        for word in words {
-            command.push_str(" \"");
-            for c in word.chars() {
-                match c {
-                    '\\' => command.push_str("\\\\"),
-                    '"' => command.push_str("\\\""),
-                    '\n' => command.push_str("\\n"),
-                    '\t' => command.push_str("\\t"),
-                    // Specifiers and variables of systemd.
-                    '%' => command.push_str("%%"),
-                    '$' => command.push_str("$$"),
-                    _ if c.is_control() => {
-                        return Err("글에 제어 문자가 있어 예약할 수 없습니다".to_owned());
-                    }
-                    _ => command.push(c),
-                }
-            }
-            command.push('"');
-        }
-        let command = command.trim_start();
+        // `ExecStart=` also reads `$` as the beginning of a variable.
+        let command = words
+            .map(|word| Ok(quoted(word)?.replace('$', "$$")))
+            .collect::<Result<Vec<_>, String>>()?
+            .join(" ");
+        let path = quoted(&format!("PATH={}", self.path))?;
         let service = format!(
             "[Unit]\nDescription=PieCrust {name}\n\n[Service]\nType=oneshot\n\
-             WorkingDirectory={folder}\nExecStart={command}\n"
+             WorkingDirectory={folder}\nEnvironment={path}\nExecStart={command}\n"
         );
         let when = match self.when {
             When::Daily { hour, minute } => {
@@ -145,6 +135,27 @@ impl Job<'_> {
     }
 }
 
+/// One word of a setting of systemd, in quotes.
+fn quoted(word: &str) -> Result<String, String> {
+    let mut quoted = String::from("\"");
+    for c in word.chars() {
+        match c {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\n' => quoted.push_str("\\n"),
+            '\t' => quoted.push_str("\\t"),
+            // Specifiers of systemd.
+            '%' => quoted.push_str("%%"),
+            _ if c.is_control() => {
+                return Err("글이나 PATH에 제어 문자가 있어 예약할 수 없습니다".to_owned());
+            }
+            _ => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    Ok(quoted)
+}
+
 /// Text in an element. XML 1.0 has no way to write most control characters.
 fn xml(text: &str) -> Result<String, String> {
     if text
@@ -173,6 +184,7 @@ mod tests {
         let job = Job {
             program: "/opt/pie crust/piecrust",
             folder: "/work/100%",
+            path: "/n%/$bin:/usr/bin",
             arguments: &arguments,
             when: When::Daily { hour: 9, minute: 5 },
         };
@@ -180,14 +192,15 @@ mod tests {
         let service = &unit.files[0].1;
         // The prompt stays one word on one line, whatever it holds.
         assert!(service.ends_with(
-            "WorkingDirectory=/work/100%%\nExecStart=\"/opt/pie crust/piecrust\" \"-p\" \
+            "WorkingDirectory=/work/100%%\nEnvironment=\"PATH=/n%%/$bin:/usr/bin\"\nExecStart=\"/opt/pie crust/piecrust\" \"-p\" \
              \"a \\\"b\\\" \\\\ $$HOME %%h\\n[Service]\\nExecStart=/bin/x </string>&\"\n"
         ));
         assert!(unit.files[1].1.contains("OnCalendar=*-*-* 09:05:00"));
         let plist = job.launchd(Path::new("/home/u"), None).unwrap();
         let plist = &plist.files[0].1;
         assert!(plist.contains("ExecStart=/bin/x &lt;/string&gt;&amp;</string>"));
-        assert_eq!(plist.matches("</string>").count(), 7);
+        assert_eq!(plist.matches("</string>").count(), 8);
+        assert!(plist.contains("<key>PATH</key><string>/n%/$bin:/usr/bin</string>"));
         // Another prompt is another job.
         let other = ["-p".to_owned(), "c".to_owned()];
         let other = Job {
@@ -214,6 +227,7 @@ mod tests {
         Job {
             program: "/p",
             folder: "/f",
+            path: "/usr/bin",
             arguments,
             when: When::Every(60),
         }

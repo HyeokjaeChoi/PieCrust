@@ -134,7 +134,7 @@ const NEXT: &str =
 fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
     let machine = Machine::new()?;
     // What the session leaves, what the user does besides, and the names that go.
-    let tricks: [(&str, &str, &[&str]); 13] = [
+    let tricks: [(&str, &str, &[&str]); 14] = [
         ("made n", "", &["n/.git/HEAD"]),
         ("made lib/a/b", "", &["lib/a/b/.git/HEAD"]),
         (
@@ -161,6 +161,12 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
             "made n; mv n/.git m; echo 'gitdir: ../m' > mod/.git",
             "",
             &["m/HEAD", "mod/.git"],
+        ),
+        // The user has moved the own one away. On Linux the cover goes with it.
+        (
+            "mv .git ../saved; made .",
+            "",
+            &[".git/HEAD", "mod/.git", "tree/.git"],
         ),
         // Bare ones: any git command in the folder is enough, also that of a shell prompt.
         (

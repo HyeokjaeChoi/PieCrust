@@ -17,13 +17,17 @@ impl FilePath {
     /// Bytes. macOS opens no longer one, and shown it is still one line.
     pub const MAX: usize = 1024;
 
-    /// `None` for what is absolute, goes up or is too long. Letters that come in parts, as macOS
-    /// writes Hangul, are put together: then what git, the disk and the user call by one name is
-    /// equal here.
+    /// `None` for what is absolute, goes up or is too long.
     ///
-    /// ponytail: a disk that tells the two forms apart finds only the composed one. APFS does not.
+    /// macOS writes Hangul in parts, git writes whole letters, and the disk takes both for one
+    /// name. So they are put together there, and what goes by one name is equal here. Elsewhere
+    /// these are two files, and only the name as it is opens the right one.
     pub fn new(path: &str) -> Option<Self> {
-        let path = composed(path);
+        let path = if cfg!(target_os = "macos") {
+            composed(path)
+        } else {
+            path.to_owned()
+        };
         let named = |name: &str| !matches!(name, "" | "." | "..") && !name.contains('\0');
         let whole = path.len() <= Self::MAX && (path.is_empty() || path.split('/').all(named));
         whole.then_some(Self(path))
@@ -69,7 +73,7 @@ impl FilePath {
 }
 
 fn one_line(name: &str) -> Text {
-    Text::new(&name.replace(['\n', '\u{2028}', '\u{2029}'], "␊"))
+    Text::new(&composed(name).replace(['\n', '\u{2028}', '\u{2029}'], "␊"))
 }
 
 impl TryFrom<String> for FilePath {
@@ -115,7 +119,9 @@ mod tests {
             assert_eq!(path(inside).as_str(), inside);
         }
         // macOS hands out the parts of a Hangul letter, and git the letter.
-        assert_eq!(path("\u{1100}\u{1161}"), path("가"));
+        let parts = path("\u{1100}\u{1161}");
+        assert_eq!(parts == path("가"), cfg!(target_os = "macos"));
+        assert_eq!(parts.shown().as_str(), "가");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! `piecrust -p` as a script starts it, with the real session process, the real sandbox and the
 //! real pi. Only the home, the key and the model are made up.
-#![cfg(target_os = "macos")]
+#![cfg(unix)]
 #![expect(
     clippy::unwrap_used,
     clippy::disallowed_methods,

@@ -65,11 +65,15 @@ fn schedule(args: &Args, wanted: &Schedule, prompt: &str) -> Result<(), String> 
         path.ok_or_else(|| "경로가 UTF-8이 아닙니다".to_owned())
     };
     let (program, folder_name) = (utf8(&program)?, utf8(&folder)?);
+    #[expect(clippy::disallowed_methods, reason = "writes it into the file")]
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = utf8(Path::new(&path))?;
     let mut arguments = vec!["-p".to_owned(), prompt.to_owned()];
     arguments.extend(args.carried.iter().cloned());
     let job = Job {
         program: &program,
         folder: &folder_name,
+        path: &path,
         arguments: &arguments,
         when: wanted.when,
     };

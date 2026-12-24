@@ -13,7 +13,9 @@ use super::{CTRL, NONE, Ui};
 
 fn changes(diff: &str, cut: Option<&str>) -> Update {
     let (diff, cut) = (Text::new(diff), cut.map(Text::new));
-    Update::Found(Ask::Changes, Found::Changes(Ok(Changes { diff, cut })))
+    let hidden = Some(0);
+    let changes = Changes { diff, cut, hidden };
+    Update::Found(Ask::Changes, Found::Changes(Ok(changes)))
 }
 
 fn environment(found: Result<Box<Environment>, Text>) -> Update {
@@ -37,7 +39,7 @@ fn cp15_environment_is_not_there_or_out_of_date() {
         ui.key(KeyCode::PageDown, NONE);
         seen.push_str(&ui.screen());
     }
-    for section in known.sections() {
+    for section in known.sections(None) {
         assert!(seen.contains(section.title), "{}:\n{seen}", section.title);
         for line in section.lines {
             assert!(seen.contains(&line), "{line}:\n{seen}");
@@ -53,8 +55,14 @@ fn cp15_environment_is_not_there_or_out_of_date() {
     assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
     ui.events([Event::RunSettled]);
     assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    // The requests named another model than the one that pi says it uses.
+    ui.key(KeyCode::End, NONE);
+    assert!(!ui.screen().contains("다릅니다"), "{}", ui.screen());
+    ui.events(fixtures::status());
+    ui.key(KeyCode::End, NONE);
+    assert!(ui.screen().contains("다릅니다"), "{}", ui.screen());
     ui.ctrl('g');
-    assert!(ui.screen().contains("새 대화입니다"), "{}", ui.screen());
+    assert!(!ui.screen().contains("요청에 쓴 모델"), "{}", ui.screen());
 }
 
 fn git(found: Result<Box<Git>, Text>) -> Update {
@@ -100,6 +108,13 @@ fn cp03_git_page_hides_a_result_or_shows_an_old_one() {
     for line in lines {
         assert!(seen.contains(&format!("  {line}")), "{line}:\n{seen:#?}");
     }
+    // What taking it would replace stands before the command that takes it.
+    let warning = known.kept[0].warning.clone().unwrap();
+    let at = |words: &str| seen.iter().position(|line| line.contains(words));
+    assert!(
+        at(warning.as_str()).unwrap() < at(&known.kept[0].look()).unwrap(),
+        "{seen:#?}"
+    );
     for part in [
         "submodule link",
         "commit이 더 있습니다",
@@ -311,6 +326,19 @@ fn cp12_diff_shows_other_lines_than_git() {
     assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     ui.update(changes("", None));
     assert!(ui.screen().contains("바뀐 것이 없습니다"));
+    assert!(!ui.screen().contains(".gitignore"), "{}", ui.screen());
+    // A session that hides its only new file does not look like one that changed nothing.
+    let hides = Changes {
+        diff: Text::new(""),
+        cut: None,
+        hidden: Some(1),
+    };
+    ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
+    assert!(
+        ui.screen().contains("새 파일이나 폴더: 1개"),
+        "{}",
+        ui.screen()
+    );
     ui.key(KeyCode::Esc, NONE);
     ui.update(Update::Event(Event::RunStarted));
     ui.update(Update::Event(Event::RunSettled));

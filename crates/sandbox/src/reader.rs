@@ -7,7 +7,8 @@
 //! names without a `/` only.
 //!
 //! It writes tokens that end in NUL, which no name can hold. `!` and an error number, or `!` alone
-//! where a link is on the way, say that something cannot be read.
+//! where a link is on the way, say that something cannot be read. For what the sandbox closes the
+//! number is that of `EPERM`.
 //!
 //! - For each folder: `+`, an entry each (`d`, `f`, `l` or `o`, then the name), and `=` with how
 //!   many it left out. Folders come first.
@@ -15,10 +16,10 @@
 //!   link says that it leads; or `o` for a pipe, a socket or a device, which it does not open.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, FileType, OpenOptions};
+use std::fs::{self, FileType, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path};
 use std::process::ExitCode;
 
@@ -31,6 +32,15 @@ type Closed = Option<i32>;
 
 fn closed(error: io::Error) -> Closed {
     Some(error.raw_os_error().unwrap_or(libc::EIO))
+}
+
+/// Whether the sandbox closes what is there. macOS refuses it by itself. On Linux it is covered:
+/// a folder with one that nobody may enter, and anything else with `/dev/null`.
+fn is_cover(there: &Metadata) -> bool {
+    let null = |device| fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == device);
+    cfg!(target_os = "linux")
+        && ((there.is_dir() && there.mode() & 0o777 == 0)
+            || (there.file_type().is_char_device() && null(there.rdev())))
 }
 
 /// `None` if it does not understand what to read.
@@ -95,7 +105,15 @@ fn enter(root: &Path, folder: &Path) -> Result<(), Closed> {
     if folder.as_os_str().is_empty() {
         return Ok(());
     }
-    std::env::set_current_dir(folder).map_err(closed)?;
+    std::env::set_current_dir(folder).map_err(|error| {
+        let mut way = folder.ancestors();
+        let covered = way.any(|above| fs::symlink_metadata(above).is_ok_and(|it| is_cover(&it)));
+        if covered {
+            Some(libc::EPERM)
+        } else {
+            closed(error)
+        }
+    })?;
     let here = std::env::current_dir().map_err(closed)?;
     // The disk may spell the same letters in another way.
     let same = |path: &Path| Some(composed(path.to_str()?).to_lowercase());
@@ -144,7 +162,11 @@ fn folder(root: &Path, path: &Path) -> Result<(Entries, usize), Closed> {
 fn content(root: &Path, path: &Path) -> Result<(u8, Vec<u8>, Vec<u8>), Closed> {
     let name = path.file_name().ok_or(None)?;
     enter(root, path.parent().ok_or(None)?)?;
-    let of = kind(fs::symlink_metadata(name).map_err(closed)?.file_type());
+    let there = fs::symlink_metadata(name).map_err(closed)?;
+    if is_cover(&there) {
+        return Err(Some(libc::EPERM));
+    }
+    let of = kind(there.file_type());
     match of {
         b'd' => return Err(Some(libc::EISDIR)),
         b'l' => {

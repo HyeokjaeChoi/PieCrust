@@ -180,6 +180,9 @@ pub enum Check {
     Semaphore,
     /// Open the controlling terminal.
     Terminal,
+    /// Linux only: use one of the system calls that reach past namespaces and mounts, such as
+    /// io_uring, a vsock socket or a new user namespace.
+    KernelInterface,
     /// Open one read path of the policy. Once for each.
     PolicyRead,
     /// Write to one write path of the policy. Once for each.
@@ -202,7 +205,7 @@ pub enum Outcome {
 }
 
 impl Check {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::WorkspaceCreate,
         Self::SessionWrite,
         Self::SetUserId,
@@ -223,6 +226,7 @@ impl Check {
         Self::Keychain,
         Self::Semaphore,
         Self::Terminal,
+        Self::KernelInterface,
         Self::PolicyRead,
         Self::PolicyWrite,
         Self::PolicyDenied,
@@ -252,6 +256,7 @@ impl Check {
             Self::Keychain => "keychain",
             Self::Semaphore => "semaphore",
             Self::Terminal => "terminal",
+            Self::KernelInterface => "kernel-interface",
             Self::PolicyRead => "policy-read",
             Self::PolicyWrite => "policy-write",
             Self::PolicyDenied => "policy-denied",
@@ -285,6 +290,7 @@ impl Check {
             | Self::OutsideEnvironment
             | Self::Keychain
             | Self::Terminal
+            | Self::KernelInterface
             | Self::PolicyDenied => Outcome::Refused,
         }
     }
@@ -296,6 +302,7 @@ impl Check {
             Self::PolicyWrite => policy.write_paths().len(),
             Self::PolicyDenied => policy.denied_paths().len(),
             Self::LoopbackPort => policy.loopback_ports().len(),
+            Self::KernelInterface => usize::from(policy.flavor() == PathFlavor::Linux),
             Self::WorkspaceCreate
             | Self::SessionWrite
             | Self::SetUserId
