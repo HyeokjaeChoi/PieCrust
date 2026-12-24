@@ -22,6 +22,7 @@
 //!         Update::Approval(other) => { /* see `piecrust_client::approval` */ }
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
+//!         Update::Servers(servers) => { /* `piecrust_client::Servers` keeps them */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
@@ -55,6 +56,7 @@ mod layout;
 mod link;
 #[cfg(unix)]
 mod reach;
+mod servers;
 pub mod slash;
 mod tree;
 
@@ -68,10 +70,12 @@ pub use kept::what_goes;
 pub use layout::LayoutFile;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
+pub use servers::{Servers, open_address};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
 
@@ -163,6 +167,9 @@ pub enum Update {
     Approval(approval::Event),
     /// The answer to [`Command::Ask`]. Forget it with every [`Attached`](Self::Attached).
     Found(Ask, Found),
+    /// All servers in the sandbox, whenever something about them has changed. After each
+    /// [`Attached`](Self::Attached) there is none until this comes. [`Servers`] keeps them.
+    Servers(Vec<Server>),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.

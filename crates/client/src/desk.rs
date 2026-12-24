@@ -137,6 +137,7 @@ impl Desk {
             | Update::Returned(_)
             | Update::Approval(_)
             | Update::Found(..)
+            | Update::Servers(_)
             | Update::Kept(..)
             | Update::Sessions(_) => {}
         }

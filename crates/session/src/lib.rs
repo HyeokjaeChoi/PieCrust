@@ -71,8 +71,8 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
-    Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
-    Surroundings, UserEnvironment, WithoutGit,
+    Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Servers, Settle,
+    Started, Surroundings, UserEnvironment, WithoutGit,
 };
 use piecrust_core::status::{Order, Question};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
@@ -162,6 +162,7 @@ pub struct Handle {
     commits: Result<piecrust_boundary::Commits, String>,
     surroundings: Surroundings,
     files: Files,
+    servers: Servers,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -325,6 +326,7 @@ fn begin(
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        servers: started.servers(),
         commands: commands_in,
         session: seen,
     };

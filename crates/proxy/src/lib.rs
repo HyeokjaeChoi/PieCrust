@@ -19,7 +19,7 @@
 //!
 //! Beside them is the table of the servers in the sandbox (`serve.rs`): `GET /serve/<port>`
 //! enters one, and requests to this proxy for `http://localhost:<port>` or with
-//! `CONNECT localhost:<port>` lead to it. [`Proxy::offer`] shows one to the user's own browser,
+//! `CONNECT localhost:<port>` lead to it. [`Servers::offer`] shows one to the user's own browser,
 //! on a listener of its own.
 //!
 //! Every request needs the session token and must be free of `Origin`, but for those to a server
@@ -169,7 +169,7 @@ pub use crate::llm::Models;
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
-pub use crate::serve::Server;
+pub use crate::serve::{Server, Servers};
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
@@ -215,7 +215,7 @@ pub struct Proxy {
     git_config: SecretString,
     stalled: watch::Receiver<bool>,
     models: llm::Models,
-    offers: serve::Offers,
+    offers: Arc<serve::Offers>,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
     _accepting: JoinSet<()>,
@@ -434,7 +434,7 @@ impl Proxy {
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
-        let offers = serve::Offers::new(Arc::clone(&shared), tell.clone());
+        let offers = Arc::new(serve::Offers::new(Arc::clone(&shared), tell.clone()));
         accepting.spawn(accept(listeners, tell, shared, Door::Session));
         Ok(Self {
             port,
@@ -475,25 +475,9 @@ impl Proxy {
         self.models.clone()
     }
 
-    /// The servers in the sandbox, those that run and those that are offered. Their number is
-    /// bounded, and everything about them is the word of code in the sandbox.
-    pub fn servers(&self) -> watch::Receiver<Vec<Server>> {
-        self.offers.servers()
-    }
-
-    /// Opens the server on this port of the sandbox to the user's own browser, at an address that
-    /// [`Proxy::servers`] then has. **Only the user may cause this**: a page in their browser
-    /// reaches the internet and this machine, and code in the sandbox reaches the page.
-    ///
-    /// `taken` tells of ports that the new listener must not have. Must be called inside the
-    /// runtime of the proxy. An error if no server runs there.
-    pub fn offer(&self, port: u16, taken: impl Fn(u16) -> bool) -> io::Result<()> {
-        self.offers.offer(port, taken)
-    }
-
-    /// Ends what [`Proxy::offer`] began, and every connection that came of it.
-    pub fn withdraw(&self, port: u16) {
-        self.offers.withdraw(port);
+    /// The servers in the sandbox.
+    pub fn servers(&self) -> Servers {
+        Servers::new(&self.offers)
     }
 
     /// The base URL of the LLM API as pi must see it.

@@ -13,6 +13,7 @@ use piecrust_core::{
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_protocol::servers::Server;
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -434,6 +435,29 @@ fn files() -> Vec<ToUi> {
     answers
 }
 
+fn servers() -> Vec<ToUi> {
+    let address = "http://p-00ff.localhost:50000/";
+    let server = |port, running, address: Option<&str>| Server {
+        port,
+        running,
+        address: address.map(str::to_owned),
+    };
+    let withdraw = Ask::Withdraw(5173);
+    vec![
+        ToUi::Servers(vec![
+            server(3000, true, None),
+            server(5173, false, Some(address)),
+        ]),
+        found(
+            Ask::Offer(5173),
+            Found::Offered(5173, Ok(address.to_owned())),
+        ),
+        failed(Ask::Offer(5173)),
+        found(withdraw.clone(), Found::Withdrawn(5173, Ok(()))),
+        failed(withdraw),
+    ]
+}
+
 fn found(ask: Ask, found: Found) -> ToUi {
     ToUi::Found { ask, found }
 }
@@ -551,6 +575,8 @@ fn cp11_message_changes_without_a_new_version() {
         answer(0, Answer::Deny),
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
+        ToSession::Ask(Ask::Offer(5173)),
+        ToSession::Ask(Ask::Withdraw(5173)),
     ];
     let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
@@ -590,6 +616,7 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
     to_ui.push(failed(Ask::Git));
+    to_ui.extend(servers());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -597,6 +624,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -604,10 +632,11 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
-            ToUi::Approval(_) | ToUi::Ping => {}
+            ToUi::Approval(_) | ToUi::Servers(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Offered(..) | Found::Withdrawn(..) => {}
             },
         }
     }

@@ -23,7 +23,7 @@ use std::fmt;
 use std::io;
 use std::net::{self, Ipv4Addr};
 use std::num::NonZeroU16;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use http_body_util::{BodyExt, Either, Full};
 use hyper::body::{Bytes, Incoming};
@@ -86,6 +86,12 @@ pub(crate) struct Offered {
     host: String,
 }
 
+impl Offered {
+    fn address(&self) -> String {
+        format!("http://{}/", self.host)
+    }
+}
+
 #[derive(Default)]
 struct Ports {
     served: BTreeMap<u16, Served>,
@@ -112,10 +118,6 @@ impl Table {
         }
     }
 
-    pub(crate) fn servers(&self) -> watch::Receiver<Vec<Server>> {
-        self.servers.subscribe()
-    }
-
     fn lock(&self) -> MutexGuard<'_, Ports> {
         self.ports.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -128,11 +130,10 @@ impl Table {
             .chain(ports.offered.keys())
             .copied()
             .collect();
-        let address = |offered: &Offered| format!("http://{}/", offered.host);
         let servers = all.into_iter().map(|port| Server {
             port,
             running: ports.served.contains_key(&port),
-            address: ports.offered.get(&port).map(address),
+            address: ports.offered.get(&port).map(Offered::address),
         });
         let servers: Vec<Server> = servers.collect();
         self.servers.send_if_modified(|known| {
@@ -499,6 +500,48 @@ fn strip(headers: &mut HeaderMap) {
     }
 }
 
+/// The servers in the sandbox, for whoever shows them to the user. It keeps nothing open: once
+/// the proxy is gone, so is every offer.
+#[derive(Debug, Clone)]
+pub struct Servers {
+    list: watch::Receiver<Vec<Server>>,
+    offers: Weak<Offers>,
+}
+
+impl Servers {
+    pub(crate) fn new(offers: &Arc<Offers>) -> Self {
+        Self {
+            list: offers.shared.table.servers.subscribe(),
+            offers: Arc::downgrade(offers),
+        }
+    }
+
+    /// Those that run and those that are offered. Their number is bounded, and that one runs is
+    /// the word of code in the sandbox.
+    pub fn list(&self) -> watch::Receiver<Vec<Server>> {
+        self.list.clone()
+    }
+
+    /// Opens the server on this port of the sandbox to the user's own browser and says where.
+    /// **Only the user may cause this**: a page in their browser reaches the internet and this
+    /// machine, and code in the sandbox reaches the page.
+    ///
+    /// `taken` tells of ports that the new listener must not have. Must be called inside the
+    /// runtime of the proxy. The error is [`NotFound`](io::ErrorKind::NotFound) if no server runs
+    /// there, and [`QuotaExceeded`](io::ErrorKind::QuotaExceeded) if too many are offered.
+    pub fn offer(&self, port: u16, taken: impl Fn(u16) -> io::Result<bool>) -> io::Result<String> {
+        let offers = self.offers.upgrade().ok_or(io::ErrorKind::NotFound)?;
+        offers.offer(port, taken)
+    }
+
+    /// Ends what [`offer`](Self::offer) began, and every connection that came of it.
+    pub fn withdraw(&self, port: u16) {
+        if let Some(offers) = self.offers.upgrade() {
+            offers.withdraw(port);
+        }
+    }
+}
+
 /// The servers that the user has offered to their own browser. Each has a listener of its own,
 /// and everything that came in through it ends when it is withdrawn.
 pub(crate) struct Offers {
@@ -523,15 +566,13 @@ impl Offers {
         }
     }
 
-    pub(crate) fn servers(&self) -> watch::Receiver<Vec<Server>> {
-        self.shared.table.servers()
-    }
-
-    pub(crate) fn offer(&self, port: u16, taken: impl Fn(u16) -> bool) -> io::Result<()> {
+    fn offer(&self, port: u16, taken: impl Fn(u16) -> io::Result<bool>) -> io::Result<String> {
         let mut accepting = self.accepting.lock();
         let accepting = accepting.as_mut().map_err(|_| io::ErrorKind::Other)?;
-        if accepting.contains_key(&port) {
-            return Ok(());
+        if accepting.contains_key(&port)
+            && let Some(offered) = self.shared.table.lock().offered.get(&port)
+        {
+            return Ok(offered.address());
         }
         if accepting.len() >= self.shared.limits.served {
             return Err(io::ErrorKind::QuotaExceeded.into());
@@ -541,7 +582,7 @@ impl Offers {
         let (listeners, at) = loop {
             let (listeners, at): ((net::TcpListener, _, _), u16) = listen()?;
             let served = self.shared.table.lock().served.contains_key(&at);
-            if !served && !taken(at) && !listed(&self.shared, at) {
+            if !served && !taken(at)? && !listed(&self.shared, at) {
                 break (listeners, at);
             }
             set_aside.push(listeners);
@@ -549,6 +590,7 @@ impl Offers {
         drop(set_aside);
         let host = format!("p-{}.localhost:{at}", random::<8>()?);
         let offered = Offered { port, at, host };
+        let address = offered.address();
 
         let mut ports = self.shared.table.lock();
         if !ports.served.contains_key(&port) {
@@ -563,10 +605,10 @@ impl Offers {
         let door = Door::Offered(Arc::new(offered));
         listening.spawn(accept(listeners, stalled, shared, door));
         accepting.insert(port, listening);
-        Ok(())
+        Ok(address)
     }
 
-    pub(crate) fn withdraw(&self, port: u16) {
+    fn withdraw(&self, port: u16) {
         let mut accepting = self
             .accepting
             .lock()

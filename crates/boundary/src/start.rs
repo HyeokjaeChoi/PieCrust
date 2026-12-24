@@ -36,8 +36,8 @@ use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::secret::{NoSecret, secret};
 use crate::versions::versions;
 use crate::{
-    Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal, Start,
-    Surroundings, WithoutGit, shim,
+    Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal, Servers, Start,
+    Surroundings, WithoutGit, servers, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -105,6 +105,7 @@ pub struct Started {
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
     files: Files,
+    servers: Servers,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -392,6 +393,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         programs,
         models: proxy.models(),
     };
+    let servers = Servers {
+        proxy: proxy.servers(),
+        run_dir: inputs.run_dir.clone(),
+    };
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
     inputs.proxy_port = port;
@@ -460,23 +465,26 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             });
             (piecrust_sandbox::clear(&inputs, &policy), look.join())
         });
+        let https_proxy = https_proxy.expose_secret();
+        let for_servers = servers::environment(&inputs.session_dir, https_proxy, &policy);
         drop(policy);
         let cleared = cleared.map_err(Refusal::Sandbox)?;
         known
             .unwrap_or_else(|_| Err("도중에 끊겼습니다".to_owned()))
             .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let environment = [
+        let mut environment = vec![
             ("PI_OFFLINE", "1"),
             // Tools read one spelling or the other. Node reads neither without the third.
-            ("HTTPS_PROXY", https_proxy.expose_secret()),
-            ("https_proxy", https_proxy.expose_secret()),
+            ("HTTPS_PROXY", https_proxy),
+            ("https_proxy", https_proxy),
             ("NODE_USE_ENV_PROXY", "1"),
             // The files of the whole machine are closed inside, and git gives up on "not
             // permitted" where it expects "not found".
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_ATTR_NOSYSTEM", "1"),
         ];
+        environment.extend(for_servers.iter().map(|(name, value)| (*name, &**value)));
         // Before pi can do anything. A process that is killed later leaves it there.
         change_ports(&inputs.run_dir, |ports| {
             ports.insert(port.get());
@@ -509,6 +517,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         brought,
         surroundings,
         files,
+        servers,
         proxy,
         driver,
         inside,
@@ -757,6 +766,11 @@ impl Started {
         self.files.clone()
     }
 
+    /// The servers that run in the sandbox.
+    pub fn servers(&self) -> Servers {
+        self.servers.clone()
+    }
+
     /// The commits of the session, if it has git. They are in the user's repository only after
     /// [`Commits::bring_out`]: call it when a turn has ended. Before a push is shown it has been
     /// called already, see [`brought`](Self::brought).
@@ -886,6 +900,11 @@ fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusa
         let mut private = DirBuilder::new();
         let made = private.recursive(true).mode(0o700).create(above);
         made.and_then(|()| private_file(&path)?.write_all(content.as_bytes()))
+            .map_err(problem)?;
+    }
+    if let Some((name, content)) = servers::file() {
+        private_file(&directory.join(name))
+            .and_then(|mut file| file.write_all(content.as_bytes()))
             .map_err(problem)?;
     }
     // What this process makes is its user's. A directory of someone else's is not ours to use.

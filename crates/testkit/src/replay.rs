@@ -475,6 +475,11 @@ pub fn found(ask: &Ask) -> Found {
         }
         Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
         Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
+        Ask::Offer(port) => Found::Offered(
+            *port,
+            Ok(format!("http://p-0000000000000000.localhost:{port}/")),
+        ),
+        Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
     }
 }
 

@@ -124,9 +124,9 @@ fn test() -> Result<(), String> {
     for (soft, hard, expected) in [
         (
             256,
-            2048,
-            "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"2048\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"NONE\", \"NONE\"], descriptors [\"1024\", \"2048\", \"none\"], loader []\n",
+            4096,
+            "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"4096\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
+             after: core [\"NONE\", \"NONE\"], descriptors [\"2048\", \"4096\", \"none\"], loader []\n",
         ),
         // No more than the hard limit allows.
         (
@@ -137,10 +137,10 @@ fn test() -> Result<(), String> {
         ),
         // A limit that is higher already stays.
         (
-            2048,
             4096,
-            "before: core [\"0\", \"unlimited\"], descriptors [\"2048\", \"4096\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"NONE\", \"NONE\"], descriptors [\"2048\", \"4096\", \"none\"], loader []\n",
+            4096,
+            "before: core [\"0\", \"unlimited\"], descriptors [\"4096\", \"4096\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
+             after: core [\"NONE\", \"NONE\"], descriptors [\"4096\", \"4096\", \"none\"], loader []\n",
         ),
     ] {
         let told = hardened(soft, hard)?;

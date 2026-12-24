@@ -57,6 +57,7 @@ mod frame;
 pub mod git;
 mod kept;
 mod places;
+pub mod servers;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
@@ -147,6 +148,9 @@ pub enum ToUi {
         ask: Ask,
         found: Found,
     },
+    /// All servers of the sandbox, whenever something about them has changed. There is none before
+    /// the first of these.
+    Servers(Vec<servers::Server>),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
     /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by

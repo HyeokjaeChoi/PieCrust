@@ -83,16 +83,17 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
     cleared(inputs, policy, Some(group)).err()
 }
 
-/// Open descriptors the session process may need at once: the proxy and the relay serve many
-/// connections with two descriptors each.
-const DESCRIPTORS: libc::rlim_t = 1024;
+/// Open descriptors the session process may need at once. Each connection from the sandbox takes
+/// three, two in the relay and one in the proxy, and there are at most 256 + 192. The proxy has
+/// 460 more: to the outside, for the user's browser and for host commands. That is 1,804.
+const DESCRIPTORS: libc::rlim_t = 2048;
 
 /// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
 /// variable left for the programs it starts, and none of the descriptors above stderr that it
 /// was started with. Call it first in `main`: it refuses to change the environment once a second
 /// thread exists.
 ///
-/// It also raises the soft limit on open descriptors to 1024 where the hard limit allows. The
+/// It also raises the soft limit on open descriptors to 2048 where the hard limit allows. The
 /// program that [`Cleared::spawn`] starts gets the earlier limit back.
 pub fn harden_process() -> io::Result<()> {
     os::no_core_dumps()?;

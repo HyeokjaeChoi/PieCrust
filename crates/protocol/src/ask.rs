@@ -27,6 +27,11 @@ pub enum Ask {
     /// The content of one file.
     File(FilePath),
     Git,
+    /// Opens the server on this port of the sandbox to the user's own browser. The user has
+    /// confirmed [`OFFER_WARNING`](crate::servers::OFFER_WARNING).
+    Offer(u16),
+    /// Ends that, and every connection that came of it.
+    Withdraw(u16),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -39,6 +44,9 @@ pub enum Found {
     Folders(Folders),
     File(FilePath, Result<File, Text>),
     Git(Result<Box<Git>, Text>),
+    /// The address for the user's browser.
+    Offered(u16, Result<String, Text>),
+    Withdrawn(u16, Result<(), Text>),
 }
 
 impl Found {
@@ -53,6 +61,8 @@ impl Found {
             }
             Ask::File(path) => Self::File(path.clone(), Err(why)),
             Ask::Git => Self::Git(Err(why)),
+            Ask::Offer(port) => Self::Offered(*port, Err(why)),
+            Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
         }
     }
 }

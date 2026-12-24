@@ -1,20 +1,30 @@
 'use strict';
-// NODE_OPTIONS=--import=file://<this file>: listen() on a TCP port holds outbound connections to the proxy instead of a listening socket.
-// listen() and Socket connect() are replaced; close/address/listening/ref/unref of a server work through a
-// stand-in for server._handle.
-// Handshake per connection: GET /serve/<port> -> 101 (registered, waiting) or 401/403/409/503;
-// later one byte 0x01 (a client is joined), and everything after it is the raw connection.
+// Lets Node servers work inside the macOS sandbox, where nothing may listen: a rule that allowed it
+// could not keep others on the network out. pi and all that it starts load this file through
+// NODE_OPTIONS=--import=file://<this file>. (--require would stop Node in every folder without a
+// package.json above it.)
+//
+// listen() on a TCP port holds a few connections to PieCrust's proxy instead: GET /serve/<port> is
+// answered with 101, and the connection waits. One byte 0x01 says that a client is on it, and all
+// that follows is the client's connection. connect() to another port of loopback, which the sandbox
+// closes too, asks the proxy for the same server with CONNECT.
+//
+// It opens nothing: without it servers fail, and code that goes around it meets the sandbox and
+// the proxy. An error while it loads would stop pi, so nothing here runs before it is needed.
 const net = require('node:net');
 const cluster = require('node:cluster');
 const { randomBytes, randomInt } = require('node:crypto');
 const { errno } = require('node:os').constants;
 
+// Connections that wait for clients at once. The proxy takes 8 for a port.
 const POOL = 4;
+// The proxy keeps a port for 1 s after clients took all that waited, also if its server died.
+const KEPT = 1100;
 let proxy;
 try { proxy = new URL(process.env.HTTPS_PROXY || process.env.https_proxy); } catch {}
 if (proxy?.hostname === '127.0.0.1' && proxy.password) install(Number(proxy.port), decodeURIComponent(proxy.password));
 
-// null = not a TCP port (path, handle, fd, bad value): leave it to Node.
+// What listen() was asked for. null if that is no TCP port, or a bad one: Node says so itself.
 function parse(args) {
   const rest = [...args];
   const callback = typeof rest.at(-1) === 'function' ? rest.pop() : undefined;
@@ -32,9 +42,9 @@ function parse(args) {
   return { port, host: options.host, signal: options.signal, callback };
 }
 
-// Clients inside: Seatbelt refuses a direct connection to any loopback port, so ask the proxy for it on
-// the same socket. PIECRUST_LOOPBACK_PORTS (the policy's loopback_ports) and the proxy stay direct.
-// TLS sockets are left alone. 'connecting' stays true until the proxy's answer, so writes wait in Node.
+// The ports in PIECRUST_LOOPBACK_PORTS are the policy's: they are open, and lead to the user's
+// machine. TLS sockets are left alone: they connect through a plain one.
+// 'connecting' stays true until the proxy has answered, so what is written meanwhile waits in Node.
 function reach(at, token, mine) {
   const connect = net.Socket.prototype.connect;
   const direct = new Set([at, ...String(process.env.PIECRUST_LOOPBACK_PORTS ?? '').split(',').map(Number)]);
@@ -85,11 +95,10 @@ function reach(at, token, mine) {
 }
 
 function install(at, token) {
-  // One owner per process and per worker thread; cluster workers take the primary's, so they share a port.
+  // Programs do not share a port by accident, but the workers of a cluster do on purpose.
   const owner = (cluster.isWorker && process.env.PIECRUST_SERVE_OWNER) || randomBytes(16).toString('hex');
   if (!cluster.isWorker) process.env.PIECRUST_SERVE_OWNER = owner;
   const mine = new Map(); // port -> server, this process
-  // The proxy takes 8 waiting connections per port, and cluster workers share a port.
   const pool = cluster.isWorker ? 1 : POOL;
   const listen = net.Server.prototype.listen;
   reach(at, token, mine);
@@ -134,8 +143,8 @@ function install(at, token) {
       server.emit('error', Object.assign(new Error(`listen ${code}: ${text} ${address}:${port}`), { code, errno: -errno[code], syscall: 'listen', address, port }));
     }
     function taken() {
-      // The proxy keeps the port of a server that died under load for 1 s: a restart must not see that.
-      if (asked && !listening && performance.now() - started < 1100) return void setTimeout(dial, 50);
+      // A server that is started again at once must not find its own port taken.
+      if (asked && !listening && performance.now() - started < KEPT) return void setTimeout(dial, 50);
       if (asked || listening) return fail('EADDRINUSE');
       handle.close();
       port = randomInt(49152, 65536);
@@ -171,8 +180,9 @@ function install(at, token) {
       const refused = (status) => {
         drop();
         socket.on('error', () => {}).destroy();
-        if (status === 409) return taken();
-        // 503: a limit of the proxy. Connections of a server just closed may still count, so try again.
+        // 403: a port of the policy, or of a listener outside.
+        if (status === 409 || (status === 403 && !asked && !listening && tries++ < 10)) return taken();
+        // 503: a limit of the proxy. Those of a server that has just closed may still count.
         if (status === 503 && (listening || tries++ < 10)) return void setTimeout(dial, listening ? 100 : 20);
         fail(status === 503 ? 'ENOBUFS' : 'EACCES');
       };

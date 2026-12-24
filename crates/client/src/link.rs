@@ -341,6 +341,10 @@ impl Link {
                 self.tell(Update::Found(ask, found))?;
                 Ok(true)
             }
+            ToUi::Servers(servers) => {
+                self.tell(Update::Servers(servers))?;
+                Ok(true)
+            }
             // Without the UI: whether its user does anything makes no difference.
             ToUi::Ping => {
                 seat.connection.send(&ToSession::Pong);

@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use crate::approvals::Approvals;
 use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit};
 #[cfg(unix)]
-use crate::{Commits, Files};
+use crate::{Commits, Files, Servers};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
@@ -65,6 +65,22 @@ impl Files {
     }
 
     pub fn file(&self, _path: &FilePath, _patience: Duration) -> Result<files::File, String> {
+        match self.0 {}
+    }
+}
+
+/// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Servers(Infallible);
+
+#[cfg(not(unix))]
+impl Servers {
+    pub fn offer(&self, _port: u16) -> Result<String, String> {
+        match self.0 {}
+    }
+
+    pub fn withdraw(&self, _port: u16) {
         match self.0 {}
     }
 }
@@ -124,6 +140,10 @@ impl Started {
     }
 
     pub fn files(&self) -> Files {
+        match self.never {}
+    }
+
+    pub fn servers(&self) -> Servers {
         match self.never {}
     }
 

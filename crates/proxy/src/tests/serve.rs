@@ -74,7 +74,7 @@ fn get(world: &World, address: &str) -> Vec<u8> {
 
 /// Waits until the list of servers is as wanted.
 async fn listed(world: &World, wanted: &[(u16, bool, bool)]) {
-    let mut servers = world.proxy.servers();
+    let mut servers = world.proxy.servers().list();
     let shape = |servers: &Vec<Server>| {
         let shape = servers
             .iter()
@@ -82,7 +82,7 @@ async fn listed(world: &World, wanted: &[(u16, bool, bool)]) {
         shape.collect::<Vec<_>>() == wanted
     };
     let seen = timeout(Duration::from_secs(5), servers.wait_for(shape)).await;
-    assert!(seen.is_ok(), "{:?}", world.proxy.servers().borrow());
+    assert!(seen.is_ok(), "{:?}", world.proxy.servers().list().borrow());
 }
 
 /// A program of the user that listens on the real loopback, and whether anybody came.
@@ -107,11 +107,11 @@ async fn trap() -> (u16, Arc<Mutex<usize>>) {
 
 /// The authority of the address at which `port` is offered.
 fn offered(world: &World, port: u16) -> String {
-    world.proxy.offer(port, |_| false).unwrap();
-    let servers = world.proxy.servers();
+    let address = world.proxy.servers().offer(port, |_| Ok(false)).unwrap();
+    let servers = world.proxy.servers().list();
     let servers = servers.borrow();
     let server = servers.iter().find(|server| server.port == port).unwrap();
-    let address = server.address.clone().unwrap();
+    assert_eq!(server.address.as_ref(), Some(&address));
     let host = address.strip_prefix("http://").unwrap();
     host.strip_suffix('/').unwrap().to_owned()
 }
@@ -201,7 +201,13 @@ async fn cp25_policy_port_is_reached_by_another_listener_or_name() {
     assert_eq!(world.exchange(&get(&world, &other)).await.status, 502);
     assert_eq!(enter(&world, listed_port, OWNER).await.0, 403);
     // The user's browser does not come to it through a listener of ours either.
-    assert!(world.proxy.offer(listed_port, |_| false).is_err());
+    assert!(
+        world
+            .proxy
+            .servers()
+            .offer(listed_port, |_| Ok(false))
+            .is_err()
+    );
     let _inside = wait(&world, PORT).await;
     let host = offered(&world, PORT);
     let reply = browse(&host, "GET /", &[("Host", authority.clone())]).await;
@@ -266,6 +272,10 @@ async fn cp25_port_is_registered_without_the_token() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "lets a client come before the server"
+)]
 async fn cp25_client_gets_the_server_of_another_program_or_none() {
     let world = world("").await;
     let mut inside = wait(&world, PORT).await;
@@ -320,7 +330,9 @@ async fn cp25_server_that_dies_or_speaks_too_early_stays_in_the_table() {
     listed(&world, &[]).await;
     let mut together = render(&format!("GET /serve/{PORT}"), &waits(&world, OWNER), "");
     together.extend_from_slice(b"HTTP/1.1 200 OK\r\n\r\n");
-    assert_eq!(ask(&world, &together).await.0, 101);
+    // It stays open here, so only the proxy can end it.
+    let (status, _open) = ask(&world, &together).await;
+    assert_eq!(status, 101);
     listed(&world, &[]).await;
 }
 
@@ -362,15 +374,15 @@ async fn cp25_server_learns_the_password_of_the_proxy_or_gets_a_second_request()
     ] {
         assert!(head.contains(kept), "{head}");
     }
-    sleep(Duration::from_millis(100)).await;
-    assert!(requests.try_recv().is_err(), "a second request went along");
+    let second = timeout(Duration::from_millis(100), requests.recv()).await;
+    assert!(second.is_err(), "a second request went along");
 }
 
 #[tokio::test]
 async fn cp25_offered_address_answers_another_host() {
     let world = world("").await;
     // Not before a server runs there.
-    assert!(world.proxy.offer(PORT, |_| false).is_err());
+    assert!(world.proxy.servers().offer(PORT, |_| Ok(false)).is_err());
     let mut requests = server(&world, PORT, PAGE).await;
     let host = offered(&world, PORT);
     let (name, at) = host.rsplit_once(':').unwrap();
@@ -451,7 +463,7 @@ async fn cp25_offer_outlives_its_withdrawal_or_uses_its_name_again() {
     assert_eq!(&back, b"back");
 
     let _more = wait(&world, PORT).await;
-    world.proxy.withdraw(PORT);
+    world.proxy.servers().withdraw(PORT);
     listed(&world, &[(PORT, true, false)]).await;
     // The open connection ends with it, on both sides, and the listener is gone.
     for side in [&mut open, &mut inside] {
@@ -460,8 +472,23 @@ async fn cp25_offer_outlives_its_withdrawal_or_uses_its_name_again() {
     }
     let gone = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await;
     assert!(gone.is_err());
-    assert_ne!(offered(&world, PORT), host);
+    let again = offered(&world, PORT);
+    let name = |host: &str| host.split_once(':').unwrap().0.to_owned();
+    assert_ne!(name(&again), name(&host));
+    let host = again;
+
+    // The end of the session ends it too, though a UI still holds what it was given.
+    let servers = world.proxy.servers();
     drop(world);
+    let port: u16 = host.rsplit_once(':').unwrap().1.parse().unwrap();
+    let gone = async {
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .is_ok()
+        {}
+    };
+    assert!(timeout(Duration::from_secs(5), gone).await.is_ok());
+    assert!(servers.offer(PORT, |_| Ok(false)).is_err());
 }
 
 #[tokio::test]
@@ -472,9 +499,9 @@ async fn cp25_offer_gets_a_port_that_is_taken() {
     let taken = |port| {
         let mut refused = refused.lock().unwrap();
         refused.push(port);
-        refused.len() < 4
+        Ok(refused.len() < 4)
     };
-    world.proxy.offer(PORT, taken).unwrap();
+    world.proxy.servers().offer(PORT, taken).unwrap();
     let mut ports = refused.into_inner().unwrap();
     let last = ports.pop().unwrap();
     let host = offered(&world, PORT);
@@ -499,12 +526,14 @@ async fn cp25_table_grows_without_end() {
     let world = World::with("", outside(&authority, address), limits).await;
     let mut inside = Vec::new();
     for port in 0..3 {
-        for _ in 0..2 {
-            inside.push(wait(&world, PORT + port).await);
-        }
+        inside.push(wait(&world, PORT + port).await);
+    }
+    // There are places left, but not for another port.
+    assert_eq!(enter(&world, PORT + 3, OWNER).await.0, 503);
+    for port in 0..3 {
+        inside.push(wait(&world, PORT + port).await);
         assert_eq!(enter(&world, PORT + port, OWNER).await.0, 503);
     }
-    assert_eq!(enter(&world, PORT + 3, OWNER).await.0, 503);
     let host = offered(&world, PORT);
 
     // Clients take all places of their own, and more come than there are.
@@ -535,7 +564,8 @@ async fn cp25_table_grows_without_end() {
     assert_eq!(reply.status, 200);
     // And a place that is given back is there for the next one.
     drop(clients.pop());
-    drop(inside.drain(2..4));
+    // Both of the second port.
+    drop((inside.remove(4), inside.remove(1)));
     let (status, _client) = ask(&world, &last).await;
     assert_eq!(status, 200);
 }

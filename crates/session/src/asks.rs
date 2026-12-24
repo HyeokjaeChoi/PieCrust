@@ -48,6 +48,14 @@ impl Handle {
                 let read = beside(move || files.file(&wanted, READ_TIME)).await;
                 Found::File(path.clone(), read)
             }
+            Ask::Offer(port) => {
+                let (servers, port) = (self.servers.clone(), *port);
+                Found::Offered(port, beside(move || servers.offer(port)).await)
+            }
+            Ask::Withdraw(port) => {
+                self.servers.withdraw(*port);
+                Found::Withdrawn(*port, Ok(()))
+            }
         }
     }
 }
