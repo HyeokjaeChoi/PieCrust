@@ -12,6 +12,7 @@ mod hostile;
 mod listener;
 mod llm;
 mod push;
+mod serve;
 mod tunnel;
 
 use std::hash::{BuildHasher, RandomState};
