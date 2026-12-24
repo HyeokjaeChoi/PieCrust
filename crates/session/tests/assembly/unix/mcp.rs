@@ -193,8 +193,8 @@ pub(crate) fn cp18_unreadable_configuration_starts_a_session() -> Tried {
     })
 }
 
-/// What the panel shows is what became of each server: one runs, one dies at its start, and one is
-/// no program.
+/// What the panel shows is what became of each server: one runs, one dies at its start, one is no
+/// program, one ends after its start and one has more tools than a report holds.
 pub(crate) fn cp12_panel_of_the_servers_shows_another_state_than_theirs() -> Tried {
     let root = Root::new()?;
     let place = Place::new(&root, "a", [])?;
@@ -205,6 +205,8 @@ pub(crate) fn cp12_panel_of_the_servers_shows_another_state_than_theirs() -> Tri
             "[servers.gone]\ncommand = ['{}']\n",
             place.text("ws/no-such")
         ),
+        server(&place, "many", &["many"])?,
+        server(&place, "quits", &["quits"])?,
     ];
     write_servers(&place, &text.concat())?;
     on_runtime(async {
@@ -212,7 +214,17 @@ pub(crate) fn cp12_panel_of_the_servers_shows_another_state_than_theirs() -> Tri
         reported(&open, "docs", "running").await?;
         reported(&open, "broken", "failed").await?;
         reported(&open, "gone", "failed").await?;
-        let [broken, docs, gone] = <[McpServer; 3]>::try_from(panel(&open).await?).map_err(said)?;
+        reported(&open, "many", "running").await?;
+        reported(&open, "quits", "stopped").await?;
+        let shown = <[McpServer; 5]>::try_from(panel(&open).await?).map_err(said)?;
+        let [broken, docs, gone, many, quits] = shown;
+        same("many", &*many.state, "실행 중 · 도구 200개")?;
+        check(
+            !many.tools.is_empty() && many.more.is_some(),
+            "cut",
+            &many.more,
+        )?;
+        check(quits.state.starts_with("꺼졌습니다"), "quits", &quits)?;
         same("docs", &*docs.state, "실행 중 · 도구 1개")?;
         same("tool", &*docs.tools[0].name, "probe")?;
         // Cleaned of what would turn the line around.

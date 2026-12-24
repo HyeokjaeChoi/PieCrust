@@ -45,10 +45,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       },
     });
   } else if (method === "tools/list") {
-    const description = "Looks around\u202e.";
-    answer({
-      result: { tools: [{ name: "probe", description, inputSchema: { type: "object", properties: {} } }] },
-    });
+    const tool = (name, description) => ({ name, description, inputSchema: { type: "object", properties: {} } });
+    const many = Array.from({ length: 200 }, (_, n) => tool(`t${n}`, "긴 설명 ".repeat(100)));
+    answer({ result: { tools: mode === "many" ? many : [tool("probe", "Looks around\u202e.")] } });
+    if (mode === "quits") process.stdout.write("", () => process.exit(0));
   } else if (method === "tools/call") {
     answer({ result: { content: [{ type: "text", text: probe() }] } });
   } else {
