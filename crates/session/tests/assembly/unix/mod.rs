@@ -20,6 +20,7 @@ mod host_command;
 mod jobs;
 mod kept;
 mod mcp;
+mod memory;
 mod program;
 mod push;
 mod question;
@@ -247,6 +248,12 @@ tests! {
         cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
+    memory:
+        cp17_proposal_reaches_the_next_session_without_the_user
+        cp17_forgotten_text_comes_back
+        cp17_memory_of_another_workspace_is_loaded
+        cp17_notes_that_cannot_be_read_are_missing_without_a_word
+        cp17_memory_file_is_reached_from_inside;
     mcp:
         cp08_local_server_outlives_its_session
         cp12_panel_of_the_servers_shows_another_state_than_theirs

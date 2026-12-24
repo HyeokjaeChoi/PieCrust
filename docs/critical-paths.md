@@ -26,6 +26,7 @@
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델, 추론 강도, 비용은 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
+| CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글의 끝이 화면에 온 적 없는 누름은 받지 않는다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청과 열린 저장소를 읽는 git 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령은 묻지도 시작하지도 않고, 원격 MCP 서버 호출처럼 뒤에 생기는 것도 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
 
@@ -64,6 +65,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 지침과 계획이 더한 것은 CP-19와, 모델이 받은 지침이 화면에 보이는 것과 같고 워크스페이스 밖이나 닫힌 파일이 섞이지 않는 것(CP-12, CP-04)이다. CP-19는 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
+M7의 기억이 더한 것은 CP-17이다([ADR 0010](adr/0010-memory-only-by-the-user.md)). 소유자가 아직 승인하지 않은 새 불변식이다. 무엇을 저장할 수 있는지는 `policy`와 `boundary`가, 무엇이 제안이고 언제 누름이 듣는지는 `client`와 두 화면이, 제안이 다음 세션의 LLM 요청에 실리는지는 진짜 세션 프로세스와 pi가 본다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 
 | CP | 테스트 | OS |
@@ -1444,6 +1446,35 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_seen_hunk_in_the_tui_writes_something` | all |
 | CP-12 | `cp12_gui_discard_names_another_file_or_cannot_be_undone` | all |
 | CP-12 | `cp12_gui_comment_quotes_other_lines` | all |
+| CP-17 | `cp17_kept_text_is_not_what_was_shown` | all |
+| CP-17 | `cp17_kept_notes_grow_without_end` | all |
+| CP-17 | `cp17_forgotten_text_comes_back` | all |
+| CP-17 | `cp17_note_reads_as_other_words_of_the_prompt` | all |
+| CP-17 | `cp17_proposal_is_one_that_no_call_of_the_tool_made` | all |
+| CP-17 | `cp17_proposals_move_or_hide_one_another` | all |
+| CP-17 | `cp17_proposal_is_kept_before_its_end_was_on_the_screen` | all |
+| CP-17 | `cp17_press_after_the_list_moved_counts` | all |
+| CP-17 | `cp17_key_from_before_the_page_keeps_a_proposal` | all |
+| CP-17 | `cp17_tui_key_keeps_or_forgets_what_is_not_picked` | all |
+| CP-17 | `cp17_click_after_the_list_moved_keeps_another_proposal` | all |
+| CP-17 | `cp17_tui_proposal_is_kept_before_its_end_was_on_the_screen` | all |
+| CP-17 | `cp17_tui_note_names_another_session_than_its_own` | all |
+| CP-17 | `cp17_gui_kept_text_is_not_what_was_shown` | all |
+| CP-17 | `cp17_gui_click_after_the_list_moved_keeps_another_proposal` | all |
+| CP-17 | `cp17_gui_note_is_forgotten_without_a_press` | all |
+| CP-17 | `cp17_gui_key_of_the_notes_opens_something_else` | all |
+| CP-17 | `cp17_two_sessions_lose_an_entry` | macos |
+| CP-17 | `cp17_two_sessions_lose_an_entry` | linux |
+| CP-17 | `cp17_note_waits_without_end_for_another_writer` | macos |
+| CP-17 | `cp17_note_waits_without_end_for_another_writer` | linux |
+| CP-17 | `cp17_unreadable_memory_file_is_written_over` | macos |
+| CP-17 | `cp17_unreadable_memory_file_is_written_over` | linux |
+| CP-17 | `cp17_proposal_reaches_the_next_session_without_the_user` | macos |
+| CP-17 | `cp17_proposal_reaches_the_next_session_without_the_user` | linux |
+| CP-17 | `cp17_memory_of_another_workspace_is_loaded` | macos |
+| CP-17 | `cp17_memory_of_another_workspace_is_loaded` | linux |
+| CP-17 | `cp17_memory_file_is_reached_from_inside` | macos |
+| CP-17 | `cp17_memory_file_is_reached_from_inside` | linux |
 | CP-04 | `cp04_attached_file_can_be_changed_or_does_not_reach_the_model` | macos |
 | CP-04 | `cp04_attached_file_can_be_changed_or_does_not_reach_the_model` | linux |
 | CP-04 | `cp04_attached_name_writes_outside_its_folder` | macos |
@@ -1482,6 +1513,10 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-13 | `cp13_command_of_the_user_pushes_without_a_yes_in_the_terminal` | linux |
 | CP-13 | `cp13_gui_command_of_the_user_pushes_without_a_yes` | macos |
 | CP-13 | `cp13_gui_command_of_the_user_pushes_without_a_yes` | linux |
+| CP-17 | `cp17_notes_are_written_that_cannot_be_read_again` | macos |
+| CP-17 | `cp17_notes_are_written_that_cannot_be_read_again` | linux |
+| CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | macos |
+| CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | linux |
 | CP-18 | `cp18_server_of_the_repository_starts` | macos |
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |

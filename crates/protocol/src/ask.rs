@@ -14,6 +14,7 @@ use crate::git::Git;
 use crate::instructions::Instructions;
 use crate::jobs::Commands;
 use crate::mcp::Mcp;
+use crate::memory::{Memory, Remember};
 use crate::review::{Discarded, Review};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
@@ -37,6 +38,8 @@ pub enum Ask {
     Commands,
     /// Throws away changes, or gets them back.
     Review(Review),
+    /// Shows the notes that the user keeps, or changes them.
+    Memory(Remember),
     Mcp,
 }
 
@@ -54,6 +57,8 @@ pub enum Found {
     Commands(Result<Commands, Text>),
     /// What can be got back now.
     Review(Result<Vec<Discarded>, Text>),
+    /// All of them after what was asked, or why it did not happen.
+    Memory(Result<Memory, Text>),
     Mcp(Result<Box<Mcp>, Text>),
 }
 
@@ -72,6 +77,7 @@ impl Found {
             Ask::Instructions => Self::Instructions(Err(why)),
             Ask::Commands => Self::Commands(Err(why)),
             Ask::Review(_) => Self::Review(Err(why)),
+            Ask::Memory(_) => Self::Memory(Err(why)),
             Ask::Mcp => Self::Mcp(Err(why)),
         }
     }

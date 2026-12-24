@@ -8,6 +8,7 @@ mod connection;
 mod files;
 mod guidance;
 mod jobs;
+mod memory;
 mod pages;
 #[cfg(unix)]
 mod real;
