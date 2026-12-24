@@ -86,3 +86,41 @@ impl Instructions {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp12_changed_instructions_are_not_announced() {
+        let file = |name: &str, origin, change| Instruction {
+            origin,
+            name: Text::new(name),
+            text: Text::new(""),
+            cut: None,
+            change,
+        };
+        let same = file("AGENTS.md", Origin::User, Change::Same);
+        let mut shown = Instructions {
+            files: vec![same],
+            ..Instructions::default()
+        };
+        assert_eq!(shown.announcement(), None);
+        assert_eq!(shown.files.iter().find_map(Instruction::badge), None);
+
+        let changes = [
+            (Change::New, "새 파일"),
+            (Change::Changed(Text::new("+ a\n")), "바뀜"),
+            (Change::Gone, "없어짐"),
+        ];
+        for (change, badge) in changes {
+            let changed = file("CLAUDE.md", Origin::Folder, change);
+            assert_eq!(changed.badge(), Some(badge));
+            shown.files.push(changed);
+        }
+        let said = shown.announcement().unwrap();
+        assert!(said.contains("CLAUDE.md · 이 폴더"), "{said}");
+        assert!(!said.contains("내 전역"), "{said}");
+        assert_eq!(shown.files[0].title(), "AGENTS.md · 내 전역");
+    }
+}
