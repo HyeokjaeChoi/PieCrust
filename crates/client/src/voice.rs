@@ -257,7 +257,10 @@ impl Dictation {
                     }
                     return Some(words);
                 }
-                Heard::Installed => self.live = None,
+                Heard::Installed => {
+                    self.live = None;
+                    self.note = Some("음성 모델을 받았습니다. 다시 켜세요".into());
+                }
                 Heard::NoModel => {
                     self.live = None;
                     self.no_model = true;

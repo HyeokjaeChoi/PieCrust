@@ -277,3 +277,13 @@ mod helper_app {
         assert!(matches!(next(&heard), Heard::NoModel));
     }
 }
+
+#[test]
+fn issue_73_dictated_text_is_one_line_of_what_a_paste_may_hold() {
+    assert_eq!(clean(" run\r\ntests\u{2028}now\n"), "run  tests now");
+    assert_eq!(clean("a\u{202e}b\u{1b}[31m"), "a�b␛[31m");
+    assert_eq!(
+        clean(&"가".repeat(MAX_WORDS + 1)).chars().count(),
+        MAX_WORDS
+    );
+}
