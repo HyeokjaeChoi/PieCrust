@@ -11,11 +11,10 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent,
-    Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx,
-    arrives, boxed, button, col, copies_words, disclosure, el, floating, glyphs, icon_button,
-    label, lines, mark, paragraph, path, popping, prose, row, swapping, tag, turns, unfolding,
-    waits_for_another,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, Icon, Key, KeyEvent, Kit,
+    LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, arrives,
+    boxed, button, col, copies_words, disclosure, el, floating, glyphs, icon_button, label, lines,
+    mark, paragraph, path, popping, prose, row, swapping, tag, turns, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -210,7 +209,7 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         .caret_browsing(true)
         .role("log")
         .label("대화 기록")
-        .growth(GrowthSpec::default())
+        .growth(theme::CONVERSATION)
         .virtual_rows::<S>(
             chat.items.len(),
             theme::MESSAGE_GUESS,

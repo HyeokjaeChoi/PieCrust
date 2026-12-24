@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, Color, Curve, Easing, Spring, SpringPair, TextStyle};
+use rune::{Anim, Color, Curve, Easing, GrowthSpec, Spring, SpringPair, TextStyle, edge};
 use rune_kit::{
     ButtonMetrics, BySize, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit, KitEnv, KitTheme,
     MenuMetrics, Radius, TextAreaMetrics,
@@ -133,6 +133,12 @@ pub(crate) const PANEL_OUT: Curve = Curve::tween(0.16, Easing::EASE_OUT);
 pub(crate) const SLIDE: Spring = Spring::new(0.22, 0.0);
 /// How far a panel that takes the place of another comes from its side.
 pub(crate) const PANEL_FROM: f32 = 8.0;
+/// A height in the conversation is final in the frame it comes. rune would ease it, so that what
+/// is new pushes its way in and is unrolled under a soft edge.
+pub(crate) const CONVERSATION: GrowthSpec = GrowthSpec {
+    spring: Spring::NONE,
+    edge: edge::NO_MASK,
+};
 /// A line of the conversation that arrives, and how far below its place it starts.
 pub(crate) const ARRIVE: Spring = Spring::new(0.28, 0.0);
 pub(crate) const ARRIVE_FROM: f32 = 6.0;

@@ -170,9 +170,8 @@ fn cp12_gui_row_of_a_list_jumps_to_its_place() {
     let before = read(&ui);
     arrives(&ui, jobs(&[2, 1]));
     let way = frames(&mut ui, 40, read);
-    let fades: Vec<f32> = way.iter().filter_map(|at| at.3).collect();
-    assert!(fades[0] > 0.3 && fades[2] < fades[0], "{fades:?}");
-    assert_eq!(way[39].3, None);
+    // It is gone at once: it may be taller than the rows that move over its place.
+    assert!(way.iter().all(|at| at.3.is_none()), "{way:?}");
     let way: Vec<f32> = way.iter().map(|at| at.0).collect();
     assert!(glides(&way, before.0), "{} {way:?}", before.0);
     // Another host command is there, and it is a new row: it fades in.
@@ -555,4 +554,107 @@ fn cp12_gui_part_of_a_held_row_or_of_an_opening_panel_jumps() {
     for (_, y, opacity) in &way {
         assert!((y - way[39].1).abs() < 0.5 && *opacity > 0.99, "{way:?}");
     }
+}
+
+/// A height in the conversation is final in the frame it comes. What is new may rise into its
+/// place; nothing is pushed there, and nothing is unrolled.
+#[test]
+fn cp12_gui_message_or_line_is_pushed_or_unrolled_into_place() {
+    const AT: [usize; 4] = [0, 2, 8, 14];
+    let said = ["보낸 말", "첫째 줄", "둘째 줄", "셋째 줄"];
+    for session in [fixtures::prompt("시작"), fixtures::long_session(12)] {
+        let long = session.len() > 4;
+        let mut ui = Ui::after(USUAL, session);
+        let old = if long { "답 11.11" } else { "시작" };
+        let read = |ui: &Ui| {
+            let at = |words| says(ui, words).map(|found| (found.rect, found.opacity));
+            (at(old).unwrap().0[1], said.map(at))
+        };
+        let before = read(&ui).0;
+        let grown = |text: &str| {
+            Update::Event(Event::BlockGrew {
+                block: 0,
+                text: text.into(),
+            })
+        };
+        let mut way = Vec::new();
+        for frame in 0..60 {
+            if frame == AT[0] {
+                arrives(&ui, Update::Event(Event::UserMessage(said[0].into())));
+            } else if frame == AT[1] {
+                let started = Event::BlockStarted {
+                    block: 0,
+                    content: Block::Answer(String::new()),
+                };
+                ui.updates.try_send(Some(Update::Event(started))).unwrap();
+                arrives(&ui, grown(said[1]));
+            } else if let Some(at) = AT.iter().position(|at| *at == frame) {
+                arrives(&ui, grown(&format!("\n\n{}", said[at])));
+            }
+            way.extend(frames(&mut ui, 1, read));
+        }
+        let (end, last) = *way.last().unwrap();
+        // What was there moves only as something comes, by all of it.
+        for (frame, pair) in way.windows(2).enumerate() {
+            let moved = (pair[1].0 - pair[0].0).abs() > 0.5;
+            assert!(
+                !moved || AT.contains(&(frame + 1)),
+                "long {long}: what was there moves in frame {}",
+                frame + 1
+            );
+        }
+        assert!(long == (end < before - 20.0), "long {long}: {before} {end}");
+        for (which, words) in said.iter().enumerate() {
+            let rise = if which == 0 { 16.5 } else { 6.5 };
+            let [x, y, w, h] = last[which].unwrap().0;
+            let mut low = f32::MAX;
+            for (frame, (there, all)) in way.iter().enumerate().skip(AT[which]) {
+                let case = format!("long {long}: {words} in frame {frame}");
+                let (rect, opacity) = all[which].expect(&case);
+                // How far below its final place, as seen from what was there.
+                let below = (rect[1] - there) - (y - end);
+                assert!(
+                    (-0.5..=rise).contains(&below) && below <= low + 0.5,
+                    "{case}: {below} below its place"
+                );
+                low = below;
+                assert!(
+                    [rect[0] - x, rect[2] - w, rect[3] - h]
+                        .iter()
+                        .all(|off| off.abs() < 0.5),
+                    "{case}: {rect:?}"
+                );
+                if which == 0 && frame == AT[0] + 1 {
+                    assert!(opacity > way[AT[0]].1[0].unwrap().1, "{case}: {opacity}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cp12_gui_plan_that_goes_fades_under_the_steps() {
+    let mut events = fixtures::planning_session();
+    let plan = |text: Option<&str>| {
+        Event::Reported(Report::Note {
+            key: "plan".into(),
+            text: text.map(Into::into),
+        })
+    };
+    events.push(plan(Some("버릴 계획입니다.\n\n둘째 문단입니다.")));
+    let mut ui = Ui::after(USUAL, events);
+    ui.click("button", "할 일");
+    let step = |ui: &Ui| keyed(ui, "step 0").unwrap().rect[1];
+    let before = step(&ui);
+    arrives(&ui, Update::Event(plan(None)));
+    let way = frames(&mut ui, 40, |ui| {
+        let left = ["버릴 계획", "계획 받고 진행"].map(|words| says(ui, words).is_some());
+        (step(ui), left)
+    });
+    assert!(way.iter().all(|at| at.1 == [false; 2]), "{way:?}");
+    let way: Vec<f32> = way.iter().map(|at| at.0).collect();
+    assert!(
+        way[39] < before - 40.0 && glides(&way, before),
+        "{before} {way:?}"
+    );
 }

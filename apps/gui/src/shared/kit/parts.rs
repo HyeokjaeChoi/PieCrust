@@ -429,11 +429,10 @@ pub(crate) fn turns(words: impl Into<String>, font: TextStyle, color: Color) -> 
     waits_for_another(tag(words.clone(), font, color)).key(words)
 }
 
-/// A row of a short list. It fades in and out, and those beside it move to their new places.
+/// A row of a short list. It fades in, and those beside it move to their new places. One that goes
+/// is gone at once, or its words would lie under theirs.
 pub(crate) fn listed(row: El) -> El {
-    row.transition(Transition::opacity().hold_layout())
-        .transition_motion(theme::SWAP.enter, theme::SWAP.exit)
-        .frame_motion(theme::UNFOLD.enter)
+    waits_for_another(row).frame_motion(theme::UNFOLD.enter)
 }
 
 /// What comes and goes over the page is a little smaller while it does.

@@ -127,16 +127,16 @@ fn proposal<S: 'static>(
         .child(does("계획 버리기", k, ask, || {
             Request::Send(Command::Order(Order::RefusePlan))
         }));
-    Some(
-        section("에이전트가 제안한 계획", k)
-            .child(paragraph(
-                Source::Inside.words(),
-                theme::SMALL_NOTE,
-                k.c.text_muted,
-            ))
-            .child(markdown(&plan, k, ask))
-            .child(buttons),
-    )
+    let proposal = section("에이전트가 제안한 계획", k)
+        .child(paragraph(
+            Source::Inside.words(),
+            theme::SMALL_NOTE,
+            k.c.text_muted,
+        ))
+        .child(markdown(&plan, k, ask))
+        .child(buttons);
+    // It is gone at once, as the steps below it move up over its place.
+    Some(waits_for_another(proposal))
 }
 
 /// The model writes its plan as it writes an answer.
@@ -155,6 +155,8 @@ fn steps(session: &Session, k: &Kit) -> El {
     let steps = session.status().todo();
     let none = steps.is_empty();
     let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::NOTE, k.c.text_muted));
+    // The first step comes where this was.
+    let none = none.map(waits_for_another);
     let line = |(at, (step, words)): (usize, (Step, &str))| {
         let (state, color, sign, ink) = match step {
             Step::Done => ("완료", k.c.text_muted, &STEP_DONE, k.c.icon_muted),
