@@ -24,8 +24,9 @@ mod work;
 const LIMIT: Duration = Duration::from_secs(60);
 /// Characters of one dictation that go into the input box.
 const MAX_WORDS: usize = 4000;
-/// Characters of what was heard so far that the status shows.
-const SHOWN: usize = 60;
+/// Characters of what was heard so far that the status shows. Hangul takes two columns each, so
+/// more would not fit a narrow terminal.
+const SHOWN: usize = 24;
 
 /// What turns speech into text.
 #[derive(Debug, Clone)]
@@ -203,6 +204,12 @@ impl Dictation {
 
     pub fn is_live(&self) -> bool {
         self.live.is_some()
+    }
+
+    /// Speech is being taken in or written down. A message that is sent now would go without it.
+    pub fn is_recording(&self) -> bool {
+        let phase = self.live.as_ref().map(|live| &live.phase);
+        phase.is_some_and(|phase| !matches!(phase, Phase::Installing))
     }
 
     /// The last try found no model: the UI offers 「받기」, which calls [`Self::install`].

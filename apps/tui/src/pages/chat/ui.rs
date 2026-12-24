@@ -3,6 +3,7 @@
 use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
+use piecrust_client::voice::Dictation;
 use piecrust_core::find::Words;
 use piecrust_core::{Item, Session, Sourced, Text, ToolState, Turn};
 use ratatui::Frame;
@@ -33,6 +34,9 @@ pub(crate) struct About<'a> {
 
 impl Chat {
     pub(crate) fn hints(&self, session: &Session) -> Vec<Key> {
+        if self.voice.as_ref().is_some_and(Dictation::is_recording) {
+            return vec![keys::ENTER.to("받아쓰기 끝내기"), keys::ESCAPE.to("버리기")];
+        }
         if self.find.is_some() {
             return vec![
                 keys::UP.to("이전"),
@@ -60,6 +64,9 @@ impl Chat {
             ];
         }
         let mut hints = Vec::new();
+        if self.can_undo_dictation() {
+            hints.push(keys::UNDO_DICTATION);
+        }
         if session.works() {
             hints.push(keys::ESCAPE);
         }
@@ -92,6 +99,7 @@ impl Chat {
         // What waits in the queue stands between the line and the input.
         let mut waiting = queued(session, most.into());
         waiting.extend(attached(&self.tray, most.into()));
+        waiting.extend(self.voice.as_ref().and_then(Dictation::status));
         let above = usize::from(area.height).saturating_sub(input_rows + 1 + waiting.len());
         let transcript = Rect {
             width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),

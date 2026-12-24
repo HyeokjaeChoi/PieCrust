@@ -4,6 +4,7 @@ use crossterm::event::KeyEvent;
 use piecrust_client::attach::Tray;
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
+use piecrust_client::voice::Dictation;
 use piecrust_client::{Ask, Command, Naming};
 use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 
@@ -59,6 +60,10 @@ pub(crate) struct Chat {
     pub(super) width: usize,
     /// The files that go with the next prompt.
     pub(crate) tray: Tray,
+    /// Voice input. `None` in a UI that was given none.
+    pub(super) voice: Option<Dictation>,
+    /// The input before dictated words came, and the text with them.
+    dictated: Option<(Draft, String)>,
 }
 
 /// The path behind `/첨부` or `/attach`, as a terminal writes a file that was dropped on it: in
@@ -97,7 +102,10 @@ impl Chat {
 
     /// Another session is shown. The input stays.
     pub(crate) fn attached(&mut self) {
+        // What was said belongs to where it was said.
+        self.drop_dictation();
         *self = Self {
+            voice: self.voice.take(),
             draft: std::mem::take(&mut self.draft),
             commands: self.commands,
             height: self.height,
@@ -164,6 +172,89 @@ impl Chat {
         Reply::Redraw
     }
 
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.voice = voice;
+    }
+
+    /// Starts to listen, or ends and keeps what was said.
+    pub(crate) fn dictate(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.toggle();
+        }
+    }
+
+    /// Only on the user's own wish: macOS fetches its speech model. Returns false if none is
+    /// lacking.
+    pub(crate) fn get_voice_model(&mut self) -> bool {
+        let voice = self.voice.as_mut().filter(|voice| voice.offers_install());
+        voice.map(Dictation::install).is_some()
+    }
+
+    pub(crate) fn is_dictating(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_live)
+    }
+
+    /// Ends a recording, whose words still come.
+    pub(crate) fn stop_dictating(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.stop();
+        }
+    }
+
+    /// Throws away what is under way.
+    pub(crate) fn drop_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cancel();
+        }
+    }
+
+    /// Takes in what voice input heard. Returns whether the screen changes with it.
+    pub(crate) fn hear(&mut self) -> bool {
+        let Some(voice) = &mut self.voice else {
+            return false;
+        };
+        let before = voice.status();
+        let words = voice.poll();
+        let changed = words.is_some() || voice.status() != before;
+        if let Some(words) = words {
+            // At the cursor and not sent.
+            let without = self.draft.clone();
+            self.mention(&words);
+            self.dictated = Some((without, self.draft.text().to_owned()));
+        }
+        changed
+    }
+
+    /// The keys of voice input, before those of the page. `works` says whether Esc has a run to
+    /// stop. Returns whether the key was one of them.
+    pub(crate) fn dictation_key(&mut self, key: &KeyEvent, works: bool) -> bool {
+        let undoable = self.can_undo_dictation();
+        let Some(voice) = &mut self.voice else {
+            return false;
+        };
+        let out = keys::ESCAPE.is(key) || keys::INTERRUPT.is(key);
+        if voice.is_recording() && keys::ENTER.is(key) {
+            voice.stop();
+        } else if voice.is_live() && out
+            // What went wrong is put away, where Esc has nothing else to do.
+            || voice.status().is_some() && keys::ESCAPE.is(key) && !works
+        {
+            voice.cancel();
+        } else if undoable && keys::UNDO_DICTATION.is(key) {
+            if let Some((without, _)) = self.dictated.take() {
+                self.draft = without;
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn can_undo_dictation(&self) -> bool {
+        let dictated = self.dictated.as_ref();
+        dictated.is_some_and(|(_, with)| with == self.draft.text())
+    }
+
     /// The words for a file, at the cursor and apart from the words around it.
     pub(crate) fn mention(&mut self, file: &str) {
         let apart = if self.draft.ends_word() { " " } else { "" };
@@ -172,6 +263,10 @@ impl Chat {
 
     /// The submitted prompt is on its way.
     pub(crate) fn sent(&mut self) {
+        // What voice input said went wrong is old now.
+        if !self.is_dictating() {
+            self.drop_dictation();
+        }
         self.tray.sent();
         self.clear_draft();
         self.anchor = None;

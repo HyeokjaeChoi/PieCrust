@@ -5,6 +5,7 @@ use std::rc::Rc;
 use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
+use piecrust_client::voice::Dictation;
 use piecrust_client::{Ask, Command, Naming, State};
 use piecrust_core::{Event, Item, ItemId, Session, Text, Turn, step};
 
@@ -17,6 +18,8 @@ use crate::shared::{Own, Request, Seat};
 
 /// A prompt longer than this many bytes starts folded.
 pub(super) const LONG_PROMPT: usize = 8 * 1024;
+/// Seconds after which voice input is asked again.
+const HEARD_AGAIN: f64 = 0.2;
 
 /// What an unfolded item needs beside its text.
 #[derive(Clone)]
@@ -77,6 +80,8 @@ pub(crate) struct Chat {
     pub(super) pictures: Vec<Option<Picture>>,
     /// `None` without a window: then no picture is made.
     decoder: Option<Rc<Pictures>>,
+    /// Voice input. `None` in a window that was given none.
+    pub(super) voice: Option<Dictation>,
     /// The pictures of the prompts that this window sent with files, by what was written.
     sent_pictures: Vec<(String, Vec<Option<Picture>>)>,
 }
@@ -94,7 +99,10 @@ impl Chat {
 
     /// Another session is shown. The input stays.
     pub(crate) fn attach(&mut self, workspace: Text, session: Session) {
+        // What was said belongs to where it was said.
+        self.drop_dictation();
         *self = Self {
+            voice: self.voice.take(),
             seat: self.seat,
             workspace,
             session,
@@ -207,6 +215,61 @@ impl Chat {
             self.draft.insert("\n");
         }
         self.draft.insert(prompt);
+    }
+
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.voice = voice;
+    }
+
+    /// Starts to listen, or ends and keeps what was said.
+    pub(crate) fn dictate(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.toggle();
+        }
+    }
+
+    /// Ends a recording, whose words still come. Returns whether there was one.
+    pub(crate) fn stop_dictating(&mut self) -> bool {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_recording());
+        voice.map(Dictation::stop).is_some()
+    }
+
+    /// Throws away what is under way. Returns whether there was something.
+    pub(crate) fn drop_dictation(&mut self) -> bool {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_live());
+        voice.map(Dictation::cancel).is_some()
+    }
+
+    /// Puts away what voice input said went wrong.
+    pub(super) fn close_voice_note(&mut self) {
+        if let Some(voice) = self.voice.as_mut().filter(|voice| !voice.is_live()) {
+            voice.cancel();
+        }
+    }
+
+    /// Only on the user's own wish: macOS fetches its speech model.
+    pub(super) fn get_voice_model(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.install();
+        }
+    }
+
+    /// Takes in what voice input heard. Returns whether the screen changes with it.
+    fn hear(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(voice) = &mut self.voice else {
+            return false;
+        };
+        let before = voice.status();
+        let words = voice.poll();
+        if voice.is_live() {
+            tx.wake_at(now + HEARD_AGAIN);
+        }
+        let changed = words.is_some() || voice.status() != before;
+        if let Some(words) = words {
+            // At the caret and not sent. The input can take it back in one step.
+            self.mention(&words);
+        }
+        changed
     }
 
     /// The words for a file, at the caret and apart from the words around it. What is selected
@@ -404,6 +467,7 @@ impl Chat {
     /// Keeps the seconds of a turn. Returns whether they changed, and wakes the window only while
     /// a turn runs.
     pub(crate) fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let heard = self.hear(now, tx);
         self.slash.follow(&self.draft.text);
         let before = self.seconds;
         if !self.goes_on() {
@@ -422,7 +486,7 @@ impl Chat {
             #[expect(clippy::cast_precision_loss, reason = "seconds of one turn")]
             tx.wake_at(since + (seconds + 1) as f64);
         }
-        before != self.seconds
+        before != self.seconds || heard
     }
 
     /// As it is on the screen, with the syllable that is being composed.
@@ -557,6 +621,7 @@ impl Chat {
     }
 
     pub(crate) fn sent(&mut self) {
+        self.close_voice_note();
         if self.pictures.iter().any(Option::is_some) {
             let pictures = std::mem::take(&mut self.pictures);
             self.sent_pictures.push((self.draft.text.clone(), pictures));

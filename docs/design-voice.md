@@ -65,12 +65,13 @@ Claude Code의 `/voice`는 Space를 누르고 있거나 한 번 눌러 켜고, 1
 
 ### 3.1 사용자가 보는 것
 
-- 창: 입력란의 마이크 버튼(⇧⌘R). 터미널: `/받아쓰기`. 누르면 켜고 다시 누르면 끝낸다. 누르고 있기는 없다(터미널은 키를 뗀 것을 모른다).
+- 창: 입력란의 마이크 버튼, ⇧⌘R(Linux는 Ctrl+Shift+R), `/받아쓰기`. 터미널: `/받아쓰기`. 누르면 켜고 다시 누르면 끝낸다. 누르고 있기는 없다(터미널은 키를 뗀 것을 모른다). 터미널에는 단축키가 없다. 남은 Ctrl 글자가 없다. 그래서 빈 입력란에서만 켤 수 있고, 녹음 중에는 평소처럼 쓰고 커서를 옮길 수 있다.
+- 녹음 중의 Enter는 녹음만 끝내고 보내지 않는다.
 - 듣는 동안 한 줄: `● 듣는 중 0:07 / 1:00`과 지금까지 알아들은 글의 끝부분. 입력란은 바뀌지 않는다.
-- 끝내면 글 전체를 커서 자리에 한 번 넣는다(`Chat::mention`). 보내지 않는다. 한 번에 되돌릴 수 있다.
+- 끝내면 글 전체를 커서 자리에 한 번 넣는다(`Chat::mention`). 보내지 않는다. 한 번에 되돌릴 수 있다: 창은 ⌘Z, 터미널은 그 뒤 글을 고치기 전의 Ctrl+Z.
 - Esc는 버린다. 승인 창이 열리면 녹음을 끝내고 그때까지의 글을 넣는다. 다른 세션이나 화면으로 가면 버린다.
 - 1분에 멈추고 글을 넣는다. 4,000자를 넘으면 자른다.
-- 안 될 때의 한 줄: 프로그램 없음(만드는 방법), macOS 26 미만, 마이크 거절(시스템 설정의 자리), 마이크 없음, 지원 안 하는 기기, 알아들은 말 없음. 모델이 없으면 "받기" 버튼이 있고, 누를 때만 macOS가 모델을 받는다(크기는 Apple이 알리지 않는다).
+- 안 될 때의 한 줄: 프로그램 없음(만드는 방법, macOS 26 미만도 같은 줄), 마이크 거절(시스템 설정의 자리), 마이크 없음, 지원 안 하는 기기, 알아들은 말 없음. 모델이 없으면 창에는 "받기" 버튼이, 터미널에는 `/받기`가 있고, 그때만 macOS가 모델을 받는다(크기는 Apple이 알리지 않는다).
 
 ### 3.2 프로세스
 
@@ -88,7 +89,7 @@ UI ◀── ~/.piecrust/voice-<pid>-<n>/s (0700) ──▶ 헬퍼 ── 마이
 - 소리를 파일에 쓰지 않고 글을 log에 남기지 않는다. 모델은 `--install`로만 받고, 사용자가 "받기"를 눌렀을 때만 부른다.
 - `piecrust-voice --file <녹음 파일>`은 파일의 말을 글로 적는다. 권한이 필요 없다.
 
-Linux, WSL2: `parec`(16 kHz raw)의 출력을 메모리에 모으고, 끝나면 0700 폴더에 0600 wav로 적어 `whisper-cli -l ko`에 주고, 지운다. 설정은 `~/Library/Application Support/PieCrust/voice.json`(샌드박스가 못 쓰는 PieCrust의 폴더)의 `{"model": "...", "whisper": "...", "recorder": "..."}`이고, 전체 경로만 받는다. `whisper`의 기본값은 `/usr/local/bin/whisper-cli`, `recorder`는 `/usr/bin/parec`다. PieCrust는 모델을 받지 않는다. 가짜 프로그램으로만 시험했다.
+Linux, WSL2: `parec`(16 kHz raw)의 출력을 메모리에 모으고, 끝나면 0700 폴더에 0600 wav로 적어 `whisper-cli -l ko`에 주고, 지운다. 설정은 `~/.local/share/piecrust/voice.json`(샌드박스가 못 쓰는 PieCrust의 폴더)의 `{"model": "...", "whisper": "...", "recorder": "..."}`이고, 전체 경로만 받는다. `whisper`의 기본값은 `/usr/local/bin/whisper-cli`, `recorder`는 `/usr/bin/parec`다. PieCrust는 모델을 받지 않는다. 가짜 프로그램으로만 시험했다.
 
 ### 3.3 위협
 
@@ -105,7 +106,7 @@ Linux, WSL2: `parec`(16 kHz raw)의 출력을 메모리에 모으고, 끝나면 
 
 ### 3.4 시험
 
-마이크 없이 돈다(`issue_73_*`). 녹음 프로그램과 whisper의 자리에는 shell script를, 헬퍼의 자리에는 socket에 붙는 thread를 둔다. Swift 코드는 macOS의 gate와 CI에서 `-warnings-as-errors`로 빌드만 한다.
+마이크 없이 돈다(`issue_73_*`, `crates/client`와 두 UI). 녹음 프로그램과 whisper의 자리에는 shell script를, 헬퍼의 자리에는 socket에 붙는 thread를 둔다. Swift 코드는 macOS의 gate와 CI에서 `-warnings-as-errors`로 빌드만 한다.
 
 ### 3.5 시스템마다 받는 것
 

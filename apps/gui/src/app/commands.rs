@@ -7,7 +7,7 @@ use piecrust_client::Command;
 use piecrust_core::status::Order;
 
 use super::panels::Panel;
-use super::ui::{FIND, HELP, NEW, keys};
+use super::ui::{DICTATE, FIND, HELP, NEW, keys};
 use super::{App, Dialog};
 use crate::shared::kit::Tx;
 use crate::shared::{Own, Request};
@@ -50,6 +50,11 @@ const COMMANDS: &[Entry] = &[
         names: ["대화에서 찾기", "find"],
         key: Some(FIND),
         does: |app, tx| app.find(tx),
+    },
+    Entry {
+        names: ["받아쓰기", "dictate"],
+        key: Some(DICTATE),
+        does: |app, _| app.chat.dictate(),
     },
     Entry {
         names: ["도움말과 단축키", "help"],

@@ -12,7 +12,7 @@ use super::{keys, text, theme};
 const CIRCLE: char = '◌';
 
 /// The cursor is a byte position between two characters as a person sees them.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Draft {
     text: String,
     cursor: usize,

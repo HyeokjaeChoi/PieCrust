@@ -51,6 +51,18 @@ pub(crate) const MENU: &[Entry] = &[
         does: Does::Write(ATTACH),
     },
     Entry {
+        names: ["받아쓰기", "dictate"],
+        key: None,
+        about: "말한 것을 입력란에. Enter로 끝내고 Esc로 버립니다",
+        does: Does::Go(Place::Dictate),
+    },
+    Entry {
+        names: ["받기", "get-voice-model"],
+        key: None,
+        about: "받아쓰기에 없는 음성 모델 받기 (macOS)",
+        does: Does::Go(Place::VoiceModel),
+    },
+    Entry {
         names: ["되돌리기", "unqueue"],
         key: None,
         about: "대기 중인 메시지를 입력란으로 되돌리기",

@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
+use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
     State, Update,
@@ -96,7 +97,9 @@ fn show_window(
 ) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
-    window(inbox, desk, layout).run();
+    let voice = std::env::home_dir().map(|home| Dictation::new(&home));
+    let window = window(inbox, desk, layout, voice);
+    window.run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);
 }
 
@@ -114,10 +117,10 @@ pub(crate) fn real_desk(
 /// The window as it is without a file of its layout.
 #[cfg(test)]
 pub(crate) fn test_window(inbox: Inbox, desk: Desk) -> Window<App> {
-    window(inbox, desk, Layout::new(PANELS, None))
+    window(inbox, desk, Layout::new(PANELS, None), None)
 }
 
-fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
+fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) -> Window<App> {
     speak_korean();
     let mut app = App {
         chat: Chat::new(commands::all(layout.panels)),
@@ -133,6 +136,7 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
         looks_around: false,
         looks_for: None,
     };
+    app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
         // The window cannot be too narrow for the list yet.
@@ -184,6 +188,10 @@ impl App {
             });
         }
         changed |= self.beside.follow();
+        // The card takes the keys, so a recording ends with what it has.
+        if self.approval.is_open() {
+            self.chat.stop_dictating();
+        }
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
@@ -629,6 +637,7 @@ impl App {
         }
         match &key.key {
             // What is on top goes first.
+            Key::Escape if self.chat.drop_dictation() => {}
             Key::Escape if self.go_back(tx) => {}
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
@@ -637,6 +646,10 @@ impl App {
             Key::Command('n') => self.ask(Request::New, tx),
             Key::Command('f') if !key.mods.shift => self.find(tx),
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
+            Key::Command('r' | 'R') if key.mods.shift => {
+                self.chat.dictate();
+                chat::focus(tx);
+            }
             Key::Command(letter)
                 if let Some(panel) = self.layout.of_key(*letter, key.mods.shift) =>
             {
@@ -646,6 +659,10 @@ impl App {
         }
         self.close_menus();
         true
+    }
+
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.chat.listens(voice);
     }
 
     fn close_menus(&mut self) {

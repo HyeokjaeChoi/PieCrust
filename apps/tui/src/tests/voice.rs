@@ -1,0 +1,91 @@
+//! Voice input in the terminal, with shell scripts in the place of the recorder and whisper.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use piecrust_client::approval::Event as Decision;
+use piecrust_testkit::{FakeVoice, fixtures};
+
+use super::*;
+
+impl Ui {
+    /// Turns of the loop until the screen has it. What hears runs beside the UI.
+    fn until(&mut self, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.app.tick(Instant::now());
+            self.draw();
+            if self.screen().contains(text) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{text}: {}", self.screen());
+            thread::park_timeout(Duration::from_millis(10));
+        }
+    }
+
+    fn dictate(&mut self) {
+        self.write("/받아쓰기");
+        self.key(KeyCode::Enter, NONE);
+        self.listens();
+    }
+
+    /// Listening, and the recorder has had the time to write.
+    fn listens(&mut self) {
+        self.until("듣는 중");
+        thread::park_timeout(Duration::from_millis(300));
+    }
+}
+
+fn hearing(voice: &FakeVoice, events: impl IntoIterator<Item = Event>) -> Ui {
+    let mut ui = Ui::after(80, 24, events);
+    ui.app.listens(Some(voice.dictation()));
+    ui
+}
+
+#[test]
+fn issue_73_dictated_words_are_sent_or_cannot_be_taken_back() {
+    let voice = FakeVoice::new("tui-words", "테스트를 돌려 줘");
+    let mut ui = hearing(&voice, []);
+    ui.dictate();
+    // The input stays what it is while the recording runs.
+    ui.write("cargo");
+    // Enter ends the recording and sends nothing.
+    ui.key(KeyCode::Enter, NONE);
+    ui.until("▸ cargo 테스트를 돌려 줘");
+    assert_eq!(ui.sent(), []);
+    ui.ctrl('z');
+    assert!(ui.screen().contains("▸ cargo"));
+    assert!(!ui.screen().contains("돌려"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn issue_73_escape_stops_the_run_in_place_of_the_recording() {
+    let voice = FakeVoice::new("tui-escape", "버릴 말");
+    let mut ui = hearing(&voice, fixtures::stream_without_breaks(3));
+    ui.dictate();
+    ui.key(KeyCode::Esc, NONE);
+    assert!(!ui.screen().contains("듣는 중"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Esc, NONE);
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+}
+
+#[test]
+fn issue_73_recording_goes_on_behind_an_approval_or_another_page() {
+    let voice = FakeVoice::new("tui-covered", "들은 데까지");
+    let mut ui = hearing(&voice, []);
+    ui.dictate();
+    // The card takes the keys. What was said until then is not lost.
+    let [(question, _), ..] = fixtures::questions();
+    ui.update(Update::Approval(Decision::Asked(question.clone())));
+    ui.app.tick(Instant::now());
+    ui.update(Update::Approval(Decision::Approved(question.id)));
+    ui.until("▸ 들은 데까지");
+    // Going elsewhere throws a recording away.
+    ui.ctrl('z');
+    ui.dictate();
+    ui.ctrl('s');
+    ui.app.tick(Instant::now());
+    assert_eq!(ui.app.next_change(), None);
+}
