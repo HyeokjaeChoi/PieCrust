@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::status::{Compacted, Compacting, Order, Question, Report, Status, tokens};
+use crate::status::{Compacted, Compacting, Order, PLAN, Question, Report, Status, tokens};
 use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};
 
 /// Blocks or tool calls that may be open at once. More are left out.
@@ -160,6 +160,9 @@ pub struct Session {
     tools: BTreeMap<String, ItemId>,
     #[serde(default)]
     status: Status,
+    /// The user wants a plan and no change. Only the user says so.
+    #[serde(default)]
+    plans: bool,
 }
 
 impl Session {
@@ -179,6 +182,27 @@ impl Session {
 
     pub fn status(&self) -> &Status {
         &self.status
+    }
+
+    /// Whether the session only plans.
+    pub fn plans(&self) -> bool {
+        self.plans
+    }
+
+    /// The plan that waits for the user. It comes from inside.
+    pub fn proposal(&self) -> Option<&Text> {
+        self.status.note(PLAN).filter(|_| self.plans)
+    }
+
+    /// Whether it plans and what is to do, in one line. Nothing if there is neither.
+    pub fn aim(&self) -> Option<String> {
+        let plans = match self.proposal() {
+            Some(_) => Some("계획 모드 · 제안한 계획이 기다립니다"),
+            None => self.plans.then_some("계획 모드"),
+        };
+        let parts = plans.map(str::to_owned).into_iter();
+        let parts: Vec<String> = parts.chain(self.status.todo_line()).collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
     /// Whether something goes on that an abort stops: a run, or a compaction that the user
@@ -202,16 +226,23 @@ impl Session {
         let fits = match order {
             Order::Compact => self.turn == Turn::Idle,
             Order::Model(_) | Order::Effort(_) => self.turn != Turn::Ended,
+            Order::Plan(plans) => self.turn != Turn::Ended && *plans != self.plans,
+            Order::RefusePlan => self.turn != Turn::Ended && self.plans,
         };
         fits && self.status.offers(order)
     }
 
-    /// The same conversation for a harness that has just started. Nothing is open any more.
+    /// The same conversation for a harness that has just started. Nothing is open any more. It
+    /// goes on planning, and the plan still waits.
     #[must_use]
     pub fn resumed(mut self) -> Self {
         self.cut_open_items();
+        let mut status = Status::default();
+        status.put(PLAN, self.proposal().map(Text::as_str));
         Self {
             transcript: self.transcript,
+            plans: self.plans,
+            status,
             ..Self::default()
         }
     }
@@ -306,6 +337,8 @@ impl Session {
             self.turn = Turn::Waiting;
         }
         self.prompts = self.prompts.saturating_add(1);
+        // This is the answer to it.
+        self.status.put(PLAN, None);
         vec![Effect::SendPrompt(text)]
     }
 
@@ -323,9 +356,19 @@ impl Session {
         if !self.takes(&order) {
             return Vec::new();
         }
-        if order == Order::Compact {
+        match order {
             // Now, so that no prompt slips in before the harness says it.
-            self.status.compacting = Some(Compacting::Ordered);
+            Order::Compact => self.status.compacting = Some(Compacting::Ordered),
+            Order::Plan(plans) => {
+                self.plans = plans;
+                self.status.put(PLAN, None);
+                return Vec::new();
+            }
+            Order::RefusePlan => {
+                self.status.put(PLAN, None);
+                return Vec::new();
+            }
+            Order::Model(_) | Order::Effort(_) => {}
         }
         vec![Effect::Order(order)]
     }

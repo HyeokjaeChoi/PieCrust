@@ -115,6 +115,14 @@ impl Started {
         match self.never {}
     }
 
+    pub async fn plan(&self, _plans: bool) -> io::Result<()> {
+        match self.never {}
+    }
+
+    pub fn instructions(&self) -> &piecrust_protocol::instructions::Instructions {
+        match self.never {}
+    }
+
     pub fn without_git(&self) -> Option<&WithoutGit> {
         match self.never {}
     }

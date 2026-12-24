@@ -26,6 +26,7 @@
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델, 추론 강도, 비용은 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
+| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청과 열린 저장소를 읽는 git 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령은 묻지도 시작하지도 않고, 원격 MCP 서버 호출처럼 뒤에 생기는 것도 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -60,6 +61,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS와 Linux(WSL2 안 포함)에 있다. Linux에서는 스스로 `setsid`를 부른 프로세스도 명령과 함께 끝나야 하고, 감시 프로세스가 `kill -9`로 죽어 남은 것은 다음 세션이 시작할 때 끝나야 한다(`cp08_command_without_session_process_and_watcher_outlives_the_next_start`). 네이티브 Windows에는 세션이 없다.
 
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
+M7의 지침과 계획이 더한 것은 CP-19와, 모델이 받은 지침이 화면에 보이는 것과 같고 워크스페이스 밖이나 닫힌 파일이 섞이지 않는 것(CP-12, CP-04)이다. CP-19는 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 
@@ -1327,3 +1329,23 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | macos |
 | CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | linux |
 | CP-16 | `cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is` | all |
+| CP-19 | `cp19_push_host_or_command_is_asked_about_while_the_session_only_plans` | macos |
+| CP-19 | `cp19_push_host_or_command_is_asked_about_while_the_session_only_plans` | linux |
+| CP-19 | `cp19_push_that_nobody_saw_is_asked_about_after_the_switch` | macos |
+| CP-19 | `cp19_push_that_nobody_saw_is_asked_about_after_the_switch` | linux |
+| CP-19 | `cp19_session_plans_or_stops_planning_without_the_user` | all |
+| CP-19 | `cp19_agent_changes_a_file_while_the_session_only_plans` | macos |
+| CP-19 | `cp19_agent_changes_a_file_while_the_session_only_plans` | linux |
+| CP-12 | `cp12_list_of_what_is_to_do_is_misread` | all |
+| CP-04 | `cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one` | macos |
+| CP-04 | `cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one` | linux |
+| CP-12 | `cp12_instructions_shown_are_not_those_that_the_model_got` | macos |
+| CP-12 | `cp12_instructions_shown_are_not_those_that_the_model_got` | linux |
+| CP-12 | `cp12_changed_lines_of_a_file_are_shown_as_others` | macos |
+| CP-12 | `cp12_changed_lines_of_a_file_are_shown_as_others` | linux |
+| CP-12 | `cp12_changed_instructions_are_not_announced` | all |
+| CP-12 | `cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing` | all |
+| CP-12 | `cp12_instructions_are_not_shown_as_the_model_got_them` | all |
+| CP-12 | `cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing` | all |
+| CP-12 | `cp12_gui_command_for_plan_mode_does_not_switch_it` | all |
+| CP-12 | `cp12_gui_instructions_are_not_shown_as_the_model_got_them` | all |

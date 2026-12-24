@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage,
-    tokens,
+    Command, Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Step,
+    Usage, tokens,
 };
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Source, Text, Turn, step,
@@ -734,6 +734,79 @@ fn cp09_status_from_inside_grows_without_end() {
     let commands = &session.status().commands;
     assert_eq!((commands.len(), commands[0].name.as_str()), (128, "0"));
     assert!(commands[0].about.as_str().len() <= 200);
+}
+
+fn note(session: &mut Session, key: &str, text: &str) {
+    let note = Report::Note {
+        key: key.into(),
+        text: Some(text.into()),
+    };
+    assert_eq!(report(session, note), []);
+}
+
+#[test]
+fn cp19_session_plans_or_stops_planning_without_the_user() {
+    let mut session = Session::default();
+    // The word of the harness alone neither begins it nor shows a plan.
+    note(&mut session, "plan", "1. forged");
+    assert!(!session.plans() && session.proposal().is_none() && session.aim().is_none());
+    assert!(!session.takes(&Order::RefusePlan) && !session.takes(&Order::Plan(false)));
+
+    // The harness is not told. What it had put there before is gone.
+    assert_eq!(order(&mut session, Order::Plan(true)), []);
+    assert!(session.plans() && session.proposal().is_none());
+    assert_eq!(session.aim().as_deref(), Some("계획 모드"));
+    assert!(!session.takes(&Order::Plan(true)) && !session.takes(&Order::RefusePlan));
+    note(&mut session, "plan", "1. x");
+    assert_eq!(session.proposal().map(Text::as_str), Some("1. x"));
+    assert!(session.aim().unwrap().contains("기다립니다"));
+
+    // It goes on in the next process, with the plan that waits.
+    for event in running().into_iter().chain([Event::HarnessExited]) {
+        step(&mut session, event);
+    }
+    assert!(!session.takes(&Order::Plan(false)));
+    let mut session = session.resumed();
+    assert!(session.plans());
+    // The prompt of the run was an answer to the first plan.
+    assert_eq!(session.proposal(), None);
+    note(&mut session, "plan", "2. y");
+    let mut session = session.resumed();
+    assert_eq!(session.proposal().map(Text::as_str), Some("2. y"));
+
+    assert_eq!(order(&mut session, Order::RefusePlan), []);
+    assert!(session.plans() && session.proposal().is_none());
+    note(&mut session, "plan", "3. z");
+    assert_eq!(order(&mut session, Order::Plan(false)), []);
+    assert!(!session.plans() && !session.resumed().plans());
+}
+
+#[test]
+fn cp12_list_of_what_is_to_do_is_misread() {
+    let mut session = Session::default();
+    note(
+        &mut session,
+        "todo",
+        "x read\n> write a\n- test\n? odd\n가\n",
+    );
+    let steps = [
+        (Step::Done, "read"),
+        (Step::Doing, "write a"),
+        (Step::Open, "test"),
+    ];
+    assert_eq!(session.status().todo(), steps);
+    let line = "에이전트의 할 일 1/3 · 지금: write a";
+    assert_eq!(session.aim().as_deref(), Some(line));
+    order(&mut session, Order::Plan(true));
+    assert_eq!(session.aim(), Some(format!("계획 모드 · {line}")));
+    order(&mut session, Order::Plan(false));
+    note(&mut session, "todo", "x read\n- test");
+    assert_eq!(session.aim().as_deref(), Some("에이전트의 할 일 1/2"));
+    // Nothing is left, so nothing is said beside the conversation.
+    note(&mut session, "todo", "x read");
+    assert_eq!((session.aim(), session.status().todo().len()), (None, 1));
+    note(&mut session, "todo", &"- a\n".repeat(1000));
+    assert_eq!(session.status().todo().len(), 50);
 }
 
 fn any_block() -> impl Strategy<Value = Block> {

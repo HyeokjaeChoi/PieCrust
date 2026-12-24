@@ -404,6 +404,8 @@ pub(crate) fn encode(effect: &Effect) -> Vec<u8> {
             ..Command::new("set_thinking_level")
         }),
         Effect::Order(Order::Compact) => line(&Command::new("compact")),
+        // The state makes no effect of them.
+        Effect::Order(Order::Plan(_) | Order::RefusePlan) => Vec::new(),
         Effect::Ask(Question::Models) => line(&Command::new("get_available_models")),
         Effect::Ask(Question::Uses) => {
             let mut lines = line(&Command::new("get_state"));

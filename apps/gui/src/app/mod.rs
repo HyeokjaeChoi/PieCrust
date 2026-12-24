@@ -15,6 +15,7 @@ use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
     State, Update,
 };
+use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
@@ -388,6 +389,22 @@ impl App {
                 self.chat.returned(prompt);
                 self.go_back(tx);
                 chat::focus(tx);
+            }
+            Request::Proceed(prompt) => {
+                self.send(Command::Order(Order::Plan(false)), tx);
+                // Not `send`: what is in the input stays.
+                let sent = self.desk.send(Command::Submit(prompt.into()));
+                self.sent(sent);
+            }
+            Request::Edit(prompt) => {
+                let sent = self.desk.order(self.chat.session(), Order::Plan(false));
+                if self.sent(sent) {
+                    self.chat.returned(&prompt);
+                    self.go_back(tx);
+                    chat::focus(tx);
+                    self.chat
+                        .say("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
+                }
             }
             Request::Leave => {
                 if !self.go_back(tx) {

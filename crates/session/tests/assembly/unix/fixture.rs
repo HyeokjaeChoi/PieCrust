@@ -223,6 +223,7 @@ impl Place {
             session: SessionId::new(1),
             workspace: self.path("ws"),
             state_dir: self.path("s"),
+            instructions: self.path("own-AGENTS.md"),
             // One for each session, like the product.
             journal: self.path(&format!("s/approvals-{}", random())),
             run_dir: self.path("r"),

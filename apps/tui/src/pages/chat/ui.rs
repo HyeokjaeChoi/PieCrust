@@ -12,6 +12,7 @@ use ratatui::widgets::{Clear, Widget};
 use super::find::Find;
 use super::layout::{Part, Row};
 use super::model::{Chat, draft_width};
+use crate::shared::aim;
 use crate::shared::keys::Key;
 use crate::shared::text::{
     indent, mark, paint, paint_clipped, paint_right, paint_rule, paint_wrapped, row,
@@ -81,18 +82,27 @@ impl Chat {
             shape.rows.len()
         };
         let input_rows = rows.min(most.into());
-        let above = usize::from(area.height).saturating_sub(input_rows + 1);
+        // Only where it leaves a line of the conversation.
+        let aim = session
+            .aim()
+            .filter(|_| usize::from(area.height) > input_rows + 2);
+        let above_aim =
+            usize::from(area.height).saturating_sub(input_rows + 1 + usize::from(aim.is_some()));
+        let above = above_aim + usize::from(aim.is_some());
         let transcript = Rect {
             width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),
             ..area
         };
-        self.resize(session, transcript.width.into(), above);
+        self.resize(session, transcript.width.into(), above_aim);
 
         let buffer = frame.buffer_mut();
         self.draw_transcript(buffer, transcript, session, about);
+        if let Some(words) = &aim {
+            aim::draw(buffer, row(area, above_aim), words);
+        }
         self.draw_divider(buffer, row(area, above), session, about.seconds);
         let space = Rect {
-            height: u16::try_from(above).unwrap_or(area.height),
+            height: u16::try_from(above_aim).unwrap_or(area.height),
             ..area
         };
         self.draw_menu(buffer, space, session);

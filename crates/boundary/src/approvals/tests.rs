@@ -5,6 +5,7 @@ mod brought;
 mod commands;
 mod crash;
 mod hosts;
+mod plan;
 mod uis;
 
 use std::io::{Read, Write};

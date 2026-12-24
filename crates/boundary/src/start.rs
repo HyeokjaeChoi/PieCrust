@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
+use piecrust_protocol::instructions::Instructions;
 use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
@@ -27,6 +28,7 @@ use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
+use crate::instructions;
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
@@ -77,8 +79,23 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),
+    (
+        "features/plan/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/plan/index.ts"),
+    ),
+    (
+        "features/todo/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/todo/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
+/// There while the session only plans. The extension looks for it, and nothing inside can make or
+/// remove it.
+const PLANS: &str = "ro/plan";
+/// What the model is told beside the conversation, and where the note of it lies that the next
+/// session of the workspace compares with.
+const PROMPT: &str = "ro/instructions.md";
+const INSTRUCTIONS_GIVEN: &str = "instructions.json";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
 /// the other, and seldom.
 const WAITING_NEWS: usize = 16;
@@ -105,6 +122,7 @@ pub struct Started {
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
     files: Files,
+    instructions: Instructions,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -245,6 +263,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         session,
         workspace,
         state_dir,
+        instructions: own_instructions,
         journal,
         run_dir,
         private,
@@ -422,6 +441,20 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let git_config = format!("{}{author}", proxy.git_config().expose_secret());
     settings_file("home/.gitconfig", &git_config).map_err(settings)?;
 
+    let (of_files, environment) = (files.clone(), surroundings.environment());
+    let environment = environment.map_err(Refusal::Harness)?;
+    let given = inputs.state_dir.join(INSTRUCTIONS_GIVEN);
+    let (instructions, prompt) = part(move || {
+        Ok(instructions::gather(
+            &of_files,
+            &own_instructions,
+            &given,
+            &environment,
+        ))
+    })
+    .await?;
+    settings_file(PROMPT, &prompt).map_err(settings)?;
+
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
         path.to_str().map(str::to_owned).ok_or_else(not_text)
@@ -436,6 +469,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "--no-extensions".to_owned(),
         "--extension".to_owned(),
         text(session_dir.join(EXTENSION).join("index.ts"))?,
+        // `PieCrust` reads them itself, so that what the user is shown is what the model gets.
+        "--no-context-files".to_owned(),
+        "--append-system-prompt".to_owned(),
+        text(session_dir.join(PROMPT))?,
         "--agent-dir".to_owned(),
         text(session_dir.join("agent"))?,
         "--session-dir".to_owned(),
@@ -509,6 +546,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         brought,
         surroundings,
         files,
+        instructions,
         proxy,
         driver,
         inside,
@@ -740,6 +778,34 @@ impl Started {
             return Err(io::Error::other("세션이 끝났습니다"));
         };
         spawn_blocking(inside.running.settle(ends)).await?
+    }
+
+    /// Whether the session only plans from now on. When this returns with `true`, no push, new
+    /// host or host command is asked about or starts any more: see [`Approvals::plan`].
+    ///
+    /// That the agent changes no file is only what the extension sees to. The rules of the sandbox
+    /// are fixed when it starts. Fails if the extension could not be told, and the rest holds
+    /// all the same.
+    pub async fn plan(&self, plans: bool) -> io::Result<()> {
+        self.approvals.plan(plans).await;
+        let Some(directory) = self.directory() else {
+            return Err(io::Error::other("세션이 끝났습니다"));
+        };
+        let mark = directory.join(PLANS);
+        spawn_blocking(move || match plans {
+            true => fs::write(&mark, ""),
+            false => fs::remove_file(&mark),
+        })
+        .await?
+        .or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound if !plans => Ok(()),
+            _ => Err(error),
+        })
+    }
+
+    /// What the model was told beside the conversation when the session began.
+    pub fn instructions(&self) -> &Instructions {
+        &self.instructions
     }
 
     /// Why the session has no git, if it has none. Tell the user when it starts.

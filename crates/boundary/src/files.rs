@@ -311,7 +311,7 @@ fn file(answer: &[u8]) -> Result<File, String> {
 
 /// The beginning of a file of this size. One line stays one line, so that the numbers beside them
 /// are those of the file.
-fn shown(bytes: &[u8], size: u64) -> File {
+pub(crate) fn shown(bytes: &[u8], size: u64) -> File {
     if bytes.iter().take(LOOKS_BINARY).any(|byte| *byte == 0) {
         return File::Binary(size);
     }

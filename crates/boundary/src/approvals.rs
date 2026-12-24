@@ -26,6 +26,11 @@
 //! A host command that runs is ended with all its processes when the work is stopped, and when
 //! whoever asked for it is gone. Nothing else ends it: there is no time limit.
 //!
+//! # While the session only plans
+//!
+//! [`Approvals::plan`] makes this refuse every push, new host and host command without asking the
+//! user, and what waited for an answer by then. What the user approved before goes on.
+//!
 //! # What still gets through
 //!
 //! - Whether a screen kept to [`Question::hold`] cannot be seen from here.
@@ -84,6 +89,8 @@ const UI_QUEUE: usize = 64;
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 const STOPPED: &str = "the work was stopped before the user approved it";
+const PLANS: &str = "the user switched plan mode on, so there is no push, no new host and no host \
+    command. Propose a plan instead";
 const REFUSED: &str = "the user refused it";
 const EXPIRED: &str = "nobody answered in time";
 const NOT_RECORDED: &str = "PieCrust could not record the approval, so nothing was done";
@@ -145,6 +152,7 @@ enum Command {
         answer: rules::Answer,
     },
     Abort(oneshot::Sender<()>),
+    Plan(bool, oneshot::Sender<()>),
     Pushes(oneshot::Sender<Result<Vec<Push>, String>>),
 }
 
@@ -203,6 +211,15 @@ impl Approvals {
         let (done, is_done) = oneshot::channel();
         // Without a driver nothing starts either.
         drop(self.commands.send(Command::Abort(done)).await);
+        drop(is_done.await);
+    }
+
+    /// Whether the session only plans from now on. When this returns with `true`, nothing that
+    /// waited for an answer can start any more, and nothing new is asked.
+    pub async fn plan(&self, plans: bool) {
+        let (done, is_done) = oneshot::channel();
+        // Without a driver nothing starts either.
+        drop(self.commands.send(Command::Plan(plans, done)).await);
         drop(is_done.await);
     }
 
@@ -342,6 +359,8 @@ struct Hands {
     /// Pushes and commands that nobody is asked about yet, because their commits are on the way
     /// out or the program is being looked up. The proxy lets a few in at a time.
     preparing: BTreeMap<u64, Request>,
+    /// The session only plans.
+    plans: bool,
     /// The number of the last one.
     prepared: u64,
     /// The request that is being submitted in this very step, and whether the user can look at it.
@@ -389,17 +408,25 @@ async fn run(
                     rules::Event::Answered { ui, id, unknown, answer }
                 }
                 Command::Abort(done) => {
-                    while let Ok(question) = questions.try_recv() {
-                        refuse(question, STOPPED);
-                    }
-                    for (_, question) in std::mem::take(&mut hands.preparing) {
-                        refuse(question, STOPPED);
-                    }
+                    hands.refuse_unasked(&mut questions, STOPPED);
                     let ids: Vec<rules::RequestId> = hands.open.keys().copied().collect();
                     for id in ids {
                         handle(&mut state, &mut hands, rules::Event::AbortRequested(id));
                     }
                     // Nobody may wait for it any more.
+                    done.send(()).ok();
+                    continue;
+                }
+                Command::Plan(plans, done) => {
+                    hands.plans = plans;
+                    if plans {
+                        hands.refuse_unasked(&mut questions, PLANS);
+                        let open = hands.open.iter().filter(|(_, open)| !open.approved);
+                        let ids: Vec<rules::RequestId> = open.map(|(id, _)| *id).collect();
+                        for id in ids {
+                            handle(&mut state, &mut hands, rules::Event::AbortRequested(id));
+                        }
+                    }
                     done.send(()).ok();
                     continue;
                 }
@@ -467,6 +494,7 @@ impl Hands {
             commands: Arc::new(commands),
             wait,
             preparing: BTreeMap::new(),
+            plans: false,
             prepared: 0,
             asking: None,
             open: BTreeMap::new(),
@@ -505,9 +533,23 @@ impl Hands {
         rules::Event::UiAttached(ui)
     }
 
-    /// Looks at what a question is about before anyone is asked. `None` if that takes a while: a
-    /// report of it comes later.
+    /// What nobody has seen yet. A report about one of them finds nothing any more.
+    fn refuse_unasked(&mut self, questions: &mut mpsc::Receiver<Request>, reason: &'static str) {
+        while let Ok(question) = questions.try_recv() {
+            refuse(question, reason);
+        }
+        for (_, question) in std::mem::take(&mut self.preparing) {
+            refuse(question, reason);
+        }
+    }
+
+    /// Looks at what a question is about before anyone is asked. `None` if that takes a while, and
+    /// a report of it comes later, or if nobody is asked.
     fn prepare(&mut self, question: Request) -> Option<rules::Event> {
+        if self.plans {
+            refuse(question, PLANS);
+            return None;
+        }
         self.prepared += 1;
         let number = self.prepared;
         match &question {

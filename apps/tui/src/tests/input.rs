@@ -290,7 +290,7 @@ fn cp12_earlier_prompt_does_not_come_back_or_replaces_what_was_written() {
 
 #[test]
 fn cp12_key_that_help_names_does_something_else() {
-    let mut ui = Ui::new(80, 24);
+    let mut ui = Ui::new(80, 32);
     ui.write("?");
     let help = ui.screen();
     for (key, meaning) in [

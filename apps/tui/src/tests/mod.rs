@@ -6,6 +6,7 @@ mod budget;
 mod chat;
 mod connection;
 mod files;
+mod guidance;
 mod input;
 mod other_pages;
 mod redraw;
