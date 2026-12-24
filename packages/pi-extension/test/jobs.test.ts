@@ -26,6 +26,9 @@ writeFileSync(process.env.PIECRUST_INSIDE, WATCHER);
 chmodSync(process.env.PIECRUST_INSIDE, 0o755);
 after(() => rmSync(place, { recursive: true }));
 
+/** Windows starts no script by its first line. There the extension runs in WSL2, as on Linux. */
+const watched = { skip: process.platform === "win32" };
+
 type Entry = { type: string; message?: unknown };
 
 /** pi, as far as the jobs need it. */
@@ -66,7 +69,7 @@ class Pi {
 
 const text = (answer: string) => answer.slice(answer.indexOf("output.\n") + 8);
 
-test("the output is read in parts, and nothing of it is lost or cut in a character", async () => {
+test("the output is read in parts, and nothing of it is lost or cut in a character", watched, async () => {
   const pi = new Pi();
   // More than one answer holds, of characters with three bytes.
   await pi.call("job_start", { command: "for i in {1..30000}; do echo 가나 $i; done" });
@@ -84,7 +87,7 @@ test("the output is read in parts, and nothing of it is lost or cut in a charact
   assert.equal(text(await pi.call("job_output", { id: 1, offset: 1e9 })), "");
 });
 
-test("only the end of a long output is kept, and the answer says so", async () => {
+test("only the end of a long output is kept, and the answer says so", watched, async () => {
   const pi = new Pi();
   await pi.call("job_start", { command: "yes 0123456 | head -c 5000000; echo end" });
   const answer = await pi.call("job_output", { id: 1, offset: 0, wait: 30 });
@@ -93,7 +96,7 @@ test("only the end of a long output is kept, and the answer says so", async () =
   assert(text(await pi.call("job_output", { id: 1 })).endsWith("0123456\nend\n"));
 });
 
-test("a stop ends the job, for the model and for the user", async () => {
+test("a stop ends the job, for the model and for the user", watched, async () => {
   const pi = new Pi();
   await pi.call("job_start", { command: "sleep 1000" });
   await pi.call("job_start", { command: "sleep 1000" });
@@ -105,7 +108,7 @@ test("a stop ends the job, for the model and for the user", async () => {
   await assert.rejects(pi.call("job_stop", { id: 3 }), /no job 3/);
 });
 
-test("there are never more jobs than the limits, and the running ones stay", async () => {
+test("there are never more jobs than the limits, and the running ones stay", watched, async () => {
   const pi = new Pi();
   await pi.call("job_start", { command: "sleep 1000" });
   for (let id = 2; id <= 20; id++) {
@@ -120,7 +123,7 @@ test("there are never more jobs than the limits, and the running ones stay", asy
   for (const id of [1, 21, 22, 23, 24, 25, 26, 27]) await pi.call("job_stop", { id });
 });
 
-test("the model hears of an end once, with the next prompt, and an abort ends its wait", async () => {
+test("the model hears of an end once, with the next prompt, and an abort ends its wait", watched, async () => {
   const pi = new Pi();
   assert.equal(pi.prompt(), undefined);
   await pi.call("job_start", { command: "exit 3" });
