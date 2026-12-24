@@ -350,12 +350,11 @@ pub(super) mod planned {
 
     pub(crate) static PLANNED: [Panel; 9] = [
         sessions::PANEL,
-        files::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
             ..changes::PANEL
         },
-        environment::PANEL,
+        files::PANEL,
         git::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
@@ -373,6 +372,7 @@ pub(super) mod planned {
             }),
             ..panel("mcp", "MCP 연결", &PLUG, "K")
         },
+        environment::PANEL,
     ];
 
     fn sign(count: Option<usize>, words: &str) -> Sign {

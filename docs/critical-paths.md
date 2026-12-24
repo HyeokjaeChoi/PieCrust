@@ -1343,6 +1343,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_instructions_shown_are_not_those_that_the_model_got` | linux |
 | CP-12 | `cp12_changed_lines_of_a_file_are_shown_as_others` | macos |
 | CP-12 | `cp12_changed_lines_of_a_file_are_shown_as_others` | linux |
+| CP-01 | `cp01_request_reads_like_another_one_in_one_line` | all |
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | macos |
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | linux |
 | CP-12 | `cp12_changed_instructions_are_not_announced` | all |
