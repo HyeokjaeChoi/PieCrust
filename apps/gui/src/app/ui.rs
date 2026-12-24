@@ -80,7 +80,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     } else {
         let side = layout.width_of(Side::Left);
         if !narrow {
-            columns.push(docked(app, k, Side::Left, inset).fill(k.c.bg_deep));
+            columns.push(docked(app, k, Side::Left, inset));
         }
         if let Some(over) = layout.right().filter(|_| layout.covers()) {
             icons |= layout.on(Side::Right).count() > 1;
@@ -181,11 +181,11 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
             ));
         (shown.id, content)
     });
-    let (key, from) = match side {
-        Side::Left => ("left", -theme::PANEL_FROM),
-        Side::Right => ("right", theme::PANEL_FROM),
+    let (key, from, ground) = match side {
+        Side::Left => ("left", -theme::PANEL_FROM, k.c.bg_deep),
+        Side::Right => ("right", theme::PANEL_FROM, k.c.bg_base),
     };
-    panel(key, width, from, content)
+    panel(key, width, from, ground, content)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
@@ -228,6 +228,9 @@ fn rail(app: &App, k: &Kit) -> El {
         .label("오른쪽 패널")
         .h_full()
         .w(theme::RAIL)
+        // The sheet of a panel passes under it.
+        .fill(k.c.bg_base)
+        .paint_order(2)
         .px((theme::RAIL - theme::BUTTON) / 2.0)
         .pt((theme::BAR - theme::BUTTON) / 2.0)
         .gap(S1)
@@ -291,6 +294,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
                 .children(alone.then(|| new.build(k)))
                 .children(title.map(|title| title.pl(S1)))
                 .child(el().grow(1.0))
+                // A title or an icon that comes with the sidebar is there at once, as the page is.
+                .instant_changes()
                 // A column of icons beside it has its own space.
                 .pr(if app.layout.narrow() { S2 } else { 0.0 })
                 .child(more(app, k, layers))

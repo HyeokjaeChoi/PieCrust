@@ -212,20 +212,20 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
                 match chat.item(at) {
                     Some((id, item)) => {
                         let content = of_row.item(chat, id, item);
-                        // A panel beside it moves it as a whole, and it wraps once. The composer
-                        // is not held, so that both of its edges move with the panel.
                         measured(arrives(match chat.folds(id) {
                             Some(fold) => of_row.folded(chat, at, &fold, content),
                             None => content,
                         }))
-                        .hold_landing_width()
                     }
                     None => el(),
                 }
             },
         )
         .virtual_rows_append_only()
-        .virtual_rows_version((chat.attached, chat.forgotten));
+        .virtual_rows_version((chat.attached, chat.forgotten))
+        // Or, with a panel beside it, the rows keep their old heights for a while and cut what
+        // has wrapped anew.
+        .hold_landing_width();
     let forgotten = (chat.forgotten > 0).then(|| {
         let words = format!("오래된 기록 {}개는 지워졌습니다", chat.forgotten);
         measured(paragraph(words, theme::SMALL_NOTE, k.c.text_muted))
@@ -237,6 +237,8 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         .min_h(0.0)
         .pb(S5)
         .scroll(ScrollSpec { stick_bottom: true })
+        // Scrolled up, what is read stays where it is when a new width wraps the rows above.
+        .scroll_anchor()
         .scroll_edge_fade(theme::FADE)
         .on_scroll_tail_gap(theme::BEHIND, move |state: &mut S, behind| {
             (port.get_mut)(state).behind = behind;

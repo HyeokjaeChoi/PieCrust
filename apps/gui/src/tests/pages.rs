@@ -445,27 +445,217 @@ fn cp12_gui_escape_stops_work_that_is_out_of_sight() {
 
 #[test]
 fn cp12_gui_wish_for_less_motion_is_ignored() {
-    // From the pointer: what a key does to a panel is done at once anyway.
-    let width_at_once = |reduced_motion, opener: &str| {
-        let mut ui = Ui::new(WIDE);
+    // From the pointer: what a key does to a panel is done at once anyway. Every place of every
+    // sheet, from the first frame on. What fades instead may stay a moment.
+    let slides = |reduced_motion| {
+        let mut ui = Ui::after(USUAL, fixtures::long_session(12));
         ui.window.set_system_reduced_motion(reduced_motion);
-        ui.window.click_by_role("button", opener);
-        ui.window.frame(FRAME);
-        ui.window.frame(FRAME);
-        let input = |ui: &Ui| {
-            let elements = ui.window.elements().into_iter();
-            let mut inputs = elements.filter(|element| element.role == "main");
-            inputs.next().unwrap().rect
-        };
-        let at_once = input(&ui);
-        ui.settle();
-        at_once == input(&ui)
+        let cases = [
+            ("open", "작업"),
+            ("change", "할 일"),
+            ("close", "할 일"),
+            ("sidebar out", "세션"),
+            ("sidebar in", "세션"),
+        ];
+        cases.map(|(what, name)| {
+            let lefts = |ui: &Ui| {
+                let sheets = sheets(ui).into_iter();
+                sheets.map(|(left, _)| left).collect::<Vec<_>>()
+            };
+            let before = lefts(&ui);
+            ui.window.click_by_role("button", name);
+            let mut places = Vec::new();
+            for _ in 0..40 {
+                ui.window.frame(FRAME);
+                places.extend(lefts(&ui));
+            }
+            ui.settle();
+            // Where it was, and where it is to be.
+            let there = [before, lefts(&ui)].concat();
+            (what, places.iter().any(|left| !there.contains(left)))
+        })
     };
-    // The column of the sessions closes, and a panel opens.
-    for opener in ["세션", "바뀐 내용"] {
-        assert!(width_at_once(true, opener), "{opener}");
-        // Otherwise this test shows nothing.
-        assert!(!width_at_once(false, opener), "{opener}");
+    for (what, slid) in slides(true) {
+        assert!(!slid, "{what}");
+    }
+    // Otherwise this test shows nothing.
+    for (what, slid) in slides(false) {
+        assert!(slid || what == "change", "{what}");
+    }
+}
+
+/// Pressed again on its way, a sheet goes back from where it is.
+#[test]
+fn cp12_gui_sheet_jumps_when_it_is_turned_around() {
+    // Closed at first, then open: each is turned on the way there.
+    for (name, open) in [("작업", false), ("세션", true)] {
+        for open in [open, !open] {
+            let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+            let at_first = open == (name == "세션");
+            if !at_first {
+                ui.click("button", name);
+            }
+            let case = format!("{name}, from open: {open}");
+            let at = |ui: &Ui| sheets(ui).first().map(|(left, _)| *left);
+            let (before, start) = (conversation(&ui), at(&ui));
+            ui.window.click_by_role("button", name);
+            for _ in 0..4 {
+                ui.window.frame(FRAME);
+            }
+            let turned = at(&ui).unwrap();
+            ui.window.click_by_role("button", name);
+            ui.window.frame(FRAME);
+            let page = conversation(&ui);
+            assert_eq!(page, before, "{case}");
+            let mut way = vec![turned];
+            for frame in 0..40 {
+                way.extend(at(&ui));
+                assert_eq!(conversation(&ui), page, "{case}: frame {frame}");
+                ui.window.frame(FRAME);
+            }
+            ui.settle();
+            assert_eq!(at(&ui), start, "{case}: {way:?}");
+            // One way only, and no step longer than the fastest one of a whole way. The frame of
+            // the press still carries it on, by no more than a frame of the way there.
+            assert!((way[1] - way[0]).abs() <= 40, "{case}: {way:?}");
+            let steps: Vec<i32> = way[1..].windows(2).map(|two| two[1] - two[0]).collect();
+            let back = if steps.iter().sum::<i32>() < 0 { -1 } else { 1 };
+            assert!(
+                steps.iter().all(|step| (0..=90).contains(&(step * back))),
+                "{case}: {way:?}"
+            );
+            assert!(way.len() > 3, "{case}: {way:?}");
+        }
+    }
+}
+
+/// The edge of a panel and the size of the window are followed in the same frame.
+#[test]
+fn cp12_gui_conversation_lags_behind_the_grip_or_the_window() {
+    let mut ui = Ui::after(WIDE, fixtures::long_session(12));
+    ui.click("button", "작업");
+    let seen = |ui: &Ui| (conversation(ui), sheets(ui));
+    let same_frame = |ui: &mut Ui, case: &str| {
+        ui.window.frame(FRAME);
+        let at_once = seen(ui);
+        ui.settle();
+        assert_eq!(at_once, seen(ui), "{case}");
+    };
+    for (name, by) in [("작업 너비", -60.0), ("세션 너비", 60.0)] {
+        let mut elements = ui.window.elements().into_iter();
+        let grip = elements.find(|element| {
+            element.role == "separator" && element.accessible_name.as_deref() == Some(name)
+        });
+        let [x, y, width, height] = grip.unwrap().rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        ui.window.pointer_move(x, y);
+        ui.window.pointer_down(x, y);
+        for step in [0.5, 1.0] {
+            let before = seen(&ui);
+            ui.window.pointer_move(x + by * step, y);
+            same_frame(&mut ui, name);
+            assert_ne!(before, seen(&ui), "{name}");
+        }
+        ui.window.pointer_up(x + by, y);
+        ui.settle();
+    }
+    for size in [(1900.0, 1000.0), USUAL] {
+        let before = seen(&ui);
+        ui.window.set_viewport(size, 1.0);
+        same_frame(&mut ui, &format!("{size:?}"));
+        assert_ne!(before, seen(&ui), "{size:?}");
+    }
+}
+
+#[test]
+fn cp12_gui_stream_shakes_while_a_panel_opens() {
+    let mut events = fixtures::long_session(12);
+    events.extend(fixtures::stream_without_breaks(1));
+    let mut ui = Ui::after(USUAL, events);
+    let grow = |ui: &mut Ui| {
+        let text = "조각 ".repeat(4);
+        let grown = Update::Event(Event::BlockGrew { block: 0, text });
+        ui.updates.try_send(Some(grown)).unwrap();
+        ui.frame(PresentedOutcome::Presented(None));
+    };
+    // The old rows against each other, and the end of the new one against the end of the view.
+    let seen = |ui: &Ui| {
+        let old = conversation(ui);
+        let (log, last) = (old[0].1, old.last().unwrap().1[1]);
+        let rows: Vec<_> = old[2..]
+            .iter()
+            .map(|(name, [x, y, width, height])| (name.clone(), [*x, *y - last, *width, *height]))
+            .collect();
+        let elements = ui.window.elements().into_iter();
+        let mut new = elements.filter_map(|element| {
+            let text = element.text.filter(|text| text.starts_with('조'))?;
+            Some((text.len(), element.rect))
+        });
+        let (_, [_, y, _, height]) = new.next().unwrap();
+        (rows, log, (log[1] + log[3]) - (y + height).round() as i32)
+    };
+    for press in ["open", "close"] {
+        ui.window.click_by_role("button", "작업");
+        grow(&mut ui);
+        let first = seen(&ui);
+        for frame in 0..40 {
+            grow(&mut ui);
+            let now = seen(&ui);
+            // Rows that leave at the top are no longer built.
+            let still = now.0.iter().rev().zip(first.0.iter().rev());
+            // Within the point that rounding can give.
+            let still = still.take(3).all(|((name, rect), (was, at))| {
+                name == was && rect.iter().zip(at).all(|(now, was)| (now - was).abs() <= 1)
+            });
+            assert!(
+                still && now.1 == first.1,
+                "{press}: {frame}: {now:?} {first:?}"
+            );
+            assert!((0..=40).contains(&now.2), "{press}: {frame}: {now:?}");
+        }
+    }
+}
+
+#[test]
+fn cp12_gui_narrow_window_moves_what_covers_it() {
+    let mut ui = Ui::after(SMALL, fixtures::long_session(12));
+    // What is in sight. What is scrolled out of it is built as it is needed.
+    let places = |ui: &Ui| {
+        let elements = ui.window.elements().into_iter();
+        let shown = elements.filter(|element| {
+            let [_, y, _, height] = element.rect;
+            !element.exiting && y + height > 0.0 && y < SMALL.1
+        });
+        shown
+            .map(|element| (element.path, element.rect.map(|edge| edge.round() as i32)))
+            .collect::<Vec<_>>()
+    };
+    let shift = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    for case in ["세션", "Esc", "⇧⌘J", "Esc"] {
+        let before = places(&ui);
+        match case {
+            "세션" => ui.window.click_by_role("button", case),
+            "Esc" => ui.window.key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::NONE,
+            }),
+            _ => ui.window.key(KeyEvent {
+                key: Key::Command('j'),
+                mods: shift,
+            }),
+        }
+        ui.window.frame(FRAME);
+        let at_once = places(&ui);
+        assert!(sheets(&ui).is_empty(), "{case}");
+        ui.settle();
+        assert_ne!(before, places(&ui), "{case}");
+        for (path, rect) in places(&ui) {
+            let was = at_once.iter().find(|(was, _)| *was == path);
+            assert_eq!(was.map(|(_, rect)| *rect), Some(rect), "{case}: {path}");
+        }
     }
 }
 
@@ -493,6 +683,23 @@ fn cp12_gui_panel_from_the_keyboard_is_waited_for() {
     let at_once = ui.region("바뀐 내용");
     ui.settle();
     assert_ne!(at_once, ui.region("바뀐 내용"));
+
+    // A panel that closes and the sidebar, with the conversation beside them.
+    let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+    let cases = [('j', shift), ('j', shift), ('b', COMMAND), ('b', COMMAND)];
+    for (nth, (letter, mods)) in cases.into_iter().enumerate() {
+        let seen = |ui: &Ui| (conversation(ui), above(ui), sheets(ui));
+        let before = seen(&ui);
+        ui.window.key(KeyEvent {
+            key: Key::Command(letter),
+            mods,
+        });
+        ui.window.frame(FRAME);
+        let at_once = seen(&ui);
+        ui.settle();
+        assert_eq!(at_once, seen(&ui), "{nth}");
+        assert_ne!(before, seen(&ui), "{nth}");
+    }
 }
 
 #[test]
@@ -692,38 +899,166 @@ fn contrast(a: Color, b: Color) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// What is seen of the conversation and of the composer: each text and where it is.
+fn conversation(ui: &Ui) -> Vec<(String, [i32; 4])> {
+    let elements = ui.window.elements();
+    let by_key = |key: &str| {
+        let found = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key));
+        found.unwrap()
+    };
+    let log = by_key("transcript");
+    let seen = |element: &&ElementInfo| {
+        let [_, y, _, height] = element.rect;
+        let inside = element.path.starts_with(&log.path);
+        inside && y + height > log.rect[1] && y < log.rect[1] + log.rect[3]
+    };
+    let texts = elements.iter().filter(seen);
+    let texts = texts.filter_map(|element| Some((element.text.as_ref()?, element.rect)));
+    // The messages, by their first letters: the number of each is among them.
+    let texts = texts.filter(|(text, _)| text.starts_with(['답', '질']));
+    let texts = texts.map(|(text, rect)| (text.chars().take(12).collect::<String>(), rect));
+    let around = [("", log.rect), ("", by_key("input").rect)];
+    let around = around.map(|(name, rect)| (name.to_owned(), rect));
+    let all = around.into_iter().chain(texts);
+    all.map(|(name, rect)| (name, rect.map(|edge| edge.round() as i32)))
+        .collect()
+}
+
+/// What is in the bar above the conversation, where each thing is and how strong.
+fn above(ui: &Ui) -> Vec<(String, [i32; 4], i32)> {
+    let elements = ui.window.elements();
+    let by_key = |key: &str| {
+        let found = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key));
+        found.unwrap()
+    };
+    let (page, log) = (by_key("conversation"), by_key("transcript"));
+    let in_bar = elements.iter().filter(|element| {
+        element.path.starts_with(&page.path)
+            && !element.path.starts_with(&log.path)
+            && element.rect[1] + element.rect[3] <= log.rect[1]
+    });
+    let named = in_bar.filter_map(|element| {
+        let name = element.text.clone();
+        Some((name.or_else(|| element.accessible_name.clone())?, element))
+    });
+    named
+        .map(|(name, element)| {
+            let rect = element.rect.map(|edge| edge.round() as i32);
+            (name, rect, (element.opacity * 100.0).round() as i32)
+        })
+        .collect()
+}
+
+/// The left edges of the sheets of both sides, also of one that is leaving, and how opaque each
+/// is in hundredths.
+fn sheets(ui: &Ui) -> Vec<(i32, i32)> {
+    let elements = ui.window.elements().into_iter();
+    let sheets = elements.filter(|element| element.key.as_deref() == Some("sheet"));
+    sheets
+        .map(|sheet| {
+            let opacity = (sheet.opacity * 100.0).round() as i32;
+            (sheet.rect[0].round() as i32, opacity)
+        })
+        .collect()
+}
+
+/// A ring is for the keyboard. The input shows where writing goes and has none.
+fn ringed(ui: &Ui) -> Vec<String> {
+    let elements = ui.window.elements().into_iter();
+    let ringed = elements.filter(|element| element.focus_visible && element.role != "textbox");
+    ringed
+        .map(|element| element.accessible_name.unwrap_or(element.path))
+        .collect()
+}
+
+/// Only the sheet of a panel moves. The conversation is laid out once, in the frame of the press.
 #[test]
-fn cp12_gui_conversation_wraps_anew_while_a_panel_opens() {
-    let words = "바늘 ".repeat(60);
-    let events = piecrust_testkit::fixtures::message(&[Block::Answer(words)]);
-    let mut ui = Ui::after(WIDE, events);
-    let answer = |ui: &Ui| {
-        let mut elements = ui.window.elements().into_iter();
-        let text =
-            |element: &ElementInfo| element.text.as_deref().is_some_and(|t| t.starts_with('바'));
-        elements.find(text).unwrap().rect
-    };
-    let input_end = |ui: &Ui| {
-        let mut elements = ui.window.elements().into_iter();
-        let input = elements.find(|element| element.key.as_deref() == Some("input"));
-        let [x, _, w, _] = input.unwrap().rect;
-        x + w
-    };
-    let before = input_end(&ui);
-    let mut widths = vec![answer(&ui)[2]];
-    ui.window.click_by_role("button", "바뀐 내용");
-    ui.window.frame(FRAME);
-    let (early, early_end) = (answer(&ui), input_end(&ui));
-    for _ in 0..30 {
-        widths.push(answer(&ui)[2]);
-        ui.window.frame(FRAME);
+fn cp12_gui_conversation_moves_while_a_panel_opens() {
+    let mut wrong = Vec::new();
+    for size in [USUAL, WIDE] {
+        for reading in ["at the end", "scrolled up", "searching"] {
+            let scrolled = reading != "at the end";
+            let mut ui = Ui::after(size, fixtures::long_session(12));
+            if reading == "scrolled up" {
+                ui.press(Key::PageUp);
+            }
+            if reading == "searching" {
+                ui.chord(Key::Command('f'), COMMAND);
+                ui.write("질문");
+                for _ in 0..3 {
+                    ui.press(Key::Enter);
+                }
+                let in_sight = conversation(&ui);
+                assert!(!in_sight.iter().any(|(words, _)| words.starts_with("답 11")));
+            }
+            let cases = [
+                ("open", "작업"),
+                ("change", "할 일"),
+                ("close", "할 일"),
+                ("sidebar out", "세션"),
+                ("sidebar in", "세션"),
+            ];
+            for (what, name) in cases {
+                let case = format!("{what}, {reading}, {}", size.0);
+                let before = conversation(&ui);
+                ui.window.click_by_role("button", name);
+                ui.window.frame(FRAME);
+                let first = conversation(&ui);
+                let bar = above(&ui);
+                if !ringed(&ui).is_empty() {
+                    wrong.push(format!("{case}: ring on {:?}", ringed(&ui)));
+                }
+                let mut way = vec![sheets(&ui)];
+                for frame in 0..40 {
+                    ui.window.frame(FRAME);
+                    way.push(sheets(&ui));
+                    if conversation(&ui) != first {
+                        wrong.push(format!("{case}: moves in frame {}", frame + 2));
+                        break;
+                    }
+                    if above(&ui) != bar {
+                        let now = above(&ui);
+                        wrong.push(format!(
+                            "{case}: the bar changes in frame {}: {bar:?} then {now:?}",
+                            frame + 2
+                        ));
+                        break;
+                    }
+                }
+                ui.settle();
+                way.push(sheets(&ui));
+                way.dedup();
+                if way.iter().flatten().any(|(_, opacity)| *opacity != 100) {
+                    wrong.push(format!("{case}: the sheet lets through, {way:?}"));
+                }
+                // The sheet is on its way, or this test shows nothing. A change moves no sheet.
+                if what != "change" && way.len() < 3 {
+                    wrong.push(format!("{case}: no sheet moves, {way:?}"));
+                }
+                // Scrolled up, what is at the top of the view keeps its place there, and at the
+                // end it stays at the end.
+                let kept = if scrolled {
+                    let (words, rect) = &before[2];
+                    let now = first.iter().find(|(now, _)| now == words);
+                    now.is_some_and(|(_, now)| (now[1] - rect[1]).abs() <= 1)
+                } else {
+                    let end = |seen: &[(String, [i32; 4])]| {
+                        let [_, y, _, height] = seen.last().unwrap().1;
+                        seen[0].1[1] + seen[0].1[3] - (y + height)
+                    };
+                    (end(&before) - end(&first)).abs() <= 1
+                };
+                if !kept {
+                    wrong.push(format!(
+                        "{case}: not where it was: {before:?} then {first:?}"
+                    ));
+                }
+            }
+        }
     }
-    widths.dedup();
-    assert_eq!(widths.len(), 2, "{widths:?}");
-    // It was still on its way, or this test shows nothing.
-    ui.settle();
-    assert_ne!(early[0], answer(&ui)[0]);
-    // The composer moves with the panel at both edges and does not take its new width at once.
-    let way = before - input_end(&ui);
-    assert!(before - early_end < way / 4.0, "{before} {early_end} {way}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

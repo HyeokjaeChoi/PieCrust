@@ -6,7 +6,7 @@ use piecrust_core::{Sourced, Text};
 
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, col, paragraph, tag};
+use crate::shared::kit::{El, Kit, ScrollSpec, Tx, col, meanwhile, paragraph, tag};
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "지침과 기억";
@@ -17,7 +17,7 @@ const BODY: &str = "instructions";
 pub(crate) struct Page(pub(crate) Option<Result<Box<Instructions>, Text>>);
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.focus_visible());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -35,7 +35,7 @@ pub(crate) fn view<S: 'static>(
     };
     let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
     let content = match &page.0 {
-        None => vec![note("지침을 읽는 중입니다")],
+        None => vec![meanwhile(note("지침을 읽는 중입니다"))],
         Some(Err(why)) => vec![note(why.as_str())],
         Some(Ok(shown)) => sections(shown, k),
     };

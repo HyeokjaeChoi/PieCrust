@@ -7,7 +7,7 @@ use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     COMMIT, COPY, El, GrowthSpec, Icon, Kit, PULL_REQUEST, ScrollSpec, Tx, boxed, col, el,
-    icon_button, paragraph, row, tag,
+    icon_button, meanwhile, paragraph, row, tag,
 };
 use crate::shared::panel::{Top, panel};
 use crate::shared::{Port, Request};
@@ -16,7 +16,7 @@ pub(crate) const NAME: &str = "브랜치";
 const BODY: &str = "git body";
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.focus_visible());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -46,7 +46,7 @@ pub(crate) fn view<S: 'static>(
         col().w_full().px(S4).py(S2).child(words)
     };
     let body = match &page.found {
-        None => note("저장소를 읽는 중입니다"),
+        None => meanwhile(note("저장소를 읽는 중입니다")),
         Some(Err(why)) => note(why.as_str()),
         Some(Ok(_)) => parts(page, k, port),
     };

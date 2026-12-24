@@ -134,11 +134,14 @@ impl Chat {
             Some(Item::User(_)) => at.start >= LONG_PROMPT,
             _ => false,
         };
+        let mut unfolds = false;
         if folded && !self.unfolded.contains_key(&id) {
             self.toggle(id);
+            unfolds = true;
         }
         if let Some(fold) = self.folds(id).filter(|fold| !fold.open) {
             self.toggle_work(fold.work);
+            unfolds = true;
         }
         let Some(row) = self.row_key(id) else { return };
         tx.release_stick_bottom(super::ui::TRANSCRIPT);
@@ -153,8 +156,14 @@ impl Chat {
             let line = line.saturating_sub(1).to_string();
             tx.scroll_center_highlight_unless_visible_in(scope, line, HERE);
         }
-        // After the box, so that the conversation sees where the line ends up in it.
-        tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
+        // After the box, so that the conversation sees where the line ends up in it. What a fold
+        // hid is brought to the middle: a mere look whether it is in sight would leave the
+        // transcript holding the row at its top, and the unfolding would push the word away.
+        if unfolds {
+            tx.scroll_center_highlight_in(super::ui::TRANSCRIPT, row, HERE);
+        } else {
+            tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
+        }
     }
 
     pub(super) fn row_key(&self, id: ItemId) -> Option<String> {

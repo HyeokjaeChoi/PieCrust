@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, Color, Spring, SpringPair, TextStyle};
+use rune::{Anim, Color, Curve, Easing, Spring, SpringPair, TextStyle};
 use rune_kit::{
     ButtonMetrics, BySize, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit, KitEnv, KitTheme,
     MenuMetrics, Radius, TextAreaMetrics,
@@ -124,8 +124,9 @@ pub(crate) const MESSAGE_GUESS: f32 = 96.0;
 /// leaves it out, when the system asks for less motion.
 pub(crate) const UNFOLD: SpringPair =
     SpringPair::new(Spring::new(0.3, 0.0), Spring::new(0.24, 0.0));
-pub(crate) const PANEL: SpringPair =
-    SpringPair::new(Spring::new(0.32, 0.0), Spring::new(0.26, 0.0));
+/// The sheet of a panel on its way in and out: it starts fast and eases into its place.
+pub(crate) const PANEL_IN: Curve = Curve::tween(0.18, Easing::EASE_OUT);
+pub(crate) const PANEL_OUT: Curve = Curve::tween(0.16, Easing::EASE_OUT);
 /// The ground of the chosen icon, on its way to another one.
 pub(crate) const SLIDE: Spring = Spring::new(0.22, 0.0);
 /// How far a panel that takes the place of another comes from its side.

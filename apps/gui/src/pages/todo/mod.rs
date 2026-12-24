@@ -15,7 +15,7 @@ const BODY: &str = "todo";
 const ACCEPT: &str = "제안한 계획대로 진행해 주세요.";
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.focus_visible());
 }
 
 pub(crate) fn view<S: 'static>(

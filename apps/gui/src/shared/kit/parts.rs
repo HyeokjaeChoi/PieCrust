@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextHighlight, TextStyle,
+    Anim, Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextHighlight, TextStyle,
     Transition, col, el, icon, row, text,
 };
 use rune_kit::{
@@ -128,39 +128,65 @@ pub(crate) fn unfolding(content: Option<El>) -> El {
         .children(content.map(|content| content.key("unfolded")))
 }
 
-/// A column that comes and goes at one side of the window. What is in it does not wrap again on
-/// the way.
+/// A column that comes and goes at one side of the window. It takes its width at once, so that
+/// the page beside it is laid out once, and only the sheet in it moves: it slides in over the free
+/// room, and out over the page.
 ///
 /// `content` is the panel there by its id. Another one takes its place at once, and comes the
-/// last `from` points from that side. A column that opens only gets wider.
+/// last `from` points from that side.
 pub(crate) fn panel(
     key: &'static str,
     width: f32,
     from: f32,
+    ground: rune::Color,
     content: Option<(&'static str, El)>,
 ) -> El {
     let shown = content.is_some();
+    let leading = from < 0.0;
+    let sheet = content.map(|(id, content)| {
+        let comes = Transition::offset(from, 0.0).combined(Transition::opacity());
+        let content = content
+            .w(width)
+            .key(id)
+            .transition(comes)
+            .transition_motion(theme::SWAP.enter, Spring::NONE);
+        let sheet = if leading {
+            col().pin(Some(0.0), Some(0.0), None, Some(0.0))
+        } else {
+            col().pin(None, Some(0.0), Some(0.0), Some(0.0))
+        };
+        let way = if leading { -width } else { width };
+        sheet
+            .key("sheet")
+            .w(width)
+            .fill(ground)
+            // rune fades what leaves. This one is to stay opaque until it is out.
+            .transition(Transition::offset(way, 0.0).fade_last(0.001))
+            .transition_motion(theme::PANEL_IN, theme::PANEL_OUT)
+            .child(
+                col()
+                    .key("content")
+                    .h_full()
+                    .min_h(0.0)
+                    .mount_whole()
+                    .child(content),
+            )
+    });
+    // It stays at the outer edge of the window while the column has no width.
+    let edge = if leading {
+        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+    } else {
+        el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+    };
     col()
         .key(key)
         .h_full()
         .min_h(0.0)
-        // There at once, so that rune lays out the page once and springs the frames.
         .w(if shown { width } else { 0.0 })
-        .clip_x()
-        .children(content.map(|(id, content)| {
-            let comes = Transition::offset(from, 0.0).combined(Transition::opacity());
-            let content = content
-                .w(width)
-                .key(id)
-                .transition(comes)
-                .transition_motion(theme::SWAP.enter, Spring::NONE);
-            col()
-                .key("content")
-                .h_full()
-                .min_h(0.0)
-                .mount_whole()
-                .child(content)
-        }))
+        .frame_motion(Anim::INSTANT)
+        // The page comes after the left one in the window and would paint over its sheet.
+        .paint_order(i16::from(leading))
+        .child(edge.key("edge").w(0.0).children(sheet))
 }
 
 /// An icon by itself is as strong as the words beside others, not as a title.
@@ -365,6 +391,12 @@ pub(crate) fn arrives(content: El) -> El {
     content
         .transition(Transition::offset(0.0, theme::ARRIVE_FROM).combined(Transition::opacity()))
         .transition_motion(theme::ARRIVE, Spring::NONE)
+}
+
+/// What stands there until the real thing has come, such as words about reading it. It goes at
+/// once, so that nothing of it is read under what takes its place.
+pub(crate) fn meanwhile(content: El) -> El {
+    content.transition(Transition::none())
 }
 
 /// What floats over the page.

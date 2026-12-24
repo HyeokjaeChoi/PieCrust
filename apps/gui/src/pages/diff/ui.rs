@@ -8,7 +8,8 @@ use crate::shared::Port;
 use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
     COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, GrowthSpec, Kit,
-    LineKind, ScrollSpec, Side, Tx, col, el, icon_button, paragraph, path, row, side_row, tag,
+    LineKind, ScrollSpec, Side, Tx, col, el, icon_button, meanwhile, paragraph, path, row,
+    side_row, tag,
 };
 use crate::shared::panel::{Top, panel};
 
@@ -16,7 +17,7 @@ pub(crate) const NAME: &str = "바뀐 내용";
 
 /// Gives the keyboard to the first control of the page.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(NAME, true);
+    tx.focus_next_in(NAME, tx.focus_visible());
 }
 
 /// `state` holds the diff. `width` is what the page has. With `covers` it hides the
@@ -53,7 +54,7 @@ pub(crate) fn view<S: 'static>(
             Some(Ok(_)) => "바뀐 것이 없습니다",
             Some(Err(why)) => why.as_str(),
         };
-        let note = paragraph(words, theme::NOTE, k.c.text_muted);
+        let note = meanwhile(paragraph(words, theme::NOTE, k.c.text_muted));
         return page.child(col().w_full().grow(1.0).center().px(S4).child(note));
     }
     let lines = signed(rows(port), k, port, lines_width)

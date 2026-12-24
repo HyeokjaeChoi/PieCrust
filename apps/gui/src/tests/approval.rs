@@ -446,10 +446,14 @@ fn cp12_gui_panel_has_no_width_while_an_approval_waits() {
         } else {
             ui.click("button", "바뀐 내용, 파일 2개");
         }
-        // The panel itself has its width all along. It is the column around it that clips.
+        // The column has its width, and the panel in it its own and what it shows.
         let mut elements = ui.window.elements().into_iter();
         let column = elements.find(|element| element.key.as_deref() == Some("right"));
-        assert!(column.unwrap().rect[2] > 0.0, "by key: {by_key}");
+        let width = column.unwrap().rect[2];
+        let [left, _, panel, _] = ui.region("바뀐 내용");
+        assert!(width > 0.0 && panel > width - 2.0, "by key: {by_key}");
+        assert!(left + panel <= WIDE.0, "by key: {by_key}: {left}");
+        assert!(ui.shows("src/file0.rs"), "by key: {by_key}");
     }
 }
 

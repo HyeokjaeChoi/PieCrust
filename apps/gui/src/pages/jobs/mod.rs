@@ -8,7 +8,7 @@ use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    El, Kit, STOP, ScrollSpec, Tx, boxed, col, icon_button, paragraph, row, tag,
+    El, Kit, STOP, ScrollSpec, Tx, boxed, col, icon_button, meanwhile, paragraph, row, tag,
 };
 use crate::shared::panel::{Top, panel};
 use crate::shared::{Port, Request};
@@ -55,7 +55,7 @@ impl Page {
 }
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.focus_visible());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -148,7 +148,7 @@ fn host_commands<S: 'static>(
     let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
     let small = |words: String| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
     let content = match found {
-        None => vec![note("호스트 명령을 읽는 중입니다")],
+        None => vec![meanwhile(note("호스트 명령을 읽는 중입니다"))],
         Some(Err(why)) => vec![paragraph(why.as_str(), theme::NOTE, k.c.warning.fg)],
         Some(Ok(found)) => {
             let found = found.now(session);

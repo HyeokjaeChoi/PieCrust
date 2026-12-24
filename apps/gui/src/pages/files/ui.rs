@@ -18,7 +18,7 @@ const SEARCH: &str = "파일 이름 찾기";
 
 /// Gives the keyboard to the first control of the page.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(NAME, true);
+    tx.focus_next_in(NAME, tx.focus_visible());
 }
 
 /// `state` holds the page and `width` is what it has: enough for the tree and a file, or for one
