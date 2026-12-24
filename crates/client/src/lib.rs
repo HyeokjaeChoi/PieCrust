@@ -61,7 +61,7 @@ mod tree;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, usage};
+pub use asked::{Asked, asked, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::what_goes;

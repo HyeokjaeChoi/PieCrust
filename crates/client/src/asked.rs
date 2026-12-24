@@ -56,7 +56,7 @@ fn read(arguments: &[OsString], folder: &Path, home: Option<&Path>) -> Result<As
 }
 
 /// The folder in which this process was started, if a session belongs there.
-pub(crate) fn here() -> Option<PathBuf> {
+pub fn here() -> Option<PathBuf> {
     let folder = std::env::current_dir().ok()?;
     is_project(&folder, std::env::home_dir().as_deref()).then_some(folder)
 }

@@ -1380,3 +1380,13 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-08 | `cp08_job_outlives_a_killed_session_process_or_starts_again` | linux |
 | CP-14 | `cp14_host_command_is_shown_with_an_end_that_it_did_not_have` | macos |
 | CP-14 | `cp14_host_command_is_shown_with_an_end_that_it_did_not_have` | linux |
+| CP-19 | `cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan` | macos |
+| CP-19 | `cp19_headless_run_ends_plan_mode_or_does_not_give_the_plan` | linux |
+| CP-02 | `cp02_headless_run_carries_out_what_nobody_approved` | macos |
+| CP-02 | `cp02_headless_run_carries_out_what_nobody_approved` | linux |
+| CP-08 | `cp08_headless_run_that_is_stopped_leaves_something_running` | macos |
+| CP-08 | `cp08_headless_run_that_is_stopped_leaves_something_running` | linux |
+| CP-08 | `cp08_headless_run_goes_on_past_its_limit_of_time_or_cost` | macos |
+| CP-08 | `cp08_headless_run_goes_on_past_its_limit_of_time_or_cost` | linux |
+| CP-12 | `cp12_headless_run_does_not_give_the_answer_or_go_on_with_the_conversation` | macos |
+| CP-12 | `cp12_headless_run_does_not_give_the_answer_or_go_on_with_the_conversation` | linux |

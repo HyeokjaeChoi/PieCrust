@@ -887,6 +887,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "piecrust-headless"
+version = "0.0.0"
+dependencies = [
+ "piecrust-client",
+ "piecrust-core",
+ "serde_json",
+ "signal-hook",
+]
+
+[[package]]
 name = "piecrust-pi"
 version = "0.0.0"
 dependencies = [
@@ -982,6 +992,7 @@ dependencies = [
  "crossterm",
  "piecrust-client",
  "piecrust-core",
+ "piecrust-headless",
  "piecrust-testkit",
  "proptest",
  "ratatui",

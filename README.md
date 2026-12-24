@@ -74,6 +74,31 @@ Windows에서는 **PieCrust 전체를 WSL2 안에서 Linux 빌드로 쓴다.** �
 
 WSL2 안에서 두 화면이 세션을 처음부터 끝까지 돌리는 것은 CI가 시험한다. 사람이 쓰는 Windows에서는 아직 써 보지 않았다. **한글 입력과 클립보드가 되는지, 창의 글자가 또렷한지 모른다.**
 
+## 화면 없이 실행
+
+```sh
+piecrust -p "테스트를 돌리고 실패를 고쳐 줘"           # 답만 출력한다
+git log -3 | piecrust -p                              # 글을 표준 입력에서 읽는다
+piecrust -p "이어서 해" --continue --timeout 10m --max-cost 1
+piecrust -p "…" --json                                # 한 줄에 사건 하나
+piecrust -p "어제 바뀐 것을 요약해" --at 09:00 --out .  # 예약 파일을 쓰고 켜고 끄는 법을 알려 준다
+```
+
+지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. 정책이 이미 허락하는 일은 된다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도, 130/143 Ctrl+C나 TERM이다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
+
+`--json`의 줄은 `type`으로 가른다. 글의 제어 문자는 언제나 지운다. 첫 줄의 `format`이 1인 동안 아래 필드는 없어지거나 뜻이 바뀌지 않고, 새 `type`과 필드는 더해질 수 있다.
+
+| `type` | 필드 |
+|---|---|
+| `start` | `format`, `session`, `workspace` |
+| `text` | `text` (모델의 답 한 덩어리) |
+| `tool`, `tool_end` | `id`, `name`, `input` / `id`, `failed`, `output` |
+| `refused` | `kind` (`push`, `host`, `command`), `what` |
+| `notice`, `problem` | `text` (PieCrust의 말 / 잘못된 것) |
+| `end` | `status` (`done`, `failed`, `refused`, `limit`, `interrupted`), `reason`, `answer`, `refused`, `cost_usd`, `session` |
+
+예약은 `--at 09:00`(매일)이나 `--every 2h`다. macOS는 launchd plist, Linux는 systemd user timer를 출력하고 아무것도 설치하지 않는다. `--timeout`이 없으면 1시간을 적는다. 지금 셸의 `PATH`를 함께 적어 node를 찾게 한다. 글은 그 파일과 프로세스의 인수에 그대로 보인다.
+
 ## 세션과 git
 
 에이전트는 세션마다 따로 만든 git 디렉터리에서 일한다. 사용자의 `.git`은 고치지 못한다.
