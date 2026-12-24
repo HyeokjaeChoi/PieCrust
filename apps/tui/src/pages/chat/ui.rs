@@ -5,7 +5,7 @@ use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
 use piecrust_client::voice::Dictation;
 use piecrust_core::find::Words;
-use piecrust_core::{Item, Session, Sourced, Text, ToolState, Turn};
+use piecrust_core::{Asked, Item, Session, Sourced, Text, ToolState, Turn};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -18,6 +18,7 @@ use super::model::{Chat, draft_width, goes_on};
 use crate::shared::keys::Key;
 use crate::shared::text::{
     indent, mark, paint, paint_clipped, paint_path, paint_right, paint_rule, paint_wrapped, row,
+    wrap,
 };
 use crate::shared::{keys, theme};
 
@@ -97,7 +98,14 @@ impl Chat {
         };
         let input_rows = rows.min(most.into());
         // What waits in the queue stands between the line and the input.
-        let mut waiting = queued(session, most.into());
+        self.follow_question(session);
+        let answers = self.answers(session).is_some();
+        let mut waiting = asked(session.question(), answers, self.width);
+        waiting.extend(queued(session, most.into()));
+        if self.draft.text().starts_with('!') {
+            waiting
+                .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
+        }
         waiting.extend(attached(&self.tray, most.into()));
         waiting.extend(self.voice.as_ref().and_then(Dictation::status));
         let above = usize::from(area.height).saturating_sub(input_rows + 1 + waiting.len());
@@ -136,6 +144,7 @@ impl Chat {
             let hint = about.input.unwrap_or(match session.turn() {
                 Turn::Idle if !session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
                 Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
+                _ if answers => "번호나 답을 쓰고 Enter. 0은 넘기기",
                 Turn::Waiting | Turn::Running => {
                     "Enter는 이 작업 뒤에 이어서, Tab은 지금 방향 바꾸기"
                 }
@@ -345,6 +354,34 @@ fn queued(session: &Session, most: usize) -> Vec<String> {
         "{}/되돌리기: 대기 중인 글을 입력란으로",
         more.unwrap_or_default()
     ));
+    lines
+}
+
+/// The question of the model. Its first line says where it comes from, and no key that answers an
+/// approval does anything to it.
+fn asked(question: Option<&Asked>, answers: bool, width: usize) -> Vec<String> {
+    /// Rows of the question itself.
+    const MOST: usize = 4;
+    let Some(asked) = question else {
+        return Vec::new();
+    };
+    let mut lines = vec!["에이전트의 질문 · 샌드박스 안에서 온 내용".to_owned()];
+    let text = asked.text.as_str();
+    let mut rows = 0;
+    wrap(text, 0, width.saturating_sub(8).max(8), |start, end| {
+        let row = text.get(start..end).unwrap_or_default();
+        match rows {
+            0..MOST => lines.push(format!("  {row}")),
+            MOST => lines.push("  …".to_owned()),
+            _ => {}
+        }
+        rows += 1;
+    });
+    let numbered = asked.choices.iter().enumerate();
+    lines.extend(numbered.map(|(at, choice)| format!("  {}. {}", at + 1, choice.as_str())));
+    if !answers {
+        lines.push("  쓰던 글을 보내거나 지우면 답할 수 있습니다".to_owned());
+    }
     lines
 }
 

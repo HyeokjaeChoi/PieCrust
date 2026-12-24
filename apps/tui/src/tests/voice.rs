@@ -89,3 +89,23 @@ fn issue_73_recording_goes_on_behind_an_approval_or_another_page() {
     ui.app.tick(Instant::now());
     assert_eq!(ui.app.next_change(), None);
 }
+
+#[test]
+fn issue_73_question_that_comes_while_recording_is_answered_by_the_words() {
+    let voice = FakeVoice::new("tui-asked", "테스트를 돌려 줘");
+    let mut ui = hearing(&voice, fixtures::stream_without_breaks(1));
+    ui.dictate();
+    ui.events([Event::Asked {
+        id: "q1".into(),
+        question: "어느 쪽을 고칠까요?".into(),
+        choices: Vec::new(),
+    }]);
+    ui.key(KeyCode::Enter, NONE);
+    ui.until("▸ 테스트를 돌려 줘");
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        !matches!(sent.as_slice(), [Command::Reply { .. }]),
+        "{sent:?}"
+    );
+}

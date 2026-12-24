@@ -74,6 +74,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/index.ts"),
     ),
     (
+        "features/ask-user/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/ask-user/index.ts"),
+    ),
+    (
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),

@@ -63,6 +63,12 @@ pub(crate) const MENU: &[Entry] = &[
         does: Does::Go(Place::VoiceModel),
     },
     Entry {
+        names: ["실행", "run"],
+        key: None,
+        about: "!명령: 샌드박스 안에서 바로 실행",
+        does: Does::Write("!"),
+    },
+    Entry {
         names: ["되돌리기", "unqueue"],
         key: None,
         about: "대기 중인 메시지를 입력란으로 되돌리기",

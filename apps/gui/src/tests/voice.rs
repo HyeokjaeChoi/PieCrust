@@ -78,3 +78,25 @@ fn issue_73_gui_without_voice_input_does_not_say_why() {
     ui.click("button", "닫기");
     assert!(!ui.shows("음성 입력"));
 }
+
+#[test]
+fn issue_73_gui_question_that_comes_while_recording_is_answered_by_the_words() {
+    let voice = FakeVoice::new("gui-asked", "테스트를 돌려 줘");
+    let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    ui.window.state.listens(Some(voice.dictation()));
+    ui.click("button", "받아쓰기");
+    ui.listens();
+    ui.events([Event::Asked {
+        id: "q1".into(),
+        question: "어느 쪽을 고칠까요?".into(),
+        choices: Vec::new(),
+    }]);
+    ui.press(Key::Enter);
+    ui.until("the words", |ui| ui.window.state.draft().contains("돌려"));
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert!(
+        !matches!(sent.as_slice(), [Command::Reply { .. }]),
+        "{sent:?}"
+    );
+}

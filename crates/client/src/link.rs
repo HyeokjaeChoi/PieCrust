@@ -192,6 +192,21 @@ impl Link {
                 seat.connection.send(&message);
                 Ok(())
             }
+            Command::Reply { id, answer } => {
+                if let Some(seat) = &mut self.seat {
+                    seat.connection.send(&ToSession::Reply { id, answer });
+                }
+                Ok(())
+            }
+            Command::Shell(command) => {
+                if command.len() > MAX_PROMPT {
+                    self.tell(Update::Returned(format!("!{command}")))?;
+                    let limit = MAX_PROMPT >> 10;
+                    return self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"));
+                }
+                self.ask(ToSession::Shell(command));
+                Ok(())
+            }
             Command::Unqueue => {
                 if let Some(seat) = &mut self.seat {
                     seat.connection.send(&ToSession::Unqueue);

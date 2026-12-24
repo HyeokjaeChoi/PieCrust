@@ -7,7 +7,7 @@ use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{Ask, Command, Naming, State};
-use piecrust_core::{Event, Item, ItemId, Session, Text, Turn, step};
+use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL, step};
 
 use super::call::{Part, parts};
 use super::find::Find;
@@ -72,6 +72,9 @@ pub(crate) struct Chat {
     slash: slash::Menu,
     /// The files behind an `@`.
     pub(super) naming: Naming,
+    /// The question that Enter in the composer answers. Not one that came while something else was
+    /// being written: that is still a message of its own.
+    answers: Option<String>,
     /// How wide the row below the input was drawn.
     pub(super) row: f32,
     /// The files that go with the next prompt.
@@ -331,6 +334,7 @@ impl Chat {
         if !back.is_empty() {
             self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
         }
+        self.follow_question();
         self.follow();
     }
 
@@ -348,6 +352,14 @@ impl Chat {
         let new = transcript.iter().rev().map(|(id, _)| id);
         let new: Vec<ItemId> = new.take_while(|id| Some(*id) > last).collect();
         self.items.extend(new.iter().rev());
+        // The user wants to see what their own command says.
+        for &id in &new {
+            if let Some(item) = transcript.get(id)
+                && is_shell(item)
+            {
+                self.unfolded.insert(id, unfold(item));
+            }
+        }
         self.follow_work(&new);
         let transcript = self.session.transcript();
         for (id, unfolded) in &mut self.unfolded {
@@ -496,8 +508,34 @@ impl Chat {
 
     /// Call it with each frame: nobody is told of a syllable that is being composed.
     pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.follow_question();
         self.follow_naming();
         self.naming.ask()
+    }
+
+    fn follow_question(&mut self) {
+        let asked = self.session.question().map(|asked| &asked.id);
+        // Also what the input method composes counts as written, and what is being dictated.
+        let dictating = self.voice.as_ref().is_some_and(Dictation::is_recording);
+        if asked.is_some() && !dictating && self.draft.display().0.is_empty() {
+            self.answers = asked.cloned();
+        }
+    }
+
+    /// The question, if Enter answers it.
+    pub(super) fn answers(&self) -> Option<&Asked> {
+        let asked = self.session.question();
+        asked.filter(|asked| self.answers.as_ref() == Some(&asked.id))
+    }
+
+    pub(crate) fn is_written(&self, words: &str) -> bool {
+        self.draft.text == words
+    }
+
+    /// The words of the input went as an answer. The files stay.
+    pub(crate) fn answered(&mut self) {
+        self.draft.clear();
+        self.note = None;
     }
 
     pub(super) fn follow_naming(&mut self) {
@@ -581,6 +619,11 @@ impl Chat {
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
     /// With `steers` a run that goes on gets it before its next step.
     pub(super) fn submit(&mut self, steers: bool) -> Option<Request> {
+        if let Some(command) = self.draft.text.strip_prefix('!') {
+            let command = command.trim().to_owned();
+            self.note = self.no_shell(&command);
+            return (self.note.is_none()).then_some(Request::Send(Command::Shell(command)));
+        }
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
@@ -612,12 +655,41 @@ impl Chat {
         } else {
             Command::Submit(prompt.into())
         };
+        if let Some(asked) = self.answers()
+            && !steers
+            && !files
+            && !prompt.trim().is_empty()
+        {
+            let id = asked.id.clone();
+            let answer = Some(prompt.into());
+            return Some(Request::Send(Command::Reply { id, answer }));
+        }
         if let Some(why) = self.tray.held() {
             self.told = Some(Text::new(&why));
             return None;
         }
         let something = files || !prompt.trim().is_empty();
         (self.note.is_none() && something).then_some(Request::Send(command))
+    }
+
+    /// Why a command cannot run now.
+    fn no_shell(&self, command: &str) -> Option<&'static str> {
+        if command.is_empty() {
+            Some("! 뒤에 샌드박스 안에서 실행할 명령을 쓰세요")
+        } else if self.session.shell_runs() {
+            Some("앞의 명령이 아직 실행 중입니다. 중단하거나 기다리세요")
+        } else if !self.session.takes_shell() && self.session.turn() != Turn::Ended {
+            Some("지금은 실행할 수 없습니다. 잠시 뒤에 다시 보내세요")
+        } else if self.session.turn() == Turn::Ended {
+            Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다")
+        } else {
+            None
+        }
+    }
+
+    /// Whether what is written is a command for the sandbox.
+    pub(super) fn writes_shell(&self) -> bool {
+        self.draft.text.starts_with('!')
     }
 
     pub(crate) fn sent(&mut self) {
@@ -658,7 +730,12 @@ pub(super) struct Fold {
 
 /// What the agent does on the way to an answer.
 fn is_work(item: &Item) -> bool {
-    matches!(item, Item::Tool(_) | Item::Thinking(..))
+    matches!(item, Item::Tool(_) | Item::Thinking(..)) && !is_shell(item)
+}
+
+/// A command that the user ran.
+fn is_shell(item: &Item) -> bool {
+    matches!(item, Item::Tool(tool) if tool.name.as_str() == USER_SHELL)
 }
 
 fn unfold(item: &Item) -> Unfolded {

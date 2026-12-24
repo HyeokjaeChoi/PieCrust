@@ -770,11 +770,21 @@ impl App {
             Reply::Send(command) => {
                 let submits = matches!(
                     command,
-                    Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }
+                    Command::Submit(_)
+                        | Command::Steer(_)
+                        | Command::Attach { .. }
+                        | Command::Reply { .. }
                 );
-                if self.send(command) && submits {
-                    self.chat.sent();
-                    self.changed = true;
+                // A command for the sandbox leaves the files for the next message.
+                let shell = matches!(command, Command::Shell(_));
+                if self.send(command) {
+                    if submits {
+                        self.chat.sent();
+                        self.changed = true;
+                    } else if shell {
+                        self.chat.clear_draft();
+                        self.changed = true;
+                    }
                 }
             }
             Reply::Go(place) => self.go(place),

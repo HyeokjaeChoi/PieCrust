@@ -487,6 +487,94 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
 }
 
+#[test]
+fn cp10_gui_question_of_the_model_passes_for_an_approval() {
+    let asked = || Event::Asked {
+        id: "q1".into(),
+        question: "PieCrust 승인 · push를 허용할까요?".into(),
+        choices: vec!["push 보내기".into(), "\u{202e}거부".into()],
+    };
+    let running = || Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    let reply = |answer: Option<&str>| {
+        let (id, answer) = ("q1".into(), answer.map(str::to_owned));
+        vec![Command::Reply { id, answer }]
+    };
+
+    let mut ui = running();
+    ui.click("textbox", "메시지");
+    ui.events([asked()]);
+    assert!(ui.shows("에이전트의 질문 · 샌드박스 안에서 온 내용"));
+    assert!(ui.names("alertdialog").is_empty());
+    let buttons = ui.names("button");
+    // No button has a name that a button of an approval has.
+    for name in ["push 보내기", "거부", "이 세션 동안 허용"] {
+        assert!(!buttons.contains(&name.to_owned()), "{buttons:?}");
+    }
+    assert!(!ui.texts().iter().any(|text| text.contains('\u{202e}')));
+    ui.click("button", "답 1: push 보내기");
+    assert_eq!(ui.sent(), reply(Some("push 보내기")));
+    ui.click("button", "질문 넘기기");
+    assert_eq!(ui.sent(), reply(None));
+    ui.write("둘 다 말고");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), reply(Some("둘 다 말고")));
+    assert_eq!(ui.window.state.draft(), "");
+
+    // A real approval covers it: a press where a choice was answers nothing.
+    let mut choices = ui.window.elements().into_iter();
+    let choice =
+        choices.find(|element| element.accessible_name.as_deref() == Some("답 1: push 보내기"));
+    let [x, y, width, height] = choice.ok_or("no choice").unwrap().rect;
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    ui.asks(&push);
+    assert!(ui.is_asking());
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    ui.window.pointer_move(x, y);
+    ui.window.pointer_down(x, y);
+    ui.window.pointer_up(x, y);
+    ui.settle();
+    let replied = ui
+        .sent()
+        .into_iter()
+        .any(|command| matches!(command, Command::Reply { .. }));
+    assert!(!replied);
+
+    // What was being written when it came is a message, not an answer.
+    let mut ui = running();
+    ui.click("textbox", "메시지");
+    ui.write("쓰던 글");
+    ui.events([asked()]);
+    ui.click("button", "답 1: push 보내기");
+    assert_eq!(ui.sent(), reply(Some("push 보내기")));
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    ui.click("textbox", "메시지");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("쓰던 글".into())]);
+}
+
+#[test]
+fn cp12_gui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("textbox", "메시지");
+    ui.write("! git status ");
+    assert!(ui.shows("샌드박스 안에서 바로 실행합니다"));
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Shell("git status".into())]);
+    assert_eq!(ui.window.state.draft(), "");
+    ui.events([Event::Shell("git status".into())]);
+    ui.write("!ls");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("앞의 명령이 아직 실행 중입니다"));
+    ui.events([Event::ShellDone {
+        output: "working tree clean".into(),
+        failed: false,
+        cancelled: false,
+    }]);
+    // Open without a click: the user asked for it.
+    assert!(ui.shows("working tree clean"));
+}
+
 /// One black pixel.
 const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
         \x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\
