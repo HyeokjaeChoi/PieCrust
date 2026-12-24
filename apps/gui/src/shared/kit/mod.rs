@@ -43,6 +43,8 @@ pub(crate) use rune_kit::{
 };
 
 #[cfg(test)]
-pub(crate) use rune::{ElementInfo, Env, Ime, Mods, Runtime, clipboard};
+pub(crate) use rune::file_dialog::choice::{DialogAnswer, SaveFileChoice};
+#[cfg(test)]
+pub(crate) use rune::{ElementInfo, Env, FileDialogKind, Ime, Mods, Runtime, clipboard};
 #[cfg(test)]
 pub(crate) use rune_kit::over;

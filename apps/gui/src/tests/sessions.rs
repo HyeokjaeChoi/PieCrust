@@ -3,11 +3,11 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::{Hit, Kept, KeptAnswer, SessionId};
 use piecrust_testkit::fixtures::{call, message, prompt};
-use rune::file_dialog::choice::{DialogAnswer, SaveFileChoice};
-use rune::{FileDialogKind, FileDialogOptions};
 
 use super::*;
-use crate::shared::kit::ElementInfo;
+use crate::shared::kit::{
+    DialogAnswer, ElementInfo, FileDialogKind, FileDialogOptions, SaveFileChoice,
+};
 
 fn of(n: u64) -> SessionId {
     id(n).parse().unwrap()

@@ -43,7 +43,7 @@ pub fn foreign(file: &str) -> Option<Foreign> {
                 "Claude Code"
             }
             "response_item" => {
-                codex(&line["payload"], &mut events);
+                codex(of(&line, "payload"), &mut events);
                 "Codex"
             }
             _ => continue,
@@ -59,9 +59,14 @@ pub fn foreign(file: &str) -> Option<Foreign> {
     })
 }
 
+/// Null if there is nothing of this name.
+fn of<'a>(value: &'a Value, name: &str) -> &'a Value {
+    value.get(name).unwrap_or(&Value::Null)
+}
+
 /// Empty if there is no text of this name.
 fn text_of<'a>(value: &'a Value, name: &str) -> &'a str {
-    value[name].as_str().unwrap_or("")
+    of(value, name).as_str().unwrap_or("")
 }
 
 fn answer(text: &str, events: &mut Vec<Event>) {
@@ -79,7 +84,7 @@ fn result(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(parts) => {
-            let texts = parts.iter().filter_map(|part| part["text"].as_str());
+            let texts = parts.iter().filter_map(|part| of(part, "text").as_str());
             texts.collect::<Vec<_>>().join("\n")
         }
         _ => String::new(),
@@ -99,11 +104,11 @@ fn claude(line: &Value, events: &mut Vec<Event>) {
     // What Claude Code says to itself: notes, summaries of what is in the file anyway, and the
     // conversations of its subagents.
     let own = ["isMeta", "isSidechain", "isCompactSummary"];
-    if own.iter().any(|flag| line[*flag] == true) {
+    if own.iter().any(|flag| *of(line, flag) == true) {
         return;
     }
-    let user = line["type"] == "user";
-    let content = &line["message"]["content"];
+    let user = text_of(line, "type") == "user";
+    let content = of(of(line, "message"), "content");
     let blocks = match content {
         Value::String(text) => vec![json!({ "type": "text", "text": text })],
         Value::Array(blocks) => blocks.clone(),
@@ -128,15 +133,15 @@ fn claude(line: &Value, events: &mut Vec<Event>) {
                 events.push(Event::ToolStarted {
                     call: text_of(block, "id").to_owned(),
                     name: text_of(block, "name").to_owned(),
-                    input: written(&block["input"]),
+                    input: written(of(block, "input")),
                 });
                 continue;
             }
             "tool_result" => {
                 events.push(Event::ToolFinished {
                     call: text_of(block, "tool_use_id").to_owned(),
-                    output: result(&block["content"]),
-                    failed: block["is_error"] == true,
+                    output: result(of(block, "content")),
+                    failed: *of(block, "is_error") == true,
                 });
                 continue;
             }
@@ -171,9 +176,9 @@ fn codex(item: &Value, events: &mut Vec<Event>) {
                 "assistant" => false,
                 _ => return,
             };
-            let parts = item["content"].as_array().into_iter().flatten();
+            let parts = of(item, "content").as_array().into_iter().flatten();
             let parts = parts.filter_map(|part| match text_of(part, "type") {
-                "input_text" | "output_text" => part["text"].as_str(),
+                "input_text" | "output_text" => of(part, "text").as_str(),
                 "input_image" => Some("[그림]"),
                 _ => None,
             });
@@ -190,15 +195,15 @@ fn codex(item: &Value, events: &mut Vec<Event>) {
         "function_call_output" | "custom_tool_call_output" => {
             events.push(Event::ToolFinished {
                 call: call(),
-                output: result(&item["output"]),
+                output: result(of(item, "output")),
                 // It does not write down whether it failed.
                 failed: false,
             });
             return;
         }
-        "function_call" => (text_of(item, "name"), written(&item["arguments"])),
-        "custom_tool_call" => (text_of(item, "name"), written(&item["input"])),
-        "local_shell_call" => ("shell", written(&item["action"]["command"])),
+        "function_call" => (text_of(item, "name"), written(of(item, "arguments"))),
+        "custom_tool_call" => (text_of(item, "name"), written(of(item, "input"))),
+        "local_shell_call" => ("shell", written(of(of(item, "action"), "command"))),
         _ => return,
     };
     events.push(Event::ToolStarted {
@@ -273,6 +278,11 @@ fn cut(text: &str, limit: usize) -> String {
     }
 }
 
+#[expect(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "a test may panic"
+)]
 #[cfg(test)]
 mod tests {
     use piecrust_core::{ToolState, step};

@@ -657,6 +657,7 @@ pub(crate) fn cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_use
     Ok(())
 }
 
+#[expect(clippy::disallowed_methods, reason = "the list counts whole seconds")]
 pub(crate) fn cp12_continue_opens_another_session_than_the_last_one() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [done(), done()])?;
