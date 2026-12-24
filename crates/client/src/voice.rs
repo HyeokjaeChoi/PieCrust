@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 use piecrust_core::Text;
 use piecrust_protocol::Places;
 
-#[cfg(unix)]
 mod work;
 
 /// How long one recording may be.
@@ -76,10 +75,7 @@ impl Engine {
                 settings.display()
             )
         };
-        #[cfg(unix)]
         let text = work::read_settings(settings).ok_or_else(how)?;
-        #[cfg(not(unix))]
-        let text = Vec::<u8>::new();
         let value: serde_json::Value = serde_json::from_slice(&text).map_err(|_| how())?;
         let named = |key: &str, otherwise: &str| {
             let path = PathBuf::from(value.get(key).and_then(|v| v.as_str()).unwrap_or(otherwise));
@@ -99,9 +95,21 @@ impl Engine {
 /// From the thread that works to the UI.
 enum Heard {
     Listening,
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only the macOS helper says it")
+    )]
     Partial(String),
     Text(String),
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only the macOS helper says it")
+    )]
     Installed,
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only the macOS helper says it")
+    )]
     NoModel,
     Failed(String),
 }
@@ -286,12 +294,7 @@ impl Dictation {
         let (stop, stops) = sync_channel(1);
         let (says, heard) = sync_channel(64);
         let (folder, limit) = (self.folder.clone(), self.limit);
-        thread::spawn(move || {
-            #[cfg(unix)]
-            work::work(engine, &folder, install, limit, &stops, &says);
-            #[cfg(not(unix))]
-            drop((engine, folder, install, limit, stops, says));
-        });
+        thread::spawn(move || work::work(engine, &folder, install, limit, &stops, &says));
         let phase = if install {
             Phase::Installing
         } else {

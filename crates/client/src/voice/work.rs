@@ -3,11 +3,12 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -81,6 +82,7 @@ impl Scratch {
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
         let folder = under.join(format!("voice-{}-{next}", std::process::id()));
         let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
         builder.mode(0o700);
         builder
             .recursive(true)
@@ -231,11 +233,11 @@ fn write_wav(path: &Path, sound: &[u8]) -> io::Result<()> {
         b"data",
         &length.to_le_bytes(),
     ];
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut new = fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    new.mode(0o600);
+    let mut file = new.open(path)?;
     file.write_all(&header.concat())?;
     file.write_all(sound)
 }
@@ -245,6 +247,8 @@ fn write_wav(path: &Path, sound: &[u8]) -> io::Result<()> {
 pub(super) mod helper {
     use std::os::unix::fs::MetadataExt;
     use std::os::unix::net::{UnixListener, UnixStream};
+
+    use std::sync::mpsc::TryRecvError;
 
     use serde_json::Value;
 
