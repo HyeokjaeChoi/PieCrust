@@ -136,7 +136,7 @@ impl Files {
             return Vec::new();
         }
         let rank = |path: &FilePath| {
-            let whole = path.as_str().to_lowercase();
+            let whole = piecrust_core::composed(path.as_str()).to_lowercase();
             let name = whole.rsplit('/').next().unwrap_or_default();
             let place = match (name.find(&typed), whole.contains(&typed)) {
                 (Some(0), _) => 0,
@@ -205,6 +205,7 @@ mod tests {
                 "src/domain.rs",
                 "src/main.rs",
                 "문서",
+                "\u{1100}\u{1161}",
             ]),
             ..Files::default()
         };
@@ -223,6 +224,9 @@ mod tests {
         assert_eq!(found("main", 2), all[..2]);
         assert_eq!(found("src/ma", 9), ["src/main.rs"]);
         assert_eq!(found("\u{1106}\u{116e}\u{11ab}", 9), ["문서"]);
+        // On a disk that keeps the parts of a letter, its name is still the parts.
+        let parts = FilePath::new("\u{1100}\u{1161}").unwrap();
+        assert_eq!(found("가", 9), [parts.as_str()]);
         assert_eq!(found(" ", 9), [""; 0]);
         assert_eq!(found("nothing", 9), [""; 0]);
     }

@@ -23,6 +23,9 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const ANSWER_PATIENCE: Duration = Duration::from_secs(5);
 /// How long the probe gets. It takes some 100 ms, and asks services of the system that may hang.
 const PROBE_PATIENCE: Duration = Duration::from_secs(10);
+/// Megabytes for a git that reads what code inside has written. One with a hundred thousand files
+/// takes some fifty.
+const READER_MEMORY: &str = "1024";
 
 /// Proof that the sandbox for these inputs was whole a moment ago. Starts one program.
 #[derive(Debug)]
@@ -613,7 +616,8 @@ fn only_reading(
 
 /// Runs git on the session's git directory in a sandbox that holds that directory, the host's
 /// objects, the files of [`Reading::work`] and nothing else: it writes no file and reaches no
-/// network. Whatever the settings in there make git do, it can only answer wrongly. Read its pipes to their ends, then
+/// network. Whatever the settings in there make git do, it can only answer wrongly. macOS kills it
+/// when it takes more than [`READER_MEMORY`], but not a program that it starts in turn. Read its pipes to their ends, then
 /// [`Running::wait`]; if they do not end, [`Running::end`] it.
 pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
     // Not resolved: code inside may have put a link there, and the rules are for this path.
@@ -629,7 +633,9 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
         reading.helper,
         false,
     )?;
+    // A limit of `setrlimit` cannot be this low: macOS counts all that is mapped.
     command
+        .args(["/usr/sbin/taskpolicy", "-m", READER_MEMORY])
         .arg(format!("{developer_dir}/usr/bin/git"))
         .args(["--git-dir", git_dir])
         .args(arguments)

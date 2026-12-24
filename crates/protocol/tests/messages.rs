@@ -25,6 +25,13 @@ use proptest::{prop_assert, prop_assert_eq, prop_oneof, proptest};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+/// Where what stays lies below the home `/h`.
+const KEPT: &str = if cfg!(target_os = "linux") {
+    "/h/.local/share/piecrust"
+} else {
+    "/h/Library/Application Support/PieCrust"
+};
+
 fn id() -> SessionId {
     SessionId::new(0x0123_4567_89ab_cdef)
 }
@@ -318,12 +325,14 @@ fn environment() -> Environment {
         repositories: one("github.com/a/b"),
         ports: vec![5432],
         programs: vec![(Text::new("node"), Text::new("24.0.0"))],
+        models: vec![Text::new("m"), Text::new("n")],
     }
 }
 
 #[test]
 fn cp15_ui_hides_something_that_is_open() {
-    let sections = environment().sections();
+    let chosen = Text::new("m");
+    let sections = environment().sections(Some(&chosen));
     let lines: Vec<&str> = sections
         .iter()
         .flat_map(|part| &part.lines)
@@ -341,8 +350,26 @@ fn cp15_ui_hides_something_that_is_open() {
             "github.com/a/b",
             "localhost:5432",
             "node 24.0.0",
+            "m (마지막 요청)",
+            "n",
         ]
     );
+    // Another model than the one that the UI shows is said, and only that.
+    let note = |chosen: Option<&str>| {
+        let sections = environment().sections(chosen.map(Text::new).as_ref());
+        let models = sections.iter().find(|part| part.title == "요청에 쓴 모델");
+        models.unwrap().note
+    };
+    assert_eq!(note(Some("m")), note(None));
+    assert_ne!(note(Some("n")), note(None));
+    // New files that the session has hidden are said, and also that nobody could count them.
+    let hiding = |hidden| {
+        let (diff, cut) = (Text::new(""), None);
+        Changes { diff, cut, hidden }.hiding()
+    };
+    assert_eq!(hiding(Some(0)), None);
+    assert!(hiding(Some(2)).unwrap().contains("2개"));
+    assert!(hiding(None).is_some());
 }
 
 fn path(path: &str) -> FilePath {
@@ -472,6 +499,7 @@ fn git() -> Git {
             id: text("0c"),
             ours: false,
             stash: true,
+            warning: Some(text("가")),
             wrote: wrote("k"),
         }],
         more_kept: 1,
@@ -541,13 +569,16 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
         ToSession::Ask(Ask::Review(Review::Discarded)),
-        ToSession::Ask(Ask::Review(Review::Discard(discard(None)))),
-        ToSession::Ask(Ask::Review(Review::Discard(discard(Some(hunk()))))),
+        ToSession::Ask(Ask::Review(Review::Discard(Box::new(discard(None))))),
+        ToSession::Ask(Ask::Review(Review::Discard(Box::new(discard(
+            Some(hunk()),
+        ))))),
         ToSession::Ask(Ask::Review(Review::Undo(3))),
     ];
-    let changes = |cut| {
+    let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
-        found(Ask::Changes, Found::Changes(Ok(Changes { diff, cut })))
+        let changes = Changes { diff, cut, hidden };
+        found(Ask::Changes, Found::Changes(Ok(changes)))
     };
     let mut to_ui = vec![
         ToUi::Attached(Box::new(Attached {
@@ -561,8 +592,8 @@ fn cp11_message_changes_without_a_new_version() {
             events: events(),
         },
         ToUi::Returned("later".into()),
-        changes(Some(Text::new("long"))),
-        changes(None),
+        changes(Some(Text::new("long")), Some(1)),
+        changes(None, None),
         failed(Ask::Changes),
         found(
             Ask::Environment,
@@ -753,8 +784,8 @@ fn cp11_session_id_or_token_names_something_else() {
         assert!(serde_json::from_str::<SessionId>(&json).is_err(), "{bad}");
     }
     let places = Places::new(Path::new("/h"));
-    let lock = "/h/Library/Application Support/PieCrust/sessions/0123456789abcdef/lock";
-    assert_eq!(places.lock(&id()), Path::new(lock));
+    let lock = Path::new(KEPT).join("sessions/0123456789abcdef/lock");
+    assert_eq!(places.lock(&id()), lock);
     let socket = "/h/.piecrust/0123456789abcdef.sock";
     assert_eq!(places.socket(&id()), Path::new(socket));
     let token = "/h/.piecrust/0123456789abcdef.token";
@@ -930,7 +961,7 @@ proptest! {
 #[test]
 fn cp07_policy_of_one_workspace_lies_where_another_looks() {
     let places = Places::new(Path::new("/h"));
-    let policies = Path::new("/h/Library/Application Support/PieCrust/workspaces");
+    let policies = &*Path::new(KEPT).join("workspaces");
     // Each could be taken for its neighbour, or lies in it.
     let workspaces = [
         "/w",
@@ -958,10 +989,11 @@ fn cp04_command_for_a_kept_commit_is_another_one() {
         id: Text::new("0c"),
         ours: false,
         stash,
+        warning: None,
         wrote: Wrote::default(),
     };
-    assert_eq!(kept(false).look(), "git log -p ..0c");
-    assert_eq!(kept(false).take(), "git merge 0c");
+    assert_eq!(kept(false).look(), "git diff --merge-base HEAD 0c");
+    assert_eq!(kept(false).take(), "git merge --no-overwrite-ignore 0c");
     assert_eq!(kept(true).look(), "git stash show -p -u 0c");
     assert_eq!(kept(true).take(), "git stash apply 0c");
 }

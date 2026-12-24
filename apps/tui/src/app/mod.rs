@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::{
-    Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Open, SessionEntry, SessionId, State,
-    Update, review::Review,
+    Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
+    State, Update, review::Review,
 };
 use piecrust_core::{Event, Session, Source, Text, Turn, step};
 use ratatui::Frame;
@@ -861,7 +861,7 @@ impl App {
         match self.link() {
             State::Opening => (
                 "세션을 여는 중입니다",
-                "macOS가 키체인 접근을 물을 수 있습니다.",
+                OPENING,
                 Some("세션이 열리면 보낼 수 있습니다"),
             ),
             State::Choosing => (

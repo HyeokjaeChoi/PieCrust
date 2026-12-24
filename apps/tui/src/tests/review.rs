@@ -21,7 +21,11 @@ fn opened() -> Ui {
 
 fn changes(diff: &str) -> Update {
     let diff = Text::new(diff);
-    let changes = Changes { diff, cut: None };
+    let changes = Changes {
+        diff,
+        cut: None,
+        hidden: Some(0),
+    };
     Update::Found(Ask::Changes, Found::Changes(Ok(changes)))
 }
 

@@ -92,6 +92,7 @@ fn cp06_pi_request_with_other_header_case_is_refused() {
         with_headers(headers),
         Ok(Upstream {
             betas: BTreeSet::from(["inline-tools-2026-09-15"]),
+            model: "m".to_owned(),
             body: BODY.to_vec(),
         })
     );

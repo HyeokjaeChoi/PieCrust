@@ -167,7 +167,7 @@ impl Diff {
             Some(_) => None,
             None => Some(Text::new("이 파일은 여기서 버릴 수 없습니다")),
         };
-        discard.map(|discard| asks(Asked::Discard(discard)))
+        discard.map(|discard| asks(Asked::Discard(Box::new(discard))))
     }
 
     pub(super) fn undo(&mut self) -> Option<Request> {

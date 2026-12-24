@@ -125,7 +125,7 @@ impl Diff {
         };
         let file = self.review.files.get(at.file);
         match file.and_then(|file| file.discard(at.hunk)) {
-            Some(discard) => asks(Asked::Discard(discard)),
+            Some(discard) => asks(Asked::Discard(Box::new(discard))),
             None => Reply::Say("이 파일은 여기서 버릴 수 없습니다"),
         }
     }

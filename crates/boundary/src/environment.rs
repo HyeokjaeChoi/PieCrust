@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use piecrust_core::Text;
 use piecrust_policy::Policy;
 use piecrust_protocol::Environment;
+use piecrust_proxy::Models;
 
 #[derive(Debug, Clone)]
 pub struct Surroundings {
@@ -15,6 +16,7 @@ pub struct Surroundings {
     /// The one that the proxy and the approvals decide by.
     pub(crate) policy: Arc<Mutex<Policy>>,
     pub(crate) programs: Vec<(Text, Text)>,
+    pub(crate) models: Models,
 }
 
 impl Surroundings {
@@ -38,6 +40,7 @@ impl Surroundings {
                 .map(|port| port.get())
                 .collect(),
             programs: self.programs.clone(),
+            models: shown(self.models.seen()),
         })
     }
 }

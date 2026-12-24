@@ -249,7 +249,7 @@ impl Comment {
 fn numbers(lines: &[Line], side: impl Fn(&Line) -> u32) -> Option<(u32, u32)> {
     let mut numbers = lines.iter().map(side).filter(|number| *number > 0);
     let first = numbers.next()?;
-    Some((first, numbers.last().unwrap_or(first)))
+    Some((first, numbers.next_back().unwrap_or(first)))
 }
 
 fn placed(lines: &[Line]) -> ((u32, u32), bool) {
@@ -364,6 +364,7 @@ mod tests {
         Changes {
             diff: Text::new(diff),
             cut: cut.then(|| Text::new("cut")),
+            hidden: Some(0),
         }
     }
 
@@ -403,7 +404,10 @@ mod tests {
         let files = read(&changes(DIFF, true));
         assert!(files[0].discard(None).is_some() && files[4].discard(None).is_none());
         let ends = DIFF.find(" eleven").unwrap();
-        assert_eq!(read(&changes(&DIFF[..ends], false))[0].discard(None), None);
+        assert_eq!(
+            read(&changes(DIFF.get(..ends).unwrap(), false))[0].discard(None),
+            None
+        );
     }
 
     #[test]

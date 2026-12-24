@@ -158,6 +158,7 @@ use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
+pub use crate::llm::Models;
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
@@ -205,6 +206,7 @@ pub struct Proxy {
     token: SecretString,
     git_config: SecretString,
     stalled: watch::Receiver<bool>,
+    models: llm::Models,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
     _accepting: JoinSet<()>,
@@ -298,6 +300,7 @@ struct Shared {
     /// The `Authorization` for GitHub, once somebody has asked for it.
     git_authorization: OnceLock<watch::Receiver<Option<git::Authorization>>>,
     policy: Arc<Mutex<Policy>>,
+    models: llm::Models,
     outside: Outside,
     tls: TlsConnector,
     limits: Limits,
@@ -363,6 +366,7 @@ impl Proxy {
             .with_no_client_auth();
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
 
+        let models = llm::Models::default();
         let shared = Arc::new(Shared {
             port,
             proxy_authorization: format!(
@@ -375,6 +379,7 @@ impl Proxy {
             git_token: config.git_token,
             git_authorization: OnceLock::new(),
             policy: config.policy,
+            models: models.clone(),
             outside: config.outside,
             tls: TlsConnector::from(Arc::new(tls)),
             limits,
@@ -398,6 +403,7 @@ impl Proxy {
             token: token.into(),
             git_config,
             stalled,
+            models,
             _accepting: accepting,
         })
     }
@@ -423,6 +429,11 @@ impl Proxy {
         let mut stalled = self.stalled.clone();
         // An error means that the task which accepts is gone. To the owner that is the same.
         let _told = stalled.wait_for(|stalled| *stalled).await;
+    }
+
+    /// The models that were asked. It goes on as the proxy does.
+    pub fn models(&self) -> llm::Models {
+        self.models.clone()
     }
 
     /// The base URL of the LLM API as pi must see it.

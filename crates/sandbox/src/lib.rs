@@ -2,7 +2,7 @@
 //! approved host command outside of it, and ends that too: [`process_tree`].
 //! The only crate with `unsafe`: all of it is in `os.rs`.
 //!
-//! macOS confines with Seatbelt. Linux and Windows compile and refuse every start.
+//! macOS confines with Seatbelt, Linux with `bwrap` and a system call filter. WSL2 is Linux. Windows itself compiles and refuses every start.
 //!
 //! # For the session process
 //!
@@ -22,8 +22,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! [`clear`] resolves the paths on disk, runs a probe (`piecrust-inside try`) inside a fresh
-//! sandbox built from the same rules, and asks `policy::launch::decide`. Nothing else makes a
+//! [`clear`] resolves the paths on disk, runs a probe (`piecrust-inside try`) inside a sandbox
+//! built from the same rules, and asks `policy::launch::decide`. Nothing else makes a
 //! [`Cleared`], and a `Cleared` starts one program. [`check`] is the part of it that starts
 //! nothing, for a caller that wants to know before it goes on.
 //!
@@ -34,14 +34,49 @@
 //! group or session die too. Code that kills or stops the watcher first survives:
 //! [`Ended::SurvivorsPossible`].
 //!
+//! # On Linux
+//!
+//! - The sandbox has its own processes, network and root directory. What it cannot see it cannot
+//!   touch: beside the system's `/usr` and `/etc` only the paths of [`Inputs`] and the policy
+//!   are in it, under the names they have outside.
+//! - `piecrust-inside watch` is the first process inside. No signal from inside reaches it, and
+//!   the kernel ends every other process with it. [`Ended::SurvivorsPossible`] means that `bwrap`
+//!   was killed: by somebody else, or by [`Running::end`] when the end took over ten seconds.
+//! - The probe runs in the sandbox that the program gets. [`Cleared`] holds it, and has compared
+//!   its mounts with what was asked for. So nothing that a session beside this one moves in the
+//!   workspace meanwhile opens anything: the start is refused, or the move comes too late.
+//! - The way out: `piecrust-inside` listens on `proxy_port` and the policy's `loopback_ports`
+//!   on 127.0.0.1 inside and passes connections on through Unix sockets.
+//! - Inside, `.git` is the session's own git directory (below). A session without one finds a
+//!   closed `.git`. If the workspace has none, an empty folder `.git` stays behind. git ignores
+//!   it, and it keeps the name taken.
+//! - The `.git` of a repository below the workspace is closed. A submodule that is not checked out
+//!   can be read and not changed.
+//! - A denied path must be there if the sandbox can see its place. Only what is there can be
+//!   covered.
+//! - Code inside can use neither io_uring, vsock, the session keyring, bpf and a few more, nor
+//!   make a user namespace or a file or folder with the set-user-ID or set-group-ID bit.
+//! - Root gets no session, and neither does a workspace or write path on a disk that is none
+//!   of ext4, btrfs, xfs, f2fs, ZFS, tmpfs and overlayfs. In WSL that shuts out `/mnt/c`.
+//! - Every folder above something that is closed or fixed stays in its place: above a `.env`
+//!   file, a socket, a repository or a denied path in the workspace or a write path, and above a
+//!   workspace in a write path. Code inside can neither move nor remove such a folder. For the
+//!   kernel it is a disk of its own, so a rename or a hard link into it or out of it fails: `mv`
+//!   copies instead, `git mv` and programs that only rename give up.
+//! - A session has at most 8192 processes and threads (from kernel 5.14 on), 2 GiB in `/tmp`,
+//!   2 GiB in `/dev/shm` and 256 MiB beside pi's settings. Memory, the disk and the number of
+//!   watched files have no limit of the session's own.
+//!
 //! # What the caller must provide
 //!
 //! - `session_dir` holds `ro/` (injected settings, read-only inside), `agent/`, `home/` (`HOME`)
 //!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`. `ro/bin` is the first
 //!   place in `PATH`.
 //! - git inside works on a git directory in `session_dir` that borrows the host's objects. The
-//!   caller makes it and puts a `git` into `ro/bin` that uses it. The rules do not know it: a
-//!   program that asks the workspace's own `.git` finds no repository there.
+//!   caller makes it, and puts a `git` into `ro/bin` that knows it. On macOS the rules do not: a
+//!   program that asks the workspace's own `.git` finds no repository there. On Linux it is
+//!   `git/`, takes the place of the workspace's `.git`, and borrows from `HOST_OBJECTS`. The
+//!   session has no git if it is not there.
 //! - `state_dir` (policy file, approvals, locks, token) and `run_dir` (the directories of all
 //!   sessions) lie outside the workspace, the session directory, the git directory and the
 //!   policy's paths, and hold none of them but the session directory.
@@ -54,7 +89,8 @@
 //!   that path or a directory that is missing above it, so whatever appears there is denied.
 //! - The proxy listens on `proxy_port` before [`clear`]; no other port of the session process
 //!   is in the policy's `loopback_ports`.
-//! - Every descriptor of the session process is close-on-exec (std's default).
+//! - Every descriptor of the session process is close-on-exec (std's default). Linux marks them
+//!   itself.
 //! - After [`Ended::SurvivorsPossible`], close the proxy and never reuse its port or token.
 //!
 //! # What still gets through
@@ -63,19 +99,30 @@
 //!   staged, a tracked `.env` and a stash included. git inside needs them.
 //! - The settings of repositories, and `.env` files, in the policy's `read_paths` and
 //!   `write_paths`: the user has listed those places.
-//! - A disk that is not APFS and mounted below the workspace: only the workspace itself, the
+//! - macOS: a disk that is not APFS and mounted below the workspace: only the workspace itself, the
 //!   session directory and the write paths are looked at.
 //! - A hard link to a denied file that was made before the session, under a name the sandbox
 //!   may read: the rules know paths, not files.
 //! - A bare repository in a folder below the workspace or in a write path: it runs code when the
 //!   user calls git in that folder. `piecrust-boundary` disarms those below the workspace once the
 //!   session is over.
-//! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
-//!   `loopback_ports`. So does code that stops the watcher: the session process then kills the
-//!   watcher, and if that process is dead too, the watcher stays stopped. macOS has no public
-//!   call that finds the processes of a sandbox from outside.
+//! - macOS: code that kills the watcher lives on, confined: it keeps the workspace and the
+//!   policy's `loopback_ports`. So does code that stops the watcher: the session process then
+//!   kills the watcher, and if that process is dead too, the watcher stays stopped. macOS has no
+//!   public call that finds the processes of a sandbox from outside.
+//! - Linux: any new repository in the workspace, because mounts cannot forbid a `.git`. Once the
+//!   user has run `git add` on its folder, git on the host obeys its settings, and at once if the
+//!   folder is that of a submodule which was not there, or of one in another submodule. In a
+//!   workspace without a repository of its own the parts of a bare one can lie beside the files,
+//!   and then `git status` is enough. `piecrust-boundary` disarms all of them once the session is
+//!   over.
+//! - Linux: `.env` files, sockets and repositories below the workspace that appear on the host
+//!   after the start, and a `.env` or a `.git` that is replaced there, are open inside. A disk that
+//!   is mounted on the host after the start, in a folder that the sandbox sees, can also be written
+//!   inside, even where the folder is read-only.
+//! - Linux: everything in `/etc` and `/usr` that this user may read.
 //!
-//! # What does not work inside
+//! # What does not work inside on macOS
 //!
 //! No `.git` can be made in any place that the sandbox writes: `git init`, `git clone`, `git
 //! worktree add`, git dependencies of package managers and tests that make repositories fail,
@@ -89,25 +136,39 @@ use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
 mod inside;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "calls the OS to confine and end processes")]
+mod os;
+#[cfg(target_os = "linux")]
+#[path = "linux/os.rs"]
 #[expect(unsafe_code, reason = "calls the OS to confine and end processes")]
 mod os;
 pub mod process_tree;
 #[cfg(target_os = "macos")]
 mod profile;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod reader;
 #[cfg(target_os = "macos")]
 mod remove;
 #[cfg(target_os = "macos")]
 mod start;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod writer;
 
 #[cfg(target_os = "macos")]
 pub use inside::inside;
+/// For `OpenOptions::custom_flags`. Their values differ between the processors that Linux runs on.
+#[cfg(target_os = "linux")]
+pub use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
+#[cfg(target_os = "linux")]
+pub use linux::{
+    Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside, read_files,
+    read_repository, refusal_without, remove, user_id, write_files,
+};
 #[cfg(target_os = "macos")]
 pub use remove::remove;
 #[cfg(target_os = "macos")]
@@ -115,7 +176,7 @@ pub use start::{
     Cleared, Running, check, clear, harden_process, read_files, read_repository, refusal_without,
     write_files,
 };
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use unsupported::{
     Cleared, Running, check, clear, harden_process, inside, read_files, read_repository,
     refusal_without, remove, write_files,
@@ -152,8 +213,8 @@ pub struct Inputs {
     /// worktree. Resolved by whoever judged that this is the workspace's: [`clear`] refuses if
     /// it has become another. `<workspace>/.git`, with the workspace resolved, if there is none.
     pub git_dir: PathBuf,
-    /// The `.git` of each submodule that is checked out, resolved up to that name. git
-    /// inside does not see them.
+    /// The `.git` of each submodule, resolved up to that name, also where it is not checked
+    /// out and has none. git inside does not see them.
     pub submodules: Vec<PathBuf>,
     pub session_dir: PathBuf,
     pub state_dir: PathBuf,
@@ -164,7 +225,7 @@ pub struct Inputs {
     /// The node installation; its `bin` goes on `PATH`. Its `bin`, `lib`, `include` and `share`
     /// can be read.
     pub node: PathBuf,
-    /// Xcode or the command line tools: git and the compilers.
+    /// Xcode or the command line tools: git and the compilers. On Linux `/usr`.
     pub developer_dir: PathBuf,
     /// `piecrust-inside`.
     pub helper: PathBuf,
@@ -252,8 +313,22 @@ pub fn decode_state(bytes: &[u8]) -> Option<(State, &[u8])> {
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// This operating system has no sandbox yet.
+    /// This operating system has no sandbox.
     Unsupported,
+    /// Linux: `bwrap` is not installed.
+    NoBwrap,
+    /// Linux: `bwrap` is there and the system does not let it make a sandbox. Holds what it
+    /// said.
+    BwrapBlocked(String),
+    /// Linux: this process runs as root, and what only root may read in `/etc` would be open.
+    Root,
+    /// Linux: something was moved while the sandbox was made, as a session beside this one can do
+    /// it, and this place in the sandbox holds something else than it should.
+    Moved(PathBuf),
+    /// Linux: a denied path is not there, and the sandbox can see its place.
+    DeniedNotOnDisk(PathBuf),
+    /// Linux: nobody but root may listen on this one of the policy's `loopback_ports`.
+    LowPort(NonZeroU16),
     /// A path of [`Inputs`] is not on disk or is not UTF-8.
     Unresolved(PathBuf),
     /// The probe did not run to its end inside a sandbox. Holds how it ended and what it wrote
@@ -261,20 +336,68 @@ pub enum Refusal {
     NoSandbox(String),
     /// `.git` leads to another place than when the caller judged it.
     GitDirMoved(PathBuf),
-    /// The workspace has no `.git` and holds a file `HEAD`. With a few more files from inside,
+    /// The workspace has no repository and holds a file `HEAD`. With a few more files from inside,
     /// git on the host would take it for a repository, and run what its `config` says.
     RepositoryInWorkspace(PathBuf),
-    /// A place that the sandbox writes lies on a disk of this kind. The rules compare names, and
-    /// were checked only where nothing but `.git` in some case of letters is `.git`.
+    /// A place that the sandbox writes, or has to close something in, lies on a disk of this kind.
+    /// The rules are about names, and were checked only where no name of another kind leads to
+    /// what is closed under the first.
     FileSystem(PathBuf, String),
     Launch(piecrust_policy::launch::Refusal),
 }
 
+/// What to do about a `bwrap` that is missing or blocked. Ubuntu keeps user namespaces from
+/// programs without an AppArmor profile, and has the profile for `bwrap` in a package.
+const INSTALL: &str = "Ubuntu에서는 이 명령을 실행하세요: sudo apt install bubblewrap \
+    apparmor-profiles && sudo install -m 644 \
+    /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo \
+    apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict. 다른 시스템에서는 bubblewrap \
+    패키지를 설치하세요.";
+
+/// Why a session needs another disk, and which.
+const ELSEWHERE: &str = if cfg!(target_os = "macos") {
+    "거기서는 안의 코드가 PieCrust 모르게 저장소를 만들 수 있습니다. APFS 디스크로 옮기세요"
+} else {
+    "거기서는 샌드박스가 .env 파일과 .git을 가릴 수 없어 세션을 시작하지 않습니다. ext4 같은 \
+     Linux 파일 시스템으로 옮기세요. WSL이라면 /mnt 아래가 아니라 홈 폴더 아래입니다"
+};
+
+const UNSUPPORTED: &str = "이 운영체제에는 PieCrust의 샌드박스가 없어 세션을 시작하지 않습니다. \
+    Windows에서는 WSL2 안에서 실행하세요. `wsl --install -d Ubuntu`로 설치합니다";
+
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unsupported => f.write_str(
-                "이 운영체제에는 아직 PieCrust의 샌드박스가 없어 세션을 시작하지 않습니다",
+            Self::Unsupported => f.write_str(UNSUPPORTED),
+            Self::NoBwrap => write!(
+                f,
+                "/usr/bin/bwrap이 없어 세션을 시작하지 않습니다. {INSTALL}"
+            ),
+            Self::BwrapBlocked(said) => write!(
+                f,
+                "이 시스템이 bwrap의 샌드박스를 막아 세션을 시작하지 않습니다. {INSTALL} 다른 \
+                 프로그램에 대한 제한까지 끌 필요는 없습니다. bwrap의 말: {said}"
+            ),
+            Self::Root => f.write_str(
+                "PieCrust를 root로 실행했습니다. root의 세션은 이 시스템의 비밀을 모두 읽을 수 \
+                 있어 시작하지 않습니다. 일반 사용자로 실행하세요. 없으면 `adduser 이름`으로 \
+                 만드세요. WSL에서는 `wsl -d 배포판 -u 이름`이 그 사용자로 들어가고, `wsl \
+                 --manage 배포판 --set-default-user 이름`이 그 사용자를 기본으로 정합니다",
+            ),
+            Self::Moved(path) => write!(
+                f,
+                "샌드박스를 만드는 동안 무언가 옮겨져서, 안의 {}이 원래 있어야 할 것이 아닙니다. \
+                 다시 시작하세요. 계속 그러면 이 워크스페이스의 다른 세션을 끝내세요",
+                path.display()
+            ),
+            Self::DeniedNotOnDisk(path) => write!(
+                f,
+                "정책이 막은 {}이 디스크에 없습니다. 만들거나 정책에서 빼세요",
+                path.display()
+            ),
+            Self::LowPort(port) => write!(
+                f,
+                "정책이 포트 {port}을 엽니다. Linux에서는 1024보다 작은 포트를 열 수 없습니다"
             ),
             Self::Unresolved(path) => {
                 write!(
@@ -296,8 +419,7 @@ impl fmt::Display for Refusal {
             ),
             Self::FileSystem(place, kind) => write!(
                 f,
-                "{}이 있는 디스크의 형식이 {kind}입니다. 거기서는 안의 코드가 PieCrust 모르게 \
-                 저장소를 만들 수 있습니다. APFS 디스크로 옮기세요",
+                "{}이 있는 디스크의 형식이 {kind}입니다. {ELSEWHERE}",
                 place.display()
             ),
             Self::Launch(refusal) => write!(f, "세션을 시작할 수 없습니다: {refusal}"),
@@ -329,6 +451,7 @@ pub enum Ended {
 }
 
 /// One part of the sandbox's rules. The probe must notice the loss of each.
+#[cfg(not(target_os = "linux"))]
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleGroup {
@@ -349,6 +472,7 @@ pub enum RuleGroup {
     PolicyDenied,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl RuleGroup {
     /// In the order the rules are written: the last rule that matches wins.
     pub const ALL: [Self; 15] = [

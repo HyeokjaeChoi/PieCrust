@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub enum Review {
     /// Only what can be got back.
     Discarded,
-    Discard(Discard),
+    Discard(Box<Discard>),
     /// Gets back what one [`Discarded`] took.
     Undo(u32),
 }

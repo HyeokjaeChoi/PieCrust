@@ -150,7 +150,7 @@ git LFS는 JSON으로 답한 까닭만 보이고 다른 답이면 접근 권한�
 
 - GitHub를 상대로 이 코드를 돌리지 않았다. 소유자의 token과 시험 저장소가 필요하다.
 - Keychain에서 token 읽기는 컴파일만 했다.
-- Linux에서는 이 기계의 clippy만 통과했다. 샌드박스 안의 git은 macOS에서만 보았다. Windows는 M4다.
+- 실제 Secret Service에서 token을 읽는 전체 길. 시험은 흉내 낸 `secret-tool`을 쓴다. 실제 `secret-tool`이 항목이 있을 때, 없을 때, 잠겼을 때, 서비스가 없을 때 하는 답은 Ubuntu 26.04에서 따로 보았고 흉내와 같다. push의 전체 길은 Ubuntu 26.04와 WSL2의 CI에서도 돌았다. git은 배포판의 것과 2.34.1이다. Windows의 네이티브 빌드는 시작을 거부한다.
 - 2 GiB인 pack을 실제로 보내지 않았다. 한도의 판정은 순수 함수의 테스트가 본다.
 
 ## 10. 손으로 심은 버그

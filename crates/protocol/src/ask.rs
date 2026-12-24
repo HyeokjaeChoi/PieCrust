@@ -72,6 +72,10 @@ pub struct Changes {
     pub diff: Text,
     /// Why the diff ends before its end, as a sentence for the user.
     pub cut: Option<Text>,
+    /// How many new files are not in the diff because of what the session has written into a
+    /// `.gitignore`. A whole folder that is ignored counts once. `None` if they could not all be
+    /// counted.
+    pub hidden: Option<u32>,
 }
 
 /// Read outside, but the files are what the agent made of them.
@@ -84,4 +88,16 @@ impl Changes {
     /// changed.
     pub const LEFT_OUT: &str =
         "보이지 않는 것: .env, 정책이 닫은 파일, git이 무시하는 파일, submodule 안";
+
+    /// The line about [`hidden`](Self::hidden), if there is anything to say.
+    pub fn hiding(&self) -> Option<String> {
+        match self.hidden {
+            Some(0) => None,
+            Some(count) => Some(format!(
+                "세션이 고친 .gitignore 때문에 보이지 않는 새 파일이나 폴더: {count}개. \
+                 git status --ignored로 볼 수 있습니다"
+            )),
+            None => Some("새 파일이 .gitignore에 가려졌는지 다 확인하지 못했습니다".to_owned()),
+        }
+    }
 }

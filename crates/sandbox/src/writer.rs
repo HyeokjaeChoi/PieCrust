@@ -20,7 +20,12 @@ use std::process::ExitCode;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 
+use piecrust_policy::path::commit_touches_closed;
+
+#[cfg(target_os = "linux")]
+use crate::linux::unguessable;
 use crate::reader::{Why, enter, here};
+#[cfg(target_os = "macos")]
 use crate::start::unguessable;
 use crate::{State, decode_state};
 
@@ -123,6 +128,17 @@ fn make_way(root: &Path, folder: &Path) -> Result<(), Why> {
     }
 }
 
+/// Whether no session may make or change a file of this name: git's own, and `.env` files.
+fn closed_name(path: &Path) -> bool {
+    let Some(path) = path.to_str() else {
+        return true;
+    };
+    let git = path
+        .split('/')
+        .any(|name| name.eq_ignore_ascii_case(".git"));
+    git || commit_touches_closed(path, &[])
+}
+
 /// The step before which the test writes the file, as the agent might.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -138,6 +154,10 @@ fn put(
     new: &State,
     before: &dyn Fn(Step),
 ) -> Result<(), Why> {
+    // The sandbox of macOS refuses these names by itself. A mount cannot.
+    if cfg!(target_os = "linux") && closed_name(path) {
+        return Err(Why::Closed(Some(libc::EPERM)));
+    }
     let name = path.file_name().ok_or(Why::Closed(None))?;
     let folder = path.parent().ok_or(Why::Closed(None))?;
     if expected.is_none() && new.is_some() {

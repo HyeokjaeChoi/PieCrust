@@ -32,10 +32,9 @@ pub(crate) fn view<S: 'static>(
     covers: Option<f32>,
 ) -> El {
     let diff = (port.get)(state);
-    let cut = match &diff.found {
-        Some(Ok(changes)) => changes.cut.as_ref(),
-        _ => None,
-    };
+    let changes = diff.found.as_ref().and_then(|found| found.as_ref().ok());
+    let cut = changes.and_then(|changes| changes.cut.as_ref());
+    let hiding = changes.and_then(Changes::hiding);
     let list = diff.files > theme::FEW_FILES && width >= theme::FILES + theme::DIFF;
     let lines_width = if list { width - theme::FILES } else { width };
     let page = head(diff, k, port, lines_width, covers).child(
@@ -44,6 +43,7 @@ pub(crate) fn view<S: 'static>(
             .px(S4)
             .pb(S2)
             .child(paragraph(Changes::LEFT_OUT, theme::SMALL, k.c.text_muted))
+            .children(hiding.map(|hiding| paragraph(hiding, theme::SMALL, k.c.text_muted)))
             .children(cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.warning.fg))),
     );
     if diff.files == 0 {

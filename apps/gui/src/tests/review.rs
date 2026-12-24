@@ -51,12 +51,12 @@ fn cp12_gui_discard_names_another_file_or_cannot_be_undone() {
 fn cp12_gui_comment_quotes_other_lines() {
     let mut ui = opened();
     // The mark beside the last line, which is `+ten`.
-    let marks = ui
+    let mut marks = ui
         .window
         .elements()
         .into_iter()
         .filter(|element| element.label.as_deref() == Some("이 줄에 의견 쓰기"));
-    let [x, y, w, h] = marks.last().unwrap().rect;
+    let [x, y, w, h] = marks.next_back().unwrap().rect;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     ui.window.pointer_move(x, y);
     ui.window.pointer_down(x, y);
