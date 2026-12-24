@@ -24,7 +24,8 @@ use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, Key, KeyEvent, MenuState, TextEdit, Tx, Window, speak_korean,
+    AppSpec, FAMILIES, FONTS, FileDialogOptions, Key, KeyEvent, MenuState, TextEdit, Tx, Window,
+    speak_korean,
 };
 use crate::shared::{Port, Request, Seat};
 
@@ -400,6 +401,7 @@ impl App {
             Request::Run(name) => self.run(name, tx),
             Request::Stop => self.stop(),
             Request::StopJob(id) => self.stop_job(id),
+            Request::New if self.desk.folder().is_none() => self.pick_folder(tx),
             Request::New => {
                 let sent = self.desk.open_new();
                 self.sent(sent);
@@ -466,6 +468,24 @@ impl App {
             }
         }
         self.follow_desk();
+    }
+
+    /// A new session in a folder that the user picks. An app that was started from Finder is in
+    /// none.
+    fn pick_folder(&mut self, tx: &mut Tx) {
+        let mut options = FileDialogOptions::new().confirm_label("이 폴더에서 시작");
+        options.message = Some("에이전트가 일할 폴더를 고르세요".to_owned());
+        tx.open_folder(options, |app: &mut App, picked, _| match picked {
+            Ok(Some(folder)) => {
+                let sent = app.desk.open(Open::New(folder));
+                app.sent(sent);
+                app.follow_desk();
+            }
+            Ok(None) => {}
+            Err(problem) => app.chat.tell(Text::new(&format!(
+                "폴더를 고를 창을 열지 못했습니다: {problem}"
+            ))),
+        });
     }
 
     /// Returns whether the answer is on its way.

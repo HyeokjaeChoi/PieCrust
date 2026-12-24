@@ -55,6 +55,8 @@ mod layout;
 mod link;
 #[cfg(unix)]
 mod reach;
+#[cfg(unix)]
+mod shell;
 pub mod slash;
 mod tree;
 

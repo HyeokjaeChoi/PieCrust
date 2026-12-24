@@ -23,14 +23,14 @@ pub(crate) use parts::{
     keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
     tag, unfolding, waits_for_another,
 };
-pub(crate) use prose::prose;
+pub(crate) use prose::{copies_words, prose};
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
-    Align, App as Window, AppSpec, AutoComplete, Color, Cx, El, FocusGroupAxis, GrowthSpec, Icon,
-    InputMode, Key, KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec,
-    Side as HelpSide, TextEdit, TextHighlight, Tx, Waker, col, el, row,
+    Align, App as Window, AppSpec, AutoComplete, Color, Cx, El, FileDialogOptions, FocusGroupAxis,
+    GrowthSpec, Icon, InputMode, Key, KeyEvent, LiveRegion, PointerPress, PresentedOutcome,
+    ScrollSpec, Side as HelpSide, TextEdit, TextHighlight, Tx, Waker, col, el, row,
 };
 pub(crate) use rune_kit::diff::{
     DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff, FileStatus,

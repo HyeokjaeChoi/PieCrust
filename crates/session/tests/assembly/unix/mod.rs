@@ -202,6 +202,7 @@ tests! {
         cp04_nobody_hears_about_large_files_or_again_and_again
         cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back;
     cp11:
+        cp11_ui_is_not_told_how_to_store_the_missing_key
         cp11_ui_that_attaches_during_a_turn_shows_another_state
         cp11_two_uis_start_two_processes_for_one_session
         cp11_ui_that_comes_while_the_session_ends_finds_none
