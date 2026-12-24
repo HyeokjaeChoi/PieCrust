@@ -141,11 +141,7 @@ impl Ui {
     fn changes(&mut self, diff: &str) {
         self.update(Update::Found(
             Ask::Changes,
-            Found::Changes(Ok(Changes {
-                diff: Text::new(diff),
-                cut: None,
-                hidden: Some(0),
-            })),
+            Found::Changes(Ok(fixtures::changes(diff))),
         ));
     }
 
