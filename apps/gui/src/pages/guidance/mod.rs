@@ -34,7 +34,8 @@ pub(crate) fn view<S: 'static>(
     let top = Top {
         name: NAME,
         summary: String::new(),
-        source: known.then_some(Instructions::SOURCE),
+        // Below the tabs, so that they stay where they are when one is picked.
+        source: None,
         covers,
     };
     let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
@@ -62,7 +63,15 @@ pub(crate) fn view<S: 'static>(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .children(content);
-    panel(top, k, ask, None).child(tabs).child(body)
+    let from = known.then(|| {
+        let words = Instructions::SOURCE.words();
+        let words = paragraph(words, theme::SMALL, k.c.text_muted);
+        col().w_full().px(S4).child(words)
+    });
+    panel(top, k, ask, None)
+        .child(tabs)
+        .children(from)
+        .child(body)
 }
 
 fn sections(shown: &Instructions, k: &Kit) -> Vec<El> {
