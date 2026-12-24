@@ -1525,3 +1525,4 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
+| CP-12 | `cp12_gui_off_switch_or_words_of_a_card_cannot_be_told_from_their_ground` | all |

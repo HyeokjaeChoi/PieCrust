@@ -533,7 +533,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
             .gap(S3)
             .center_y()
             .child(row().w(theme::KEYS).child(keycaps(&caps, k)))
-            .child(label(does, theme::UI, k.c.text_base))
+            .child(paragraph(does, theme::UI, k.c.text_base))
     });
     Card::new("shortcuts", "도움말과 단축키")
         .open(true)

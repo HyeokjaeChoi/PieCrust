@@ -5,6 +5,7 @@ use piecrust_client::Notice;
 use piecrust_client::approval::Event as Decision;
 use piecrust_testkit::replay::{Home, checks};
 
+use super::pages::{contrast, faint, ground};
 use super::*;
 
 impl Ui {
@@ -174,6 +175,31 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     );
     // The next window of this user, on a light system.
     assert!(Ui::of(&home).is_dark());
+}
+
+/// WCAG 2.2, 1.4.3 and 1.4.11, on the two cards.
+#[test]
+fn cp12_gui_off_switch_or_words_of_a_card_cannot_be_told_from_their_ground() {
+    for dark in [false, true] {
+        let mut ui = Ui::with((1120.0, 1400.0), dark, Session::default());
+        ui.choose("설정");
+        assert_eq!(faint(&ui), [""; 0], "dark {dark}");
+        let mut elements = ui.window.elements().into_iter();
+        assert!(!elements.any(|element| element.text_cut), "words are cut");
+        // The cost is off at first.
+        let elements = ui.window.elements();
+        let off = elements
+            .iter()
+            .find(|element| element.path.ends_with("/비용/control"));
+        let off = off.unwrap();
+        let below = ground(&ui, off.path.strip_suffix("/control").unwrap());
+        let ratio = contrast(over(off.fill, below), below);
+        assert!(ratio >= 3.0, "dark {dark}: {ratio}");
+        ui.press(Key::Escape);
+        ui.choose("진단");
+        ui.update(Update::Diagnosis(checks()));
+        assert_eq!(faint(&ui), [""; 0], "dark {dark}");
+    }
 }
 
 #[test]

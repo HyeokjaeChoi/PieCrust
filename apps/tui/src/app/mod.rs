@@ -1292,7 +1292,10 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                hints.push(keys::ESCAPE.to("돌아가기"));
+                // Unless the page has a use for Esc just now.
+                if !hints.iter().any(|hint| hint.label == keys::ESCAPE.label) {
+                    hints.push(keys::ESCAPE.to("돌아가기"));
+                }
                 hints
             }
             Page::Ask => Ask::hints(),

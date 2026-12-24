@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::scroll::Scroll;
-use crate::shared::text::{indent, paint, paint_clipped, row};
+use crate::shared::text::{indent, paint, paint_clipped, row, wrap};
 use crate::shared::{Change, Place, Reply, keys, theme};
 
 pub(crate) const ENTRY: Entry = Entry {
@@ -185,11 +185,19 @@ impl Overlay for Page {
             .then_some("새 키를 누르세요")
             .filter(|_| problem.is_none());
         let inner = indent(area, theme::INDENT);
-        if let Some(words) = problem {
-            paint_clipped(buffer, row(inner, 0), words, theme::BAD);
-        } else if let Some(words) = told {
-            paint_clipped(buffer, row(inner, 0), words, theme::BUSY);
+        let message = problem
+            .map(|words| (words, theme::BAD))
+            .or_else(|| told.map(|words| (words, theme::BUSY)));
+        // All of why a key was not taken, also on a narrow terminal.
+        let mut top = 0;
+        if let Some((words, style)) = message {
+            wrap(words, 0, inner.width.max(1).into(), |start, end| {
+                let line = words.get(start..end).unwrap_or_default();
+                paint(buffer, row(inner, top), line, style);
+                top += 1;
+            });
         }
+        let top = top.max(1);
         let mut choices = 0;
         let rows: Vec<_> = rows(shown)
             .into_iter()
@@ -200,11 +208,11 @@ impl Overlay for Page {
             })
             .collect();
         self.scroll
-            .fit(rows.len(), usize::from(area.height).saturating_sub(1));
+            .fit(rows.len(), usize::from(area.height).saturating_sub(top));
         let picked = rows.iter().position(|(picked, ..)| *picked);
         self.scroll.show(picked.unwrap_or_default());
         for (at, (picked, heading, name, value)) in self.scroll.shown(&rows) {
-            let place = row(area, at + 1);
+            let place = row(area, at + top);
             if *picked {
                 paint(buffer, place, theme::PICKED, theme::ACCENT);
             }

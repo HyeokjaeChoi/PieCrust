@@ -212,6 +212,8 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         k.c.text_accent = Color::srgb(link);
         k.roles.link = Some(Color::srgb(link));
     }
+    // The track of a switch that is off. rune's is white, which cannot be seen on a white card.
+    k.c.layer_04 = Color::srgb(if env.dark { 0x0073_7473 } else { 0x008E_8F8E });
     k.ty.ui = UI;
     // The label of a button. Its ground says what it is, not its weight.
     k.ty.ui_medium = UI;

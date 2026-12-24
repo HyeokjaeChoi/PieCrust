@@ -92,6 +92,18 @@ fn cp13_changed_key_answers_an_approval_or_takes_another_commands_key() {
             ui.screen()
         );
     }
+    // A narrow terminal says all of why not.
+    ui.resize(46, 40);
+    ui.shows("없습니다");
+    ui.resize(80, 40);
+    // While a key is awaited, Esc only ends the wait.
+    ui.key(KeyCode::Enter, NONE);
+    let hints = ui.rows().pop().unwrap();
+    assert!(
+        hints.contains("Esc 그만두기") && !hints.contains("돌아가기"),
+        "{hints}"
+    );
+    ui.key(KeyCode::Esc, NONE);
     // What is typed is no key for a command.
     ui.key(KeyCode::Enter, NONE);
     ui.write("b");
@@ -242,6 +254,9 @@ fn cp12_status_line_shows_what_was_switched_off_or_not_what_was_switched_on() {
     ui.key(KeyCode::Esc, NONE);
     ui.shows("추론 높음 · 컨텍스트 25% · $1.23");
     assert!(!ui.screen().contains("Sonnet"), "{}", ui.screen());
+    // A narrow terminal shows as much of its end as fits.
+    ui.resize(30, 40);
+    ui.shows("컨텍스트 25% · $1.23");
 }
 
 #[test]

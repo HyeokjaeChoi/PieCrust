@@ -38,7 +38,7 @@ impl Theme {
 
     pub fn words(self) -> &'static str {
         match self {
-            Self::System => "시스템 따름",
+            Self::System => "시스템",
             Self::Light => "라이트",
             Self::Dark => "다크",
         }

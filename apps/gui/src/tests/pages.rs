@@ -633,7 +633,7 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
 }
 
 /// Everything below, from the window up. Its tints are translucent.
-fn ground(ui: &Ui, path: &str) -> Color {
+pub(super) fn ground(ui: &Ui, path: &str) -> Color {
     let mut below = ui.window.elements();
     below.retain(|other| path == other.path || path.starts_with(&format!("{}/", other.path)));
     below.sort_by_key(|other| other.path.len());
@@ -642,7 +642,7 @@ fn ground(ui: &Ui, path: &str) -> Color {
 }
 
 /// The words that are hard to read on what is under them.
-fn faint(ui: &Ui) -> Vec<String> {
+pub(super) fn faint(ui: &Ui) -> Vec<String> {
     let mut faint = Vec::new();
     for element in ui.window.elements() {
         let Some(text) = element.text else { continue };
@@ -660,7 +660,7 @@ fn inputs(ui: &Ui) -> Vec<String> {
     names.into_iter().filter(|name| name == "메시지").collect()
 }
 
-fn contrast(a: Color, b: Color) -> f32 {
+pub(super) fn contrast(a: Color, b: Color) -> f32 {
     let luminance = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
