@@ -24,6 +24,7 @@
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
+//!         Update::Diagnosis(checks) => { /* show them */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
 //!         Update::Problem(sentence) => eprintln!("{}", sentence.as_str()),
 //!     }
