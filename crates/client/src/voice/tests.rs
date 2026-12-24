@@ -265,6 +265,21 @@ mod helper_app {
     }
 
     #[test]
+    fn issue_73_a_helper_that_goes_without_words_is_a_failure() {
+        let folder = Folder::new("dies");
+        let (stop, heard) = against(&folder, |mut read, mut write| {
+            write
+                .write_all(b"{\"event\":\"listening\"}\n")
+                .expect("says");
+            // Until it is told to stop, then gone.
+            drop(read.read_exact(&mut [0; 5]));
+        });
+        assert!(matches!(next(&heard), Heard::Listening));
+        stop.send(()).expect("stops");
+        assert!(matches!(next(&heard), Heard::Failed(_)));
+    }
+
+    #[test]
     fn issue_73_a_missing_model_is_told_and_offered() {
         let folder = Folder::new("model");
         let (_stop, heard) = against(&folder, |mut read, mut write| {
