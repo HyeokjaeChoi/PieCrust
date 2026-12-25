@@ -12,10 +12,13 @@
 //! Commits of the session that are already in the user's repository stay there, and so do their
 //! refs below `refs/piecrust/`.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::ffi::OsStr;
+use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +29,9 @@ use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
 use crate::bring_out;
 use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
 use crate::run_dir::{Directory, is_directory, is_session, left_by, locked};
-use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, replace, small_text};
+#[cfg(target_os = "macos")]
+use crate::start::O_NOFOLLOW_ANY;
+use crate::start::{O_NOFOLLOW, O_NONBLOCK, SWEEP_PATIENCE, replace, small_text, text_of};
 use crate::{Commits, Left, Programs};
 
 /// What a deleted session is called after its id until all of it is gone.
@@ -282,7 +287,8 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
     let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
     let entry = entries.iter().find(|entry| entry.id == *id);
     let title = entry.map_or("", |entry| entry.title());
-    let mut file = picked(places, &about.workspace, file)?;
+    let (folder, name) = picked(places, &about.workspace, file)?;
+    let mut file = folder.join(name);
     // So that it is never a file that some program runs or reads as its settings.
     if file
         .extension()
@@ -297,14 +303,16 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
         }
         _ => format!("파일을 저장하지 못했습니다: {error}"),
     };
-    let mut new = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file)
-        .map_err(problem)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    let mut new = open_linkless(&file, &mut options).map_err(problem)?;
     if let Err(error) = new.write_all(text.as_bytes()) {
-        drop(fs::remove_file(&file));
+        // Unless something else has this name by now.
+        let made = new.metadata().map(|made| identity(&made)).ok();
+        let there = fs::symlink_metadata(&file).map(|there| identity(&there));
+        if there.is_ok_and(|there| made == Some(there)) {
+            drop(fs::remove_file(&file));
+        }
         return Err(problem(error));
     }
     Ok(file)
@@ -313,8 +321,10 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
 /// The text of a file of another tool that the user picked for a session of this workspace. It is
 /// only read.
 pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<String, String> {
-    let file = picked(places, workspace, file)?;
-    small_text(&file, MAX_PICKED).map_err(|error| match error.kind() {
+    let (folder, name) = picked(places, workspace, file)?;
+    let file = open_linkless(&folder.join(name), OpenOptions::new().read(true));
+    let text = file.and_then(|file| text_of(file, MAX_PICKED));
+    text.map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => "그런 파일이 없습니다".to_owned(),
         io::ErrorKind::InvalidData => "글이 아닌 파일입니다".to_owned(),
         _ => format!(
@@ -324,30 +334,108 @@ pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<Stri
     })
 }
 
-/// The path that the user named, with the links of its folders resolved. A path that goes through
-/// the workspace must end in it, because code in the sandbox puts links there. Nothing of
-/// PieCrust's own is named.
-fn picked(places: &Places, workspace: &Path, file: &str) -> Result<PathBuf, String> {
+/// The folder of the file that the user named, with its links resolved, and the name in it. A path
+/// that goes through the workspace must end in it, because code in the sandbox puts links there.
+/// Nothing of PieCrust's own is named. Folders are compared by what they are: one has several
+/// paths, and code inside chooses what can be asked of the workspace.
+fn picked<'a>(
+    places: &Places,
+    workspace: &Path,
+    file: &'a str,
+) -> Result<(PathBuf, &'a OsStr), String> {
     let file = Path::new(file);
     let (true, Some(folder), Some(name)) = (file.is_absolute(), file.parent(), file.file_name())
     else {
         return Err("파일은 /나 ~/로 시작하는 경로로 적으세요".to_owned());
     };
     let folder = fs::canonicalize(folder).map_err(|_| "그런 폴더가 없습니다".to_owned())?;
-    let resolved = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let own = [places.kept(), places.running()];
-    if own.iter().any(|own| folder.starts_with(resolved(own))) {
-        return Err("PieCrust가 쓰는 폴더는 고를 수 없습니다".to_owned());
+    let unknown = |error| format!("이 경로가 어디로 가는지 확인하지 못했습니다: {error}");
+    for own in [places.kept(), places.running()] {
+        match fs::metadata(own) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            own => {
+                if is_in(&folder, identity(&own.map_err(unknown)?)).map_err(unknown)? {
+                    return Err("PieCrust가 쓰는 폴더는 고를 수 없습니다".to_owned());
+                }
+            }
+        }
     }
-    let workspace = resolved(workspace);
-    let through = file
-        .ancestors()
-        .skip(1)
-        .any(|above| fs::canonicalize(above).is_ok_and(|above| above.starts_with(&workspace)));
-    if through && !folder.starts_with(&workspace) {
+    let workspace = fs::metadata(workspace).map_err(|_| {
+        "작업 폴더를 확인할 수 없어, 이 경로가 그 밖으로 나가는지 알 수 없습니다".to_owned()
+    })?;
+    let workspace = identity(&workspace);
+    let named = file.parent().unwrap_or(file);
+    if !is_in(&folder, workspace).map_err(unknown)? && passes(named, workspace).map_err(unknown)? {
         return Err("작업 폴더 밖으로 나가는 링크가 있는 경로입니다".to_owned());
     }
-    Ok(folder.join(name))
+    Ok((folder, name))
+}
+
+/// Whether the way to this folder ever stands in the other one. Step by step: a link of the user
+/// may point at one that code inside has made, and then no folder of the path as written is in the
+/// workspace.
+fn passes(folder: &Path, through: (u64, u64)) -> io::Result<bool> {
+    // It has no link in it, so its parent by name is its parent.
+    let mut at = PathBuf::new();
+    let mut ahead = folder.to_path_buf();
+    for _ in 0..4096 {
+        let mut parts = ahead.components();
+        let Some(part) = parts.next() else {
+            return Ok(false);
+        };
+        let rest = parts.as_path().to_path_buf();
+        if part == Component::ParentDir {
+            at.pop();
+        } else {
+            at.push(part);
+        }
+        let there = fs::symlink_metadata(&at)?;
+        if there.is_symlink() {
+            let target = fs::read_link(&at)?;
+            at.pop();
+            ahead = target.join(rest);
+        } else if identity(&there) == through {
+            return Ok(true);
+        } else {
+            ahead = rest;
+        }
+    }
+    Err(io::Error::other("링크가 끝나지 않습니다"))
+}
+
+fn identity(file: &Metadata) -> (u64, u64) {
+    (file.dev(), file.ino())
+}
+
+/// Whether this is the folder, or below it.
+fn is_in(path: &Path, folder: (u64, u64)) -> io::Result<bool> {
+    for above in fs::canonicalize(path)?.ancestors() {
+        if identity(&fs::metadata(above)?) == folder {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Opens a file by a path whose folders were resolved. If one of them is a link by now, this
+/// fails.
+fn open_linkless(file: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    #[cfg(target_os = "macos")]
+    let (file, flags) = (file, O_NOFOLLOW_ANY);
+    #[cfg(target_os = "linux")]
+    let (folder, flags) = (
+        File::open(file.parent().unwrap_or(file))?,
+        crate::start::O_NOFOLLOW,
+    );
+    #[cfg(target_os = "linux")]
+    let file = {
+        let opened = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+        if Some(&*fs::read_link(&opened)?) != file.parent() {
+            return Err(io::Error::other("폴더가 그 사이에 바뀌었습니다"));
+        }
+        opened.join(file.file_name().unwrap_or_default())
+    };
+    options.custom_flags(flags | O_NONBLOCK).open(file)
 }
 
 /// The sessions with these words in their name or in what the UI last showed of them, and how
@@ -405,4 +493,104 @@ fn last_line(view: &Path, words: &Words) -> io::Result<Option<Text>> {
             Some(excerpt(text.as_str(), &found))
         })
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    /// A workspace with a file, and `out`, a link to a folder outside that holds `text`.
+    struct Place(PathBuf);
+
+    impl Place {
+        fn new(name: &str) -> Self {
+            let root = fs::canonicalize(std::env::temp_dir()).unwrap();
+            let root = root.join(format!("pc-kept-{name}-{}", std::process::id()));
+            for folder in ["ws/sub", "outside", "home"] {
+                fs::create_dir_all(root.join(folder)).unwrap();
+            }
+            for file in ["ws/sub/text", "outside/text"] {
+                fs::write(root.join(file), file).unwrap();
+            }
+            symlink(root.join("outside"), root.join("ws/out")).unwrap();
+            // The user's own: into the workspace, and to the link in it.
+            symlink(root.join("ws/sub"), root.join("own")).unwrap();
+            symlink("ws/out", root.join("direct")).unwrap();
+            Self(root)
+        }
+
+        fn read(&self, file: &Path) -> Result<String, String> {
+            let places = Places::new(&self.0.join("home"));
+            read_picked(&places, &self.0.join("ws"), file.to_str().unwrap())
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let open = fs::Permissions::from_mode(0o755);
+            drop(fs::set_permissions(self.0.join("ws"), open));
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn cp07_picked_link_out_is_named_by_another_spelling() {
+        let place = Place::new("spelling");
+        let mut roots = vec![place.0.clone()];
+        if cfg!(target_os = "macos") {
+            let below = place.0.strip_prefix("/").unwrap();
+            roots.push(Path::new("/System/Volumes/Data").join(below));
+        }
+        // Code inside can do that to its workspace: it is passed through, and not listed.
+        for mode in [0o755, 0o311] {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(place.0.join("ws"), mode).unwrap();
+            for root in &roots {
+                for out in ["ws/out/text", "own/../out/text", "direct/text"] {
+                    let read = place.read(&root.join(out));
+                    assert!(read.is_err(), "{root:?} {out}: {read:?}");
+                }
+                for own in ["ws/sub/text", "own/text"] {
+                    let read = place.read(&root.join(own));
+                    assert_eq!(read.as_deref(), Ok("ws/sub/text"), "{root:?} {own}");
+                }
+                let other = place.read(&root.join("outside/text"));
+                assert_eq!(other.as_deref(), Ok("outside/text"), "{root:?}");
+            }
+        }
+        fs::rename(place.0.join("ws"), place.0.join("gone")).unwrap();
+        let unknown = place.read(&place.0.join("outside/text"));
+        assert!(unknown.is_err(), "no workspace to check: {unknown:?}");
+    }
+
+    #[test]
+    fn cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened() {
+        let place = Place::new("swap");
+        let ws = place.0.join("ws");
+        let places = Places::new(&place.0.join("home"));
+        let file = ws.join("sub/text");
+        let (folder, name) = picked(&places, &ws, file.to_str().unwrap()).unwrap();
+        let file = folder.join(name);
+        fs::rename(ws.join("sub"), ws.join("aside")).unwrap();
+        symlink(place.0.join("outside"), ws.join("sub")).unwrap();
+        let read = open_linkless(&file, OpenOptions::new().read(true));
+        assert!(read.is_err(), "{read:?}");
+        let mut new = OpenOptions::new();
+        new.write(true).create_new(true);
+        let made = open_linkless(&file.with_file_name("new"), &mut new);
+        assert!(made.is_err(), "{made:?}");
+        assert!(!place.0.join("outside/new").exists());
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "makes a pipe")]
+    fn cp08_picked_pipe_holds_up_the_import() {
+        let place = Place::new("pipe");
+        let pipe = place.0.join("ws/pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        assert!(place.read(&pipe).is_err());
+    }
 }

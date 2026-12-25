@@ -1855,3 +1855,9 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | linux |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | macos |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | linux |
