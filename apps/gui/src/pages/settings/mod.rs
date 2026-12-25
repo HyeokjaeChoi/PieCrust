@@ -17,10 +17,8 @@ pub(crate) struct Shown<'a> {
     pub(crate) shortcuts: Vec<Shortcut>,
     /// The action that the next shortcut is for.
     pub(crate) takes_key: Option<&'static str>,
-    /// Why the last change was not made.
-    pub(crate) problem: Option<&'a str>,
-    /// The action whose shortcut that was about.
-    pub(crate) problem_at: Option<&'static str>,
+    /// Why the last change was not made, and the action whose shortcut that was about.
+    pub(crate) problem: Option<(Option<&'static str>, &'a str)>,
 }
 
 pub(crate) struct Shortcut {
@@ -109,8 +107,8 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         switch(shows, part.words(), Change::Status(part, !shows))
     });
     let problem = |at: Option<&str>| {
-        let words = shown.problem.filter(|_| at == shown.problem_at);
-        let words = words.map(|words| {
+        let words = shown.problem.filter(|(on, _)| *on == at);
+        let words = words.map(|(_, words)| {
             paragraph(words, theme::NOTE, k.fg.critical)
                 .role("alert")
                 .pb(S2)
