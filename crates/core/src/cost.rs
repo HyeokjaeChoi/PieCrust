@@ -197,7 +197,7 @@ pub fn name(id: &str) -> String {
 
 /// `$1.50`, and more digits for what is less than a cent.
 pub fn dollars(amount: u64) -> String {
-    let digits = if amount < 10_000 { 4 } else { 2 };
+    let digits = if (1..10_000).contains(&amount) { 4 } else { 2 };
     // Up to here all digits are exact, and beyond it nobody counts cents.
     #[expect(clippy::cast_precision_loss, reason = "for the eye")]
     let dollars = amount as f64 / 1e6;

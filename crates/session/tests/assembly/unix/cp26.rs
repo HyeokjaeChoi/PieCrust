@@ -74,6 +74,10 @@ pub(crate) fn cp26_pi_sends_a_request_that_may_pass_the_limit() -> Tried {
     same("requests past the limit", asked(&home).len(), 0)?;
     check(!retried.get(), "pi tried again", &ui.session)?;
     same("told", told(&ui.session, &[NOT_SENT]), 1)?;
+    // Whoever writes again hears again why nothing comes.
+    ui.submit("go on")?;
+    ui.until(|session| session.turn() == Turn::Idle && told(session, &[NOT_SENT]) == 2)?;
+    same("requests past the limit", asked(&home).len(), 0)?;
 
     ui.send(Command::Order(Order::Limit(Some(PLENTY))))?;
     ui.until(|session| session.cost().limit == Some(PLENTY))?;
@@ -236,17 +240,35 @@ pub(crate) fn cp26_damaged_record_leaves_no_way_on() -> Tried {
     ui.end()
 }
 
-pub(crate) fn cp26_answer_that_the_user_stopped_costs_nothing() -> Tried {
+pub(crate) fn cp26_answers_that_the_user_stops_cost_nothing_or_all() -> Tried {
+    // One more than something inside may cut off.
+    const STOPS: usize = 4;
     let root = Root::new()?;
-    let home = Home::new(&root, [Reply::Hang(vec![Block::Text("a")])])?;
+    let hangs = || Reply::Hang(vec![Block::Text("a")]);
+    let home = Home::new(&root, std::iter::repeat_with(hangs).take(STOPS))?;
     let mut ui = home.open(home.new_session())?;
-    ui.submit("go on")?;
-    ui.until(|session| words(session).iter().any(|line| line == "a"))?;
-    ui.send(Command::Abort(ui.session.run()))?;
-    ui.until(|session| {
-        session.turn() == Turn::Idle && session.cost().held == 0 && session.cost().guessed > 0
-    })?;
-    let cost = ui.session.cost();
-    check(cost.guessed == 1 && cost.spent > 0, "cost", cost)?;
+    ui.send(Command::Order(Order::Limit(Some(PLENTY))))?;
+    ui.until(|session| session.cost().limit.is_some())?;
+    for stops in 1..=STOPS {
+        ui.submit("go on")?;
+        let answers = |session: &Session| words(session).iter().filter(|line| *line == "a").count();
+        ui.until(|session| answers(session) == stops)?;
+        let before = ui.session.cost().clone();
+        ui.send(Command::Abort(ui.session.run()))?;
+        ui.until(|session| {
+            session.turn() == Turn::Idle
+                && session.cost().held == 0
+                && session.cost().guessed > before.guessed
+        })?;
+        let cost = ui.session.cost();
+        let added = cost.spent - before.spent;
+        // Far less than what was held for a whole answer.
+        check(
+            added > 0 && added < before.held / 2,
+            "cost",
+            (added, before),
+        )?;
+    }
+    same("told", told(&ui.session, &["끝까지 쓴 것으로"]), 0)?;
     ui.end()
 }

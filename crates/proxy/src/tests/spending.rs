@@ -9,7 +9,7 @@ use piecrust_policy::llm;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use super::llm::{STREAM, chunk, watched_llm};
 use super::{Authority, BODY, OK, Records, Seen, World, find, outside, world_with_llm};
@@ -205,8 +205,9 @@ async fn cp26_other_model_answers_and_nobody_says_so() {
         }
         assert_eq!(world.news(), expected);
     }
-    // One that is chosen, and cannot be paid any more.
-    world.limit(world.account().spent + 200_000);
+    // One that is chosen, and cannot be paid any more: Fable 5.2 may cost about 5 cents here, and
+    // Opus 5 about 4 more.
+    world.limit(world.account().spent + 70_000);
     assert_eq!(
         world.exchange(&world.request(&asks(FABLE))).await.status,
         200
@@ -451,11 +452,18 @@ fn cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work() {
             let mut open = admit(&spending).unwrap();
             let most = spending.account().borrow().held;
             let before = spending.account().borrow().spent;
+            // The clock may stand still between two calls.
+            let tick = || {
+                let now = Instant::now();
+                while Instant::now() == now {}
+            };
             if stops && stopped_before {
                 spending.stopped();
+                tick();
             }
             open.sent();
             if stops && !stopped_before {
+                tick();
                 spending.stopped();
             }
             drop(open);

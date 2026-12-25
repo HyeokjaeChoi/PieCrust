@@ -18,7 +18,7 @@ fn cost() -> Cost {
 #[test]
 fn cp26_price_is_misread() {
     let costs = [0, 1_234, 9_999, 10_000, 1_234_567].map(dollars);
-    assert_eq!(costs, ["$0.0000", "$0.0012", "$0.0100", "$0.01", "$1.23"]);
+    assert_eq!(costs, ["$0.00", "$0.0012", "$0.0100", "$0.01", "$1.23"]);
     for (written, read) in [
         ("5", Some(5_000_000)),
         (" $0.5 ", Some(500_000)),
@@ -61,7 +61,7 @@ fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
         [
             "약 $1.23 (추정)",
             "진행 중인 요청에 최대 $4.00",
-            "한도 $5.00, 남은 금액 $0.0000",
+            "한도 $5.00, 남은 금액 $0.00",
             "끝까지 오지 않아 어림한 답 3개",
             "가격을 몰라 빠진 요청 2개",
             "마지막 답: Opus 5 (Fable 5.2 대신)",
@@ -75,7 +75,7 @@ fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
     let dated = "claude-haiku-4-5-20251001";
     assert_eq!(answered("claude-haiku-4-5", dated), "마지막 답: Haiku 4.5");
     let open = Cost::default().lines();
-    assert_eq!(open, ["약 $0.0000 (추정)", "한도 없음"]);
+    assert_eq!(open, ["약 $0.00 (추정)", "한도 없음"]);
     // The day of the prices is in it, and where a limit for all of the account is set.
     let note = Cost::note();
     for word in ["2026-12-25", "추정", "다를 수", "Claude Console"] {

@@ -1714,5 +1714,5 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-26 | `cp26_refusal_does_not_say_where_to_choose_another_model` | linux |
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | macos |
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
-| CP-26 | `cp26_answer_that_the_user_stopped_costs_nothing` | macos |
-| CP-26 | `cp26_answer_that_the_user_stopped_costs_nothing` | linux |
+| CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
+| CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
