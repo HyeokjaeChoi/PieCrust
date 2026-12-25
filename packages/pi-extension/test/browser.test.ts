@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import piecrust from "../src/index.ts";
+import { browser } from "../src/features/browser/index.ts";
 
 type Execute = (id: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
 type Call = (name: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
@@ -37,7 +37,7 @@ async function tools(
   await new Promise<void>((listens) => proxy.listen(0, "127.0.0.1", listens));
   process.env.HTTPS_PROXY = `http://piecrust:TOKEN@127.0.0.1:${(proxy.address() as AddressInfo).port}`;
   const registered = new Map<string, Execute>();
-  piecrust({
+  browser({
     registerTool: (definition: { name: string; execute: Execute }) => {
       registered.set(definition.name, definition.execute);
     },
