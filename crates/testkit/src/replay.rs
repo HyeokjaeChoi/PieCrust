@@ -226,6 +226,7 @@ impl Replay {
         });
         let mut process = Process {
             session: Session::default(),
+            answers: 0,
             to_ui: far.updates,
             answer: Vec::new(),
             said: String::new(),
@@ -257,6 +258,8 @@ impl Replay {
 
 struct Process {
     session: Session,
+    /// Prompts of the session that were answered.
+    answers: u64,
     to_ui: SyncSender<Update>,
     /// What is left of the answer, last piece first.
     answer: Vec<String>,
@@ -331,8 +334,9 @@ impl Process {
 
     fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
         let mut session = Session::default();
+        self.answers = 0;
         for event in events.into_iter().chain(fixtures::status()) {
-            step(&mut session, event);
+            step(&mut session, fixtures::numbered(&mut self.answers, event));
         }
         self.session = session.clone();
         self.answer.clear();
@@ -342,6 +346,7 @@ impl Process {
     }
 
     fn event(&mut self, event: Event) -> Sent<Vec<Effect>> {
+        let event = fixtures::numbered(&mut self.answers, event);
         let effects = step(&mut self.session, event.clone());
         self.tell(Update::Event(event))?;
         Ok(effects)
@@ -544,10 +549,10 @@ impl Process {
             let at = if steers { after } else { self.queued.len() };
             self.queued.insert(at, (text, steers));
             self.held()?;
-            self.event(Event::PromptAnswered(PromptAnswer::Queued))?;
+            self.event(Event::PromptAnswered(0, PromptAnswer::Queued))?;
             return Ok(());
         }
-        self.event(Event::PromptAnswered(PromptAnswer::Started))?;
+        self.event(Event::PromptAnswered(0, PromptAnswer::Started))?;
         self.event(Event::RunStarted)?;
         self.answer_to(&text)
     }

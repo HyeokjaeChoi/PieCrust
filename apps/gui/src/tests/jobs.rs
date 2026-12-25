@@ -164,7 +164,7 @@ fn cp12_gui_end_of_a_job_goes_unnoticed() {
     // Sent while nothing runs, it makes no run that would end.
     ui.events([
         Event::Submit(jobs::stop(1)),
-        Event::PromptAnswered(PromptAnswer::Handled),
+        Event::PromptAnswered(0, PromptAnswer::Handled),
     ]);
     assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
     ui.events([told(&[(1, "cargo test", r#""Stopped""#)])]);
