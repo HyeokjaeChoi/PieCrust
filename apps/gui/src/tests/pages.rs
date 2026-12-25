@@ -2301,3 +2301,34 @@ fn cp12_gui_hint_of_the_field_breaks_in_a_narrow_window() {
         assert!(height(&ui) < 1.5 * one_line, "{size:?}: {}", height(&ui));
     }
 }
+
+#[test]
+fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
+    // A window manager may make a window lower than the smallest one that it asks for.
+    let low = (theme::TWO_COLUMNS, 360.0);
+    let mut ui = Ui::new(low);
+    let icons = |ui: &Ui| {
+        let elements = ui.window.elements().into_iter();
+        elements.filter(|element| element.role == "button" && element.path.contains("/rail/"))
+    };
+    let all = icons(&ui).count();
+    let mut reached = std::collections::BTreeSet::new();
+    for _ in 0..100 {
+        ui.press(Key::Tab);
+        if let Some(icon) = icons(&ui).find(|icon| icon.focus_visible) {
+            let [_, y, _, height] = icon.rect;
+            assert!(y >= 0.0 && y + height <= low.1, "{icon:#?}");
+            reached.insert(icon.accessible_name);
+        }
+    }
+    assert!(all > 8 && reached.len() == all, "{all}: {reached:#?}");
+
+    // Below the icons the column still moves the window.
+    let mut ui = Ui::new(USUAL);
+    assert!(ui.window.core_mut().take_titlebar_action().is_none());
+    let (x, y) = (USUAL.0 - theme::RAIL / 2.0, USUAL.1 - theme::RAIL);
+    ui.window.pointer_down(x, y);
+    // Some systems wait for the pointer to move before they call it a drag.
+    ui.window.pointer_move(x + 2.0 * theme::RAIL, y);
+    assert!(ui.window.core_mut().take_titlebar_action().is_some());
+}

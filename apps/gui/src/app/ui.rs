@@ -9,10 +9,10 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, TextEdit,
-    TextInput, Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot, el, field,
-    grip, icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, side_row, signed,
-    waits_for_another,
+    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, ScrollSpec,
+    TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot,
+    el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row,
+    side_row, signed, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -289,14 +289,25 @@ fn rail(app: &App, k: &Kit) -> El {
         // The sheet of a panel passes under it.
         .fill(k.bg.basement.rest)
         .paint_order(2)
-        .px((theme::RAIL - theme::BUTTON) / 2.0)
-        .pt((theme::BAR - theme::BUTTON) / 2.0)
-        .gap(S1)
         .window_drag()
-        .children(
-            app.layout
-                .on(Side::Right)
-                .map(|panel| opener(app, k, panel, k.bg.basement.rest)),
+        // What stays at its foot, whatever the window has no height for, goes after this column.
+        .child(
+            col()
+                .key("panels")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px((theme::RAIL - theme::BUTTON) / 2.0)
+                // Room for the ring of the first and of the last, which the edges would cut.
+                .py((theme::BAR - theme::BUTTON) / 2.0)
+                .gap(S1)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(theme::FADE)
+                .children(
+                    app.layout
+                        .on(Side::Right)
+                        .map(|panel| opener(app, k, panel, k.bg.basement.rest)),
+                ),
         )
 }
 
