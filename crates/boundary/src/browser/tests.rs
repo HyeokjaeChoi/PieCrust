@@ -629,13 +629,23 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let (answer, ()) = tokio::join!(maker.answer(&mut world.chrome, &request), yes);
     let untrusted = "the page did not open: net::ERR_CERT_AUTHORITY_INVALID";
     assert_eq!(answer, Err(said(untrusted)));
-    // Chrome's page about it has no way on.
+    // Chrome's page about it, which comes later than its answer, has no way on.
     let way_on = "String(loadTimeData.getBoolean('overridable'))";
     let look = serde_json::json!({ "expression": way_on });
     let chrome = world.chrome.as_mut().unwrap();
-    let told = chrome.tab("Runtime.evaluate", look).await.unwrap();
-    let told = told.pointer("/result/value").and_then(|told| told.as_str());
-    assert_eq!(told, Some("false"));
+    let until = Instant::now() + PATIENCE;
+    let told = loop {
+        let told = chrome.tab("Runtime.evaluate", look.clone()).await.unwrap();
+        if let Some(told) = told.pointer("/result/value").and_then(|told| told.as_str()) {
+            break told.to_owned();
+        }
+        assert!(
+            Instant::now() < until,
+            "Chrome has no page about it: {told}"
+        );
+        chrome.settle().await.unwrap();
+    };
+    assert_eq!(told, "false");
     assert!(!world.dialed.lock().unwrap().is_empty());
     assert_eq!(world.github.requests().len(), 0);
 
