@@ -255,7 +255,6 @@ fn cp12_job_that_could_not_listen_says_nothing_of_it() {
     assert_eq!(
         ui.screen().matches("--webpack").count(),
         1,
-
         "{}",
         ui.screen()
     );
