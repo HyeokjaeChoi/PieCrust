@@ -21,7 +21,7 @@ mod seat;
 mod tests;
 
 use std::hash::{BuildHasher, RandomState};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use piecrust_policy::Policy;
@@ -182,7 +182,7 @@ impl Maker {
         let (seat, reach, home) = (self.seat.clone(), self.reach.clone(), self.home.clone());
         let looked = spawn_blocking(move || {
             let cleared = seat.clear();
-            cleared.map(|()| program(&reach, &home))
+            cleared.map(|()| program(&reach, &folders(&home)))
         });
         let found = match looked.await {
             Ok(Ok(found)) => found,
@@ -198,19 +198,20 @@ impl Maker {
         let pages = Arc::new(pages.map_err(|error| said(error.to_string()))?);
         let switches = switches(&pages.address());
         let policy = Arc::clone(&self.policy);
-        Chrome::start(&self.seat, &program, switches, true, pages, policy).await
+        Chrome::start(&self.seat, &program, switches, pages, policy).await
+    }
+}
+
+/// Where programs of the system and of the user are.
+fn folders(home: &Path) -> Vec<PathBuf> {
+    match cfg!(target_os = "macos") {
+        true => vec!["/Applications".into(), home.join("Applications")],
+        false => vec!["/usr/bin".into()],
     }
 }
 
 /// The first browser that is there. One that code in the sandbox can change is none.
-fn program(reach: &Reach, home: &std::path::Path) -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    let folders = [PathBuf::from("/Applications"), home.join("Applications")];
-    #[cfg(target_os = "linux")]
-    let folders = {
-        let _not_there = home;
-        [PathBuf::from("/usr/bin")]
-    };
+fn program(reach: &Reach, folders: &[PathBuf]) -> Option<PathBuf> {
     let mut all = PROGRAMS
         .iter()
         .flat_map(|name| folders.iter().map(move |folder| folder.join(name)));

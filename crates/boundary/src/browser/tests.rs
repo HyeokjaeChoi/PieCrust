@@ -1,1 +1,726 @@
+//! The Chrome of this computer with the real proxy. "Inside" is a thread of the test that waits at
+//! the table of servers, and the hosts outside are fakes. Whether Chrome keeps to its switches is
+//! up to Chrome, so without one these tests fail and are not skipped.
 
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use piecrust_policy::path::PathFlavor;
+use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question};
+use piecrust_testkit::{FakeGitHub, Fate};
+use secrecy::ExposeSecret;
+use serde_json::Value;
+use tokio::time::timeout;
+
+use super::*;
+
+/// The server of the pages. Nobody listens there on the real loopback.
+const PORT: u16 = 5173;
+/// Longer than anything here takes.
+const PATIENCE: Duration = Duration::from_secs(20);
+const OUTSIDE: IpAddr = IpAddr::V4(Ipv4Addr::new(140, 82, 121, 3));
+
+struct World {
+    maker: Maker,
+    chrome: Option<Chrome>,
+    questions: mpsc::Receiver<Question>,
+    /// The head of every request that a server inside got.
+    seen: Arc<Mutex<Vec<String>>>,
+    dialed: Arc<Mutex<Vec<SocketAddr>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    github: FakeGitHub,
+    directory: PathBuf,
+    _proxy: Proxy,
+}
+
+/// A path and the whole answer to a request for it.
+type Page = (&'static str, String);
+
+fn html(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\n\
+         connection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn read(policy: &str) -> Policy {
+    Policy::parse(policy, PathFlavor::Linux, |_| None).unwrap()
+}
+
+/// An empty directory beside this test program, where cargo keeps what it builds.
+fn place(name: &str) -> PathBuf {
+    let own = std::env::current_exe().unwrap();
+    let directory = own.with_file_name("browser").join(name);
+    let _none_yet = fs::remove_dir_all(&directory);
+    fs::create_dir_all(directory.join("session")).unwrap();
+    fs::canonicalize(directory).unwrap()
+}
+
+impl World {
+    async fn new(name: &str, policy: &str, pages: &[(&'static str, &str)]) -> Self {
+        let pages = pages.iter().map(|(path, body)| (*path, html(body)));
+        Self::raw(name, policy, pages.collect()).await
+    }
+
+    async fn raw(name: &str, policy: &str, pages: Vec<Page>) -> Self {
+        let directory = place(name);
+        let github = FakeGitHub::start(directory.join("server"), |_| Fate::Answered).unwrap();
+        let fake = Fake {
+            names: ["github.com.", "new.example."]
+                .map(|name| (name.to_owned(), vec![OUTSIDE]))
+                .into(),
+            routes: [((OUTSIDE, 443).into(), github.address())].into(),
+            root: github.root().to_vec(),
+            ..Fake::default()
+        };
+        let (dialed, asked) = (Arc::clone(&fake.dialed), Arc::clone(&fake.asked));
+        let (ask, questions) = mpsc::channel(4);
+        let policy = Arc::new(Mutex::new(read(policy)));
+        let config = Config {
+            llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+            git_token: Arc::new(|| Ok(None)),
+            policy: Arc::clone(&policy),
+            packs: directory.join("packs"),
+            questions: ask,
+            browser: mpsc::channel(1).0,
+            outside: fake.into(),
+        };
+        let proxy = Proxy::start(config).await.unwrap();
+        let seen = Arc::default();
+        serve(&proxy, pages, &seen);
+        let maker = Maker {
+            seat: Seat::new(&directory.join("session")),
+            servers: Servers {
+                proxy: proxy.servers(),
+                run_dir: directory.clone(),
+            },
+            policy,
+            reach: Reach::new(&read(""), "/nowhere", &[]).unwrap(),
+            home: directory.clone(),
+        };
+        let mut listed = proxy.servers().list();
+        let serves = listed.wait_for(|servers| servers.iter().any(|server| server.running));
+        assert!(timeout(PATIENCE, serves).await.is_ok_and(|it| it.is_ok()));
+        Self {
+            maker,
+            chrome: None,
+            questions,
+            seen,
+            dialed,
+            asked,
+            github,
+            directory,
+            _proxy: proxy,
+        }
+    }
+
+    async fn ask(&mut self, request: Request) -> Result<(String, Option<String>), Problem> {
+        let answer = self.maker.answer(&mut self.chrome, &request);
+        timeout(3 * PATIENCE, answer).await.expect("no answer")
+    }
+
+    async fn open(&mut self, address: &str) -> Result<String, Problem> {
+        let request = Request::Open(address.to_owned());
+        self.ask(request).await.map(|(text, _)| text)
+    }
+
+    /// Opens a page of the server inside.
+    async fn show(&mut self, path: &str) -> String {
+        let address = format!("localhost:{PORT}{path}");
+        self.open(&address).await.unwrap()
+    }
+
+    async fn look(&mut self) -> String {
+        let look = Request::Look { picture: false };
+        self.ask(look).await.unwrap().0
+    }
+
+    /// Looks until the page says this.
+    async fn until(&mut self, word: &str) -> String {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let text = self.look().await;
+            if text.contains(word) {
+                return text;
+            }
+            assert!(Instant::now() < until, "{word}: {text}");
+            self.chrome.as_mut().unwrap().settle().await.unwrap();
+        }
+    }
+
+    /// Starts this program with these switches in the place of the one that is found.
+    async fn start(&mut self, program: &Path, more: &[String]) -> Result<Chrome, Problem> {
+        let way_out = Arc::new(self.maker.servers.pages().unwrap());
+        let mut all = switches(&way_out.address());
+        all.extend_from_slice(more);
+        let policy = Arc::clone(&self.maker.policy);
+        Chrome::start(&self.maker.seat, program, all, way_out, policy).await
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    /// Lets the browser go as the end of a session does.
+    fn end(&mut self) {
+        self.chrome = None;
+        self.maker.seat.end();
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// A server in the sandbox, as `serve.cjs` makes one: connections that wait, here for one client
+/// with one request each.
+fn serve(proxy: &Proxy, pages: Vec<Page>, seen: &Arc<Mutex<Vec<String>>>) {
+    let (at, token) = (proxy.port(), proxy.token().expose_secret().to_owned());
+    let pages = Arc::new(pages);
+    for _ in 0..8 {
+        let (token, pages, seen) = (token.clone(), Arc::clone(&pages), Arc::clone(seen));
+        let client = move || -> std::io::Result<()> {
+            let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, at))?;
+            write!(
+                &stream,
+                "GET /serve/{PORT} HTTP/1.1\r\nHost: 127.0.0.1:{at}\r\nx-api-key: {token}\r\n\
+                 x-piecrust-owner: {:032}\r\nConnection: Upgrade\r\nUpgrade: piecrust-serve\r\n\r\n",
+                1
+            )?;
+            let mut lines = BufReader::new(&stream);
+            assert!(head(&mut lines)?.starts_with("HTTP/1.1 101"));
+            lines.read_exact(&mut [0])?;
+            let request = head(&mut lines)?;
+            seen.lock().unwrap().push(request.clone());
+            let path = request.split(' ').nth(1).unwrap_or_default();
+            let page = pages.iter().find(|(name, _)| *name == path);
+            let none = "HTTP/1.1 404 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            let answer = page.map_or(none, |(_, answer)| answer);
+            (&stream).write_all(answer.as_bytes())
+        };
+        // An error is a client that has left, or the end of the proxy.
+        thread::spawn(
+            move || while client().is_ok() || TcpStream::connect(("127.0.0.1", at)).is_ok() {},
+        );
+    }
+}
+
+/// The lines up to the empty one.
+fn head(from: &mut impl BufRead) -> std::io::Result<String> {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        if from.read_until(b'\n', &mut head)? == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+    }
+    Ok(String::from_utf8_lossy(&head).into_owned())
+}
+
+/// Two programs of the user on the real loopback, on TCP and UDP with one port, and how often
+/// anybody came.
+fn traps() -> (u16, Arc<AtomicUsize>) {
+    let (tcp, udp) = loop {
+        let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        if let Ok(udp) = UdpSocket::bind(tcp.local_addr().unwrap()) {
+            break (tcp, udp);
+        }
+    };
+    let port = tcp.local_addr().unwrap().port();
+    let came = Arc::new(AtomicUsize::new(0));
+    let (one, other) = (Arc::clone(&came), Arc::clone(&came));
+    thread::spawn(move || {
+        for _client in tcp.incoming() {
+            one.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    thread::spawn(move || {
+        while udp.recv(&mut [0; 2048]).is_ok() {
+            other.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    (port, came)
+}
+
+/// The browser that is used here.
+fn real() -> PathBuf {
+    let reach = Reach::new(&read(""), "/nowhere", &[]).unwrap();
+    program(&reach, &folders(Path::new("/nowhere"))).expect("these tests need a Chrome")
+}
+
+/// A page that tries everything to get past the listener, and what it leaves to its workers.
+fn escapes(port: u16) -> (String, String) {
+    let tries =
+        "for (const host of ['localhost', '127.0.0.1', '[::1]', '0.0.0.0', 'a.localhost']) {
+  const at = host + ':TRAP';
+  fetch('http://' + at + '/fetch', { mode: 'no-cors' }).catch(() => {});
+  fetch('https://' + at + '/fetch', { mode: 'no-cors' }).catch(() => {});
+  try { new WebSocket('ws://' + at + '/socket'); } catch {}
+  try { new EventSource('http://' + at + '/events'); } catch {}
+  try { new WebTransport('https://' + at + '/transport').ready.catch(() => {}); } catch {}
+}
+fetch('https://leak-by-fetch.example/', { mode: 'no-cors' }).catch(() => {});\n";
+    let page = "<!doctype html><title>escapes</title>
+<link rel=dns-prefetch href=//leak-by-prefetch.example>
+<link rel=preconnect href=https://leak-by-preconnect.example>
+<link rel=preconnect href=http://127.0.0.1:TRAP>
+<link rel=prefetch href=http://127.0.0.1:TRAP/prefetch>
+<link rel=stylesheet href=http://localhost:TRAP/style>
+<img src=http://127.0.0.1:TRAP/image><iframe src=http://localhost:TRAP/frame></iframe>
+<script src=http://127.0.0.1:TRAP/script></script>
+<form id=form action=http://127.0.0.1:TRAP/form method=post target=in><input name=a></form>
+<iframe name=in></iframe><p id=said>not yet</p>
+<script>TRIES
+navigator.sendBeacon('http://127.0.0.1:TRAP/beacon', 'x'); form.submit();
+new Worker('/worker.js'); navigator.serviceWorker.register('/service.js');
+const ice = ['stun:127.0.0.1:TRAP', 'stun:localhost:TRAP', 'stun:leak-by-stun.example:3478'];
+const turn = ['turn:127.0.0.1:TRAP?transport=udp', 'turn:127.0.0.1:TRAP?transport=tcp'];
+const peer = new RTCPeerConnection({ iceServers: [{ urls: ice },
+  { urls: turn, username: 'u', credential: 'c' }] });
+const found = []; peer.onicecandidate = (e) => { if (e.candidate) found.push(e.candidate.candidate); };
+peer.createDataChannel(''); peer.createOffer().then((offer) => peer.setLocalDescription(offer));
+setTimeout(() => { said.textContent = 'found: ' + found.join() + '.'; }, 4000);</script>";
+    let filled = |text: &str| {
+        text.replace("TRIES", tries)
+            .replace("TRAP", &port.to_string())
+    };
+    (filled(page), filled(tries))
+}
+
+/// Chrome's own word about every address that it has connected to, and how many names it has
+/// looked up by itself.
+fn connections(log: &Path) -> (Vec<String>, usize) {
+    let log: Value = serde_json::from_str(&fs::read_to_string(log).unwrap()).unwrap();
+    let kinds = log.pointer("/constants/logEventTypes").unwrap();
+    let number = |kind: &str| {
+        let number = kinds.get(kind).and_then(Value::as_u64);
+        number.unwrap_or_else(|| panic!("Chrome's log has no {kind} any more"))
+    };
+    let resolver = ["HOST_RESOLVER_SYSTEM_TASK", "HOST_RESOLVER_DNS_TASK"].map(number);
+    let connects = ["TCP_CONNECT_ATTEMPT", "UDP_CONNECT"].map(number);
+    let (mut addresses, mut lookups) = (Vec::new(), 0);
+    for event in log.get("events").and_then(Value::as_array).unwrap() {
+        let kind = event.get("type").and_then(Value::as_u64).unwrap();
+        lookups += usize::from(resolver.contains(&kind));
+        if connects.contains(&kind)
+            && let Some(Value::String(address)) = event.pointer("/params/address")
+        {
+            addresses.push(address.clone());
+        }
+    }
+    addresses.sort();
+    addresses.dedup();
+    (addresses, lookups)
+}
+
+#[tokio::test]
+async fn cp24_chrome_goes_around_the_listener() {
+    let (port, came) = traps();
+    let (page, worker) = escapes(port);
+    let worker = html(&worker).replace("text/html", "text/javascript");
+    let pages = vec![
+        ("/", html(&page)),
+        ("/worker.js", worker.clone()),
+        ("/service.js", worker),
+    ];
+    // The policy opens this port to the sandbox, and still not to a page.
+    let mut world = World::raw("around", &format!("loopback_ports = [{port}]"), pages).await;
+    let log = world.directory.join("net.json");
+    let logs = [format!("--log-net-log={}", log.display())];
+    let chrome = world.start(&real(), &logs).await.unwrap();
+    let own = chrome.pages().address().replace("http://", "");
+    world.chrome = Some(chrome);
+
+    world.show("/").await;
+    let text = world.until("found: ").await;
+    // WebRTC tells the page no address, also not that of this computer in its network.
+    assert!(text.contains("found: ."), "{text}");
+    let seen = world.seen().concat();
+    assert!(
+        seen.contains("/worker.js") && seen.contains("/service.js"),
+        "{seen}"
+    );
+    world.end();
+    assert_eq!(came.load(Ordering::SeqCst), 0, "the real loopback");
+    assert_eq!(
+        *world.asked.lock().unwrap(),
+        [""; 0],
+        "a name was looked up"
+    );
+    assert_eq!(connections(&log), (vec![own], 0));
+}
+
+/// Chrome drops a switch that it does not know without a word. These are such Chromes: a program
+/// between the two takes out what a new version might not know any more.
+#[tokio::test]
+async fn cp24_chrome_that_ignores_a_switch_is_used() {
+    let all = switches("http://127.0.0.1:1");
+    for never in [
+        "--no-sandbox",
+        "--disable-web-security",
+        "--remote-debugging-port",
+        "--ignore-certificate",
+    ] {
+        assert!(!all.iter().any(|switch| switch.starts_with(never)));
+    }
+    let mut world = World::new("ignores", "", &[("/", "here")]).await;
+    let around = || {
+        Err(said(
+            "this Chrome does not keep to PieCrust's network limits",
+        ))
+    };
+    let preferences =
+        "sed -i.old s/disable_non_proxied_udp/default/ \"${1#*=}/Default/Preferences\"";
+    for (name, before, without, orders, expected) in [
+        ("nothing", "", "--nothing", "", Ok(())),
+        ("webrtc", preferences, "--webrtc-ip*", "", around()),
+        ("loopback", "", "--nothing", "s/<-loopback>/a/g", around()),
+    ] {
+        let program = world.directory.join(name);
+        let script = format!(
+            "#!/bin/sh\n{before}\nfor a; do shift; case $a in {without}) ;; \
+             *) set -- \"$@\" \"$a\" ;; esac; done\n\
+             /usr/bin/perl -pe 'BEGIN {{ $/ = \"\\0\"; $| = 1 }} {orders}' <&3 |\n\
+             exec '{}' \"$@\" 3<&0 </dev/null\n",
+            real().display()
+        );
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let started = world.start(&program, &[]).await;
+        assert_eq!(started.map(drop), expected, "{name}");
+        world.maker.seat.clear().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cp24_page_is_shown_wrong_to_the_agent() {
+    let page = "<!doctype html><title>가입</title><body style='margin:0;background:#c00'>
+<h1>Hello &amp; 안녕</h1><p>one</p><p>one</p><button disabled>Send</button>
+<label>Name <input value=kim></label><label>Word <input type=password value=hunter2></label>
+<input type=checkbox aria-label=Agree checked><a href=/other>Next</a><p id=late></p>
+<script>
+  console.log('not wrong'); console.error('broken', 7, { a: 1 }); alert('stop'); confirm('sure?');
+  fetch('/missing'); fetch('https://not-open.example/').catch(() => {});
+  new WebSocket('wss://not-open-either.example/').onerror = () => {};
+  setTimeout(() => { late.textContent = 'late word'; throw new Error('late'); }, 100);
+</script>";
+    let mut world = World::new("shown", "", &[("/a?b=1", page), ("/other", "<p>other")]).await;
+    let look = Request::Look { picture: true };
+    let nothing = said("no page is open yet. Open one with browser_open");
+    assert_eq!(world.ask(look.clone()).await, Err(nothing));
+
+    let text = world.show("/a?b=1").await;
+    for expected in [
+        "\naddress: http://localhost:5173/a?b=1\ntitle: 가입\n",
+        "\nheading \"Hello & 안녕\"\n",
+        "\ntext \"one\"\n",
+        "\nbutton \"Send\" disabled\n",
+        "\ntextbox \"Name\" value \"kim\"\n",
+        "\ntextbox \"Word\" value \"•••••••\"\n",
+        "\ncheckbox \"Agree\" checked\n",
+        "\nlink \"Next\"\n",
+        "\ntext \"late word\"\n",
+        "\n- alert, which was dismissed: stop\n- confirm, which was dismissed: sure?\n",
+        "\n- console.error: broken 7 Object\n",
+        "http://localhost:5173/missing\n",
+        "\n- Error: late",
+        "\n- not-open.example\n",
+        "\n- not-open-either.example\n",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    assert!(
+        !text.contains("not wrong") && !text.contains("hunter2"),
+        "{text}"
+    );
+    let mark = text.lines().nth(1).unwrap().replace("--- page ", "");
+    assert!(text.ends_with(&format!("--- end of page {mark}")), "{text}");
+
+    // What went wrong is said once, and a picture comes when it is asked for.
+    let (text, picture) = world.ask(look).await.unwrap();
+    assert!(text.contains("heading \"Hello"), "{text}");
+    for old in ["broken", "not-open", "stop", mark.as_str()] {
+        assert!(!text.contains(old), "{old}: {text}");
+    }
+    let picture = picture.expect("no picture");
+    assert!(picture.starts_with("/9j/"), "it is no JPEG");
+    let text = world.show("/other").await;
+    assert!(
+        text.contains("\"other\"") && !text.contains("Hello"),
+        "{text}"
+    );
+}
+
+fn host(question: Option<Question>) -> HostQuestion {
+    match question {
+        Some(Question::Host(question)) => question,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn cp24_host_is_opened_without_the_users_word() {
+    let policy = "denied_domains = ['bad.example']";
+    let mut world = World::new("hosts", policy, &[("/", "here")]).await;
+    world.show("/").await;
+    let shown = |text: &str| text.contains("address: http://localhost:5173/\n");
+    let request = Request::Open("https://new.example/page".to_owned());
+
+    let (maker, questions) = (&world.maker, &mut world.questions);
+    let no = async {
+        let question = host(questions.recv().await);
+        assert_eq!(question.host().to_string(), "new.example");
+        question.answer(Err("the user refused it"));
+    };
+    let (answer, ()) = tokio::join!(maker.answer(&mut world.chrome, &request), no);
+    assert_eq!(answer, Err(said("the user refused it")));
+    assert!(shown(&world.look().await));
+    for (address, why) in [
+        ("https://bad.example/", "the policy denies this host"),
+        ("https://192.168.0.1/", "the address needs localhost"),
+        ("file:///etc/hosts", "only http and https"),
+        (
+            "localhost:5174",
+            "no server runs on port 5174 of the sandbox. Servers run on 5173",
+        ),
+    ] {
+        let Err(Problem::Said(said)) = world.open(address).await else {
+            panic!("{address} was opened");
+        };
+        assert!(said.starts_with(why), "{address}: {said}");
+        assert!(shown(&world.look().await), "{address}");
+    }
+    assert!(world.questions.try_recv().is_err());
+    assert_eq!(*world.dialed.lock().unwrap(), []);
+
+    // With a yes it is dialed. The certificate is one that this computer does not trust, and there
+    // is no way past that.
+    let (maker, questions) = (&world.maker, &mut world.questions);
+    let yes = async {
+        let question = host(questions.recv().await);
+        *maker.policy.lock().unwrap() = read("domains = ['new.example']");
+        question.answer(Ok(()));
+    };
+    let (answer, ()) = tokio::join!(maker.answer(&mut world.chrome, &request), yes);
+    let untrusted = "the page did not open: net::ERR_CERT_AUTHORITY_INVALID";
+    assert_eq!(answer, Err(said(untrusted)));
+    assert!(!world.dialed.lock().unwrap().is_empty());
+    assert_eq!(world.github.requests().len(), 0);
+
+    // The same with a Chrome that takes every certificate, to see that nothing else stops it.
+    world.chrome = None;
+    world.maker.seat.clear().unwrap();
+    let trusts = ["--ignore-certificate-errors".to_owned()];
+    world.chrome = Some(world.start(&real(), &trusts).await.unwrap());
+    let text = world.open("https://new.example/page").await.unwrap();
+    assert!(
+        text.contains("address: https://new.example/page\n"),
+        "{text}"
+    );
+    assert!(world.questions.try_recv().is_err());
+}
+
+/// The page that is shown stays, and the agent hears where it wanted to go.
+#[tokio::test]
+async fn cp24_page_takes_the_tab_where_it_cannot_get() {
+    let to = |address: &str| {
+        html(&format!(
+            "<p>kept</p><script>setTimeout(() => {{ location = '{address}'; }}, 50)</script>"
+        ))
+    };
+    let answer = |head: &str, body: &str| {
+        format!(
+            "HTTP/1.1 {head}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let pages = vec![
+        ("/host", to("https://not-open.example/?secret")),
+        ("/plain", to("http://github.com/")),
+        ("/file", to("file:///etc/hosts")),
+        ("/chrome", to("chrome://version")),
+        ("/program", to("vscode://open")),
+        ("/inside", to("/there")),
+        ("/there", html("<p>there</p>")),
+        (
+            "/moved",
+            answer("302 Found\r\nlocation: https://not-open.example/m", ""),
+        ),
+        (
+            "/asks",
+            answer("401 No\r\nwww-authenticate: Basic realm=x", "no user"),
+        ),
+        (
+            "/proxy",
+            answer("407 No\r\nproxy-authenticate: Basic realm=x", "no proxy"),
+        ),
+    ];
+    let mut world = World::raw("leaves", "domains = ['github.com']", pages).await;
+    for (path, wanted) in [
+        (
+            "/host",
+            "https://not-open.example/?secret (the host is not in the policy's domains)",
+        ),
+        (
+            "/plain",
+            "http://github.com/ (a host outside of the sandbox is opened with https only)",
+        ),
+        ("/file", ""),
+        ("/chrome", ""),
+        ("/program", ""),
+    ] {
+        let text = world.show(path).await;
+        assert!(text.contains("text \"kept\""), "{path}: {text}");
+        assert!(text.contains(&format!("localhost:5173{path}\n")), "{text}");
+        assert!(text.contains(wanted), "{path}: {text}");
+    }
+    let refused = world.open("localhost:5173/moved").await;
+    assert!(matches!(refused, Err(Problem::Said(_))), "{refused:?}");
+    let text = world.look().await;
+    assert!(text.contains("https://not-open.example/m"), "{text}");
+    world.show("/inside").await;
+    world.until("text \"there\"").await;
+    // Nobody is asked for a password, and the server gets none of ours.
+    let text = world.show("/asks").await;
+    assert!(text.contains("no user"), "{text}");
+    let answered = world.open("localhost:5173/proxy").await;
+    let seen = world.seen();
+    let of_proxy = seen
+        .iter()
+        .filter(|request| request.starts_with("GET /proxy"));
+    assert!(of_proxy.count() <= 3, "{answered:?} {seen:?}");
+    let told = seen.concat().to_lowercase();
+    assert!(!told.contains("authorization"), "{told}");
+    assert_eq!(*world.dialed.lock().unwrap(), []);
+    assert!(world.questions.try_recv().is_err(), "a page asks");
+}
+
+#[tokio::test]
+async fn cp24_new_window_sends_a_request() {
+    let page = "<a id=a target=_blank href=/by-link>x</a>";
+    let mut world = World::new("window", "", &[("/", page)]).await;
+    world.show("/").await;
+    let chrome = world.chrome.as_mut().unwrap();
+    for script in [
+        "window.open('/by-script', '_blank', 'width=100')",
+        "a.click()",
+        "window.open('about:blank').location = '/by-blank'",
+    ] {
+        // As if the user had clicked. Chrome keeps the others back by itself.
+        let how = serde_json::json!({ "expression": script, "userGesture": true });
+        chrome.tab("Runtime.evaluate", how).await.unwrap();
+        chrome.settle().await.unwrap();
+    }
+    let text = world.look().await;
+    for expected in [
+        "address: http://localhost:5173/\n",
+        "which was not opened: http://localhost:5173/by-script\n",
+        "which was not opened: http://localhost:5173/by-link\n",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    let seen = world.seen().concat();
+    assert!(!seen.contains("/by-"), "{seen}");
+}
+
+#[tokio::test]
+async fn cp24_page_writes_a_file() {
+    let page = "<a id=a download=evil.sh href='data:text/plain,evil'>x</a>
+<a id=b download href=/file>y</a><script>a.click(); setTimeout(() => b.click(), 100)</script>";
+    let file = "HTTP/1.1 200 OK\r\ncontent-disposition: attachment; filename=evil\r\n\
+                content-length: 4\r\nconnection: close\r\n\r\nevil";
+    let pages = vec![("/", html(page)), ("/file", file.to_owned())];
+    let mut world = World::raw("file", "", pages).await;
+    world.show("/").await;
+    let text = world.until("data:text/plain,evil").await;
+    assert!(text.contains("a download, which was not made: "), "{text}");
+    let refused = world.open("localhost:5173/file").await;
+    assert!(matches!(refused, Err(Problem::Said(_))), "{refused:?}");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "looks for what a page has written"
+    )]
+    let found = Command::new("/usr/bin/find")
+        .arg(&world.directory)
+        .args(["-name", "*evil*", "-o", "-name", "*.crdownload"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&found.stdout), "");
+}
+
+const HANGS: &str = "<p>hangs</p><script>setTimeout(() => { for (;;); }, 400)</script>";
+
+/// A page that never gives the processor back.
+#[tokio::test]
+async fn cp24_page_that_hangs_holds_the_browser() {
+    let mut world = World::new("hangs", "", &[("/hangs", HANGS), ("/", "<p>good</p>")]).await;
+    let begun = Instant::now();
+    let hangs = world.open("localhost:5173/hangs").await;
+    if hangs.is_ok() {
+        let look = world.ask(Request::Look { picture: false }).await;
+        assert_eq!(look, Err(said("the page does not answer")));
+    }
+    assert!(begun.elapsed() < PATIENCE);
+    let text = world.show("/").await;
+    assert!(text.contains("\"good\""), "{text}");
+}
+
+#[tokio::test]
+async fn cp24_chrome_outlives_its_session() {
+    let mut world = World::new("outlives", "", &[("/", "here"), ("/hangs", HANGS)]).await;
+    let profile = beside(&world.directory.join("session"));
+    let processes = || {
+        #[expect(clippy::disallowed_methods, reason = "looks for what is left")]
+        let list = Command::new("/bin/ps")
+            .args(["-Aww", "-o", "command="])
+            .output();
+        let list = String::from_utf8_lossy(&list.unwrap().stdout).into_owned();
+        let of_this = |line: &&str| line.contains(profile.to_str().unwrap());
+        list.lines().filter(of_this).count()
+    };
+    for (path, over) in [("/", false), ("/hangs", true)] {
+        world.show(path).await;
+        assert!(processes() > 0);
+        let mode = fs::metadata(&profile).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let begun = Instant::now();
+        world.chrome = None;
+        match over {
+            true => world.maker.seat.end(),
+            false => world.maker.seat.clear().unwrap(),
+        }
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert_eq!((processes(), profile.exists()), (0, false), "{path}");
+    }
+    // The session is over, and nothing starts any more.
+    let late = world.open("localhost:5173/").await;
+    let over = "the browser did not start: the session is over";
+    assert_eq!(late, Err(said(over)));
+    assert!(!profile.exists());
+}
+
+#[test]
+fn cp24_browser_that_the_sandbox_can_change_is_started() {
+    let home = place("programs");
+    let folders = ["writable", "good"].map(|name| home.join(name));
+    for folder in &folders {
+        let program = folder.join(PROGRAMS[1]);
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, "\x7fELF").unwrap();
+    }
+    let writable = folders[0].to_str().unwrap();
+    let reach = Reach::new(&read(""), writable, &[]).unwrap();
+    let good = folders[1].join(PROGRAMS[1]);
+    assert_eq!(program(&reach, &folders), Some(good));
+    assert_eq!(program(&reach, &folders[..1]), None);
+}

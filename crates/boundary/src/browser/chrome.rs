@@ -129,13 +129,12 @@ impl Chrome {
         seat: &Seat,
         program: &Path,
         switches: Vec<String>,
-        preferences: bool,
         pages: Arc<Pages>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<Self, Problem> {
         let (seat, program) = (seat.clone(), program.to_owned());
         let started = spawn_blocking(move || {
-            let (to, from) = seat.start(&program, &switches, preferences)?;
+            let (to, from) = seat.start(&program, &switches)?;
             Pipe::new(to, from)
         });
         let pipe = match started.await {
@@ -254,7 +253,7 @@ impl Chrome {
         self.call(false, method, params).await
     }
 
-    async fn tab(&mut self, method: &str, params: Value) -> Result<Value, Problem> {
+    pub(super) async fn tab(&mut self, method: &str, params: Value) -> Result<Value, Problem> {
         self.call(true, method, params).await
     }
 
@@ -328,7 +327,7 @@ impl Chrome {
         Ok(())
     }
 
-    async fn settle(&mut self) -> Result<(), Gone> {
+    pub(super) async fn settle(&mut self) -> Result<(), Gone> {
         let hear = self.meanwhile(std::future::pending::<()>());
         timeout(SETTLE, hear)
             .await

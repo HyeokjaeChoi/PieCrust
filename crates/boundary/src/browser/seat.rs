@@ -53,7 +53,6 @@ impl Seat {
         &self,
         program: &Path,
         switches: &[String],
-        preferences: bool,
     ) -> io::Result<(ChildStdin, ChildStdout)> {
         let mut taken = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         taken.clear()?;
@@ -64,9 +63,7 @@ impl Seat {
         let mut private = DirBuilder::new();
         private.recursive(true).mode(0o700);
         private.create(data.join("Default"))?;
-        if preferences {
-            fs::write(data.join("Default/Preferences"), PREFERENCES)?;
-        }
+        fs::write(data.join("Default/Preferences"), PREFERENCES)?;
         let mut all = vec![format!("--user-data-dir={}", data.display())];
         all.extend_from_slice(switches);
         let (chrome, to, from) = Browser::start(program, all, &taken.directory)?;
