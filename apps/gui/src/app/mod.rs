@@ -400,7 +400,11 @@ impl App {
                 self.sessions.failed();
                 self.chat.tell(problem);
             }
-            Update::Diagnosis(checks) => self.choices.checks = Some(checks),
+            Update::Diagnosis(checks) => {
+                self.choices.checks = Some(checks);
+                // It was waited for, so it fades in where it was asked for.
+                tx.animated();
+            }
         }
     }
 
@@ -885,6 +889,10 @@ impl App {
     }
 
     fn change(&mut self, change: Change, tx: &mut Tx) {
+        // A theme that fades over is grey on grey half of the way.
+        if matches!(change, Change::Theme(_)) {
+            tx.instant();
+        }
         self.choices.change(change);
         self.chat.status = self.choices.settings.status.clone();
         self.chat
@@ -948,7 +956,10 @@ impl App {
             self.memory(true, tx);
             tx.instant();
         } else {
-            if id == "find" && (self.layout.covers() || self.layout.page) {
+            // A card that a key opens is there at once too.
+            if matches!(id, "settings" | "help")
+                || (id == "find" && (self.layout.covers() || self.layout.page))
+            {
                 tx.instant();
             }
             self.does(id, tx);

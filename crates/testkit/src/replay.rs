@@ -129,7 +129,7 @@ pub struct Replay {
 
 impl Replay {
     /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
-    /// `talk`, `review` (a `talk` with a short diff), `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts), `nokey` (none starts for want of a key), `question` (the model asks)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
@@ -150,7 +150,7 @@ impl Replay {
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
             "short" => fixtures::short_session(),
-            "talk" | "review" => fixtures::talk(),
+            "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
             "question" => {
@@ -225,6 +225,7 @@ impl Replay {
             },
             memory: fixtures::memory(),
             short_diff: self.name == "review",
+            waits: self.name == "waits",
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -250,6 +251,7 @@ struct Process {
     memory: Memory,
     /// Two hunks that are both in sight.
     short_diff: bool,
+    waits: bool,
 }
 
 /// The UI has gone.
@@ -412,6 +414,7 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::Diagnose(_)) if self.waits => {}
                 Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,

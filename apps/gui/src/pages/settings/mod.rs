@@ -6,8 +6,8 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ButtonVariant, El, Kit, SegmentedControl, Switch, Tx, button, col, keycaps, label, paragraph,
-    row,
+    ButtonVariant, El, Kit, SegmentedControl, Switch, Tx, button, col, keycaps, label, meanwhile,
+    paragraph, row, unfolding, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -40,7 +40,8 @@ fn part(k: &Kit, title: &str, content: impl IntoIterator<Item = El>) -> El {
     let title = label(title, theme::UI_STRONG, k.c.text_base)
         .role("heading")
         .level(2);
-    col().w_full().gap(S2).child(title).children(content)
+    let rows = col().w_full().gap(S1).children(content);
+    col().w_full().gap(S2).child(title).child(rows)
 }
 
 pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> El {
@@ -69,7 +70,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
     let told = paragraph(
         "승인과 질문을 기다릴 때, 작업이 끝나거나 실패했을 때 알립니다. 알림에는 대화와 명령이 \
          담기지 않습니다.",
-        theme::UI,
+        theme::NOTE,
         k.c.text_muted,
     );
     let status = StatusPart::ALL.map(|part| {
@@ -103,8 +104,10 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
         let reset = shortcut
             .chosen
             .then(|| act("reset", "원래대로", Change::Key(shortcut.id, None)));
+        // The next key is typed into it, so it changes at once.
         row()
             .key(shortcut.id)
+            .instant_changes()
             .w_full()
             .gap(S2)
             .center_y()
@@ -118,20 +121,25 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
             .children(reset)
     });
     let problem = shown.problem.map(|words| {
-        paragraph(words, theme::UI, k.c.danger.fg)
+        paragraph(words, theme::NOTE, k.c.danger.fg)
             .role("alert")
-            .key("problem")
+            .pb(S2)
     });
+    // What opens takes no room, not even a gap, while there is nothing in it.
+    let shortcuts = col()
+        .w_full()
+        .child(unfolding(problem))
+        .child(col().w_full().gap(S1).children(shortcuts));
     let diagnose = button("진단 열기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
         .build(k);
     col()
         .w_full()
-        .gap(S4)
+        .gap(theme::SECTION)
         .child(part(k, "화면", [themes]))
         .child(part(k, "알림", [notify, told]))
         .child(part(k, "상태 줄", status))
-        .child(part(k, "단축키", problem.into_iter().chain(shortcuts)))
+        .child(part(k, "단축키", [shortcuts]))
         .child(part(
             k,
             "진단",
@@ -141,10 +149,10 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
 
 /// Nothing while the answer is on its way.
 pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: Ask<S>) -> El {
-    let page = col().w_full().gap(S3);
     let Some(checks) = checks else {
         let waits = "확인하는 중입니다. 몇 초 걸립니다.";
-        return page.child(paragraph(waits, theme::UI, k.c.text_muted).role("status"));
+        let waits = paragraph(waits, theme::NOTE, k.c.text_muted).role("status");
+        return meanwhile(waits.key("waits"));
     };
     let found = checks.iter().map(|check| {
         let color = match check.health {
@@ -165,13 +173,17 @@ pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: 
             .w_full()
             .gap(S1)
             .child(paragraph(name, theme::UI_STRONG, color))
-            .child(paragraph(check.said.as_str(), theme::UI, k.c.text_base))
+            .child(paragraph(check.said.as_str(), theme::NOTE, k.c.text_base))
             .children(fix)
     });
     let again = button("다시 확인", k)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
         .build(k)
         .autofocus();
-    page.children(found)
-        .child(row().w_full().child(row().grow(1.0)).child(again))
+    let page = col()
+        .w_full()
+        .gap(S4)
+        .children(found)
+        .child(row().w_full().child(row().grow(1.0)).child(again));
+    waits_for_another(page).key("found")
 }
