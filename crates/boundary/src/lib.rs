@@ -140,6 +140,7 @@ pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 pub use servers::Servers;
 #[cfg(unix)]
 pub use versions::node_version;
