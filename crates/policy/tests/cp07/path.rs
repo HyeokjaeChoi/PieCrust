@@ -1,4 +1,4 @@
-use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor};
+use piecrust_policy::path::{Access, PathDenial, PathError, PathFlavor, is_same_name};
 use piecrust_policy::{Policy, PolicyError};
 
 use crate::{Fixture, parse, policy};
@@ -1372,4 +1372,20 @@ fn cp07_iota_subscript_beside_another_mark_reaches_denied_path() -> Fixture {
         );
     }
     Ok(())
+}
+
+#[test]
+fn cp07_name_that_a_file_system_takes_for_another_is_told_apart() {
+    for same in ["HEAD", "head", "HE\u{200c}AD", "HEAD.", "HEAD "] {
+        assert!(is_same_name(same, "HEAD"), "{same:?}");
+    }
+    // The last could be the short form of any long name, and is none itself.
+    for (one, other) in [
+        ("HEAD1", "HEAD"),
+        ("config", "HEAD"),
+        ("", "HEAD"),
+        ("HEAD~1", "HEAD~1"),
+    ] {
+        assert!(!is_same_name(one, other), "{one:?} {other:?}");
+    }
 }

@@ -1263,6 +1263,11 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         .read(true)
         .custom_flags(O_NONBLOCK | O_NOFOLLOW)
         .open(path)?;
+    text_of(file, limit)
+}
+
+/// The same of a file that is open. It must not wait for a pipe.
+pub(crate) fn text_of(file: fs::File, limit: u64) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("일반 파일이 아닙니다"));
     }
@@ -1294,7 +1299,7 @@ fn read_servers(state_dir: &Path) -> Result<mcp::Servers, Refusal> {
 
 /// The policy of this session: the file as it is now, compared with the disk as it is now.
 /// No file is the empty policy.
-fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
+pub(crate) fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
     let file = state_dir.join(POLICY_FILE);
     let text = match small_text(&file, MAX_POLICY_FILE) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),

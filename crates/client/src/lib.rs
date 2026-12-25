@@ -181,9 +181,10 @@ pub enum Update {
     Attached {
         id: String,
         workspace: Text,
-        /// The same folder as it is named on the disk, for [`attach::pick`]. The one above is made
+        /// The same folder as it is named on the disk, and what else the sandbox writes, for
+        /// [`attach::pick`]. The one above is made
         /// for the screen, and drops or changes characters that such a name may have.
-        folder: PathBuf,
+        folder: attach::Folders,
         session: Box<Session>,
     },
     /// For `piecrust_core::step`, in the order in which the session process took them. The UI's
