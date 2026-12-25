@@ -58,6 +58,7 @@ module spending_replay {
     .then(send(LARGE)).expect(tells(LARGE, OverLimit) and ledger.over)
     .then(setLimit(Set(UpTo(9)), WORKS, NEVER)).expect(not(ledger.over))
     .then(send(LARGE)).expect(says(Send))
+    .then(finish(3, Free)).expect(not(says(Tell(Asked(Own)))))
 
   /// Fault of M7: made-up names took the room in which the user is told of the limit.
   run madeUpNamesDoNotSilenceTheLimitTest = init
