@@ -211,7 +211,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("/fix-tests".into())]);
     ui.write("/");
-    for _ in 0..9 {
+    let environment = all.iter().position(|&name| name == "실행 환경").unwrap();
+    for _ in 0..environment {
         ui.press(Key::Down);
     }
     ui.press(Key::Enter);

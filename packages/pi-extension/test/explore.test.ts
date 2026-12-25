@@ -145,7 +145,7 @@ class Pi {
     explorers: { id: number; model: string; command: string; state: unknown; output: string[] }[];
   } {
     const last = this.notes.at(-1);
-    assert(last?.startsWith("explore "));
+    assert(last && last.startsWith("explore "));
     return JSON.parse(last.slice("explore ".length));
   }
 

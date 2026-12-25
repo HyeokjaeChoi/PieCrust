@@ -302,7 +302,7 @@ fn cp12_key_that_help_names_does_something_else() {
     ui.write("?");
     let first = ui.screen();
     // The commands grow in number, and the last keys go below the first screen.
-    for _ in 0..5 {
+    for _ in 0..10 {
         ui.key(KeyCode::Down, NONE);
     }
     let help = format!("{first}\n{}", ui.screen());
