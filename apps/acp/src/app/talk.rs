@@ -314,7 +314,7 @@ impl Talk {
                         MessageEnd::Failed(why) => End::Failed(why.clone()),
                     };
                 }
-                Event::PromptAnswered(PromptAnswer::Refused(why)) => {
+                Event::PromptAnswered(_, PromptAnswer::Refused(why)) => {
                     running.end = End::Failed(why.clone());
                 }
                 _ => {}
@@ -605,7 +605,7 @@ mod tests {
             blocks: Vec::new(),
             end,
         };
-        let refused = Event::PromptAnswered(PromptAnswer::Refused("no".to_owned()));
+        let refused = Event::PromptAnswered(0, PromptAnswer::Refused("no".to_owned()));
         for (events, reason) in [
             (vec![message(MessageEnd::Complete)], Some("end_turn")),
             (vec![message(MessageEnd::Cut)], Some("max_tokens")),
@@ -623,7 +623,7 @@ mod tests {
             told(&mut talk);
             runs(&mut talk, "x");
             assert!(told(&mut talk).iter().all(|it| it["id"].is_null()));
-            let answered = Event::PromptAnswered(PromptAnswer::Started);
+            let answered = Event::PromptAnswered(0, PromptAnswer::Started);
             for event in [answered]
                 .into_iter()
                 .chain(events)
@@ -646,7 +646,7 @@ mod tests {
                 over: true,
                 ..Cost::default()
             };
-            let answered = Event::PromptAnswered(PromptAnswer::Started);
+            let answered = Event::PromptAnswered(0, PromptAnswer::Started);
             for event in [
                 answered,
                 message(end),
