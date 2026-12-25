@@ -167,19 +167,19 @@ pub use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
 #[cfg(target_os = "linux")]
 pub use linux::{
     Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside, read_files,
-    read_repository, refusal_without, remove, user_id, write_files,
+    read_repository, record_repository, refusal_without, remove, user_id, write_files,
 };
 #[cfg(target_os = "macos")]
 pub use remove::remove;
 #[cfg(target_os = "macos")]
 pub use start::{
-    Cleared, Running, check, clear, harden_process, read_files, read_repository, refusal_without,
-    write_files,
+    Cleared, Running, check, clear, harden_process, read_files, read_repository, record_repository,
+    refusal_without, write_files,
 };
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use unsupported::{
     Cleared, Running, check, clear, harden_process, inside, read_files, read_repository,
-    refusal_without, remove, write_files,
+    record_repository, refusal_without, remove, write_files,
 };
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
@@ -268,6 +268,17 @@ pub const MAX_ENTRIES: usize = 2000;
 
 /// Bytes of a file that [`write_files`] changes, and that `read whole` hands out.
 pub const MAX_CHANGED: usize = 16 << 20;
+
+/// How a file that [`write_files`] makes beside another one begins. One is left where the program
+/// was stopped between two steps, and holds what was to be written or what was there before.
+pub const TEMPORARY: &str = ".piecrust-tmp-";
+
+/// Bytes that this user can still write to the disk of this path.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(path)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
 
 /// A file as `read whole` hands it out and [`write_files`] takes it: its permission bits and its
 /// content, or `None` where there is none.

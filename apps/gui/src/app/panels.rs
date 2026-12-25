@@ -114,6 +114,7 @@ impl Beside {
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
             Found::Mcp(found) => self.mcp.0 = Some(found),
+            Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
         }
     }
 }

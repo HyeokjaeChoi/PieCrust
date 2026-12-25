@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{SessionId, what_goes};
+use piecrust_client::{SessionId, Weighed, what_goes};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
@@ -20,7 +20,7 @@ pub(super) enum Question {
         id: SessionId,
         title: String,
         /// How much would be lost that is nowhere else, if that is known.
-        weighed: Option<u32>,
+        weighed: Weighed,
     },
     /// The session runs in a process of another build.
     Restart,
@@ -81,7 +81,7 @@ impl Ask {
         let (title, about, no, yes): (_, Cow<str>, _, _) = match &self.question {
             Question::Delete { title, weighed, .. } => (
                 Cow::from(format!("이 세션을 지울까요? {title}")),
-                what_goes(*weighed).into(),
+                what_goes(weighed).into(),
                 "그대로 두기",
                 "세션 지우기",
             ),

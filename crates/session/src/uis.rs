@@ -204,12 +204,7 @@ impl Served {
             match event {
                 Event::Submit(text) => {
                     if self.about.first_prompt.is_empty() {
-                        // What the user wrote, not the list of the files that came with it.
-                        let written = match attach::written(text).trim() {
-                            "" => "첨부 파일",
-                            written => written,
-                        };
-                        self.about.first_prompt = written.chars().take(SHOWN_PROMPT).collect();
+                        self.about.first_prompt = shown_prompt(text);
                     }
                     self.unsaved = true;
                     self.write_about();
@@ -306,6 +301,16 @@ impl Served {
         let read = async { while self.tasks.join_next().await.is_some() {} };
         drop(timeout(LAST_WORDS, read).await);
     }
+}
+
+/// What the list shows of a prompt: the beginning of what the user wrote, not of the list of the
+/// files that came with it.
+pub(crate) fn shown_prompt(text: &str) -> String {
+    let written = match attach::written(text).trim() {
+        "" => "첨부 파일",
+        written => written,
+    };
+    written.chars().take(SHOWN_PROMPT).collect()
 }
 
 /// Seconds since 1970.

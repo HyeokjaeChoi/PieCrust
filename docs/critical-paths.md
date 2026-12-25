@@ -1535,3 +1535,15 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | linux |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | macos |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | linux |
+| CP-21 | `cp21_model_hears_what_was_cut_off` | macos |
+| CP-21 | `cp21_model_hears_what_was_cut_off` | linux |
+| CP-21 | `cp21_branch_changes_the_earlier_session` | macos |
+| CP-21 | `cp21_branch_changes_the_earlier_session` | linux |
+| CP-21 | `cp21_branch_is_made_twice_or_half` | macos |
+| CP-21 | `cp21_branch_is_made_twice_or_half` | linux |
+| CP-21 | `cp21_branch_cuts_the_record_at_another_message` | macos |
+| CP-21 | `cp21_branch_cuts_the_record_at_another_message` | linux |
+| CP-21 | `cp21_branch_keeps_what_came_after_the_message` | all |
+| CP-21 | `cp21_branch_keeps_the_ids_after_a_forgotten_beginning` | all |
+| CP-21 | `cp21_branch_reads_the_record_otherwise_than_it_is` | all |
+| CP-21 | `cp21_branch_does_not_know_what_import_wrote` | all |

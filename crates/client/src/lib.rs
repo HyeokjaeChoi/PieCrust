@@ -49,6 +49,7 @@
 mod asked;
 mod asking;
 pub mod attach;
+pub mod branching;
 mod desk;
 mod kept;
 mod layout;
@@ -71,7 +72,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
-pub use kept::{export_name, last_in, what_goes};
+pub use kept::{days_until, export_name, last_in, size, what_goes};
 pub use layout::LayoutFile;
 pub use mcp::{
     COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
@@ -83,10 +84,10 @@ pub use piecrust_protocol::diff::{
     Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
 };
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
-    jobs, mcp::Mcp, review,
+    Ask, Changes, Environment, Found, Section, SessionEntry, approval, branch::Branch, files, git,
+    instructions, jobs, mcp::Mcp, points, review,
 };
-pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
+pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId, Weighed};
 pub use reviewing::{Comment, Comments, Seen};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};

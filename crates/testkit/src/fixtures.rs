@@ -13,6 +13,7 @@ use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions
 use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
 };
+use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
 use piecrust_protocol::{Changes, Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
@@ -328,6 +329,45 @@ pub fn changes(diff: &str) -> Changes {
         paths,
         cut: None,
         hidden: Some(0),
+    }
+}
+
+/// A file for everything that going back can do to one, and for each reason not to choose it.
+pub fn look() -> Look {
+    let listed = |path: &str, effect, mark| Listed {
+        path: FilePath::new(path).unwrap_or_default(),
+        effect,
+        mark,
+    };
+    let others = "에이전트의 편집 도구가 아닌 것이 바꿨습니다";
+    Look {
+        then: "1".repeat(40).into(),
+        now: "2".repeat(40).into(),
+        files: vec![
+            listed("src/parser.rs", Effect::Changes, Mark::Chosen),
+            listed("src/lines.rs", Effect::Goes, Mark::Chosen),
+            listed("tests/windows.txt", Effect::Returns, Mark::Chosen),
+            listed("Cargo.lock", Effect::Changes, Mark::Offered(Text::new(others))),
+            listed("docs/latest", Effect::Changes, Mark::Stays(Text::new("링크입니다"))),
+        ],
+        nameless: 1,
+    }
+}
+
+/// Files were put back twice, the last time just now.
+pub fn ways_back() -> WaysBack {
+    const DAY: u64 = 24 * 60 * 60;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let way = |run, files, ago| WayBack {
+        run,
+        files,
+        at: now.saturating_sub(ago),
+        until: now.saturating_sub(ago) + 30 * DAY,
+    };
+    WaysBack {
+        ways: vec![way(4, 3, 60), way(2, 1, 2 * DAY)],
+        bytes: 3 << 20,
     }
 }
 

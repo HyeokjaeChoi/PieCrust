@@ -29,8 +29,9 @@ use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
-use crate::instructions;
+use crate::{instructions, points};
 use crate::mcp::{MCP_FILE, Mcp};
+use crate::points::Points;
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
@@ -136,6 +137,7 @@ pub struct Started {
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
     files: Files,
+    points: Option<Points>,
     instructions: Instructions,
     attachments: Attachments,
     // In the order in which a drop lets them go: the way out first, then what is on its way
@@ -283,6 +285,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         run_dir,
         private,
         record,
+        places,
         choice,
         programs,
         environment,
@@ -339,11 +342,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let kept = record.clone();
     let cli = pi_cli.clone();
-    let (policy, mut inputs, commits, uses_lfs, commands, author, programs) = part(move || {
+    let (policy, mut inputs, commits, uses_lfs, commands, asked, programs) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
         }
-        let author = commands.author(&git_of(&inputs.developer_dir), own.as_deref());
+        let git = git_of(&inputs.developer_dir);
+        let author = commands.author(&git, own.as_deref());
+        let excludes = commands.excludes(&git, own.as_deref());
         let commits = match own {
             None => {
                 // The sandbox keeps the name taken. What is there before the look at the
@@ -359,7 +364,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         let git = commits.as_ref().ok().map(Commits::git_version);
         let programs = versions(&node_dir, &cli, git);
         Ok((
-            policy, inputs, commits, uses_lfs, commands, author, programs,
+            policy,
+            inputs,
+            commits,
+            uses_lfs,
+            commands,
+            (author, excludes),
+            programs,
         ))
     })
     .await?;
@@ -373,6 +384,25 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         helper: inputs.helper.clone(),
         copies,
     };
+    let (author, excludes) = asked;
+    let points = places.map(|places| {
+        let of_host = commits.as_ref().ok().map(Commits::excludes);
+        Points {
+            files: files.clone(),
+            places,
+            session: session.clone(),
+            folder: inputs.state_dir.join(points::FOLDER),
+            excludes: excludes.into_iter().chain(of_host).collect(),
+        }
+    });
+    if let (Some(points), Some(directory)) = (&points, record.as_deref().and_then(Path::parent)) {
+        let (points, directory) = (points.clone(), directory.to_owned());
+        // Not as long as the other parts: it may change thousands of files.
+        let restoring = spawn_blocking(move || points.restore(&directory));
+        let restored = restoring.await.map_err(|error| error.to_string());
+        // What was to be done is still written down, so the next start says it again.
+        restored.flatten().map_err(Refusal::Harness)?;
+    }
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
@@ -582,6 +612,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         brought,
         surroundings,
         files,
+        points,
         instructions,
         attachments,
         proxy,
@@ -868,6 +899,11 @@ impl Started {
         self.files.clone()
     }
 
+    /// Takes the files of the workspace before and after each run, if the session is kept.
+    pub fn points(&self) -> Option<Points> {
+        self.points.clone()
+    }
+
     /// The commits of the session, if it has git. They are in the user's repository only after
     /// [`Commits::bring_out`]: call it when a turn has ended. Before a push is shown it has been
     /// called already, see [`brought`](Self::brought).
@@ -1046,6 +1082,11 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         .read(true)
         .custom_flags(O_NONBLOCK | O_NOFOLLOW)
         .open(path)?;
+    text_of(file, limit)
+}
+
+/// The same of a file that is open. It must not wait for a pipe.
+pub(crate) fn text_of(file: fs::File, limit: u64) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("일반 파일이 아닙니다"));
     }

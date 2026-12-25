@@ -32,7 +32,7 @@ fn answer(updates: &Receiver<Update>) -> Tried<KeptAnswer> {
 
 impl Home {
     /// As a UI without a session asks for it.
-    fn keep(&self, kept: Kept) -> Tried<KeptAnswer> {
+    pub(super) fn keep(&self, kept: Kept) -> Tried<KeptAnswer> {
         let link = connect(self.config.clone(), None);
         link.commands.try_send(Command::Kept(kept)).map_err(said)?;
         answer(&link.updates)
@@ -54,7 +54,7 @@ impl Home {
         Ok(child)
     }
 
-    fn listed(&self) -> Tried<Vec<(String, String)>> {
+    pub(super) fn listed(&self) -> Tried<Vec<(String, String)>> {
         let link = connect(self.config.clone(), None);
         let asked = link.commands.try_send(Command::ListSessions);
         asked.map_err(said)?;
@@ -67,7 +67,7 @@ impl Home {
         }
     }
 
-    fn folder(&self, id: &SessionId) -> PathBuf {
+    pub(super) fn folder(&self, id: &SessionId) -> PathBuf {
         self.places.sessions().join(id.as_str())
     }
 
@@ -106,7 +106,7 @@ impl Home {
 }
 
 /// Every path below, with the text of the files.
-fn tree(root: &Path) -> Tried<Vec<(PathBuf, String)>> {
+pub(super) fn tree(root: &Path) -> Tried<Vec<(PathBuf, String)>> {
     let mut found = Vec::new();
     let mut to_read = vec![root.to_owned()];
     while let Some(folder) = to_read.pop() {
@@ -152,15 +152,15 @@ pub(crate) fn cp04_deleted_session_takes_more_along_than_the_user_was_told() -> 
     same(
         "lost",
         home.keep(Kept::Weigh(id.clone()))?,
-        KeptAnswer::Weighed(Some(4)),
+        KeptAnswer::Weighed(Some(4).into()),
     )?;
-    let delete = |told| Kept::Delete {
+    let delete = |told: Option<u32>| Kept::Delete {
         id: id.clone(),
-        told,
+        told: told.into(),
     };
     for told in [0, 3] {
         let answer = home.keep(delete(Some(told)))?;
-        same("too few", answer, KeptAnswer::Weighed(Some(4)))?;
+        same("too few", answer, KeptAnswer::Weighed(Some(4).into()))?;
     }
     same("listed", home.listed()?.len(), 2)?;
     same("directories", home.directories()?.len(), 1)?;
@@ -212,8 +212,8 @@ pub(crate) fn cp09_git_directory_without_an_end_holds_up_the_deletion() -> Tried
     killed(&home, &id, "one")?;
     let begun = Instant::now();
     let weighed = home.keep(Kept::Weigh(id.clone()))?;
-    same("not counted", weighed, KeptAnswer::Weighed(None))?;
-    let answer = home.keep(Kept::Delete { id, told: None })?;
+    same("not counted", weighed, KeptAnswer::Weighed(None.into()))?;
+    let answer = home.keep(Kept::Delete { id, told: None.into() })?;
     same("deleted", answer, KeptAnswer::Deleted(vec![]))?;
     check(
         begun.elapsed() < Duration::from_secs(10),
@@ -260,14 +260,14 @@ pub(crate) fn cp04_deletion_follows_a_link_out_of_the_session() -> Tried {
 
     let answer = home.keep(Kept::Delete {
         id: id.clone(),
-        told: Some(0),
+        told: Some(0).into(),
     })?;
     same("deleted", answer, KeptAnswer::Deleted(vec![]))?;
     same("run directory", entries(home.places.running())?, vec![])?;
     check(!home.folder(&id).exists(), "kept", &id)?;
     let answer = home.keep(Kept::Delete {
         id: linked,
-        told: None,
+        told: None.into(),
     })?;
     check(matches!(answer, KeptAnswer::Refused(_)), "a link", answer)?;
     same(
@@ -304,7 +304,7 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
         let before = tree(&folder)?;
         let mut deleting = home.start_to(&Kept::Delete {
             id: id.clone(),
-            told: Some(0),
+            told: Some(0).into(),
         })?;
         let there = || match at {
             At::Begin => true,
@@ -329,7 +329,7 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
         // The next one finishes it, if it had begun.
         let next = home.keep(Kept::Delete {
             id: id.clone(),
-            told: Some(0),
+            told: Some(0).into(),
         })?;
         check(!matches!(next, KeptAnswer::Weighed(_)), "the next", &next)?;
         same("sessions", entries(&home.places.sessions())?, vec![])?;
@@ -391,7 +391,7 @@ pub(crate) fn cp11_two_uis_delete_open_or_name_one_session_at_once() -> Tried {
     let delete = |id: &SessionId| {
         home.keep(Kept::Delete {
             id: id.clone(),
-            told: Some(0),
+            told: Some(0).into(),
         })
     };
     let runs = |answer: KeptAnswer| {

@@ -1,15 +1,18 @@
 //! What both UIs say about the sessions that are kept.
 
 use std::path::Path;
+use std::time::SystemTime;
 
 use piecrust_core::Text;
 
-use crate::SessionEntry;
+use piecrust_protocol::points::Lost;
+
+use crate::{SessionEntry, Weighed};
 
 /// What goes with a deleted session, the irreplaceable first. `weighed` is the answer of
 /// [`Weighed`](crate::KeptAnswer::Weighed).
-pub fn what_goes(weighed: Option<u32>) -> String {
-    let lost = match weighed {
+pub fn what_goes(weighed: &Weighed) -> String {
+    let lost = match weighed.commits {
         Some(0) => String::new(),
         Some(count) => format!(
             "사용자 저장소로 나오지 않은 commit과 stash가 {count}개 있고, 함께 사라집니다. \
@@ -19,11 +22,37 @@ pub fn what_goes(weighed: Option<u32>) -> String {
                  사라집니다.\n"
             .to_owned(),
     };
+    let back = match weighed.ways_back {
+        Lost { ways: 0, .. } => String::new(),
+        Lost { ways, bytes, until } => format!(
+            "되돌리기 전의 파일로 돌아가는 길 {ways}개도 함께 사라집니다. 두면 {}{} 동안 남습니다.\n",
+            bytes.map_or_else(String::new, |bytes| format!("{}를 쓰면서 ", size(bytes))),
+            days_until(until, SystemTime::now()),
+        ),
+    };
     format!(
-        "{lost}대화, 세션의 git 폴더, 승인 기록이 지워지고 되돌릴 수 없습니다. 작업 폴더의 파일과 \
+        "{lost}{back}대화, 세션의 git 폴더, 승인 기록이 지워지고 되돌릴 수 없습니다. 작업 폴더의 파일과 \
          사용자 저장소의 기록은 그대로입니다. 세션이 작업 폴더에 새로 만든 git 저장소가 있으면 git이 \
          알아보지 못하게 이름을 바꾸고 알려 드립니다."
     )
+}
+
+/// How long this time, in seconds since 1970, is away.
+pub fn days_until(until: u64, now: SystemTime) -> String {
+    let now = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    match until.saturating_sub(now.as_secs()).div_ceil(24 * 60 * 60) {
+        0 | 1 => "하루".to_owned(),
+        days => format!("{days}일"),
+    }
+}
+
+/// Bytes on the disk, for the user.
+pub fn size(bytes: u64) -> String {
+    match bytes.div_ceil(1 << 20) {
+        0 | 1 => "1MB".to_owned(),
+        size if size < 1024 => format!("{size}MB"),
+        size => format!("{}GB", size.div_ceil(1024)),
+    }
 }
 
 /// The one that was used last in this folder, for `--continue` of the UIs and of `piecrust -p`. The

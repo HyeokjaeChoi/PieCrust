@@ -1,5 +1,6 @@
 mod approvals;
 mod attach;
+mod branch;
 mod bring_out;
 mod changes;
 mod cp04;
@@ -27,6 +28,7 @@ mod review;
 mod served;
 mod shell;
 mod ui;
+mod undo;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -42,6 +44,19 @@ macro_rules! tests {
 }
 
 tests! {
+    branch:
+        cp21_model_hears_what_was_cut_off
+        cp21_branch_changes_the_earlier_session
+        cp21_branch_is_made_twice_or_half;
+    undo:
+        cp04_recording_of_files_runs_a_program
+        cp21_file_with_an_odd_name_is_lost_or_not_put_back
+        cp21_half_an_undo_is_told_as_a_whole_one
+        cp21_killed_undo_loses_a_file_or_its_way_back
+        cp21_undo_beside_another_session_changes_its_files
+        cp21_undo_overwrites_what_changed_since_it_was_shown
+        cp21_undo_takes_a_change_of_the_user_along
+        cp21_way_back_goes_early_or_unsaid;
     attach:
         cp04_attached_file_can_be_changed_or_does_not_reach_the_model
         cp12_images_pile_up_until_the_model_takes_no_request;
