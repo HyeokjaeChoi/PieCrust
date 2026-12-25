@@ -6,17 +6,20 @@ mod help;
 pub(crate) mod menu;
 mod terminal;
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
+use piecrust_client::attach::{Picked, pick};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
-    State, Update,
+    State, Update, review::Review,
 };
 use piecrust_core::status::{Order, Report};
-use piecrust_core::{Event, Session, Source, Text, Turn, step};
+use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -44,12 +47,17 @@ enum Page {
     Ask,
 }
 
+/// How soon voice input is asked again while it works.
+const HEARD_AGAIN: Duration = Duration::from_millis(200);
+
 /// What stays on the screen until the user closes it or goes on.
 enum Told {
     /// Something failed.
     Problem(Text),
     /// The same of a session that is gone. The one that comes in its place leaves it there.
     Left(Text),
+    /// Where a file was saved.
+    Saved(Text),
     Hint(&'static str),
 }
 
@@ -59,10 +67,15 @@ pub(crate) struct App {
     sessions: Sessions,
     /// With its key, which closes it.
     over: Option<(&'static Entry, Box<dyn Overlay>)>,
+    /// The one that stays while others are opened, and the session it is about.
+    kept: Option<(&'static Entry, Box<dyn Overlay>)>,
+    kept_for: Option<String>,
     ask: Ask,
     /// Over the page, whichever it is.
     approval: Approval,
     workspace: Text,
+    /// The same as it is named on the disk, for the files that are attached. Empty before.
+    folder: PathBuf,
     session: Session,
     desk: Desk,
     told: Option<Told>,
@@ -98,9 +111,12 @@ impl App {
             chat: Chat::new(menu::MENU),
             sessions: Sessions::default(),
             over: None,
+            kept: None,
+            kept_for: None,
             ask: Ask::new(Question::End),
             approval: Approval::new(Instant::now()),
             workspace: Text::default(),
+            folder: PathBuf::new(),
             session: Session::default(),
             desk,
             told: None,
@@ -121,6 +137,10 @@ impl App {
             app.go(Place::Sessions);
         }
         app
+    }
+
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.chat.listens(voice);
     }
 
     pub(crate) fn link(&self) -> State {
@@ -164,6 +184,12 @@ impl App {
     }
 
     pub(crate) fn found(&mut self, found: Found) {
+        if let Found::Files(files) = &found
+            && self.chat.waits_for_files()
+        {
+            self.chat.files_arrived(files.clone());
+            self.changed = true;
+        }
         if let Some(over) = self.over() {
             over.arrived(found);
             self.changed = true;
@@ -214,11 +240,12 @@ impl App {
         if self.approval.is_open() {
             return self.approval.next_change();
         }
-        if let Some(at) = self.moves_at() {
-            return Some(at);
-        }
-        let since = self.busy_since.filter(|_| self.page == Page::Chat)?;
-        Some(since + Duration::from_secs(self.seconds()? + 1))
+        let heard = self.chat.is_dictating().then(|| self.now + HEARD_AGAIN);
+        let since = self.busy_since.filter(|_| self.page == Page::Chat);
+        let second = since
+            .zip(self.seconds())
+            .map(|(since, seconds)| since + Duration::from_secs(seconds + 1));
+        self.moves_at().into_iter().chain(heard).chain(second).min()
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
@@ -229,6 +256,14 @@ impl App {
             (self.moved, self.changed) = (now, true);
         }
         self.changed |= self.approval.tick(now);
+        if self.page != Page::Chat {
+            self.chat.drop_dictation();
+        }
+        // The card takes the keys, so a recording ends with what it has.
+        if self.approval.is_open() {
+            self.chat.stop_dictating();
+        }
+        self.changed |= self.chat.hear();
     }
 
     /// Whether there is work that a key can stop.
@@ -262,15 +297,25 @@ impl App {
         self.approval.leave(self.desk.is_opening());
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
+                self.folder = folder;
                 self.show(workspace, *session);
                 // A list that the user is waiting for says it as well.
                 if self.desk.is_new() && self.desk.send(Command::ListSessions).is_ok() {
                     self.looks_around = true;
                 }
             }
-            Update::Found(_, found) => self.found(found),
+            Update::Found(ask, found) => {
+                self.found(found);
+                // The workspace is another one now.
+                if matches!(ask, Asked::Review(Review::Discard(_) | Review::Undo(_))) {
+                    self.look_for(Asked::Changes);
+                }
+            }
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
@@ -282,8 +327,16 @@ impl App {
                 let was_busy = self.is_busy();
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
                 let jobs_before = tells_of_jobs.then(|| Inside::read(&self.session));
+                let back = self.session.queue().returned_by(&event);
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
+                for message in &back {
+                    self.chat.returned(message);
+                }
+                if !back.is_empty() {
+                    self.tell(Told::Hint("대기 중이던 메시지를 입력란에 돌려놓았습니다"));
+                    self.changed = true;
+                }
                 match (was_busy, self.is_busy()) {
                     (false, true) => self.busy_since = Some(self.now),
                     // What was said is about the work that is over now.
@@ -309,7 +362,7 @@ impl App {
                 self.say(jobs::NOT_STOPPED);
             }
             Update::Returned(prompt) => {
-                self.chat.returned(&prompt);
+                self.chat.refused(&prompt);
                 self.tell(Told::Hint(
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요",
                 ));
@@ -333,6 +386,7 @@ impl App {
                 self.changed = true;
             }
             Update::OtherBuild => {
+                self.folder = PathBuf::new();
                 self.show(Text::default(), Session::default());
                 self.ask(Question::Restart);
             }
@@ -346,6 +400,12 @@ impl App {
     fn show(&mut self, workspace: Text, session: Session) {
         self.workspace = workspace;
         self.session = session;
+        // What was written about another session stays behind.
+        if self.kept_for.as_deref() != self.desk.id() {
+            self.kept_for = self.desk.id().map(str::to_owned);
+            self.kept = None;
+            self.over.take_if(|(_, over)| over.stays());
+        }
         self.busy_since = None;
         self.looks_around = false;
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
@@ -394,6 +454,19 @@ impl App {
             (_, KeptAnswer::Refused(why)) => {
                 self.sessions.failed();
                 self.tell(Told::Problem(why));
+            }
+            (_, KeptAnswer::Exported(file)) => {
+                let said = format!("저장했습니다. {SECRETS}: {}", file.as_str());
+                self.tell(Told::Saved(Text::new(&said)));
+            }
+            (_, KeptAnswer::Imported(id)) => {
+                if self.page == Page::Sessions {
+                    let sent = self.desk.open(Open::Existing(id.to_string()));
+                    self.sent(sent);
+                } else {
+                    // The user has gone on to something else.
+                    self.say("가져온 세션은 세션 목록에 있습니다");
+                }
             }
             // No answer to what was asked.
             (_, KeptAnswer::Weighed(_) | KeptAnswer::Hits { .. }) => {}
@@ -447,12 +520,21 @@ impl App {
                 let reply = self.sessions.paste(&pasted);
                 self.obey(reply);
             }
+            Input::Paste(pasted) if self.page == Page::Over => {
+                if let Some((_, over)) = &mut self.over {
+                    over.paste(&pasted);
+                    self.changed = true;
+                }
+            }
             Input::Resize(..) => self.changed = true,
             Input::Key(_)
             | Input::Paste(_)
             | Input::Mouse(_)
             | Input::FocusGained
             | Input::FocusLost => {}
+        }
+        if let Some(ask) = self.chat.asks() {
+            self.look_for(ask);
         }
     }
 
@@ -497,6 +579,10 @@ impl App {
             } else {
                 self.done = true;
             }
+            return;
+        }
+        if self.page == Page::Chat && !asked && self.chat.dictation_key(key, busy) {
+            self.changed = true;
             return;
         }
         if self.page == Page::Chat && !self.chat.is_picking() {
@@ -638,12 +724,41 @@ impl App {
         self.sent(sent)
     }
 
+    /// Text of the workspace becomes its path in the input. Anything else waits above it.
+    fn attach(&mut self, path: &str) {
+        self.changed = true;
+        if path == "-" {
+            self.chat.tray.clear();
+            return self.chat.clear_draft();
+        }
+        let path = match (path.strip_prefix("~/"), std::env::home_dir()) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => PathBuf::from(path),
+        };
+        match pick(&path, &self.folder) {
+            Ok(Picked::Mention(file)) => {
+                self.chat.clear_draft();
+                self.chat.mention(&file);
+            }
+            Ok(Picked::File(file)) => match self.chat.tray.add(file) {
+                Ok(()) => self.chat.clear_draft(),
+                Err(why) => self.tell(Told::Problem(Text::new(&why))),
+            },
+            Err(why) => self.tell(Told::Problem(Text::new(&why))),
+        }
+    }
+
     fn run(&mut self, entry: &'static Entry) {
         match entry.does {
             Does::Go(place) => self.go(place),
             Does::Send(command) => self.obey(Reply::Send(command())),
+            Does::Write(words) => self.obey(Reply::Write(words)),
             Does::Open(overlay) => {
-                self.over = Some((entry, overlay()));
+                if let Some(last) = self.over.take_if(|(_, over)| over.stays()) {
+                    self.kept = Some(last);
+                }
+                let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
+                self.over = Some((entry, kept.map_or_else(overlay, |(_, over)| over)));
                 self.page = Page::Over;
                 self.look();
                 self.changed = true;
@@ -653,12 +768,22 @@ impl App {
 
     fn go(&mut self, place: Place) {
         self.page = match place {
-            Place::Sessions => {
-                self.sessions.closed();
-                if !self.list() {
-                    self.sessions.failed();
-                }
-                Page::Sessions
+            Place::Sessions => self.list_page(),
+            Place::Export => {
+                let Some(id) = self.desk.id().map(str::to_owned) else {
+                    return self.say("내보낼 대화가 없습니다");
+                };
+                let page = self.list_page();
+                self.sessions.export(&id);
+                page
+            }
+            Place::Import => {
+                let Some(folder) = self.desk.folder() else {
+                    return self.say("프로젝트 폴더에서 연 세션이 있어야 가져올 수 있습니다");
+                };
+                let page = self.list_page();
+                self.sessions.import(folder.as_str().to_owned());
+                page
             }
             Place::New => {
                 let sent = self.desk.open_new();
@@ -683,11 +808,23 @@ impl App {
                 self.changed = true;
                 return;
             }
+            Place::Dictate => {
+                self.chat.dictate();
+                Page::Chat
+            }
             Place::End if self.has_ended() => return self.say("이미 끝난 세션입니다"),
             Place::End if self.link() == State::Attached => return self.ask(Question::End),
             Place::End => return self.say("연결된 세션이 없습니다"),
         };
         self.changed = true;
+    }
+
+    fn list_page(&mut self) -> Page {
+        self.sessions.closed();
+        if !self.list() {
+            self.sessions.failed();
+        }
+        Page::Sessions
     }
 
     fn obey(&mut self, reply: Reply) {
@@ -708,7 +845,7 @@ impl App {
             Reply::Send(Command::Open(open)) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words()),
-                    Open::New(_) => None,
+                    Open::New(_) | Open::Last(_) => None,
                 };
                 let sent = self.desk.open(open);
                 self.sent(sent);
@@ -722,6 +859,8 @@ impl App {
                 let says = match &kept {
                     Kept::Weigh(_) => Some("지우면 무엇이 사라지는지 확인하는 중입니다"),
                     Kept::Delete { .. } => Some("세션을 지우는 중입니다"),
+                    Kept::Export { .. } => Some("대화를 저장하는 중입니다"),
+                    Kept::Import { .. } => Some("대화를 가져오는 중입니다"),
                     // The page says it.
                     Kept::Search(_) | Kept::Rename { .. } => None,
                 };
@@ -737,10 +876,23 @@ impl App {
                 self.sent(sent);
             }
             Reply::Send(command) => {
-                let submits = matches!(command, Command::Submit(_));
-                if self.send(command) && submits {
-                    self.chat.sent();
-                    self.changed = true;
+                let submits = matches!(
+                    command,
+                    Command::Submit(_)
+                        | Command::Steer(_)
+                        | Command::Attach { .. }
+                        | Command::Reply { .. }
+                );
+                // A command for the sandbox leaves the files for the next message.
+                let shell = matches!(command, Command::Shell(_));
+                if self.send(command) {
+                    if submits {
+                        self.chat.sent();
+                        self.changed = true;
+                    } else if shell {
+                        self.chat.clear_draft();
+                        self.changed = true;
+                    }
                 }
             }
             Reply::Go(place) => self.go(place),
@@ -754,6 +906,7 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Attach(path) => self.attach(&path),
             Reply::Mention(file) => {
                 self.page = Page::Chat;
                 self.chat.mention(&file);
@@ -778,6 +931,11 @@ impl App {
                 if self.sent(sent) {
                     self.say("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
                 }
+                self.changed = true;
+            }
+            Reply::Compose(message) => {
+                self.chat.returned(&message);
+                self.page = Page::Chat;
                 self.changed = true;
             }
             Reply::Leave => {
@@ -926,6 +1084,7 @@ impl App {
     fn draw_told(&self, buffer: &mut Buffer, page: Rect) -> u16 {
         let (text, style) = match &self.told {
             Some(Told::Problem(text) | Told::Left(text)) => (text.as_str(), theme::BAD),
+            Some(Told::Saved(text)) => (text.as_str(), theme::BUSY),
             Some(Told::Hint(text)) => (*text, theme::BUSY),
             None => return 0,
         };

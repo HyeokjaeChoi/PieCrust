@@ -33,12 +33,15 @@ scripts/gate.sh full
 ```sh
 corepack enable; pnpm install --frozen-lockfile --prod   # pi
 cargo build --workspace --release
+scripts/build-voice.sh target/release    # 받아쓰기(macOS 26 이상, Swift 컴파일러)
 cd <프로젝트 폴더>
 <이 저장소>/target/release/piecrust        # 터미널
 <이 저장소>/target/release/piecrust-gui    # 창
 ```
 
-폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
+폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. `--continue`(`-c`)는 이 폴더에서 마지막으로 쓴 세션을 이어서 연다. 대화는 `/내보내기`로 Markdown 파일에 저장하고, `/가져오기`로 Claude Code나 Codex의 세션 파일에서 가져온다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
+
+말로 적으려면 창에서는 마이크 버튼이나 ⇧⌘R(Linux는 Ctrl+Shift+R), 터미널에서는 `/받아쓰기`다. 글은 입력란에 들어갈 뿐이고 보내지 않는다. Linux와 WSL2는 whisper.cpp가 필요하다([설계](docs/design-voice.md)).
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
 
@@ -84,7 +87,7 @@ piecrust -p "…" --json                                # 한 줄에 사건 하�
 piecrust -p "어제 바뀐 것을 요약해" --at 09:00 --out .  # 예약 파일을 쓰고 켜고 끄는 법을 알려 준다
 ```
 
-지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. 정책이 이미 허락하는 일은 된다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도, 130/143 Ctrl+C나 TERM이다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
+지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. 정책이 이미 허락하는 일은 된다. 계획 모드인 세션을 이어서 하면 계획 모드가 그대로이고 답으로 계획이 나온다. 끄는 것은 화면에서 한다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도, 130/143 Ctrl+C나 TERM이다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
 
 `--json`의 줄은 `type`으로 가른다. 글의 제어 문자는 언제나 지운다. 첫 줄의 `format`이 1인 동안 아래 필드는 없어지거나 뜻이 바뀌지 않고, 새 `type`과 필드는 더해질 수 있다.
 
@@ -106,7 +109,7 @@ scripts/bundle-macos.sh          # target/bundle/PieCrust.app
 open target/bundle/PieCrust.app
 ```
 
-앱에는 창, 세션 프로세스, `piecrust-inside`, pi와 PieCrust의 확장, 글꼴, 라이선스 고지가 들어 있고 이 저장소를 가리키는 것이 없어 옮겨도 된다. node, git, 그 밖의 도구는 컴퓨터의 것을 쓴다. Finder에서 띄우면 로그인 셸의 `PATH`를 한 번 물어 쓴다. 서명은 ad hoc이고 notarize하지 않았으므로 만든 컴퓨터에서 쓰는 것이다. 다시 만들 때마다 Keychain이 key를 읽어도 되는지 다시 물을 수 있다.
+앱에는 창, 세션 프로세스, `piecrust-inside`, pi와 PieCrust의 확장, 받아쓰기 헬퍼, 글꼴, 라이선스 고지가 들어 있고 이 저장소를 가리키는 것이 없어 옮겨도 된다. node, git, 그 밖의 도구는 컴퓨터의 것을 쓴다. Finder에서 띄우면 로그인 셸의 `PATH`를 한 번 물어 쓴다. 서명은 ad hoc이고 notarize하지 않았으므로 만든 컴퓨터에서 쓰는 것이다. 다시 만들 때마다 Keychain이 key를 읽어도 되는지 다시 물을 수 있다.
 
 ## 세션과 git
 

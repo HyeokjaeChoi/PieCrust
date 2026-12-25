@@ -10,6 +10,8 @@ use std::time::Duration;
 use piecrust_core::FilePath;
 #[cfg(not(unix))]
 use piecrust_protocol::files;
+#[cfg(not(unix))]
+use piecrust_protocol::review::{Discarded, Review};
 use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use tokio::sync::mpsc;
@@ -66,6 +68,24 @@ impl Files {
 
     pub fn file(&self, _path: &FilePath, _patience: Duration) -> Result<files::File, String> {
         match self.0 {}
+    }
+
+    pub fn review(&self, _asked: &Review, _patience: Duration) -> Result<Vec<Discarded>, String> {
+        match self.0 {}
+    }
+}
+
+/// Never made without a sandbox.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Attachments {
+    never: Infallible,
+}
+
+#[cfg(not(unix))]
+impl Attachments {
+    pub fn keep(&self, _name: &str, _bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+        match self.never {}
     }
 }
 
@@ -128,6 +148,10 @@ impl Started {
     }
 
     pub fn surroundings(&self) -> Surroundings {
+        match self.never {}
+    }
+
+    pub fn attachments(&self) -> crate::Attachments {
         match self.never {}
     }
 

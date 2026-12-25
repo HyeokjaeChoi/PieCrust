@@ -27,6 +27,8 @@ impl slash::Own for Entry {
 }
 
 pub(crate) enum Does {
+    /// Puts this into the input, for the user to finish.
+    Write(&'static str),
     Open(fn() -> Box<dyn Overlay>),
     Go(Place),
     Send(fn() -> Command),
@@ -48,6 +50,13 @@ pub(crate) trait Overlay {
     fn asks(&self) -> Vec<Ask> {
         self.ask().into_iter().collect()
     }
+
+    /// Whether it is kept for the next time that it opens, with what the user has done in it.
+    fn stays(&self) -> bool {
+        false
+    }
+
+    fn paste(&mut self, _pasted: &str) {}
 
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}

@@ -1,13 +1,14 @@
 //! How the diff looks.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Changes, Found};
+use piecrust_client::review::Review;
+use piecrust_client::{Ask, Changes, DiffKind as Kind, Found};
 use piecrust_core::{Session, Source, Sourced};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::model::{Diff, Kind};
+use super::model::Diff;
 use crate::shared::keys::Key;
 use crate::shared::menu::Overlay;
 use crate::shared::text::{
@@ -20,15 +21,27 @@ impl Overlay for Diff {
         "바뀐 내용"
     }
 
-    fn ask(&self) -> Option<Ask> {
-        Some(Ask::Changes)
+    fn asks(&self) -> Vec<Ask> {
+        vec![Ask::Changes, Ask::Review(Review::Discarded)]
     }
 
     fn arrived(&mut self, found: Found) {
-        let Found::Changes(found) = found else {
-            return;
-        };
-        self.show(found);
+        match found {
+            Found::Changes(found) => self.show(found),
+            Found::Review(Ok(discarded)) => self.review.discarded = discarded,
+            Found::Review(Err(why)) => self.review.problem = Some(why),
+            _ => {}
+        }
+    }
+
+    fn stays(&self) -> bool {
+        true
+    }
+
+    fn paste(&mut self, pasted: &str) {
+        if let Some(writing) = &mut self.review.writing {
+            writing.field.insert_line(pasted);
+        }
     }
 
     fn source(&self) -> Option<Source> {
@@ -40,10 +53,30 @@ impl Overlay for Diff {
     }
 
     fn hints(&self) -> Vec<Key> {
-        if self.lines.is_empty() {
-            return Vec::new();
+        if self.review.writing.is_some() {
+            return vec![keys::ENTER.to("의견 저장"), keys::ESCAPE.to("그만")];
         }
-        let mut hints = vec![keys::NEXT_FILE, keys::NEXT_HUNK, keys::PAGE_DOWN];
+        let mut hints = Vec::new();
+        if !self.review.discarded.is_empty() {
+            hints.push(keys::UNDO);
+        }
+        if self.lines.is_empty() {
+            return hints;
+        }
+        if !self.review.comments.0.is_empty() {
+            hints.extend([
+                keys::PICK.to("의견 넣기"),
+                keys::DELETE_LINE.to("의견 지우기"),
+            ]);
+        }
+        hints.extend([
+            keys::ENTER.to("의견"),
+            keys::DISCARD,
+            keys::TOGGLE.to("봤음"),
+            keys::NEXT_FILE,
+            keys::NEXT_HUNK,
+            keys::PAGE_DOWN,
+        ]);
         if self.left > 0 {
             hints.push(keys::LEFT.to("왼쪽으로"));
         }
@@ -70,7 +103,7 @@ impl Overlay for Diff {
             self.files.len(),
             self.added,
             self.removed
-        )
+        ) + &self.reviewed()
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
@@ -98,6 +131,13 @@ impl Overlay for Diff {
                 }
             }
         }
+        if let Some(why) = &self.review.problem {
+            note(why.as_str(), theme::STRONG);
+        }
+        for comment in self.review.comments.0.iter().filter(|comment| comment.gone) {
+            let words = format!("의견의 줄이 이제 없습니다: {}", comment.place());
+            note(&words, theme::STRONG);
+        }
         // The notes stay while the lines scroll.
         let below = u16::try_from(below).unwrap_or(area.height).min(area.height);
         let area = Rect {
@@ -105,6 +145,18 @@ impl Overlay for Diff {
             height: area.height - below,
             ..area
         };
+        // What is written, or the comment on this line, below the lines.
+        let here = self
+            .comment_here()
+            .and_then(|at| self.review.comments.0.get(at));
+        let here = here.map(|comment| format!("의견 · {}", comment.note));
+        let beside = self.review.writing.is_some() || here.is_some();
+        let whole = area;
+        let area = Rect {
+            height: area.height.saturating_sub(beside.into()),
+            ..area
+        };
+        let below = indent(row(whole, area.height.into()), theme::INDENT);
         self.height = area.height.into();
         if self.lines.is_empty() {
             return;
@@ -123,7 +175,18 @@ impl Overlay for Diff {
         // The numbers with a space behind each, then the sign and a space.
         let gutter = if numbered { 2 * digits + 2 } else { 0 } + 2;
         let wide_columns = usize::from(indent(area, theme::INDENT).width);
+        let (first, last) = self.picked();
         for (at, line) in shown().enumerate() {
+            let number = self.top + at;
+            let file = line.file.and_then(|file| self.review.files.get(file));
+            let seen = file
+                .zip(line.hunk)
+                .is_some_and(|(file, hunk)| self.review.seen.has(file, hunk));
+            let commented =
+                file.is_some_and(|file| self.commented(&file.name, line.old, line.new).is_some());
+            if commented {
+                paint(buffer, row(area, at), theme::PICKED, theme::ACCENT);
+            }
             let place = indent(row(area, at), theme::INDENT);
             let text = self.line_text(line);
             let (sign, sign_style, style) = match line.kind {
@@ -134,16 +197,25 @@ impl Overlay for Diff {
                 Kind::Removed => ("-", theme::REMOVED, theme::PLAIN),
                 Kind::Same => (" ", theme::PLAIN, theme::PLAIN),
             };
+            let under = (first..=last).contains(&number).then(|| row(area, at));
             if sign.is_empty() {
                 // Moves only as far as it must to show its end.
                 let hidden = width(text).saturating_sub(wide_columns);
                 let text = skip_columns(text, self.left.min(hidden));
-                paint_clipped(buffer, place, text, style);
+                if seen && line.kind == Kind::Hunk {
+                    let marked = format!("✓ 봄 {text}");
+                    paint_clipped(buffer, place, &marked, theme::QUIET);
+                } else {
+                    paint_clipped(buffer, place, text, style);
+                }
+                if let Some(under) = under {
+                    buffer.set_style(under, theme::CURSOR);
+                }
                 continue;
             }
             let mut x = place.x;
             if numbered {
-                let number = |at: usize| match at {
+                let number = |at: u32| match at {
                     0 => String::new(),
                     at => at.to_string(),
                 };
@@ -157,14 +229,42 @@ impl Overlay for Diff {
             let rest = |x: u16| indent(place, x - place.x);
             x = paint(buffer, rest(x), sign, sign_style);
             let text = skip_columns(text, self.left);
+            let style = if seen { theme::QUIET } else { style };
             paint_clipped(buffer, rest(x + 1), text, style);
+            if let Some(under) = under {
+                buffer.set_style(under, theme::CURSOR);
+            }
         }
         self.wide_columns = wide_columns;
         self.columns = wide_columns.saturating_sub(gutter);
+        if let Some(writing) = &self.review.writing {
+            let x = paint(buffer, below, "의견 ", theme::STRONG);
+            writing
+                .field
+                .draw_line(frame, indent(below, x - below.x), "쓰고 Enter");
+        } else if let Some(here) = here {
+            paint_clipped(buffer, below, &here, theme::STRONG);
+        }
     }
 }
 
 impl Diff {
+    /// What the user has done with them so far.
+    fn reviewed(&self) -> String {
+        let mut words = String::new();
+        let (seen, hunks) = self.review.seen.count(&self.review.files);
+        if seen > 0 {
+            words += &format!(" · 본 묶음 {seen}/{hunks}");
+        }
+        if !self.review.comments.0.is_empty() {
+            words += &format!(" · 의견 {}개", self.review.comments.0.len());
+        }
+        if !self.review.discarded.is_empty() {
+            words += &format!(" · 버린 것 {}개", self.review.discarded.len());
+        }
+        words
+    }
+
     /// The changed files, with a mark on the one at the top of the screen.
     fn draw_files(&self, buffer: &mut Buffer, area: Rect) {
         let area = Rect {

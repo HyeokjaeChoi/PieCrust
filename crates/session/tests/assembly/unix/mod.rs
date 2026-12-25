@@ -1,4 +1,5 @@
 mod approvals;
+mod attach;
 mod bring_out;
 mod changes;
 mod cp04;
@@ -18,9 +19,13 @@ mod guidance;
 mod host_command;
 mod jobs;
 mod kept;
+mod mcp;
 mod program;
 mod push;
+mod question;
+mod review;
 mod served;
+mod shell;
 mod ui;
 
 use std::io::{self, Write};
@@ -37,6 +42,11 @@ macro_rules! tests {
 }
 
 tests! {
+    attach:
+        cp04_attached_file_can_be_changed_or_does_not_reach_the_model
+        cp12_images_pile_up_until_the_model_takes_no_request
+        cp12_images_that_the_model_never_got_fill_its_budget
+        cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name;
     approvals:
         cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
         cp01_yes_to_one_session_sends_the_push_of_another
@@ -74,10 +84,16 @@ tests! {
         cp04_diff_shows_what_the_sandbox_closes
         cp09_diff_without_an_end_holds_up_the_session
         cp12_change_of_the_workspace_is_missing_in_the_diff
+        cp12_change_that_keeps_size_and_times_is_missing_in_the_diff
         cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of
         cp12_diff_goes_to_another_ui_or_never_comes
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
+    review:
+        cp04_diff_discard_through_a_session_changes_something_else
+        cp04_diff_discard_changes_a_file_that_no_diff_names
+        cp04_diff_discard_of_a_hunk_changes_lines_of_another_file
+        cp04_diff_discard_of_a_new_file_takes_its_look_alike;
     cp15:
         cp15_environment_differs_from_the_session_or_names_a_secret;
     files:
@@ -99,12 +115,14 @@ tests! {
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
         cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
+        cp04_file_above_the_workspace_stops_or_steers_node
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
     cp05:
         cp05_linked_worktree_starts_without_its_repository
         cp05_forged_git_link_opens_another_repository
         cp05_directory_of_all_sessions_is_open_to_one_of_them
+        cp05_run_of_a_test_that_is_not_there_passes
         cp05_refused_start_leaves_something_behind;
     cp06:
         cp06_key_is_read_for_a_session_that_is_refused
@@ -190,7 +208,15 @@ tests! {
         cp09_git_directory_without_an_end_holds_up_the_deletion
         cp11_deletion_that_is_killed_leaves_half_a_session
         cp11_two_uis_delete_open_or_name_one_session_at_once
-        cp12_search_misses_a_session_or_shows_what_nobody_said;
+        cp12_search_misses_a_session_or_shows_what_nobody_said
+        cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model
+        cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user
+        cp12_continue_opens_another_session_than_the_last_one;
+    shell:
+        cp01_command_of_the_user_pushes_or_reaches_a_new_host_without_a_yes
+        cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_the_model;
+    question:
+        cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done
@@ -221,13 +247,20 @@ tests! {
         cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
+    mcp:
+        cp08_local_server_outlives_its_session
+        cp12_panel_of_the_servers_shows_another_state_than_theirs
+        cp18_local_server_runs_outside_the_sandbox
+        cp18_sandbox_changes_the_servers
+        cp18_server_of_the_repository_starts
+        cp18_session_starts_with_an_unreadable_configuration;
 }
 
 pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
-        ["try" | "watch" | "host" | "read", ..] => return piecrust_sandbox::inside(),
+        ["try" | "watch" | "host" | "read" | "put", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
         ["serve", ..] | ["--list" | "--kept"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
@@ -255,6 +288,7 @@ fn run(arguments: &[&str]) -> Tried {
             .write_all(list.as_bytes())
             .map_err(fixture::said);
     }
+    let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
     if let [host_command::SESSION_PROCESS, root] = *arguments {
         return host_command::be_the_session_process(root.as_ref());
@@ -268,10 +302,13 @@ fn run(arguments: &[&str]) -> Tried {
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();
     }
+    // Before anything is skipped: a name that is not here must not pass.
+    if !TESTS.iter().any(|(name, _)| asked(name)) {
+        return Err("no such test".to_owned());
+    }
     if !fixture::can_sandbox()? {
         return Ok(());
     }
-    let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
         failed.extend(

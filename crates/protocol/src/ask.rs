@@ -13,6 +13,8 @@ use crate::files::{File, Files, Folders};
 use crate::git::Git;
 use crate::instructions::Instructions;
 use crate::jobs::Commands;
+use crate::mcp::Mcp;
+use crate::review::{Discarded, Review};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -33,6 +35,9 @@ pub enum Ask {
     Instructions,
     /// The host commands that the user approved.
     Commands,
+    /// Throws away changes, or gets them back.
+    Review(Review),
+    Mcp,
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -47,6 +52,9 @@ pub enum Found {
     Git(Result<Box<Git>, Text>),
     Instructions(Result<Box<Instructions>, Text>),
     Commands(Result<Commands, Text>),
+    /// What can be got back now.
+    Review(Result<Vec<Discarded>, Text>),
+    Mcp(Result<Box<Mcp>, Text>),
 }
 
 impl Found {
@@ -63,6 +71,8 @@ impl Found {
             Ask::Git => Self::Git(Err(why)),
             Ask::Instructions => Self::Instructions(Err(why)),
             Ask::Commands => Self::Commands(Err(why)),
+            Ask::Review(_) => Self::Review(Err(why)),
+            Ask::Mcp => Self::Mcp(Err(why)),
         }
     }
 }
@@ -72,8 +82,12 @@ impl Found {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Changes {
-    /// A unified diff as git writes it. Empty if nothing is different.
+    /// A unified diff as git writes it, made safe to draw by [`diff::shown`](crate::diff::shown).
+    /// Empty if nothing is different.
     pub diff: Text,
+    /// What each file of the diff is really called, in the same order: the diff itself is only to
+    /// be drawn. `None` for one that a UI cannot name.
+    pub paths: Vec<Option<FilePath>>,
     /// Why the diff ends before its end, as a sentence for the user.
     pub cut: Option<Text>,
     /// How many new files are not in the diff because of what the session has written into a

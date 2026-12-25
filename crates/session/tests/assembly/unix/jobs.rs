@@ -137,11 +137,11 @@ pub(crate) fn cp08_stop_of_a_job_leaves_a_process_or_ends_another_job() -> Tried
 
     ui.send(Command::Abort(ui.session.run()))?;
     same("the second", &*on_runtime(hear(two))?, "")?;
-    ui.until(|session| states(session) == [(2, State::Killed(15)), (1, State::Stopped)])?;
+    ui.until(|session| states(session) == [(2, State::Killed(9)), (1, State::Stopped)])?;
     ui.turn()?;
     let told = heard(place)?;
     check(
-        told.contains("Job 2 was ended by signal 15"),
+        told.contains("Job 2 was ended by signal 9"),
         "the model",
         &told,
     )?;

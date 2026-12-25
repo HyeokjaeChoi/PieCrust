@@ -8,7 +8,7 @@ use std::fmt;
 
 use piecrust_core::status::{Compacted, Effort, Order, Question, Report};
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer};
-use serde::de::{Deserializer, Error, SeqAccess, Visitor};
+use serde::de::{Deserializer, Error, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -79,11 +79,17 @@ pub(crate) fn decode(line: &[u8]) -> Result<Option<Event>, Rejected> {
             Event::Problem(format!("{}: {}", record.path, record.error))
         }
         "extension_ui_request" => return extension_ui(&whole),
+        "queue_update" => {
+            let record: QueueUpdate = parse(&whole, "queue_update")?;
+            Event::QueueHeld {
+                steering: record.steering.len().try_into().unwrap_or(u32::MAX),
+                follow_up: record.follow_up.len().try_into().unwrap_or(u32::MAX),
+            }
+        }
         "response" => return response(&whole),
         "agent_end"
         | "turn_start"
         | "turn_end"
-        | "queue_update"
         | "entry_appended"
         | "session_info_changed"
         | "summarization_retry_attempt_start"
@@ -187,7 +193,13 @@ fn extension_ui(line: &str) -> Result<Option<Event>, Rejected> {
     const KIND: &str = "extension_ui_request";
     let request: UiRequest<'_> = parse(line, KIND)?;
     Ok(match request.method.as_ref() {
-        "select" | "confirm" | "input" | "editor" => Some(Event::DialogOpened {
+        // Only the tool of our extension that asks the user selects.
+        "select" => Some(Event::Asked {
+            id: id(request.id, KIND)?,
+            question: request.title.unwrap_or_default(),
+            choices: request.options.unwrap_or_default(),
+        }),
+        "confirm" | "input" | "editor" => Some(Event::DialogOpened {
             id: id(request.id, KIND)?,
             title: request.title.unwrap_or_default(),
         }),
@@ -218,11 +230,38 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
         }
         ("prompt", false) => Some(Event::PromptAnswered(PromptAnswer::Refused(error))),
         ("abort", true) => Some(Event::AbortConfirmed),
+        ("bash", true) => {
+            let data = response.data.ok_or(Rejected::Malformed(KIND))?;
+            Some(shell_done(parse(data.get(), KIND)?))
+        }
+        ("bash", false) => Some(Event::ShellDone {
+            output: error,
+            failed: true,
+            cancelled: false,
+        }),
+        // The command says itself that it was stopped.
+        ("abort_bash", true) => None,
         // `compaction_end` has said why.
         ("compact", false) => Some(Event::Reported(Report::Compacted(Compacted::Stopped))),
         (command, true) => status::answer(command, response.data)?.map(Event::Reported),
         (command, false) => Some(Event::Problem(format!("{command}: {error}"))),
     })
+}
+
+fn shell_done(data: ShellData) -> Event {
+    let mut output = data.output;
+    let code = data.exit_code.filter(|&code| code != 0);
+    if let Some(code) = code {
+        output.push_str(&format!("\n종료 코드 {code}"));
+    }
+    if data.truncated {
+        output.insert_str(0, "[길어서 끝부분만 남았습니다]\n");
+    }
+    Event::ShellDone {
+        output,
+        failed: code.is_some(),
+        cancelled: data.cancelled,
+    }
 }
 
 pub(crate) fn parse<'a, T: Deserialize<'a>>(
@@ -375,14 +414,23 @@ fn surrogate(escape: &str) -> Option<Half> {
     }
 }
 
-pub(crate) fn encode(effect: &Effect) -> Vec<u8> {
+pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
+    let images = (!images.is_empty()).then_some(images);
     match effect {
         // During a run the prompt waits for its end. pi ignores the field when none is going on.
         Effect::SendPrompt(message) => line(&Command {
             streaming: Some("followUp"),
             message: Some(message),
+            images,
             ..Command::new("prompt")
         }),
+        Effect::SendSteer(message) => line(&Command {
+            streaming: Some("steer"),
+            message: Some(message),
+            images,
+            ..Command::new("prompt")
+        }),
+        Effect::SendUnqueue => line(&Command::new("clear_queue")),
         // pi's abort leaves queued prompts where they are, and they would run with the next one.
         Effect::SendAbort => {
             let mut lines = line(&Command::new("clear_queue"));
@@ -394,6 +442,17 @@ pub(crate) fn encode(effect: &Effect) -> Vec<u8> {
             cancelled: Some(true),
             ..Command::new("extension_ui_response")
         }),
+        Effect::AnswerDialog { id, value } => line(&Command {
+            id: Some(id),
+            value: Some(value),
+            ..Command::new("extension_ui_response")
+        }),
+        Effect::SendShell(command) => line(&Command {
+            id: Some("shell"),
+            command: Some(command),
+            ..Command::new("bash")
+        }),
+        Effect::SendAbortShell => line(&Command::new("abort_bash")),
         Effect::Order(Order::Model(id)) => line(&Command {
             provider: Some(status::PROVIDER),
             model: Some(id),
@@ -423,6 +482,16 @@ fn line(command: &Command<'_>) -> Vec<u8> {
     line
 }
 
+/// An image that goes with a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename = "image")]
+pub struct Image {
+    #[serde(rename = "mimeType")]
+    pub mime: &'static str,
+    /// The bytes in base64.
+    pub data: String,
+}
+
 #[derive(Serialize)]
 struct Command<'a> {
     #[serde(rename = "type")]
@@ -431,10 +500,16 @@ struct Command<'a> {
     id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    images: Option<&'a [Image]>,
     #[serde(rename = "streamingBehavior", skip_serializing_if = "Option::is_none")]
     streaming: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     provider: Option<&'static str>,
     #[serde(rename = "modelId", skip_serializing_if = "Option::is_none")]
@@ -449,8 +524,11 @@ impl Command<'_> {
             kind,
             id: None,
             message: None,
+            command: None,
+            images: None,
             streaming: None,
             cancelled: None,
+            value: None,
             provider: None,
             model: None,
             level: None,
@@ -551,6 +629,13 @@ struct ToolResult<'a> {
 }
 
 #[derive(Deserialize)]
+struct QueueUpdate {
+    steering: Vec<IgnoredAny>,
+    #[serde(rename = "followUp")]
+    follow_up: Vec<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
 struct ExtensionError {
     #[serde(rename = "extensionPath")]
     path: String,
@@ -563,6 +648,7 @@ struct UiRequest<'a> {
     #[serde(borrow)]
     method: Cow<'a, str>,
     title: Option<String>,
+    options: Option<Vec<String>>,
     message: Option<String>,
     #[serde(rename = "statusKey")]
     key: Option<String>,
@@ -578,6 +664,16 @@ struct Response<'a> {
     error: Option<String>,
     #[serde(borrow)]
     data: Option<&'a RawValue>,
+}
+
+/// The result of a command of the user.
+#[derive(Deserialize)]
+struct ShellData {
+    output: String,
+    #[serde(rename = "exitCode")]
+    exit_code: Option<i64>,
+    cancelled: bool,
+    truncated: bool,
 }
 
 #[derive(Deserialize)]

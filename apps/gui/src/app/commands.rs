@@ -7,7 +7,7 @@ use piecrust_client::Command;
 use piecrust_core::status::Order;
 
 use super::panels::Panel;
-use super::ui::{FIND, HELP, NEW, keys};
+use super::ui::{DICTATE, FIND, HELP, NEW, keys};
 use super::{App, Dialog};
 use crate::shared::kit::Tx;
 use crate::shared::{Own, Request};
@@ -49,6 +49,16 @@ const COMMANDS: &[Entry] = &[
         does: |app, tx| app.pick_folder(tx),
     },
     Entry {
+        names: ["대화 내보내기", "export"],
+        key: None,
+        does: App::export_open,
+    },
+    Entry {
+        names: ["대화 가져오기", "import"],
+        key: None,
+        does: App::import,
+    },
+    Entry {
         names: ["세션 끝내기", "end"],
         key: None,
         does: |app, _| {
@@ -63,6 +73,11 @@ const COMMANDS: &[Entry] = &[
         names: ["대화에서 찾기", "find"],
         key: Some(FIND),
         does: |app, tx| app.find(tx),
+    },
+    Entry {
+        names: ["받아쓰기", "dictate"],
+        key: Some(DICTATE),
+        does: |app, _| app.chat.dictate(),
     },
     Entry {
         names: ["도움말과 단축키", "help"],

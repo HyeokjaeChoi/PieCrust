@@ -18,6 +18,7 @@ use crate::shared::kit::{
 pub(super) const HELP: (&str, bool) = ("/", false);
 pub(super) const NEW: (&str, bool) = ("N", false);
 pub(super) const FIND: (&str, bool) = ("F", false);
+pub(super) const DICTATE: (&str, bool) = ("R", true);
 
 /// The caps of what is pressed with the command key, and with Shift if it says so.
 fn caps((letter, shift): (&'static str, bool)) -> Vec<&'static str> {
@@ -336,7 +337,9 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
                 .shortcut(keys(FIND))
                 .on_select_tx(App::find),
         )
-        .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list));
+        .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list))
+        .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
+        .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import));
     if app.lives() {
         menu = menu.separator().item(
             MenuItem::new("세션 끝내기…")
@@ -518,6 +521,10 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
         (vec!["Page Down"], "대화를 아래로"),
         (caps(NEW), "새 세션"),
         (caps(FIND), "대화에서 찾기"),
+        (
+            caps(DICTATE),
+            "받아쓰기 켜기, 끝내기. Enter도 끝내고 Esc는 버립니다",
+        ),
         (vec!["→"], "목록에서 세션 이름 바꾸기, 지우기"),
     ];
     let panels = [Side::Left, Side::Right].into_iter();

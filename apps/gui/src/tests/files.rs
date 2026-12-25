@@ -34,7 +34,7 @@ impl Ui {
         let sent = self.sent().into_iter();
         let ask = |command| match command {
             // A run and a session show other things too.
-            Command::Ask(ask) if ask != Ask::Changes => Some(ask),
+            Command::Ask(ask) if !matches!(ask, Ask::Changes | Ask::Review(_)) => Some(ask),
             _ => None,
         };
         let asks: Vec<Ask> = sent.filter_map(ask).collect();
@@ -114,6 +114,51 @@ fn cp12_gui_search_misses_what_is_being_typed() {
     ui.answer();
     ui.click("button", "파일 목록으로");
     assert!(ui.names("textbox").contains(&"파일 이름 찾기".into()));
+}
+
+#[test]
+fn cp12_gui_file_behind_an_at_sign_is_not_offered_or_takes_words_along() {
+    let mut ui = Ui::new(WIDE);
+    ui.write("이걸 봐 ");
+    ui.window.ime(Ime::Preedit("@".into(), None, Vec::new()));
+    ui.settle();
+    assert!(ui.shows("파일 이름을 읽는 중입니다"));
+    ui.write("@");
+    // Whoever is faster than the list does not send half of a name.
+    ui.press(Key::Enter);
+    assert_eq!(ui.answer(), [Ask::Files]);
+    assert_eq!(ui.names("option")[..2], ["docs/설계 노트.md", "src/lib.rs"]);
+    assert!(ui.shows("샌드박스 안에서 온 내용"));
+    // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
+    ui.window.ime(Ime::Preedit("노".into(), None, Vec::new()));
+    ui.settle();
+    ui.press(Key::Enter);
+    ui.press(Key::Escape);
+    assert_eq!(ui.names("option"), ["docs/설계 노트.md"]);
+    // A click takes the syllable along.
+    ui.click("option", "docs/설계 노트.md");
+    let text = "이걸 봐 \"docs/설계 노트.md\" ";
+    assert_eq!(ui.window.state.draft(), text);
+    assert!(ui.names("option").is_empty());
+    ui.window.ime(Ime::Preedit(String::new(), None, Vec::new()));
+
+    // Escape takes nothing away and stops nothing, and the list stays closed for this name.
+    ui.events([Event::RunStarted]);
+    ui.write("@");
+    ui.answer();
+    ui.press(Key::Down);
+    ui.press(Key::Escape);
+    assert!(ui.names("option").is_empty());
+    ui.write("lexer");
+    assert!(ui.names("option").is_empty());
+    assert_eq!(ui.sent(), []);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit(format!("{text}@lexer"))]);
+    ui.write("@");
+    ui.answer();
+    ui.write("lexer");
+    ui.press(Key::Enter);
+    assert_eq!(ui.window.state.draft(), "src/lexer.rs ");
 }
 
 #[test]

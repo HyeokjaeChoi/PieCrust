@@ -9,7 +9,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use piecrust_client::approval::{self, Answer, Question, RequestId, What};
-use piecrust_client::{Command, Commands, Config, Open, SessionEntry, Update, connect, here};
+use piecrust_client::{
+    Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
+};
 use piecrust_core::status::{Order, Report as Said};
 use piecrust_core::{Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
 use serde_json::json;
@@ -25,6 +27,9 @@ const LOOK: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(60);
 /// How long the cost of the last request may take to arrive.
 const LAST_COST: Duration = Duration::from_secs(3);
+/// What a question of the model gets here. A run that waited for an answer would never end.
+const NOBODY: &str = "no one is there: this run has no user. Decide yourself, and say what you \
+    assumed.";
 /// A run that has just ended takes a moment to leave its session.
 const STILL_RUNNING: Duration = Duration::from_secs(5);
 
@@ -196,10 +201,13 @@ impl Run {
                 id,
                 workspace,
                 session,
+                ..
             } => self.attached(id, &workspace, *session),
             Update::Event(event) => {
                 self.observe(&event);
+                let asked = self.session.question().map(|asked| asked.id.clone());
                 drop(step(&mut self.session, event));
+                self.pass_question(asked.as_deref());
             }
             Update::Approval(approval::Event::Asked(question)) => self.refuse(question),
             Update::Approval(approval::Event::Unknown(unknown)) => {
@@ -223,6 +231,23 @@ impl Run {
             },
             Update::Approval(_) | Update::Found(..) | Update::Kept(..) => {}
         }
+    }
+
+    /// Answers a question of the model that the last event brought.
+    fn pass_question(&mut self, before: Option<&str>) {
+        let Some(asked) = self.session.question() else {
+            return;
+        };
+        if before == Some(&asked.id) {
+            return;
+        }
+        let (id, words) = (asked.id.clone(), clean(asked.text.as_str()));
+        self.send(Command::Reply {
+            id,
+            answer: Some(NOBODY.to_owned()),
+        });
+        let line = format!("답할 사람이 없어 에이전트의 질문을 넘겼습니다: {words}");
+        self.say("notice", &line);
     }
 
     /// Nobody is here to answer.
@@ -254,12 +279,9 @@ impl Run {
         let Phase::Finding { since, .. } = self.phase else {
             return;
         };
-        let folder = here().map(|folder| Text::new(&folder.to_string_lossy()));
         let found = match &self.args.session {
             Which::Id(id) => entries.iter().find(|entry| entry.id.to_string() == *id),
-            Which::Last | Which::New => entries
-                .iter()
-                .find(|entry| Some(&entry.workspace) == folder.as_ref()),
+            Which::Last | Which::New => here().and_then(|folder| last_in(entries, &folder)),
         };
         let Some(entry) = found else {
             let why = match &self.args.session {

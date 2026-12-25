@@ -5,6 +5,7 @@ mod inbox;
 mod panels;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
@@ -12,20 +13,22 @@ pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::review::Review;
+use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
-    State, Update,
+    State, Update, export_name,
 };
 use piecrust_core::status::{Order, Report};
-use piecrust_core::{Event, Session, Text, Turn};
+use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, FileDialogOptions, Key, KeyEvent, MenuState, Spring, TextEdit, Tx,
-    Window, speak_korean,
+    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
+    Spring, TextEdit, Tx, Window, speak_korean,
 };
 use crate::shared::{Port, Request, Seat};
 
@@ -99,7 +102,9 @@ fn show_window(
 ) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
-    window(inbox, desk, layout).run();
+    let voice = std::env::home_dir().map(|home| Dictation::new(&home));
+    let window = window(inbox, desk, layout, voice);
+    window.run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);
 }
 
@@ -117,10 +122,10 @@ pub(crate) fn real_desk(
 /// The window as it is without a file of its layout.
 #[cfg(test)]
 pub(crate) fn test_window(inbox: Inbox, desk: Desk) -> Window<App> {
-    window(inbox, desk, Layout::new(PANELS, None))
+    window(inbox, desk, Layout::new(PANELS, None), None)
 }
 
-fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
+fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) -> Window<App> {
     speak_korean();
     let mut app = App {
         chat: Chat::new(commands::all(layout.panels)),
@@ -136,6 +141,7 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
         looks_around: false,
         looks_for: None,
     };
+    app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
         // The window cannot be too narrow for the list yet.
@@ -146,7 +152,10 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout) -> Window<App> {
         min_size: Some(SMALLEST),
         fonts: FONTS,
         families: FAMILIES,
-        setup: Some(|app: &mut App, waker| app.inbox.open(waker)),
+        setup: Some(|app: &mut App, waker| {
+            app.chat.decodes(waker.clone());
+            app.inbox.open(waker);
+        }),
         poll: Some(App::poll),
         on_key: Some(App::key),
         ..AppSpec::without_init("PieCrust", WINDOW, ui::view)
@@ -193,7 +202,15 @@ impl App {
             });
         }
         changed |= self.beside.follow();
+        // The card takes the keys, so a recording ends with what it has.
+        if self.approval.is_open() {
+            self.chat.stop_dictating();
+        }
         changed |= panels::tick(self, now, tx);
+        if let Some(ask) = self.chat.asks() {
+            changed = true;
+            self.look(ask);
+        }
         self.chat.tick(now, tx) || changed
     }
 
@@ -240,9 +257,12 @@ impl App {
         self.desk.take(&update);
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
-                self.show(workspace, *session, tx);
+                self.show(workspace, folder, *session, tx);
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
@@ -274,12 +294,18 @@ impl App {
                 self.chat.say(jobs::NOT_STOPPED);
             }
             Update::Returned(prompt) => {
-                self.chat.returned(&prompt);
+                self.chat.refused(&prompt);
                 self.chat.tell(Text::new(
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
-            Update::Found(_, found) => self.beside.arrived(found),
+            Update::Found(ask, found) => {
+                self.found(found);
+                // The workspace is another one now.
+                if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
+                    self.read_again();
+                }
+            }
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
@@ -304,7 +330,7 @@ impl App {
                 }
             }
             Update::OtherBuild => {
-                self.show(Text::default(), Session::default(), tx);
+                self.show(Text::default(), PathBuf::new(), Session::default(), tx);
                 self.dialog = Some(Dialog::Ask(Question::Restart));
             }
             Update::Problem(problem) => {
@@ -341,9 +367,9 @@ impl App {
         }
     }
 
-    fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
+    fn show(&mut self, workspace: Text, folder: PathBuf, session: Session, tx: &mut Tx) {
         self.approval.forget();
-        self.chat.attach(workspace, session);
+        self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         self.beside = Beside::default();
@@ -372,6 +398,22 @@ impl App {
                 self.sessions.found(&typed, hits, unread);
             }
             (_, KeptAnswer::Renamed) => self.list(),
+            (_, KeptAnswer::Exported(file)) => {
+                self.sessions.go_on();
+                let said = format!("저장했습니다. {SECRETS}: {}", file.as_str());
+                self.chat.tell(Text::new(&said));
+            }
+            (_, KeptAnswer::Imported(id)) => {
+                self.sessions.go_on();
+                self.list();
+                let sent = self.desk.open(Open::Existing(id.to_string()));
+                self.sent(sent);
+            }
+            // The list may be out of sight.
+            (Kept::Export { .. } | Kept::Import { .. }, KeptAnswer::Refused(why)) => {
+                self.sessions.go_on();
+                self.chat.tell(why);
+            }
             (kept, KeptAnswer::Deleted(lines)) => {
                 let said = lines.iter().map(Text::as_str);
                 let said: Vec<&str> = ["세션을 지웠습니다"].into_iter().chain(said).collect();
@@ -413,6 +455,59 @@ impl App {
         self.sessions.arrived(entries, SystemTime::now());
     }
 
+    /// Asks with the dialog of the system where the conversation of this session goes.
+    fn export(&mut self, id: SessionId, tx: &mut Tx) {
+        let title = self.sessions.title(id.as_str()).unwrap_or_default();
+        let options = FileDialogOptions {
+            title: "대화 내보내기".to_owned(),
+            file_name: Some(export_name(title)),
+            message: Some(format!("새 파일로만 저장합니다. {SECRETS}")),
+            ..FileDialogOptions::default()
+        };
+        tx.save_file(options, move |app: &mut Self, answer, tx| {
+            app.picked(answer, |file| Kept::Export { id, file }, tx);
+        });
+    }
+
+    fn export_open(&mut self, tx: &mut Tx) {
+        match self.desk.id().and_then(|id| id.parse().ok()) {
+            Some(id) => self.export(id, tx),
+            None => self.chat.say("내보낼 대화가 없습니다"),
+        }
+    }
+
+    /// Asks with the dialog of the system which file of another tool makes a new session in the
+    /// folder of this window.
+    fn import(&mut self, tx: &mut Tx) {
+        let Some(folder) = self.desk.folder() else {
+            return self
+                .chat
+                .say("프로젝트 폴더에서 연 세션이 있어야 가져올 수 있습니다");
+        };
+        let workspace = folder.as_str().to_owned();
+        let options = FileDialogOptions {
+            title: "대화 가져오기".to_owned(),
+            message: Some(
+                "Claude Code나 Codex의 세션 파일(.jsonl)을 고릅니다. 읽기만 합니다".to_owned(),
+            ),
+            ..FileDialogOptions::default()
+        };
+        tx.open_file(options, move |app: &mut Self, answer, tx| {
+            app.picked(answer, |file| Kept::Import { workspace, file }, tx);
+        });
+    }
+
+    /// What the user chose in a dialog for a file.
+    fn picked(&mut self, answer: FileDialogResult, kept: impl FnOnce(String) -> Kept, tx: &mut Tx) {
+        match answer.map(|path| path.map(|path| path.into_os_string().into_string())) {
+            Ok(Some(Ok(file))) => self.send(Command::Kept(kept(file)), tx),
+            Ok(Some(Err(_))) => self.chat.say("경로가 UTF-8이 아닙니다"),
+            // The user closed it.
+            Ok(None) => {}
+            Err(_) => self.chat.say("파일을 고르는 창을 열 수 없습니다"),
+        }
+    }
+
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
@@ -436,11 +531,19 @@ impl App {
                 name.set_selection(0, title.len());
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
+            Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
                 // Where the panel is beside the conversation, it stays.
+                if self.layout.covers() {
+                    self.go_back(tx);
+                }
+                chat::focus(tx);
+            }
+            Request::Compose(message) => {
+                self.chat.returned(&message);
                 if self.layout.covers() {
                     self.go_back(tx);
                 }
@@ -517,7 +620,16 @@ impl App {
     }
 
     fn send(&mut self, command: Command, tx: &mut Tx) {
-        let prompt = matches!(command, Command::Submit(_));
+        let prompt = matches!(
+            command,
+            Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }
+        );
+        // A choice that was clicked leaves what is written.
+        // So does a command: the files stay with the next message.
+        let answers = matches!(
+            &command,
+            Command::Reply { answer: Some(answer), .. } if self.chat.is_written(answer)
+        ) || matches!(command, Command::Shell(_));
         let sent = match command {
             Command::Open(Open::Existing(id))
                 if self.desk.state() == State::Attached
@@ -534,7 +646,7 @@ impl App {
             Command::Open(open) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words(id)),
-                    Open::New(_) => None,
+                    Open::New(_) | Open::Last(_) => None,
                 };
                 self.desk.open(open)
             }
@@ -550,7 +662,11 @@ impl App {
             Command::Order(order) => self.desk.order(self.chat.session(), order),
             command => self.desk.send(command),
         };
-        if self.sent(sent) && prompt {
+        let sent = self.sent(sent);
+        if sent && answers {
+            self.chat.answered();
+        }
+        if sent && prompt {
             self.chat.sent();
             // The button may have it.
             chat::focus(tx);
@@ -636,9 +752,18 @@ impl App {
     fn look(&mut self, ask: Ask) -> bool {
         let sent = self.desk.send(Command::Ask(ask.clone()));
         if let Err(why) = sent {
-            self.beside.arrived(Found::failed(&ask, Text::new(why)));
+            self.found(Found::failed(&ask, Text::new(why)));
         }
         sent.is_ok()
+    }
+
+    fn found(&mut self, found: Found) {
+        if let Found::Files(files) = &found
+            && self.chat.waits_for_files()
+        {
+            self.chat.files_arrived(files.clone());
+        }
+        self.beside.arrived(found);
     }
 
     /// What the open panel on the right shows, and what the icons there say.
@@ -708,6 +833,7 @@ impl App {
         }
         match &key.key {
             // What is on top goes first. What a key does to a panel is done at once.
+            Key::Escape if self.chat.drop_dictation() => {}
             Key::Escape if self.go_back(tx) => tx.instant(),
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
@@ -721,6 +847,10 @@ impl App {
                 self.find(tx);
             }
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
+            Key::Command('r' | 'R') if key.mods.shift => {
+                self.chat.dictate();
+                chat::focus(tx);
+            }
             Key::Command(letter)
                 if let Some(panel) = self.layout.of_key(*letter, key.mods.shift) =>
             {
@@ -731,6 +861,10 @@ impl App {
         }
         self.close_menus();
         true
+    }
+
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.chat.listens(voice);
     }
 
     fn close_menus(&mut self) {

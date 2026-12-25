@@ -131,7 +131,7 @@ fn text(path: &Path) -> Result<&str, Refusal> {
 }
 
 /// A name that code inside an earlier sandbox could not have guessed and taken.
-pub(super) fn unguessable() -> String {
+pub(crate) fn unguessable() -> String {
     format!("{:016x}", RandomState::new().hash_one(0_u8))
 }
 

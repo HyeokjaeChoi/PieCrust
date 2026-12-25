@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
+use piecrust_policy::mcp::{self, Servers};
 use piecrust_policy::path::PathFlavor;
 use piecrust_protocol::instructions::Instructions;
 use piecrust_proxy::{Config, Proxy};
@@ -29,6 +30,7 @@ use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
 use crate::instructions;
+use crate::mcp::{MCP_FILE, Mcp};
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
@@ -38,8 +40,8 @@ use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::secret::{NoSecret, secret};
 use crate::versions::versions;
 use crate::{
-    Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal, Start,
-    Surroundings, WithoutGit, shim,
+    Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
+    Start, Surroundings, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -76,6 +78,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/index.ts"),
     ),
     (
+        "features/ask-user/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/ask-user/index.ts"),
+    ),
+    (
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),
@@ -90,6 +96,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "features/jobs/index.ts",
         include_str!("../../../packages/pi-extension/src/features/jobs/index.ts"),
+    ),
+    (
+        "features/mcp-tools/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/mcp-tools/index.ts"),
     ),
 ];
 const EXTENSION: &str = "ro/extension";
@@ -127,6 +137,7 @@ pub struct Started {
     surroundings: Surroundings,
     files: Files,
     instructions: Instructions,
+    attachments: Attachments,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -279,6 +290,9 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         git_token,
         outside,
     } = start;
+    // Beside what is kept of the session, so it goes with it.
+    let copies = record.as_deref().and_then(Path::parent);
+    let copies = copies.map(|session| session.join("discarded"));
 
     let own = Own {
         private,
@@ -287,6 +301,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let pi_cli = programs.pi_cli.clone();
     let node_dir = programs.node.clone();
     let node = node_dir.join("bin/node");
+    let home = environment.home.clone();
     let (prepared, left) =
         part(move || prepare(&workspace, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
@@ -294,7 +309,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         mut inputs,
         own,
         mut directory,
+        servers,
     } = prepared;
+    let mcp = Mcp {
+        file: inputs.state_dir.join(MCP_FILE),
+        servers: Arc::new(servers),
+        home,
+    };
     // A command whose session process and watcher were killed may still work in the workspace.
     #[cfg(target_os = "linux")]
     part(|| {
@@ -342,6 +363,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         ))
     })
     .await?;
+    let attachments = Attachments::new(inputs.session_dir.join("ro").join("attached"));
     let files = Files {
         commits: commits.as_ref().ok().cloned(),
         workspace: inputs.workspace.clone(),
@@ -349,6 +371,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         denied: denied_in(&inputs.workspace, &policy),
         developer_dir: inputs.developer_dir.clone(),
         helper: inputs.helper.clone(),
+        copies,
     };
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
@@ -414,6 +437,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         policy: Arc::clone(&policy),
         programs,
         models: proxy.models(),
+        mcp: mcp.clone(),
     };
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
@@ -433,6 +457,9 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
+    if let Some(servers) = mcp.config() {
+        settings_file("agent/mcp.json", &servers).map_err(settings)?;
+    }
     // Defaults and not arguments, so that pi goes on with what the conversation has.
     let mut defaults = json!({
         "defaultProvider": "anthropic",
@@ -556,6 +583,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         surroundings,
         files,
         instructions,
+        attachments,
         proxy,
         driver,
         inside,
@@ -571,6 +599,7 @@ struct Prepared {
     /// The git directory of the workspace itself, if it has one.
     own: Option<PathBuf>,
     directory: Directory,
+    servers: Servers,
 }
 
 /// What nothing inside may reach, beside the directories that every session has.
@@ -590,6 +619,7 @@ fn prepare(
 ) -> Result<(Prepared, Vec<Directory>), Refusal> {
     let state_dir = own_directory(state_dir)?;
     let policy = read_policy(&state_dir)?;
+    let servers = read_servers(&state_dir)?;
     // Resolved once: the rules, the objects that are read and the way out are all about the
     // repository that is judged here.
     let unresolved =
@@ -631,6 +661,7 @@ fn prepare(
         inputs,
         own,
         directory,
+        servers,
     };
     Ok((prepared, left))
 }
@@ -827,6 +858,11 @@ impl Started {
         self.surroundings.clone()
     }
 
+    /// Keeps the files that the user attaches.
+    pub fn attachments(&self) -> Attachments {
+        self.attachments.clone()
+    }
+
     /// Reads the workspace for the user.
     pub fn files(&self) -> Files {
         self.files.clone()
@@ -1019,6 +1055,17 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         return Err(io::Error::other(format!("more than {limit} bytes")));
     }
     Ok(text)
+}
+
+/// The MCP servers of this session. No file is none.
+fn read_servers(state_dir: &Path) -> Result<Servers, Refusal> {
+    let file = state_dir.join(MCP_FILE);
+    let text = match small_text(&file, MAX_POLICY_FILE) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map_err(|error| format!("link가 아닌 텍스트 파일이어야 합니다: {error}")),
+    };
+    text.and_then(|text| mcp::parse(&text).map_err(|error| error.to_string()))
+        .map_err(|problem| Refusal::Mcp { file, problem })
 }
 
 /// The policy of this session: the file as it is now, compared with the disk as it is now.

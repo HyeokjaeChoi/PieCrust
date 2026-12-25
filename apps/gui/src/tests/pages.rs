@@ -1,10 +1,12 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
+use piecrust_client::{Mcp, mcp_servers};
 use piecrust_core::status::{Effort, Order, Report, Retry};
 use piecrust_testkit::replay::found;
 
 use super::*;
 use crate::shared::kit::{ElementInfo, KitEnv, theme};
+use piecrust_core::step;
 
 #[test]
 fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
@@ -61,10 +63,26 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
 }
 
 #[test]
+fn cp16_gui_narrow_window_loses_the_folder_or_the_reasoning_effort() {
+    let mut ui = Ui::new(SMALL);
+    ui.events(fixtures::status());
+    // The name of the folder stays, and the effort moves to the menu of the model.
+    assert!(ui.shows("work"), "{:?}", ui.names("button"));
+    assert!(
+        !ui.names("button")
+            .iter()
+            .any(|name| name.starts_with("추론"))
+    );
+    ui.click("button", "모델, Claude Sonnet 4.6");
+    ui.click("menuitemradio", "추론 높음");
+    assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
+}
+
+#[test]
 fn cp12_gui_diff_shows_other_lines_than_git() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     assert!(ui.shows("바뀐 내용을 읽는 중입니다"));
     ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
@@ -88,9 +106,8 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
     assert!(ui.shows("바뀐 것이 없습니다") && !ui.shows(".gitignore"));
     // A session that hides its only new file does not look like one that changed nothing.
     let hides = Changes {
-        diff: Text::new(""),
-        cut: None,
         hidden: Some(1),
+        ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
     assert!(ui.shows("새 파일이나 폴더: 1개"));
@@ -103,9 +120,9 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
     ui.update(Update::Found(
         Ask::Changes,
         Found::Changes(Ok(Changes {
-            diff: Text::new(&fixtures::large_diff(1, 3)),
             cut: Some(Text::new("너무 깁니다. 여기까지만")),
             hidden: None,
+            ..fixtures::changes(&fixtures::large_diff(1, 3))
         })),
     ));
     assert!(ui.shows("너무 깁니다. 여기까지만") && ui.shows(Changes::LEFT_OUT));
@@ -209,7 +226,8 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     // The run may have changed the files again.
     ui.events([Event::RunSettled]);
-    let looks = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    let mut looks = asked_for_the_diff().to_vec();
+    looks.push(Command::Ask(Ask::Commands));
     assert_eq!(ui.sent(), looks);
     assert!(ui.shows("src/file0.rs") && ui.shows("다시 읽는 중"));
     ui.changes(&fixtures::large_diff(1, 3));
@@ -220,7 +238,9 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     ui.events(fixtures::prompt("더 고쳐 줘"));
     drop(ui.sent());
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), looks);
+    // The closed panel needs no word of what can be got back.
+    let closed = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    assert_eq!(ui.sent(), closed);
     ui.changes(&fixtures::large_diff(12, 3));
     assert!(ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");
@@ -873,7 +893,7 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         events.push(Event::Notice("알립니다".into()));
         events.push(Event::Announced("PieCrust가 알립니다".into()));
         for event in events {
-            piecrust_core::step(&mut session, event);
+            step(&mut session, event);
         }
         let mut ui = Ui::with(WIDE, dark, Session::default());
         ui.update(attached(1, "~/work/parser", session));
@@ -1112,4 +1132,35 @@ fn cp12_gui_conversation_moves_while_a_panel_opens() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("button", "MCP 서버");
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Mcp)]);
+    assert!(ui.shows("읽는 중"));
+    let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
+    let known = fixtures::mcp();
+    ui.update(mcp(Mcp {
+        servers: Vec::new(),
+        not_read: Vec::new(),
+        ..known.clone()
+    }));
+    assert!(ui.shows("MCP 서버가 없습니다") && !ui.shows(".cursor/mcp.json"));
+    ui.events(fixtures::status());
+    ui.update(mcp(known.clone()));
+    let mut session = Session::default();
+    for event in fixtures::status() {
+        step(&mut session, event);
+    }
+    for server in mcp_servers(&known, session.status()) {
+        for words in [&server.name, &server.state, &server.how] {
+            assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
+        }
+        for tool in &server.tools {
+            assert!(ui.shows(&tool.name), "{}: {:#?}", tool.name, ui.texts());
+        }
+    }
+    assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
 }

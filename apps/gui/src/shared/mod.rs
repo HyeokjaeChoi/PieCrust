@@ -76,6 +76,8 @@ pub(crate) enum Request {
     List,
     /// Ask for a name for this session.
     Name(SessionId),
+    /// Ask where the conversation of this session goes.
+    Export(SessionId),
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.
@@ -88,6 +90,8 @@ pub(crate) enum Request {
     Proceed(&'static str),
     /// Plan mode off, and this into the input for the user to change.
     Edit(String),
+    /// This into the input, behind what is there, and go there.
+    Compose(String),
     /// Back to the conversation.
     Leave,
     /// Answer the question on the screen.

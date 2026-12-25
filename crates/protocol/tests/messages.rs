@@ -11,10 +11,13 @@ use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::attach::Upload;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
 use piecrust_protocol::jobs::{Commands, Job, State};
+use piecrust_protocol::mcp::{self, Mcp};
+use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -65,7 +68,13 @@ fn events() -> Vec<Event> {
     let mut last = Event::Submit("go".into());
     loop {
         let next = match &last {
-            Event::Submit(_) => Event::Ordered(Order::Model("m".into())),
+            Event::Submit(_) => Event::Steer("가".into()),
+            Event::Steer(_) => Event::Unqueue,
+            Event::Unqueue => Event::QueueHeld {
+                steering: 1,
+                follow_up: 2,
+            },
+            Event::QueueHeld { .. } => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
             Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
@@ -90,7 +99,22 @@ fn events() -> Vec<Event> {
                 id: "d".into(),
                 title: "Sure?".into(),
             },
-            Event::DialogOpened { .. } => Event::MessageStarted,
+            Event::DialogOpened { .. } => Event::Asked {
+                id: "q".into(),
+                question: "Which?".into(),
+                choices: vec!["a".into(), "가".into()],
+            },
+            Event::Asked { .. } => Event::Reply {
+                id: "q".into(),
+                answer: Some("a".into()),
+            },
+            Event::Reply { .. } => Event::Shell("ls".into()),
+            Event::Shell(_) => Event::ShellDone {
+                output: "가".into(),
+                failed: false,
+                cancelled: false,
+            },
+            Event::ShellDone { .. } => Event::MessageStarted,
             Event::MessageStarted => Event::MessageFinished {
                 blocks: blocks(),
                 end: MessageEnd::Complete,
@@ -316,6 +340,55 @@ fn session() -> Session {
     after(&events)
 }
 
+/// Every place of a server, and every state of a remote one and of its token.
+fn servers() -> Mcp {
+    let server = |name, place| mcp::Server {
+        name: Text::new(name),
+        place,
+    };
+    let remote = |token, state| {
+        let tool = mcp::Tool {
+            name: Text::new("get"),
+            about: Text::new("읽는다"),
+            asks: false,
+            sent: 2,
+        };
+        mcp::Place::Remote(Box::new(mcp::Remote {
+            address: Text::new("https://a.example/mcp"),
+            token,
+            state,
+            tools: vec![tool],
+            left_out: 1,
+        }))
+    };
+    let account = Text::new("mcp https://a.example/mcp");
+    let why = Text::new("503");
+    let command = vec![Text::new("/bin/docs")];
+    Mcp {
+        file: Text::new("~/mcp.toml"),
+        servers: vec![
+            server("docs", mcp::Place::Inside { command }),
+            server("a", remote(mcp::Token::NotUsed, mcp::State::NotCalled)),
+            server(
+                "b",
+                remote(mcp::Token::NotRead, mcp::State::Works { at: 1 }),
+            ),
+            server(
+                "c",
+                remote(
+                    mcp::Token::Missing { account },
+                    mcp::State::TokenRefused { at: 2 },
+                ),
+            ),
+            server(
+                "d",
+                remote(mcp::Token::Stored, mcp::State::Failed { why, at: 3 }),
+            ),
+        ],
+        not_read: vec![Text::new(".mcp.json")],
+    }
+}
+
 fn environment() -> Environment {
     let one = |text| vec![Text::new(text)];
     Environment {
@@ -367,8 +440,14 @@ fn cp15_ui_hides_something_that_is_open() {
     assert_ne!(note(Some("n")), note(None));
     // New files that the session has hidden are said, and also that nobody could count them.
     let hiding = |hidden| {
-        let (diff, cut) = (Text::new(""), None);
-        Changes { diff, cut, hidden }.hiding()
+        let (diff, paths, cut) = (Text::new(""), Vec::new(), None);
+        let changes = Changes {
+            diff,
+            paths,
+            cut,
+            hidden,
+        };
+        changes.hiding()
     };
     assert_eq!(hiding(Some(0)), None);
     assert!(hiding(Some(2)).unwrap().contains("2개"));
@@ -534,6 +613,22 @@ fn commands() -> Commands {
     Commands { commands, more: 1 }
 }
 
+fn hunk() -> Hunk {
+    Hunk {
+        old: (1, 2),
+        new: (1, 0),
+    }
+}
+
+fn discard(hunk: Option<Hunk>) -> Discard {
+    Discard {
+        path: path("d/가"),
+        blobs: Some(("00".into(), "0a".into())),
+        mode: Some(0o100_755),
+        hunk,
+    }
+}
+
 fn hello() -> Hello {
     Hello {
         protocol: 7,
@@ -601,10 +696,33 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Git),
         ToSession::Ask(Ask::Instructions),
         ToSession::Ask(Ask::Commands),
+        ToSession::Ask(Ask::Review(Review::Discarded)),
+        ToSession::Ask(Ask::Review(Review::Discard(Box::new(discard(None))))),
+        ToSession::Ask(Ask::Review(Review::Discard(Box::new(discard(
+            Some(hunk()),
+        ))))),
+        ToSession::Ask(Ask::Review(Review::Undo(3))),
+        ToSession::Steer("가".into()),
+        ToSession::Unqueue,
+        ToSession::Attach {
+            text: "가".into(),
+            steers: true,
+            files: vec![Upload::new("그림.png".into(), b"\x89PNG")],
+        },
+        ToSession::Reply {
+            id: "가".into(),
+            answer: None,
+        },
+        ToSession::Shell("ls 가".into()),
+        ToSession::Ask(Ask::Mcp),
     ];
     let changes = |cut, hidden| {
-        let diff = Text::new("+가\n");
-        let changes = Changes { diff, cut, hidden };
+        let changes = Changes {
+            diff: Text::new("+가\n"),
+            paths: vec![Some(path("d/가")), None],
+            cut,
+            hidden,
+        };
         found(Ask::Changes, Found::Changes(Ok(changes)))
     };
     let mut to_ui = vec![
@@ -647,14 +765,27 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(Ask::Instructions));
     to_ui.push(found(Ask::Commands, Found::Commands(Ok(commands()))));
     to_ui.push(failed(Ask::Commands));
+    let discarded = Discarded {
+        id: 3,
+        path: path("d/가"),
+        hunk: Some(hunk()),
+    };
+    let asked = Ask::Review(Review::Discarded);
+    to_ui.push(found(asked.clone(), Found::Review(Ok(vec![discarded]))));
+    to_ui.push(failed(asked));
+    to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
+    to_ui.push(failed(Ask::Mcp));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
+            ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
+            ToSession::Reply { .. } | ToSession::Shell(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
-            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
+            ToSession::Ask(Ask::Review(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -665,8 +796,9 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
-                Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
+                Found::Review(_) => {}
             },
         }
     }
@@ -891,6 +1023,12 @@ fn any_event() -> impl Strategy<Value = Event> {
     prop_oneof![
         Just(Event::Submit("p".into())),
         Just(Event::Abort),
+        Just(Event::Steer("s".into())),
+        Just(Event::Unqueue),
+        (0..3_u32, 0..3_u32).prop_map(|(steering, follow_up)| Event::QueueHeld {
+            steering,
+            follow_up
+        }),
         Just(Event::AbortConfirmed),
         Just(Event::RunStarted),
         Just(Event::RunSettled),

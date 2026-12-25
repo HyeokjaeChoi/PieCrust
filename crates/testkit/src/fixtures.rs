@@ -7,9 +7,13 @@ use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wro
 use piecrust_client::jobs::{Commands, Job, NOTE, State};
 use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
-use piecrust_protocol::{Environment, SessionId};
+use piecrust_protocol::mcp::{
+    Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
+};
+use piecrust_protocol::{Changes, Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 3] {
@@ -359,6 +363,17 @@ pub fn large_diff(files: usize, lines: usize) -> String {
     diff
 }
 
+/// What a UI gets when git writes this.
+pub fn changes(diff: &str) -> Changes {
+    let (diff, paths) = shown(diff.as_bytes());
+    Changes {
+        diff,
+        paths,
+        cut: None,
+        hidden: Some(0),
+    }
+}
+
 /// A commit in every place, pushes with every result, and commits that an earlier session kept.
 pub fn git() -> Git {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -572,7 +587,15 @@ pub fn status() -> Vec<Event> {
             command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
         ]),
     ];
-    reports.map(Event::Reported).to_vec()
+    let notes = mcp_notes().map(|(key, text)| Report::Note {
+        key: key.to_owned(),
+        text: Some(text.to_owned()),
+    });
+    reports
+        .into_iter()
+        .chain(notes)
+        .map(Event::Reported)
+        .collect()
 }
 
 /// What a session may do with a policy that opens something of every kind.
@@ -592,6 +615,61 @@ pub fn environment() -> Environment {
             .to_vec(),
         models: texts(&["claude-sonnet-5-5"]),
     }
+}
+
+/// A local server that runs, one that did not start, and a remote one.
+pub fn mcp() -> Mcp {
+    let server = |name: &str, place| Server {
+        name: Text::new(name),
+        place,
+    };
+    let inside = |command: &[&str]| ServerPlace::Inside {
+        command: command.iter().map(|part| Text::new(part)).collect(),
+    };
+    let tool = |name: &str, about: &str, asks, sent| Tool {
+        name: Text::new(name),
+        about: Text::new(about),
+        asks,
+        sent,
+    };
+    Mcp {
+        file: Text::new("~/Library/Application Support/PieCrust/mcp.toml"),
+        servers: vec![
+            server("docs", inside(&["/opt/homebrew/bin/docs-mcp", "--quiet"])),
+            server(
+                "linear",
+                ServerPlace::Remote(Box::new(Remote {
+                    address: Text::new("https://mcp.example.com/mcp"),
+                    token: Token::Stored,
+                    state: ServerState::Works { at: 1_797_000_000 },
+                    tools: vec![
+                        tool("create_issue", "이슈를 만듭니다.", true, 0),
+                        tool("get_issue", "이슈 하나를 읽습니다.", false, 3),
+                    ],
+                    left_out: 1,
+                })),
+            ),
+            server("search-index", inside(&["/usr/local/bin/search-mcp"])),
+        ],
+        not_read: vec![Text::new(".mcp.json"), Text::new(".cursor/mcp.json")],
+    }
+}
+
+/// What the extension reports of the local servers of [`mcp`].
+fn mcp_notes() -> [(&'static str, &'static str); 2] {
+    [
+        (
+            "piecrust.mcp.docs",
+            r#"{"state":"running","error":"","output":[],"more":0,"tools":[
+                ["search","설치된 문서에서 찾습니다. 낱말을 띄어 적으면 모두 든 곳을 찾습니다."],
+                ["read_page","문서 한 쪽을 글로 읽습니다."]]}"#,
+        ),
+        (
+            "piecrust.mcp.search-index",
+            r#"{"state":"failed","error":"MCP connection closed","tools":[],"more":0,
+                "output":["search-mcp: starting","Error: EPERM: operation not permitted, open '/Users/me/index.db'"]}"#,
+        ),
+    ]
 }
 
 /// A small workspace: every file in it, the ones that git ignores last.

@@ -48,17 +48,22 @@
 
 mod asked;
 mod asking;
+pub mod attach;
 mod desk;
 mod kept;
 mod layout;
 #[cfg(unix)]
 mod link;
+mod mcp;
+mod naming;
 #[cfg(unix)]
 mod reach;
+mod reviewing;
 #[cfg(unix)]
 mod shell;
 pub mod slash;
 mod tree;
+pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
@@ -66,15 +71,23 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
-pub use kept::what_goes;
+pub use kept::{export_name, last_in, what_goes};
 pub use layout::LayoutFile;
+pub use mcp::{
+    COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
+};
+pub use naming::{Named, Naming};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::diff::{
+    Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
+};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
-    jobs,
+    jobs, mcp::Mcp, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
+pub use reviewing::{Comment, Comments, Seen};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
 
@@ -141,6 +154,8 @@ pub enum Open {
     New(PathBuf),
     /// One of the list, by its id. If it runs, this attaches; otherwise it continues.
     Existing(String),
+    /// The last used one of this workspace, or a new one there if it has none.
+    Last(PathBuf),
 }
 
 /// From the session process, in this order.
@@ -151,6 +166,9 @@ pub enum Update {
     Attached {
         id: String,
         workspace: Text,
+        /// The same folder as it is named on the disk, for [`attach::pick`]. The one above is made
+        /// for the screen, and drops or changes characters that such a name may have.
+        folder: PathBuf,
         session: Box<Session>,
     },
     /// For `piecrust_core::step`, in the order in which the session process took them. The UI's
@@ -181,6 +199,25 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Submit(String),
+    /// Like [`Submit`](Self::Submit), but a run that goes on gets it before its next step.
+    Steer(String),
+    /// Takes back what waits in the queue. It does nothing while the link is down.
+    Unqueue,
+    /// The answer to the question of the model with this id, or `None` to pass it over.
+    Reply {
+        id: String,
+        answer: Option<String>,
+    },
+    /// A command that the user runs inside the sandbox.
+    Shell(String),
+    /// A prompt with files. It comes back like [`Submit`](Self::Submit), and as
+    /// [`Update::Returned`] with the text only: the UI still holds the files, see
+    /// [`attach::Tray`].
+    Attach {
+        text: String,
+        steers: bool,
+        files: Vec<attach::Upload>,
+    },
     /// Stops the run, everything queued and every request that waits for an approval. While the
     /// session is idle it stops what earlier runs left running, a server for example, so do not
     /// send it by accident then. It names the run that the UI shows, by [`Session::run`], and does

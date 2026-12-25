@@ -54,7 +54,7 @@ type Sent = Result<(), &'static str>;
 impl Desk {
     pub fn new(mut dial: Dial, open: Option<Open>) -> Self {
         let folder = match &open {
-            Some(Open::New(folder)) => Some(folder.clone()),
+            Some(Open::New(folder) | Open::Last(folder)) => Some(folder.clone()),
             _ => here(),
         };
         Self {
@@ -108,12 +108,12 @@ impl Desk {
     /// Call it with each update, before the UI uses it.
     pub fn take(&mut self, update: &Update) {
         match update {
-            Update::Attached { id, workspace, .. } => {
+            Update::Attached { id, folder, .. } => {
                 // The link attaches by itself again when the UI was slow.
                 if self.id.as_ref() != Some(id) {
                     self.new = matches!(self.opening, Some(Open::New(_)));
                 }
-                self.folder = Some(workspace.as_str().into());
+                self.folder = Some(folder.clone());
                 self.id = Some(id.clone());
                 self.again = Some(Open::Existing(id.clone()));
                 self.arrived(State::Attached);
@@ -293,6 +293,7 @@ mod tests {
         Update::Attached {
             id: id.into(),
             workspace: Text::new("/work"),
+            folder: "/work".into(),
             session: Box::new(Session::default()),
         }
     }

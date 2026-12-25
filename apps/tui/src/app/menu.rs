@@ -1,11 +1,15 @@
 //! Every slash command, with its key. The help is written from it.
 
 use crossterm::event::KeyEvent;
+use piecrust_client::Command;
 
 use crate::app::help;
-use crate::pages::{diff, environment, files, git, guidance, jobs, model, todo};
+use crate::pages::{diff, environment, files, git, guidance, jobs, mcp, model, todo};
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
+
+/// What the menu puts into the input, and the path follows.
+const ATTACH: &str = "/첨부 ";
 
 /// In the order in which the help shows them. An overlay is one line here and a module in
 /// `pages`.
@@ -17,6 +21,7 @@ pub(crate) const MENU: &[Entry] = &[
     todo::ENTRY,
     todo::PLAN,
     guidance::ENTRY,
+    mcp::ENTRY,
     environment::ENTRY,
     model::ENTRY,
     model::COMPACT,
@@ -25,6 +30,18 @@ pub(crate) const MENU: &[Entry] = &[
         key: Some(keys::SESSIONS),
         about: "다른 세션 고르기",
         does: Does::Go(Place::Sessions),
+    },
+    Entry {
+        names: ["내보내기", "export"],
+        key: None,
+        about: "이 대화를 Markdown 파일로 저장",
+        does: Does::Go(Place::Export),
+    },
+    Entry {
+        names: ["가져오기", "import"],
+        key: None,
+        about: "다른 도구의 대화 파일로 세션 만들기",
+        does: Does::Go(Place::Import),
     },
     Entry {
         names: ["새로", "new"],
@@ -43,6 +60,30 @@ pub(crate) const MENU: &[Entry] = &[
         key: None,
         about: "이 대화에서 찾기. Ctrl+O 다음 /도 됩니다",
         does: Does::Go(Place::Find),
+    },
+    Entry {
+        names: ["첨부", "attach"],
+        key: None,
+        about: "파일, 그림 붙이기: /첨부 경로. -는 모두 빼기",
+        does: Does::Write(ATTACH),
+    },
+    Entry {
+        names: ["받아쓰기", "dictate"],
+        key: None,
+        about: "말한 것을 입력란에. Enter로 끝내고 Esc로 버립니다",
+        does: Does::Go(Place::Dictate),
+    },
+    Entry {
+        names: ["실행", "run"],
+        key: None,
+        about: "!명령: 샌드박스 안에서 바로 실행",
+        does: Does::Write("!"),
+    },
+    Entry {
+        names: ["되돌리기", "unqueue"],
+        key: None,
+        about: "대기 중인 메시지를 입력란으로 되돌리기",
+        does: Does::Send(|| Command::Unqueue),
     },
     help::ENTRY,
 ];

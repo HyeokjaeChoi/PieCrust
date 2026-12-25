@@ -195,6 +195,26 @@ fn cp13_push_or_host_command_does_not_wait_for_the_answer_in_the_terminal() -> T
 }
 
 #[test]
+fn cp13_command_of_the_user_pushes_without_a_yes_in_the_terminal() -> Tried {
+    let home = RealHome::new([])?;
+    let Some(home) = home else { return Ok(()) };
+    let _github = home.on_github()?;
+    let [old, _] = home.main()?;
+    let mut shell = start(&home, &[])?;
+    shell.until_shows("새 대화입니다");
+    // The quotes keep the last word apart from the one in the command on the screen.
+    shell.write("!git commit -q --allow-empty -m typed && git push origin main && echo pu''shed\r");
+    shell.until_shows("PieCrust 승인 · git push");
+    let [server, new] = home.main()?;
+    assert_eq!(server, old, "before the yes");
+    answer(&mut shell, CTRL_Y);
+    shell.until_shows("pushed");
+    assert_eq!(home.main()?, [new.clone(), new]);
+    end(shell);
+    Ok(())
+}
+
+#[test]
 fn cp12_killed_ui_takes_the_run_with_it_or_cannot_be_reopened() -> Tried {
     let home = RealHome::new([
         bash("echo waits; until [ -e go ]; do sleep 0.05; done; echo went-on"),

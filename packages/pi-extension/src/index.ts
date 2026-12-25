@@ -1,7 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { askUser } from "./features/ask-user/index.ts";
 import { hostCommand } from "./features/host-command/index.ts";
 import { jobs } from "./features/jobs/index.ts";
+import { mcpTools } from "./features/mcp-tools/index.ts";
 import { plan } from "./features/plan/index.ts";
 import { todo } from "./features/todo/index.ts";
 
@@ -15,9 +17,11 @@ import { todo } from "./features/todo/index.ts";
  * What a feature wants to show, it says with `ctx.ui.setStatus(key, text)`, one value per line.
  * It arrives as `Status::note(key)` in `crates/core`, short, cleaned and marked as from inside.
  */
-export default function piecrust(pi: ExtensionAPI): void {
+export default async function piecrust(pi: ExtensionAPI): Promise<void> {
   hostCommand(pi);
   plan(pi);
   todo(pi);
   jobs(pi);
+  askUser(pi);
+  await mcpTools(pi);
 }

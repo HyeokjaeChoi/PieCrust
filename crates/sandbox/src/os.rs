@@ -11,6 +11,8 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::mpsc::sync_channel;
+use std::time::Duration;
 
 mod unix;
 pub(crate) use unix::{lead_session, readable};
@@ -136,16 +138,27 @@ pub(crate) fn semaphore(name: &CStr) -> io::Result<()> {
 /// Waits until the child is dead, and does not reap it: its pid stays its own.
 pub(crate) fn wait_for_death(pid: u32) -> io::Result<()> {
     // SAFETY: a `siginfo_t` holds integers and a pointer that is never read, so zeros are valid.
-    let mut unused: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let mut told: libc::siginfo_t = unsafe { std::mem::zeroed() };
     let how = libc::WEXITED | libc::WNOWAIT;
-    // SAFETY: `unused` is writable for the one `siginfo_t` that waitid stores.
-    while unsafe { libc::waitid(libc::P_PID, pid, &raw mut unused, how) } == -1 {
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
+    // Nothing is ever sent: this is a clock.
+    let (_clock, tick) = sync_channel::<()>(0);
+    loop {
+        // SAFETY: `told` is writable for the one `siginfo_t` that waitid stores.
+        if unsafe { libc::waitid(libc::P_PID, pid, &raw mut told, how) } == -1 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        } else if matches!(
+            told.si_code,
+            libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED
+        ) {
+            return Ok(());
+        } else {
+            // macOS also returns for a child that is only stopped, and goes on doing so.
+            let _timed_out = tick.recv_timeout(Duration::from_millis(20));
         }
     }
-    Ok(())
 }
 
 /// Keeps what this process inherited above stderr from every program that it starts, whatever

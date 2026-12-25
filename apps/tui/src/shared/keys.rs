@@ -48,6 +48,8 @@ const fn key(
 }
 
 pub(crate) const ENTER: Key = key("Enter", "보내기", &[(KeyCode::Enter, NONE)]);
+/// Only while a run goes on: what is written reaches the agent before its next step.
+pub(crate) const STEER: Key = key("Tab", "지금 방향 바꾸기", &[(KeyCode::Tab, NONE)]);
 /// Most terminals send plain Enter for Shift+Enter. Ctrl+J works in all of them.
 pub(crate) const NEWLINE: Key = key(
     "Ctrl+J",
@@ -68,6 +70,9 @@ pub(crate) const ENVIRONMENT: Key = key("Ctrl+G", "실행 환경", &[(KeyCode::C
 pub(crate) const FILES: Key = key("Ctrl+F", "파일", &[(KeyCode::Char('f'), CTRL)]);
 pub(crate) const MENTION: Key = key("Tab", "대화에 넣기", &[(KeyCode::Tab, NONE)]);
 pub(crate) const GIT: Key = key("Ctrl+R", "브랜치", &[(KeyCode::Char('r'), CTRL)]);
+/// Only right after dictated words have come.
+pub(crate) const UNDO_DICTATION: Key =
+    key("Ctrl+Z", "받아쓴 글 빼기", &[(KeyCode::Char('z'), CTRL)]);
 pub(crate) const HELP: Key = key(
     "?",
     "도움말",
@@ -176,7 +181,18 @@ pub(crate) const WORD_RIGHT: Key = key(
 /// While something of the conversation is picked, where no letter is typed.
 pub(crate) const FIND: Key = key("/", "찾기", &[(KeyCode::Char('/'), NONE)]);
 /// On the picked session.
-pub(crate) const ACTIONS: Key = key("Tab", "이름·삭제", &[(KeyCode::Tab, NONE)]);
+pub(crate) const ACTIONS: Key = key("Tab", "이름·내보내기·삭제", &[(KeyCode::Tab, NONE)]);
+
+// In the diff.
+pub(crate) const SELECT_UP: Key = key("Shift+↑", "여러 줄", &[(KeyCode::Up, SHIFT)]);
+pub(crate) const SELECT_DOWN: Key = key("Shift+↓", "여러 줄", &[(KeyCode::Down, SHIFT)]);
+/// A Mac keyboard calls Backspace delete.
+pub(crate) const DISCARD: Key = key(
+    "Delete",
+    "버리기",
+    &[(KeyCode::Backspace, NONE), (KeyCode::Delete, NONE)],
+);
+pub(crate) const UNDO: Key = key("Ctrl+Z", "내용 되돌리기", &[(KeyCode::Char('z'), CTRL)]);
 
 /// The character that a key types, if it types one.
 pub(crate) fn typed(key: &KeyEvent) -> Option<char> {
