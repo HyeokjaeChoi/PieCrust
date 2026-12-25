@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use piecrust_client::{MAX_NAME, what_goes};
+use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{Panel, Place, Side};
@@ -85,6 +85,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     }
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
+        Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
@@ -434,6 +435,39 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
                     k.fg.neutral,
                 ))
                 .child(whole)
+                .child(buttons),
+        )
+        .build(k, layers);
+}
+
+/// Code in the sandbox wrote the page, and reaches it once it is open. So the user is told first,
+/// and Enter agrees to nothing.
+fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .child(el().grow(1.0))
+        .child(button("취소", k).on_press(close).build(k).autofocus())
+        .child(button("열기", k).on_press(App::offer).build(k));
+    let server = format!("샌드박스 안의 서버 localhost:{port}");
+    Card::alert("offer", "내 브라우저에서 열까요?")
+        .open(true)
+        .fit()
+        .body_padded(true)
+        .width(theme::DIALOG)
+        .close_button(false)
+        .on_close_tx(close)
+        .child(
+            col()
+                .w_full()
+                .gap(S4)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(S1)
+                        .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
+                        .child(paragraph(OFFER_WARNING, theme::BODY, k.fg.neutral)),
+                )
                 .child(buttons),
         )
         .build(k, layers);

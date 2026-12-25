@@ -39,9 +39,9 @@ waiting for it: a long build or test, or a watcher. Use this and not "&" in bash
 are told which jobs have ended.
 - A job ends with the session, and when the user stops the run that started it. When its shell \
 ends, everything that it left in the background is ended too.`;
-const NO_PORTS = `
-- Nothing in this sandbox can listen on a port, so a server, like vite or next dev, fails here. \
-Ask the user to start it in a terminal of their own.`;
+const NODE_SERVERS_ONLY = `
+- Of servers only those on Node can listen here, on localhost, such as vite or next dev. Those in \
+Python or Go, esbuild --serve and workerd cannot on this system.`;
 
 const ID = { type: "integer", description: "The number that job_start gave." } as const;
 
@@ -133,14 +133,18 @@ class Job {
   }
 }
 
-type Told = Pick<Job, "id" | "command" | "state" | "since" | "until" | "output">;
+type Told = Pick<Job, "id" | "command" | "since" | "until" | "output"> & {
+  state: State | "Done" | "Failed" | "Limit";
+  /** An explorer says its model. */
+  model?: string;
+};
 
 function seconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
 /** The one line that the watcher writes when nothing of the command is left. */
-function ended(report: string): State {
+export function ended(report: string): State {
   const [, word, number] = /^(exited|killed|stopped|failed)(?: (-?\d+))?\n$/.exec(report) ?? [];
   switch (word) {
     case "exited":
@@ -172,7 +176,7 @@ function words({ id, command, state, since, until }: Job): string {
   return `${name} ${went}: ${cut(command, 200)}`;
 }
 
-function cut(text: string, most: number): string {
+export function cut(text: string, most: number): string {
   return text.length > most ? `${text.slice(0, most).toWellFormed()}…` : text;
 }
 
@@ -204,11 +208,13 @@ export function note(jobs: Told[]): string {
     [3, 200],
     [0, 60],
   ] as const) {
-    const each = jobs.toReversed().map(({ id, command, state, since, until, output }) => {
+    const each = jobs.toReversed().map(({ id, model, command, state, since, until, output }) => {
       const end = plain(output.bytes.subarray(-lines * width * 4 || output.bytes.length).toString());
       const last = lines ? end.trimEnd().split("\n").slice(-lines) : [];
       return {
         id,
+        // Left out of the note of the jobs, which has none.
+        model,
         command: cut(command, width),
         state,
         since,
@@ -281,7 +287,7 @@ export function jobs(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "job_start",
     label: "Start job",
-    description: START + (process.platform === "darwin" ? NO_PORTS : ""),
+    description: START + (process.platform === "darwin" ? NODE_SERVERS_ONLY : ""),
     parameters: {
       type: "object",
       properties: { command: { type: "string", minLength: 1 } },

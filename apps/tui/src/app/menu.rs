@@ -1,11 +1,12 @@
 //! Every slash command, with its key. The help is written from it.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Action, Command};
+use piecrust_client::{Action, Command, slash};
 
 use crate::app::help;
 use crate::pages::{
-    diff, doctor, environment, files, git, guidance, jobs, mcp, memory, model, settings, todo,
+    browser, cost, diff, doctor, environment, files, git, guidance, jobs, mcp, memory, model,
+    settings, todo,
 };
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
@@ -25,9 +26,23 @@ pub(crate) const MENU: &[Entry] = &[
     guidance::ENTRY,
     memory::ENTRY,
     mcp::ENTRY,
+    browser::ENTRY,
     environment::ENTRY,
     model::ENTRY,
     model::COMPACT,
+    cost::ENTRY,
+    Entry {
+        names: ["검토", "review"],
+        key: None,
+        about: "이 세션에서 바뀐 것을 에이전트가 검토",
+        does: Does::Send(|| Command::Submit(slash::REVIEW.to_owned())),
+    },
+    Entry {
+        names: ["지침 초안", "init"],
+        key: None,
+        about: "에이전트가 AGENTS.md를 써서 바뀐 파일로 내놓기",
+        does: Does::Send(|| Command::Submit(slash::INIT.to_owned())),
+    },
     Entry {
         names: ["세션", "sessions"],
         key: Some(keys::SESSIONS),

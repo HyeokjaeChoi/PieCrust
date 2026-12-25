@@ -1,9 +1,10 @@
-//! Which model answers and how much it thinks, and what the conversation has cost so far.
+//! Which model answers and how much it thinks, and how many tokens that took so far.
 
 use crossterm::event::KeyEvent;
 use piecrust_client::Command;
+use piecrust_core::cost;
 use piecrust_core::status::{Order, Status};
-use piecrust_core::{Session, Source, Sourced};
+use piecrust_core::{Session, Source, Sourced, Text};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -17,7 +18,7 @@ use crate::shared::{Reply, keys, theme};
 pub(crate) const ENTRY: Entry = Entry {
     names: ["모델", "model"],
     key: None,
-    about: "모델과 추론 강도 고르기, 토큰과 비용",
+    about: "모델과 추론 강도 고르기, 토큰",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -43,16 +44,20 @@ struct Row {
     /// Its place in the choices.
     choice: Option<usize>,
     used: bool,
+    /// [`cost::fast`] stands behind it.
+    fast: bool,
 }
 
-/// All rows, and what the choices in them order.
-fn rows(status: &Status) -> (Vec<Row>, Vec<Order>) {
+/// All rows, and what the choices in them order. `fast` holds the models that run in fast mode,
+/// which a narrow screen says below the name.
+fn rows(status: &Status, fast: &[Text], narrow: bool) -> (Vec<Row>, Vec<Order>) {
     let (mut rows, mut choices) = (Vec::new(), Vec::new());
     let line = |text: String, style| Row {
         text,
         style,
         choice: None,
         used: false,
+        fast: false,
     };
     rows.push(line("지금까지".into(), theme::STRONG));
     match &status.usage {
@@ -70,23 +75,28 @@ fn rows(status: &Status) -> (Vec<Row>, Vec<Order>) {
             .as_ref()
             .is_some_and(|used| used.id == model.id);
         let order = Order::Model(model.id.as_str().to_owned());
-        (model.name.as_str(), used, order)
+        let fast = fast.contains(&model.id);
+        (model.name.as_str(), used, fast, order)
     });
     let efforts = status.efforts.iter().map(|effort| {
         let used = status.effort == Some(*effort);
-        (effort.words(), used, Order::Effort(*effort))
+        (effort.words(), used, false, Order::Effort(*effort))
     });
     let groups: [(&str, Vec<_>); 2] =
         [("모델", models.collect()), ("추론 강도", efforts.collect())];
     for (title, group) in groups {
         rows.push(line(String::new(), theme::PLAIN));
         rows.push(line(title.into(), theme::STRONG));
-        for (name, used, order) in group {
+        for (name, used, fast, order) in group {
             rows.push(Row {
                 choice: Some(choices.len()),
                 used,
+                fast: fast && !narrow,
                 ..line(name.to_owned(), theme::PLAIN)
             });
+            if fast && narrow {
+                rows.push(line(format!("  {}", cost::fast()), theme::BUSY));
+            }
             choices.push(order);
         }
     }
@@ -95,7 +105,7 @@ fn rows(status: &Status) -> (Vec<Row>, Vec<Order>) {
 
 impl Overlay for Page {
     fn title(&self) -> &'static str {
-        "모델과 비용"
+        "모델"
     }
 
     fn source(&self) -> Option<Source> {
@@ -132,7 +142,8 @@ impl Overlay for Page {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
-        let (rows, choices) = rows(session.status());
+        let narrow = area.width < theme::NUMBERS_FROM;
+        let (rows, choices) = rows(session.status(), &session.cost().fast, narrow);
         self.choices = choices;
         let used = rows.iter().find(|row| row.used).and_then(|row| row.choice);
         let last = self.choices.len().checked_sub(1);
@@ -151,10 +162,14 @@ impl Overlay for Page {
                 paint(buffer, place, theme::PICKED, theme::ACCENT);
             }
             let place = indent(place, theme::INDENT);
-            let end = paint_clipped(buffer, place, &line.text, line.style);
-            if line.used {
+            let mut end = paint_clipped(buffer, place, &line.text, line.style);
+            let notes = [
+                line.used.then(|| ("쓰는 중".to_owned(), theme::ACCENT)),
+                line.fast.then(|| (cost::fast(), theme::BUSY)),
+            ];
+            for (note, style) in notes.into_iter().flatten() {
                 let rest = indent(place, end - place.x + theme::HINT_GAP);
-                paint_clipped(buffer, rest, "쓰는 중", theme::ACCENT);
+                end = paint_clipped(buffer, rest, &note, style);
             }
         }
     }

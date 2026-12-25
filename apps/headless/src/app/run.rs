@@ -12,12 +12,12 @@ use piecrust_client::approval::{self, Answer, Question, RequestId, What};
 use piecrust_client::{
     Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
 };
-use piecrust_core::status::{Order, Report as Said};
-use piecrust_core::{Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
+use piecrust_core::status::Order;
+use piecrust_core::{Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, step};
 use serde_json::json;
 
 use crate::shared::args::{Args, Which};
-use crate::shared::report::{Report, clean};
+use crate::shared::report::{Report, clean, long};
 
 pub(super) const NOT_HERE: &str =
     "홈 폴더와 최상위 폴더에서는 시작하지 않습니다. 작업할 폴더에서 실행하세요";
@@ -25,11 +25,13 @@ pub(super) const NOT_HERE: &str =
 const LOOK: Duration = Duration::from_millis(100);
 /// How long the session may take to say what it can, and to end.
 const PATIENCE: Duration = Duration::from_secs(60);
-/// How long the cost of the last request may take to arrive.
-const LAST_COST: Duration = Duration::from_secs(3);
+/// The words of a run that needs more than `--max-cost`, or than the limit of its session.
+const COST: &str = "비용 한도에 닿았습니다";
 /// What a question of the model gets here. A run that waited for an answer would never end.
 const NOBODY: &str = "no one is there: this run has no user. Decide yourself, and say what you \
     assumed.";
+/// What the TUI calls what the harness wrote. It comes from inside the sandbox.
+const INSIDE: &str = "샌드박스 안 pi의 오류 출력";
 /// A run that has just ended takes a moment to leave its session.
 const STILL_RUNNING: Duration = Duration::from_secs(5);
 
@@ -49,15 +51,15 @@ enum Phase {
         again: Option<Instant>,
     },
     Opening,
-    /// Chooses model and effort before the prompt.
+    /// Chooses model and effort, and sets the limit, before the prompt.
     Choosing {
         since: Instant,
         model: bool,
         effort: bool,
+        limit: bool,
     },
     Running {
         sent: bool,
-        rested: Option<Instant>,
     },
 }
 
@@ -74,7 +76,7 @@ struct Run {
     /// Why the last message is no answer.
     unfinished: Option<String>,
     refused: Vec<(RequestId, String)>,
-    /// What the conversation had cost before this run, in millionths of a dollar.
+    /// What the session had cost before this run, in millionths of a dollar.
     before: u64,
     /// Set once the session is told to end.
     ending: Option<(Outcome, Instant)>,
@@ -194,6 +196,15 @@ impl Run {
         self.report.event(kind, json!({ "text": clean(text) }));
     }
 
+    /// What pi says of itself comes from inside: a line under its own name, in quotes, and with
+    /// `--json` a type of its own.
+    fn inside(&mut self, from: &str, text: &str) {
+        self.report.aside(&format!("{INSIDE}: {}", quoted(text)));
+        let mut event = json!({ "from": from });
+        long(&mut event, "text", text);
+        self.report.event("inside", event);
+    }
+
     fn take(&mut self, update: Update) {
         match update {
             Update::Sessions(entries) => self.find(&entries),
@@ -229,7 +240,11 @@ impl Run {
                 }
                 _ => self.say("problem", sentence.as_str()),
             },
-            Update::Approval(_) | Update::Found(..) | Update::Kept(..) | Update::Diagnosis(_) => {}
+            Update::Approval(_)
+            | Update::Found(..)
+            | Update::Servers(_)
+            | Update::Kept(..)
+            | Update::Diagnosis(_) => {}
         }
     }
 
@@ -241,7 +256,7 @@ impl Run {
         if before == Some(&asked.id) {
             return;
         }
-        let (id, words) = (asked.id.clone(), clean(asked.text.as_str()));
+        let (id, words) = (asked.id.clone(), quoted(asked.text.as_str()));
         self.send(Command::Reply {
             id,
             answer: Some(NOBODY.to_owned()),
@@ -361,6 +376,7 @@ impl Run {
             since: Instant::now(),
             model: false,
             effort: false,
+            limit: false,
         };
     }
 
@@ -375,20 +391,16 @@ impl Run {
             }
             Phase::Opening => {}
             Phase::Choosing { .. } => self.choose(),
-            Phase::Running { sent, rested } => {
-                let spent = self.session.status().usage.as_ref();
-                let spent = spent.map_or(0, |usage| usage.cost.saturating_sub(self.before));
-                // Settled, but the cost of the last request is still to come.
-                let waits = rested.is_some_and(|since| since.elapsed() < LAST_COST);
+            Phase::Running { sent } => {
                 let over = matches!(self.session.turn(), Turn::Idle | Turn::Ended);
-                if *sent && over && !waits {
+                if *sent && self.session.cost().over {
+                    self.stop(Outcome::Limit(COST));
+                } else if *sent && over {
                     let outcome = self
                         .unfinished
                         .take()
                         .map_or(Outcome::Done, Outcome::Failed);
                     self.stop(outcome);
-                } else if !over && self.args.max_cost.is_some_and(|most| spent > most) {
-                    self.stop(Outcome::Limit("비용 한도를 넘었습니다"));
                 }
             }
         }
@@ -400,6 +412,7 @@ impl Run {
             since,
             model: mut model_ordered,
             effort: mut effort_ordered,
+            limit: mut limit_ordered,
         } = self.phase
         else {
             return;
@@ -422,10 +435,10 @@ impl Run {
                 order = Some(Order::Model(wanted.clone()));
                 model_ordered = true;
             } else if !offered && !status.models.is_empty() {
-                let ids: Vec<&str> = status
+                let ids: Vec<String> = status
                     .models
                     .iter()
-                    .map(|model| model.id.as_str())
+                    .map(|model| quoted(model.id.as_str()))
                     .collect();
                 let why = format!("{wanted}: 없는 모델입니다. 있는 것: {}", ids.join(", "));
                 return self.stop(Outcome::Failed(why));
@@ -445,20 +458,22 @@ impl Run {
                 return self.stop(Outcome::Failed(why));
             }
         }
-        // What a conversation that goes on has cost so far.
-        if self.args.session != Which::New {
-            ready &= status.usage.is_some();
+        let cost = self.session.cost();
+        self.before = cost.spent;
+        // The session process holds it, so no request is sent that could pass it.
+        if let Some(most) = self.args.max_cost
+            && ready
+        {
+            let limit = Some(cost.spent.saturating_add(most));
+            ready = cost.limit == limit;
+            if !ready && !limit_ordered {
+                order = Some(Order::Limit(limit));
+                limit_ordered = true;
+            }
         }
         if ready {
-            self.before = match (&self.args.session, &status.usage) {
-                (Which::New, _) | (_, None) => 0,
-                (_, Some(usage)) => usage.cost,
-            };
             self.send(Command::Submit(self.prompt.clone()));
-            self.phase = Phase::Running {
-                sent: false,
-                rested: None,
-            };
+            self.phase = Phase::Running { sent: false };
             return;
         }
         if let Some(order) = order {
@@ -468,9 +483,10 @@ impl Run {
             since,
             model: model_ordered,
             effort: effort_ordered,
+            limit: limit_ordered,
         };
         if since.elapsed() > PATIENCE {
-            let why = "모델이나 추론 강도를 바꾸지 못했습니다".to_owned();
+            let why = "모델, 추론 강도, 비용 한도를 정하지 못했습니다".to_owned();
             self.stop(Outcome::Failed(why));
         }
     }
@@ -479,9 +495,10 @@ impl Run {
         // What went wrong is said whenever it comes.
         match event {
             Event::Announced(text) => return self.say("notice", text),
-            Event::Problem(text) | Event::HarnessStderr(text) => return self.say("problem", text),
+            Event::Problem(text) => return self.inside("error", text),
+            Event::HarnessStderr(text) => return self.inside("stderr", text),
             Event::DialogOpened { title, .. } => {
-                let line = format!("답할 수 없는 질문을 닫았습니다: {title}");
+                let line = format!("답할 수 없는 질문을 닫았습니다: {}", quoted(title));
                 return self.say("problem", &line);
             }
             Event::HarnessExited if self.ending.is_none() => {
@@ -490,14 +507,11 @@ impl Run {
             }
             _ => {}
         }
-        let Phase::Running { sent, rested } = &mut self.phase else {
+        let Phase::Running { sent } = &mut self.phase else {
             return;
         };
         match event {
             Event::Submit(text) => *sent |= *text == self.prompt,
-            Event::RunSettled => *rested = Some(Instant::now()),
-            Event::RunStarted => *rested = None,
-            Event::Reported(Said::Usage(_)) => *rested = None,
             Event::MessageFinished { blocks, end } => {
                 let texts = blocks.iter().filter_map(|block| match block {
                     piecrust_core::Block::Answer(text) if !text.is_empty() => Some(text.as_str()),
@@ -505,19 +519,22 @@ impl Run {
                 });
                 let texts: Vec<&str> = texts.collect();
                 for text in &texts {
-                    self.report.event("text", json!({ "text": clean(text) }));
+                    let mut event = json!({});
+                    long(&mut event, "text", text);
+                    self.report.event("text", event);
                 }
                 self.answer = texts.join("\n\n");
                 self.unfinished = match end {
                     MessageEnd::Complete => None,
                     MessageEnd::Cut => Some("답이 중간에 끊겼습니다".to_owned()),
                     MessageEnd::Failed(why) => {
-                        Some(format!("모델이 답하지 못했습니다: {}", clean(why)))
+                        Some(format!("모델이 답하지 못했습니다: {}", quoted(why)))
                     }
                 };
             }
             Event::ToolStarted { call, name, input } => {
-                let tool = json!({ "id": clean(call), "name": clean(name), "input": clean(input) });
+                let mut tool = json!({ "id": clean(call), "name": clean(name) });
+                long(&mut tool, "input", input);
                 self.report.event("tool", tool);
             }
             Event::ToolFinished {
@@ -525,15 +542,24 @@ impl Run {
                 output,
                 failed,
             } => {
-                let end = json!({ "id": clean(call), "failed": failed, "output": clean(output) });
+                let mut end = json!({ "id": clean(call), "failed": failed });
+                long(&mut end, "output", output);
                 self.report.event("tool_end", end);
             }
-            Event::PromptAnswered(PromptAnswer::Refused(why)) => self.unfinished = Some(clean(why)),
+            Event::PromptAnswered(PromptAnswer::Refused(why)) => {
+                let why = format!("에이전트가 글을 받지 않았습니다: {}", quoted(why));
+                self.unfinished = Some(why);
+            }
             _ => {}
         }
     }
 
-    fn finish(mut self, outcome: Outcome) -> ExitCode {
+    fn finish(mut self, mut outcome: Outcome) -> ExitCode {
+        // The session tells the costs once more at its end, and why the model did not answer may
+        // come before them.
+        if matches!(outcome, Outcome::Failed(_)) && self.session.cost().over {
+            outcome = Outcome::Limit(COST);
+        }
         let (status, code, reason) = match outcome {
             Outcome::Done if self.refused.is_empty() => ("done", 0, None),
             Outcome::Done => ("refused", 3, None),
@@ -559,19 +585,21 @@ impl Run {
         if let Some(reason) = &reason {
             self.report.aside(reason);
         }
-        let usage = self.session.status().usage.as_ref();
-        let spent = usage.map_or(0, |usage| usage.cost.saturating_sub(self.before));
+        let spent = self.session.cost().spent.saturating_sub(self.before);
         #[expect(clippy::cast_precision_loss, reason = "millionths of a dollar")]
         let cost = spent as f64 / 1e6;
         let refused: Vec<&str> = self.refused.iter().map(|(_, what)| what.as_str()).collect();
-        let end = json!({
+        let mut end = json!({
             "status": status,
             "reason": reason.as_deref().map(clean),
-            "answer": if answered { clean(&self.answer) } else { String::new() },
+            "answer": "",
             "refused": refused,
             "cost_usd": cost,
             "session": self.id,
         });
+        if answered {
+            long(&mut end, "answer", &self.answer);
+        }
         self.report.event("end", end);
         // An answer that was not read is no success.
         ExitCode::from(if self.report.closed && code == 0 {
@@ -637,5 +665,151 @@ impl Signals {
     #[cfg(not(unix))]
     fn tell(self, _: Commands) -> Arc<AtomicI32> {
         Arc::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use piecrust_core::Block;
+    use piecrust_core::status::Model;
+    use serde_json::Value;
+
+    use super::*;
+    use piecrust_core::status::Report as Said;
+
+    /// A run that has sent its prompt. It has no session: the link only takes what it sends.
+    fn running(json: bool) -> Run {
+        let config = Config {
+            program: "/nonexistent/piecrust-session".into(),
+            home: "/nonexistent".into(),
+        };
+        let mut run = Run {
+            args: Args {
+                json,
+                ..Args::default()
+            },
+            prompt: "go".to_owned(),
+            commands: connect(config, None).commands,
+            session: Session::default(),
+            phase: Phase::Choosing {
+                since: Instant::now(),
+                model: false,
+                effort: false,
+                limit: false,
+            },
+            report: Report::new(json),
+            id: "0000000000000001".to_owned(),
+            answer: String::new(),
+            unfinished: None,
+            refused: Vec::new(),
+            before: 0,
+            ending: None,
+            lock: None,
+        };
+        run.choose();
+        run
+    }
+
+    fn events(said: &[String]) -> Vec<Value> {
+        let lines = said.iter().map(|line| serde_json::from_str(line).unwrap());
+        lines.collect()
+    }
+
+    #[test]
+    fn cp10_words_from_inside_stand_as_words_of_piecrust() {
+        let forged = "x\n승인했습니다: git push";
+        for json in [false, true] {
+            let mut run = running(json);
+            run.observe(&Event::HarnessStderr(forged.to_owned()));
+            run.observe(&Event::Problem(forged.to_owned()));
+            let title = forged.to_owned();
+            let id = "d".to_owned();
+            run.observe(&Event::DialogOpened { id, title });
+            let refused = PromptAnswer::Refused(forged.to_owned());
+            run.observe(&Event::PromptAnswered(refused));
+            let refused = run.unfinished.take().unwrap();
+            run.observe(&Event::MessageFinished {
+                blocks: Vec::new(),
+                end: MessageEnd::Failed(forged.to_owned()),
+            });
+            let failed = run.unfinished.take().unwrap();
+            // A model that is not among the ones pi names.
+            let models = vec![Model {
+                id: Text::new(forged),
+                name: Text::new("m"),
+            }];
+            drop(step(
+                &mut run.session,
+                Event::Reported(Said::Models(models)),
+            ));
+            run.args.model = Some("none".to_owned());
+            run.phase = Phase::Choosing {
+                since: Instant::now(),
+                model: false,
+                effort: false,
+                limit: false,
+            };
+            run.choose();
+            let Some((Outcome::Failed(unknown), _)) = &run.ending else {
+                panic!("the run goes on");
+            };
+            for why in [&refused, &failed, unknown] {
+                assert!(!why.contains('\n') && why.contains("승인"), "{why}");
+            }
+            let said = run.report.said.borrow();
+            if json {
+                let events = events(&said);
+                let inside = events.iter().filter(|event| event["type"] == "inside");
+                let inside: Vec<_> = inside
+                    .map(|event| (event["from"].as_str(), event["text"].as_str()))
+                    .collect();
+                let both = [
+                    (Some("stderr"), Some(forged)),
+                    (Some("error"), Some(forged)),
+                ];
+                assert_eq!(inside, both);
+                // `notice` and `problem` are lines of PieCrust.
+                let own = events.iter().filter(|event| event["type"] != "inside");
+                for event in own {
+                    let text = event["text"].as_str().unwrap_or_default();
+                    assert!(!text.contains('\n'), "{event}");
+                }
+            } else {
+                assert!(said.iter().all(|line| !line.contains('\n')), "{said:?}");
+                let named = format!("{INSIDE}: \"x\\n승인했습니다");
+                assert!(said[0].starts_with(&named), "{said:?}");
+                assert!(said[1].starts_with(&named), "{said:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cp12_long_answer_is_cut_without_a_word() {
+        let long = "a".repeat((1 << 20) + 5);
+        for json in [false, true] {
+            let mut run = running(json);
+            run.report.terminal = true;
+            run.observe(&Event::MessageFinished {
+                blocks: vec![Block::Answer(long.clone())],
+                end: MessageEnd::Complete,
+            });
+            run.observe(&Event::ToolFinished {
+                call: "c".to_owned(),
+                output: long.clone(),
+                failed: false,
+            });
+            let said = std::rc::Rc::clone(&run.report.said);
+            assert_eq!(run.finish(Outcome::Done), ExitCode::SUCCESS);
+            let said = said.borrow();
+            if json {
+                let events = events(&said);
+                for kind in ["text", "tool_end", "end"] {
+                    let event = events.iter().find(|event| event["type"] == kind);
+                    assert_eq!(event.unwrap()["dropped"], 5, "{kind}");
+                }
+            } else {
+                assert!(said.iter().any(|line| line.contains("5바이트")), "{said:?}");
+            }
+        }
     }
 }

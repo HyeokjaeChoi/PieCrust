@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Check, Command, Found, SessionEntry, Settings, slash};
+use piecrust_client::{Ask, Check, Command, Found, Servers, SessionEntry, Settings, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -96,6 +96,9 @@ pub(crate) trait Overlay {
 
     /// The time, before each key and frame. For a page where a key counts only after a while.
     fn tick(&mut self, _now: Instant) {}
+
+    /// The servers of the session: when it opens, and whenever they may have changed.
+    fn servers(&mut self, _servers: &Servers) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the
     /// session, and if its sections say it themselves.

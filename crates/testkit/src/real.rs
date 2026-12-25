@@ -111,14 +111,23 @@ impl RealHome {
         self.git(&["remote", "add", "origin", GITHUB])?;
         let github = FakeGitHub::start(self.home.join("server"), |_| Fate::Answered)?;
         fs::write(self.home.join("world.github"), github.address().to_string())?;
+        self.policy("git_repositories = ['github.com/owner/name']")?;
+        Ok(github)
+    }
+
+    /// The policy of the workspace, as the user writes it.
+    pub fn policy(&self, listed: &str) -> io::Result<()> {
         let policy = Places::new(&self.home).policy(&self.workspace());
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&policy)?;
-        let listed = "git_repositories = ['github.com/owner/name']";
-        fs::write(policy.join("policy.toml"), listed)?;
-        Ok(github)
+        fs::write(policy.join("policy.toml"), listed)
+    }
+
+    /// The folder that PieCrust keeps its own files in.
+    pub fn kept(&self) -> PathBuf {
+        Places::new(&self.home).kept().to_path_buf()
     }
 
     /// The commit that `main` is on, on GitHub and in the workspace.

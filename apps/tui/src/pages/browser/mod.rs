@@ -1,0 +1,272 @@
+//! The servers that run in the sandbox, and the way of one of them into the user's own browser.
+//! That a server runs is the word of code in the sandbox.
+//!
+//! Code in there wrote the page that opens, and reaches it once it is open. So a warning comes
+//! first, and only a key that Enter does not give agrees to it.
+
+use crossterm::event::KeyEvent;
+use piecrust_client::{Ask, Command, Found, MAX_SERVERS, OFFER_WARNING, Server, Servers};
+use piecrust_core::{Session, Source, Text};
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+
+use crate::shared::keys::Key;
+use crate::shared::menu::{Does, Entry, Overlay};
+use crate::shared::scroll::Scroll;
+use crate::shared::text::{indent, paint, paint_wrapped, row, wrap};
+use crate::shared::{Reply, keys, theme};
+
+pub(crate) const ENTRY: Entry = Entry {
+    names: ["브라우저", "browser"],
+    key: None,
+    about: "안에서 도는 서버를 보고 내 브라우저에서 열기",
+    does: Does::Open(|| Box::<Page>::default()),
+};
+
+/// The warning, for the server on this port.
+struct Confirm {
+    port: u16,
+    /// Whether the last frame showed all of it. Nothing before the first one, so that a key that
+    /// was typed before it agrees to nothing.
+    whole: Option<bool>,
+}
+
+#[derive(Default)]
+struct Page {
+    list: Vec<Server>,
+    hint: Option<&'static str>,
+    /// The picked server.
+    at: usize,
+    confirm: Option<Confirm>,
+    /// Why the last try failed.
+    why: Option<Text>,
+    scroll: Scroll,
+}
+
+/// One row of the list.
+struct Line {
+    /// The server that it belongs to.
+    of: Option<usize>,
+    words: String,
+    /// Columns before the words.
+    from: u16,
+    style: Style,
+}
+
+impl Page {
+    fn pick(&mut self, at: usize) -> Reply {
+        let at = at.min(self.list.len().saturating_sub(1));
+        Reply::redraw_if(std::mem::replace(&mut self.at, at) != at)
+    }
+
+    fn press_on_list(&mut self, key: &KeyEvent) -> Reply {
+        if keys::UP.is(key) {
+            return self.pick(self.at.saturating_sub(1));
+        }
+        if keys::DOWN.is(key) {
+            return self.pick(self.at + 1);
+        }
+        let Some(server) = self.list.get(self.at) else {
+            return Reply::Nothing;
+        };
+        let port = server.port;
+        if keys::ENTER.is(key) && server.running {
+            self.why = None;
+            if let Some(address) = &server.address {
+                return Reply::Open(address.clone());
+            }
+            self.confirm = Some(Confirm { port, whole: None });
+            Reply::Redraw
+        } else if keys::WITHDRAW.is(key) && server.address.is_some() {
+            self.why = None;
+            Reply::Send(Command::Ask(Ask::Withdraw(port)))
+        } else {
+            Reply::Nothing
+        }
+    }
+
+    fn lines(&self, columns: u16) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let mut add = |of, words: &str, from: u16, style| {
+            let width = columns.saturating_sub(from);
+            wrap(words, 0, width.into(), |start, end| {
+                let words = words.get(start..end).unwrap_or_default().to_owned();
+                lines.push(Line {
+                    of,
+                    words,
+                    from,
+                    style,
+                });
+            });
+        };
+        if self.list.is_empty() {
+            let none = "샌드박스 안에서 도는 서버가 없습니다. 에이전트에게 개발 서버를 켜 달라고 \
+                        하세요.";
+            add(None, none, 0, theme::QUIET);
+        }
+        for (at, server) in self.list.iter().enumerate() {
+            let state = if server.running {
+                "돌고 있습니다"
+            } else {
+                "멈췄습니다"
+            };
+            let style = if at == self.at {
+                theme::STRONG
+            } else {
+                theme::PLAIN
+            };
+            let name = format!("localhost:{}  {state}", server.port);
+            add(Some(at), &name, 0, style);
+            // All of it, for who is on another machine and copies it.
+            if let Some(address) = &server.address {
+                let address = Text::new(address);
+                add(Some(at), address.as_str(), theme::INDENT, theme::PLAIN);
+            }
+        }
+        let full = self.list.len() >= MAX_SERVERS;
+        let full = full.then(|| format!("{MAX_SERVERS}개까지만 보입니다"));
+        for note in self.hint.into_iter().chain(full.as_deref()) {
+            add(None, "", 0, theme::PLAIN);
+            add(None, note, 0, theme::QUIET);
+        }
+        lines
+    }
+
+    fn draw_list(&mut self, buffer: &mut Buffer, area: Rect) {
+        let place = indent(area, theme::INDENT);
+        // The first row stays empty, as in the other lists.
+        let mut top = 1;
+        if let Some(why) = &self.why {
+            top = paint_wrapped(buffer, place, top, why.as_str(), theme::BAD) + 1;
+        }
+        let lines = self.lines(place.width);
+        let height = usize::from(area.height).saturating_sub(top);
+        self.scroll.fit(lines.len(), height);
+        let is_picked = |line: &Line| line.of == Some(self.at);
+        // The picked one is in sight, from its first row on if it does not fit, and with the last
+        // one what follows the list.
+        if self.at + 1 >= self.list.len() {
+            self.scroll.show(lines.len().saturating_sub(1));
+        }
+        if let Some(last) = lines.iter().rposition(is_picked) {
+            self.scroll.show(last);
+        }
+        if let Some(first) = lines.iter().position(is_picked) {
+            self.scroll.show(first);
+        }
+        for (at, line) in self.scroll.shown(&lines) {
+            let place = row(area, top + at);
+            if is_picked(line) {
+                paint(buffer, place, theme::PICKED, theme::ACCENT);
+            }
+            let place = indent(place, theme::INDENT + line.from);
+            paint(buffer, place, &line.words, line.style);
+        }
+    }
+}
+
+impl Confirm {
+    fn draw(&mut self, buffer: &mut Buffer, area: Rect) {
+        let place = indent(area, theme::INDENT);
+        let server = format!("샌드박스 안의 서버 localhost:{}", self.port);
+        let at = paint_wrapped(buffer, place, 1, "내 브라우저에서 열까요?", theme::STRONG);
+        let at = paint_wrapped(buffer, place, at, &server, theme::PLAIN);
+        let end = paint_wrapped(buffer, place, at + 1, OFFER_WARNING, theme::PLAIN);
+        // A wide character has no room in one column.
+        self.whole = Some(place.width >= 2 && end <= usize::from(area.height));
+    }
+}
+
+impl Overlay for Page {
+    fn title(&self) -> &'static str {
+        "브라우저"
+    }
+
+    fn arrived(&mut self, found: Found) {
+        match found {
+            Found::Offered(_, Err(why)) => self.why = Some(why),
+            Found::Withdrawn(_, withdrawn) => self.why = withdrawn.err(),
+            _ => {}
+        }
+    }
+
+    /// The same server stays picked, wherever it is now.
+    fn servers(&mut self, servers: &Servers) {
+        let picked = self.list.get(self.at).map(|server| server.port);
+        self.list = servers.list().to_vec();
+        self.hint = servers.hint();
+        let same = self
+            .list
+            .iter()
+            .position(|server| Some(server.port) == picked);
+        self.at = same
+            .unwrap_or(self.at)
+            .min(self.list.len().saturating_sub(1));
+        // The warning was about a server that is gone.
+        let runs = |port| {
+            let is_it = |server: &Server| server.port == port && server.running;
+            self.list.iter().any(is_it)
+        };
+        self.confirm.take_if(|confirm| !runs(confirm.port));
+    }
+
+    fn source(&self) -> Option<Source> {
+        (!self.list.is_empty()).then_some(Source::Inside)
+    }
+
+    fn hints(&self) -> Vec<Key> {
+        if self.confirm.is_some() {
+            return vec![keys::YES, keys::ESCAPE.to("취소")];
+        }
+        let Some(server) = self.list.get(self.at) else {
+            return Vec::new();
+        };
+        let mut hints = Vec::new();
+        let offered = server.address.is_some();
+        if server.running {
+            let opens = if offered {
+                "열기"
+            } else {
+                "내 브라우저에서 열기"
+            };
+            hints.push(keys::ENTER.to(opens));
+        }
+        if offered {
+            hints.push(keys::WITHDRAW);
+        }
+        if self.list.len() > 1 {
+            hints.extend([keys::UP, keys::DOWN]);
+        }
+        hints
+    }
+
+    fn key(&mut self, key: &KeyEvent) -> Reply {
+        let Some(&Confirm { port, whole }) = self.confirm.as_ref() else {
+            return self.press_on_list(key);
+        };
+        if keys::ESCAPE.is(key) {
+            self.confirm = None;
+            return Reply::Redraw;
+        }
+        // Nothing else means anything here, Enter least of all.
+        match whole {
+            Some(true) if keys::YES.is(key) => {
+                self.confirm = None;
+                Reply::Send(Command::Ask(Ask::Offer(port)))
+            }
+            // One short row: it is read on the narrow screen that brought it.
+            Some(false) if keys::YES.is(key) => Reply::Say("창을 키워야 열립니다"),
+            _ => Reply::Nothing,
+        }
+    }
+
+    fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
+        let buffer = frame.buffer_mut();
+        match &mut self.confirm {
+            Some(confirm) => confirm.draw(buffer, area),
+            None => self.draw_list(buffer, area),
+        }
+    }
+}

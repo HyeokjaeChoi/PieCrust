@@ -1,9 +1,12 @@
-//! What the agent left running inside, and the host commands that the user approved. The two come
-//! from places that are not trusted alike, so they never share a section.
+//! What the agent left running inside, its explorers, and the host commands that the user approved.
+//! What comes from places that are not trusted alike never shares a section.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use piecrust_client::jobs::{Commands, Inside, Job, NO_PORTS, NOT_ALL, STOPS_WITH_THE_RUN};
+use piecrust_client::could_not_listen;
+use piecrust_client::jobs::{
+    Commands, EXPLORERS_ARE, Explorers, Inside, Job, NOT_ALL, ONLY_NODE_SERVERS, STOPS_WITH_THE_RUN,
+};
 use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
@@ -39,6 +42,7 @@ impl Page {
     /// The jobs that run, inside and on the host, as far as the last answer knows.
     pub(crate) fn running(&self, session: &Session) -> usize {
         let inside = Inside::read(session).map_or(0, |inside| inside.running());
+        let inside = inside + Explorers::read(session).map_or(0, |explorers| explorers.running());
         let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
         inside + found.map_or(0, |found| found.now(session).running())
     }
@@ -88,6 +92,7 @@ pub(crate) fn view<S: 'static>(
         .w_full()
         .gap(theme::SECTION)
         .child(jobs_inside(Inside::read(session), now, k, port))
+        .child(explorers(Explorers::read(session), now, k, port))
         .child(host_commands(page.found.as_ref(), session, now, k, port));
     let body = col()
         .key(BODY)
@@ -141,15 +146,52 @@ fn jobs_inside<S: 'static>(
                     let request = move || Request::StopJob(id);
                     stop_button(job, "작업 멈추기", request, k, port)
                 });
-                listed(shown(job, now, stop, k).key(format!("inside {id}")))
+                // Why its server did not come up, in our words.
+                let hint = could_not_listen(job.output.as_str()).map(small);
+                listed(
+                    shown(job, None, now, stop, k)
+                        .children(hint)
+                        .key(format!("inside {id}")),
+                )
             };
             jobs.iter().map(each).collect()
         }
     };
-    let ports = cfg!(target_os = "macos").then(|| small(NO_PORTS));
+    let ports = cfg!(target_os = "macos").then(|| small(ONLY_NODE_SERVERS));
     let notes = col().key("notes").w_full().gap(S1);
     let notes = notes.child(small(NOT_ALL)).children(ports);
     section("안에서 돌린 작업", Inside::SOURCE, k).child(things(content).child(listed(notes)))
+}
+
+fn explorers<S: 'static>(
+    found: Result<Explorers, &'static str>,
+    now: u64,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let mut content = vec![paragraph(EXPLORERS_ARE, theme::NOTE, k.fg.muted)];
+    match found {
+        Err(why) => content.push(paragraph(why, theme::NOTE, k.fg.warning)),
+        Ok(found) => {
+            let limited = found.limited();
+            content.extend(limited.map(|why| paragraph(why, theme::NOTE, k.fg.warning)));
+            if found.each.is_empty() {
+                content.push(listed(note("띄운 탐색자가 없습니다").key("none")));
+            }
+            content.extend(found.each.iter().map(|(id, one)| {
+                let id = *id;
+                let stop = one.job.runs().then(|| {
+                    let request = move || Request::StopExplorer(id);
+                    stop_button(&one.job, "탐색 멈추기", request, k, port)
+                });
+                listed(
+                    shown(&one.job, Some(&one.model), now, stop, k).key(format!("explorer {id}")),
+                )
+            }));
+        }
+    }
+    section("탐색자", Explorers::SOURCE, k).child(things(content))
 }
 
 fn host_commands<S: 'static>(
@@ -172,7 +214,7 @@ fn host_commands<S: 'static>(
                     stop_button(job, "지금 작업 중단", request, k, port)
                 });
                 // A new one comes in above, so they are counted from the oldest.
-                listed(shown(job, now, stop, k).key(format!("host {}", found.more + at)))
+                listed(shown(job, None, now, stop, k).key(format!("host {}", found.more + at)))
             };
             let oldest_first = found.commands.iter().rev().enumerate();
             let mut content: Vec<El> = oldest_first.map(each).collect();
@@ -218,8 +260,9 @@ fn stop_button<S: 'static>(
         .build(k)
 }
 
-/// The command, how it goes and the end of what it wrote.
-fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
+/// The command, how it goes and the end of what it wrote. Of an explorer its task, and its model
+/// before how it goes.
+fn shown(job: &Job, model: Option<&Text>, now: u64, stop: Option<El>, k: &Kit) -> El {
     let color = if job.failed() {
         k.fg.critical
     } else if job.runs() {
@@ -245,7 +288,12 @@ fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
         boxed(k, col().child(words)).mt(S1)
     });
     // A running time counts on in the same words. Another state is new ones.
-    let words = paragraph(job.standing(now), theme::NOTE, color);
+    let stands = job.standing(now);
+    let stands = match model {
+        Some(model) => format!("{} · {stands}", model.as_str()),
+        None => stands,
+    };
+    let words = paragraph(stands, theme::NOTE, color);
     let sign = if job.failed() {
         Some(failed(k))
     } else {

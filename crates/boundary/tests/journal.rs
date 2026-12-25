@@ -396,7 +396,7 @@ fn command(number: u64, argument: String) -> Record {
 /// What does not fit is refused before any of it is on the disk.
 #[test]
 fn cp03_record_that_does_not_fit_is_written_into_the_journal() {
-    let dir = empty("too-large");
+    let dir = empty("no-room");
     let path = dir.join("journal");
     let length = || fs::metadata(&path).unwrap().len();
     let (mut journal, _) = open(&dir);

@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -55,6 +55,8 @@ pub(super) fn work(
     stops: &Receiver<()>,
     says: &SyncSender<Heard>,
 ) {
+    #[cfg(unix)]
+    sweep(folder);
     let ended = match engine {
         #[cfg(target_os = "macos")]
         Engine::App(app) => helper::listen(&app, folder, install, limit, stops, says),
@@ -73,8 +75,13 @@ pub(super) fn work(
     }
 }
 
-/// A folder of this user alone, gone when it is dropped.
-struct Scratch(PathBuf);
+/// A folder of this user alone, gone when it is dropped, and locked while it lasts. The lock
+/// tells one in use from one that a killed UI left. The number in its name would not: another
+/// program may have it by now.
+struct Scratch {
+    folder: PathBuf,
+    _lock: Option<File>,
+}
 
 impl Scratch {
     fn new(under: &Path) -> Result<Self, End> {
@@ -90,13 +97,58 @@ impl Scratch {
             // Not recursive: a folder that is already there is somebody else's.
             .and_then(|()| builder.recursive(false).create(&folder))
             .map_err(|error| failed(format!("{}: {error}", folder.display())))?;
-        Ok(Self(folder))
+        // Before anything is in it. Where the disk has no locks, nothing is removed either.
+        let lock = File::open(&folder).ok();
+        if let Some(lock) = &lock {
+            lock.lock().ok();
+        }
+        Ok(Self {
+            folder,
+            _lock: lock,
+        })
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        drop(fs::remove_dir_all(&self.0));
+        drop(fs::remove_dir_all(&self.folder));
+    }
+}
+
+/// Removes what a UI that was killed left under `under`: a recording, or a socket. Only folders
+/// of this user named as [`Scratch`] names them, `voice-<number>-<number>`, and nothing through
+/// a link. A user may keep anything else there, as a model for whisper.
+#[cfg(unix)]
+fn sweep(under: &Path) {
+    let Ok(user) = fs::metadata(under).map(|under| under.uid()) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(under) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let named = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("voice-")?.split_once('-'))
+            .is_some_and(|(process, count)| number(process) && number(count));
+        // Of the entry itself, also where that is a link.
+        let own = |found: fs::Metadata| found.is_dir() && found.uid() == user;
+        if !named || !entry.metadata().is_ok_and(own) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(folder) = File::open(&path) else {
+            continue;
+        };
+        // Looked at once the lock is ours. An empty one may be on its way: what is in a folder
+        // comes after its lock.
+        if folder.try_lock().is_ok()
+            && fs::read_dir(&path).is_ok_and(|mut inside| inside.next().is_some())
+        {
+            drop(fs::remove_dir_all(&path));
+        }
     }
 }
 
@@ -180,7 +232,7 @@ fn write_down(
         return tell(Heard::Text(String::new()));
     }
     let scratch = Scratch::new(folder)?;
-    let wav = scratch.0.join("said.wav");
+    let wav = scratch.folder.join("said.wav");
     write_wav(&wav, &sound).map_err(|error| failed(error.to_string()))?;
     let (Some(model), Some(file)) = (model.to_str(), wav.to_str()) else {
         return Err(failed("모델이나 폴더의 경로가 글이 아닙니다"));
@@ -245,7 +297,6 @@ fn write_wav(path: &Path, sound: &[u8]) -> io::Result<()> {
 /// The helper app of macOS and the socket between it and the UI.
 #[cfg(target_os = "macos")]
 pub(super) mod helper {
-    use std::os::unix::fs::MetadataExt;
     use std::os::unix::net::{UnixListener, UnixStream};
 
     use std::sync::mpsc::TryRecvError;
@@ -287,7 +338,7 @@ pub(super) mod helper {
     ) -> Result<(), End> {
         let broken = |error: io::Error| failed(format!("음성 입력을 시작하지 못했습니다: {error}"));
         let scratch = Scratch::new(folder)?;
-        let socket = scratch.0.join("s");
+        let socket = scratch.folder.join("s");
         let listener = UnixListener::bind(&socket).map_err(broken)?;
         listener.set_nonblocking(true).map_err(broken)?;
         launch(&socket)?;
@@ -307,7 +358,7 @@ pub(super) mod helper {
             }
         };
         stream.set_nonblocking(false).map_err(broken)?;
-        let owner = fs::metadata(&scratch.0).map_err(broken)?.uid();
+        let owner = fs::metadata(&scratch.folder).map_err(broken)?.uid();
         let stream = from_user(stream, owner).map_err(broken)?;
         talk(stream, limit, stops, says)
     }

@@ -7,10 +7,11 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use piecrust_core::FilePath;
+use piecrust_core::{FilePath, PathFlavor, Policy};
 pub use piecrust_protocol::attach::{
     ATTACHED_MARK, MAX_ATTACHED, MAX_ATTACHED_BYTES, Upload, image_type, listed, written,
 };
+use piecrust_protocol::{POLICY_FILE, Places};
 
 /// One file, read when it was named. A later change of it changes nothing.
 #[derive(Clone, PartialEq, Eq)]
@@ -235,6 +236,39 @@ fn through(path: &Path, workspace: &Path) -> bool {
 fn through(path: &Path, workspace: &Path) -> bool {
     let mut folders = path.ancestors().skip(1).filter_map(folder_place);
     folders.any(|folder| folder.starts_with(workspace))
+}
+
+/// Whether the way to a file in this folder leads through where the sandbox of a session in
+/// `workspace` can write: the workspace itself, what PieCrust keeps and runs with, and what the
+/// policy lets it write. Told by which folders those are, as for an attached file.
+pub fn reached_from_inside(folder: &Path, home: &Path, workspace: &Path) -> Result<bool, String> {
+    let places = Places::new(home);
+    let file = places.policy(workspace).join(POLICY_FILE);
+    let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
+    let text = match fs::read_to_string(&file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        read => read.map_err(|error| said(&error))?,
+    };
+    let flavor = if cfg!(target_os = "macos") {
+        PathFlavor::MacOs
+    } else {
+        PathFlavor::Linux
+    };
+    // The names as listed do: a folder is told by which one it is, links followed.
+    let policy = Policy::parse(&text, flavor, |listed| Some(listed.to_owned()))
+        .map_err(|error| said(&error))?;
+    let listed = policy.write_paths().iter();
+    let listed = listed.map(|path| PathBuf::from(path.to_string()));
+    let own = [workspace, places.kept(), places.running()].map(Path::to_path_buf);
+    let file = folder.join("file");
+    // What is not there is on no way, and `through` would take it for a yes.
+    let mut roots = own.into_iter().chain(listed).filter(|root| root.exists());
+    Ok(roots.any(|root| through(&file, &root)))
+}
+
+/// Whether two names are of the same folder, links followed.
+pub fn same_folder(one: &Path, other: &Path) -> bool {
+    folder_place(one).is_some_and(|one| folder_place(other) == Some(one))
 }
 
 /// By the names on the way: what the sandbox keeps closed, and where keys are kept.

@@ -22,6 +22,7 @@
 //!         Update::Approval(other) => { /* see `piecrust_client::approval` */ }
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
+//!         Update::Servers(servers) => { /* `piecrust_client::Servers` keeps them */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::Diagnosis(checks) => { /* show them */ }
@@ -62,6 +63,7 @@ mod notice;
 #[cfg(unix)]
 mod reach;
 mod reviewing;
+mod servers;
 mod settings;
 #[cfg(unix)]
 mod shell;
@@ -91,12 +93,14 @@ pub use piecrust_protocol::diff::{
     Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
 };
 pub use piecrust_protocol::doctor::{Check, Health};
+pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
     jobs, mcp::Mcp, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 pub use reviewing::{Comment, Comments, Seen};
+pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
 pub use shortcuts::{Action, bound, rebind};
 use tokio::sync::mpsc;
@@ -195,6 +199,9 @@ pub enum Update {
     Approval(approval::Event),
     /// The answer to [`Command::Ask`]. Forget it with every [`Attached`](Self::Attached).
     Found(Ask, Found),
+    /// All servers in the sandbox, whenever something about them has changed. After each
+    /// [`Attached`](Self::Attached) there is none until this comes. [`Servers`] keeps them.
+    Servers(Vec<Server>),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.

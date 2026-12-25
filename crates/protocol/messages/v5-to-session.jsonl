@@ -26,3 +26,6 @@
 {"Reply":{"id":"가","answer":null}}
 {"Shell":"ls 가"}
 {"Ask":"Mcp"}
+{"Ask":{"Offer":5173}}
+{"Ask":{"Withdraw":5173}}
+{"Ask":{"Skill":[{"shown":"s","dropped":0},true]}}

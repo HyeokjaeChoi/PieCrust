@@ -24,6 +24,10 @@ const MAX_BODY: u64 = 64 << 20;
 pub enum Reply {
     /// Streams the blocks and ends the message.
     Message(Vec<Block>),
+    /// The same by another model than the one that was asked.
+    Instead(&'static str, Vec<Block>),
+    /// The model's safety check refuses before it answers anything.
+    Refusal,
     /// Streams the blocks, then keeps the connection open and silent until the client leaves.
     Hang(Vec<Block>),
     /// Streams the blocks, then sends an `error` event such as `overloaded_error`.
@@ -185,13 +189,17 @@ impl Shared {
             headers,
             body,
         } = read_request(&mut client)?;
-        let request = Request {
+        let request: Request = Request {
             method,
             path,
             headers,
             body: serde_json::from_slice(&body).unwrap_or_default(),
         };
         let messages = request.method == "POST" && request.path.starts_with("/v1/messages");
+        let model = request.body["model"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let number = {
             let mut requests = lock(&self.requests);
             requests.push(request);
@@ -210,18 +218,20 @@ impl Shared {
             ),
             Some(Reply::Error(status, kind)) => send_error(&mut client, status, kind, kind),
             Some(Reply::Message(blocks)) => {
-                let mut stream = Stream::open(&mut client, number)?;
-                stream.blocks(&blocks)?;
-                stream.end(&blocks)
+                Stream::open(&mut client, number, &model)?.message(&blocks)
             }
+            Some(Reply::Instead(model, blocks)) => {
+                Stream::open(&mut client, number, model)?.message(&blocks)
+            }
+            Some(Reply::Refusal) => Stream::open(&mut client, number, &model)?.end("refusal"),
             Some(Reply::BreakOff(blocks, kind)) => {
-                let mut stream = Stream::open(&mut client, number)?;
+                let mut stream = Stream::open(&mut client, number, &model)?;
                 stream.blocks(&blocks)?;
                 stream.event("error", json!({"error": {"type": kind, "message": kind}}))?;
                 stream.close()
             }
             Some(Reply::Hang(blocks)) => {
-                Stream::open(&mut client, number)?.blocks(&blocks)?;
+                Stream::open(&mut client, number, &model)?.blocks(&blocks)?;
                 socket.set_read_timeout(None)?;
                 // The client has sent its request, so this returns only when it leaves.
                 while matches!(client.read(&mut [0; 64]), Ok(1..)) {}
@@ -283,7 +293,7 @@ struct Stream<'a, C> {
 }
 
 impl<'a, C: Write> Stream<'a, C> {
-    fn open(client: &'a mut C, number: usize) -> io::Result<Self> {
+    fn open(client: &'a mut C, number: usize, model: &str) -> io::Result<Self> {
         client.write_all(
             b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
               transfer-encoding: chunked\r\nconnection: close\r\n\r\n",
@@ -293,7 +303,7 @@ impl<'a, C: Write> Stream<'a, C> {
             "id": format!("msg_fake_{number}"),
             "type": "message",
             "role": "assistant",
-            "model": "fake",
+            "model": model,
             "content": [],
             "stop_reason": null,
             "stop_sequence": null,
@@ -365,11 +375,15 @@ impl<'a, C: Write> Stream<'a, C> {
         Ok(())
     }
 
-    fn end(&mut self, blocks: &[Block]) -> io::Result<()> {
+    fn message(&mut self, blocks: &[Block]) -> io::Result<()> {
+        self.blocks(blocks)?;
         let calls_tool = blocks
             .iter()
             .any(|block| matches!(block, Block::Tool { .. }));
-        let reason = if calls_tool { "tool_use" } else { "end_turn" };
+        self.end(if calls_tool { "tool_use" } else { "end_turn" })
+    }
+
+    fn end(&mut self, reason: &str) -> io::Result<()> {
         self.event(
             "message_delta",
             json!({

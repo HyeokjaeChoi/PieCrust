@@ -15,17 +15,17 @@ mod words;
 
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COLUMNS, COMMIT, FILE_DIFF,
-    FOLDERS, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SEEN, SHIELD, SIDEBAR, STEP_DONE, STEP_NOW,
-    STEP_OPEN, STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,
+    FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SEEN, SHIELD, SIDEBAR,
+    STEP_DONE, STEP_NOW, STEP_OPEN, STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
-    Copied, Sign, answer, arrives, boxed, button, chevron, choosing_button, copy_button, danger,
-    dialog_pops, disclosure, dot, failed, faint_button, field, floating, gives, grip, icon_button,
-    keycaps, label, lines, lines_field, listed, live, mark, meanwhile, panel, paragraph, path,
-    popping, pressable, primary, quiet, raised, search_field, side_row, signed, starts, still,
-    swapping, tag, turning, unfolding, waits, waits_for_another,
+    Copied, Sign, answer, arrives, boxed, button, check, chevron, choosing_button, copy_button,
+    danger, dialog_pops, disclosure, dot, failed, faint_button, field, floating, gives, grip,
+    icon_button, keycaps, label, lines, lines_field, listed, live, mark, meanwhile, panel,
+    paragraph, path, popping, pressable, primary, quiet, raised, search_field, side_row, signed,
+    starts, still, swapping, tag, turning, unfolding, waits, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::{copies_words, prose};

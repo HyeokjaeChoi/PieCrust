@@ -72,12 +72,17 @@ fn keep_words(source: &str) -> Vec<InputEdit> {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut edits = Vec::new();
+    // The words are found once: a long one may come as thousands of pieces of text.
+    let words = words(source);
     // The letter that is shown just before, also over the marks of bold text or of code.
     let mut before = None;
     let mut in_code = false;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
-            Event::Text(_) if !in_code => join(source, range, &mut before, &mut edits),
+            Event::Text(_) if !in_code => {
+                let at = range.start;
+                join(part(source, range), at, &words, &mut before, &mut edits);
+            }
             Event::Code(code) => before = code.chars().next_back(),
             Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. })
             | Event::End(
@@ -91,30 +96,65 @@ fn keep_words(source: &str) -> Vec<InputEdit> {
     edits
 }
 
-/// The joiners inside `range`, and before it if the word began earlier.
-fn join(source: &str, range: Range<usize>, before: &mut Option<char>, edits: &mut Vec<InputEdit>) {
-    // From the start of the word, to see whether it is an address.
-    let head = source.get(..range.start).unwrap_or_default();
-    let mut letters = head.char_indices().rev();
-    let space = letters.find(|(_, letter)| letter.is_whitespace());
-    let word_start = space.map_or(0, |(at, space)| at + space.len_utf8());
-    let Some(words) = source.get(word_start..range.end) else {
-        return;
-    };
-    let mut at = word_start;
-    for word in words.split_inclusive(char::is_whitespace) {
-        // rune makes a link of it, which a joiner would break.
-        let address = word.contains("://") || word.starts_with("www.");
-        for letter in word.chars() {
-            if at >= range.start {
-                if !address && before.is_some_and(|before| joined(before, letter)) {
-                    edits.push(InputEdit::insert(at, JOINER));
-                }
-                *before = Some(letter);
-            }
-            at += letter.len_utf8();
+/// A line of the conversation holds about 48 Hangul letters. A word of more than this is broken
+/// inside as it is, and joiners in it would only cost: each is one more run to draw.
+const LONGEST_WORD: usize = 64;
+
+/// The words of `source`: where each starts, and from which end on a piece of it gets no joiners,
+/// because the word is then too long or is seen to be an address, which rune makes a link of and a
+/// joiner would break.
+fn words(source: &str) -> Vec<(usize, usize)> {
+    let mut at = 0;
+    part(source, 0..source.len())
+        .split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let www = word.starts_with("www.").then_some(4);
+            let scheme = word.find("://").map(|found| found + 3);
+            let over = word.trim_end().char_indices().nth(LONGEST_WORD);
+            let long = over.map(|(found, _)| found + 1);
+            let kept = www.into_iter().chain(scheme).chain(long).min();
+            let start = at;
+            at += word.len();
+            (start, kept.map_or(usize::MAX, |kept| start + kept))
+        })
+        .collect()
+}
+
+/// The joiners in the piece of text `shown`, which is at `at` in the source.
+fn join(
+    shown: &str,
+    at: usize,
+    words: &[(usize, usize)],
+    before: &mut Option<char>,
+    edits: &mut Vec<InputEdit>,
+) {
+    let end = at + shown.len();
+    // The word that the piece starts in.
+    let mut next = words
+        .partition_point(|&(start, _)| start <= at)
+        .saturating_sub(1);
+    let mut unjoined = false;
+    for (offset, letter) in shown.char_indices() {
+        let here = at + offset;
+        while let Some(&(start, from)) = words.get(next)
+            && start <= here
+        {
+            unjoined = from <= end;
+            next += 1;
         }
+        if !unjoined && before.is_some_and(|before| joined(before, letter)) {
+            edits.push(InputEdit::insert(here, JOINER));
+        }
+        *before = Some(letter);
     }
+}
+
+/// Every read of the source by the joiners goes through here, and a test counts them.
+fn part(source: &str, range: Range<usize>) -> &str {
+    let part = source.get(range).unwrap_or_default();
+    #[cfg(test)]
+    tests::READ.set(tests::READ.get() + part.len());
+    part
 }
 
 /// Whether rune may break between the two, and `keep-all` would not.
@@ -125,7 +165,40 @@ fn joined(before: char, after: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{JOINER, keep_words};
+    use super::{JOINER, LONGEST_WORD, keep_words};
+
+    thread_local! {
+        /// The bytes of the source that the joiners have read.
+        pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Not in seconds. Each joiner is one more run for rune to draw, and a line of 20,000
+    /// letters without a space took 300 ms a frame with them, and 26 ms without.
+    #[test]
+    fn budget_gui_line_without_spaces_takes_a_joiner_between_all_letters() {
+        assert_eq!(keep_words(&"가".repeat(20_000)).len(), 0);
+        // A word that can still fit a line is kept whole.
+        assert_eq!(
+            keep_words(&"가".repeat(LONGEST_WORD)).len(),
+            LONGEST_WORD - 1
+        );
+        assert_eq!(keep_words(&"가".repeat(LONGEST_WORD + 1)).len(), 0);
+        let three = format!("{0} {0}\n{0}", "가".repeat(LONGEST_WORD));
+        assert_eq!(keep_words(&three).len(), 3 * (LONGEST_WORD - 1));
+    }
+
+    /// Not in seconds. `[` is a piece of text by itself, and 50,000 of them took five seconds.
+    #[test]
+    fn budget_gui_word_of_many_pieces_is_read_again_for_each() {
+        let source = "[".repeat(10_000);
+        keep_words(&source);
+        let read = READ.get();
+        assert!(
+            read <= 2 * source.len(),
+            "{read} bytes for {}",
+            source.len()
+        );
+    }
 
     /// With a `·` where the line must not break.
     fn marked(source: &str) -> String {

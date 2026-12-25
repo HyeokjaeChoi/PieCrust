@@ -157,9 +157,13 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "할 일",
         "지침과 기억",
         "MCP 서버",
+        "브라우저",
+        "비용",
         "실행 환경",
         "모델",
         "대화 압축",
+        "검토",
+        "지침 초안",
         "계획",
         "기억",
         "새 세션",
@@ -172,11 +176,12 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "설정",
         "진단",
         "도움말과 단축키",
-        "/review",
+        "/fix-tests",
         "/skill:release-notes",
+        "/skill:deploy",
     ];
     assert_eq!(ui.names("option"), all);
-    assert!(ui.shows("pi의 명령. 고친 내용을 살펴보기"));
+    assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
     // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
     for preedit in ["ㄷ", "도", "동"] {
         composes(&mut ui, preedit);
@@ -194,19 +199,20 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     assert!(ui.names("option").is_empty());
 
     // Enter takes what is picked. One of the harness may need more words.
-    ui.write("/r");
+    ui.write("/fix");
     ui.press(Key::Down);
     ui.press(Key::Up);
     ui.press(Key::Enter);
-    assert_eq!(ui.window.state.draft(), "/review ");
+    assert_eq!(ui.window.state.draft(), "/fix-tests ");
     ui.write("src");
     ui.press(Key::Enter);
-    assert_eq!(ui.sent(), [Command::Submit("/review src".into())]);
-    ui.write("/review");
+    assert_eq!(ui.sent(), [Command::Submit("/fix-tests src".into())]);
+    ui.write("/fix-tests");
     ui.press(Key::Enter);
-    assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
+    assert_eq!(ui.sent(), [Command::Submit("/fix-tests".into())]);
     ui.write("/");
-    for _ in 0..8 {
+    let environment = all.iter().position(|&name| name == "실행 환경").unwrap();
+    for _ in 0..environment {
         ui.press(Key::Down);
     }
     ui.press(Key::Enter);

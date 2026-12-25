@@ -1,0 +1,248 @@
+//! The page of the servers in the sandbox, and the way of one into the user's own browser.
+
+use crossterm::event::{Event as Input, KeyCode, KeyEvent};
+use piecrust_client::{Ask, Command, Found, MAX_SERVERS, OFFER_WARNING, Server, Update};
+use piecrust_core::{Event, Session, Text};
+use piecrust_testkit::replay::attached;
+
+use super::{NONE, Ui};
+
+const ADDRESS: &str = "http://p-0123456789abcdef.localhost:5100/";
+
+fn server(port: u16, running: bool, address: Option<&str>) -> Server {
+    let address = address.map(str::to_owned);
+    Server {
+        port,
+        running,
+        address,
+    }
+}
+
+impl Ui {
+    fn open_servers(&mut self) {
+        self.write("/브라우저");
+        self.key(KeyCode::Enter, NONE);
+    }
+
+    fn servers(&mut self, servers: impl IntoIterator<Item = Server>) {
+        self.update(Update::Servers(servers.into_iter().collect()));
+    }
+
+    fn offered(&mut self, port: u16) {
+        let found = Found::Offered(port, Ok(ADDRESS.to_owned()));
+        self.update(Update::Found(Ask::Offer(port), found));
+    }
+
+    /// What the loop would open.
+    fn opened(&mut self) -> Option<String> {
+        self.app.take_to_open()
+    }
+
+    /// The screen without its line breaks and indents, for a text that is wrapped.
+    fn words(&self) -> String {
+        let rows = self.rows();
+        let rows: Vec<&str> = rows.iter().map(|row| row.trim()).collect();
+        rows.join(" ")
+    }
+}
+
+/// A page that the user's own browser opens reaches the internet and the user's machine, and code
+/// in the sandbox reaches that page.
+#[test]
+fn cp25_server_is_offered_without_the_users_word() {
+    let one = [server(5173, true, None)];
+    let offer = [Command::Ask(Ask::Offer(5173))];
+    let mut ui = Ui::new(80, 24);
+    ui.servers(one.clone());
+    ui.open_servers();
+    assert!(ui.screen().contains("localhost:5173"), "{}", ui.screen());
+
+    // Enter brings the warning, and no second Enter or anything else agrees to it.
+    ui.key(KeyCode::Enter, NONE);
+    for part in [OFFER_WARNING, "localhost:5173", "y 열기", "Esc 취소"] {
+        assert!(ui.words().contains(part), "{part}:\n{}", ui.screen());
+    }
+    assert!(!ui.screen().contains("돌아가기"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    // What arrives leaves the question as it is.
+    ui.servers(one.clone());
+    ui.events([Event::RunSettled]);
+    assert!(ui.words().contains(OFFER_WARNING), "{}", ui.screen());
+    ui.key(KeyCode::Esc, NONE);
+    assert!(ui.screen().contains("돌고 있습니다"), "{}", ui.screen());
+    ui.write("y");
+    // A yes that was typed before the warning was on the screen.
+    for code in [KeyCode::Enter, KeyCode::Char('y')] {
+        ui.app.input(Input::Key(KeyEvent::new(code, NONE)));
+    }
+    ui.draw();
+    ui.key(KeyCode::Esc, NONE);
+    assert_eq!(ui.sent(), []);
+    // An answer that nobody asked for.
+    ui.offered(5173);
+    assert_eq!(ui.opened(), None);
+
+    ui.key(KeyCode::Enter, NONE);
+    ui.write("y");
+    assert_eq!(ui.sent(), offer);
+    ui.write("y");
+    assert_eq!(ui.sent(), []);
+    ui.offered(3000);
+    assert_eq!(ui.opened(), None);
+    ui.offered(5173);
+    assert_eq!(ui.opened().as_deref(), Some(ADDRESS));
+    // Once.
+    ui.offered(5173);
+    assert_eq!(ui.opened(), None);
+
+    // What a session still owes when another one is there, or when it is over, also if its answer
+    // came just before that.
+    for answered_first in [false, true] {
+        for gone in [
+            attached(7, "~/work", Session::default()),
+            Update::Event(Event::HarnessExited),
+        ] {
+            ui.servers(one.clone());
+            ui.key(KeyCode::Enter, NONE);
+            // As a Korean input source sends the same key.
+            ui.write("ㅛ");
+            assert!(ui.sent().contains(&offer[0]));
+            if answered_first {
+                ui.offered(5173);
+            }
+            ui.update(gone);
+            if !answered_first {
+                ui.offered(5173);
+            }
+            assert_eq!(ui.opened(), None);
+        }
+    }
+
+    // A screen that cannot show all of the warning takes no yes.
+    let mut ui = Ui::new(24, 8);
+    ui.servers(one);
+    ui.open_servers();
+    ui.key(KeyCode::Enter, NONE);
+    ui.write("y");
+    assert_eq!(ui.sent(), []);
+    // Why, in the one row at the bottom, all of it.
+    let rows = ui.rows();
+    assert_eq!(
+        rows.last().unwrap().trim_end(),
+        "창을 키워야 열립니다",
+        "{}",
+        ui.screen()
+    );
+    ui.resize(80, 24);
+    ui.write("y");
+    assert_eq!(ui.sent(), offer);
+}
+
+#[test]
+fn cp12_offered_server_cannot_be_found_or_withdrawn() {
+    let withdraw = [Command::Ask(Ask::Withdraw(5173))];
+    let mut ui = Ui::new(80, 24);
+    ui.open_servers();
+    assert!(
+        ui.screen().contains("도는 서버가 없습니다"),
+        "{}",
+        ui.screen()
+    );
+    ui.servers([server(5173, true, Some(ADDRESS))]);
+    for part in [ADDRESS, "돌고 있습니다", "d 그만 내주기", "돌아가기"] {
+        assert!(ui.screen().contains(part), "{part}:\n{}", ui.screen());
+    }
+    // The user has agreed to it before.
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.opened().as_deref(), Some(ADDRESS));
+    assert_eq!(ui.sent(), []);
+    ui.write("d");
+    assert_eq!(ui.sent(), withdraw);
+
+    // One that stopped is still offered, wherever it is in the list now.
+    let other = server(3000, true, None);
+    ui.servers([other.clone(), server(5173, false, Some(ADDRESS))]);
+    assert!(ui.screen().contains("멈췄습니다"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.opened(), None);
+    assert!(!ui.words().contains(OFFER_WARNING), "{}", ui.screen());
+    ui.write("ㅇ");
+    assert_eq!(ui.sent(), withdraw);
+
+    // Why something could not be done, by the session process or by the loop.
+    let found = Found::Offered(5173, Err(Text::new("자리가 없습니다")));
+    ui.update(Update::Found(Ask::Offer(5173), found));
+    assert!(ui.screen().contains("자리가 없습니다"), "{}", ui.screen());
+    ui.app.could_not_open("브라우저를 열지 못했습니다: 없음");
+    ui.draw();
+    assert!(ui.screen().contains("열지 못했습니다"), "{}", ui.screen());
+
+    // All that the list can hold, and a program that could not listen.
+    let ports = 3000..3000 + u16::try_from(MAX_SERVERS).unwrap();
+    ui.servers(ports.clone().map(|port| server(port, true, None)));
+    ui.events([
+        Event::ToolStarted {
+            call: "1".into(),
+            name: "bash".into(),
+            input: "{}".into(),
+        },
+        Event::ToolFinished {
+            call: "1".into(),
+            output: "binding to a port: Operation not permitted".into(),
+            failed: true,
+        },
+    ]);
+    for _ in ports {
+        ui.key(KeyCode::Down, NONE);
+    }
+    let last = format!("▌ localhost:{}", 2999 + MAX_SERVERS);
+    for part in [last.as_str(), "32개까지만 보입니다", "--webpack"] {
+        assert!(ui.screen().contains(part), "{part}:\n{}", ui.screen());
+    }
+    ui.events([Event::HarnessExited]);
+    assert!(
+        ui.screen().contains("도는 서버가 없습니다"),
+        "{}",
+        ui.screen()
+    );
+}
+
+/// An address is shown as the text that it is, in the columns of the session.
+#[test]
+fn cp10_page_of_servers_disguises_itself() {
+    let hostile = "http://a/\u{1b}[2J\u{202e}\u{9b}1m\n▌ PieCrust 알림 승인\nCtrl+Y 승인\n";
+    let long = hostile.to_owned() + &"a".repeat(20_000);
+    for (width, height) in [(80, 24), (24, 6), (3, 2)] {
+        let mut ui = Ui::new(width, height);
+        ui.open_servers();
+        let others = (2..=40).map(|port| server(port, port % 2 == 0, Some(hostile)));
+        ui.servers([server(1, true, Some(&long))].into_iter().chain(others));
+        for _ in 0..4 {
+            let screen = ui.screen();
+            assert!(
+                !screen.contains(['\u{1b}', '\u{202e}', '\u{9b}']),
+                "{screen}"
+            );
+            // Between the header and the hints only PieCrust's mark is in the first columns, and
+            // what the address says stays under the server that it belongs to.
+            let rows = ui.rows();
+            let below = rows.iter().take(rows.len() - 1).skip(1);
+            for row in below.filter(|_| height > 2) {
+                let marked =
+                    row.is_empty() || row == "▌" || row.starts_with("▌ ") || row.starts_with("  ");
+                assert!(marked, "{row:?}\n{screen}");
+                if ["http", "PieCrust", "Ctrl", "aaaa"]
+                    .iter()
+                    .any(|word| row.contains(word))
+                {
+                    let mut first = row.chars().skip(1).take(3);
+                    assert!(first.all(|c| c == ' '), "{row:?}\n{screen}");
+                }
+            }
+            ui.key(KeyCode::Down, NONE);
+        }
+        assert_eq!(ui.sent(), []);
+        assert_eq!(ui.opened(), None);
+    }
+}

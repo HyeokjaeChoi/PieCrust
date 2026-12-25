@@ -11,7 +11,10 @@ mod cp09;
 mod cp11;
 mod cp15;
 mod cp16;
+mod cp25;
+mod cp26;
 mod doctor;
+mod explore;
 mod files;
 mod fixture;
 mod git;
@@ -28,6 +31,7 @@ mod question;
 mod review;
 mod served;
 mod shell;
+mod skills;
 mod ui;
 
 use std::io::{self, Write};
@@ -113,14 +117,41 @@ tests! {
         cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
+    explore:
+        cp08_explorer_outlives_a_stop_of_the_user_or_of_its_run
+        cp08_explorer_outlives_its_session
+        cp16_cost_of_explorers_is_left_out
+        cp19_explorer_gets_a_tool_that_changes_a_file_or_asks;
     guidance:
         cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one
         cp12_instructions_shown_are_not_those_that_the_model_got
         cp19_agent_changes_a_file_while_the_session_only_plans;
+    skills:
+        cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_changed
+        cp04_skill_is_written_from_inside_or_takes_a_closed_file_along
+        cp05_skill_of_the_workspace_over_a_limit_is_given_in_part_or_without_a_word
+        cp10_name_of_a_skill_speaks_for_piecrust
+        cp12_yes_to_one_skill_counts_for_another
+        cp12_yes_counts_for_a_file_that_the_user_was_not_shown
+        cp04_skill_that_the_agent_wrote_counts_as_the_users_own
+        #[cfg(target_os = "macos")] cp05_confirmed_skill_that_cannot_be_copied_stops_every_start;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
+    cp25:
+        cp25_server_in_a_session_is_not_found_or_outlives_it
+        cp25_server_of_a_job_is_not_found
+        cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another
+        #[cfg(target_os = "linux")] cp25_server_at_another_address_or_in_another_language_is_not_found
+        #[cfg(target_os = "macos")] cp25_file_for_node_stops_pi_or_a_program;
+    cp26:
+        cp26_pi_sends_a_request_that_may_pass_the_limit
+        cp26_code_inside_goes_around_the_limit_or_the_count
+        cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user
+        cp26_refusal_does_not_say_where_to_choose_another_model
+        cp26_damaged_record_leaves_no_way_on
+        cp26_answers_that_the_user_stops_cost_nothing_or_all;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
@@ -329,11 +360,11 @@ fn run(arguments: &[&str]) -> Tried {
     }
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
-        failed.extend(
-            test()
-                .err()
-                .map(|error| format!("{name} failed: {error}\n")),
-        );
+        let done = test();
+        // A log that names no test is no evidence that one has run.
+        let word = if done.is_ok() { "ok" } else { "FAILED" };
+        writeln!(io::stdout(), "test {name} ... {word}").map_err(fixture::said)?;
+        failed.extend(done.err().map(|error| format!("{name} failed: {error}\n")));
     }
     let all = failed.concat();
     if all.is_empty() { Ok(()) } else { Err(all) }

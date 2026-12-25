@@ -6,7 +6,9 @@
 //! An entry means that the panel works: there is no icon for one that is still to come.
 //! An approval is not a panel. It covers all of them.
 
+mod browser;
 mod changes;
+mod cost;
 mod environment;
 mod files;
 mod git;
@@ -76,6 +78,8 @@ pub(super) static PANELS: &[Panel] = &[
     todo::PANEL,
     guidance::PANEL,
     mcp::PANEL,
+    browser::PANEL,
+    cost::PANEL,
     environment::PANEL,
 ];
 
@@ -90,7 +94,9 @@ pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
+    pub(super) browser: browser::Page,
     changes: Diff,
+    cost: cost::Page,
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
@@ -110,7 +116,8 @@ impl Beside {
         self.jobs.rows()
     }
 
-    pub(super) fn arrived(&mut self, found: Found) {
+    /// Returns an address that the user asked to see in their own browser.
+    pub(super) fn arrived(&mut self, found: Found) -> Option<String> {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
             Found::Environment(found) => self.environment.0 = Some(found),
@@ -123,7 +130,11 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.0 = Some(found),
+            found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
+                return self.browser.arrived(found);
+            }
         }
+        None
     }
 }
 
@@ -245,6 +256,11 @@ impl Layout {
         self.window.get() < TWO_COLUMNS
     }
 
+    /// A page lies where the conversation would be drawn.
+    pub(super) fn hides_conversation(&self) -> bool {
+        self.narrow() && self.left().is_some() || self.covers()
+    }
+
     /// The panel on the left, if it is open in a window like this one.
     pub(super) fn left(&self) -> Option<&'static Panel> {
         let open = if self.narrow() {
@@ -333,10 +349,11 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        Panel, Sign, changes, environment, files, git, guidance, jobs, mcp, sessions, todo,
+        Panel, Sign, browser, changes, cost, environment, files, git, guidance, jobs, mcp,
+        sessions, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 9] = [
+    pub(crate) static PLANNED: [Panel; 11] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -351,6 +368,8 @@ pub(super) mod planned {
         todo::PANEL,
         guidance::PANEL,
         mcp::PANEL,
+        browser::PANEL,
+        cost::PANEL,
         environment::PANEL,
     ];
 

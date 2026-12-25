@@ -26,6 +26,11 @@ impl Scroll {
         self.top = self.top.clamp(first, row.max(first));
     }
 
+    /// Puts this row at the top, or as near to it as the end allows. After [`fit`](Self::fit).
+    pub(crate) fn show_from(&mut self, row: usize) {
+        self.top = row.min(self.last());
+    }
+
     fn last(&self) -> usize {
         self.rows.saturating_sub(self.height)
     }

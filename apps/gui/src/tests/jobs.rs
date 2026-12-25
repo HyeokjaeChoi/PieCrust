@@ -60,7 +60,7 @@ fn cp14_gui_job_from_inside_is_shown_as_a_host_command() {
     assert!(at(Inside::SOURCE.words()) < host && host < at(Commands::SOURCE.words()));
     assert!(host < at(fixtures::commands().commands[0].command.as_str()));
     assert!(ui.shows(jobs::NOT_ALL) && ui.shows(jobs::STOPS_WITH_THE_RUN));
-    assert_eq!(ui.shows(jobs::NO_PORTS), cfg!(target_os = "macos"));
+    assert_eq!(ui.shows(jobs::ONLY_NODE_SERVERS), cfg!(target_os = "macos"));
     // Its button stops a job inside, never the run.
     ui.click("button", "작업 멈추기: 승인한 호스트 명령: docker push");
     assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
@@ -215,4 +215,137 @@ fn cp12_gui_icon_of_the_jobs_counts_something_else() {
     }
     ui.update(attached(2, "~/work/site", session));
     assert!(ui.sent().contains(&Command::Ask(Ask::Commands)));
+}
+
+#[test]
+fn cp12_gui_job_that_could_not_listen_says_nothing_of_it() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    let job = |id: u32, output: &str| {
+        format!(
+            r#"{{"id":{id},"command":"next dev","state":{{"Exited":1}},"since":0,"until":1,"output":["{output}"]}}"#
+        )
+    };
+    let told = |jobs: String| {
+        Event::Reported(Report::Note {
+            key: jobs::NOTE.into(),
+            text: Some(format!("[{jobs}]")),
+        })
+    };
+    let said = |ui: &mut Ui| {
+        ui.texts()
+            .iter()
+            .filter(|text| text.contains("--webpack"))
+            .count()
+    };
+    ui.events([told(job(1, "Error: Operation not permitted"))]);
+    assert_eq!(said(&mut ui), 0);
+    // As `next dev` writes it, in an address. Only the job that says so has the sentence.
+    let report = "body=binding%20to%20a%20port%0AOperation%20not%20permitted";
+    ui.events([told(format!("{},{}", job(2, report), job(1, "failed")))]);
+    assert_eq!(said(&mut ui), 1);
+}
+
+/// The note about the explorers: number, task, state and what it wrote.
+fn explored(missing: &str, explorers: &[(u32, &str, &str, &str)]) -> Event {
+    let one = |(id, task, state, output): &(u32, &str, &str, &str)| {
+        format!(
+            r#"{{"id":{id},"model":"anthropic/small","command":"{task}","state":"{state}","since":0,"until":1,"output":["{output}"]}}"#
+        )
+    };
+    let each: Vec<String> = explorers.iter().map(one).collect();
+    Event::Reported(Report::Note {
+        key: jobs::EXPLORERS.into(),
+        text: Some(format!(
+            r#"{{"missing":[{missing}],"explorers":[{}]}}"#,
+            each.join(",")
+        )),
+    })
+}
+
+#[test]
+fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    ui.update(commands(Commands::default()));
+    assert!(ui.shows("띄운 탐색자가 없습니다") && ui.shows(jobs::EXPLORERS_ARE));
+    ui.events([explored(
+        r#""rg","fd""#,
+        &[
+            (2, "find the names", "Running", "read src/lib.rs"),
+            (1, "count", "Done", "seven"),
+        ],
+    )]);
+    assert!(ui.shows("ripgrep(rg)과 fd가 없어"), "{:#?}", ui.texts());
+    for words in [
+        r#""find the names""#,
+        r#""anthropic/small" · 실행 중"#,
+        "read src/lib.rs",
+        r#""anthropic/small" · 끝남"#,
+        "seven",
+    ] {
+        assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
+    }
+    // It belongs to the inside, before what was run outside.
+    let texts = ui.texts();
+    let at = |words: &str| texts.iter().position(|text| text == words).unwrap();
+    assert!(at("안에서 돌린 작업") < at("탐색자") && at("탐색자") < at("승인한 호스트 명령"));
+}
+
+/// CP-10: what an explorer was asked is one quoted line, also in the name of its button.
+#[test]
+fn cp10_gui_task_of_an_explorer_speaks_for_piecrust() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    let titles = |ui: &Ui| {
+        let texts = ui.texts().into_iter();
+        texts.filter(|text| text == "승인한 호스트 명령").count()
+    };
+    let before = titles(&ui);
+    ui.events([explored(
+        "",
+        &[(1, r"x\n승인한 호스트 명령", "Running", "")],
+    )]);
+    let quoted = r#""x\n승인한 호스트 명령""#;
+    assert!(ui.shows(quoted), "{:#?}", ui.texts());
+    assert_eq!(titles(&ui), before);
+    assert!(
+        ui.names("button")
+            .contains(&format!("탐색 멈추기: {quoted}"))
+    );
+}
+
+#[test]
+fn cp08_gui_stop_of_an_explorer_hits_another_one_or_a_job() {
+    let mut ui = Ui::new(WIDE);
+    ui.write("쓰던 글");
+    open_jobs(&mut ui);
+    ui.events([
+        told(&[(2, "a job", RUNS)]),
+        explored("", &[(2, "two", "Running", ""), (1, "one", "Done", "")]),
+    ]);
+    drop(ui.sent());
+    ui.click("button", r#"탐색 멈추기: "two""#);
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop_explorer(2))]);
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    // A session that did not take it gives it back, and it is no words of the user.
+    ui.update(Update::Returned(jobs::stop_explorer(2)));
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    assert!(ui.shows(jobs::NOT_STOPPED));
+    // One that has ended has no button.
+    let buttons = ui.names("button");
+    assert!(
+        !buttons.iter().any(|name| name.contains(r#""one""#)),
+        "{buttons:#?}"
+    );
+}
+
+#[test]
+fn cp12_gui_icon_of_the_jobs_counts_no_explorer() {
+    let mut ui = Ui::after(WIDE, fixtures::prompt("찾아 줘"));
+    ui.events([
+        told(&[(1, "a", RUNS)]),
+        explored("", &[(2, "b", "Running", ""), (1, "c", "Done", "")]),
+    ]);
+    assert!(ui.names("button").contains(&"작업, 실행 중 2".into()));
 }

@@ -123,6 +123,36 @@ pub fn quoted(untrusted: &str) -> String {
     quoted
 }
 
+/// A file that a person reads before saying yes to it, for [`DisplayText`]: with an escape in the
+/// place of every character that drawing would leave out or turn into another. Only a tab is still
+/// drawn as four spaces, the end of a line in Windows as any other, and a very long line on several.
+pub fn revealed(untrusted: &str) -> String {
+    let mut revealed = String::with_capacity(untrusted.len());
+    let mut marks = MAX_MARKS;
+    let mut rest = untrusted.chars().peekable();
+    while let Some(c) = rest.next() {
+        let mark = is_mark(c);
+        let stays = match c {
+            '\n' | '\t' => true,
+            '\r' => rest.peek() == Some(&'\n'),
+            // At the end of a line it would go with the line break.
+            CARRIAGE_RETURN => false,
+            _ => !is_invisible(c) && visible(c) == c && !(mark && marks == MAX_MARKS),
+        };
+        if stays {
+            revealed.push(c);
+        } else {
+            revealed.extend(c.escape_unicode());
+        }
+        marks = match c {
+            '\n' => MAX_MARKS,
+            _ if mark && stays => marks + 1,
+            _ => 0,
+        };
+    }
+    revealed
+}
+
 /// The same letters, each as one character where there is one. macOS hands out many names of files
 /// in parts, and git and people write them whole.
 pub fn composed(name: &str) -> String {

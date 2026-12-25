@@ -9,8 +9,8 @@ use rune::{
     TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
 };
 use rune_kit::{
-    ButtonSkin, ButtonVariant, ControlSize, IconButtonMetrics, IconButtonVariant, Keybind,
-    RollingText, TextArea, TextAreaMetrics, TextInput,
+    ButtonSkin, ButtonVariant, Checkbox, ControlSize, IconButtonMetrics, IconButtonVariant,
+    Keybind, RollingText, TextArea, TextAreaMetrics, TextInput,
 };
 
 use super::icons::COPY;
@@ -171,6 +171,32 @@ pub(crate) fn lines_field(input: TextArea, k: &Kit) -> El {
         .border(theme::HAIR, k.stroke.contrast)
         .fill(k.bg.default.rest)
         .radius(k.radius.md)
+}
+
+/// A choice that is on or off, with what it means below its name. All of it can be pressed.
+pub(crate) fn check<S: 'static>(
+    k: &Kit,
+    name: &str,
+    about: &str,
+    on: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let words = |words: &str, font, color| paragraph(words, font, color).selectable(false);
+    // The middle of its first line is at the middle of the box.
+    let text = col()
+        .w_full()
+        .mt((theme::CHECK - theme::UI.line_height) / 2.0)
+        .child(words(name, theme::UI, k.fg.neutral))
+        .child(words(about, theme::NOTE, k.fg.muted));
+    Checkbox::new(on)
+        .label(name)
+        .description(about)
+        .content(text)
+        // So that it is no wider than its place.
+        .wrap_anywhere()
+        .on_toggle_tx(toggle)
+        .build(k)
+        .items_start()
 }
 
 /// A button that answers an approval: higher, and as wide as the others beside it.

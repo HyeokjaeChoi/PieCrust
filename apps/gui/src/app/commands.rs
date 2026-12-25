@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use piecrust_client::Command;
+use piecrust_client::{Command, slash};
 use piecrust_core::status::Order;
 
 use super::choices::{Choices, words};
@@ -27,6 +27,14 @@ const COMMANDS: &[Entry] = &[
     Entry {
         names: ["대화 압축", "compact"],
         does: |app, tx| app.ask(Request::Send(Command::Order(Order::Compact)), tx),
+    },
+    Entry {
+        names: ["검토", "review"],
+        does: |app, tx| app.ask(Request::Send(Command::Submit(slash::REVIEW.to_owned())), tx),
+    },
+    Entry {
+        names: ["지침 초안", "init"],
+        does: |app, tx| app.ask(Request::Send(Command::Submit(slash::INIT.to_owned())), tx),
     },
     Entry {
         names: ["계획", "plan"],
@@ -72,8 +80,11 @@ const COMMANDS: &[Entry] = &[
     Entry {
         names: ["받아쓰기", "dictate"],
         does: |app, tx| {
-            app.chat.dictate();
-            chat::focus(tx);
+            // Behind a page nothing would say that the microphone is on.
+            if !app.is_covered() {
+                app.chat.dictate();
+                chat::focus(tx);
+            }
         },
     },
     Entry {
@@ -104,6 +115,11 @@ impl App {
     /// By the English name.
     pub(super) fn run(&mut self, name: &str, tx: &mut Tx) {
         self.chat.sent();
+        self.open(name, tx);
+    }
+
+    /// The same, and what is written in the input stays there.
+    pub(super) fn open(&mut self, name: &str, tx: &mut Tx) {
         if let Some(panel) = self.layout.of_id(name) {
             if self.layout.shows(panel) {
                 (panel.focus)(tx);

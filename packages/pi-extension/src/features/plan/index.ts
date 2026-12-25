@@ -28,7 +28,7 @@ const ROOM = 15 << 10;
 /** Tools that change nothing, or only what this extension shows. */
 const READING = new Set([
   ...["read", "grep", "find", "ls", "todo", "propose_plan"],
-  ...["job_output", "job_list", "ask_user", "remember"],
+  ...["job_output", "job_list", "ask_user", "remember", "explore"],
 ]);
 
 /** Programs that read, each with the arguments that make it write or run something. */
