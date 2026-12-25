@@ -31,13 +31,15 @@ struct World {
     maker: Maker,
     chrome: Option<Chrome>,
     questions: mpsc::Receiver<Question>,
+    /// What the agent asks by way of the proxy. Only one test has somebody who reads it.
+    requests: Option<mpsc::Receiver<PageRequest>>,
     /// The head of every request that a server inside got.
     seen: Arc<Mutex<Vec<String>>>,
     dialed: Arc<Mutex<Vec<SocketAddr>>>,
     asked: Arc<Mutex<Vec<String>>>,
     github: FakeGitHub,
     directory: PathBuf,
-    _proxy: Proxy,
+    proxy: Proxy,
 }
 
 /// A path and the whole answer to a request for it.
@@ -83,6 +85,7 @@ impl World {
         };
         let (dialed, asked) = (Arc::clone(&fake.dialed), Arc::clone(&fake.asked));
         let (ask, questions) = mpsc::channel(4);
+        let (browser, requests) = mpsc::channel(1);
         let policy = Arc::new(Mutex::new(read(policy)));
         let config = Config {
             llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
@@ -90,7 +93,7 @@ impl World {
             policy: Arc::clone(&policy),
             packs: directory.join("packs"),
             questions: ask,
-            browser: mpsc::channel(1).0,
+            browser,
             outside: fake.into(),
         };
         let proxy = Proxy::start(config).await.unwrap();
@@ -113,12 +116,13 @@ impl World {
             maker,
             chrome: None,
             questions,
+            requests: Some(requests),
             seen,
             dialed,
             asked,
             github,
             directory,
-            _proxy: proxy,
+            proxy,
         }
     }
 
@@ -129,7 +133,9 @@ impl World {
 
     async fn open(&mut self, address: &str) -> Result<String, Problem> {
         let request = Request::Open(address.to_owned());
-        self.ask(request).await.map(|(text, _)| text)
+        let (text, picture) = self.ask(request).await?;
+        assert_eq!(picture, None);
+        Ok(text)
     }
 
     /// Opens a page of the server inside.
@@ -140,7 +146,9 @@ impl World {
 
     async fn look(&mut self) -> String {
         let look = Request::Look { picture: false };
-        self.ask(look).await.unwrap().0
+        let (text, picture) = self.ask(look).await.unwrap();
+        assert_eq!(picture, None);
+        text
     }
 
     /// Looks until the page says this.
@@ -163,6 +171,20 @@ impl World {
         all.extend_from_slice(more);
         let policy = Arc::clone(&self.maker.policy);
         Chrome::start(&self.maker.seat, program, all, way_out, policy).await
+    }
+
+    /// Asks as the tool of the agent does.
+    fn post(&self, body: &str) -> TcpStream {
+        let (port, token) = (self.proxy.port(), self.proxy.token().expose_secret());
+        let client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        write!(
+            &client,
+            "POST /browser HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-api-key: {token}\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        client
     }
 
     fn seen(&self) -> Vec<String> {
@@ -379,6 +401,18 @@ async fn cp24_chrome_that_ignores_a_switch_is_used() {
         assert!(!all.iter().any(|switch| switch.starts_with(never)));
     }
     let mut world = World::new("ignores", "", &[("/", "here")]).await;
+    let directory = world.directory.clone();
+    let write = |name: &str, script: &str| {
+        let program = directory.join(name);
+        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    };
+    let old =
+        r#"printf '{"id":1,"result":{"product":"Chrome/158.9.9"}}\0' >&4; cat <&3 >/dev/null"#;
+    let old = write("old", old);
+    let too_old = "the browser is too old: Chrome/158.9.9. It has to be 159 or newer";
+    assert_eq!(world.start(&old, &[]).await.map(drop), Err(said(too_old)));
     let around = || {
         Err(said(
             "this Chrome does not keep to PieCrust's network limits",
@@ -387,23 +421,34 @@ async fn cp24_chrome_that_ignores_a_switch_is_used() {
     let preferences =
         "sed -i.old s/disable_non_proxied_udp/default/ \"${1#*=}/Default/Preferences\"";
     for (name, before, without, orders, expected) in [
-        ("nothing", "", "--nothing", "", Ok(())),
+        ("nothing", "env > \"$0.env\"", "--nothing", "", Ok(())),
         ("webrtc", preferences, "--webrtc-ip*", "", around()),
         ("loopback", "", "--nothing", "s/<-loopback>/a/g", around()),
     ] {
-        let program = world.directory.join(name);
         let script = format!(
-            "#!/bin/sh\n{before}\nfor a; do shift; case $a in {without}) ;; \
+            "{before}\nfor a; do shift; case $a in {without}) ;; \
              *) set -- \"$@\" \"$a\" ;; esac; done\n\
              /usr/bin/perl -pe 'BEGIN {{ $/ = \"\\0\"; $| = 1 }} {orders}' <&3 |\n\
-             exec '{}' \"$@\" 3<&0 </dev/null\n",
+             exec '{}' \"$@\" 3<&0 </dev/null",
             real().display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let program = write(name, &script);
         let started = world.start(&program, &[]).await;
         assert_eq!(started.map(drop), expected, "{name}");
         world.maker.seat.clear().unwrap();
+    }
+    // The user's environment has secrets in it, and names other proxies.
+    let environment = fs::read_to_string(world.directory.join("nothing.env")).unwrap();
+    let home = beside(&world.directory.join("session"));
+    assert!(environment.contains(&format!("HOME={}\n", home.display())));
+    let of_the_shell = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
+    let ours = ["PATH", "LANG", "HOME", "TMPDIR", "CFFIXED_USER_HOME"];
+    for line in environment.lines() {
+        let (name, _) = line.split_once('=').unwrap();
+        assert!(
+            ours.contains(&name) || of_the_shell.contains(&name),
+            "{name}"
+        );
     }
 }
 
@@ -412,14 +457,23 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
     let page = "<!doctype html><title>가입</title><body style='margin:0;background:#c00'>
 <h1>Hello &amp; 안녕</h1><p>one</p><p>one</p><button disabled>Send</button>
 <label>Name <input value=kim></label><label>Word <input type=password value=hunter2></label>
-<input type=checkbox aria-label=Agree checked><a href=/other>Next</a><p id=late></p>
+<input type=checkbox aria-label=Agree checked><a href=/other>Next</a><p id=late></p><p id=key></p>
 <script>
   console.log('not wrong'); console.error('broken', 7, { a: 1 }); alert('stop'); confirm('sure?');
   fetch('/missing'); fetch('https://not-open.example/').catch(() => {});
   new WebSocket('wss://not-open-either.example/').onerror = () => {};
+    PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
+    .then((there) => { key.textContent = 'authenticator ' + there; });
   setTimeout(() => { late.textContent = 'late word'; throw new Error('late'); }, 100);
 </script>";
-    let mut world = World::new("shown", "", &[("/a?b=1", page), ("/other", "<p>other")]).await;
+    let other = "<p>other<iframe src=/in></iframe><iframe src=http://127.0.0.1:5173/far></iframe>";
+    let pages = [
+        ("/a?b=1", page),
+        ("/other", other),
+        ("/in", "<p>inner"),
+        ("/far", "<p>far away"),
+    ];
+    let mut world = World::new("shown", "", &pages).await;
     let look = Request::Look { picture: true };
     let nothing = said("no page is open yet. Open one with browser_open");
     assert_eq!(world.ask(look.clone()).await, Err(nothing));
@@ -435,6 +489,8 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
         "\ncheckbox \"Agree\" checked\n",
         "\nlink \"Next\"\n",
         "\ntext \"late word\"\n",
+        // Not that of this computer, which would ask the user for a finger.
+        "\ntext \"authenticator false\"\n",
         "\n- alert, which was dismissed: stop\n- confirm, which was dismissed: sure?\n",
         "\n- console.error: broken 7 Object\n",
         "http://localhost:5173/missing\n",
@@ -461,8 +517,15 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
     let picture = picture.expect("no picture");
     assert!(picture.starts_with("/9j/"), "it is no JPEG");
     let text = world.show("/other").await;
+    for expected in [
+        "\ntext \"other\"\n",
+        "\nframe: http://localhost:5173/in\ntext \"inner\"\n",
+        "\nFrames of other sites, which are left out:\n- http://127.0.0.1:5173/far\n",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
     assert!(
-        text.contains("\"other\"") && !text.contains("Hello"),
+        !text.contains("Hello") && !text.contains("far away"),
         "{text}"
     );
 }
@@ -554,6 +617,13 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
         ("/chrome", to("chrome://version")),
         ("/program", to("vscode://open")),
         ("/inside", to("/there")),
+        (
+            "/back",
+            html(
+                "<p id=many></p><p>kept</p><script>many.textContent = 'pages: ' + history.length;
+                 setTimeout(() => history.back(), 50)</script>",
+            ),
+        ),
         ("/there", html("<p>there</p>")),
         (
             "/moved",
@@ -570,6 +640,8 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
     ];
     let mut world = World::raw("leaves", "domains = ['github.com']", pages).await;
     for (path, wanted) in [
+        // The first one. Before it there was only our own check.
+        ("/back", "text \"pages: 1\"\n"),
         (
             "/host",
             "https://not-open.example/?secret (the host is not in the policy's domains)",
@@ -682,6 +754,53 @@ async fn cp24_page_that_hangs_holds_the_browser() {
     assert_eq!(answer, Err(Problem::Gone));
     let text = world.show("/").await;
     assert!(text.contains("\"good\""), "{text}");
+
+    // Nor does one that crashes.
+    let chrome = world.chrome.as_mut().unwrap();
+    let crash = chrome.tab("Page.crash", serde_json::json!({})).await;
+    assert_eq!(crash, Err(Problem::Gone));
+    let look = world.ask(Request::Look { picture: false }).await;
+    assert_eq!(look, Err(Problem::Gone));
+    let text = world.show("/").await;
+    assert!(text.contains("\"good\""), "{text}");
+}
+
+#[tokio::test]
+async fn cp24_question_about_a_host_outlives_whoever_asked_for_it() {
+    let mut world = World::new("leaver", "", &[("/", "here")]).await;
+    let maker = Maker {
+        seat: world.maker.seat.clone(),
+        servers: world.maker.servers.clone(),
+        policy: Arc::clone(&world.maker.policy),
+        reach: world.maker.reach.clone(),
+        home: world.maker.home.clone(),
+    };
+    let _browser = Browser::new(maker, world.requests.take().unwrap());
+    let first = world.post(r#"{"action":"open","url":"https://new.example/"}"#);
+    let asked = timeout(PATIENCE, world.questions.recv()).await;
+    let question = host(asked.unwrap());
+    assert!(!question.is_gone());
+    drop(first);
+    // One request comes after the other, so this one waits for the first.
+    let mut next = world.post(r#"{"action":"open","url":"localhost:5173"}"#);
+    let read = spawn_blocking(move || {
+        let mut answer = String::new();
+        next.read_to_string(&mut answer).map(|_| answer)
+    });
+    let answer = timeout(PATIENCE, read).await.unwrap().unwrap().unwrap();
+    assert!(answer.contains("here"), "{answer}");
+    assert!(question.is_gone());
+}
+
+fn walk(at: &Path) -> Vec<PathBuf> {
+    let mut all = vec![];
+    if at.exists() {
+        all.push(at.to_path_buf());
+    }
+    for entry in fs::read_dir(at).into_iter().flatten().flatten() {
+        all.extend(walk(&entry.path()));
+    }
+    all
 }
 
 #[tokio::test]
@@ -711,7 +830,8 @@ async fn cp24_chrome_outlives_its_session() {
         }
         let took = begun.elapsed();
         assert!(took < Duration::from_secs(most), "{path}: {took:?}");
-        assert_eq!((processes(), profile.exists()), (0, false), "{path}");
+        let there: Vec<_> = walk(&profile);
+        assert_eq!((processes(), there), (0, vec![]), "{path}");
     }
     // The session is over, and nothing starts any more.
     let late = world.open("localhost:5173/").await;

@@ -68,6 +68,8 @@ pub(super) struct Chrome {
     /// The way out of its pages.
     pages: Arc<Pages>,
     policy: Arc<Mutex<Policy>>,
+    /// Chrome's name for what its tabs belong to.
+    context: String,
     tab: Tab,
 }
 
@@ -142,12 +144,12 @@ impl Chrome {
             Ok(Err(error)) => return Err(said(format!("the browser did not start: {error}"))),
             Err(_) => return Err(Problem::Gone),
         };
-        let tab = Tab::default();
         let mut chrome = Self {
             pipe,
             pages,
             policy,
-            tab,
+            context: String::new(),
+            tab: Tab::default(),
         };
         chrome.set_up().await?;
         chrome.check().await?;
@@ -177,11 +179,16 @@ impl Chrome {
             "proxyServer": self.pages.address(), "proxyBypassList": "<-loopback>",
         });
         let made = self.browser("Target.createBrowserContext", context).await?;
-        let context = text(&made, "/browserContextId");
+        self.context = text(&made, "/browserContextId");
         let none =
-            json!({ "behavior": "deny", "browserContextId": context, "eventsEnabled": true });
+            json!({ "behavior": "deny", "browserContextId": self.context, "eventsEnabled": true });
         self.browser("Browser.setDownloadBehavior", none).await?;
-        let blank = json!({ "url": "about:blank", "browserContextId": context });
+        self.new_tab().await
+    }
+
+    async fn new_tab(&mut self) -> Result<(), Problem> {
+        self.tab = Tab::default();
+        let blank = json!({ "url": "about:blank", "browserContextId": self.context });
         self.browser("Target.createTarget", blank).await?;
         let attached = async {
             while self.tab.session.is_empty() {
@@ -236,15 +243,10 @@ impl Chrome {
         if !found.is_empty() || !nothing_came {
             return Err(goes_around());
         }
-        // The agent's page has no page before it, and what happened up to now is not its business.
-        self.tab("Page.resetNavigationHistory", json!({})).await?;
-        let (target, session) = (self.tab.target.clone(), self.tab.session.clone());
-        self.tab = Tab {
-            target,
-            session,
-            ..Tab::default()
-        };
-        Ok(())
+        // No page of the agent's can go back to ours in a tab of its own.
+        let ours = json!({ "targetId": self.tab.target });
+        self.new_tab().await?;
+        self.browser("Target.closeTarget", ours).await.map(drop)
     }
 
     /// The word of a page about itself.
@@ -358,7 +360,6 @@ impl Chrome {
         if !self.tab.loaded {
             page.push_str("The page is still loading.\n");
         }
-        // Frames of another site are not among them.
         for (nth, (frame, at)) in frames_of(&frames).into_iter().enumerate() {
             let which = json!({ "frameId": frame });
             // It may be gone by now.
@@ -373,6 +374,17 @@ impl Chrome {
             elements(&tree, &mut page);
         }
         page.push('\n');
+        // Chrome keeps frames of other sites apart, and the frames above do not name them.
+        let apart = json!({ "filter": [{ "type": "iframe" }] });
+        let apart = self.browser("Target.getTargets", apart).await?;
+        let apart = apart.pointer("/targetInfos").and_then(Value::as_array);
+        let mut left_out = Lines::default();
+        for frame in apart.into_iter().flatten() {
+            if text(frame, "/browserContextId") == self.context {
+                left_out.add(&text(frame, "/url"));
+            }
+        }
+        left_out.take("Frames of other sites, which are left out:", &mut page);
         let tab = &mut self.tab;
         tab.said.take("What the page asked for:", &mut page);
         tab.troubles.take("Errors since the last look:", &mut page);
@@ -397,6 +409,11 @@ impl Chrome {
 
     /// Takes in what Chrome says by itself.
     pub(super) fn hear(&mut self, message: &Value) -> Result<(), Gone> {
+        // What has none is about the browser, and otherwise about a tab, which may be closed.
+        let session = message.get("sessionId").and_then(Value::as_str);
+        if session.is_some_and(|session| session != self.tab.session) {
+            return Ok(());
+        }
         let of = |path: &str| text(message, &format!("/params{path}"));
         match message.get("method").and_then(Value::as_str) {
             Some("Fetch.requestPaused") => self.pass(message)?,
