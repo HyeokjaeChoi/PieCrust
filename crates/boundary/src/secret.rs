@@ -33,7 +33,8 @@ pub(crate) enum NoSecret {
     Unread(String),
 }
 
-/// The user's secret of this name, which is also the name of the file in `directory`.
+/// The user's secret of this name, which is also the name of the file in `directory`, there with
+/// `%2F` for each slash.
 pub(crate) fn secret(directory: &Path, account: &str) -> Result<SecretString, NoSecret> {
     let user = piecrust_sandbox::user_id();
     let program = Path::new("/usr/bin/secret-tool");
@@ -177,7 +178,8 @@ fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString,
         Ok(file)
     };
     open(directory, O_DIRECTORY, 0o700)?;
-    let path = directory.join(account);
+    // An address of an MCP server has slashes, and no percent sign.
+    let path = directory.join(account.replace('/', "%2F"));
     let file = open(&path, 0, 0o600)?;
     let mut secret = String::new();
     file.take(MAX_SECRET + 1)
@@ -346,6 +348,29 @@ mod tests {
         let mut pipe = std::process::Command::new("mkfifo");
         assert!(pipe.args(["-m", "600"]).arg(&key).status()?.success());
         refused(read(&home.0))?;
+        Ok(())
+    }
+
+    /// Each address has a file of its own beside the key, and none is a folder.
+    #[test]
+    fn cp06_mcp_token_of_one_address_is_used_for_another() -> Tried {
+        let home = Home::new()?;
+        let nowhere = home.0.join("nowhere");
+        let read = |address: &str| {
+            let account = format!("mcp {address}");
+            let minute = Duration::from_mins(1);
+            lookup(&nowhere, minute, &home.0, user_id(), &account)
+                .map(|secret| secret.expose_secret().to_owned())
+        };
+        home.file("mcp https:%2F%2Fa.example%2Fmcp", "token", 0o600)?;
+        assert_eq!(read("https://a.example/mcp"), Ok("token".to_owned()));
+        for other in [
+            "https://a.example/",
+            "https://a.example/mcp/",
+            "https://b.example/mcp",
+        ] {
+            assert!(matches!(read(other), Err(NoSecret::NotThere(_))), "{other}");
+        }
         Ok(())
     }
 

@@ -21,6 +21,15 @@ const SPEC_QUEUE_LIMIT: usize = 2;
 
 #[test]
 fn cp02_step_differs_from_the_specification_on_a_recorded_run() {
+    replay(0);
+}
+
+#[test]
+fn cp03_mcp_call_moves_unlike_a_push() {
+    replay(1);
+}
+
+fn replay(turn: u64) {
     let traces = traces();
     assert!(!traces.is_empty(), "no traces");
     for (name, trace) in &traces {
@@ -30,16 +39,19 @@ fn cp02_step_differs_from_the_specification_on_a_recorded_run() {
             let at = format!("{name} step {i}: {}", text(input));
             let effects = match tag(input) {
                 "Boot" => vec![],
-                "Deliver" => step(&mut state, event(&input["value"])),
+                "Deliver" => {
+                    let event = event(&input["value"], next(&state), turn);
+                    step(&mut state, event)
+                }
                 "CrashLosing" => {
                     let process = number(&recorded["manager"]["process"]);
-                    state = started(&journal(process - 1, &recorded["disk"]));
+                    state = started(&journal(process - 1, &recorded["disk"], turn));
                     vec![]
                 }
                 other => panic!("{at}: unknown input {other}"),
             };
             assert_eq!(
-                text(&spec_state(&state)),
+                text(&spec_state(&state, turn)),
                 text(&recorded["manager"]),
                 "{at}\n left: Rust, right: the specification"
             );
@@ -48,7 +60,10 @@ fn cp02_step_differs_from_the_specification_on_a_recorded_run() {
                 effects.is_sorted_by_key(|e| matches!(e, Effect::Show { .. })),
                 "{at}\n a question is shown before the last one is taken down"
             );
-            let effects: Vec<Value> = effects.into_iter().map(spec_effect).collect();
+            let effects: Vec<Value> = effects
+                .into_iter()
+                .map(|effect| spec_effect(effect, turn))
+                .collect();
             assert_eq!(
                 text(&json!({ "#set": effects })),
                 text(&recorded["effects"]),
@@ -82,7 +97,7 @@ fn started(journal: &str) -> Approvals {
 }
 
 /// The journal that has these entries, after this many starts.
-fn journal(processes: u64, disk: &Value) -> String {
+fn journal(processes: u64, disk: &Value, turn: u64) -> String {
     let mut text = String::new();
     for process in 1..=processes {
         text += &recovery::read(text.as_bytes()).unwrap().start();
@@ -91,7 +106,7 @@ fn journal(processes: u64, disk: &Value) -> String {
             if id.process != process {
                 continue;
             }
-            let action = action(&entry["act"]);
+            let action = action(&entry["act"], id, turn);
             text += &Record::Intent { id, action }.to_text();
             if tag(&entry["entry"]) == "Concluded" {
                 let conclusion = conclusion(&entry["entry"]["value"]);
@@ -127,9 +142,27 @@ fn ui(value: &Value) -> UiId {
     }
 }
 
-fn action(value: &Value) -> Action {
+fn next(state: &Approvals) -> RequestId {
+    RequestId {
+        process: state.process,
+        number: state.next,
+    }
+}
+
+/// `Push` of the specification is whatever cannot be taken back once it was sent. Every second
+/// request is a call of an MCP tool instead, and with the other `turn` it is the others. So the
+/// two kinds also meet, and one that moves unlike the other differs from the specification.
+fn sent_for_good(id: RequestId, turn: u64) -> Action {
+    if (id.number + turn).is_multiple_of(2) {
+        push("main")
+    } else {
+        call("create_issue")
+    }
+}
+
+fn action(value: &Value, id: RequestId, turn: u64) -> Action {
     match tag(value) {
-        "Push" => push("main"),
+        "Push" => sent_for_good(id, turn),
         "HostCommand" => command("test"),
         "OpenHost" => host(value["value"].as_str().unwrap()),
         "Oversized" => command(&"\n".repeat(SIZE_LIMIT)),
@@ -170,10 +203,11 @@ fn conclusion(value: &Value) -> Conclusion {
     }
 }
 
-fn event(event: &Value) -> Event {
+/// `next` is the ID that a new request gets.
+fn event(event: &Value, next: RequestId, turn: u64) -> Event {
     let value = &event["value"];
     match tag(event) {
-        "Submitted" => Event::Submitted(action(value)),
+        "Submitted" => Event::Submitted(action(value, next, turn)),
         "RequesterGone" => Event::RequesterGone(id(value)),
         "UiAttached" => Event::UiAttached(ui(value)),
         "UiDetached" => Event::UiDetached(ui(value)),
@@ -222,12 +256,14 @@ fn spec_ui(ui: UiId) -> &'static str {
 }
 
 /// Also checks that the payload is the one that was submitted.
-fn spec_action(stored: &Action) -> Value {
+fn spec_action(id: RequestId, stored: &Action, turn: u64) -> Value {
     match stored {
         Action::OpenHost(host) => variant("OpenHost", json!(host.to_string())),
-        _ if *stored == push("main") => variant("Push", json!({ "#tup": [] })),
+        _ if *stored == sent_for_good(id, turn) => variant("Push", json!({ "#tup": [] })),
         _ if *stored == command("test") => variant("HostCommand", json!({ "#tup": [] })),
-        Action::Push(_) | Action::HostCommand(_) => panic!("changed: {stored:?}"),
+        Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_) => {
+            panic!("changed: {stored:?}")
+        }
     }
 }
 
@@ -261,11 +297,11 @@ fn spec_unanswered(settlement: Option<Settlement>) -> Value {
     json!({ "#set": settlement.into_iter().map(spec_settlement).collect::<Vec<_>>() })
 }
 
-fn spec_effect(effect: Effect) -> Value {
+fn spec_effect(effect: Effect, turn: u64) -> Value {
     let started = |id, action| {
         variant(
             "Start",
-            json!({ "id": spec_id(id), "act": spec_action(&action) }),
+            json!({ "id": spec_id(id), "act": spec_action(id, &action, turn) }),
         )
     };
     match effect {
@@ -281,7 +317,7 @@ fn spec_effect(effect: Effect) -> Value {
         } => {
             let question = json!({
                 "id": spec_id(id),
-                "act": spec_action(&action),
+                "act": spec_action(id, &action, turn),
                 "unknown": unknown,
                 "unanswered": spec_unanswered(unanswered),
             });
@@ -290,7 +326,7 @@ fn spec_effect(effect: Effect) -> Value {
         Effect::Withdraw(id) => variant("Withdraw", spec_id(id)),
         Effect::Record(Record::Intent { id, action }) => variant(
             "RecordIntent",
-            json!({ "id": spec_id(id), "act": spec_action(&action) }),
+            json!({ "id": spec_id(id), "act": spec_action(id, &action, turn) }),
         ),
         Effect::StartPush(approved) => {
             let (id, push) = approved.into_parts();
@@ -299,6 +335,10 @@ fn spec_effect(effect: Effect) -> Value {
         Effect::StartHostCommand(approved) => {
             let (id, command) = approved.into_parts();
             started(id, Action::HostCommand(command))
+        }
+        Effect::StartMcpCall(approved) => {
+            let (id, call) = approved.into_parts();
+            started(id, Action::McpCall(call))
         }
         Effect::AllowHost(approved) => {
             let (id, host) = approved.into_parts();
@@ -333,7 +373,7 @@ fn spec_effect(effect: Effect) -> Value {
     }
 }
 
-fn spec_state(state: &Approvals) -> Value {
+fn spec_state(state: &Approvals, turn: u64) -> Value {
     // Named one by one, so that a new field cannot be left out here.
     let Approvals {
         process,
@@ -362,7 +402,7 @@ fn spec_state(state: &Approvals) -> Value {
         Phase::RecordingResult(outcome) => variant("RecordingResult", spec_outcome(*outcome)),
         Phase::Pending | Phase::Running => unit(phase),
     };
-    let request = |(id, r): (&RequestId, &Request)| json!([spec_id(*id), { "act": spec_action(&r.action), "phase": phase(&r.phase) }]);
+    let request = |(id, r): (&RequestId, &Request)| json!([spec_id(*id), { "act": spec_action(*id, &r.action, turn), "phase": phase(&r.phase) }]);
     let names = ["allowed.example", "denied.example", "new.example"];
     json!({
         "process": process,
@@ -373,7 +413,7 @@ fn spec_state(state: &Approvals) -> Value {
         "failures": failures,
         "requests": { "#map": requests.iter().map(request).collect::<Vec<_>>() },
         "unknown": {
-            "#map": unknown.iter().map(|(id, a)| json!([spec_id(*id), spec_action(a)])).collect::<Vec<_>>()
+            "#map": unknown.iter().map(|(id, a)| json!([spec_id(*id), spec_action(*id, a, turn)])).collect::<Vec<_>>()
         },
         "unanswered": spec_unanswered(*unanswered),
     })
