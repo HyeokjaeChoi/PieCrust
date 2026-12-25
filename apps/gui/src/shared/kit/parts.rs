@@ -10,7 +10,7 @@ use rune::{
 };
 use rune_kit::{
     ButtonVariant, ControlSize, IconButtonMetrics, IconButtonVariant, Keybind, Kit, RollingText,
-    TextInput,
+    TextArea, TextAreaMetrics, TextInput,
 };
 
 use super::icons::COPY;
@@ -106,6 +106,22 @@ pub(crate) fn field(input: TextInput, k: &Kit) -> El {
         .border(edge, k.c.border_strong)
         .radius(k.radius.md)
         .focus_within_ring(theme::RING, 0.0, k.c.border_focus)
+}
+
+/// A field for some lines inside a page. It looks like the input, with less room around the words.
+pub(crate) fn lines_field(input: TextArea, k: &Kit) -> El {
+    let mut tight = k.clone();
+    tight.metrics.text_area = Some(TextAreaMetrics {
+        style: theme::BODY,
+        padding: theme::S2,
+    });
+    input
+        .width(None)
+        .plain()
+        .build(&tight)
+        .border(theme::HAIR, k.c.border_strong)
+        .fill(k.c.bg_base)
+        .radius(k.radius.md)
 }
 
 /// A button that answers an approval: higher, and as wide as the others beside it.
