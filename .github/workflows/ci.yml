@@ -147,14 +147,6 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends \
             libfontconfig1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers xvfb xauth
       - run: scripts/gate.sh full
-      # THROWAWAY, removed before the merge.
-      - name: The explorer test thirty times
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' }}
-        env:
-          CARGO_TARGET_DIR: target/gate
-        run: >-
-          cargo nextest run --locked -p piecrust-session --test assembly
-          --stress-count 30 cp08_explorer_outlives_its_session
       # The oldest git that a session works with. That of a runner is always new.
       - name: Bring commits out with git 2.34
         if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' }}
@@ -352,18 +344,6 @@ jobs:
           COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile --prod </dev/null
           # One at a time: a test that stops everything it has started may not meet another.
           CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -p piecrust-boundary -p piecrust-session -- --test-threads=1 </dev/null
-          EOF
-      # THROWAWAY, removed before the merge.
-      - name: The explorer test thirty times
-        if: ${{ !cancelled() }}
-        run: |
-          wsl -d Ubuntu-26.04 -u dev -- bash -eu -s <<'EOF'
-          cd ~/piecrust
-          export CI=1 PATH="/opt/node/bin:$PATH"
-          for i in $(seq 30); do
-            cargo test --locked -p piecrust-session --test assembly cp08_explorer_outlives_its_session \
-              -- --nocapture --test-threads=1 </dev/null
-          done
           EOF
       # The rest of their tests see nothing of WSL. The step above has built the other programs.
       # WSLg shows the window to a user of Windows, and nothing is installed for it above.
