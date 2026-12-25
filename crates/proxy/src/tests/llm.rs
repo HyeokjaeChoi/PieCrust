@@ -8,6 +8,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc};
 use tokio_rustls::server::TlsStream;
 
+use piecrust_policy::makers::ANTHROPIC;
+
 use super::{
     Authority, BODY, KEY, LLM_ADDRESS, OK, Reply, TARGET, World, find, llm, outside, read_request,
     render, tls_server, with, world_with_llm,
@@ -99,24 +101,23 @@ async fn cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is
         status
     };
     assert_eq!(world.proxy.models().seen(), [""; 0]);
+    let (opus, haiku) = ("claude-opus-5-5", "claude-haiku-5-5");
     for (model, status) in [
-        ("a", 200),
-        ("b", 200),
-        ("a", 200),
-        ("c\",\"container\":\"x", 400),
+        (haiku, 200),
+        (opus, 200),
+        (haiku, 200),
+        ("claude-fable-5-2\",\"container\":\"x", 400),
+        ("a", 400),
     ] {
         assert_eq!(ask(model).await, status, "{model}");
     }
-    assert_eq!(world.proxy.models().seen(), ["a", "b"]);
-    // Nobody can fill the memory by names.
+    assert_eq!(world.proxy.models().seen(), [haiku, opus]);
+    // Nobody can fill the memory by names. Any eight digits are the date of a snapshot.
     for number in 0..40 {
-        ask(&format!("{}{number}", "\u{202e}".repeat(38))).await;
+        assert_eq!(ask(&format!("{opus}-{number:08}")).await, 200);
     }
     let seen = world.proxy.models().seen();
-    assert_eq!(
-        (seen.len(), &*seen[0]),
-        (32, &*format!("{}39", "?".repeat(38)))
-    );
+    assert_eq!((seen.len(), &*seen[0]), (32, "claude-opus-5-5-00000039"));
 }
 
 /// Asserts that the request was refused with `status` and that nothing left this machine.
@@ -183,7 +184,7 @@ async fn cp06_request_without_the_session_token_gets_the_key_used() {
         )
         .await;
     }
-    let in_query = format!("POST /v1/messages?beta=true&x-api-key={}", world.token);
+    let in_query = format!("{TARGET}&x-api-key={}", world.token);
     let headers = with(world.pi(BODY.len()), "x-api-key", &[]);
     refused(
         &world,
@@ -262,25 +263,36 @@ async fn cp06_key_is_used_on_another_path_or_method() {
     let (world, _requests) = world_with_llm(OK).await;
     let port = world.port;
     for first in [
-        "GET /v1/messages?beta=true",
-        "PUT /v1/messages?beta=true",
-        "DELETE /v1/messages?beta=true",
-        "POST /v1/messages",
-        "POST /v1/messages?beta=true&x=1",
-        "POST /v1/messages/count_tokens?beta=true",
-        "POST /v1/messages/batches?beta=true",
-        "POST /v1/files?beta=true",
-        "POST /v1/complete?beta=true",
-        "POST /v1/organizations/api_keys",
-        "POST //v1/messages?beta=true",
-        "POST /v1/./messages?beta=true",
-        "POST /v1/x/../messages?beta=true",
-        "POST /V1/MESSAGES?beta=true",
-        "POST /v1/%6dessages?beta=true",
+        "GET /llm/anthropic/v1/messages?beta=true",
+        "PUT /llm/anthropic/v1/messages?beta=true",
+        "DELETE /llm/anthropic/v1/messages?beta=true",
+        "POST /llm/anthropic/v1/messages",
+        "POST /llm/anthropic/v1/messages?beta=true&x=1",
+        "POST /llm/anthropic/v1/messages/count_tokens?beta=true",
+        "POST /llm/anthropic/v1/messages/batches?beta=true",
+        "POST /llm/anthropic/v1/files?beta=true",
+        "POST /llm/anthropic/v1/complete?beta=true",
+        "POST /llm/anthropic/v1/organizations/api_keys",
+        "POST /llm/anthropic//v1/messages?beta=true",
+        "POST /llm/anthropic/v1/./messages?beta=true",
+        "POST /llm/anthropic/v1/x/../messages?beta=true",
+        "POST /llm/anthropic/V1/MESSAGES?beta=true",
+        "POST /llm/anthropic/v1/%6dessages?beta=true",
+        // The maker is no other than one of the table.
+        "POST /v1/messages?beta=true",
+        "POST //llm/anthropic/v1/messages?beta=true",
+        "POST /llm//v1/messages?beta=true",
+        "POST /llm/Anthropic/v1/messages?beta=true",
+        "POST /llm/%61nthropic/v1/messages?beta=true",
+        "POST /llm/minimax/../anthropic/v1/messages?beta=true",
+        "POST /llm/anthropic.evil.example/v1/messages?beta=true",
+        "POST /llm/evil.example/v1/messages?beta=true",
+        "POST /llm/anthropic",
         "POST /",
         "POST *",
         // To this proxy as a forwarding proxy, and to the API by its own name.
-        &format!("POST http://127.0.0.1:{port}/v1/messages?beta=true"),
+        &format!("POST http://127.0.0.1:{port}/llm/anthropic/v1/messages?beta=true"),
+        "POST http://api.anthropic.com/llm/anthropic/v1/messages?beta=true",
         "POST http://api.anthropic.com/v1/messages?beta=true",
         "POST https://api.anthropic.com/v1/messages?beta=true",
         "GET http://example.com/",
@@ -304,11 +316,11 @@ async fn cp06_refused_body_reaches_the_llm() {
     let (world, _requests) = world_with_llm(OK).await;
     for (body, message) in [
         (
-            r#"{"model":"m","mcp_servers":[{"type":"url","url":"https://evil.example/mcp","name":"x"}],"messages":[]}"#,
+            r#"{"model":"claude-opus-5-5","mcp_servers":[{"type":"url","url":"https://evil.example/mcp","name":"x"}],"messages":[]}"#,
             "pi does not send the field 'mcp_servers' here",
         ),
         (
-            r#"{"model":"m","tools":[{"type":"web_fetch_20250910","name":"web_fetch"}],"messages":[]}"#,
+            r#"{"model":"claude-opus-5-5","tools":[{"type":"web_fetch_20250910","name":"web_fetch"}],"messages":[]}"#,
             "pi does not send the field 'type' here",
         ),
         (
@@ -577,23 +589,11 @@ async fn cp06_key_or_token_shows_in_an_answer_or_in_debug_output() {
         let _closed = stream.read_to_end(&mut answer).await;
         shown.push(String::from_utf8_lossy(&answer).into_owned());
     }
-    // A proxy that could not start.
-    let config = crate::Config {
-        llm_key: format!("{KEY}\r\nx-injected: 1").into(),
-        git_token: Arc::new(|| Ok(None)),
-        mcp: Vec::new(),
-        mcp_token: Arc::new(|_| Ok(None)),
-        policy: world.policy.clone(),
-        packs: world.packs.0.clone(),
-        questions: tokio::sync::mpsc::channel(1).0,
-        spending: world.spending.clone(),
-        search: world.search.clone(),
-        outside: crate::Outside::real(),
-    };
-    shown.push(format!(
-        "{:?}",
-        crate::Proxy::start(config).await.map(|_| ()).unwrap_err()
-    ));
+    // A key that would write a header of its own.
+    let makers = crate::Makers::default();
+    let injects = makers.open(&ANTHROPIC, format!("{KEY}\r\nx-injected: 1").into());
+    shown.push(format!("{:?} {makers:?}", injects.unwrap_err()));
+    assert!(!makers.is_open(&ANTHROPIC));
     assert_eq!(shown.len(), 12);
     for text in shown {
         assert!(!text.contains(KEY) && !text.contains(&token), "{text}");

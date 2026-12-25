@@ -69,6 +69,7 @@ mod uis;
 use std::collections::BTreeSet;
 use std::future::pending;
 use std::io::{self, Read, Write};
+use std::pin::Pin;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::Arc;
 use std::thread;
@@ -76,9 +77,9 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
-    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, McpToken,
-    NotBrought, Notes, Outside, Programs, Servers, Settle, Started, Surroundings, UserEnvironment,
-    WithoutGit, not_chosen,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Left, LlmKey,
+    McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, Started,
+    Surroundings, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
@@ -132,6 +133,7 @@ pub struct World {
     pub programs: Programs,
     pub environment: UserEnvironment,
     pub llm_key: LlmKey,
+    pub has_llm_key: HasLlmKey,
     pub git_token: GitToken,
     pub mcp_token: McpToken,
     pub outside: Outside,
@@ -350,7 +352,12 @@ enum Next {
     Costs(CostNews),
     News(Option<Vec<String>>),
     Records(Option<Records>),
+    /// Why the user cannot have the model that they chose.
+    NotOpened(Refusal),
 }
+
+/// Reads the key of a maker for a model that the user has chosen, and then chooses that.
+type Opening = Pin<Box<dyn Future<Output = Next> + Send>>;
 
 struct Loop {
     approvals: Approvals,
@@ -358,6 +365,8 @@ struct Loop {
     /// The model that the session began with, and those that the user has chosen since. What pi
     /// says of its model may come from code inside.
     chosen: BTreeSet<String>,
+    /// The choice that waits for its key. The next choice takes its place.
+    opening: Option<Opening>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -471,6 +480,7 @@ fn begin(
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
         chosen: BTreeSet::from([std::mem::take(&mut started.model)]),
+        opening: None,
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         #[cfg(unix)]
@@ -670,6 +680,7 @@ impl Loop {
                 told: point_news,
                 unasked,
                 costs,
+                opening,
                 ..
             } = self;
             let came_or_left = async {
@@ -703,6 +714,7 @@ impl Loop {
                             news = told(costs) => Next::Costs(news),
                             lines = news.next() => Next::News(lines),
                             Some(lines) = point_news.recv() => Next::News(Some(lines)),
+                            chosen = opened(opening) => chosen,
                         }
                     } => Some(next),
                 }
@@ -742,6 +754,11 @@ impl Loop {
                 }
                 Next::News(lines) => {
                     self.explain_all(lines.unwrap_or_else(|| vec![OVER.to_owned()]));
+                    continue;
+                }
+                // The conversation stays with the model that it had.
+                Next::NotOpened(refusal) => {
+                    self.explain(refusal.to_string());
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
@@ -825,6 +842,22 @@ impl Loop {
                 Next::Command(Some(Command::Order(order))) => {
                     if !self.has_room() || !self.session.borrow().takes(&order) {
                         continue;
+                    }
+                    // Only here is a maker opened: a choice of the user's comes this way, and
+                    // nothing that pi says does.
+                    if let Order::Model(model) = &order {
+                        let order = order.clone();
+                        self.opening = started.opening(model).map(|opens| -> Opening {
+                            Box::pin(async {
+                                let opened = opens.await;
+                                opened.map_or_else(Next::NotOpened, |()| {
+                                    Next::Command(Some(Command::Order(order)))
+                                })
+                            })
+                        });
+                        if self.opening.is_some() {
+                            continue;
+                        }
                     }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
@@ -1007,6 +1040,16 @@ async fn finished(bringing: &mut Option<JoinHandle<Commits>>) -> Commits {
     let commits = task.await;
     *bringing = None;
     commits.unwrap_or_else(|error| Err(NotBrought::Failed(error.to_string())))
+}
+
+/// Waits until the key of a maker is read, and for ever if none is asked for.
+async fn opened(opening: &mut Option<Opening>) -> Next {
+    let Some(opens) = opening else {
+        return pending().await;
+    };
+    let next = opens.await;
+    *opening = None;
+    next
 }
 
 /// Tells the log about a record that was skipped. Its text is safe to show: `Rejected` holds

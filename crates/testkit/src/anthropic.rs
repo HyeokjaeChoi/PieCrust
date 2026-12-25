@@ -1,5 +1,5 @@
 //! A server that answers `POST /v1/messages` from a script, over real HTTP and SSE, and over
-//! TLS as `api.anthropic.com` when asked to.
+//! TLS as the host of every maker when asked to.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use piecrust_core::makers::MAKERS;
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
@@ -100,10 +101,11 @@ impl FakeAnthropic {
         Self::listen(script, None)
     }
 
-    /// The same behind TLS, as the host `api.anthropic.com` under a certificate authority that
-    /// lives as long as this process: [`root`](Self::root) is what a client must trust.
+    /// The same behind TLS, as the host of every maker under a certificate authority that lives as
+    /// long as this process: [`root`](Self::root) is what a client must trust. A request says in
+    /// its `host` which one it is for.
     pub fn start_tls(script: impl IntoIterator<Item = Reply>) -> io::Result<Self> {
-        let (root, tls) = tls::server("api.anthropic.com")?;
+        let (root, tls) = tls::server(&MAKERS.map(|maker| maker.host))?;
         let mut model = Self::listen(script, Some(tls))?;
         model.root = root;
         Ok(model)
@@ -200,7 +202,9 @@ impl Shared {
             headers,
             body: serde_json::from_slice(&body).unwrap_or_default(),
         };
-        let messages = request.method == "POST" && request.path.starts_with("/v1/messages");
+        let path = request.path.strip_prefix("/anthropic");
+        let path = path.unwrap_or(&request.path);
+        let messages = request.method == "POST" && path.starts_with("/v1/messages");
         let model = request.body["model"]
             .as_str()
             .unwrap_or_default()

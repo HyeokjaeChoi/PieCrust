@@ -25,10 +25,9 @@ use std::ops::Range;
 use std::str::Chars;
 
 use crate::cost::{Ask, Hold, IMAGE, Ledger, NotSent, Part, Rules, stand_ins};
+use crate::makers::Maker;
 
-/// The host of the LLM API. Only the LLM route talks to it; a tunnel to it is refused.
-pub const HOST: &str = "api.anthropic.com";
-/// The one request target, as pi sends it and as it is sent on.
+/// The one request target, as pi sends it behind the name of a [`Maker`].
 pub const TARGET: &str = "/v1/messages?beta=true";
 /// The one `anthropic-version`, as pi sends it and as it is sent on.
 pub const VERSION: &str = "2023-06-01";
@@ -43,7 +42,7 @@ const MAX_VALUES: usize = 1 << 20;
 /// `inline-tools` lets a message define a tool, a server tool included, and a server tool
 /// reaches other hosts. What stops that is [`ADDED_TOOL`], which has no `type`. None of the
 /// others makes the API reach another host. [`FALLBACK`] lets another model answer.
-const BETAS: [&str; 5] = [
+pub(crate) const BETAS: [&str; 5] = [
     "inline-tools-2026-09-15",
     "interleaved-thinking-2025-05-14",
     "mid-conversation-output-config-2026-07-01",
@@ -76,8 +75,8 @@ pub struct Checked {
     ask: Ask,
 }
 
-/// What to send to [`HOST`] for an accepted request, besides [`TARGET`], [`VERSION`],
-/// the JSON content type and the key.
+/// What to send to the maker for an accepted request, besides its target, [`VERSION`], the JSON
+/// content type and the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upstream {
     /// `anthropic-beta` values, each taken from the list of what pi sends.
@@ -97,7 +96,7 @@ pub enum Refusal {
     Target,
     /// This header is missing, given twice, or not what pi sends.
     Header(&'static str),
-    /// An `anthropic-beta` value that pi does not send.
+    /// An `anthropic-beta` value that pi does not send to this maker.
     Beta(String),
     /// More than [`MAX_BODY`] bytes.
     TooLarge,
@@ -115,6 +114,8 @@ pub enum Refusal {
     Type(String),
     /// The value of this field is not of the JSON kind that pi sends.
     Kind(String),
+    /// Not a model of this maker, as [`crate::makers`] has them.
+    Model(String),
 }
 
 impl fmt::Display for Refusal {
@@ -131,13 +132,14 @@ impl fmt::Display for Refusal {
             Self::Field(name) => write!(f, "pi does not send the field '{name}' here"),
             Self::Type(name) => write!(f, "pi does not send the type '{name}' here"),
             Self::Kind(name) => write!(f, "the field '{name}' is not the kind of value pi sends"),
+            Self::Model(name) => write!(f, "PieCrust knows no model '{name}' of this company"),
         }
     }
 }
 
-/// Decides one request. `Ok` is the only answer that forwards, and what it holds is all
-/// that is forwarded.
-pub fn check(request: &Request<'_>, rules: &Rules) -> Result<Checked, Refusal> {
+/// Decides one request to the API of this maker. `Ok` is the only answer that forwards, and what
+/// it holds is all that is forwarded.
+pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Checked, Refusal> {
     if request.method != "POST" {
         return Err(Refusal::Method);
     }
@@ -150,7 +152,7 @@ pub fn check(request: &Request<'_>, rules: &Rules) -> Result<Checked, Refusal> {
     if sole(request, "anthropic-version")? != VERSION.as_bytes() {
         return Err(Refusal::Header("anthropic-version"));
     }
-    let betas = betas(request)?;
+    let betas = betas(maker, request)?;
     if request.body.len() > MAX_BODY {
         return Err(Refusal::TooLarge);
     }
@@ -161,6 +163,9 @@ pub fn check(request: &Request<'_>, rules: &Rules) -> Result<Checked, Refusal> {
         Some(Json::Text(model)) => model,
         _ => "",
     };
+    if maker.model(model).is_none() {
+        return Err(Refusal::Model(shown(model)));
+    }
     // A number in another form is no less than nothing, and nobody here knows what it is.
     let count = |name: &str, value: Option<&Json<'_>>| match value.map(Json::count) {
         Some(None) => Err(Refusal::Kind(name.to_owned())),
@@ -377,7 +382,7 @@ fn sole<'a>(request: &Request<'a>, name: &'static str) -> Result<&'a [u8], Refus
     }
 }
 
-fn betas(request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
+fn betas(maker: &Maker, request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
     request
         .headers
         .iter()
@@ -385,7 +390,7 @@ fn betas(request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
         .flat_map(|(_, value)| value.split(|byte| *byte == b','))
         .map(|beta| {
             let beta = beta.trim_ascii();
-            let known = BETAS.iter().find(|known| known.as_bytes() == beta);
+            let known = maker.betas.iter().find(|known| known.as_bytes() == beta);
             known
                 .copied()
                 .ok_or_else(|| Refusal::Beta(shown(&String::from_utf8_lossy(beta))))

@@ -1,0 +1,128 @@
+//! The companies whose models a session can use, and where the key of each one goes (ADR 0019).
+//!
+//! What decides where a request and a key go is a constant here. The sandbox names a maker in the
+//! path of its request, and that name is only looked up. Whether the user has chosen a model of it
+//! in this session is for the proxy to know.
+//!
+//! ```
+//! use piecrust_policy::makers;
+//!
+//! let maker = makers::of("MiniMax-M4").ok_or("not in the table")?;
+//! assert_eq!((maker.id, maker.host), ("minimax", "api.minimax.io"));
+//! assert_eq!(maker.account(), "minimax-api-key");
+//! // Its key never goes with a model of another maker.
+//! assert!(maker.model("claude-opus-5-5").is_none());
+//! # Ok::<(), &str>(())
+//! ```
+
+use crate::cost::{MODELS, Model, model, price};
+use crate::domain::Host;
+
+/// A company that makes models, and its API.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Maker {
+    /// As pi names it, also in the path of a request.
+    pub id: &'static str,
+    /// For the user.
+    pub name: &'static str,
+    /// What the user reads before the name of each of its models.
+    pub family: &'static str,
+    /// The only host that gets the key. `docs/evidence/m7-model-makers.md` has two sources of the
+    /// maker's own for each.
+    pub host: &'static str,
+    /// Where the same API answers too. No tunnel leads there either.
+    pub others: &'static [&'static str],
+    /// The one request target.
+    pub target: &'static str,
+    /// The header of the key, and what comes before the key in it.
+    pub key: (&'static str, &'static str),
+    /// `anthropic-beta` values that pi sends to it.
+    pub betas: &'static [&'static str],
+    pub models: &'static [Model],
+}
+
+pub static ANTHROPIC: Maker = Maker {
+    id: "anthropic",
+    name: "Anthropic",
+    family: "Claude ",
+    host: "api.anthropic.com",
+    others: &[],
+    target: "/v1/messages?beta=true",
+    key: ("x-api-key", ""),
+    betas: &crate::llm::BETAS,
+    models: &MODELS,
+};
+
+/// Writing into its cache costs as much as other input. It counts what the model thinks as output,
+/// within `max_tokens`.
+pub static MINIMAX: Maker = Maker {
+    id: "minimax",
+    name: "MiniMax",
+    family: "",
+    host: "api.minimax.io",
+    others: &["api-us.minimax.io"],
+    target: "/anthropic/v1/messages?beta=true",
+    key: ("authorization", "Bearer "),
+    betas: &[],
+    models: &[
+        model("MiniMax-M4", "MiniMax M4", price(800, 800, 50, 3_100)),
+        model(
+            "MiniMax-M3.1-Flash",
+            "MiniMax M3.1 Flash",
+            price(150, 150, 15, 600),
+        ),
+    ],
+};
+
+/// No two of them have a model of the same name.
+pub static MAKERS: [&Maker; 2] = [&ANTHROPIC, &MINIMAX];
+
+impl Maker {
+    /// The name under which the user keeps its key.
+    pub fn account(&self) -> String {
+        format!("{}-api-key", self.id)
+    }
+
+    /// How a list calls its model with this id. pi has names too, but they come from inside, and by
+    /// this one the user chooses where the conversation goes.
+    pub fn name_of(&self, id: &str) -> Option<String> {
+        let model = self.model(id)?;
+        let date = id.strip_prefix(model.id)?.trim_start_matches('-');
+        let name = format!("{}{}", self.family, model.name);
+        Some(match date {
+            "" => name,
+            date => format!("{name} ({date})"),
+        })
+    }
+
+    /// Its model with this id, or with this id and the date of a snapshot.
+    pub fn model(&self, id: &str) -> Option<&'static Model> {
+        let find = |id: &str| self.models.iter().find(|model| model.id == id);
+        let undated = || {
+            let (id, date) = id.rsplit_once('-')?;
+            let is_date = date.len() == 8 && date.bytes().all(|digit| digit.is_ascii_digit());
+            find(id).filter(|_| is_date)
+        };
+        find(id).or_else(undated)
+    }
+}
+
+/// The maker with this name.
+pub fn named(id: &str) -> Option<&'static Maker> {
+    MAKERS.into_iter().find(|maker| maker.id == id)
+}
+
+/// The maker of the model with this id.
+pub fn of(model: &str) -> Option<&'static Maker> {
+    MAKERS
+        .into_iter()
+        .find(|maker| maker.model(model).is_some())
+}
+
+/// Whether this is the API of a maker, in any spelling that `Host` reads as its name.
+pub(crate) fn has_api_at(host: &Host) -> bool {
+    let host = host.to_string();
+    let host = host.trim_end_matches('.');
+    let at = |maker: &&Maker| maker.host == host || maker.others.contains(&host);
+    MAKERS.iter().any(at)
+}

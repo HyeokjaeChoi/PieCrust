@@ -315,11 +315,7 @@ async fn cp06_oversized_head_or_body_is_held_in_memory() {
             &with(world.pi(BODY.len()), "x-filler", &[&long]),
             BODY,
         ),
-        render(
-            &format!("POST /v1/messages?beta=true&{long}"),
-            &world.pi(BODY.len()),
-            BODY,
-        ),
+        render(&format!("{TARGET}&{long}"), &world.pi(BODY.len()), BODY),
         render(
             TARGET,
             &with(world.pi(BODY.len()), "x-filler", &["1"; 60]),

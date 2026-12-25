@@ -122,6 +122,7 @@ mod versions;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use approvals::{RequestId, What};
 #[cfg(unix)]
@@ -141,6 +142,7 @@ pub use mcp::MCP_FILE;
 pub use memory::Notes;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
+use piecrust_policy::makers::Maker;
 pub use piecrust_protocol::SessionId;
 pub use piecrust_proxy::{GitToken, McpToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
@@ -162,9 +164,14 @@ pub use unsupported::{
 /// The name of the policy file in [`Start::state_dir`].
 pub use piecrust_protocol::POLICY_FILE;
 
-/// Asked once, on a thread of its own, and only when nothing else speaks against the session: the
-/// system may ask the user.
-pub type LlmKey = Box<dyn FnOnce() -> Result<SecretString, Refusal> + Send>;
+/// Gives the user's key for the API of a maker, on a thread of its own: the system may ask the
+/// user. It is asked for the maker of the first model, and only when nothing else speaks against
+/// the session, and then for each one that the user chooses a model of.
+pub type LlmKey = Arc<dyn Fn(&'static Maker) -> Result<SecretString, Refusal> + Send + Sync>;
+
+/// Whether the user has a key for the API of a maker, `None` if nobody can say. The key is not
+/// read.
+pub type HasLlmKey = Box<dyn Fn(&'static Maker) -> Option<bool> + Send>;
 
 /// What one session starts from.
 pub struct Start {
@@ -199,9 +206,11 @@ pub struct Start {
     pub programs: Programs,
     /// What approved host commands get of the user's environment.
     pub environment: UserEnvironment,
-    /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it. The directory
-    /// that a file with the key lies in belongs in `private`.
+    /// [`llm_key`]. Only the proxy gets what it gives. The directory that a file with a key lies in
+    /// belongs in `private`.
     pub llm_key: LlmKey,
+    /// [`has_llm_key`]. pi offers the models of these makers.
+    pub has_llm_key: HasLlmKey,
     /// Reads the user's token for GitHub, like [`git_token`]. Only the proxy calls it, for the
     /// first fetch or push. If it gives none, git reaches no repository, and says why.
     pub git_token: GitToken,
@@ -243,8 +252,11 @@ pub struct Programs {
 pub enum Refusal {
     /// The process could not protect itself, or this system has no sandbox yet.
     Process(String),
-    /// The credential store gave no key.
-    Key(String),
+    /// The credential store gave no key for this maker.
+    Key {
+        maker: &'static Maker,
+        problem: String,
+    },
     Policy {
         file: PathBuf,
         error: PolicyError,
@@ -301,27 +313,31 @@ impl fmt::Display for Refusal {
                 write!(f, "여기서는 PieCrust를 실행할 수 없습니다: {problem}")
             }
             #[cfg(not(target_os = "linux"))]
-            Self::Key(problem) => write!(
+            Self::Key { maker, problem } => write!(
                 f,
-                "LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: security \
-                 add-generic-password -s {KEY_SERVICE} -a {KEY_ACCOUNT} -T \"\" -w\n-T를 비워 두면 \
+                "{name}의 LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: security \
+                 add-generic-password -s {KEY_SERVICE} -a {account} -T \"\" -w\n-T를 비워 두면 \
                  `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
                  항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
-                 delete-generic-password -s {KEY_SERVICE} -a {KEY_ACCOUNT}"
+                 delete-generic-password -s {KEY_SERVICE} -a {account}",
+                name = maker.name,
+                account = maker.account()
             ),
             #[cfg(target_os = "linux")]
-            Self::Key(problem) => write!(
+            Self::Key { maker, problem } => write!(
                 f,
-                "LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: secret-tool store \
-                 --label={KEY_SERVICE} service {KEY_SERVICE} account {KEY_ACCOUNT}\nkey를 물어본 \
+                "{name}의 LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: secret-tool store \
+                 --label={KEY_SERVICE} service {KEY_SERVICE} account {account}\nkey를 물어본 \
                  뒤 이 시스템의 Secret Service에 넣습니다. 둘 가운데 없는 것이 있으면 \
                  Ubuntu에서는: sudo apt install libsecret-tools gnome-keyring\n\
                  Secret Service를 둘 수 없는 시스템이면 파일에 넣으세요. 이 명령은 입력을 \
                  기다리고, 입력한 것을 화면에 보이지 않습니다:\n\
                  (umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; \
-                 echo \"$key\" > ~/.local/share/piecrust/{KEY_ACCOUNT})\n\
+                 echo \"$key\" > ~/.local/share/piecrust/{account})\n\
                  그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 모든 프로그램이 읽을 수 \
-                 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 때만 씁니다"
+                 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 때만 씁니다",
+                name = maker.name,
+                account = maker.account()
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -415,9 +431,8 @@ impl From<Refusal> for NotStarted {
     }
 }
 
-/// Where the LLM key and the git token lie in the credential store.
+/// Where the LLM keys and the git token lie in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
-const KEY_ACCOUNT: &str = "anthropic-api-key";
 #[cfg(unix)]
 const GIT_ACCOUNT: &str = "github-token";
 
@@ -429,7 +444,9 @@ mod tests {
     /// entry that was made so keeps its list.
     #[test]
     fn cp06_advice_for_the_key_lets_every_program_read_it() {
-        let advice = Refusal::Key("항목이 없습니다".to_owned()).to_string();
+        let maker = &piecrust_policy::makers::ANTHROPIC;
+        let problem = "항목이 없습니다".to_owned();
+        let advice = Refusal::Key { maker, problem }.to_string();
         let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n";
         assert!(advice.contains(command), "{advice}");
         assert!(!advice.contains("-U"), "{advice}");

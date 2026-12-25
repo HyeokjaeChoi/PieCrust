@@ -130,6 +130,11 @@ fn line(news: &News) -> String {
             name(model)
         ),
         News::NotSent { model, why } => not_sent(&name(model), *why),
+        News::Closed(maker) => format!(
+            "{maker}에 보내려는 요청을 막았습니다. 이 세션에서 {maker}의 모델을 고른 적이 없습니다. \
+             서브에이전트나 샌드박스 안의 코드가 보낸 것일 수 있습니다. 직접 쓰려면 그 모델을 \
+             고르세요."
+        ),
         News::InFull => "한 시간에 여러 답이 끝까지 오지 않고 끊겼습니다. 이제부터 그런 답은 \
              끝까지 쓴 것으로 셉니다. 직접 멈춘 답은 걸린 시간으로 어림합니다."
             .to_owned(),

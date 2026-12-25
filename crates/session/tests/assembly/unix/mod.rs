@@ -14,6 +14,7 @@ mod cp15;
 mod cp16;
 mod cp25;
 mod cp26;
+mod cp30;
 mod doctor;
 mod explore;
 mod files;
@@ -175,6 +176,10 @@ tests! {
         cp26_branched_session_runs_without_the_limit_of_the_user
         cp26_answers_that_the_user_stops_cost_nothing_or_all
         cp26_request_that_waits_for_code_inside_fails_without_a_reason;
+    cp30:
+        cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after
+        cp30_session_opens_the_maker_that_pi_names
+        cp30_choice_without_a_key_changes_the_model_or_says_nothing;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

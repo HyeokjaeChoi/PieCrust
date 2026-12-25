@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
+use piecrust_policy::makers::Maker;
 use piecrust_policy::search;
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
@@ -42,6 +43,9 @@ pub enum News {
     Refused { model: String, chosen: bool },
     /// The request was not sent.
     NotSent { model: String, why: NotSent },
+    /// Something inside wanted to send the conversation to this maker, and the user has chosen no
+    /// model of it in this session.
+    Closed(&'static str),
     /// Too many answers were cut off. From now on each of them counts as if it had gone on.
     InFull,
     /// There is more of one kind than is told.
@@ -201,6 +205,11 @@ impl Spending {
             .wait_timeout_while(now, LAST, |now| now.open > 0);
         drop(over);
         self.save();
+    }
+
+    /// A request to this maker was refused.
+    pub(crate) fn closed(&self, maker: &'static Maker) {
+        self.tell(&mut self.now(), News::Closed(maker.name));
     }
 
     pub(crate) fn rules(&self) -> piecrust_policy::cost::Rules {

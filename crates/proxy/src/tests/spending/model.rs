@@ -20,13 +20,13 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::super::Records;
-use super::{DOLLAR, FABLE, OPUS, ask};
+use super::{DOLLAR, FABLE, OPUS, UNPRICED, ask};
 use crate::spending::Open;
 use crate::{Account, News, Spending};
 
 const HAIKU: &str = "claude-haiku-5-5";
 /// The last one has no price.
-const MODELS: [&str; 4] = [OPUS, FABLE, HAIKU, "claude-opus-9"];
+const MODELS: [&str; 4] = [OPUS, FABLE, HAIKU, UNPRICED];
 /// Those that the user can choose to answer instead.
 const INSTEAD: [&str; 2] = ["claude-opus-5", "claude-opus-4-8"];
 /// How many of one kind the user hears until they do something.
@@ -56,12 +56,12 @@ enum Act {
         /// Otherwise the network breaks before the API has got it.
         arrives: bool,
     },
-    /// Code inside asks for one model after the other that the API does not know.
+    /// Code inside asks for one name after the other: the same model with a date that nobody knows.
     Invent {
         first: u64,
         names: u64,
-        /// The name of a model that has a price, with a date that nobody knows.
-        dated: bool,
+        /// It is a model that has a price.
+        priced: bool,
     },
     End {
         which: usize,
@@ -564,6 +564,7 @@ fn kind(news: &News) -> &'static str {
         News::Asked(_) => "asked",
         News::Instead { .. } => "instead",
         News::Refused { .. } => "refused",
+        News::Closed(_) => "closed",
         News::NotSent { why, .. } => reason(*why),
         News::InFull => "in full",
         News::More => "more",
@@ -684,13 +685,11 @@ impl<'a> Both<'a> {
             Act::Invent {
                 first,
                 names,
-                dated,
+                priced,
             } => {
                 for name in *first..first + names {
-                    let name = match dated {
-                        true => format!("{HAIKU}-{}", 20_000_000 + name),
-                        false => format!("claude-x-{name}"),
-                    };
+                    let model = if *priced { HAIKU } else { UNPRICED };
+                    let name = format!("{model}-{}", 20_000_000 + name);
                     if self.ask((&name, 1, true))? {
                         self.end(self.running.len() - 1, &How::Error)?;
                     }
@@ -899,10 +898,10 @@ fn acts() -> impl Strategy<Value = Vec<Act>> {
         arrives: arrives > 0,
     });
     let invent =
-        (0_u64..60, 1_u64..50, any::<bool>()).prop_map(|(first, names, dated)| Act::Invent {
+        (0_u64..60, 1_u64..50, any::<bool>()).prop_map(|(first, names, priced)| Act::Invent {
             first,
             names,
-            dated,
+            priced,
         });
     let how = prop_oneof![
         1 => Just(How::Error),

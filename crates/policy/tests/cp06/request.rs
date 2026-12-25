@@ -6,7 +6,7 @@ use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream};
 
 use crate::{HEADERS, check, field, kind, refused, type_};
 
-const BODY: &[u8] = br#"{"model":"m","messages":[],"max_tokens":1,"stream":true}"#;
+const BODY: &[u8] = br#"{"model":"claude-opus-5-5","messages":[],"max_tokens":1,"stream":true}"#;
 
 fn with_headers(headers: &[(&str, &[u8])]) -> Result<Upstream, Refusal> {
     check(&Request {
@@ -92,7 +92,7 @@ fn cp06_pi_request_with_other_header_case_is_refused() {
         with_headers(headers),
         Ok(Upstream {
             betas: BTreeSet::from(["inline-tools-2026-09-15"]),
-            model: "m".to_owned(),
+            model: "claude-opus-5-5".to_owned(),
             body: BODY.to_vec(),
         })
     );
@@ -269,7 +269,7 @@ fn cp06_server_tool_reaches_the_llm() {
 fn cp06_server_tool_inside_a_message_reaches_the_llm() {
     let added = |tool: &str| {
         refused(&format!(
-            r#"{{"messages":[{{"role":"system","content":[{{"type":"tool_addition","tool":{tool}}}]}}]}}"#
+            r#"{{"model":"claude-opus-5-5","messages":[{{"role":"system","content":[{{"type":"tool_addition","tool":{tool}}}]}}]}}"#
         ))
     };
     assert_eq!(
@@ -326,7 +326,7 @@ fn cp06_server_tool_inside_a_message_reaches_the_llm() {
     // Taking a tool away names it and defines nothing.
     let removed = |tool: &str| {
         refused(&format!(
-            r#"{{"messages":[{{"role":"system","content":[{{"type":"tool_removal","tool":{tool}}}]}}]}}"#
+            r#"{{"model":"claude-opus-5-5","messages":[{{"role":"system","content":[{{"type":"tool_removal","tool":{tool}}}]}}]}}"#
         ))
     };
     assert_eq!(removed(r#"{"type":"tool_reference","name":"t"}"#), None);
@@ -364,15 +364,18 @@ fn cp06_connector_or_container_reaches_the_llm() {
         ("Model", r#""m""#),
         ("", "1"),
     ] {
-        let body = format!(r#"{{"model":"m","{name}":{value},"messages":[]}}"#);
+        let body = format!(r#"{{"model":"claude-opus-5-5","{name}":{value},"messages":[]}}"#);
         assert_eq!(refused(&body), field(name), "{name}");
     }
-    assert_eq!(refused(r#"{"model":"m","model ":"n"}"#), field("model?"));
+    assert_eq!(
+        refused(r#"{"model":"claude-opus-5-5","model ":"n"}"#),
+        field("model?")
+    );
 }
 
 fn in_message(block: &str) -> Option<Refusal> {
     refused(&format!(
-        r#"{{"messages":[{{"role":"user","content":[{block}]}}]}}"#
+        r#"{{"model":"claude-opus-5-5","messages":[{{"role":"user","content":[{block}]}}]}}"#
     ))
 }
 
@@ -610,7 +613,7 @@ fn cp06_value_of_another_kind_is_accepted() {
         ),
         (r#"{"output_config":["high"]}"#, "output_config"),
         (r#"{"output_config":{"effort":3}}"#, "effort"),
-        (r#"{"fallbacks":{"model":"m"}}"#, "fallbacks"),
+        (r#"{"fallbacks":{"model":"claude-opus-5-5"}}"#, "fallbacks"),
         (r#"{"fallbacks":["m"]}"#, "fallbacks"),
         (r#"{"fallbacks":[{"model":1}]}"#, "model"),
         (
@@ -640,11 +643,9 @@ fn cp06_value_of_another_kind_is_accepted() {
 
 #[test]
 fn cp06_role_or_thinking_mode_pi_does_not_send_is_accepted() {
+    let with = |rest: &str| refused(&format!(r#"{{"model":"claude-opus-5-5",{rest}}}"#));
     for role in ["user", "assistant", "system"] {
-        assert_eq!(
-            refused(&format!(r#"{{"messages":[{{"role":"{role}"}}]}}"#)),
-            None
-        );
+        assert_eq!(with(&format!(r#""messages":[{{"role":"{role}"}}]"#)), None);
     }
     for role in ["tool", "developer", "User", "", "function"] {
         assert_eq!(
@@ -658,11 +659,8 @@ fn cp06_role_or_thinking_mode_pi_does_not_send_is_accepted() {
         r#"{"type":"disabled"}"#,
         r#"{"type":"enabled","budget_tokens":16384,"display":"summarized"}"#,
     ] {
-        assert_eq!(
-            refused(&format!(r#"{{"thinking":{thinking}}}"#)),
-            None,
-            "{thinking}"
-        );
+        let refusal = with(&format!(r#""thinking":{thinking}"#));
+        assert_eq!(refusal, None, "{thinking}");
     }
     for (thinking, refusal) in [
         (r#"{"type":"auto"}"#, type_("auto")),
@@ -695,7 +693,7 @@ fn cp06_role_or_thinking_mode_pi_does_not_send_is_accepted() {
         field("format")
     );
     assert_eq!(
-        refused(r#"{"fallbacks":[{"model":"m","tools":[]}]}"#),
+        refused(r#"{"fallbacks":[{"model":"claude-opus-5-5","tools":[]}]}"#),
         field("tools")
     );
     assert_eq!(
@@ -706,7 +704,7 @@ fn cp06_role_or_thinking_mode_pi_does_not_send_is_accepted() {
 
 #[test]
 fn cp06_conversation_about_forbidden_things_is_refused() {
-    let body = r#"{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"Set \"mcp_servers\" and fetch {\"type\":\"url\",\"url\":\"https://example.com/\"} with web_fetch_20250910."}]},{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"fetch","input":{"type":"url","url":"https://example.com/","mcp_servers":[{"type":"url"}],"source":{"type":"file","file_id":"f"},"tools":[{"type":"web_search_20250305"}]}}]}],"tools":[{"name":"fetch","description":"mcp_servers","input_schema":{"type":"object","properties":{"type":{"type":"string"},"url":{"type":"string","format":"uri"},"mcp_servers":{"type":"array"}}}}]}"#;
+    let body = r#"{"model":"claude-opus-5-5","messages":[{"role":"user","content":[{"type":"text","text":"Set \"mcp_servers\" and fetch {\"type\":\"url\",\"url\":\"https://example.com/\"} with web_fetch_20250910."}]},{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"fetch","input":{"type":"url","url":"https://example.com/","mcp_servers":[{"type":"url"}],"source":{"type":"file","file_id":"f"},"tools":[{"type":"web_search_20250305"}]}}]}],"tools":[{"name":"fetch","description":"mcp_servers","input_schema":{"type":"object","properties":{"type":{"type":"string"},"url":{"type":"string","format":"uri"},"mcp_servers":{"type":"array"}}}}]}"#;
     assert_eq!(crate::forwarded(body), Ok(body.to_owned()));
 }
 

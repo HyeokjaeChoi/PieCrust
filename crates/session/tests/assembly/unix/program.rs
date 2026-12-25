@@ -4,10 +4,11 @@
 use std::fs;
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use piecrust_boundary::Refusal;
-
+use piecrust_core::makers::{ANTHROPIC, MAKERS, Maker};
 use piecrust_protocol::Places;
 use piecrust_proxy::Fake;
 use piecrust_session::World;
@@ -31,8 +32,9 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         Err(_) => Ok(usual),
     };
     let node = read("world.node");
-    // A fake of the credential store, empty as before the first use.
-    let has_key = !home.join("world.no-key").exists();
+    // A fake of the credential store: the makers that the user has a key for.
+    let keys = read("world.keys").unwrap_or_else(|_| ANTHROPIC.id.to_owned());
+    let has_key = move |maker: &Maker| keys.split(' ').any(|id| id == maker.id);
     let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
     let silence = time("world.silence", piecrust_session::SILENCE)?;
     // The usual one is for a user who waits, and too short for a machine that is busy with tests.
@@ -43,7 +45,8 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         let programs = piecrust_session::programs(own, Vec::new());
         // Never the real credential store.
         let places = Places::new(&home);
-        return piecrust_session::doctor(&places, programs, Some(has_key));
+        let has_llm_key = Box::new(move |maker| Some(has_key(maker)));
+        return piecrust_session::doctor(&places, programs, has_llm_key);
     }
     let world = move || {
         let (address, root) = model.split_once(' ').ok_or("no world")?;
@@ -63,12 +66,17 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         Ok(World {
             programs,
             environment: piecrust_session::environment()?,
-            llm_key: Box::new(move || {
-                let key = has_key.then(|| "sk-ant-MARKER".to_owned().into());
-                key.ok_or_else(|| Refusal::Key("항목이 없습니다".to_owned()))
+            has_llm_key: Box::new({
+                let has_key = has_key.clone();
+                move |maker| Some(has_key(maker))
             }),
-            git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
-            mcp_token: std::sync::Arc::new(|_| Ok(None)),
+            llm_key: Arc::new(move |maker| {
+                let key = has_key(maker).then(|| format!("sk-MARKER-{}", maker.id).into());
+                let problem = "항목이 없습니다".to_owned();
+                key.ok_or(Refusal::Key { maker, problem })
+            }),
+            git_token: Arc::new(move || Ok(token.clone().map(Into::into))),
+            mcp_token: Arc::new(|_| Ok(None)),
             outside: outside.into(),
             unattended,
             silence,
@@ -78,10 +86,12 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
     piecrust_session::run(&Places::new(&home), arguments, world)
 }
 
-/// A world with nothing in it but the model at this address.
+/// A world with nothing in it but the model at this address, as the API of every maker.
 pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
     Fake {
-        names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
+        names: MAKERS
+            .map(|maker| (format!("{}.", maker.host), vec![LLM_ADDRESS.into()]))
+            .into(),
         routes: [((LLM_ADDRESS, 443).into(), model)].into(),
         root,
         ..Fake::default()

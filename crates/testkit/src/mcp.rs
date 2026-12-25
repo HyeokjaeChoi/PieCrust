@@ -33,7 +33,7 @@ impl FakeMcp {
         sessions: bool,
         decide: impl Fn(&Request) -> Fate + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let (root, tls) = tls::server(host)?;
+        let (root, tls) = tls::server(&[host])?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         let requests: Arc<Mutex<Vec<Request>>> = Arc::default();

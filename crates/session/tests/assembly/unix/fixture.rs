@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_boundary::{Ended, Refusal, SessionId, Start, UserEnvironment};
+use piecrust_core::makers::ANTHROPIC;
 use piecrust_core::{Item, Session, Turn};
 use piecrust_proxy::Fake;
 use piecrust_session::Handle;
@@ -259,7 +260,8 @@ impl Place {
             choice: Default::default(),
             programs: piecrust_session::programs(own, Vec::new())?,
             environment: self.environment(),
-            llm_key: Box::new(|| Ok(key.into())),
+            llm_key: Arc::new(move |_| Ok(key.clone().into())),
+            has_llm_key: Box::new(|maker| Some(*maker == ANTHROPIC)),
             git_token: Arc::new(move || Ok(Some(git_token.clone().into()))),
             mcp_token: Arc::new(move |_| Ok(Some(mcp_token.clone().into()))),
             outside: self.world().into(),
@@ -304,7 +306,7 @@ impl Place {
             handle,
             ended,
             directory,
-            port: after("http://127.0.0.1:", '"')
+            port: after("http://127.0.0.1:", '/')
                 .and_then(|port| port.parse().ok())
                 .ok_or("no port")?,
             token: after("\"apiKey\":\"", '"').ok_or("no token")?,
@@ -464,7 +466,7 @@ pub(crate) async fn patiently<T: Send + 'static>(
 pub(crate) async fn ask(port: u16, token: &str) -> Tried<String> {
     let body = PASSING;
     let request = format!(
-        "POST /v1/messages?beta=true HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n\
+        "POST /llm/anthropic/v1/messages?beta=true HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n\
          content-type: application/json\r\nanthropic-version: 2023-06-01\r\n\
          x-api-key: {token}\r\ncontent-length: {}\r\n\r\n{body}",
         body.len()

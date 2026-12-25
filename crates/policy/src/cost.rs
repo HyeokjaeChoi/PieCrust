@@ -16,6 +16,8 @@ use std::fmt;
 use std::hash::RandomState;
 use std::time::Duration;
 
+use crate::makers;
+
 /// When the prices were read in the documentation of the API.
 pub const PRICES_OF: &str = "2026-12-25";
 
@@ -49,7 +51,7 @@ pub struct Price {
     pub output: u64,
 }
 
-const fn price(input: u64, write: u64, read: u64, output: u64) -> Price {
+pub(crate) const fn price(input: u64, write: u64, read: u64, output: u64) -> Price {
     Price {
         input,
         write,
@@ -58,7 +60,7 @@ const fn price(input: u64, write: u64, read: u64, output: u64) -> Price {
     }
 }
 
-/// A model of the API.
+/// A model of a maker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Model {
     pub id: &'static str,
@@ -66,11 +68,11 @@ pub struct Model {
     pub price: Price,
 }
 
-const fn model(id: &'static str, name: &'static str, price: Price) -> Model {
+pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) -> Model {
     Model { id, name, price }
 }
 
-/// Those that pi offers, and those that may answer.
+/// Those of Anthropic that pi offers, and those that may answer.
 pub const MODELS: [Model; 19] = [
     model(
         "claude-fable-5-2",
@@ -184,13 +186,7 @@ const FALLBACKS: [(&str, &[&str]); 5] = [
 
 /// The model with this id, or with this id and the date of a snapshot.
 pub fn known(id: &str) -> Option<&'static Model> {
-    let find = |id: &str| MODELS.iter().find(|model| model.id == id);
-    let undated = || {
-        let (id, date) = id.rsplit_once('-')?;
-        let is_date = date.len() == 8 && date.bytes().all(|digit| digit.is_ascii_digit());
-        find(id).filter(|_| is_date)
-    };
-    find(id).or_else(undated)
+    makers::of(id)?.model(id)
 }
 
 /// Whether both name the same model.

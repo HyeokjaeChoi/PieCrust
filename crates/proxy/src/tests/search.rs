@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use piecrust_policy::cost::NotSent;
+use piecrust_policy::makers::MINIMAX;
 use piecrust_policy::search::Searched;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -15,7 +16,7 @@ use tokio_rustls::server::TlsStream;
 
 use super::spending::DOLLAR;
 use super::{
-    Authority, KEY, Limits, OK, Reply, Seen, World, outside, read_request, render, tls_server,
+    Authority, KEY, Limits, OK, Reply, Seen, World, llm, outside, read_request, render, tls_server,
     with, world_with_llm,
 };
 use crate::News;
@@ -394,4 +395,19 @@ async fn cp27_unreachable_api_leaves_a_search_in_the_list() {
     assert!(refused(&reply).contains("could not reach"), "{reply:?}");
     assert!(world.words().is_empty());
     assert_eq!(world.settled().await.spent, 0);
+}
+
+/// A session with a model of another maker. Its key is not for this.
+#[tokio::test]
+async fn cp27_search_goes_out_with_the_key_of_another_maker() {
+    let authority = Authority::new();
+    let (llm, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let world = World::new("", outside(&authority, llm)).await;
+    world.makers.now().clear();
+    world.makers.open(&MINIMAX, "sk-other".into()).unwrap();
+    world.search.switch(true);
+    let reply = world.search(BODY).await;
+    assert!(refused(&reply).contains("could not reach"), "{reply:?}");
+    assert!(world.asked().is_empty() && requests.try_recv().is_err());
+    assert!(world.words().is_empty());
 }

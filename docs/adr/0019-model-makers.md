@@ -1,6 +1,6 @@
 # 다른 회사의 모델은 프로토콜 넷으로 받고, 사용자가 고른 제공사에만 보낸다
 
-소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. 이 문서는 설계이고 코드는 아직 없다.
+소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. 지금 있는 것은 `만드는 순서`의 1까지다: Anthropic과 MiniMax. 나머지는 설계다.
 
 경계는 그대로다. pi는 안에서 가짜 키로 proxy를 부르고, proxy가 요청을 해석해 새로 만들고 진짜 키를 붙인다([ADR 0007](0007-credentials.md)). 늘어나는 것은 **밖에 있는 표 하나**(`policy::makers`)와 프로토콜마다 하나씩인 본문 검사다.
 
@@ -36,7 +36,7 @@
 
 모든 프로토콜에서 같은 것:
 
-- **모델은 표에 있는 이름만.** 이름만으로 검색하거나 다른 곳에 맡기는 모델이 있다(`gpt-5-search-api`, OpenRouter의 `:online`과 `@preset`). 넣은 것을 학습에 쓰는 대신 싼 모델(`…-contributor`)은 표에 넣지 않는다.
+- **모델은 표에 있는 이름만.** 표의 이름에 날짜가 붙은 것은 같은 모델로 본다. 화면의 이름도 표의 것이다. pi가 부르는 이름은 안에서 바꿀 수 있고, 사용자는 그 이름을 보고 누구에게 보낼지 고른다. 이름만으로 검색하거나 다른 곳에 맡기는 모델이 있다(`gpt-5-search-api`, OpenRouter의 `:online`과 `@preset`). 넣은 것을 학습에 쓰는 대신 싼 모델(`…-contributor`)은 표에 넣지 않는다.
 - **도구는 안에서 실행하는 것만.** `function`과 Responses의 `custom`뿐이다. 도구 정의가 올 수 있는 모든 자리를 본다. 최상위의 `tools`만이 아니라 Responses의 `additional_tools`와 `tool_search_output`, Kimi의 system 메시지도 본다.
 - **이미지는 본문에 든 것만.** 주소, 파일 ID, 문서, 저장된 대화의 이름은 거부한다.
 
@@ -51,7 +51,7 @@
 
 - 있는 저장소에 제공사마다 항목 하나를 둔다: `<제공사>-api-key`. Anthropic의 항목은 이름이 같으니 그대로다.
 - **넣는 방법도 지금 것이다.** 화면이 명령을 보여 주고 사용자가 자기 터미널에서 실행한다. 키는 UI도 세션 프로세스의 통로도 지나지 않으므로 거기서 샐 일이 없다. 내장 터미널은 샌드박스 안이니 거기에 넣지 말라고 적는다.
-- 세션 프로세스는 있는지만 먼저 보고, 제공사를 열 때 그 키 하나를 읽는다. macOS는 그때 사용자에게 묻는다. pi에는 키가 있는 제공사만 알린다. Anthropic의 키가 없어도 된다. 시작할 모델의 키가 없으면 키가 있는 제공사에서 고르게 한다.
+- 세션 프로세스는 있는지만 먼저 보고, 제공사를 열 때 그 키 하나를 읽는다. macOS는 그때 사용자에게 묻는다. 읽지 못하면 모델은 그대로이고 까닭을 말한다. pi에는 키가 있는 제공사만 알리고, 모르면 알린다. Anthropic의 키가 없어도 된다. 시작할 모델의 키가 없으면 키가 있는 제공사에서 고르게 한다(2의 화면이 한다. 그때까지는 시작하지 않고 넣는 방법을 말한다).
 - 키를 넣는 화면에는 회사, host, 어느 나라에서 처리하는지, 얼마나 두는지, 학습에 쓰는지, 약관에서 걸리는 것을 적는다. **공식 문서가 말한 것만** 출처와 날짜를 붙여 옮기고, 없으면 "문서에서 찾지 못함"이라고 쓴다.
 
 ## 제공사를 바꾸면
@@ -95,7 +95,6 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 - 표는 낡는다. 가격과 모델은 버전마다 사람이 문서와 맞춘다. 표에 없는 새 모델은 쓸 수 없다.
 - `확인 전`을 떼려면 그 제공사의 키로 한 번 돌려 봐야 한다. 시험은 가짜 서버까지만 본다.
 - 빠른 모드와 대신 답할 모델은 Anthropic에만 있다.
-- `docs/master-plan.md` 2.6과 9.2, `GLOSSARY.md`(제공사), CP-06, CP-07을 만드는 PR이 고친다.
 
 ## Critical path 제안
 
@@ -119,5 +118,11 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 
 ## 검사
 
-- 검사 없음: 이 문서의 모든 결정. 아직 구현이 없다. 만들 시험은 위 표에 있다.
+- 고른 제공사에만 간다: `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose`, `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after`, `cp30_session_opens_the_maker_that_pi_names`.
+- 키는 자기 host와 자기 모델에만: `cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own`, `cp30_key_goes_to_the_host_of_another_maker`, `cp27_search_goes_out_with_the_key_of_another_maker`.
+- 키는 고를 때 하나만 읽고, 읽지 못하면 모델이 그대로다: `cp30_choice_without_a_key_changes_the_model_or_says_nothing`, `cp30_key_that_is_none_opens_a_maker`.
+- 표에 없는 모델과 남의 기능은 나가지 않는다: `cp30_model_from_outside_the_table_is_sent`, `cp30_feature_of_another_maker_is_asked_for`. 화면의 이름은 표의 것이다: `cp30_model_goes_by_the_name_of_another_one`.
+- 터널은 열리지 않는다: `cp30_tunnel_to_a_maker_is_opened`.
+- 표의 모델이 모두 통과한다: `cp16_model_in_the_menu_sends_what_the_proxy_refuses`. 가격은 문서의 것이다: `cp26_price_is_not_the_documented_one`.
+- 검사 없음: `만드는 순서`의 2부터 7. 아직 구현이 없다. 만들 시험은 위 표에 있다.
 - 검사 없음: 각 제공사의 API가 문서대로 하는지와 가격이 문서와 같은지. 진짜 키로만 안다.

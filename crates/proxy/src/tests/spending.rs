@@ -7,8 +7,9 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
-use piecrust_policy::cost::{Ledger, NotSent};
+use piecrust_policy::cost::{Ledger, MODELS, Model, NotSent};
 use piecrust_policy::llm;
+use piecrust_policy::makers::{ANTHROPIC, Maker, of};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -77,6 +78,11 @@ impl World {
 
 fn asks(model: &str) -> String {
     BODY.replace(OPUS, model)
+}
+
+/// One of any number of names that the API may know.
+fn dated(number: u64) -> String {
+    asks(&format!("{OPUS}-{}", 20_000_000 + number))
 }
 
 /// Asks for as little as a request can cost.
@@ -177,7 +183,7 @@ async fn cp26_code_inside_silences_what_is_told_of_the_limit() {
     };
     // Nobody reads the news meanwhile.
     for number in 0..80 {
-        assert_eq!(ask(&world, &asks(&format!("claude-x-{number}"))).await, 200);
+        assert_eq!(ask(&world, &dated(number)).await, 200);
         assert!(requests.try_recv().is_ok());
     }
     for round in 0..3 {
@@ -200,7 +206,7 @@ fn cp26_news_without_room_are_never_told() {
         spending.change(|ledger| ledger.set_limit(Some(limit)));
         assert!(matches!(admit(&spending), Err(NotSent::Limit { .. })));
         for number in 0..20 {
-            let unknown = asks(&format!("claude-x-{number}"));
+            let unknown = asks(&format!("{UNPRICED}-{}", 20_000_000 + number));
             assert_eq!(ask(&spending, &unknown).err(), Some(NotSent::Unpriced));
         }
     };
@@ -209,7 +215,8 @@ fn cp26_news_without_room_are_never_told() {
     assert!(read().len() < 20 * 10, "there is room for all of them");
     // Nothing was forgotten that has found no room.
     for number in 0..20 {
-        drop(ask(&spending, &asks(&format!("claude-x-{number}"))));
+        let unknown = asks(&format!("{UNPRICED}-{}", 20_000_000 + number));
+        drop(ask(&spending, &unknown));
     }
     assert!(matches!(admit(&spending), Err(NotSent::Limit { .. })));
     let told = read();
@@ -276,7 +283,7 @@ async fn cp26_code_inside_chooses_what_the_user_pays_for() {
     for more in [9, 1] {
         let mut told = Vec::new();
         for number in (0..40).chain([0]) {
-            let request = world.request(&asks(&format!("claude-x-{number}")));
+            let request = world.request(&dated(number));
             assert_eq!(world.exchange(&request).await.status, 200);
             world.settled().await;
             assert!(requests.try_recv().is_ok());
@@ -573,6 +580,17 @@ fn admit(spending: &Spending) -> Result<Open, NotSent> {
     ask(spending, BODY)
 }
 
+const UNPRICED: &str = "claude-opus-9";
+
+/// Has a model that no table has a price for.
+static OTHER: Maker = Maker {
+    models: &[Model {
+        id: UNPRICED,
+        ..MODELS[0]
+    }],
+    ..ANTHROPIC
+};
+
 fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
     let request = llm::Request {
         method: "POST",
@@ -583,7 +601,9 @@ fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
         ],
         body: body.as_bytes(),
     };
-    let checked = llm::check(&request, &spending.rules()).unwrap();
+    let model = body.split('"').nth(3).unwrap();
+    let maker = of(model).unwrap_or(&OTHER);
+    let checked = llm::check(maker, &request, &spending.rules()).unwrap();
     Ok(spending.admit(checked)?.1)
 }
 

@@ -68,7 +68,11 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | `api.xiaomimimo.com` | [xiaomi-think] | 저장소 `XiaomiMiMo/MiMo-Code`의 `docs/compose/spec/xiaomi-auth-provider-split.md` |
 | `api.subq.ai` | [subq-chat] | 회사의 첫 화면 `subq.ai` |
 | `openrouter.ai` | [or-routing] | SDK `OpenRouterTeam/typescript-sdk`의 `config.ts` |
-| `api.meta.ai`, `api.deepseek.com`, `api.moonshot.ai`, `api.upstage.ai`, `dashscope-intl.aliyuncs.com` | 있음 | **아직 찾지 못했다.** 그 줄을 더하는 PR이 먼저 찾는다 |
+| `api.meta.ai` | [meta-resp] | 저장소 `facebookresearch/best-n-selection-video-reasoning`의 `code/methods/muse_backend.py` |
+| `api.deepseek.com` | [deepseek-chat] | 저장소 `deepseek-ai/deepseek-harness`의 `packages/web/web-deepseek-api/README.md` |
+| `api.moonshot.ai` | [kimi-chat] | 저장소 `MoonshotAI/kimi-cli`의 `src/kimi_cli/auth/platforms.py` |
+| `api.upstage.ai` | [upstage-chat] | 저장소 `UpstageAI/cookbook`의 `recipes/how_to_count_token.ipynb` |
+| `dashscope-intl.aliyuncs.com` | [qwen-base] | 저장소 `QwenLM/qwen-code`의 `docs/users/configuration/model-providers.md` |
 
 ## 2. 값과 세는 법
 
@@ -82,7 +86,7 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | Meta | `muse-spark-1.3` 1.25/0.15/4.25 | | 예 [meta-resp] |
 | DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 찾지 못함 |
 | Moonshot | `kimi-k3.1-pro` 2/0.20/10†, `kimi-k3` 3/0.30/15† | cache 쓰기를 5분과 1시간으로 따로 받는다 [kimi-pricing] | 찾지 못함 |
-| MiniMax | `MiniMax-M4` 0.80/0.05/3.10 [minimax-price] | 미국 host는 1.5배 | 예 [minimax-anthropic] |
+| MiniMax | `MiniMax-M4` 0.80/0.05/3.10, `MiniMax-M3.1-Flash` 0.15/0.015/0.60 [minimax-price] | 미국 host는 1.5배. pi에 든 `MiniMax-M3`와 `M2.7`은 문서가 옛 모델로 적어 넣지 않는다 | 예 [minimax-anthropic] |
 | Z.ai | `glm-5.4` 1.40/0.26/4.40, `glm-5.3-flash` 0.15/0.03/0.50 [zai-price] | | 찾지 못함 |
 | Alibaba | `qwen4-max` 1.50/?/4.50, `qwen3.8-flash` 0.15/?/0.47 [qwen-price] | 옛 모델은 입력의 길이. cache 값은 읽지 못했다 | `max_completion_tokens`는 예. `max_tokens`는 모델마다 다르다 [qwen-chat] |
 | Mistral | `mistral-large-4` 0.70/0.07/2.10 [mistral-price] | 지역을 정한 host는 10% 더† | 찾지 못함 |
