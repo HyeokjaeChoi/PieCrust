@@ -531,7 +531,7 @@ SignedOut, SignedIn { at: Text, scope: Text, kept: bool, missing: Option<Text> }
 
 **401을 받은 `tools/call`은 갱신한 뒤에도 다시 보내지 않는다.** 승인 하나는 한 번이다(CP-03). 실패라고 답하고, 다음 호출이 새 token을 쓴다.
 
-**로그아웃**: refresh token과 access token을 `revocation_endpoint`에 보내고, 답과 상관없이 지운다. 다른 세션은 다음 요청 전에 `oauth.lock`의 길이가 바뀐 것을 보고 저장소를 다시 읽는다.
+**로그아웃**: refresh token과 access token을 `revocation_endpoint`에 보내고, 답과 상관없이 지운다. 그 host가 token endpoint와 다르면 없는 것으로 본다: refresh token은 그것을 준 곳에만 간다. 다른 세션은 다음 요청 전에 `oauth.lock`의 길이가 바뀐 것을 보고 저장소를 다시 읽는다.
 
 ### 위협
 

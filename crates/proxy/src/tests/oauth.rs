@@ -419,6 +419,21 @@ async fn visit(ready: &SignInReady, query: &str) -> Reply {
     .await
 }
 
+/// Waits until nobody listens for this sign-in any more. With pauses: each try takes a port of the
+/// machine for a while.
+async fn closed(ready: &SignInReady) {
+    let mut again = tokio::time::interval(Duration::from_millis(20));
+    let closed = async {
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port(ready)))
+            .await
+            .is_ok()
+        {
+            again.tick().await;
+        }
+    };
+    timeout(PATIENCE, closed).await.expect("the door is open");
+}
+
 async fn knock(port: u16, request: &str) -> Reply {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
         .await
@@ -911,15 +926,7 @@ async fn cp22_two_sign_ins_get_into_each_other() {
     let second = stage.press("other").await.unwrap();
     assert_ne!(field(&first.page, "state"), field(&second.page, "state"));
     assert_eq!(stage.known("notes").step, None);
-    let closed = async {
-        while TcpStream::connect((Ipv4Addr::LOCALHOST, port(&first)))
-            .await
-            .is_ok()
-        {
-            tokio::task::yield_now().await;
-        }
-    };
-    timeout(PATIENCE, closed).await.unwrap();
+    closed(&first).await;
     // What was for the first is nothing to the second.
     assert_eq!(visit(&second, &good(&first)).await.status, 400);
     assert_eq!(visit(&second, &good(&second)).await.status, 200);
@@ -959,15 +966,7 @@ async fn cp08_sign_in_outlives_its_session() {
     let stage = Stage::new().await;
     let ready = stage.press("notes").await.unwrap();
     drop(stage);
-    let closed = async {
-        while TcpStream::connect((Ipv4Addr::LOCALHOST, port(&ready)))
-            .await
-            .is_ok()
-        {
-            tokio::task::yield_now().await;
-        }
-    };
-    timeout(PATIENCE, closed).await.expect("the door is open");
+    closed(&ready).await;
 }
 
 /// Whatever the servers say later, a refresh token goes to where it came from.

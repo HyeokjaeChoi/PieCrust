@@ -502,12 +502,16 @@ pub fn server(body: &str, issuer: &Issuer) -> Result<Server, Refused> {
         return Err(unread());
     }
     let says = json.member("authorization_response_iss_parameter_supported");
+    let token = needed("token_endpoint", "token을 주는 곳")?;
+    // The refresh token goes there too. It is for the host that gave it, whoever names another.
+    let revocation = maybe("revocation_endpoint", "token을 끊는 곳")?;
+    let revocation = revocation.filter(|at| at.host() == token.host());
     Ok(Server {
         issuer: issuer.clone(),
         authorization: needed("authorization_endpoint", "로그인하는 곳")?,
-        token: needed("token_endpoint", "token을 주는 곳")?,
+        token,
         registration: maybe("registration_endpoint", "프로그램을 등록하는 곳")?,
-        revocation: maybe("revocation_endpoint", "token을 끊는 곳")?,
+        revocation,
         names_itself: matches!(says, Some(Json::Bool(true))),
         offers_offline: has("scopes_supported", OFFLINE) == Some(true),
     })

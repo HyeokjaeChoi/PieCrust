@@ -323,6 +323,11 @@ fn cp22_metadata_of_another_issuer_is_used() {
             assert!(matches!(read(&body), Err(Refused::Address(_))), "{other}");
         }
     }
+    // Somebody else who names an honest server, and themselves for the end.
+    let theirs = HONEST.replace("login.example/revoke", "evil.example/revoke");
+    assert_ne!(theirs, HONEST);
+    assert!(honest.revocation.is_some());
+    assert_eq!(read(&theirs).unwrap().revocation, None);
     let with = |more: &str| read(&HONEST.replacen('{', &format!("{{{more},"), 1));
     let secret = r#""token_endpoint_auth_methods_supported":["client_secret_basic"]"#;
     assert_eq!(with(secret), Err(Refused::WantsSecret));
