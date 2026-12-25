@@ -116,7 +116,8 @@ impl Drop for Scratch {
 }
 
 /// Removes what a UI that was killed left under `under`: a recording, or a socket. Only folders
-/// of this user with the name that [`Scratch`] gives, and nothing through a link.
+/// of this user named as [`Scratch`] names them, `voice-<number>-<number>`, and nothing through
+/// a link. A user may keep anything else there, as a model for whisper.
 #[cfg(unix)]
 fn sweep(under: &Path) {
     let Ok(user) = fs::metadata(under).map(|under| under.uid()) else {
@@ -126,7 +127,12 @@ fn sweep(under: &Path) {
         return;
     };
     for entry in entries.flatten() {
-        let named = entry.file_name().to_string_lossy().starts_with("voice-");
+        let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let named = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("voice-")?.split_once('-'))
+            .is_some_and(|(process, count)| number(process) && number(count));
         // Of the entry itself, also where that is a link.
         let own = |found: fs::Metadata| found.is_dir() && found.uid() == user;
         if !named || !entry.metadata().is_ok_and(own) {
