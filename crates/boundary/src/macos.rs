@@ -17,7 +17,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-use crate::run_dir::{Directory, NotRemoved, change_ports, make, ports};
+use crate::run_dir::{Directory, NotRemoved, RECORD, change_ports, make, ports};
 use crate::{KEY_ACCOUNT, KEY_SERVICE, POLICY_FILE, Programs, Refusal, Start};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -28,7 +28,7 @@ const MAX_GIT_LINK: u64 = 4096;
 /// which says better what is wrong.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long the removal of a session directory may take at its end. The next start goes on with it.
-const REMOVAL_PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const REMOVAL_PATIENCE: Duration = Duration::from_secs(30);
 /// How long a start removes what earlier sessions left. The user waits for it.
 const SWEEP_PATIENCE: Duration = Duration::from_secs(5);
 /// What pi asks the LLM API for until the user can choose.
@@ -120,6 +120,8 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         workspace,
         state_dir,
         run_dir,
+        private,
+        record,
         programs,
         llm_key,
         outside,
@@ -127,8 +129,12 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
 
     let pi_cli = programs.pi_cli.clone();
     let node = programs.node.join("bin/node");
-    let (policy, mut inputs, mut directory, not_removed) =
-        part(move || prepare(workspace, &state_dir, &run_dir, programs)).await?;
+    let kept = record.clone();
+    let (policy, mut inputs, mut directory, not_removed) = part(move || {
+        let private = &private;
+        prepare(workspace, &state_dir, &run_dir, private, kept, programs)
+    })
+    .await?;
 
     // Without a limit: a person may have to answer.
     let llm_key = spawn_blocking(llm_key)
@@ -168,8 +174,12 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         proxy.llm_base_url(),
         proxy.token().expose_secret()
     );
-    private_file(&session_dir.join("agent/models.json"), &models).map_err(settings)?;
-    private_file(&session_dir.join("agent/settings.json"), "{}").map_err(settings)?;
+    let settings_file = |name: &str, content: &str| {
+        let mut file = private_file(&session_dir.join(name))?;
+        file.write_all(content.as_bytes())
+    };
+    settings_file("agent/models.json", &models).map_err(settings)?;
+    settings_file("agent/settings.json", "{}").map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
@@ -190,7 +200,11 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
         text(session_dir.join("agent"))?,
         "--session-dir".to_owned(),
         text(session_dir.join("sessions"))?,
+        // Continues what the file holds, and makes the file if it is not there.
+        "--session".to_owned(),
+        text(session_dir.join(RECORD))?,
     ];
+    let record = record.map(text).transpose()?;
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
@@ -218,6 +232,11 @@ pub async fn start(start: Start) -> Result<Started, Refusal> {
             ports.insert(port.get());
         })
         .map_err(|error| directory_problem(&inputs.run_dir, error))?;
+        // Only now: a start that was refused must not replace what was kept.
+        if let Some(record) = record {
+            let noted = directory.bring_record_to(&record);
+            noted.map_err(|error| directory_problem(&directory.path, error))?;
+        }
         let running = cleared
             .spawn(&node, &arguments, &environment)
             .map_err(|error| Refusal::Harness(error.to_string()))?;
@@ -246,12 +265,16 @@ fn prepare(
     workspace: PathBuf,
     state_dir: &Path,
     run_dir: &Path,
+    private: &[PathBuf],
+    record: Option<PathBuf>,
     programs: Programs,
 ) -> Result<(Policy, Inputs, Directory, Vec<NotRemoved>), Refusal> {
     let state_dir = own_directory(state_dir)?;
     let policy = read_policy(&state_dir)?;
     let git_dir = git_dir(&workspace)?;
     let run_dir = own_directory(run_dir)?;
+    let reached = [&workspace, &git_dir, &programs.pi, &programs.node];
+    keep_apart(private, &reached, &policy)?;
     let made = make(&run_dir).map_err(|error| directory_problem(&run_dir, error))?;
     let (directory, left) = made;
     fill(&directory.path, &run_dir, &state_dir)?;
@@ -278,10 +301,29 @@ fn prepare(
         let patience = deadline.saturating_duration_since(Instant::now());
         not_removed.extend(old.take_away(patience).err());
     }
+    // After that, because one of them may have held the record that goes in here.
+    if let Some(record) = &record {
+        match fs::File::open(record) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            opened => {
+                let kept = opened.and_then(|mut kept| {
+                    io::copy(&mut kept, &mut private_file(&directory.path.join(RECORD))?)
+                });
+                kept.map_err(|error| directory_problem(record, error))?;
+            }
+        }
+    }
     Ok((policy, inputs, directory, not_removed))
 }
 
 impl Started {
+    /// The session directory, for [`index::Held::recover`](crate::index::Held::recover) should
+    /// this process be killed.
+    pub fn directory(&self) -> Option<&Path> {
+        let inside = self.inside.0.as_ref()?;
+        Some(&inside.directory.path)
+    }
+
     /// Returns when the proxy takes no more connections, so the sandbox has lost its way out.
     /// End the session then.
     pub async fn way_out_lost(&self) {
@@ -321,7 +363,7 @@ impl Started {
     }
 }
 
-fn directory_problem(path: &Path, problem: impl ToString) -> Refusal {
+pub(crate) fn directory_problem(path: &Path, problem: impl ToString) -> Refusal {
     Refusal::Directory {
         path: path.to_owned(),
         problem: problem.to_string(),
@@ -330,7 +372,7 @@ fn directory_problem(path: &Path, problem: impl ToString) -> Refusal {
 
 /// Makes the directory if it is not there, and returns it as the disk spells it. Refuses one
 /// that another user may enter.
-fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
+pub(crate) fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
     let problem = |error: io::Error| directory_problem(path, error);
     DirBuilder::new()
         .recursive(true)
@@ -346,6 +388,56 @@ fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
         ));
     }
     Ok(resolved)
+}
+
+/// Refuses when code inside could reach one of these directories: one of the roots that the
+/// sandbox opens holds it, or lies in it. `piecrust_sandbox::check` does the same for the
+/// directories that it knows.
+fn keep_apart(own: &[PathBuf], reached: &[&PathBuf], policy: &Policy) -> Result<(), Refusal> {
+    let listed = policy.read_paths().iter().chain(policy.write_paths());
+    let listed: Vec<PathBuf> = listed.map(|path| path.to_string().into()).collect();
+    let roots: Vec<&PathBuf> = reached.iter().copied().chain(&listed).collect();
+    for own in own {
+        for root in &roots {
+            // A repository that is not made yet. Its parent is judged too.
+            if !root.exists() {
+                continue;
+            }
+            let apart = holds(own, root).and_then(|holds_root| Ok(holds_root || holds(root, own)?));
+            if apart.map_err(|error| directory_problem(root, error))? {
+                return Err(Refusal::Private {
+                    own: own.clone(),
+                    reached: root.to_path_buf(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `below` is `above` or lies under it. The files are compared and not the names, which
+/// a disk can spell in several ways.
+fn holds(above: &Path, below: &Path) -> io::Result<bool> {
+    let identity = |path: &Path| fs::metadata(path).map(|found| (found.dev(), found.ino()));
+    let above = identity(above)?;
+    for ancestor in fs::canonicalize(below)?.ancestors() {
+        if identity(ancestor)? == above {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Puts a file of PieCrust's own in place at once: whoever reads it finds the old content or the
+/// new. Only one may do so at a time: the holder of the lock that guards the file.
+pub(crate) fn replace(path: &Path, content: &mut impl Read) -> io::Result<()> {
+    let new = path.with_extension("new");
+    match fs::remove_file(&new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    io::copy(content, &mut private_file(&new)?)?;
+    fs::rename(new, path)
 }
 
 /// Fills the directory of a new session with what the sandbox expects in it.
@@ -367,19 +459,20 @@ fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusa
     Ok(())
 }
 
-/// Writes a file that only this user can read. Fails if the name is taken.
-pub(crate) fn private_file(path: &Path, content: &str) -> io::Result<()> {
+/// Makes a file that only this user can read. Fails if the name is taken.
+pub(crate) fn private_file(path: &Path) -> io::Result<fs::File> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)?
-        .write_all(content.as_bytes())
+        .open(path)
 }
 
 /// From `<sys/fcntl.h>`. std has no names for them, and only the sandbox crate has `libc`.
-const O_NONBLOCK: i32 = 0x4;
+pub(crate) const O_NONBLOCK: i32 = 0x4;
 pub(crate) const O_NOFOLLOW: i32 = 0x100;
+/// Fails on a link anywhere in the path, not only at its end.
+pub(crate) const O_NOFOLLOW_ANY: i32 = 0x2000_0000;
 pub(crate) const O_DIRECTORY: i32 = 0x10_0000;
 
 /// The text of a regular file of at most `limit` bytes. Some of these files lie where code in a

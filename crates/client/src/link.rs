@@ -1,0 +1,320 @@
+//! One UI's side of the conversation, on a thread of its own.
+
+use std::process::Stdio;
+use std::sync::mpsc::SyncSender;
+use std::{io::Read, thread};
+
+use piecrust_core::{Event, Text};
+use piecrust_protocol::{Attached, MAX_PROMPT, SessionEntry, ToSession, ToUi};
+use tokio::sync::mpsc;
+use tokio::task::spawn_blocking;
+
+use crate::reach::{Connection, Reach, Reached};
+use crate::{Command, Config, Open, Update};
+
+/// Bytes of the list of sessions. An entry has some hundred.
+const MAX_LIST: u64 = 16 << 20;
+
+/// The UI has gone, so there is nobody to work for.
+struct Gone;
+
+pub(crate) fn start(
+    config: Config,
+    open: Option<Open>,
+    mut commands: mpsc::Receiver<Command>,
+    updates: SyncSender<Update>,
+) {
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        let mut link = Link {
+            updates,
+            reach: Reach::new(config),
+            seat: None,
+        };
+        match runtime {
+            Ok(runtime) => runtime.block_on(async {
+                // Either the UI is gone, or it has been told why the link ends.
+                drop(link.run(open, &mut commands).await);
+                if let Some(seat) = &mut link.seat {
+                    seat.connection.flush().await;
+                }
+                // From here on a command goes back to the UI when it sends it.
+                commands.close();
+                let mut left = Vec::new();
+                while let Some(command) = commands.recv().await {
+                    if let Command::Submit(text) = command {
+                        left.push(text);
+                    }
+                }
+                drop(link.give_back(left));
+            }),
+            Err(error) => drop(link.problem(&error.to_string())),
+        }
+    });
+}
+
+/// The session that the UI shows.
+struct Seat {
+    connection: Connection,
+    /// The number of the event that must come next. `None` in a process of another build.
+    next: Option<u64>,
+    /// Prompts that were sent and have not come back in any form.
+    sent: Vec<String>,
+    /// An abort or an end that was sent and has not come back.
+    asked: Option<ToSession>,
+    /// The end of the session was shown.
+    over: bool,
+}
+
+struct Link {
+    updates: SyncSender<Update>,
+    reach: Reach,
+    seat: Option<Seat>,
+}
+
+impl Link {
+    async fn run(
+        &mut self,
+        open: Option<Open>,
+        commands: &mut mpsc::Receiver<Command>,
+    ) -> Result<(), Gone> {
+        if let Some(open) = open {
+            self.open(open).await?;
+            if self.seat.is_none() {
+                return Ok(());
+            }
+        }
+        loop {
+            let message = async {
+                match &mut self.seat {
+                    Some(seat) => seat.connection.receive().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                command = commands.recv() => {
+                    self.command(command.ok_or(Gone)?).await?;
+                }
+                message = message => {
+                    let kept = match message {
+                        Some(message) => self.message(message)?,
+                        None => false,
+                    };
+                    if !kept && !self.lost().await? {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Blocks while the UI is behind. Then the session process waits too, up to its limit.
+    fn tell(&self, update: Update) -> Result<(), Gone> {
+        self.updates.send(update).map_err(|_| Gone)
+    }
+
+    fn problem(&self, sentence: &str) -> Result<(), Gone> {
+        self.tell(Update::Problem(Text::new(sentence)))
+    }
+
+    async fn command(&mut self, command: Command) -> Result<(), Gone> {
+        match command {
+            Command::Submit(text) if text.len() > MAX_PROMPT => {
+                self.tell(Update::Returned(text))?;
+                let limit = MAX_PROMPT >> 10;
+                self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"))
+            }
+            Command::Submit(text) => {
+                let takes = |seat: &&mut Seat| seat.next.is_some() && !seat.connection.is_behind();
+                let Some(seat) = self.seat.as_mut().filter(takes) else {
+                    return self.tell(Update::Returned(text));
+                };
+                seat.sent.push(text.clone());
+                seat.connection.send(&ToSession::Submit(text));
+                Ok(())
+            }
+            Command::Abort => {
+                self.ask(ToSession::Abort);
+                Ok(())
+            }
+            Command::End => {
+                self.ask(ToSession::End);
+                // The other build shows no end of its own.
+                match self.seat.take_if(|seat| seat.next.is_none()) {
+                    Some(mut seat) => {
+                        seat.connection.closed().await;
+                        self.problem("세션을 끝냈습니다")
+                    }
+                    None => Ok(()),
+                }
+            }
+            Command::Restart => {
+                self.ask(ToSession::End);
+                let Some(mut seat) = self.seat.take() else {
+                    return Ok(());
+                };
+                seat.connection.closed().await;
+                self.give_back(seat.sent)?;
+                let id = seat.connection.id().to_string();
+                self.open(Open::Existing(id)).await
+            }
+            Command::ListSessions => match list(self.reach.config()).await {
+                Ok(entries) => self.tell(Update::Sessions(entries)),
+                Err(problem) => self.problem(&problem),
+            },
+            Command::Open(open) => self.open(open).await,
+        }
+    }
+
+    fn ask(&mut self, message: ToSession) {
+        if let Some(seat) = &mut self.seat {
+            seat.connection.send(&message);
+            seat.asked = Some(message);
+        }
+    }
+
+    /// Shows this session, or says why not and leaves everything as it is.
+    async fn open(&mut self, open: Open) -> Result<(), Gone> {
+        match self.reach.open(open).await {
+            Ok(reached) => self.sit(reached).await,
+            Err(problem) => self.problem(&problem),
+        }
+    }
+
+    async fn sit(&mut self, reached: Reached) -> Result<(), Gone> {
+        let Reached { connection, whole } = reached;
+        if let Some(mut before) = self.seat.take() {
+            // An abort may be among it.
+            before.connection.flush().await;
+            self.give_back(before.sent)?;
+        }
+        self.seat = Some(Seat {
+            connection,
+            next: whole.as_ref().map(|whole| whole.next),
+            sent: Vec::new(),
+            asked: None,
+            over: false,
+        });
+        self.tell(match whole {
+            None => Update::OtherBuild,
+            Some(Attached {
+                id,
+                workspace,
+                session,
+                ..
+            }) => Update::Attached {
+                id: id.to_string(),
+                workspace,
+                session: Box::new(session),
+            },
+        })
+    }
+
+    /// False if the connection has to be made anew.
+    fn message(&mut self, message: ToUi) -> Result<bool, Gone> {
+        let Some(seat) = &mut self.seat else {
+            return Ok(true);
+        };
+        match message {
+            ToUi::Events { first, events } => {
+                if seat.next != Some(first) {
+                    return Ok(false);
+                }
+                seat.next = Some(first + events.len() as u64);
+                for event in &events {
+                    match event {
+                        Event::Submit(text) => seat.answered(text),
+                        Event::Abort if seat.asked == Some(ToSession::Abort) => seat.asked = None,
+                        Event::HarnessExited => seat.over = true,
+                        _ => {}
+                    }
+                }
+                for event in events {
+                    self.tell(Update::Event(event))?;
+                }
+                Ok(true)
+            }
+            ToUi::Returned(text) => {
+                seat.answered(&text);
+                self.tell(Update::Returned(text))?;
+                Ok(true)
+            }
+            ToUi::Hello(_) | ToUi::Attached(_) | ToUi::Refused(_) => Ok(false),
+        }
+    }
+
+    /// The connection is closed or broken. False if the link ends with it.
+    async fn lost(&mut self) -> Result<bool, Gone> {
+        let Some(seat) = self.seat.take() else {
+            return Ok(true);
+        };
+        self.give_back(seat.sent)?;
+        if seat.over {
+            return Ok(true);
+        }
+        // The process lives if it has only cut this UI, which did not read for a while.
+        let id = seat.connection.id().clone();
+        drop(seat.connection);
+        if let Some(reached) = self.reach.again(&id).await {
+            self.sit(reached).await?;
+            // An abort may act twice so. It must not be lost because the session looks idle now:
+            // only pi says that it is.
+            if let Some(asked) = seat.asked {
+                self.ask(asked);
+            }
+            return Ok(true);
+        }
+        if seat.asked == Some(ToSession::End) {
+            self.tell(Update::Event(Event::HarnessExited))?;
+            return Ok(true);
+        }
+        self.problem("세션 프로세스가 끝났습니다. 세션을 다시 열면 이어집니다")?;
+        Ok(false)
+    }
+
+    /// Nobody can tell whether the session process has read these. The user can, on the screen.
+    fn give_back(&self, sent: Vec<String>) -> Result<(), Gone> {
+        for text in sent {
+            self.tell(Update::Returned(text))?;
+        }
+        Ok(())
+    }
+}
+
+impl Seat {
+    /// Another UI may have sent the same text. Then one of the two is settled, whichever it is.
+    fn answered(&mut self, text: &str) {
+        if let Some(at) = self.sent.iter().position(|sent| sent == text) {
+            self.sent.remove(at);
+        }
+    }
+}
+
+/// Asks the program for the list. Only it knows what is kept of a session.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this crate starts the session program and no other"
+)]
+async fn list(config: &Config) -> Result<Vec<SessionEntry>, String> {
+    let mut command = std::process::Command::new(&config.program);
+    command
+        .arg("--list")
+        .env("HOME", &config.home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let listing = spawn_blocking(move || {
+        let mut child = command.spawn()?;
+        let mut json = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            stdout.take(MAX_LIST).read_to_end(&mut json)?;
+        }
+        child.wait()?;
+        Ok(json)
+    });
+    let json: std::io::Result<Vec<u8>> = listing.await.map_err(|error| error.to_string())?;
+    let entries = json.and_then(|json| Ok(serde_json::from_slice(&json)?));
+    entries.map_err(|error| format!("세션 목록을 읽지 못했습니다: {error}"))
+}
