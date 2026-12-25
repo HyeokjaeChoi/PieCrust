@@ -107,8 +107,8 @@ pub(crate) const BUTTON_INK: f32 = 0.06;
 /// The input, and a message of the user.
 pub(crate) const INPUT_ROUND: f32 = 20.0;
 /// The side of the small picture of an attached image.
-pub(crate) const THUMBNAIL: f32 = 32.0;
-pub(crate) const THUMBNAIL_ROUND: f32 = 8.0;
+pub(crate) const THUMBNAIL: f32 = 24.0;
+pub(crate) const THUMBNAIL_ROUND: f32 = 6.0;
 pub(crate) const PROMPT_ROUND: f32 = 16.0;
 /// The shadow under what lies over the text, as offset, blur and strength.
 pub(crate) const FLOATS: (f32, f32, f32) = (2.0, 8.0, 0.08);

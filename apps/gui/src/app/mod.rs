@@ -83,7 +83,21 @@ pub fn run(
     open: Option<Open>,
     layout: Option<LayoutFile>,
 ) {
-    show_window(connect, open, Layout::new(PANELS, layout));
+    show_window(connect, open, Layout::new(PANELS, layout), system_voice());
+}
+
+fn system_voice() -> Option<Dictation> {
+    std::env::home_dir().map(|home| Dictation::new(&home))
+}
+
+/// With this voice input in the place of the one of the system.
+#[cfg(feature = "tooling")]
+pub fn run_with_voice(
+    connect: impl Fn(Option<Open>) -> Link + 'static,
+    open: Option<Open>,
+    voice: Dictation,
+) {
+    show_window(connect, open, Layout::new(PANELS, None), Some(voice));
 }
 
 /// With an icon for every panel that is planned. They lead nowhere.
@@ -92,17 +106,18 @@ pub fn run_with_planned_panels(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
 ) {
-    show_window(connect, open, Layout::new(&panels::planned::PLANNED, None));
+    let layout = Layout::new(&panels::planned::PLANNED, None);
+    show_window(connect, open, layout, system_voice());
 }
 
 fn show_window(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
     layout: Layout,
+    voice: Option<Dictation>,
 ) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
-    let voice = std::env::home_dir().map(|home| Dictation::new(&home));
     let window = window(inbox, desk, layout, voice);
     window.run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);

@@ -196,6 +196,21 @@ pub(crate) fn icon_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButto
     ghost(rune_kit::IconButton::new(sign), name).skin_with(move |skin| skin.icon(ink))
 }
 
+/// An icon that is one of many beside what is read. It gets as strong as the words under the
+/// pointer.
+pub(crate) fn faint_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButton {
+    let (rest, over) = (k.c.icon_muted, k.c.text_base);
+    icon_button(k, sign, name).skin_with(move |skin| skin.icon(rest).icon_hover(over))
+}
+
+/// A dot that says that something goes on. It stands still.
+pub(crate) fn dot(color: rune::Color) -> El {
+    el().size(theme::DOT, theme::DOT)
+        .radius(theme::DOT / 2.0)
+        .fill(color)
+        .a11y_hidden()
+}
+
 fn ghost(button: rune_kit::IconButton, name: &str) -> IconButton {
     IconButton::of(button)
         .variant(IconButtonVariant::Ghost)
@@ -487,7 +502,7 @@ pub(crate) fn chevron(k: &Kit, open: bool) -> El {
 }
 
 /// The grounds under the pointer of a row, which is too wide to shrink while pressed.
-fn pressable(k: &Kit, row: El) -> El {
+pub(crate) fn pressable(k: &Kit, row: El) -> El {
     k.interactive_with(row, k.c.hover, k.alpha(k.c.text_base, theme::PRESSED))
 }
 

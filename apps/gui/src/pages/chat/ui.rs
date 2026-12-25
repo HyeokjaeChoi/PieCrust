@@ -14,10 +14,11 @@ use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
-    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Placement, PopupItem, PopupList,
-    SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button, col, copies_words,
-    disclosure, el, floating, glyphs, icon_button, label, lines, mark, paragraph, path, popping,
-    prose, row, swapping, tag, thumbnail, turns, unfolding, waits_for_another,
+    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture, Placement, PopupItem,
+    PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button, col,
+    copies_words, disclosure, dot, el, faint_button, floating, glyphs, icon_button, label, lines,
+    mark, paragraph, path, popping, pressable, prose, row, swapping, tag, thumbnail, turns,
+    unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -367,14 +368,12 @@ impl<S: 'static> Row<S> {
         let pictures = chat.pictures_of(text.as_str());
         let files = listed(text.as_str()).enumerate().map(|(at, path)| {
             let picture = pictures.get(at).and_then(Option::as_ref);
-            let sign = picture.and_then(thumbnail);
-            let sign = sign.unwrap_or_else(|| mark(&glyphs::FILE, k.c.icon_muted));
             let name = path.rsplit('/').next().unwrap_or(path);
             row()
                 .gap(S2)
                 .center_y()
                 .max_w_full()
-                .child(sign)
+                .child(sign(k, picture))
                 .child(label(name, theme::SMALL, k.c.text_muted))
         });
         let files: Vec<El> = files.collect();
@@ -694,20 +693,22 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
         .fill(k.c.bg_base)
         .radius(theme::INPUT_ROUND)
         .key(PROMPT);
+    // What comes above the input opens, so that the conversation does not jump. What a session
+    // brings along is there: its place is new with it.
+    let opens = |name: &str, content: Option<El>| {
+        unfolding(content.map(waits_for_another))
+            .key(format!("{name} {}", chat.attached))
+            .mount_whole()
+    };
     measured(
         col()
-            // It opens, so that the conversation does not jump.
-            // What a session brings along is there: its place is new with it.
-            .child(
-                unfolding(above(chat, k, port).map(waits_for_another))
-                    .key(format!("above {}", chat.attached))
-                    .mount_whole(),
-            )
-            .children(aim::line(&chat.session, k))
-            .children(asked(chat, k, port))
-            .children(attached(chat, k, port))
-            .children(dictation(chat, k, port))
-            .children(chat.writes_shell().then(|| shell_note(k)))
+            .child(opens("above", above(chat, k, port)))
+            .child(opens("aim", aim::line(&chat.session, k)))
+            .child(opens("asked", asked(chat, k, port)))
+            .child(opens("files", attached(chat, k, port)))
+            // The nearest to the input is what the next Enter does.
+            .child(opens("shell", chat.writes_shell().then(|| shell_note(k))))
+            .child(opens("dictation", dictation(chat, k, port)))
             .child(input)
             .child(status(chat, k, port, layers)),
     )
@@ -724,13 +725,22 @@ fn microphone<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<E
         (port.get_mut)(state).dictate();
         focus(tx);
     });
+    // The chosen ground while it records.
+    let button = if voice.is_recording() {
+        let (ground, ink) = (k.alpha(k.c.text_base, theme::OPEN), k.c.icon_base);
+        button.skin_with(move |skin| skin.fill(ground).icon(ink))
+    } else {
+        button
+    };
     Some(button.build(k))
 }
 
 /// What voice input is doing, or why it could not.
 fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
     let voice = chat.voice.as_ref()?;
-    let words = voice.status()?;
+    let status = voice.status()?;
+    // The dot of the recording is drawn, in its colour.
+    let heard = status.strip_prefix("● ");
     let act = |name, does: fn(&mut Chat)| {
         let press = move |state: &mut S, tx: &mut Tx| {
             does((port.get_mut)(state));
@@ -753,7 +763,11 @@ fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El
         .live_region(said)
         .grow(1.0)
         .min_w(0.0)
-        .child(paragraph(&words, theme::SMALL_NOTE, k.c.text_muted));
+        .child(paragraph(
+            heard.unwrap_or(&status),
+            theme::SMALL_NOTE,
+            k.c.text_muted,
+        ));
     let row = row()
         .key("dictation")
         .w_full()
@@ -761,6 +775,7 @@ fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El
         .px(S4)
         .pb(S1)
         .center_y()
+        .children(heard.map(|_| dot(k.c.danger.fg)))
         .child(words)
         .children(get)
         .children(close);
@@ -811,13 +826,14 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         .w_full()
         .gap(S2)
         .center_y()
+        .pl(S2)
         .child(tag(title, theme::SMALL_NOTE, k.c.text_muted))
         .child(el().grow(1.0))
         .child(pass.build(k));
     let choices = asked.choices.iter().enumerate().map(|(at, choice)| {
         let number = format!("{}", at + 1);
         // Not a line of the side column: a long choice wraps, so that all of it is read.
-        row()
+        let line = row()
             .role("button")
             .label(format!("답 {number}: {}", choice.as_str()))
             .focusable(true)
@@ -827,32 +843,43 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .py(S2)
             .gap(S3)
             .radius(k.radius.md)
-            .hover(k.c.hover)
             .child(tag(number, theme::SMALL, k.c.text_muted))
-            .child(paragraph(choice.as_str(), theme::UI, k.c.text_base).grow(1.0))
-            .on_press(reply(Some(choice.as_str().to_owned())))
+            .child(paragraph(choice.as_str(), theme::UI, k.c.text_base).grow(1.0));
+        pressable(k, line).on_press(reply(Some(choice.as_str().to_owned())))
     });
     let card = col()
-        .key(format!("asked {}", asked.id))
         .role("group")
         .label("에이전트의 질문")
         .w_full()
         .mb(S2)
-        .px(S4)
+        .px(S2)
+        .pt(S1)
         .pb(S2)
         .radius(theme::INPUT_ROUND)
-        .border(theme::HAIR, k.c.border_strong)
+        .fill(k.c.layer_01)
         .child(head)
         .child(
             col()
-                .key("asked words")
+                // Another question starts at its top.
+                .key(format!("asked {}", asked.id))
                 .w_full()
                 .max_h(theme::ASKED)
                 .scroll(ScrollSpec::default())
-                .child(paragraph(asked.text.as_str(), theme::NOTE, k.c.text_base))
-                .children(choices),
+                .gap(S2)
+                .child(paragraph(asked.text.as_str(), theme::BODY, k.c.text_base).px(S2))
+                .child(col().w_full().gap(S1).children(choices)),
         );
     Some(card)
+}
+
+/// The small picture of a file, or its icon in the same room.
+fn sign(k: &Kit, picture: Option<&Picture>) -> El {
+    picture.and_then(thumbnail).unwrap_or_else(|| {
+        let icon = mark(&glyphs::FILE, k.c.icon_muted);
+        el().size(theme::THUMBNAIL, theme::THUMBNAIL)
+            .center()
+            .child(icon)
+    })
 }
 
 /// The files that go with the next message, above the input.
@@ -861,9 +888,7 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
     let chips = files.iter().enumerate().map(|(at, file)| {
         let name = Text::new(&file.name);
         let picture = chat.pictures.get(at).and_then(Option::as_ref);
-        let sign = picture.and_then(thumbnail);
-        let sign = sign.unwrap_or_else(|| mark(&glyphs::FILE, k.c.icon_muted));
-        let remove = icon_button(k, &glyphs::CLOSE, &format!("첨부 빼기: {}", name.as_str()))
+        let remove = faint_button(k, &glyphs::CLOSE, &format!("첨부 빼기: {}", name.as_str()))
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 (port.get_mut)(state).detach(at);
                 focus(tx);
@@ -887,12 +912,17 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
             .role("group")
             .label(label.as_str().to_owned())
             .max_w_full()
+            .h(theme::BUTTON)
             .gap(S2)
             .center_y()
-            .pl(S2)
-            .radius(theme::THUMBNAIL_ROUND)
-            .border(theme::HAIR, k.c.border_muted)
-            .child(sign)
+            .pl(S1)
+            .radius(k.radius.md)
+            .fill(if file.secret {
+                k.c.warning.bg
+            } else {
+                k.c.layer_01
+            })
+            .child(sign(k, picture))
             .child(tag(label.as_str(), theme::SMALL, k.c.text_base))
             .children(warning)
             .children(allow)
@@ -1085,12 +1115,12 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         }
         (State::Lost, _) => {
             let next = told.unwrap_or("다시 시도하거나 목록에서 다른 세션을 고르세요.");
-            return Some(notice(
-                k,
-                "세션을 열지 못했습니다",
-                next,
-                again("다시 시도"),
-            ));
+            // The missing key says itself in a few words. The commands that put it there stay.
+            let (title, next) = match next.strip_prefix("LLM key가 없습니다: ") {
+                Some(how) => ("LLM key가 없습니다", how),
+                None => ("세션을 열지 못했습니다", next),
+            };
+            return Some(notice(k, title, next, again("다시 시도")));
         }
         (State::OtherBuild, _) => {
             let next = "다시 시작해야 이 창에 보입니다. 그러면 도는 작업이 끝납니다.";
@@ -1143,7 +1173,7 @@ fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         .w_full()
         .gap(S2)
         .center_y()
-        .child(tag(title, theme::SMALL, k.c.text_muted))
+        .child(tag(title, theme::SMALL_NOTE, k.c.text_muted))
         .child(el().grow(1.0))
         .child(back.build(k));
     let rows = waiting.iter().take(SHOWN).map(|message| {
@@ -1157,10 +1187,10 @@ fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .w_full()
             .gap(S2)
             .center_y()
-            .child(tag(how, theme::SMALL, k.c.text_muted))
-            .child(label(first_line(&words), theme::SMALL, k.c.text_base))
+            .child(tag(how, theme::SMALL_NOTE, k.c.text_muted))
+            .child(label(first_line(&words), theme::SMALL_NOTE, k.c.text_muted))
     });
-    let more = (more > 0).then(|| tag(format!("외 {more}개"), theme::SMALL, k.c.text_muted));
+    let more = (more > 0).then(|| tag(format!("외 {more}개"), theme::SMALL_NOTE, k.c.text_muted));
     let list = col()
         .key("queue")
         .role("note")

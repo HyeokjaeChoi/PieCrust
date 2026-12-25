@@ -8,7 +8,8 @@
 //! `piecrust_testkit::replay::Replay` says which names there are and what the prompts `quit`,
 //! `panic`, `refuse` and `say` do. The arguments belong to the window toolkit, such as
 //! `--snap picture.png` with the feature `tooling`. With it, `PLANNED=1` shows an icon for every
-//! panel that is planned, to see that the frame holds them.
+//! panel that is planned, to see that the frame holds them, and `VOICE=1` records with scripts in
+//! the place of the microphone.
 //! It prints `attached` when the window has taken in the session.
 #![forbid(unsafe_code)]
 
@@ -34,6 +35,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     #[expect(clippy::disallowed_methods, reason = "as above")]
     if std::env::var_os("PLANNED").is_some() {
         piecrust_gui::run_with_planned_panels(connect, Some(open));
+        return Ok(());
+    }
+    #[cfg(all(feature = "tooling", unix))]
+    #[expect(clippy::disallowed_methods, reason = "as above")]
+    if std::env::var_os("VOICE").is_some() {
+        let voice = piecrust_testkit::FakeVoice::new("replay", "테스트를 돌려 줘");
+        piecrust_gui::run_with_voice(connect, Some(open), voice.dictation());
         return Ok(());
     }
     piecrust_gui::run(connect, Some(open), None);

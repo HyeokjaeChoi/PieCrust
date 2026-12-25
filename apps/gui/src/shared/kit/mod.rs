@@ -22,9 +22,9 @@ pub(crate) use icons::{
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
     Copied, Sign, answer, arrives, boxed, button, chevron, choosing_button, copy_button,
-    dialog_pops, disclosure, field, floating, grip, icon_button, keycaps, label, lines, listed,
-    mark, meanwhile, panel, paragraph, path, popping, quiet, side_row, signed, starts, swapping,
-    tag, turning, turns, unfolding, waits_for_another,
+    dialog_pops, disclosure, dot, faint_button, field, floating, grip, icon_button, keycaps, label,
+    lines, listed, mark, meanwhile, panel, paragraph, path, popping, pressable, quiet, side_row,
+    signed, starts, swapping, tag, turning, turns, unfolding, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::{copies_words, prose};

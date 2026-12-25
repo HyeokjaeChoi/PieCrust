@@ -128,7 +128,7 @@ impl Replay {
     /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
     /// `talk`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
-    /// `refused` (none starts)
+    /// `refused` (none starts), `nokey` (none starts for want of a key), `question` (the model asks)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
     /// the other).
     pub fn new(name: &str) -> io::Result<Self> {
@@ -150,6 +150,20 @@ impl Replay {
             "talk" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
+            "question" => {
+                let mut events = fixtures::talk();
+                // A question comes out of a run.
+                events.extend(fixtures::prompt("줄 끝 처리를 고쳐 줘"));
+                events.push(Event::Asked {
+                    id: "q1".into(),
+                    question: "줄 나누기를 어느 쪽에서 고칠까요?".into(),
+                    choices: vec![
+                        "파서에서 \\r을 지웁니다".into(),
+                        "읽는 곳에서 줄바꿈을 통일합니다".into(),
+                    ],
+                });
+                events
+            }
             "ticking" => {
                 let mut events = fixtures::planning_session();
                 events.push(fixtures::jobs());
@@ -173,7 +187,7 @@ impl Replay {
                 events
             }
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
-            "empty" | "first" | "connecting" | "refused" | "build" => Vec::new(),
+            "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
     }
@@ -247,6 +261,12 @@ impl Process {
             ("connecting", _) | (_, None) => {}
             ("refused", _) => {
                 let why = "node가 PATH에 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다";
+                return self.tell(Update::Problem(Text::new(why)));
+            }
+            ("nokey", _) => {
+                let why = "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
+                    add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 \
+                    두면 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
                 return self.tell(Update::Problem(Text::new(why)));
             }
             ("build", _) => self.tell(Update::OtherBuild)?,
