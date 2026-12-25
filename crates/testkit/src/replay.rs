@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::attach::ATTACHED_MARK;
+use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
     SessionEntry, SettingsFile, Update,
@@ -28,6 +29,8 @@ use piecrust_protocol::memory::{Memory, Note, Remember};
 use crate::fixtures;
 
 const PIECE_EVERY: Duration = Duration::from_millis(40);
+/// 0.6 s of them.
+const TICK_AFTER: u32 = 15;
 
 /// What a session process would hold of a link.
 pub struct FarEnd {
@@ -126,9 +129,12 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `short`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
-    /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs), `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
-    /// `refused` (none starts)
+    /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
+    /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`,
+    /// `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
+    /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
+    /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
     /// the other).
     pub fn new(name: &str) -> io::Result<Self> {
@@ -147,8 +153,28 @@ impl Replay {
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
             "short" => fixtures::short_session(),
+            "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
+            "question" => {
+                let mut events = fixtures::talk();
+                // A question comes out of a run.
+                events.extend(fixtures::prompt("줄 끝 처리를 고쳐 줘"));
+                events.push(Event::Asked {
+                    id: "q1".into(),
+                    question: "줄 나누기를 어느 쪽에서 고칠까요?".into(),
+                    choices: vec![
+                        "파서에서 \\r을 지웁니다".into(),
+                        "읽는 곳에서 줄바꿈을 통일합니다".into(),
+                    ],
+                });
+                events
+            }
+            "ticking" => {
+                let mut events = fixtures::planning_session();
+                events.push(fixtures::jobs());
+                events
+            }
             "long" => fixtures::long_session(500),
             "line" => fixtures::long_line(20_000),
             "stream" => fixtures::stream_without_breaks(20_000),
@@ -181,7 +207,7 @@ impl Replay {
                 events
             }
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
-            "empty" | "first" | "connecting" | "refused" | "build" => Vec::new(),
+            "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
     }
@@ -209,7 +235,14 @@ impl Replay {
                 sessions()
             },
             on_list: self.on_list,
+            tick_in: if self.name == "ticking" {
+                TICK_AFTER
+            } else {
+                0
+            },
             memory: fixtures::memory(),
+            short_diff: self.name == "review",
+            waits: self.name == "waits",
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -230,7 +263,12 @@ struct Process {
     queued: VecDeque<(String, bool)>,
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
+    /// Pieces of an answer until a step is done and a job has ended. 0 for never.
+    tick_in: u32,
     memory: Memory,
+    /// Two hunks that are both in sight.
+    short_diff: bool,
+    waits: bool,
 }
 
 /// The UI has gone.
@@ -248,6 +286,12 @@ impl Process {
             ("connecting", _) | (_, None) => {}
             ("refused", _) => {
                 let why = "node가 PATH에 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다";
+                return self.tell(Update::Problem(Text::new(why)));
+            }
+            ("nokey", _) => {
+                let why = "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
+                    add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 \
+                    두면 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
                 return self.tell(Update::Problem(Text::new(why)));
             }
             ("build", _) => self.tell(Update::OtherBuild)?,
@@ -360,6 +404,10 @@ impl Process {
                     let found = Found::Memory(Ok(self.memory.clone()));
                     self.tell(Update::Found(Ask::Memory(asked), found))?;
                 }
+                Ok(Command::Ask(Ask::Changes)) if self.short_diff => {
+                    let found = Found::Changes(Ok(fixtures::changes(SHORT_DIFF)));
+                    self.tell(Update::Found(Ask::Changes, found))?;
+                }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
@@ -383,6 +431,7 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::Diagnose(_)) if self.waits => {}
                 Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,
@@ -512,6 +561,12 @@ impl Process {
             self.said += &text;
             self.event(Event::BlockGrew { block: 0, text })?;
         }
+        if self.tick_in > 0 {
+            self.tick_in -= 1;
+            if self.tick_in == 0 {
+                self.tick()?;
+            }
+        }
         if self.answer.is_empty() {
             let said = std::mem::take(&mut self.said);
             self.event(Event::MessageFinished {
@@ -524,6 +579,23 @@ impl Process {
             }
             self.event(Event::RunSettled)?;
         }
+        Ok(())
+    }
+
+    fn tick(&mut self) -> Sent {
+        let steps = "x 실패하는 테스트 확인\nx 줄 나누기 고치기\n> 테스트 다시 돌리기";
+        self.event(Event::Reported(Report::Note {
+            key: "todo".into(),
+            text: Some(steps.into()),
+        }))?;
+        let mut jobs = fixtures::jobs();
+        if let Event::Reported(Report::Note {
+            text: Some(text), ..
+        }) = &mut jobs
+        {
+            *text = text.replace(r#""Running""#, r#"{"Exited":0}"#);
+        }
+        self.event(jobs)?;
         Ok(())
     }
 
@@ -583,12 +655,68 @@ impl Process {
     }
 }
 
+const SHORT_DIFF: &str = "diff --git a/src/parser.rs b/src/parser.rs\n\
+    index 1111111..2222222 100644\n--- a/src/parser.rs\n+++ b/src/parser.rs\n\
+    @@ -1,3 +1,3 @@\n fn lines(text: &str) {\n-    text.split('\\n')\n+    text.lines()\n }\n\
+    @@ -9,2 +9,3 @@\n #[test]\n fn windows() {\n+    assert_eq!(count(\"a\\r\\n\"), 1);\n";
+
+/// What the panel of the changes shows.
+const SAMPLE_DIFF: &str = concat!(
+    "diff --git a/src/parser.rs b/src/parser.rs\n",
+    "index 1111111..2222222 100644\n",
+    "--- a/src/parser.rs\n",
+    "+++ b/src/parser.rs\n",
+    "@@ -3,9 +3,10 @@ use crate::{Error, Record};\n",
+    " /// 입력을 줄 단위로 나눠 읽는다.\n",
+    " pub fn parse(text: &str) -> Result<Vec<Record>, Error> {\n",
+    "     let mut records = Vec::new();\n",
+    "-    for (number, line) in text.split('\\n').enumerate() {\n",
+    "+    // lines()는 \"\\r\\n\"도 한 줄의 끝으로 본다.\n",
+    "+    for (number, line) in text.lines().enumerate() {\n",
+    "         if line.is_empty() {\n",
+    "             continue;\n",
+    "         }\n",
+    "         records.push(record(number + 1, line)?);\n",
+    "     }\n",
+    "@@ -18,10 +19,9 @@ pub fn parse(text: &str) -> Result<Vec<Record>, Error> {\n",
+    " fn record(number: usize, line: &str) -> Result<Record, Error> {\n",
+    "     let Some((key, value)) = line.split_once('=') else {\n",
+    "         return Err(Error::NoValue { number });\n",
+    "     };\n",
+    "-    let value = value.trim_end_matches('\\r');\n",
+    "     Ok(Record {\n",
+    "         key: key.trim().to_owned(),\n",
+    "         value: value.trim().to_owned(),\n",
+    "     })\n",
+    " }\n",
+    "diff --git a/tests/parser.rs b/tests/parser.rs\n",
+    "index 3333333..4444444 100644\n",
+    "--- a/tests/parser.rs\n",
+    "+++ b/tests/parser.rs\n",
+    "@@ -1,6 +1,15 @@\n",
+    " use parser::parse;\n",
+    " \n",
+    " #[test]\n",
+    " fn reads_each_line() {\n",
+    "     assert_eq!(parse(\"a=1\\nb=2\").unwrap().len(), 2);\n",
+    " }\n",
+    "+\n",
+    "+#[test]\n",
+    "+fn reads_windows_line_ends() {\n",
+    "+    // Windows에서 만든 파일은 \"\\r\\n\"으로 줄이 끝난다.\n",
+    "+    let records = parse(\"a=1\\r\\nb=2\\r\\n\").unwrap();\n",
+    "+    assert_eq!(records.len(), 2);\n",
+    "+    assert_eq!(records[0].value, \"1\");\n",
+    "+    assert_eq!(records[1].value, \"2\");\n",
+    "+}\n",
+);
+
 /// An answer to each question that a UI can ask.
 pub fn found(ask: &Ask) -> Found {
     match ask {
         Ask::Changes => Found::Changes(Ok(Changes {
             hidden: Some(2),
-            ..fixtures::changes(&fixtures::large_diff(2, 3))
+            ..fixtures::changes(SAMPLE_DIFF)
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
         Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),
@@ -603,6 +731,12 @@ pub fn found(ask: &Ask) -> Found {
             Found::Instructions(Ok(Box::new(fixtures::instructions())))
         }
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
+        // What was thrown away is offered back.
+        Ask::Review(Review::Discard(discard)) => Found::Review(Ok(vec![Discarded {
+            id: 1,
+            path: discard.path.clone(),
+            hunk: discard.hunk,
+        }])),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
         Ask::Terminal(_) => Found::Terminal(Err(Text::new("replay에는 터미널이 없습니다"))),
@@ -637,13 +771,11 @@ fn sessions() -> Vec<SessionEntry> {
         ("tools", "의존성의 라이선스를 모아 줘", 30 * DAY),
     ];
     let entry = |(number, (folder, prompt, minutes))| {
-        entry(
-            number,
-            &format!("~/work/{folder}"),
-            prompt,
-            minutes,
-            number < 3,
-        )
+        let folder = format!("~/work/{folder}");
+        let mut entry = entry(number, &folder, prompt, minutes, number < 3);
+        // The second one waits for the user, so that a picture shows that too.
+        entry.approvals = (number == 2).into();
+        entry
     };
     (1..).zip(entries).map(entry).collect()
 }

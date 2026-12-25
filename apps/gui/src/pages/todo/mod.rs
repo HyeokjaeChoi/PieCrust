@@ -5,8 +5,11 @@ use piecrust_core::status::{Order, Step};
 use piecrust_core::{Session, Source};
 
 use crate::shared::Request;
-use crate::shared::kit::theme::{self, S1, S2, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, button, col, paragraph, row, tag};
+use crate::shared::kit::theme::{self, S2, S4};
+use crate::shared::kit::{
+    El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, ScrollSpec, Tx, button, col, copies_words, el, listed,
+    paragraph, prose, row, tag, turning, waits_for_another,
+};
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "할 일";
@@ -15,18 +18,20 @@ const BODY: &str = "todo";
 const ACCEPT: &str = "제안한 계획대로 진행해 주세요.";
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.focus_visible());
 }
 
+/// `attached` is another number with another session.
 pub(crate) fn view<S: 'static>(
     session: &Session,
+    attached: u32,
     k: &Kit,
     ask: fn(&mut S, Request, &mut Tx),
     covers: Option<f32>,
 ) -> El {
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         // Each section says it itself.
         source: None,
         covers,
@@ -42,11 +47,12 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0)
         .px(S4)
         .py(S4)
-        .gap(S5)
+        .gap(theme::SECTION)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .children(content.into_iter().flatten())
-        .child(steps(session, k));
+        // The rows of another session take the place of these, and do not move among them.
+        .child(waits_for_another(steps(session, k)).key(format!("steps of {attached}")));
     panel(top, k, ask, None).child(body)
 }
 
@@ -58,7 +64,7 @@ fn section(title: &'static str, k: &Kit) -> El {
         .w_full()
         .gap(S2)
         .child(
-            tag(title, theme::UI_STRONG, k.c.text_base)
+            tag(title, theme::UI_STRONG, k.fg.neutral)
                 .role("heading")
                 .level(2),
         )
@@ -89,15 +95,15 @@ fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx
         "꺼짐"
     };
     section("계획 모드", k)
-        .child(paragraph(now, theme::UI, k.c.text_base))
+        .child(paragraph(now, theme::NOTE, k.fg.neutral))
         .child(row().child(does(words, k, ask, move || {
             Request::Send(Command::Order(Order::Plan(!plans)))
         })))
         .child(paragraph(
             "push, 새 host, 호스트 명령은 PieCrust가 막습니다. 파일을 바꾸지 않는 것은 에이전트 안의 \
              확장이 지키는 것이라 보장이 아닙니다.",
-            theme::SMALL,
-            k.c.text_muted,
+            theme::NOTE,
+            k.fg.muted,
         ))
 }
 
@@ -121,41 +127,57 @@ fn proposal<S: 'static>(
         .child(does("계획 버리기", k, ask, || {
             Request::Send(Command::Order(Order::RefusePlan))
         }));
-    Some(
-        section("에이전트가 제안한 계획", k)
-            .child(paragraph(
-                Source::Inside.words(),
-                theme::SMALL,
-                k.c.text_muted,
-            ))
-            .child(paragraph(plan, theme::UI, k.c.text_base))
-            .child(buttons),
-    )
+    let proposal = section("에이전트가 제안한 계획", k)
+        .child(paragraph(Source::Inside.words(), theme::NOTE, k.fg.muted))
+        .child(markdown(&plan, k, ask))
+        .child(buttons);
+    // It is gone at once, as the steps below it move up over its place.
+    Some(waits_for_another(proposal))
+}
+
+/// The model writes its plan as it writes an answer.
+fn markdown<S: 'static>(plan: &str, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
+    let link = move |state: &mut S, address: &str, tx: &mut Tx| {
+        ask(state, Request::OpenLink(address.into()), tx);
+    };
+    let words = prose::<S>(k, "plan", plan, false, Vec::new(), "", link);
+    copies_words(col())
+        .w_full()
+        .selection_group(true)
+        .child(words)
 }
 
 fn steps(session: &Session, k: &Kit) -> El {
     let steps = session.status().todo();
     let none = steps.is_empty();
-    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::UI, k.c.text_muted));
+    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::NOTE, k.fg.muted));
+    // The first step comes where this was.
+    let none = none.map(waits_for_another);
     let line = |(at, (step, words)): (usize, (Step, &str))| {
-        let (state, color) = match step {
-            Step::Done => ("완료", k.c.text_muted),
-            Step::Doing => ("지금", k.c.text_base),
-            Step::Open => ("남음", k.c.text_base),
+        let (state, color, sign, ink) = match step {
+            Step::Done => ("완료", k.fg.muted, &STEP_DONE, k.fg.subtle),
+            Step::Doing => ("지금", k.fg.neutral, &STEP_NOW, k.fg.accent),
+            Step::Open => ("남음", k.fg.neutral, &STEP_OPEN, k.fg.subtle),
         };
-        row()
+        // At the first line of the words.
+        let sign = el()
+            .size(theme::ICON, theme::ICON)
+            .mt((theme::NOTE.line_height - theme::ICON) / 2.0)
+            .a11y_hidden()
+            .child(turning(sign, ink));
+        let line = row()
             .key(format!("step {at}"))
+            .role("listitem")
+            .label(format!("{state}, {words}"))
             .w_full()
             .gap(S2)
-            .child(tag(state, theme::SMALL_STRONG, k.c.text_muted).pt(S1 / 2.0))
-            .child(paragraph(words, theme::UI, color).grow(1.0))
+            .items_start()
+            .child(sign)
+            .child(paragraph(words, theme::NOTE, color).grow(1.0));
+        listed(line)
     };
     section("에이전트의 할 일", k)
-        .child(paragraph(
-            Source::Inside.words(),
-            theme::SMALL,
-            k.c.text_muted,
-        ))
+        .child(paragraph(Source::Inside.words(), theme::NOTE, k.fg.muted))
         .children(none)
         .children(steps.into_iter().enumerate().map(line))
 }

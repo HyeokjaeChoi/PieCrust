@@ -33,7 +33,7 @@ use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
-    TextEdit, Tx, Window, on_click, speak_korean,
+    Spring, TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::{Change, Port, Request, Seat};
 
@@ -100,7 +100,23 @@ pub fn run(
     layout: Option<LayoutFile>,
     settings: Option<SettingsFile>,
 ) {
-    show_window(connect, open, Layout::new(PANELS, layout), settings);
+    let layout = Layout::new(PANELS, layout);
+    show_window(connect, open, layout, settings, system_voice());
+}
+
+fn system_voice() -> Option<Dictation> {
+    std::env::home_dir().map(|home| Dictation::new(&home))
+}
+
+/// With this voice input in the place of the one of the system.
+#[cfg(feature = "tooling")]
+pub fn run_with_voice(
+    connect: impl Fn(Option<Open>) -> Link + 'static,
+    open: Option<Open>,
+    voice: Dictation,
+) {
+    let layout = Layout::new(PANELS, None);
+    show_window(connect, open, layout, None, Some(voice));
 }
 
 /// With an icon for every panel that is planned. They lead nowhere.
@@ -110,7 +126,7 @@ pub fn run_with_planned_panels(
     open: Option<Open>,
 ) {
     let layout = Layout::new(&panels::planned::PLANNED, None);
-    show_window(connect, open, layout, None);
+    show_window(connect, open, layout, None, system_voice());
 }
 
 fn show_window(
@@ -118,10 +134,10 @@ fn show_window(
     open: Option<Open>,
     layout: Layout,
     settings: Option<SettingsFile>,
+    voice: Option<Dictation>,
 ) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
-    let voice = std::env::home_dir().map(|home| Dictation::new(&home));
     let choices = Choices::new(layout.panels, settings);
     // Before the window runs, so that a click that starts it is heard too.
     let clicked = inbox.clicks();
@@ -210,15 +226,24 @@ fn window(
 impl App {
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let mut signs = None;
         for _ in 0..AT_ONCE {
             let Ok(update) = self.inbox.updates.try_recv() else {
                 break;
             };
+            signs.get_or_insert_with(|| (self.signs(), self.beside.job_rows()));
             changed = true;
             match update {
                 Some(update) => self.update(update, tx),
                 None => self.link_lost(tx),
             }
+        }
+        // Nothing moves for what only arrived. A sign that changes does, and a list that gets other
+        // rows than it had.
+        if signs.is_some_and(|(before, rows)| {
+            before != self.signs() || (rows.is_some() && rows != self.beside.job_rows())
+        }) {
+            tx.animated();
         }
         self.follow_desk();
         if let Some(session) = self.inbox.take_click() {
@@ -271,6 +296,15 @@ impl App {
             tx.wake_at(now + READ_AGAIN);
         }
         changed
+    }
+
+    /// What the icons of the panels show.
+    fn signs(&self) -> Vec<Option<(Option<usize>, bool)>> {
+        let shown = |panel: &Panel| panel.sign.and_then(|sign| sign(self));
+        let panels = self.layout.panels.iter();
+        panels
+            .map(|panel| shown(panel).map(|sign| (sign.count, sign.urgent)))
+            .collect()
     }
 
     /// The pages show what the desk knows.
@@ -407,7 +441,11 @@ impl App {
                 self.sessions.failed();
                 self.chat.tell(problem);
             }
-            Update::Diagnosis(checks) => self.choices.checks = Some(checks),
+            Update::Diagnosis(checks) => {
+                self.choices.checks = Some(checks);
+                // It was waited for, so it fades in where it was asked for.
+                tx.animated();
+            }
         }
     }
 
@@ -902,6 +940,8 @@ impl App {
     /// What the icon of a panel does, and its shortcut.
     fn toggle(&mut self, panel: &'static Panel, tx: &mut Tx) {
         let open = !self.layout.shows(panel);
+        // Only the sheet of the panel moves. The page is laid out once.
+        tx.motion(Spring::NONE);
         self.layout.show(panel, open);
         self.layout.save();
         if open {
@@ -940,6 +980,10 @@ impl App {
     }
 
     fn change(&mut self, change: Change, tx: &mut Tx) {
+        // A theme that fades over is grey on grey half of the way.
+        if matches!(change, Change::Theme(_)) {
+            tx.instant();
+        }
         self.choices.change(change);
         self.chat.status = self.choices.settings.status.clone();
         self.chat
@@ -999,12 +1043,21 @@ impl App {
 
     /// What a shortcut does. Unlike the same after a `/`, it leaves what is written alone.
     fn press(&mut self, id: &str, tx: &mut Tx) {
+        // What a key opens or closes beside the page or over it is there at once.
         if let Some(panel) = self.layout.of_id(id) {
             self.toggle(panel, tx);
+            tx.instant();
         } else if id == "memory" {
             // The second tab of a panel: its key closes it again, as the key of a panel does.
             self.memory(true, tx);
+            tx.instant();
         } else {
+            // A card that a key opens is there at once too.
+            if matches!(id, "settings" | "help")
+                || (id == "find" && (self.layout.covers() || self.layout.page))
+            {
+                tx.instant();
+            }
             self.does(id, tx);
         }
     }
@@ -1032,9 +1085,9 @@ impl App {
             return false;
         }
         match &key.key {
-            // What is on top goes first.
+            // What is on top goes first. What a key does to a panel is done at once.
             Key::Escape if self.chat.drop_dictation() => {}
-            Key::Escape if self.go_back(tx) => {}
+            Key::Escape if self.go_back(tx) => tx.instant(),
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
             Key::PageUp if self.page_notes(-1, tx) => {}

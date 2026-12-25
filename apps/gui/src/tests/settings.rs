@@ -1,8 +1,8 @@
 //! Settings, the shortcuts that the user changed, notifications, the status line and the
 //! diagnosis.
 
-use piecrust_client::Notice;
 use piecrust_client::approval::Event as Decision;
+use piecrust_client::{Notice, Settings};
 use piecrust_core::status::{Effort, Model, Report};
 use piecrust_testkit::replay::{Home, checks};
 
@@ -103,6 +103,14 @@ fn cp12_gui_click_on_a_notification_does_not_bring_its_session_to_the_front() {
     assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(3)))]);
 }
 
+/// The shortcuts are below the fold of the card.
+fn to_the_shortcuts(ui: &mut Ui) {
+    let (width, height) = ui.size;
+    let core = ui.window.core_mut();
+    core.wheel(width / 2.0, height / 2.0, -2000.0);
+    ui.settle();
+}
+
 #[test]
 fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     let home = Home::default();
@@ -112,6 +120,7 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
         ..COMMAND
     };
     ui.choose("설정");
+    to_the_shortcuts(&mut ui);
     ui.click("button", "바뀐 내용 바꾸기");
     // Copy stays copy.
     ui.chord(Key::Command('c'), COMMAND);
@@ -144,6 +153,7 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     assert_eq!(next.sent(), asked_for_the_diff());
     next.chord(Key::Command('e'), COMMAND);
     next.chord(Key::Command(','), COMMAND);
+    to_the_shortcuts(&mut next);
     next.click("button", "바뀐 내용 원래대로");
     next.press(Key::Escape);
     next.chord(Key::Command('d'), shifted);
@@ -247,6 +257,97 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     ui.choose("설정");
     ui.click("button", "진단 열기");
     assert_eq!(ui.sent(), asks);
+}
+
+#[test]
+fn cp12_gui_card_from_the_keyboard_is_waited_for() {
+    let mut ui = Ui::new(USUAL);
+    // The settings, then the shortcuts: each is whole on the first frame.
+    for letter in [',', '/'] {
+        ui.window.key(KeyEvent {
+            key: Key::Command(letter),
+            mods: COMMAND,
+        });
+        ui.window.frame(FRAME);
+        let elements = ui.window.elements();
+        let card = elements.iter().find(|element| element.role == "dialog");
+        let card = card.unwrap();
+        assert_eq!((card.scale, card.opacity), (1.0, 1.0), "{letter}");
+        ui.settle();
+        ui.press(Key::Escape);
+    }
+}
+
+#[test]
+fn cp12_gui_theme_fades_over_instead_of_changing() {
+    let mut ui = Ui::new(USUAL);
+    ui.choose("설정");
+    ui.window.click_by_role("radio", "다크");
+    let ground = |ui: &Ui| ui.window.elements().swap_remove(0).fill;
+    ui.window.frame(FRAME);
+    let first = ground(&ui);
+    ui.settle();
+    assert_eq!(first, ground(&ui));
+    assert!(ui.is_dark());
+}
+
+#[test]
+fn cp12_gui_row_of_a_shortcut_changes_its_height() {
+    let home = Home::default();
+    // The new session has no shortcut: its own is reserved, and the search has its default.
+    let file = home.settings("gui");
+    let chosen = |settings: &mut Settings| {
+        settings.keys.insert("new".into(), "cmd+c".into());
+        settings.keys.insert("find".into(), "cmd+n".into());
+    };
+    file.change(chosen).unwrap();
+    let mut ui = Ui::of(&home);
+    ui.chord(Key::Command(','), COMMAND);
+    let height = |ui: &Ui, id: &str| {
+        let elements = ui.window.elements();
+        let mut rows = elements.iter().filter(|element| !element.exiting);
+        let row = rows.find(|element| element.key.as_deref() == Some(id));
+        row.unwrap().rect[3]
+    };
+    assert!(ui.shows("없음"));
+    let keys = height(&ui, "find");
+    assert_eq!(height(&ui, "new"), keys, "no shortcut");
+    // It is typed into, so nothing of it is on its way.
+    let places = |ui: &Ui| {
+        let elements = ui.window.elements().into_iter();
+        let inside = elements.filter(|element| element.path.contains("/find/") && !element.exiting);
+        inside
+            .map(|element| (element.rect, element.opacity))
+            .collect::<Vec<_>>()
+    };
+    ui.window.click_by_role("button", "대화에서 찾기 바꾸기");
+    ui.window.frame(FRAME);
+    let first = places(&ui);
+    ui.settle();
+    assert_eq!(first, places(&ui));
+    assert!(!first.is_empty() && ui.shows("새 키를 누르세요"));
+    assert_eq!(height(&ui, "find"), keys, "waits for a key");
+}
+
+#[test]
+fn cp12_gui_checks_of_the_diagnosis_come_in_one_step() {
+    let mut ui = Ui::new(USUAL);
+    ui.choose("진단");
+    ui.updates
+        .try_send(Some(Update::Diagnosis(checks())))
+        .unwrap();
+    let opacity = |ui: &Ui| {
+        let mut elements = ui.window.elements().into_iter();
+        let found = elements.find(|element| element.key.as_deref() == Some("found"));
+        found.unwrap().opacity
+    };
+    ui.window.frame(FRAME);
+    let first = opacity(&ui);
+    // What waited is not read under them.
+    assert!(!ui.shows("확인하는 중입니다"));
+    ui.settle();
+    assert!(first < 1.0, "{first}");
+    assert_eq!(opacity(&ui), 1.0);
 }
 
 #[test]

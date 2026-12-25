@@ -84,6 +84,25 @@ fn cp14_gui_job_from_inside_is_shown_as_a_host_command() {
 }
 
 #[test]
+fn cp14_gui_words_about_reading_lie_under_what_was_read() {
+    let mut ui = Ui::new(WIDE);
+    open_jobs(&mut ui);
+    let there = |ui: &Ui| {
+        let elements = ui.window.elements().into_iter();
+        let mut texts = elements.filter_map(|element| element.text);
+        texts.any(|text| text.replace('\u{2060}', "").contains("호스트 명령을 읽는"))
+    };
+    assert!(there(&ui));
+    ui.updates
+        .try_send(Some(commands(fixtures::commands())))
+        .unwrap();
+    for frame in 1..=20 {
+        ui.frame(PresentedOutcome::Presented(None));
+        assert!(!there(&ui), "{frame}");
+    }
+}
+
+#[test]
 fn cp08_gui_stop_of_a_job_hits_another_one() {
     let mut ui = Ui::new(WIDE);
     ui.write("쓰던 글");

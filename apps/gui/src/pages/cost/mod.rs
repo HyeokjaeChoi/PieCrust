@@ -38,16 +38,16 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         source: Some(Cost::SOURCE),
         covers,
     };
     let problem = cost
         .problem()
-        .map(|words| paragraph(words, theme::UI, k.c.warning.fg));
+        .map(|words| paragraph(words, theme::NOTE, k.fg.warning));
     let lines = cost.lines().into_iter();
-    let so_far = section("지금까지", k)
-        .children(lines.map(|line| paragraph(line, theme::UI, k.c.text_base)));
+    let so_far =
+        section("지금까지", k).children(lines.map(|line| paragraph(line, theme::UI, k.fg.neutral)));
     let groups = cost.groups().map(|part| group(part, k, port.ask));
     let body = col()
         .key(BODY)
@@ -66,7 +66,7 @@ pub(crate) fn view<S: 'static>(
         .child(so_far)
         .child(limit(page, cost, k, port))
         .children(groups)
-        .child(paragraph(Cost::note(), theme::SMALL, k.c.text_muted));
+        .child(paragraph(Cost::note(), theme::NOTE, k.fg.muted));
     panel(top, k, port.ask, None).child(body)
 }
 
@@ -78,7 +78,7 @@ fn section(title: &'static str, k: &Kit) -> El {
         .w_full()
         .gap(S2)
         .child(
-            tag(title, theme::UI_STRONG, k.c.text_base)
+            tag(title, theme::UI_STRONG, k.fg.neutral)
                 .role("heading")
                 .level(2),
         )
@@ -116,15 +116,11 @@ fn limit<S: 'static>(page: &Page, cost: &Cost, k: &Kit, port: Port<S, Page>) -> 
         );
     let wrong = page
         .wrong
-        .then(|| paragraph("5나 0.5처럼 달러로 적으세요", theme::SMALL, k.c.danger.fg).pt(S1));
+        .then(|| paragraph("5나 0.5처럼 달러로 적으세요", theme::NOTE, k.fg.critical).pt(S1));
     let written = col()
         .w_full()
         // The field has it as its name.
-        .child(
-            tag(LIMIT, theme::SMALL, k.c.text_muted)
-                .pb(S1)
-                .a11y_hidden(),
-        )
+        .child(tag(LIMIT, theme::SMALL, k.fg.muted).pb(S1).a11y_hidden())
         .child(entry)
         .child(
             col()
@@ -152,6 +148,6 @@ fn group<S: 'static>(part: Group, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) ->
         check(k, &switch.name, &switch.about, switch.on, toggle).key(switch.name)
     };
     section(part.title, k)
-        .child(paragraph(part.note, theme::SMALL, k.c.text_muted))
+        .child(paragraph(part.note, theme::NOTE, k.fg.muted))
         .children(part.switches.into_iter().map(one))
 }

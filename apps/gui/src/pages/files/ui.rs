@@ -8,7 +8,7 @@ use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     AT_SIGN, Color, El, FOLDERS, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
-    chevron, col, el, icon_button, label, paragraph, path, row, side_row, tag,
+    chevron, col, el, field, icon_button, label, paragraph, path, row, side_row, tag,
 };
 use crate::shared::panel::{Top, panel};
 use crate::shared::{Port, Request};
@@ -18,7 +18,7 @@ const SEARCH: &str = "파일 이름 찾기";
 
 /// Gives the keyboard to the first control of the page.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(NAME, true);
+    tx.focus_next_in(NAME, tx.focus_visible());
 }
 
 /// `state` holds the page and `width` is what it has: enough for the tree and a file, or for one
@@ -33,7 +33,7 @@ pub(crate) fn view<S: 'static>(
     let page = (port.get)(state);
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         source: page.tree.is_read().then_some(Files::SOURCE),
         covers,
     };
@@ -65,8 +65,6 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
     let search = TextInput::new(&page.typed)
         .label(SEARCH)
         .placeholder(SEARCH)
-        .width(None)
-        .large()
         .on_edit(move |state: &mut S| &mut get_mut(state).typed)
         .on_submit(move |state: &mut S, tx: &mut Tx| {
             get_mut(state).search();
@@ -85,10 +83,8 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
                 page.typed.replace_text("");
             }
             clears
-        })
-        .build(k)
-        .border(theme::HAIR, k.c.border_strong)
-        .fill(k.c.bg_base);
+        });
+    let search = field(search, k);
     let of_row = k.clone();
     let rows = col()
         .w_full()
@@ -114,7 +110,7 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
         )
         .virtual_rows_version(page.version);
     let note = page.tree.note();
-    let note = note.map(|note| paragraph(note, theme::SMALL, k.c.text_muted));
+    let note = note.map(|note| paragraph(note, theme::NOTE, k.fg.muted));
     col()
         .key("tree")
         .role("navigation")
@@ -152,7 +148,7 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
     let inset = (line.depth as f32 * S4).min(theme::TREE_INSET);
     let words = line.words.as_str();
     let Some(entry) = line.entry.clone() else {
-        let note = paragraph(words, theme::SMALL, k.c.text_muted);
+        let note = paragraph(words, theme::NOTE, k.fg.muted);
         return col().w_full().px(S2).py(S1).pl(S2 + inset).child(note);
     };
     let about = entry.about();
@@ -165,8 +161,8 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
         name = format!("{name}, {part}");
     }
     let ink = match entry.mark {
-        Some(Mark::Ignored) => k.c.text_faint,
-        _ => k.c.text_base,
+        Some(Mark::Ignored) => k.fg.subtle,
+        _ => k.fg.neutral,
     };
     let found = !page.tree.typed().trim().is_empty();
     let words = if found {
@@ -180,18 +176,23 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
         // The names of files and folders start at one edge.
         (!found).then(|| el().w(theme::ICON))
     };
-    let line = side_row(k, name)
-        .pl(S2 + inset)
+    let content = row()
         .children(sign)
         .child(words.grow(1.0))
         .children(about.map(|about| tag(about, theme::SMALL, ink_of(entry.mark, k))));
+    let ground = if is_open {
+        k.bg.neutral_weak
+    } else {
+        k.bg.default
+    };
+    let line = side_row(k, ground, name, theme::FILES, content).pl(S2 + inset);
     let line = if entry.kind == Kind::Folder {
         line.expanded(entry.open)
     } else {
         line
     };
     let line = if is_open {
-        line.fill(k.alpha(k.c.text_base, theme::OPEN))
+        line.fill(ground.rest)
     } else {
         line
     };
@@ -200,9 +201,9 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
 
 fn ink_of(mark: Option<Mark>, k: &Kit) -> Color {
     match mark {
-        Some(Mark::Added) => k.c.success.fg,
-        Some(Mark::Modified | Mark::Within) => k.c.info.fg,
-        Some(Mark::Ignored) | None => k.c.text_faint,
+        Some(Mark::Added) => k.fg.positive,
+        Some(Mark::Modified | Mark::Within) => k.fg.accent,
+        Some(Mark::Ignored) | None => k.fg.subtle,
     }
 }
 
@@ -235,7 +236,7 @@ fn content<S: 'static>(
         .center_y()
         .children(back)
         .child(
-            path(shown.as_str(), theme::UI_STRONG, k.c.text_base)
+            path(shown.as_str(), theme::UI_STRONG, k.fg.neutral)
                 .role("heading")
                 .level(2)
                 .grow(1.0),
@@ -250,7 +251,7 @@ fn content<S: 'static>(
                 .build(k),
         );
     let note = file.note().map(|note| {
-        let note = paragraph(note, theme::SMALL, k.c.text_muted);
+        let note = paragraph(note, theme::NOTE, k.fg.muted);
         col().w_full().px(S4).pb(S2).child(note)
     });
     col()
@@ -285,8 +286,8 @@ fn lines<S: 'static>(page: &Page, file: &Opened, k: &Rc<Kit>, port: Port<S, Page
                     .w_full()
                     .gap(S3)
                     .items_start()
-                    .child(tag(number, theme::CODE, k.c.text_faint).a11y_hidden())
-                    .child(paragraph(line, theme::CODE, k.c.text_base).grow(1.0))
+                    .child(tag(number, theme::CODE, k.fg.subtle).a11y_hidden())
+                    .child(paragraph(line, theme::CODE, k.fg.neutral).grow(1.0))
             },
         )
         .virtual_rows_version(page.version);

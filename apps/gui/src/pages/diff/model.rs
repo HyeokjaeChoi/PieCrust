@@ -17,6 +17,8 @@ pub(crate) struct Diff {
     /// The numbers of the changed lines of each file, in order.
     changed: Vec<Changed>,
     pub(super) review: Review,
+    /// The user wants to read what is never in a diff.
+    pub(super) left_out: bool,
 }
 
 struct Changed {
@@ -43,6 +45,7 @@ impl Diff {
         let files = found.as_ref().map(files).unwrap_or_default();
         *self = Self {
             review: std::mem::take(&mut self.review),
+            left_out: self.left_out,
             reading: false,
             files: files.len(),
             added: count(&files, LineKind::Added),

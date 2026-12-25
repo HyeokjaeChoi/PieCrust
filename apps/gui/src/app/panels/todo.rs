@@ -16,7 +16,7 @@ pub(super) const PANEL: Panel = Panel {
     focus: todo::focus,
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
-        let page = todo::view(app.chat.session(), k, App::ask, covers);
+        let page = todo::view(app.chat.session(), app.chat.attached, k, App::ask, covers);
         col().key("todo").min_h(0.0).w(place.width).child(page)
     },
 };

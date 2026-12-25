@@ -134,15 +134,17 @@ impl Chat {
             Some(Item::User(_)) => at.start >= LONG_PROMPT,
             _ => false,
         };
+        let mut unfolds = false;
         if folded && !self.unfolded.contains_key(&id) {
             self.toggle(id);
+            unfolds = true;
         }
         if let Some(fold) = self.folds(id).filter(|fold| !fold.open) {
             self.toggle_work(fold.work);
+            unfolds = true;
         }
         let Some(row) = self.row_key(id) else { return };
         tx.release_stick_bottom(super::ui::TRANSCRIPT);
-        tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
         // A long text has rows of its own in a box.
         let starts = self.unfolded.get(&id).and_then(|unfolded| match at.part {
             Part::Text => None,
@@ -153,6 +155,14 @@ impl Chat {
             let line = starts.partition_point(|start| *start <= at.start);
             let line = line.saturating_sub(1).to_string();
             tx.scroll_center_highlight_unless_visible_in(scope, line, HERE);
+        }
+        // After the box, so that the conversation sees where the line ends up in it. What a fold
+        // hid is brought to the middle: a mere look whether it is in sight would leave the
+        // transcript holding the row at its top, and the unfolding would push the word away.
+        if unfolds {
+            tx.scroll_center_highlight_in(super::ui::TRANSCRIPT, row, HERE);
+        } else {
+            tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
         }
     }
 

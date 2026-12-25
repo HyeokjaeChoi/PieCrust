@@ -53,7 +53,7 @@ pub(crate) struct Chat {
     /// How many items were dropped before the first of `items`.
     pub(super) forgotten: u64,
     /// Counts the sessions shown so far, so that no row is taken for one of another session.
-    pub(super) attached: u32,
+    pub(crate) attached: u32,
     pub(super) unfolded: BTreeMap<ItemId, Unfolded>,
     /// Oldest first.
     works: VecDeque<Work>,
@@ -79,8 +79,6 @@ pub(crate) struct Chat {
     /// The question that Enter in the composer answers. Not one that came while something else was
     /// being written: that is still a message of its own.
     answers: Option<String>,
-    /// How wide the row below the input was drawn.
-    pub(super) row: f32,
     /// The files that go with the next prompt.
     pub(super) tray: Tray,
     /// Beside the files of the tray, the small picture of each that is an image.
@@ -137,8 +135,6 @@ impl Chat {
             draft: std::mem::take(&mut self.draft),
             own: self.own.clone(),
             status: std::mem::take(&mut self.status),
-            // It is told only when it changes.
-            row: self.row,
             // What was about to be sent stays with the input.
             tray: std::mem::take(&mut self.tray),
             pictures: std::mem::take(&mut self.pictures),

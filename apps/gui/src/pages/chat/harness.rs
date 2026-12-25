@@ -45,7 +45,12 @@ pub(super) fn buttons<S: 'static>(
     let menu = |name: &'static str, words: String, of: fn(&mut Menus) -> &mut MenuState, open| {
         Menu::new(name)
             .label(name)
-            .trigger(quiet(k, format!("{name}, {words}"), words))
+            // Both this and what holds it give way, so that a long name is cut inside them.
+            .trigger(
+                quiet(k, k.around(), format!("{name}, {words}"), words)
+                    .shrink()
+                    .min_w(0.0),
+            )
             .placement(Placement::TopEnd)
             .min_width(theme::MENU)
             .open_state(open, move |state: &mut S| {
@@ -108,7 +113,7 @@ pub(super) fn buttons<S: 'static>(
         let words = words.unwrap_or_else(|| "컨텍스트".into());
         let source = Status::SOURCE.label().to_owned();
         let lines = usage.lines().into_iter().chain([source]);
-        let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
+        let lines = lines.map(|line| tag(line, theme::SMALL, k.fg.muted));
         let compact = MenuItem::new("대화 압축")
             .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
             .aria_disabled(!chat.session.takes(&Order::Compact));
@@ -121,9 +126,11 @@ pub(super) fn buttons<S: 'static>(
     // Its panel has the rest.
     let cost = StatusPart::Cost.of(&chat.session);
     let cost = cost.filter(|_| shows(StatusPart::Cost)).map(|words| {
-        quiet(k, format!("비용, {words}"), words).on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.ask)(state, Request::Open("cost"), tx);
-        })
+        quiet(k, k.around(), format!("비용, {words}"), words).on_press(
+            move |state: &mut S, tx: &mut Tx| {
+                (port.ask)(state, Request::Open("cost"), tx);
+            },
+        )
     });
     row()
         .shrink()

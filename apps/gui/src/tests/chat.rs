@@ -66,13 +66,28 @@ fn cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read() {
     let mut ui = Ui::after(USUAL, fixtures::long_session(40));
     assert!(ui.shows("답 39.11"));
     assert!(!ui.shows("답 0.0 "), "rows out of sight are not built");
-    let mut seen: Vec<String> = ui.texts();
+    // What the conversation itself shows: the bar above it names the session by its first prompt.
+    let read = |ui: &Ui| -> Vec<String> {
+        let elements = ui.window.elements();
+        let log = elements
+            .iter()
+            .find(|element| element.accessible_name.as_deref() == Some("대화 기록"));
+        let under = format!("{}/", log.unwrap().path);
+        let inside = elements
+            .iter()
+            .filter(|element| element.path.starts_with(&under));
+        inside
+            .filter_map(|element| element.text.as_ref().or(element.accessible_name.as_ref()))
+            .map(|text| text.replace(['\u{2060}', '\u{2066}', '\u{2069}'], ""))
+            .collect()
+    };
+    let mut seen = read(&ui);
     for _ in 0..200 {
-        if ui.shows("질문 0") {
+        if seen.iter().any(|text| text.contains("질문 0")) {
             break;
         }
         ui.press(Key::PageUp);
-        seen.extend(ui.texts());
+        seen.extend(read(&ui));
     }
     let seen = seen.join("\n");
     for turn in 0..40 {
@@ -606,7 +621,7 @@ fn cp12_gui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown(
 }
 
 /// One black pixel.
-const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
+pub(super) const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
         \x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\
         \xb4\x00\x00\x00\x00IEND\xae\x42\x60\x82";
 
@@ -714,7 +729,7 @@ fn cp12_gui_pasted_image_or_file_is_lost() {
     let mut ui = Ui::new(USUAL);
     let clipboard = clipboard::memory();
     ui.window.use_clipboard(&clipboard);
-    let paste = |ui: &mut Ui| ui.chord(Key::Text("v".into()), COMMAND);
+    let paste = |ui: &mut Ui| ui.chord(Key::Command('v'), COMMAND);
     let image = ClipboardImage::from_png(png).unwrap();
     clipboard.set_content(ClipboardContent::default().with_image(image));
     paste(&mut ui);

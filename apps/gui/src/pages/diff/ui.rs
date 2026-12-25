@@ -5,21 +5,22 @@ use piecrust_core::Sourced;
 
 use super::model::Diff;
 use crate::shared::Port;
-use crate::shared::kit::glyphs::{CHECK, CLOSE};
+use crate::shared::kit::glyphs::CLOSE;
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, GrowthSpec, Key,
-    KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea, Tx, col, el, icon_button, label,
-    paragraph, path, row, side_row, tag,
+    KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea, Tx, button, col, disclosure, el,
+    faint_button, icon_button, label, lines_field, meanwhile, paragraph, path, row, side_row, tag,
+    unfolding,
 };
-use crate::shared::kit::{TO_INPUT, TRASH, UNDO};
-use crate::shared::panel::{Top, panel};
+use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO};
+use crate::shared::panel::{Summary, Top, panel};
 
 pub(crate) const NAME: &str = "바뀐 내용";
 
 /// Gives the keyboard to the first control of the page.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(NAME, true);
+    tx.focus_next_in(NAME, tx.focus_visible());
 }
 
 /// `state` holds the diff. `width` is what the page has. With `covers` it hides the
@@ -37,14 +38,43 @@ pub(crate) fn view<S: 'static>(
     let hiding = changes.and_then(Changes::hiding);
     let list = diff.files > theme::FEW_FILES && width >= theme::FILES + theme::DIFF;
     let lines_width = if list { width - theme::FILES } else { width };
+    // What is not in a diff is one press away, with the count of what the session hid in sight.
+    let words = match changes.and_then(|changes| changes.hidden) {
+        Some(count) if count > 0 => format!("안 보이는 것 {count}개"),
+        _ => "안 보이는 것".to_owned(),
+    };
+    let toggle = disclosure(
+        k,
+        words.clone(),
+        diff.left_out,
+        label(words, theme::SMALL, k.fg.muted),
+    )
+    .on_press(move |state: &mut S| {
+        let diff = (port.get_mut)(state);
+        diff.left_out = !diff.left_out;
+    });
+    let out = diff.left_out.then(|| {
+        col()
+            .w_full()
+            .child(paragraph(Changes::LEFT_OUT, theme::NOTE, k.fg.muted))
+            .children(hiding.map(|hiding| paragraph(hiding, theme::NOTE, k.fg.muted)))
+    });
+    let source = paragraph(Changes::SOURCE.words(), theme::NOTE, k.fg.muted);
     let page = head(diff, k, port, lines_width, covers).child(
         col()
             .w_full()
             .px(S4)
             .pb(S2)
-            .child(paragraph(Changes::LEFT_OUT, theme::SMALL, k.c.text_muted))
-            .children(hiding.map(|hiding| paragraph(hiding, theme::SMALL, k.c.text_muted)))
-            .children(cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.warning.fg))),
+            .child(
+                row()
+                    .w_full()
+                    .gap(S4)
+                    .center_y()
+                    .child(source.grow(1.0))
+                    .child(toggle),
+            )
+            .child(unfolding(out))
+            .children(cut.map(|cut| paragraph(cut.as_str(), theme::NOTE, k.fg.warning))),
     );
     if diff.files == 0 {
         let words = match &diff.found {
@@ -52,7 +82,7 @@ pub(crate) fn view<S: 'static>(
             Some(Ok(_)) => "바뀐 것이 없습니다",
             Some(Err(why)) => why.as_str(),
         };
-        let note = paragraph(words, theme::UI, k.c.text_muted);
+        let note = meanwhile(paragraph(words, theme::NOTE, k.fg.muted));
         return page
             .children(notes(diff, k, port))
             .child(col().w_full().grow(1.0).center().px(S4).child(note));
@@ -61,7 +91,7 @@ pub(crate) fn view<S: 'static>(
     let lines = signed(rows(port), k, port, lines_width)
         .on_comment(move |state: &mut S, lines, tx: &mut Tx| {
             if (port.get_mut)(state).write(lines) {
-                tx.focus(FIELD, true);
+                tx.focus(FIELD, tx.focus_visible());
             }
         })
         .header_actions(move |state, file| of_file((port.get)(state), file, &of_head, port))
@@ -108,17 +138,17 @@ fn files<S: 'static>(diff: &Diff, k: &Rc<Kit>, port: Port<S, Diff>) -> El {
                 let name = file.path();
                 let seen = diff.state.visible_file() == at;
                 let words = if seen { ", 지금 보는 파일" } else { "" };
-                let row = side_row(k, format!("{name}{words}"))
-                    .help(name)
-                    .child(path(name, theme::SMALL, k.c.text_base).grow(1.0))
-                    .on_press(move |state: &mut S, tx: &mut Tx| {
-                        (port.get_mut)(state).state.scroll_to_file(at, tx);
-                    });
-                if seen {
-                    row.fill(k.alpha(k.c.text_base, theme::OPEN))
+                let content = row().child(path(name, theme::SMALL, k.fg.neutral).grow(1.0));
+                let ground = if seen {
+                    k.bg.neutral_weak
                 } else {
-                    row
-                }
+                    k.bg.default
+                };
+                let row = side_row(k, ground, format!("{name}{words}"), theme::FILES, content);
+                let row = row.help(name).on_press(move |state: &mut S, tx: &mut Tx| {
+                    (port.get_mut)(state).state.scroll_to_file(at, tx);
+                });
+                if seen { row.fill(ground.rest) } else { row }
             },
         )
         .virtual_rows_version(diff.files);
@@ -144,8 +174,10 @@ fn rows<S: 'static>(port: Port<S, Diff>) -> DiffView<S> {
 fn look(k: &Kit) -> DiffLook {
     // rune mixes in the hue of the line and gets to 4.45:1.
     DiffLook::from_kit(k)
-        .added_number(k.c.text_muted)
-        .removed_number(k.c.text_muted)
+        .added_number(k.fg.muted)
+        .removed_number(k.fg.muted)
+        .gap(k.bg.default.rest)
+        .faint(k.fg.subtle)
 }
 
 /// Puts `+` and `−` before the changed lines. rune only colours them.
@@ -164,7 +196,7 @@ fn signed<S: 'static>(
             diff.state.mode() == DiffMode::Split && diff.state.single_column(line.file).is_none();
         let right = if halves { (width / 2.0).ceil() } else { 0.0 };
         let sign = |sign: &str, column: f32| {
-            tag(sign, theme::CODE, k.c.text_base)
+            tag(sign, theme::CODE, k.fg.neutral)
                 .absolute(column + numbers + theme::DIFF_SIGN.0, theme::DIFF_SIGN.1)
                 .a11y_hidden()
         };
@@ -189,35 +221,49 @@ fn head<S: 'static>(
         .pressed(split)
         .on_press(move |state: &mut S| (port.get_mut)(state).split(!split));
     let columns = if split {
-        let ground = k.alpha(k.c.text_base, theme::OPEN);
+        let ground = k.bg.neutral_weak.rest;
         columns.skin_with(move |skin| skin.fill(ground))
     } else {
         columns
     };
-    let mut summary = match diff.files {
-        0 => String::new(),
-        files => format!(
-            "파일 {files}개 · 추가 {}줄 · 삭제 {}줄",
-            diff.added, diff.removed
-        ),
+    // Each with what it says in the sentence, and with what it shows.
+    let mut said = Vec::new();
+    let mut parts = Vec::new();
+    let mut add = |sentence: String, shown: String, color| {
+        said.push(sentence);
+        parts.push((shown, color));
     };
+    let quiet = k.fg.subtle;
+    if diff.files > 0 {
+        let files = format!("파일 {}개", diff.files);
+        add(files.clone(), files, quiet);
+        let added = format!("추가 {}줄", diff.added);
+        add(added, format!("+{}", diff.added), k.fg.positive);
+        let removed = format!("삭제 {}줄", diff.removed);
+        add(removed, format!("−{}", diff.removed), k.fg.critical);
+    }
     let (seen, hunks) = diff.review.seen.count(&diff.review.files);
     if seen > 0 {
-        summary += &format!(" · 본 묶음 {seen}/{hunks}");
+        let words = format!("본 묶음 {seen}/{hunks}");
+        add(words.clone(), words, quiet);
     }
     if !diff.review.comments.0.is_empty() {
-        summary += &format!(" · 의견 {}개", diff.review.comments.0.len());
+        let words = format!("의견 {}개", diff.review.comments.0.len());
+        add(words.clone(), words, quiet);
     }
     // The page says so itself while it has nothing else to say.
-    let summary = if diff.reading && diff.found.is_some() {
-        format!("{summary} · 다시 읽는 중")
-    } else {
-        summary
-    };
+    if diff.reading && diff.found.is_some() {
+        let words = "다시 읽는 중".to_owned();
+        add(words.clone(), words, quiet);
+    }
+    let summary = Some(Summary {
+        said: said.join(" · "),
+        parts,
+    });
     let two = split || width >= theme::SPLIT_DIFF;
     let undo = diff.review.discarded.first().map(|newest| {
         let words = format!("버린 내용 되돌리기: {}", newest.path.shown().as_str());
-        icon_button(k, &UNDO, &words)
+        faint_button(k, &UNDO, &words)
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 if let Some(request) = (port.get_mut)(state).undo() {
@@ -229,7 +275,7 @@ fn head<S: 'static>(
     });
     let comments = diff.review.comments.0.len();
     let compose = (comments > 0).then(|| {
-        icon_button(k, &TO_INPUT, &format!("의견 {comments}개를 입력란에 넣기"))
+        faint_button(k, &TO_INPUT, &format!("의견 {comments}개를 입력란에 넣기"))
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let request = (port.get_mut)(state).compose();
@@ -241,7 +287,8 @@ fn head<S: 'static>(
     let top = Top {
         name: NAME,
         summary,
-        source: Some(Changes::SOURCE),
+        // On the line below, with what is left out.
+        source: None,
         covers,
     };
     let columns = two.then(|| columns.build(k).key("columns"));
@@ -255,7 +302,7 @@ const FIELD: &str = "comment";
 /// Why something was not done, and the comments whose lines are gone.
 fn notes<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> Vec<El> {
     let problem = diff.review.problem.as_ref().map(|why| {
-        paragraph(why.as_str(), theme::SMALL, k.c.warning.fg)
+        paragraph(why.as_str(), theme::NOTE, k.fg.warning)
             .key("problem")
             .role("alert")
             .w_full()
@@ -277,18 +324,18 @@ fn notes<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> Vec<El> {
 
 /// A comment with the way to remove it.
 fn noted<S: 'static>(k: &Kit, port: Port<S, Diff>, number: usize, words: &str) -> El {
-    let remove = icon_button(k, &CLOSE, "의견 지우기")
+    let remove = faint_button(k, &CLOSE, "의견 지우기")
         .press_on_return(true)
         .on_press(move |state: &mut S| (port.get_mut)(state).delete(number));
     row()
         .key(format!("comment {number}"))
         .w_full()
         .px(S4)
-        .py(S1)
+        .py(S2)
         .gap(S2)
         .center_y()
-        .fill(k.alpha(k.c.text_base, theme::OPEN))
-        .child(paragraph(words, theme::UI, k.c.text_base).grow(1.0))
+        .fill(k.bg.neutral_weak.rest)
+        .child(paragraph(words, theme::NOTE, k.fg.neutral).grow(1.0))
         .child(remove.build(k))
 }
 
@@ -308,7 +355,7 @@ fn discard_button<S: 'static>(
     hunk: Option<usize>,
     words: &str,
 ) -> El {
-    icon_button(k, &TRASH, words)
+    faint_button(k, &TRASH, words)
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             if let Some(request) = (port.get_mut)(state).discard(file, hunk) {
@@ -344,13 +391,14 @@ fn hunk_bar<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>, file: usize, 
     } else {
         "봤음으로 표시"
     };
-    let mark = icon_button(k, &CHECK, name)
+    let mark = faint_button(k, &SEEN, name)
         .press_on_return(true)
         .pressed(seen)
         .on_press(move |state: &mut S| (port.get_mut)(state).toggle_seen(file, hunk));
     let mark = if seen {
-        let ground = k.alpha(k.c.text_base, theme::OPEN);
-        mark.skin_with(move |skin| skin.fill(ground))
+        let ground = k.bg.neutral_weak.rest;
+        let (rest, over) = (k.fg.subtle, k.fg.neutral);
+        mark.skin_with(move |skin| skin.fill(ground).icon(rest).icon_hover(over))
     } else {
         mark
     };
@@ -366,9 +414,14 @@ fn hunk_bar<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>, file: usize, 
         .px(S4)
         .gap(S2)
         .center_y()
-        .child(label(words, theme::SMALL, k.c.text_muted).grow(1.0))
-        .child(mark.build(k))
-        .child(discard_button(k, port, file, Some(hunk), "이 묶음 버리기"))
+        .child(label(words, theme::SMALL, k.fg.muted).grow(1.0))
+        .child(row().gap(S1).child(mark.build(k)).child(discard_button(
+            k,
+            port,
+            file,
+            Some(hunk),
+            "이 묶음 버리기",
+        )))
 }
 
 fn writing<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> El {
@@ -377,7 +430,6 @@ fn writing<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> El {
     let input = TextArea::new(&diff.review.field)
         .label("의견")
         .placeholder("의견을 쓰고 Enter. Esc로 그만둡니다")
-        .width(None)
         .auto_grow(1, theme::INPUT_ROWS.1)
         .on_edit(move |state: &mut S| &mut get_mut(state).review.field)
         .on_submit(save)
@@ -388,9 +440,16 @@ fn writing<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> El {
             }
             get_mut(state).cancel();
             true
-        })
-        .build(k);
-    col().w_full().px(S4).py(S2).child(input.key(FIELD))
+        });
+    let keep = button("남기기", k).on_press(move |state: &mut S| get_mut(state).save());
+    let leave = button("취소", k).on_press(move |state: &mut S| get_mut(state).cancel());
+    col()
+        .w_full()
+        .px(S4)
+        .py(S2)
+        .gap(S2)
+        .child(lines_field(input, k).key(FIELD))
+        .child(row().gap(S2).child(keep.build(k)).child(leave.build(k)))
 }
 
 fn korean(label: &DiffLabel<'_>) -> Option<String> {

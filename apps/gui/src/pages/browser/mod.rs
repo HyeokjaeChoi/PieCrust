@@ -50,16 +50,16 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         // That a server runs is the word of code in the sandbox.
         source: Some(Source::Inside),
         covers,
     };
-    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let why = page.why.as_ref();
     // Above the list: no scrolling takes it out of sight.
     let why = why.map(|why| {
-        let words = paragraph(why.as_str(), theme::UI, k.c.warning.fg);
+        let words = paragraph(why.as_str(), theme::NOTE, k.fg.warning);
         col().w_full().px(S4).mt(S1).child(words)
     });
     let list = servers.list();
@@ -102,11 +102,11 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
         .w_full()
         .gap(S2)
         .center_y()
-        .child(tag(name.clone(), theme::UI_STRONG, k.c.text_base))
-        .child(tag(state, theme::SMALL, k.c.text_muted));
+        .child(tag(name.clone(), theme::UI_STRONG, k.fg.neutral))
+        .child(tag(state, theme::SMALL, k.fg.muted));
     let address = server.address.as_deref().map(|address| {
         let address = Text::new(address);
-        let words = paragraph(address.as_str(), theme::CODE, k.c.text_base);
+        let words = paragraph(address.as_str(), theme::CODE, k.fg.neutral);
         boxed(k, col().child(words))
     });
     let open = server.running.then(|| {

@@ -28,7 +28,7 @@ use piecrust_client::{Found, LayoutFile};
 use super::App;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
-use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
+use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
 
 /// Left says which conversation, right what belongs to it.
@@ -83,11 +83,12 @@ pub(super) static PANELS: &[Panel] = &[
     environment::PANEL,
 ];
 
-/// Runs with every turn of the window. Returns whether a run time on a panel moved.
+/// Runs with every turn of the window. Returns whether a panel shows something else by now.
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
+    let copied = app.beside.git.copied.tick(now);
     let moved = app.tick_memory(now, tx);
-    app.beside.jobs.tick(now, runs, tx) || moved
+    app.beside.jobs.tick(now, runs, tx) || copied || moved
 }
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
@@ -109,6 +110,10 @@ impl Beside {
     /// Runs before each frame. Returns whether a panel shows something else now.
     pub(super) fn follow(&mut self) -> bool {
         self.files.search()
+    }
+
+    pub(super) fn job_rows(&self) -> Option<(usize, usize)> {
+        self.jobs.rows()
     }
 
     /// Returns an address that the user asked to see in their own browser.
@@ -323,6 +328,19 @@ impl Layout {
         })
     }
 
+    /// How wide the row below the input is, where the conversation is shown. It is known before
+    /// the layout, so that nothing of the row waits for a second frame.
+    pub(super) fn row(&self) -> f32 {
+        (self.page() - 2.0 * S5).min(MEASURE)
+    }
+
+    /// How wide what lies between the two sides and the rail is.
+    pub(super) fn page(&self) -> f32 {
+        let rail = if self.narrow() { 0.0 } else { RAIL };
+        let sides = self.width_of(Side::Left) + self.width_of(Side::Right);
+        self.window.get() - rail - sides
+    }
+
     /// `None` is the width it had at first.
     pub(super) fn resize(&mut self, panel: &'static Panel, width: Option<f32>) {
         let (least, _, most) = panel.width;
@@ -337,10 +355,11 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        Panel, Sign, changes, cost, environment, files, git, guidance, jobs, mcp, sessions, todo,
+        Panel, Sign, browser, changes, cost, environment, files, git, guidance, jobs, mcp,
+        sessions, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 10] = [
+    pub(crate) static PLANNED: [Panel; 11] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -364,6 +383,7 @@ pub(super) mod planned {
             }),
             ..mcp::PANEL
         },
+        browser::PANEL,
         cost::PANEL,
         environment::PANEL,
     ];

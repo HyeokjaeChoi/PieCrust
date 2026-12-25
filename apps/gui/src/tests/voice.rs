@@ -11,6 +11,12 @@ use piecrust_testkit::{FakeVoice, fixtures};
 use super::*;
 
 impl Ui {
+    /// The line of the conversation by voice, not the button that turns it off.
+    fn says_it_talks(&self) -> bool {
+        let mut texts = self.texts().into_iter();
+        texts.any(|text| text == "음성 대화" || text.starts_with("음성 대화 ·"))
+    }
+
     /// Frames until the window has it. What hears runs beside the window.
     fn until(&mut self, what: &str, has: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -212,7 +218,7 @@ impl Ui {
     fn converse(&mut self) {
         self.write("/음성대화");
         self.press(Key::Enter);
-        assert!(self.shows("● 음성 대화"), "{:#?}", self.texts());
+        assert!(self.says_it_talks(), "{:#?}", self.texts());
     }
 
     /// Frames until something is sent.
@@ -263,7 +269,7 @@ fn issue_107_gui_in_the_conversation_the_next_press_sends() {
     ui.press(Key::Enter);
     assert_eq!(ui.sends(), [heard]);
     ui.click("button", "음성 대화 끄기");
-    assert!(!ui.shows("● 음성 대화"), "{:#?}", ui.texts());
+    assert!(!ui.says_it_talks(), "{:#?}", ui.texts());
     ui.click("button", "받아쓰기");
     ui.listens();
     ui.press(Key::Enter);
@@ -330,7 +336,7 @@ fn issue_107_gui_it_is_told_on_every_page() {
     ui.window.state.listens(Some(voice.dictation()));
     ui.converse();
     ui.chord(Key::Command('b'), COMMAND);
-    assert!(ui.shows("● 음성 대화"), "{:#?}", ui.texts());
+    assert!(ui.says_it_talks(), "{:#?}", ui.texts());
     // What the model asks is only announced.
     let [(question, _), ..] = fixtures::questions();
     ui.update(Update::Approval(Decision::Asked(question)));
