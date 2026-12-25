@@ -2,6 +2,7 @@
 //! nothing inside can leave that out.
 
 use std::sync::atomic::Ordering;
+use std::thread;
 use std::time::Duration;
 
 use piecrust_policy::cost::{Ledger, NotSent};
@@ -97,6 +98,16 @@ async fn cp26_answer_is_not_counted() {
         assert_eq!(world.records.last().unwrap().spent, account.spent);
     }
     assert_eq!(world.news(), [News::Asked(OPUS.to_owned())]);
+
+    // One that has come as a whole and says nothing that is read here costs all that it can.
+    let whole = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}";
+    let (world, _requests) = world_with_llm(whole).await;
+    assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
+    let account = world.settled().await;
+    assert!(
+        account.spent > 1_024 * 20 && account.guessed == 1,
+        "{account:?}"
+    );
 }
 
 #[tokio::test]
@@ -115,8 +126,10 @@ async fn cp26_request_over_the_limit_reaches_the_llm() {
         }
         told.extend(world.news());
         assert_eq!(told.len(), round + 1);
+        assert!(world.account().over);
         // The user writes again, and hears again why nothing comes.
         world.spending.asked_again();
+        assert!(!world.account().over);
     }
     for news in told {
         let News::NotSent { model, why } = news else {
@@ -175,6 +188,18 @@ async fn cp26_code_inside_chooses_what_the_user_pays_for() {
     );
     assert_eq!(world.proxy.models().seen(), [FABLE]);
     assert_eq!(world.proxy.models().instead(), ["claude-opus-4-8"]);
+
+    // The user hears of each other model once, but not of any number of names.
+    let (mut world, mut requests) = world_with_llm(OK).await;
+    let mut told = 0;
+    for number in (0..40).chain([0]) {
+        let request = world.request(&asks(&format!("claude-x-{number}")));
+        assert_eq!(world.exchange(&request).await.status, 200);
+        world.settled().await;
+        assert!(requests.try_recv().is_ok());
+        told += world.news().len();
+    }
+    assert_eq!(told, 32);
 }
 
 #[tokio::test]
@@ -352,6 +377,28 @@ async fn cp26_answer_that_the_session_ends_with_is_lost() {
     let kept = records.last().unwrap();
     assert!((4_020..10_000).contains(&kept.spent), "{kept:?}");
     assert_eq!(kept.guessed, 1);
+
+    // The end waits for as long as something runs, and what does not end in time counts in full.
+    let records = Records::default();
+    let (spending, _news) = Spending::new(Ledger::default(), records.keep());
+    let other = spending.clone();
+    let finish = move || {
+        let begun = Instant::now();
+        other.finish();
+        begun.elapsed()
+    };
+    let open = admit(&spending).unwrap();
+    let waits = thread::spawn(finish.clone());
+    thread::park_timeout(Duration::from_millis(100));
+    drop(open);
+    assert!(waits.join().unwrap() < Duration::from_secs(2));
+    assert!(finish() < Duration::from_secs(2));
+    let _open = admit(&spending).unwrap();
+    assert!(finish() >= Duration::from_secs(2));
+    assert_eq!(
+        records.last().unwrap().spent,
+        spending.account().borrow().held
+    );
 }
 
 #[tokio::test]
