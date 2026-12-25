@@ -36,6 +36,10 @@ const COMMANDS: &[Entry] = &[
         },
     },
     Entry {
+        names: ["기억", "memory"],
+        does: |app, tx| app.memory(false, tx),
+    },
+    Entry {
         names: ["새 세션", "new"],
         does: |app, tx| app.ask(Request::New, tx),
     },

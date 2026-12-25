@@ -56,6 +56,7 @@ mod layout;
 #[cfg(unix)]
 mod link;
 mod mcp;
+pub mod memory;
 mod naming;
 mod notice;
 #[cfg(unix)]

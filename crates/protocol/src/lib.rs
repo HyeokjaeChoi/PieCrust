@@ -62,6 +62,7 @@ pub mod instructions;
 pub mod jobs;
 mod kept;
 pub mod mcp;
+pub mod memory;
 mod places;
 pub mod review;
 

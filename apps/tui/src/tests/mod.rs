@@ -9,6 +9,7 @@ mod files;
 mod guidance;
 mod input;
 mod jobs;
+mod memory;
 mod other_pages;
 mod redraw;
 mod review;

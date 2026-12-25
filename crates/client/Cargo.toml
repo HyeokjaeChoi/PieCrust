@@ -10,8 +10,8 @@ publish.workspace = true
 [dependencies]
 piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-protocol = { version = "0.0.0", path = "../protocol" }
-# What the voice helper says, the voice settings, the report of a local MCP server, and the
-# file of the settings.
+# What a proposed note is, out of the arguments of a tool call, what the voice helper says,
+# the voice settings, the report of a local MCP server, and the file of the settings.
 serde_json = "1.0.157"
 # The time of day where the user is, which std does not know.
 time = { version = "0.3.55", default-features = false, features = ["local-offset"] }

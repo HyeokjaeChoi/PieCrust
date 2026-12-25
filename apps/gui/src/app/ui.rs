@@ -523,7 +523,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
     let own = own
         .into_iter()
         .chain(panels.map(|panel| (panel.id, panel.name)));
-    let own = own.chain([("settings", "설정"), ("help", "도움말")]);
+    let own = own.chain([("memory", "기억"), ("settings", "설정"), ("help", "도움말")]);
     // What has no shortcut is not listed.
     rows.extend(
         own.filter_map(|(id, does)| Some((choices::caps(app.choices.shortcut(id)?), does))),

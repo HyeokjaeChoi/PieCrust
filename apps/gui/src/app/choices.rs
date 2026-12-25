@@ -31,10 +31,11 @@ pub(super) fn system(outside: Outside<'_>) {
 }
 
 /// What can have a shortcut besides the panels, with its own.
-const COMMANDS: [(&str, &str, &str); 5] = [
+const COMMANDS: [(&str, &str, &str); 6] = [
     ("new", "새 세션", "cmd+n"),
     ("find", "대화에서 찾기", "cmd+f"),
     ("dictate", "받아쓰기", "cmd+shift+r"),
+    ("memory", "기억", "cmd+shift+m"),
     ("settings", "설정", "cmd+,"),
     ("help", "도움말과 단축키", "cmd+/"),
 ];

@@ -377,6 +377,9 @@ impl App {
     pub(crate) fn tick(&mut self, now: Instant) {
         let before = self.seconds();
         self.now = now;
+        if let Some(over) = self.over() {
+            over.tick(now);
+        }
         self.changed |= self.page == Page::Chat && self.seconds() != before;
         if self.moves_at().is_some_and(|at| now >= at) {
             (self.moved, self.changed) = (now, true);
@@ -632,6 +635,9 @@ impl App {
             self.tell(Told::Hint(
                 "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
             ));
+        }
+        if let Some(over) = self.over() {
+            over.listed(&entries);
         }
         self.sessions
             .arrived(entries, SystemTime::now(), self.desk.id());
@@ -900,6 +906,15 @@ impl App {
                 let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
                 self.over = Some((entry, kept.map_or_else(overlay, |(_, over)| over)));
                 self.page = Page::Over;
+                let now = self.now;
+                let lists = self.over().is_some_and(|over| {
+                    over.tick(now);
+                    over.lists()
+                });
+                // Nobody to ask: the page shows what it has without the names.
+                if lists {
+                    self.desk.send(Command::ListSessions).ok();
+                }
                 self.look();
                 self.configure(None);
                 if self.over().is_some_and(|over| over.diagnoses()) {

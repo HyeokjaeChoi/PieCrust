@@ -905,6 +905,9 @@ impl App {
     fn press(&mut self, id: &str, tx: &mut Tx) {
         if let Some(panel) = self.layout.of_id(id) {
             self.toggle(panel, tx);
+        } else if id == "memory" {
+            // The second tab of a panel, so its key also puts it away.
+            self.memory(true, tx);
         } else {
             self.does(id, tx);
         }

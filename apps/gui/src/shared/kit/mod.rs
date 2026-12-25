@@ -27,7 +27,7 @@ pub(crate) use parts::{
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::{copies_words, prose};
 pub(crate) use rune::ColorScheme;
-pub(crate) use rune_kit::{SegmentedControl, Switch};
+pub(crate) use rune_kit::Switch;
 pub(crate) use rune_notify::{Notification, bring_to_front, on_click, post};
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
@@ -44,7 +44,7 @@ pub(crate) use rune_kit::diff::{
 };
 pub(crate) use rune_kit::{
     ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
-    PopupList, StateColors, TextArea, TextInput, context_menu, glyphs,
+    PopupList, SegmentedControl, StateColors, TextArea, TextInput, context_menu, glyphs,
 };
 
 #[cfg(test)]
