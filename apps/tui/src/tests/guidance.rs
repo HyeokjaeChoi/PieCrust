@@ -112,7 +112,9 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
         "\"release-notes\" · 내 스킬",
         "\"deploy\" · 이 폴더의 스킬",
         "`scripts/ship.sh`를 돌린다.",
-        "\"assets/logo.png\" · 글이 아님, 48213바이트",
+        "\"assets/logo.png\" · 내용을 보일 수 없음, 48213바이트",
+        "\"scripts/old.sh\" · 글이 아닌 바이트 1개",
+        "# caf\\xe9",
         "\"scripts/ship.sh\" · 실행 파일",
         "cargo build --release",
         "scp target/release/x host:",
@@ -127,7 +129,12 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
     // The first Tab marks the only one that the user can say something about.
     ui.key(KeyCode::Tab, NONE);
     let screen = ui.screen();
-    assert!(screen.contains("› \"deploy\" · 이 폴더의 스킬"), "{screen}");
+    // With what they would not have seen, right there.
+    let picked = screen.split("› \"deploy\" · 이 폴더의 스킬").nth(1);
+    let after: Vec<&str> = picked.unwrap().lines().skip(1).take(2).collect();
+    assert!(after[0].contains("꺼짐"), "{screen}");
+    let unseen = "내용을 보일 수 없는 파일 1개도 함께 켜집니다: \"assets/logo.png\"";
+    assert!(after[1].contains(unseen), "{screen}");
     ui.key(KeyCode::Char(' '), NONE);
     let yes = Ask::Skill(Text::new("deploy"), true);
     assert_eq!(ui.sent(), [Command::Ask(yes)]);
@@ -196,6 +203,7 @@ fn cp10_file_of_a_skill_speaks_for_piecrust() {
                 path: Text::new(&format!("{} 켜짐", "a".repeat(80))),
                 runs: false,
                 size: 9,
+                strange: 0,
                 text: Some(Text::new(&forged)),
             }];
         });

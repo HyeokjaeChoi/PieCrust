@@ -126,6 +126,8 @@ impl Page {
                 lines.push((skill.title(), theme::STRONG, NAMED));
             }
             lines.push(quiet(skill.state()));
+            // Where Tab takes the user, who may not read on to the file.
+            lines.extend(skill.unseen().map(|unseen| (unseen, theme::BAD, NAMED)));
             lines.extend(set_in(skill.text.as_str(), THEIRS));
             for part in &skill.others {
                 lines.push((part.title(), theme::QUIET, NAMED));

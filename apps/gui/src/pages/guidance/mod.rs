@@ -126,7 +126,9 @@ fn skill<S: 'static>(skill: &Skill, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
             })
             .build(k)
             .label(label);
-        body = body.child(row().child(press));
+        let unseen = skill.unseen();
+        let unseen = unseen.map(|words| paragraph(words, theme::UI, k.c.warning.fg));
+        body = body.children(unseen).child(row().child(press));
     }
     body
 }

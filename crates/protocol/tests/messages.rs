@@ -680,6 +680,7 @@ fn instructions() -> Instructions {
                     path: Text::new("a"),
                     runs: true,
                     size: 1,
+                    strange: 1,
                     text: (trust == Trust::On).then(|| Text::new("b")),
                 }],
                 hash: Text::new("h"),

@@ -291,12 +291,21 @@ pub fn instructions() -> Instructions {
                         path: Text::new("assets/logo.png"),
                         runs: false,
                         size: 48_213,
+                        strange: 47_806,
                         text: None,
+                    },
+                    Part {
+                        path: Text::new("scripts/old.sh"),
+                        runs: false,
+                        size: 24,
+                        strange: 1,
+                        text: Some(Text::new("# caf\\xe9\nexec ./ship.sh\n")),
                     },
                     Part {
                         path: Text::new("scripts/ship.sh"),
                         runs: true,
                         size: 58,
+                        strange: 0,
                         text: Some(Text::new(
                             "#!/bin/sh\nset -eu\ncargo build --release\nscp target/release/x host:\n",
                         )),

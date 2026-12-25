@@ -100,7 +100,9 @@ fn cp12_gui_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
             "\"release-notes\" · 내 스킬",
             "\"deploy\" · 이 폴더의 스킬",
             "`scripts/ship.sh`를 돌린다.",
-            "\"assets/logo.png\" · 글이 아님, 48213바이트",
+            "\"assets/logo.png\" · 내용을 보일 수 없음, 48213바이트",
+            "\"scripts/old.sh\" · 글이 아닌 바이트 1개",
+            "# caf\\xe9\nexec ./ship.sh",
             "\"scripts/ship.sh\" · 실행 파일",
             "cargo build --release\nscp target/release/x host:",
         ] {
@@ -114,6 +116,18 @@ fn cp12_gui_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
     // The button comes after all that the skill holds: scroll the panel to its end.
     ui.window.core_mut().wheel_xy(1370.0, 450.0, 0.0, -4000.0);
     ui.settle();
+    // Right above it, what they would not have seen.
+    let elements = ui.window.elements();
+    let unseen = elements.iter().rfind(|element| {
+        let text = element.text.as_deref().unwrap_or_default();
+        text.contains("내용을 보일 수 없는 파일 1개도 함께 켜집니다") && text.contains("logo.png")
+    });
+    let button = elements
+        .iter()
+        .find(|element| element.accessible_name.as_deref() == Some("\"deploy\" 켜기"));
+    let [_, top, _, height] = unseen.unwrap().rect;
+    let below = button.unwrap().rect[1] - (top + height);
+    assert!((0.0..16.0).contains(&below), "{below}");
     ui.click("button", "\"deploy\" 켜기");
     let yes = Ask::Skill(Text::new("deploy"), true);
     assert!(ui.sent().contains(&Command::Ask(yes)));
@@ -160,6 +174,7 @@ fn cp10_gui_file_of_a_skill_speaks_for_piecrust() {
         path: Text::new("notes.md"),
         runs: false,
         size: 9,
+        strange: 0,
         text: Some(forged),
     }];
     for size in [WIDE, SMALL] {

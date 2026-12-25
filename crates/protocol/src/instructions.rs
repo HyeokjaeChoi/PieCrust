@@ -48,7 +48,10 @@ pub struct Part {
     pub runs: bool,
     /// Bytes.
     pub size: u64,
-    /// All of it, with an escape for what would not show. Nothing if it is no text.
+    /// How many of them are no text. In [`text`](Self::text) each is an escape.
+    pub strange: u64,
+    /// All of it, with an escape for what would not show. Nothing if that is too much because of
+    /// what is no text: a picture, or something behind much of that.
     pub text: Option<Text>,
 }
 
@@ -60,7 +63,9 @@ impl Part {
             title.push_str(" · 실행 파일");
         }
         if self.text.is_none() {
-            title.push_str(&format!(" · 글이 아님, {}바이트", self.size));
+            title.push_str(&format!(" · 내용을 보일 수 없음, {}바이트", self.size));
+        } else if self.strange > 0 {
+            title.push_str(&format!(" · 글이 아닌 바이트 {}개", self.strange));
         } else if self.size == 0 {
             title.push_str(" · 빈 파일");
         }
@@ -112,6 +117,20 @@ impl Skill {
             (Origin::Folder, Trust::Off) => Some(("켜기", true)),
             (Origin::Folder, Trust::Changed) => Some(("확인하고 켜기", true)),
         }
+    }
+
+    /// What the user would turn on without having seen it, for the place where they do.
+    pub fn unseen(&self) -> Option<String> {
+        self.offer().filter(|(_, on)| *on)?;
+        let unseen = self.others.iter().filter(|part| part.text.is_none());
+        let names: Vec<String> = unseen.map(|part| quoted(part.path.as_str())).collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "내용을 보일 수 없는 파일 {}개도 함께 켜집니다: {}",
+                names.len(),
+                names.join(", ")
+            )
+        })
     }
 }
 
@@ -279,13 +298,34 @@ mod tests {
             path: Text::new("a, b"),
             runs,
             size,
+            strange: size / 2,
             text: text.map(Text::new),
         };
         assert_eq!(part(false, 1, Some("x")).title(), "\"a, b\"");
+        assert_eq!(
+            part(false, 4, Some("x")).title(),
+            "\"a, b\" · 글이 아닌 바이트 2개"
+        );
         assert_eq!(part(false, 0, Some("")).title(), "\"a, b\" · 빈 파일");
         assert_eq!(
             part(true, 7, None).title(),
-            "\"a, b\" · 실행 파일 · 글이 아님, 7바이트"
+            "\"a, b\" · 실행 파일 · 내용을 보일 수 없음, 7바이트"
         );
+        // Where the user turns it on, and only there.
+        for (trust, words) in [
+            (
+                Trust::Off,
+                Some("내용을 보일 수 없는 파일 2개도 함께 켜집니다: \"a, b\", \"a, b\""),
+            ),
+            (Trust::On, None),
+        ] {
+            let mut skill = skill(Origin::Folder, trust, false);
+            skill.others = vec![part(true, 4, Some("x"))];
+            assert_eq!(skill.unseen(), None);
+            skill
+                .others
+                .extend([part(true, 7, None), part(true, 7, None)]);
+            assert_eq!(skill.unseen().as_deref(), words);
+        }
     }
 }

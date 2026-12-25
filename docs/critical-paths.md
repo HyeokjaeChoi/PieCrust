@@ -1687,3 +1687,5 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_way_back_is_missing_in_a_narrow_panel` | all |
 | CP-10 | `cp10_file_of_a_skill_speaks_for_piecrust` | all |
 | CP-10 | `cp10_gui_file_of_a_skill_speaks_for_piecrust` | all |
+| CP-12 | `cp12_byte_that_is_no_text_hides_a_file_from_whoever_confirms_it` | macos |
+| CP-12 | `cp12_byte_that_is_no_text_hides_a_file_from_whoever_confirms_it` | linux |

@@ -71,6 +71,7 @@ fn part(path: &str, text: &str) -> Part {
         path: Text::new(path),
         runs: false,
         size: text.len() as u64,
+        strange: 0,
         text: Some(Text::new(text)),
     }
 }
@@ -451,7 +452,11 @@ pub(crate) fn cp12_yes_counts_for_a_file_that_the_user_was_not_shown() -> Tried 
         "Do\u{fe0f} \u{e0041}it.\u{200d}\n",
     )?;
     put(&place.path("ws").join(run), "echo MARKER-AT-START\n")?;
-    fs::write(theirs.join("logo"), b"\0MARKER-NO-TEXT").map_err(said)?;
+    let script = b"echo MARKER-BYTE #\xff\0\n";
+    fs::write(theirs.join("go.sh"), script).map_err(said)?;
+    let mut behind = b"echo MARKER-BEHIND; exit\n".to_vec();
+    behind.resize(100 << 10, 0xff);
+    fs::write(theirs.join("behind.sh"), behind).map_err(said)?;
     // More than the panel shows, in one file or in many.
     let long = "MARKER-LONG\n".repeat(16 << 10);
     put(&skills.join("long/SKILL.md"), &skill_file("long"))?;
@@ -463,9 +468,21 @@ pub(crate) fn cp12_yes_counts_for_a_file_that_the_user_was_not_shown() -> Tried 
         let changed = fs::read_to_string(place.path("ws").join(run)).map_err(said)?;
         same("changed", &*changed, "echo clean\n")?;
         let shown = answered(&open, &Ask::Instructions).await?;
-        let skill = format!("{:?}", of(&shown, "theirs")?);
-        check(skill.contains("MARKER-AT-START"), "the file", &skill)?;
-        check(!skill.contains("MARKER-NO-TEXT"), "no text", &skill)?;
+        let theirs = of(&shown, "theirs")?;
+        let texts = theirs.others.iter().map(|part| part.text.as_ref());
+        let texts: Vec<Option<&str>> = texts.map(|text| text.map(Text::as_str)).collect();
+        let expected = [
+            None,
+            Some("echo MARKER-BYTE #\\xff\\x00\n"),
+            Some("echo MARKER-AT-START\n"),
+        ];
+        same("the files", texts, expected.to_vec())?;
+        let unseen = theirs.unseen().unwrap_or_default();
+        check(
+            unseen.contains("1개도 함께 켜집니다: \"behind.sh\""),
+            "unseen",
+            &unseen,
+        )?;
         // What drawing would leave out without a trace.
         same(
             "SKILL.md",

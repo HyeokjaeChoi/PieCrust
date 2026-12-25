@@ -159,32 +159,66 @@ fn text(path: &Path) -> io::Result<String> {
 }
 
 fn skill(name: String, origin: Origin, parts: &[Part], given: bool, trust: Trust) -> Skill {
+    let mut text = Text::default();
+    let mut others = Vec::new();
     // The user knows their own. One of the workspace is read before it is confirmed.
-    let shown = origin == Origin::Folder;
-    let head = parts.iter().find(|part| part.path == HEAD);
-    let text = head.filter(|_| shown).and_then(text_of);
-    let others = parts.iter().filter(|part| shown && part.path != HEAD);
-    let others = others.map(|part| instructions::Part {
-        path: Text::new(&part.path),
-        runs: part.runs,
-        size: part.bytes.len() as u64,
-        text: text_of(part),
-    });
+    if origin == Origin::Folder {
+        let drawn: Vec<_> = parts.iter().map(drawn).collect();
+        // The files that are text have their place, all of them.
+        let mut all = length(&drawn);
+        for (part, (drawn, strange)) in parts.iter().zip(drawn) {
+            if part.path == HEAD {
+                text = drawn;
+                continue;
+            }
+            let with = all + drawn.as_str().len();
+            let fits = strange == 0 || with <= MOST_SHOWN;
+            if strange > 0 && fits {
+                all = with;
+            }
+            others.push(instructions::Part {
+                path: Text::new(&part.path),
+                runs: part.runs,
+                size: part.bytes.len() as u64,
+                strange,
+                text: fits.then_some(drawn),
+            });
+        }
+    }
     Skill {
         name: Text::new(&name),
         origin,
-        text: text.unwrap_or_default(),
-        others: others.collect(),
+        text,
+        others,
         hash: Text::new(&hash(parts)),
         given,
         trust,
     }
 }
 
-/// What the user is shown of a file, all of it. Nothing if it is no text.
-fn text_of(part: &Part) -> Option<Text> {
-    let text = std::str::from_utf8(&part.bytes).ok()?;
-    (!text.contains('\0')).then(|| Text::new(&revealed(text)))
+/// What the user is shown of a file, all of it, and how many of its bytes are no text. A shell
+/// goes past those and runs the rest, so they hide nothing: each is an escape.
+fn drawn(part: &Part) -> (Text, u64) {
+    let mut drawn = String::new();
+    let mut strange = 0;
+    for chunk in part.bytes.utf8_chunks() {
+        for (at, text) in chunk.valid().split('\0').enumerate() {
+            if at > 0 {
+                strange += 1;
+                drawn.push_str("\\x00");
+            }
+            drawn.push_str(&revealed(text));
+        }
+        strange += chunk.invalid().len() as u64;
+        drawn.extend(chunk.invalid().escape_ascii().map(char::from));
+    }
+    (Text::new(&drawn), strange)
+}
+
+/// Of the files that are text, as they are drawn.
+fn length(drawn: &[(Text, u64)]) -> usize {
+    let texts = drawn.iter().filter(|(_, strange)| *strange == 0);
+    texts.map(|(text, _)| text.as_str().len()).sum()
 }
 
 /// Of the names, what is in the files and whether they can be run. `parts` are sorted.
@@ -405,7 +439,7 @@ fn checked(parts: &mut [Part]) -> Result<(), Why> {
     if head.bytes.len() > MOST_TEXT {
         return Err(format!("{HEAD}가 64 KiB보다 커서 주지 않았습니다"));
     }
-    if text_of(head).is_none() {
+    if drawn(head).1 > 0 {
         return Err(format!("{HEAD}가 글이 아니라 주지 않았습니다"));
     }
     let all: usize = parts.iter().map(|part| part.bytes.len()).sum();
@@ -604,8 +638,8 @@ fn parts_of(skill: &Listing, states: Vec<Result<State, String>>) -> Result<Vec<P
         });
     }
     checked(&mut parts)?;
-    let shown = parts.iter().filter_map(text_of);
-    if shown.map(|text| text.as_str().len()).sum::<usize>() > MOST_SHOWN {
+    let drawn: Vec<_> = parts.iter().map(drawn).collect();
+    if length(&drawn) > MOST_SHOWN {
         return Err("글이 256 KiB보다 많아 다 보일 수 없으므로 켤 수 없습니다".to_owned());
     }
     Ok(parts)
@@ -973,11 +1007,67 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// The shell goes past a byte that is no text, and past NUL, and runs what is around it.
+    #[test]
+    fn cp12_byte_that_is_no_text_hides_a_file_from_whoever_confirms_it() {
+        let part = |path: &str, bytes: &[u8]| Part {
+            path: path.to_owned(),
+            runs: false,
+            bytes: bytes.to_vec(),
+        };
+        let mut behind = b"echo behind; exit\n".to_vec();
+        behind.resize(MOST_SHOWN / 4 + 100, 0xff);
+        let parts = [
+            part(HEAD, b"s"),
+            part("byte", b"echo byte #\xff\n"),
+            part("late", b"\xed\xa0\x80echo late\r\0\n"),
+            part("much", &behind),
+            part("nul", b"echo nul #\0\0\n"),
+        ];
+        let skill = skill("a".to_owned(), Origin::Folder, &parts, false, Trust::Off);
+        let shown = skill.others.iter();
+        let shown = shown.map(|part| (part.strange, part.text.as_ref().map(Text::as_str)));
+        let much = (behind.len() - 18) as u64;
+        assert_eq!(
+            shown.collect::<Vec<_>>(),
+            [
+                (1, Some("echo byte #\\xff\n")),
+                (4, Some("\\xed\\xa0\\x80echo late\\u{d}\\x00\n")),
+                (much, None),
+                (2, Some("echo nul #\\x00\\x00\n")),
+            ]
+        );
+        assert!(
+            skill
+                .unseen()
+                .unwrap()
+                .ends_with("1개도 함께 켜집니다: \"much\"")
+        );
+        // A little less of it is shown, if nothing else needs the room.
+        let less = [
+            part(HEAD, b"s"),
+            part("much", &behind[..MOST_SHOWN / 4 - 100]),
+        ];
+        let skill = super::skill("a".to_owned(), Origin::Folder, &less, false, Trust::Off);
+        let text = skill.others[0].text.as_ref().unwrap();
+        assert!(text.as_str().starts_with("echo behind; exit\n\\xff\\xff"));
+        // All files share the room.
+        let half = &behind[..MOST_SHOWN / 6];
+        let two = [part(HEAD, b"s"), part("one", half), part("two", half)];
+        let skill = super::skill("a".to_owned(), Origin::Folder, &two, false, Trust::Off);
+        assert!(
+            skill
+                .unseen()
+                .unwrap()
+                .ends_with("1개도 함께 켜집니다: \"two\"")
+        );
+    }
+
     /// A UI cuts the link at a message that is too long, and would ask for it again and again.
     #[test]
     fn cp09_skills_make_an_answer_that_no_ui_takes() {
-        // What becomes the longest JSON: each byte is drawn as six that JSON writes as seven.
-        let bytes = vec![1; MOST_SHOWN / "\\u{1}".len()];
+        // What becomes the longest JSON: each byte is drawn as it is, and JSON writes two.
+        let bytes = vec![b'"'; MOST_SHOWN - 1];
         let part = |path: &str, bytes: &[u8]| Part {
             path: path.to_owned(),
             runs: true,
@@ -991,9 +1081,9 @@ mod tests {
         };
         let answer = piecrust_protocol::Found::Instructions(Ok(Box::new(shown)));
         let length = piecrust_protocol::encode(&answer).unwrap().len();
-        let most = piecrust_protocol::MAX_TO_UI / 4;
+        let most = piecrust_protocol::MAX_TO_UI / 2;
         assert!(
-            (MOST_SKILLS * MOST_SHOWN..most).contains(&length),
+            (2 * MOST_SKILLS * (MOST_SHOWN - 1)..most).contains(&length),
             "{length}"
         );
     }
