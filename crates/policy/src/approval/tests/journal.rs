@@ -20,10 +20,10 @@ c5df2fe2fac95909 start\t1
 0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\t\
 0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\t32
 b4e5c82bfe6a8050 result\t1\t1\tsucceeded
-72ec5513c1aaff2d intent\t1\t2\tcommand\tin-empty\t/bin/echo\t\ta\\tb\\nc\\\\d
+4d48bbcfaa241741 intent\t1\t2\tcommand\tempty\t/bin/sh\t/bin/dash\t\ta b\\nc\\\\d
 18fadedb6a3e2931 intent\t1\t3\thost\tnew.example
 c5df2ce2fac953f0 start\t2
-73b9812088a43099 intent\t2\t1\tcommand\tin-workspace\t/bin/echo
+5b06c52fe2c878ae intent\t2\t1\tcommand\tworkspace\t/bin/echo\t/bin/echo
 27acb74f25d34f93 result\t2\t1\taborted
 ";
 
@@ -51,15 +51,28 @@ fn cp03_journal_of_an_earlier_build_is_read_differently() {
         process: 1,
         number: 2,
     };
-    let action = Action::HostCommand(HostCommand {
-        program: "/bin/echo".into(),
-        arguments: vec![String::new(), "a\tb\nc\\d".into()],
-        directory: Directory::Empty,
-    });
+    let fields = ["empty", "/bin/sh", "/bin/dash", "", "a b\nc\\d"];
+    let action = Action::HostCommand(HostCommand::from_fields(&fields).unwrap());
     assert_eq!(unknown(GOLDEN), [(second, action)]);
     let past = read(GOLDEN.as_bytes()).unwrap();
     assert_eq!(past.intact(), GOLDEN.len());
     assert_eq!(past.start(), "c5df2de2fac955a3 start\t3\n");
+    let last = RequestId {
+        process: 2,
+        number: 1,
+    };
+    for (stop, line) in [
+        (
+            Stop::Aborted,
+            "1c9ebc0898f1079a result\t2\t1\tcut-aborted\n",
+        ),
+        (
+            Stop::Abandoned,
+            "b16e0fb3d189ab65 result\t2\t1\tcut-abandoned\n",
+        ),
+    ] {
+        assert_eq!(result(last, Conclusion::Ran(Outcome::Cut(stop))), line);
+    }
 }
 
 #[test]
@@ -71,6 +84,8 @@ fn cp03_intent_without_a_result_is_carried_out_again_after_a_restart() {
         for conclusion in [
             ran(Outcome::Succeeded),
             ran(Outcome::Failed),
+            ran(Outcome::Cut(Stop::Aborted)),
+            ran(Outcome::Cut(Stop::Abandoned)),
             Conclusion::DidNotRun(Stop::Aborted),
             Conclusion::DidNotRun(Stop::Abandoned),
         ] {
@@ -216,10 +231,11 @@ fn cp03_unreadable_record_is_skipped() {
         &pushed(""),
         &pushed("032"),
         &pushed("32\t"),
-        "intent\t1\t1\tcommand\troot\t/bin/echo",
-        "intent\t1\t1\tcommand\tin-empty",
-        "intent\t1\t1\tcommand\tin-empty\t/bin/echo\ta\\",
-        "intent\t1\t1\tcommand\tin-empty\t/bin/echo\ta\\x",
+        "intent\t1\t1\tcommand\troot\t/bin/echo\t/bin/echo",
+        "intent\t1\t1\tcommand\tempty\t/bin/echo",
+        "intent\t1\t1\tcommand\tempty\t/bin/echo\t/bin/echo\ta\\",
+        "intent\t1\t1\tcommand\tempty\t/bin/echo\t/bin/echo\ta\\x",
+        "intent\t1\t1\tcommand\tempty\t/bin/echo\t/bin/echo\ta\\tb",
         "intent\t1\t1\thost\tNEW.example",
         "intent\t1\t1\thost\tnew.example\tx",
         "intent\t1\t1\thost\t127.0.0.1",
@@ -237,11 +253,15 @@ fn cp03_unreadable_record_is_skipped() {
 }
 
 fn text() -> impl Strategy<Value = String> {
-    prop_oneof![any::<String>(), "[\\\\tn\\t\\n ]{0,6}", Just(String::new()),]
+    prop_oneof![
+        "[ -~가-힣\\n]{0,40}",
+        "[\\\\tn\\n ]{0,6}",
+        Just(String::new()),
+    ]
 }
 
 fn any_action() -> impl Strategy<Value = Action> {
-    let directory = prop_oneof![Just(Directory::Workspace), Just(Directory::Empty)];
+    let directory = prop_oneof![Just("workspace"), Just("empty")];
     prop_oneof![
         (
             "[a-z]{1,9}/[a-z]{1,9}",
@@ -255,12 +275,10 @@ fn any_action() -> impl Strategy<Value = Action> {
                 let push = Push::from_fields([&repository, &branch, &old, &new, &bytes]);
                 push.map(Action::Push)
             }),
-        (text(), vec(text(), 0..4), directory).prop_map(|(program, arguments, directory)| {
-            Action::HostCommand(HostCommand {
-                program,
-                arguments,
-                directory,
-            })
+        ("[ -~]{1,20}", vec(text(), 0..4), directory).prop_map(|(program, given, directory)| {
+            let mut fields = vec![directory, "/bin/echo", &program];
+            fields.extend(given.iter().map(String::as_str));
+            Action::HostCommand(HostCommand::from_fields(&fields).unwrap())
         }),
         "[a-z]{1,8}\\.example".prop_map(|name| host(&name)),
     ]
@@ -272,6 +290,7 @@ fn sessions() -> impl Strategy<Value = Vec<Vec<(Action, Option<Conclusion>)>>> {
         Just(None),
         Just(Some(Conclusion::Ran(Outcome::Succeeded))),
         Just(Some(Conclusion::Ran(Outcome::Failed))),
+        Just(Some(Conclusion::Ran(Outcome::Cut(Stop::Aborted)))),
         Just(Some(Conclusion::DidNotRun(Stop::Aborted))),
         Just(Some(Conclusion::DidNotRun(Stop::Abandoned))),
     ];

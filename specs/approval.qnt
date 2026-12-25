@@ -19,8 +19,11 @@
 ///    답할 UI가 없으면 만료까지 기다린다. 승인된 뒤에는 만료되지 않는다.
 /// 4. 승인되면 먼저 의도를 디스크에 기록하고, 기록이 끝난 뒤에 한 번 수행한다.
 /// 5. 시작 전에 중단하거나, push와 호스트 명령에서 요청한 쪽이 떠나면 수행하지 않는다.
-///    시작한 뒤의 중단에는 "이미 시작했다"고 답하고, 그 답을 들은 쪽이 돌고 있는 명령을 끝낸다.
-///    끝난 요청의 중단에는 답하지 않는다.
+///    **돌고 있는 호스트 명령은 중단하거나 요청한 쪽이 떠나면 끝낸다.** 그렇게 끝난 명령은
+///    실패도 "알 수 없음"도 아니다. "도중에 끝냈다"고, 먼저 온 까닭과 함께 기록하고 알린다.
+///    끝내라는 말보다 먼저 끝난 명령의 결과는 그대로다. 다 끝났는지 확인하지 못하면 "결과 알 수
+///    없음"이다(7번). 나간 push는 되돌릴 수 없으므로 요청한 쪽이 떠나도 계속되고, 중단에는 "이미
+///    시작했다"고 답한다. 끝난 요청의 중단에는 답하지 않는다.
 /// 6. 도메인 질문은 연결이 아니라 host에 묶인다. 같은 host를 기다리는 연결은 질문 하나를 함께
 ///    쓰고, 연결이 끊겨도 질문은 남는다. 승인과 거부는 이 세션 프로세스가 끝날 때까지다.
 ///    만료되거나 중단된 host는 다시 물을 수 있다. 정책이 정한 host는 묻지 않는다.
@@ -36,6 +39,7 @@
 ///    적는다. 같은 것끼리만 적지 않는 까닭은 요청하는 쪽이 철자를 바꾸면 그만이기 때문이다.
 ///
 /// 여기 없는 것: 만료 시간의 길이, 돌고 있는 명령을 끝내는 방법, 화면의 모양, 요청 내용의 해석.
+/// 명령에는 시간 제한이 없다. "모든 요청이 끝난다"는 확인은 명령이 언젠가 끝난다고 가정한다.
 /// 2번의 1초와 2초, 키를 버리는 일은 UI가 지킨다. 아래 모델에는 시계가 없다.
 ///
 /// # How to read the rest
@@ -68,12 +72,13 @@ module approval {
   type Policy = Host -> Verdict
 
   type Answer = Approve | Deny
-  type Outcome = Succeeded | Failed
-  /// What the executor says. A push whose connection broke off may have gone either way.
-  type Report = Known(Outcome) | NotKnown
   type Stop =
     | Aborted
     | Abandoned             // the requester is gone
+  /// `Cut` is a host command that was ended before it was done, and nothing of it is left.
+  type Outcome = Succeeded | Failed | Cut(Stop)
+  /// What the executor says. A push whose connection broke off may have gone either way.
+  type Report = Known(Outcome) | NotKnown
   /// How a request ended.
   type Settlement =
     | Refused               // a UI said no
@@ -143,7 +148,8 @@ module approval {
     | RecordResult({ id: Id, conclusion: Conclusion })
     | Announce({ id: Id, settlement: Settlement })
     | CannotApprove({ ui: Ui, id: Id })  // the answer to an approval while writes fail
-    | AbortTooLate(Id)      // it has started. Whoever hears this ends a running command
+    | EndCommand({ id: Id, why: Stop })  // it runs. The first reason counts
+    | AbortTooLate(Id)      // it has started, and cannot be taken back
     | RepairRecording(int)  // find out when the disk can be written again
 
   // ---------------------------------------------------------- state machine
@@ -173,10 +179,13 @@ module approval {
     { manager: m, effects: Set(Announce({ id: id, settlement: s })) }
   pure def settle(m: Manager, id: Id, s: Settlement): Decision = m.forget(id).announce(id, s)
 
-  /// Ends a request that has not started. False alarms for later phases are the caller's.
+  /// Ends a request that has not started, or has the command ended that runs. A push that runs
+  /// is on its way.
   pure def stop(m: Manager, id: Id, why: Stop): Decision =
     if (m.isIn(id, Pending)) m.settle(id, Stopped(why))
     else if (m.isIn(id, RecordingIntent)) m.move(id, Closing(why)).announce(id, Stopped(why))
+    else if (m.isIn(id, Running) and m.requests.get(id).act == HostCommand)
+      ignore(m).also(EndCommand({ id: id, why: why }))
     else ignore(m)
 
   /// It ran or may have run, and nobody will know how it went.
@@ -256,7 +265,9 @@ module approval {
       | AbortRequested(id) =>
           if (not(m.isOpen(id))) ignore(m)
           else match m.requests.get(id).phase {
-            | Running => ignore(m).also(AbortTooLate(id))
+            | Running =>
+                if (m.requests.get(id).act == HostCommand) m.stop(id, Aborted)
+                else ignore(m).also(AbortTooLate(id))
             | RecordingResult(_) => ignore(m).also(AbortTooLate(id))
             | _ => m.stop(id, Aborted)
           }
@@ -297,9 +308,11 @@ module approval {
             | _ => ignore(m)
           }
       | ResultFailed(id) => breakRecording(
-          if (m.isIn(id, RecordingResult(Succeeded)) or m.isIn(id, RecordingResult(Failed)))
-            m.loseResult(id)
-          else ignore(m))
+          if (not(m.isOpen(id))) ignore(m)
+          else match m.requests.get(id).phase {
+            | RecordingResult(_) => m.loseResult(id)
+            | _ => ignore(m)
+          })
       | RecordingRepaired(number) =>
           ignore(if (number == m.failures) { ...m, recording: Working } else m)
     }
@@ -348,7 +361,8 @@ module approval {
   pure val ACTS: Set[Action] = Set(Push, HostCommand, Oversized,
     OpenHost("new.example"), OpenHost("allowed.example"), OpenHost("denied.example"))
 
-  pure val REPORTS: Set[Report] = Set(Known(Succeeded), Known(Failed), NotKnown)
+  pure val REPORTS: Set[Report] = Set(Known(Succeeded), Known(Failed), NotKnown,
+    Known(Cut(Aborted)), Known(Cut(Abandoned)))
 
   /// A question as a person saw it. `life` counts process starts.
   type Seen = { id: Id, act: Action, life: int }
@@ -363,6 +377,7 @@ module approval {
     | WaitsForAnother     // a submission was told to wait for a request that is not its own
     | EndsTwice
     | AbortUnanswered     // or told "too late" about a request that had not started
+    | LeavingIgnored      // the requester left, and its request or its command went on
   type Watch = {
     life: int,
     stored: int,
@@ -376,6 +391,7 @@ module approval {
     writes: Recording,     // whether the last failed write has been followed by a repair
     failures: int,         // failed writes of this process run
     closed: Id -> Why,     // must not start any more, or did start
+    said: Id -> Outcome,   // by the executor, until the record of it fails
     lost: Id -> Action,    // may have run, and no record says how it went
     unwritten: Set[Id],    // did not run, and the record of that failed
     stale: Set[Seen],      // on a screen when the process died
@@ -413,6 +429,7 @@ module approval {
   pure def reportsBack(e: Effect): bool = match e {
     | StartTimer(_) => true
     | Start(_) => true
+    | EndCommand(_) => true
     | RepairRecording(_) => true
     | _ => isWrite(e)
   }
@@ -475,18 +492,22 @@ module approval {
     })
   }
 
-  /// An abort of an open request stops it, or is told that it has started.
-  pure def noteAbort(w: Watch, event: Event, es: Set[Effect]): Watch = match event {
-    | AbortRequested(id) => {
-        val started = w.closed.keys().contains(id) and w.closed.get(id) == Started
-        val open = w.asked.keys().contains(id) and not(w.ended.keys().contains(id))
-        val right = if (not(open)) Set()
-          else if (started) Set(AbortTooLate(id))
-          else Set(Announce({ id: id, settlement: Stopped(Aborted) }))
-        val given = es.filter(e => match e { | Show(_) => false | _ => true })
-        w.blame(given != right, AbortUnanswered)
-      }
-    | _ => w
+  /// An abort of an open request stops it, ends the command that runs, or is told that it came
+  /// too late. A requester that leaves does the same, but nobody is there to be told, and a
+  /// question about a host stays. `commands` are the ones that run.
+  pure def noteStop(w: Watch, commands: Set[Id], event: Event, es: Set[Effect]): Watch = {
+    val given = es.filter(e => match e { | Show(_) => false | _ => true })
+    pure def right(id: Id, why: Stop, late: Set[Effect]): Set[Effect] =
+      if (not(w.asked.keys().contains(id)) or w.ended.keys().contains(id)) Set()
+      else if (commands.contains(id)) Set(EndCommand({ id: id, why: why }))
+      else if (w.closed.keys().contains(id) and w.closed.get(id) == Started) late
+      else Set(Announce({ id: id, settlement: Stopped(why) }))
+    match event {
+      | AbortRequested(id) => w.blame(given != right(id, Aborted, Set(AbortTooLate(id))), AbortUnanswered)
+      | RequesterGone(id) => w.blame(
+          given != (if (isHost(w.asked.get(id))) Set() else right(id, Abandoned, Set())), LeavingIgnored)
+      | _ => w
+    }
   }
 
   /// An approval of what is on this screen counts, or its UI is told that nothing can be
@@ -538,11 +559,12 @@ module approval {
       outstanding' = outstanding.exclude(done).union(d.effects.filter(reportsBack)).filter(e => match e {
         | StartTimer(id) => not(down.contains(id))
         | RepairRecording(number) => number == w.failures
+        | EndCommand(it) => outstanding.contains(e) or ordersTo(it.id) == Set()
         | _ => true
       }),
       doubtful' = unsure,
       disk' = j,
-      watch' = { ...w, stored: stored }.noteAbort(event, d.effects).noteApproval(event, d.effects)
+      watch' = { ...w, stored: stored }.noteStop(commands, event, d.effects).noteApproval(event, d.effects)
         .noteEffects(j, event, d.effects).noteEnds(d.effects).noteQuestion(oldestOpen(watch)),
     }
   }
@@ -567,6 +589,7 @@ module approval {
       writes: Working,
       failures: 0,
       closed: Map(),
+      said: Map(),
       lost: Map(),
       unwritten: Set(),
       stale: Set(),
@@ -630,6 +653,10 @@ module approval {
     outstanding.filter(e => match e { | RecordResult(r) => r.id == id | _ => false })
   def executionOf(id: Id): Set[Effect] =
     outstanding.filter(e => match e { | Start(s) => s.id == id | _ => false })
+  /// What the executor was told about the command that it runs. At most one.
+  def ordersTo(id: Id): Set[Effect] =
+    outstanding.filter(e => match e { | EndCommand(it) => it.id == id | _ => false })
+  def commands: Set[Id] = ids.filter(id => outstanding.contains(Start({ id: id, act: HostCommand })))
 
   action recordIntent(ids: Set[Id]): bool = {
     nondet id = ids.oneOf()
@@ -645,14 +672,25 @@ module approval {
       deliver(IntentFailed(id), done, disk, doubtful.union(done), writeFailed.close(id, IntentLost)),
     }
   }
+  /// Only a command that was told to end says that it was cut. It may have been done before.
   action finishAction(ids: Set[Id], reports: Set[Report]): bool = {
     nondet id = ids.oneOf()
     nondet report = reports.oneOf()
     val done = executionOf(id)
     all {
       done != Set(),
-      deliver(ActionFinished({ id: id, outcome: report }), done, disk, doubtful,
-        if (report == NotKnown) { ...watch, lost: watch.lost.put(id, watch.asked.get(id)) } else watch),
+      match report {
+        | Known(outcome) => match outcome {
+            | Cut(why) => ordersTo(id) == Set(EndCommand({ id: id, why: why }))
+            | _ => true
+          }
+        | NotKnown => true
+      },
+      deliver(ActionFinished({ id: id, outcome: report }), done.union(ordersTo(id)), disk, doubtful,
+        match report {
+          | Known(outcome) => { ...watch, said: watch.said.put(id, outcome) }
+          | NotKnown => { ...watch, lost: watch.lost.put(id, watch.asked.get(id)) }
+        }),
     }
   }
   action recordResult(ids: Set[Id]): bool = {
@@ -671,7 +709,11 @@ module approval {
     all {
       done != Set(),
       deliver(ResultFailed(id), done, disk, doubtful.union(done),
-        if (ran) { ...w, lost: w.lost.put(id, w.asked.get(id)) }
+        if (ran) {
+          ...w,
+          lost: w.lost.put(id, w.asked.get(id)),
+          said: w.said.keys().exclude(Set(id)).mapBy(other => w.said.get(other)),
+        }
         else { ...w, unwritten: w.unwritten.union(Set(id)) }),
     }
   }
@@ -710,6 +752,7 @@ module approval {
         writes: Working,
         failures: 0,
         closed: watch.asked.keys().union(watch.closed.keys()).mapBy(_ => BeforeRestart),
+        said: Map(),
         // Written out again rather than taken from `recover`.
         lost: found.keys().filter(id =>
             found.get(id).entry == IntentOnly and Set(Push, HostCommand).contains(found.get(id).act))
@@ -761,6 +804,8 @@ module approval {
   invariant startsOnce = not(watch.faults.contains(StartsClosed(Started)))
   /// 3. Refused, expired, or the requester is gone.
   invariant endedNeverStarts = not(watch.faults.contains(StartsClosed(EndedEarlier)))
+  /// A push on its way goes on, and so does a question about a host.
+  invariant leavingEndsTheRequest = not(watch.faults.contains(LeavingIgnored))
   invariant nothingFromBeforeRestartStarts = not(watch.faults.contains(StartsClosed(BeforeRestart)))
   /// 4.
   invariant confirmedAbortNeverStarts = not(watch.faults.contains(StartsClosed(AbortConfirmed)))
@@ -821,6 +866,21 @@ module approval {
         | DidNotRun(_) => not(started(id))
       }
   })
+  /// What is told and written about something that ran is what the executor said.
+  def saidIs(id: Id, outcome: Outcome): bool = watch.said.keys().contains(id) and watch.said.get(id) == outcome
+  invariant resultsAreTrue = and {
+    ids.forall(id => if (watch.ended.keys().contains(id)) match watch.ended.get(id) {
+      | Completed(outcome) => isHost(watch.asked.get(id)) or saidIs(id, outcome)
+      | _ => true
+    } else true),
+    ofThisRun.forall(id => match disk.get(id).entry {
+      | IntentOnly => true
+      | Concluded(c) => match c {
+          | Ran(outcome) => saidIs(id, outcome)
+          | DidNotRun(_) => true
+        }
+    }),
+  }
   /// An intent that stays alone belongs to something that started, or its end is on the way to
   /// the disk, or that write failed.
   invariant stoppedIsRecorded = ofThisRun.forall(id => disk.get(id).entry == IntentOnly implies or {
@@ -859,6 +919,8 @@ module approval {
   observation abortWinsAfterApproval = ids.exists(id =>
     watch.closed.keys().contains(id) and watch.closed.get(id) == AbortConfirmed and answerIs(id, Approve))
   observation approvalWinsOverAbort = ids.exists(id => manager.isIn(id, Running) and answerIs(id, Approve))
+  observation abortCutsACommand = someEnded(Completed(Cut(Aborted)))
+  observation leavingCutsACommand = someEnded(Completed(Cut(Abandoned)))
   observation unknownAfterCrash = watch.life > 1 and manager.unknown != Map()
   observation hostAllowed = manager.hosts.keys().contains("new.example") and manager.hosts.get("new.example") == Allowed
   observation twoWait = pending(manager).size() == 2

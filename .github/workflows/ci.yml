@@ -158,8 +158,9 @@ jobs:
         with:
           node-version: 24.22.1
       - run: corepack enable
-      - run: pnpm install --frozen-lockfile --prod
+      - run: pnpm install --frozen-lockfile --filter @piecrust/pi-extension
       - run: test "$(packages/pi-extension/node_modules/.bin/pi --version)" = 1.10.0
+      - run: pnpm --filter @piecrust/pi-extension run check
 
   # Each entry runs its share of the mutants; the script gets their number from here, so entries
   # can come and go. Each should stay under 20 minutes.

@@ -101,14 +101,14 @@ pub(super) async fn receive(shared: &Arc<Shared>, reader: CommandReader, mut bod
 
 /// Makes the next question wait, or says when this one may be asked. A client that leaves
 /// before its turn costs nobody else a turn.
-fn take_turn(shared: &Shared) -> Result<(), Instant> {
-    let next = shared.next_push.lock();
+pub(crate) fn take_turn(shared: &Shared) -> Result<(), Instant> {
+    let next = shared.next_question.lock();
     let mut next = next.unwrap_or_else(PoisonError::into_inner);
     let now = Instant::now();
     if *next > now {
         return Err(*next);
     }
-    *next = now + shared.limits.push_pause;
+    *next = now + shared.limits.question_pause;
     Ok(())
 }
 

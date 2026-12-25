@@ -68,6 +68,7 @@ pub mod approvals;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+pub mod host_command;
 #[cfg(target_os = "macos")]
 pub mod index;
 pub mod journal;
@@ -93,6 +94,7 @@ pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+pub use host_command::UserEnvironment;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
 pub use piecrust_proxy::{GitToken, Outside};
@@ -135,6 +137,8 @@ pub struct Start {
     /// outside may read more into it than bytes. `None` keeps nothing.
     pub record: Option<PathBuf>,
     pub programs: Programs,
+    /// What approved host commands get of the user's environment.
+    pub environment: UserEnvironment,
     /// Gives the user's key for the LLM API: [`llm_key`]. Only the proxy gets it.
     pub llm_key: LlmKey,
     /// Reads the user's token for GitHub, like [`git_token`]. Only the proxy calls it, for the

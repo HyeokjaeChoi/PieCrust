@@ -138,6 +138,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
         let token = github.map(|_| "github_pat_MARKER".to_owned());
         Ok(World {
             programs,
+            environment: piecrust_session::environment()?,
             llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
             outside: outside.into(),

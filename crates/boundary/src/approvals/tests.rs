@@ -2,13 +2,14 @@
 //! this driver. Only TLS and the names of the hosts are fakes.
 
 mod brought;
+mod commands;
 mod crash;
 mod hosts;
 mod uis;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Program, Output, Stdio};
@@ -23,10 +24,17 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::*;
+use crate::UserEnvironment;
 
 const TOKEN: &str = "github_pat_MARKER-OF-THE-GIT-TOKEN";
 const POLICY: &str = "git_repositories = ['github.com/owner/name']\ndomains = ['open.example']";
 const PUSH: [&str; 3] = ["push", "origin", "main"];
+/// How the programs of this system begin.
+const HERE: PathFlavor = if cfg!(target_os = "macos") {
+    PathFlavor::MacOs
+} else {
+    PathFlavor::Linux
+};
 /// Longer than anything here takes.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -213,6 +221,7 @@ async fn start(
         Arc::clone(&journal),
         policy,
         bring_out,
+        commands(directory),
         wait,
     );
     let (approvals, driver) = drive(state, hands, asked);
@@ -222,6 +231,36 @@ async fn start(
         approvals,
         journal,
     }
+}
+
+/// The host of a session whose own directory this is. The workspace and the user's programs lie
+/// beside it, and whatever would run a command only leaves a mark.
+fn commands(directory: &Path) -> Commands {
+    let at = |name: &str| {
+        let path = directory.join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::canonicalize(path).unwrap()
+    };
+    let (state, workspace) = (at("state"), at("ws"));
+    let helper = state.join("helper");
+    program(
+        &helper,
+        &format!("echo \"$@\" >> '{}'", state.join("ran").display()),
+    );
+    let path = std::env::join_paths([at("ws/bin"), at("bin")]).unwrap();
+    let environment = UserEnvironment {
+        path,
+        home: at("home"),
+        language: None,
+    };
+    let policy = Policy::parse(POLICY, HERE, |_| None).unwrap();
+    Commands::new(&policy, environment, helper, workspace, &[], state).unwrap()
+}
+
+/// A shell script that can be executed.
+fn program(path: &Path, script: &str) {
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 struct Git {

@@ -12,6 +12,7 @@
 //! | [`Approved`](Event::Approved) | takes the question off the screen, whoever answered. Its `Ended` follows |
 //! | [`Ended`](Event::Ended) | takes the question off the screen if it is still there, and says how it ended. `Refused` may be the answer of another UI |
 //! | [`TooLate`](Event::TooLate) | says that the abort did not stop this one: it goes on until its `Ended` |
+//! | [`Stopping`](Event::Stopping) | says that this host command is being ended, which may take 15 seconds. Its `Ended` follows |
 //! | [`NotCounted`](Event::NotCounted) | says that the approval did not count, because nothing can be recorded. The question stays |
 //! | [`CannotRecord`](Event::CannotRecord), [`Records`](Event::Records) | says that nothing can be approved now, and why, or that it works again |
 //! | [`Over`](Event::Over) | takes every question off the screen: nothing can be approved in this session any more |
@@ -43,6 +44,7 @@ pub enum Event {
         ending: Ending,
     },
     TooLate(RequestId),
+    Stopping(RequestId),
     NotCounted(RequestId),
     /// With the reason of the system.
     CannotRecord(String),
@@ -94,11 +96,26 @@ pub enum What {
     },
     /// Connections to this host for the rest of the session.
     Host(String),
-    /// From the journal of a later PieCrust. This one asks about no command.
+    /// One run of a program outside the sandbox.
     Command {
+        /// The path that was found, and under whose name it runs.
         program: String,
+        /// The file that runs, if the path leads to another one.
+        real: Option<String>,
+        /// Show each one apart from the others, with a mark where one goes on after a line
+        /// break. Empty ones and spaces at the ends have to be seen.
         arguments: Vec<String>,
+        directory: Directory,
     },
+}
+
+/// Where a host command runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Directory {
+    /// The root of the workspace.
+    Workspace,
+    /// An empty directory that is made for this one run, outside the sandbox.
+    Empty,
 }
 
 /// One line for a log or a stream. A question on a screen shows each field by itself.
@@ -119,7 +136,19 @@ impl fmt::Display for What {
                 )
             }
             Self::Host(host) => write!(f, "connections to {host}"),
-            Self::Command { program, arguments } => write!(f, "{program} {arguments:?}"),
+            Self::Command {
+                program,
+                real,
+                arguments,
+                directory,
+            } => {
+                let real = real.as_deref().unwrap_or(program);
+                let directory = match directory {
+                    Directory::Workspace => "the workspace",
+                    Directory::Empty => "an empty directory",
+                };
+                write!(f, "{program} ({real}) {arguments:?} in {directory}")
+            }
         }
     }
 }
@@ -137,6 +166,11 @@ pub enum Ending {
     Done,
     /// It ran and did not succeed. What the other side gave as the reason.
     Failed(String),
+    /// A host command that was ended while it ran because the work was stopped. Nothing of it is
+    /// left.
+    AbortedRunning,
+    /// The same because whoever asked is gone.
+    LeftRunning,
     /// It ran or may have run. It is never done again by itself.
     Unknown,
 }

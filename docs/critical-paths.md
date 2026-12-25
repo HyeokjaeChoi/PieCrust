@@ -23,7 +23,7 @@
 | CP-11 | 같은 기록을 재생하면 두 UI가 승인의 모든 필드를 실제로 그리고 같은 명령을 보낸다. 한 세션의 세션 프로세스는 하나다. UI가 둘이면 먼저 온 유효한 답만 효력이 있고 둘 다 같은 결과를 보인다. 다시 붙은 UI의 상태는 계속 붙어 있던 UI와 같다. 재시작 전의 답은 새 요청에 효력이 없다 | UI마다 다른 진실, 이중 답 | TUI buffer와 GUI 접근성 트리에서 필드마다 확인. client 둘을 붙이는 component 테스트. 잠금 테스트 | 임의 시점에 끊는 property, 두 답의 경합을 Quint로 | M2a 연결과 잠금, M3 두 답, M5 두 UI |
 | CP-12 | 한 사이클이 UI마다 끝까지 돈다 | 제품을 쓸 수 없다 | 실제 바이너리와 pi, 가짜 모델 서버와 git 서버 e2e | 예약된 실제 모델 시험 | M2b 대화, M3 TUI 승인, M5 GUI |
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
-| CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. 뿌리에서 호스트의 git을 부르는 `gh` 같은 이름은 거부한다. 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
+| CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -31,7 +31,7 @@ CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남�
 
 `scripts/check-repo-rules.sh tests`가 아래 표를 `cargo nextest list`와 비교한다. 이름이 하나라도 없으면 `gate.sh check`, `gate.sh full`, CI가 실패한다. 셋째 칸은 그 테스트가 있어야 하는 OS이고 `all`, `macos`, `linux`, `windows` 중 하나다. 읽을 수 없는 줄도 실패다. 마일스톤이 새 CP를 필수로 만들면 같은 PR에서 줄을 더한다.
 
-M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인자로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
+M1a에서 필수인 것은 CP-07의 판정 부분뿐이다. 파일 열기는 M1b, 승인된 도메인은 M3에 더한다. 이름은 막으려는 실패를 적는다. 경로 규칙은 OS를 인수로 받는 순수 함수라 세 OS의 규칙을 모든 OS에서 돌린다.
 
 M1b에서 CP-09 전부와 CP-10의 변환 부분을 더한다. CP-10의 나머지, 곧 그린 화면과 시험 서버의 접속 수는 M2b에 더한다. `core`의 CP-08 줄은 중단 뒤에 늦게 시작되는 실행을 다시 중단시키는 상태 전이만 본다. 프로세스가 실제로 끝나는지는 샌드박스와 세션의 테스트가 본다. `cp09_real_pi_`로 시작하는 것은 설치된 pi를 띄우는 계약 테스트다. pi가 없으면 건너뛰지 않고 실패한다. Windows는 M4에 더한다.
 M1b부터 CP-06의 LLM 부분과 CP-07의 `CONNECT` 부분이 필수다. LLM 요청의 판정은 `policy::llm`의 순수 함수이고, proxy의 테스트는 loopback socket과 가짜 서버만 쓰므로 모든 OS에서 돌린다. tunnel의 첫 TLS 메시지가 확인한 host를 부르는지는 `policy::tls`의 순수 함수가 정하고, 실제 도구가 보낸 hello로도 시험한다. 파일 descriptor가 떨어진 listener의 테스트는 자기를 낮은 한도로 다시 띄우므로 macOS와 Linux에만 있다.
@@ -47,6 +47,7 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 M3의 `policy::git`과 `policy::push`가 더한 것은 git의 요청과 GitHub의 답에서 정해지는 부분이다. 화면의 값과 새로 쓴 요청의 일치(CP-01), 묻지 않고 거부하는 push(CP-02), 답에서 읽는 결과와 같은 push를 두 번 보냈을 때(CP-03), 자격 증명으로 읽을 수 있는 저장소와 object(CP-06)를 본다. `crates/policy/tests/push`는 순수 함수라 모든 OS에서 돌고, git 2.54.0의 client와 서버가 주고받은 것을 기록해 두고 비교한다. `crates/testkit/tests/real_git`은 설치된 git의 client와 `git http-backend`를 같은 판정에 물려 본다. GitHub에는 접속하지 않고, Windows는 M4에 더한다. 승인 상태기계와 proxy를 거친 전달은 여기 없다. 그 줄은 각각을 만드는 PR이 더한다.
 M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `boundary::journal`이 정하는 부분이다. 저장된 `Action`과 수행하라고 내보낸 `Action`이 같은지(CP-01), 승인과 디스크의 의도 기록 없이 수행하라고 하지 않는지(CP-02), 죽은 뒤 다시 하지 않는지(CP-03), 중단과 승인의 경합(CP-08), 두 UI의 답과 재시작 전의 답(CP-11), 질문이 바뀌었을 때 화면에 적을 것과 승인을 받지 않는 시간의 값(CP-13)이다. 세션 프로세스를 실제로 죽이는 줄은 `cp03_action_runs_again_`과 `cp03_killed_process_`이고, 수행은 파일에 한 줄을 적는 가짜다. 실제 push와 호스트 명령, 화면에 그린 필드, 만료 시계, UI 연결, 그 시간 동안 누른 키를 버리는 일(CP-13)은 그것을 만드는 PR이 더한다. 기록 쓰기가 도중에 실패하는 줄은 파일 크기 제한을 쓰므로 Windows에는 없다.
 M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분이다. `proxy`의 테스트는 요청 하나하나를 본다. 기다리는 push가 LLM 요청을 막지 않는지, 저장한 pack의 상한과 수명, 침묵하거나 끝없이 말하는 상대, 물어보기 전에 열리는 host다. `boundary::approvals`의 테스트는 순서를 본다. 진짜 git client와 `git http-backend` 사이에 실제 proxy, 실제 승인 기록, 실제 상태기계를 두고, TLS와 host 이름만 가짜다. 의도 기록, 전송, 결과 기록, 알림의 순서(CP-02), 다섯 시점에서 죽인 세션 프로세스와 그다음 프로세스(CP-03), 승인 앞뒤에 떠난 client와 중단(CP-02, CP-03), 꽉 찬 디스크(CP-02), 표식 token(CP-06), host 질문(CP-07), 늦거나 읽지 않는 UI(CP-11)를 본다. git과 프로세스 그룹을 쓰므로 Windows는 M4에 더한다.
+M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS에만 있고 Linux와 Windows는 M4에 더한다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -257,6 +258,7 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-04 | `cp04_session_process_leaves_a_core_dump_or_keeps_loader_variables` | macos |
 | CP-04 | `cp04_program_inside_gets_the_raised_descriptor_limit` | macos |
 | CP-04 | `cp04_descriptor_without_a_mark_is_inherited` | macos |
+| CP-04 | `cp04_descriptor_that_a_library_opened_is_inherited` | macos |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | linux |
 | CP-05 | `cp05_session_starts_where_no_sandbox_exists` | windows |
 | CP-07 | `cp07_name_a_real_file_system_equates_reaches_denied_path` | all |
@@ -612,8 +614,8 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-11 | `cp11_ui_that_does_not_read_holds_up_the_others` | linux |
 | CP-13 | `cp13_question_takes_the_place_of_another_one_without_a_word` | macos |
 | CP-13 | `cp13_question_takes_the_place_of_another_one_without_a_word` | linux |
-| CP-10 | `cp10_command_from_the_journal_disguises_itself` | macos |
-| CP-10 | `cp10_command_from_the_journal_disguises_itself` | linux |
+| CP-03 | `cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back` | macos |
+| CP-03 | `cp03_unknown_command_of_a_session_that_does_not_start_is_kept_back` | linux |
 | CP-02 | `cp02_push_without_anybody_to_ask_is_sent_or_waits` | macos |
 | CP-03 | `cp03_session_starts_without_knowing_what_was_done` | macos |
 | CP-06 | `cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token` | macos |
@@ -664,3 +666,66 @@ M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분
 | CP-11 | `cp11_ui_that_was_cut_goes_on_with_an_old_state` | macos |
 | CP-11 | `cp11_silent_uis_keep_the_user_out` | macos |
 | CP-11 | `cp11_session_is_started_again_unasked` | macos |
+| CP-14 | `cp14_request_that_is_not_understood_is_asked_about` | all |
+| CP-14 | `cp14_request_without_a_bound_is_read` | all |
+| CP-14 | `cp14_program_is_named_by_a_path_or_a_line_for_a_shell` | all |
+| CP-14 | `cp14_git_of_the_host_runs_in_the_workspace` | all |
+| CP-01 | `cp01_argument_that_a_screen_would_change_is_asked_about` | all |
+| CP-14 | `cp14_path_directory_that_the_sandbox_decides_is_searched` | all |
+| CP-14 | `cp14_program_is_found_somewhere_else_than_a_shell_finds_it` | all |
+| CP-14 | `cp14_program_that_the_sandbox_can_exchange_is_run` | all |
+| CP-14 | `cp14_script_runs_with_an_interpreter_that_the_sandbox_wrote` | all |
+| CP-14 | `cp14_file_is_run_by_a_shell_that_nobody_judged` | all |
+| CP-14 | `cp14_argument_leads_out_of_the_workspace_unseen` | all |
+| CP-02 | `cp02_question_is_longer_than_any_screen_takes` | all |
+| CP-14 | `cp14_program_that_runs_code_of_the_workspace_looks_harmless` | all |
+| CP-06 | `cp06_refusal_tells_the_sandbox_where_things_are_on_the_host` | all |
+| CP-14 | `cp14_output_is_taken_for_a_part_of_the_answer` | all |
+| CP-14 | `cp14_tool_and_policy_speak_differently` | all |
+| CP-01 | `cp01_restored_command_differs_from_the_stored_one_or_holds_what_no_screen_shows` | all |
+| CP-14 | `cp14_argument_arrives_changed` | all |
+| CP-14 | `cp14_place_of_the_sandbox_is_on_the_way_to_the_program` | all |
+| CP-02 | `cp02_command_without_the_token_is_asked_about` | all |
+| CP-14 | `cp14_command_that_is_refused_is_asked_about` | all |
+| CP-02 | `cp02_waiting_command_is_given_up_by_its_client` | all |
+| CP-02 | `cp02_client_leaves_and_nobody_hears_of_it` | all |
+| CP-03 | `cp03_lost_command_is_told_as_done_or_not_run` | all |
+| CP-02 | `cp02_waiting_commands_keep_pi_from_its_model` | all |
+| CP-02 | `cp02_inside_floods_the_user_with_commands` | all |
+| CP-14 | `cp14_question_does_not_show_what_would_run` | macos |
+| CP-14 | `cp14_question_does_not_show_what_would_run` | linux |
+| CP-14 | `cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs` | macos |
+| CP-14 | `cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs` | linux |
+| CP-14 | `cp14_link_in_an_argument_is_followed_to_another_end` | macos |
+| CP-14 | `cp14_link_in_an_argument_is_followed_to_another_end` | linux |
+| CP-14 | `cp14_command_that_cannot_run_is_asked_about` | macos |
+| CP-14 | `cp14_command_that_cannot_run_is_asked_about` | linux |
+| CP-14 | `cp14_program_that_a_shell_would_not_run_is_found` | macos |
+| CP-14 | `cp14_program_that_a_shell_would_not_run_is_found` | linux |
+| CP-01 | `cp01_command_that_changed_after_the_question_runs` | macos |
+| CP-01 | `cp01_command_that_changed_after_the_question_runs` | linux |
+| CP-01 | `cp01_argument_that_leads_elsewhere_than_the_question_said_is_used` | macos |
+| CP-01 | `cp01_argument_that_leads_elsewhere_than_the_question_said_is_used` | linux |
+| CP-08 | `cp08_command_starts_after_it_was_stopped` | macos |
+| CP-08 | `cp08_command_starts_after_it_was_stopped` | linux |
+| CP-02 | `cp02_command_is_asked_about_after_the_abort` | macos |
+| CP-02 | `cp02_command_is_asked_about_after_the_abort` | linux |
+| CP-03 | `cp03_command_without_a_known_end_is_told_as_done_or_failed` | macos |
+| CP-14 | `cp14_argument_arrives_changed_at_the_program` | macos |
+| CP-01 | `cp01_program_runs_under_another_name_or_in_another_directory` | macos |
+| CP-14 | `cp14_environment_holds_more_than_what_was_given` | macos |
+| CP-14 | `cp14_program_has_input_or_a_terminal_or_a_file_of_the_session_process` | macos |
+| CP-14 | `cp14_output_has_no_end` | macos |
+| CP-14 | `cp14_way_a_program_ended_is_lost` | macos |
+| CP-08 | `cp08_stopped_command_leaves_a_process_behind` | macos |
+| CP-08 | `cp08_program_that_is_done_leaves_a_process_behind` | macos |
+| CP-08 | `cp08_command_outlives_a_killed_session_process` | macos |
+| CP-03 | `cp03_command_without_its_watcher_counts_as_done` | macos |
+| CP-08 | `cp08_detached_process_holds_up_the_report` | macos |
+| CP-03 | `cp03_command_of_a_killed_session_process_runs_on_or_runs_again` | macos |
+| CP-04 | `cp04_command_runs_code_from_the_workspace_through_git` | macos |
+| CP-08 | `cp08_command_outlives_an_abort_or_whoever_asked_for_it` | macos |
+| CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | macos |
+| CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | macos |
+| CP-14 | `cp14_empty_directory_lies_beside_the_policy` | macos |
+| CP-14 | `cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen` | macos |

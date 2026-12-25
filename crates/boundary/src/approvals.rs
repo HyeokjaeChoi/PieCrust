@@ -17,9 +17,14 @@
 //!
 //! # The end of a session
 //!
-//! [`Approvals::abort`] for "stop": when it returns, nothing that waited can start any more.
-//! Dropping the [`Driver`] ends everything at once, also a push that is on its way. That one is
-//! unknown to the next session process. So does a panic in the work for a request.
+//! [`Approvals::abort`] for "stop": when it returns, nothing that waited can start any more, and
+//! an approved host command that has not started yet does not start.
+//! Dropping the [`Driver`] ends everything at once, also a push that is on its way and a host
+//! command that runs. Those are unknown to the next session process. So does a panic in the work
+//! for a request.
+//!
+//! A host command that runs is ended with all its processes when the work is stopped, and when
+//! whoever asked for it is gone. Nothing else ends it: there is no time limit.
 //!
 //! # What still gets through
 //!
@@ -28,6 +33,7 @@
 //!   to begin at some moment.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Display;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,8 +45,9 @@ use piecrust_policy::approval::{self as rules, Action, Effect, Reply, Settlement
 use piecrust_policy::display::DisplayText;
 use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
+use piecrust_policy::host_command::{self, HostCommand, Refusal, WayOut};
 use piecrust_policy::push::Outcome;
-use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request};
+use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request, Requester};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
@@ -49,10 +56,13 @@ use tokio::time::{Instant, sleep_until};
 #[cfg(unix)]
 mod tests;
 
+use crate::host_command::{Commands, Ended, UNKNOWN};
 use crate::journal::{Journal, OpenError};
 
 use piecrust_protocol::SessionId;
-pub use piecrust_protocol::approval::{Answer, Ending, Event, Question, RequestId, What};
+pub use piecrust_protocol::approval::{
+    Answer, Directory, Ending, Event, Question, RequestId, What,
+};
 
 /// Brings the commits of the session into the user's repository, and says whether this one is there
 /// then. It is called before each push is asked about, on a thread of its own: the user can look
@@ -82,6 +92,12 @@ const MAY_DROP: &str = "기존 commit이 사라질 수 있습니다.";
 const NOT_BROUGHT: &str =
     "이 commit은 사용자의 저장소에 없어서, 승인하기 전에 `git log`나 `git diff`로 볼 수 없습니다.";
 const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
+
+/// The first for a program that runs what it finds in files. The others are for every command.
+const RUNS_CODE: &str = "빌드 도구나 스크립트 실행기입니다. 에이전트가 쓴 워크스페이스의 코드가 당신 계정의 모든 권한으로 실행될 수 있습니다.";
+const OUTSIDE: &str = "샌드박스 밖에서 당신 계정의 모든 권한으로 실행되고, 출력은 에이전트와 LLM 제공자에게 전달됩니다.";
+const FILES: &str = "워크스페이스의 파일은 에이전트가 썼을 수 있고, 파일 이름이 워크스페이스 밖의 파일로 이어질 수도 있습니다.";
+const ENDS: &str = "시간 제한은 없고, 작업을 중지하면 멈춥니다. 끝나면 남은 프로세스도 끝내지만, 스스로 분리된 프로세스는 남을 수 있습니다.";
 
 /// The approvals of one session. Every clone may do the same.
 #[derive(Debug, Clone)]
@@ -136,6 +152,7 @@ impl Approvals {
         policy: Arc<Mutex<Policy>>,
         questions: mpsc::Receiver<Request>,
         bring_out: BringOut,
+        commands: Commands,
         wait: Duration,
     ) -> Result<(Self, Driver), OpenError> {
         let (journal, state) = match policy.lock() {
@@ -143,7 +160,7 @@ impl Approvals {
             Err(_) => return Err(io::Error::other("the policy is lost").into()),
         };
         let journal = Arc::new(Mutex::new(journal));
-        let hands = Hands::new(session, journal, policy, bring_out, wait);
+        let hands = Hands::new(session, journal, policy, bring_out, commands, wait);
         Ok(drive(state, hands, questions))
     }
 
@@ -175,7 +192,7 @@ impl Approvals {
     }
 
     /// Ends every request that has not started. When this returns, none of them can start any
-    /// more, and those that run have had their [`Event::TooLate`].
+    /// more, and those that run have had their [`Event::TooLate`] or [`Event::Stopping`].
     pub async fn abort(&self) {
         let (done, is_done) = oneshot::channel();
         // Without a driver nothing starts either.
@@ -245,6 +262,15 @@ enum Report {
         number: u64,
         has_it: bool,
     },
+    /// The disk was asked about a command.
+    Looked {
+        number: u64,
+        found: Result<HostCommand, Refusal>,
+    },
+    Ran {
+        id: rules::RequestId,
+        ended: Ended,
+    },
     Sent {
         id: rules::RequestId,
         outcome: Outcome,
@@ -267,6 +293,15 @@ enum Waiting {
         result: Option<(Outcome, Vec<u8>)>,
     },
     Host(Host, Vec<HostQuestion>),
+    Command {
+        /// Until it starts.
+        request: Option<host_command::Request>,
+        requester: Requester,
+        /// While it runs. A word on it ends the command, and so does letting go of it.
+        running: Option<oneshot::Sender<Stop>>,
+        /// Once it has ended, and until that is on the disk.
+        result: Option<Ended>,
+    },
 }
 
 struct Open {
@@ -284,12 +319,13 @@ struct Hands {
     journal: Arc<Mutex<Journal>>,
     policy: Arc<Mutex<Policy>>,
     bring_out: BringOut,
+    commands: Arc<Commands>,
     wait: Duration,
-    /// Pushes that nobody is asked about yet, because their commits are on the way out. The proxy
-    /// lets a few in at a time.
-    bringing: BTreeMap<u64, Box<HeldPush>>,
+    /// Pushes and commands that nobody is asked about yet, because their commits are on the way
+    /// out or the program is being looked up. The proxy lets a few in at a time.
+    preparing: BTreeMap<u64, Request>,
     /// The number of the last one.
-    brought: u64,
+    prepared: u64,
     /// The request that is being submitted in this very step, and whether the user can look at it.
     asking: Option<(Request, bool)>,
     open: BTreeMap<rules::RequestId, Open>,
@@ -338,8 +374,8 @@ async fn run(
                     while let Ok(question) = questions.try_recv() {
                         refuse(question, STOPPED);
                     }
-                    for (_, held) in std::mem::take(&mut hands.bringing) {
-                        refuse(Request::Push(held), STOPPED);
+                    for (_, question) in std::mem::take(&mut hands.preparing) {
+                        refuse(question, STOPPED);
                     }
                     let ids: Vec<rules::RequestId> = hands.open.keys().copied().collect();
                     for id in ids {
@@ -350,12 +386,9 @@ async fn run(
                     continue;
                 }
             },
-            Some(question) = questions.recv() => match question {
-                Request::Push(held) => {
-                    hands.bring(held);
-                    continue;
-                }
-                Request::Host(_) => hands.submit(question, true),
+            Some(question) = questions.recv() => match hands.prepare(question) {
+                Some(event) => event,
+                None => continue,
             },
             Some(report) = hands.tasks.join_next() => match report {
                 Ok(report) => match hands.take(report) {
@@ -397,6 +430,7 @@ impl Hands {
         journal: Arc<Mutex<Journal>>,
         policy: Arc<Mutex<Policy>>,
         bring_out: BringOut,
+        commands: Commands,
         wait: Duration,
     ) -> Self {
         Self {
@@ -404,9 +438,10 @@ impl Hands {
             journal,
             policy,
             bring_out,
+            commands: Arc::new(commands),
             wait,
-            bringing: BTreeMap::new(),
-            brought: 0,
+            preparing: BTreeMap::new(),
+            prepared: 0,
             asking: None,
             open: BTreeMap::new(),
             uis: BTreeMap::new(),
@@ -444,29 +479,40 @@ impl Hands {
         rules::Event::UiAttached(ui)
     }
 
-    /// Brings the commits out first. The push is submitted when that has been tried.
-    fn bring(&mut self, held: Box<HeldPush>) {
-        self.brought += 1;
-        let number = self.brought;
-        let (bring_out, commit) = (
-            Arc::clone(&self.bring_out),
-            held.push().new_id().to_string(),
-        );
-        self.bringing.insert(number, held);
-        self.tasks.spawn(async move {
-            let has_it = spawn_blocking(move || bring_out(&commit)).await;
-            Report::Brought {
-                number,
-                has_it: has_it.unwrap_or_default(),
+    /// Looks at what a question is about before anyone is asked. `None` if that takes a while: a
+    /// report of it comes later.
+    fn prepare(&mut self, question: Request) -> Option<rules::Event> {
+        self.prepared += 1;
+        let number = self.prepared;
+        match &question {
+            Request::Host(host) => {
+                let action = Action::OpenHost(host.host().clone());
+                return Some(self.submit(question, action, true));
             }
-        });
+            Request::Push(held) => {
+                let commit = held.push().new_id().to_string();
+                let bring_out = Arc::clone(&self.bring_out);
+                self.tasks.spawn(async move {
+                    let has_it = spawn_blocking(move || bring_out(&commit)).await;
+                    Report::Brought {
+                        number,
+                        has_it: has_it.unwrap_or_default(),
+                    }
+                });
+            }
+            Request::Command(command) => {
+                let (commands, request) = (Arc::clone(&self.commands), command.request().clone());
+                self.tasks.spawn_blocking(move || Report::Looked {
+                    number,
+                    found: commands.find(&request),
+                });
+            }
+        }
+        self.preparing.insert(number, question);
+        None
     }
 
-    fn submit(&mut self, question: Request, has_it: bool) -> rules::Event {
-        let action = match &question {
-            Request::Push(held) => Action::Push(held.push().clone()),
-            Request::Host(question) => Action::OpenHost(question.host().clone()),
-        };
+    fn submit(&mut self, question: Request, action: Action, has_it: bool) -> rules::Event {
         self.asking = Some((question, has_it));
         rules::Event::Submitted(action)
     }
@@ -480,10 +526,39 @@ impl Hands {
                 }
                 Some(event)
             }
-            // `None` after an abort.
+            // Nothing is there after an abort.
             Report::Brought { number, has_it } => {
-                let held = self.bringing.remove(&number)?;
-                Some(self.submit(Request::Push(held), has_it))
+                let Request::Push(held) = self.preparing.remove(&number)? else {
+                    return None;
+                };
+                let action = Action::Push(held.push().clone());
+                Some(self.submit(Request::Push(held), action, has_it))
+            }
+            Report::Looked { number, found } => {
+                let Request::Command(question) = self.preparing.remove(&number)? else {
+                    return None;
+                };
+                match found {
+                    Ok(command) => {
+                        let action = Action::HostCommand(command);
+                        Some(self.submit(Request::Command(question), action, true))
+                    }
+                    Err(refusal) => {
+                        not_run(&question.requester(), &refusal);
+                        None
+                    }
+                }
+            }
+            Report::Ran { id, ended } => {
+                let outcome = ended.outcome;
+                if let Some(Waiting::Command {
+                    running, result, ..
+                }) = self.waiting(id)
+                {
+                    *running = None;
+                    *result = Some(ended);
+                }
+                Some(rules::Event::ActionFinished { id, outcome })
             }
             Report::Sent {
                 id,
@@ -571,7 +646,7 @@ impl Hands {
                 let id = approved.id();
                 let held = match self.waiting(id) {
                     Some(Waiting::Push { held, .. }) => held.take(),
-                    Some(Waiting::Host(..)) | None => None,
+                    Some(Waiting::Host(..) | Waiting::Command { .. }) | None => None,
                 };
                 let Some(held) = held else {
                     // Never the case. Nothing was sent.
@@ -588,10 +663,27 @@ impl Hands {
                 });
             }
             Effect::StartHostCommand(approved) => {
-                // Nobody can ask for one yet, and none runs.
-                let (id, _) = approved.into_parts();
-                let outcome = Some(rules::Outcome::Failed);
-                events.push_back(rules::Event::ActionFinished { id, outcome });
+                let id = approved.id();
+                let (stop, stopped) = oneshot::channel();
+                let request = match self.waiting(id) {
+                    Some(Waiting::Command {
+                        request, running, ..
+                    }) => {
+                        *running = Some(stop);
+                        request.take()
+                    }
+                    Some(Waiting::Host(..) | Waiting::Push { .. }) | None => None,
+                };
+                let Some(request) = request else {
+                    // Never the case. Nothing ran.
+                    let outcome = Some(rules::Outcome::Failed);
+                    return events.push_back(rules::Event::ActionFinished { id, outcome });
+                };
+                let commands = Arc::clone(&self.commands);
+                self.tasks.spawn(async move {
+                    let ended = commands.carry_out(approved, request, stopped).await;
+                    Report::Ran { id, ended }
+                });
             }
             Effect::AllowHost(approved) => {
                 // If the policy is lost, the proxy opens nothing any more.
@@ -601,6 +693,7 @@ impl Hands {
             }
             Effect::Announce { id, settlement } => self.settle(id, settlement),
             Effect::CannotApprove { ui, id } => self.tell(ui, Event::NotCounted(self.sent(id))),
+            Effect::EndCommand { id, why } => self.end_command(id, why),
             Effect::AbortTooLate(id) => self.tell_all(&Event::TooLate(self.sent(id))),
             Effect::RepairRecording(number) => self.repair(number, Duration::ZERO),
         }
@@ -656,6 +749,26 @@ impl Hands {
                     questions.push(question);
                 }
             }
+            (Reply::Waiting(id), Request::Command(question)) => {
+                let requester = question.requester();
+                let waiting = Waiting::Command {
+                    request: Some(question.request().clone()),
+                    requester: requester.clone(),
+                    running: None,
+                    result: None,
+                };
+                let open = Open {
+                    waiting,
+                    has_it,
+                    approved: false,
+                    watches: Vec::new(),
+                };
+                self.open.insert(id, open);
+                self.watch(id, async move {
+                    requester.gone().await;
+                    rules::Event::RequesterGone(id)
+                });
+            }
             (Reply::HostAllowed, Request::Host(question)) => question.answer(Ok(())),
             (Reply::HostAllowed | Reply::HostDenied, request) => refuse(request, REFUSED),
             (Reply::QueueFull, request) => refuse(request, QUEUE_FULL),
@@ -706,6 +819,17 @@ impl Hands {
                     question.answer(if ran { Ok(()) } else { Err(reason) });
                 }
             }
+            Some(Waiting::Command {
+                requester, result, ..
+            }) => match result {
+                Some(ended) => {
+                    let failed = settlement != Settlement::Completed(rules::Outcome::Succeeded);
+                    requester.tell(failed, &ended.report);
+                    failure = ended.failure;
+                }
+                None if ran => requester.tell(true, UNKNOWN),
+                None => not_run(&requester, &reason),
+            },
             None => {}
         }
         let ending = ending(settlement, failure);
@@ -713,6 +837,17 @@ impl Hands {
             id: self.sent(id),
             ending,
         });
+    }
+
+    /// Ends a host command, unless that is under way, and tells the UIs.
+    fn end_command(&mut self, id: rules::RequestId, why: Stop) {
+        if let Some(Waiting::Command { running, .. }) = self.waiting(id)
+            && let Some(running) = running.take()
+        {
+            // If nobody listens, it is over.
+            running.send(why).ok();
+            self.tell_all(&Event::Stopping(self.sent(id)));
+        }
     }
 
     /// Reports this event when it happens, as long as the request is open.
@@ -775,7 +910,13 @@ fn refuse(request: Request, reason: &'static str) {
             client.tell(Outcome::Refused(reason.to_owned()), Vec::new());
         }
         Request::Host(question) => question.answer(Err(reason)),
+        Request::Command(question) => not_run(&question.requester(), &reason),
     }
+}
+
+/// The tool that asked for a command hears why there was none.
+fn not_run(requester: &Requester, reason: &dyn Display) {
+    requester.tell(true, &format!("The command was not run: {reason}."));
 }
 
 /// What ran or may have run and nobody knows how it went, if the journal did not open and says
@@ -806,28 +947,37 @@ fn what(action: &Action) -> What {
             bytes: push.pack_bytes(),
         },
         Action::OpenHost(host) => What::Host(host.to_string()),
-        // It ran once and is not asked about, so it may look different where it would deceive.
-        Action::HostCommand(command) => {
-            let shown = |text: &String| DisplayText::new(text).as_str().to_owned();
-            What::Command {
-                program: shown(&command.program),
-                arguments: command.arguments.iter().map(shown).collect(),
-            }
-        }
+        Action::HostCommand(command) => What::Command {
+            program: command.program().to_owned(),
+            real: (command.real() != command.program()).then(|| command.real().to_owned()),
+            arguments: command.arguments().to_vec(),
+            directory: match command.directory() {
+                host_command::Directory::Workspace => Directory::Workspace,
+                host_command::Directory::Empty => Directory::Empty,
+            },
+        },
     }
 }
 
 fn warnings(action: &Action) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Action::HostCommand(command) = action {
+        found.extend(command.runs_code().then(|| RUNS_CODE.to_owned()));
+        // The path comes last, so that nothing in it reads like a part of the warning.
+        found.extend(command.ways_out().iter().map(|way| {
+            let WayOut { argument, real } = way;
+            format!("{argument}번째 인수는 워크스페이스 밖으로 이어집니다: {real}")
+        }));
+    }
     let warnings: &[&str] = match action {
         Action::Push(push) if push.may_drop_commits() => &[NOT_CHECKED, UNRELATED, MAY_DROP],
         Action::Push(_) => &[NOT_CHECKED, UNRELATED],
         Action::OpenHost(host) if takes_pushes(host) => &[TAKES_PUSHES],
-        Action::OpenHost(_) | Action::HostCommand(_) => &[],
+        Action::OpenHost(_) => &[],
+        Action::HostCommand(_) => &[OUTSIDE, FILES, ENDS],
     };
-    warnings
-        .iter()
-        .map(|warning| (*warning).to_owned())
-        .collect()
+    found.extend(warnings.iter().map(|warning| (*warning).to_owned()));
+    found
 }
 
 fn ending(settlement: Settlement, failure: String) -> Ending {
@@ -839,6 +989,8 @@ fn ending(settlement: Settlement, failure: String) -> Ending {
         Settlement::NotRecorded => Ending::NotRecorded,
         Settlement::Completed(rules::Outcome::Succeeded) => Ending::Done,
         Settlement::Completed(rules::Outcome::Failed) => Ending::Failed(failure),
+        Settlement::Completed(rules::Outcome::Cut(Stop::Aborted)) => Ending::AbortedRunning,
+        Settlement::Completed(rules::Outcome::Cut(Stop::Abandoned)) => Ending::LeftRunning,
         Settlement::Unknown => Ending::Unknown,
     }
 }

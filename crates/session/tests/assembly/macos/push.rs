@@ -48,7 +48,7 @@ impl Clone {
     }
 }
 
-async fn asked(ui: &mut Ui) -> Tried<Question> {
+pub(crate) async fn asked(ui: &mut Ui) -> Tried<Question> {
     match ui.next().await {
         Some(Event::Asked(question)) => Ok(question),
         other => Err(format!("no question but {other:?}")),

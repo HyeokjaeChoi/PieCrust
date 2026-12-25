@@ -80,6 +80,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         private: Vec::new(),
         record: None,
         programs: piecrust_session::programs(env::current_exe()?, Vec::new())?,
+        environment: piecrust_session::environment()?,
         llm_key: Box::new(|| Ok(KEY.to_owned().into())),
         git_token: std::sync::Arc::new(|| Ok(None)),
         outside: fake.into(),

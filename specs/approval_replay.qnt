@@ -68,6 +68,7 @@ module approval_replay {
     .then(approve("tui", A, Push))
     .then(recordIntent(Set(A)))
     .then(requestAbort(Set(A))).expect(effects == Set(AbortTooLate(A)) and manager.isIn(A, Running))
+    .then(loseRequester(Set(A))).expect(effects == Set() and manager.isIn(A, Running))
     .then(finishAction(Set(A), Set(Known(Succeeded))))
     .then(recordResult(Set(A)))
 
@@ -158,6 +159,37 @@ module approval_replay {
     // Pressed when the screen did not say so yet.
     .then(approve("tui", B, HostCommand)).expect(effects == Set() and manager.isIn(B, Pending))
     .then(approveMarked("tui", B, HostCommand, 1)).expect(says(RecordIntent({ id: B, act: HostCommand })))
+
+  // Added with the host command.
+
+  /// The first reason counts. A command that was cut has a known end.
+  run abortEndsTheCommandTest = asked(HostCommand)
+    .then(approve("tui", A, HostCommand))
+    .then(recordIntent(Set(A)))
+    .then(requestAbort(Set(A)))
+      .expect(effects == Set(EndCommand({ id: A, why: Aborted })) and manager.isIn(A, Running))
+    .then(loseRequester(Set(A)))
+      .expect(effects == Set(EndCommand({ id: A, why: Abandoned })) and manager.isIn(A, Running))
+    .then(finishAction(Set(A), Set(Known(Cut(Aborted)))))
+      .expect(effects == Set(RecordResult({ id: A, conclusion: Ran(Cut(Aborted)) })))
+    .then(requestAbort(Set(A))).expect(effects == Set(AbortTooLate(A)))
+    .then(recordResult(Set(A))).expect(ends(A, Completed(Cut(Aborted))))
+    .then(crashAndRestart(Set(Set()))).expect(manager.unknown == Map())
+
+  run requesterLeavesACommandTest = asked(HostCommand)
+    .then(approve("tui", A, HostCommand))
+    .then(recordIntent(Set(A)))
+    .then(loseRequester(Set(A))).expect(effects == Set(EndCommand({ id: A, why: Abandoned })))
+    .then(finishAction(Set(A), Set(Known(Cut(Abandoned)))))
+    .then(recordResult(Set(A))).expect(ends(A, Completed(Cut(Abandoned))))
+
+  /// It ran, and the next process will not know that it was ended.
+  run cutThatIsNotRecordedIsUnknownTest = asked(HostCommand)
+    .then(approve("tui", A, HostCommand))
+    .then(recordIntent(Set(A)))
+    .then(requestAbort(Set(A)))
+    .then(finishAction(Set(A), Set(Known(Cut(Aborted)))))
+    .then(failResult(Set(A))).expect(ends(A, Unknown) and says(RepairRecording(1)))
 
   run repairFromBeforeTheLastFailureTest = asked(Push)
     .then(submit(Set(HostCommand)))

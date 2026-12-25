@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use piecrust_boundary::{Ended, Refusal, SessionId, Start};
+use piecrust_boundary::{Ended, Refusal, SessionId, Start, UserEnvironment};
 use piecrust_core::{Item, Session, Turn};
 use piecrust_proxy::Fake;
 use piecrust_session::Handle;
@@ -198,10 +198,25 @@ impl Place {
             private: Vec::new(),
             record: None,
             programs: piecrust_session::programs(own, Vec::new())?,
+            environment: self.environment(),
             llm_key: Box::new(|| Ok(key.into())),
             git_token: Arc::new(move || Ok(Some(git_token.clone().into()))),
             outside: self.world().into(),
         })
+    }
+
+    /// The user's programs are in `host`, behind a directory that the sandbox writes.
+    fn environment(&self) -> UserEnvironment {
+        let path = format!(
+            "{}:{}:/usr/bin:/bin",
+            self.text("ws/bin"),
+            self.text("host")
+        );
+        UserEnvironment {
+            path: path.into(),
+            home: self.path("home"),
+            language: Some("en_US.UTF-8".into()),
+        }
     }
 
     pub(crate) async fn open(&self) -> Tried<Open> {

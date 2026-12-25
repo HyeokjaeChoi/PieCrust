@@ -10,6 +10,7 @@ mod table;
 
 use super::*;
 use crate::Policy;
+use crate::host_command::HostCommand;
 use crate::path::PathFlavor;
 use crate::recovery;
 
@@ -42,11 +43,13 @@ fn push(branch: &str) -> Action {
 }
 
 fn command(argument: &str) -> Action {
-    Action::HostCommand(HostCommand {
-        program: "/usr/bin/make".into(),
-        arguments: vec![argument.into()],
-        directory: Directory::Workspace,
-    })
+    run("workspace", &[argument])
+}
+
+fn run(directory: &str, arguments: &[&str]) -> Action {
+    let mut fields = vec![directory, "/opt/bin/make", "/usr/bin/make"];
+    fields.extend(arguments);
+    Action::HostCommand(HostCommand::from_fields(&fields).unwrap())
 }
 
 fn host(name: &str) -> Action {
@@ -124,6 +127,7 @@ fn carried_out(effect: Effect) -> Option<(RequestId, Action)> {
         | Effect::Record(_)
         | Effect::Announce { .. }
         | Effect::CannotApprove { .. }
+        | Effect::EndCommand { .. }
         | Effect::AbortTooLate(_)
         | Effect::RepairRecording(_) => None,
     }
@@ -176,23 +180,10 @@ fn show_after(before: Settlement, ui: UiId, id: RequestId, action: Action) -> Ef
 /// Every pair differs in one field, so a mix-up of any field shows.
 #[test]
 fn cp01_approval_starts_another_action_than_the_one_stored() {
-    let run = |arguments: &[&str], directory| {
-        Action::HostCommand(HostCommand {
-            program: "/opt/bin/docker".into(),
-            arguments: arguments.iter().map(|&a| a.to_owned()).collect(),
-            directory,
-        })
-    };
     for (first, second) in [
         (push("main"), push("dev")),
-        (
-            run(&["a", "b"], Directory::Empty),
-            run(&["a b"], Directory::Empty),
-        ),
-        (
-            run(&["a"], Directory::Empty),
-            run(&["a"], Directory::Workspace),
-        ),
+        (run("empty", &["a", "b"]), run("empty", &["a b"])),
+        (run("empty", &["a"]), run("workspace", &["a"])),
         (host("a.example"), host("b.example")),
         (push("main"), command("main")),
     ] {
@@ -455,18 +446,18 @@ fn cp02_report_of_an_older_repair_lets_an_approval_through() {
 
 #[test]
 fn cp02_submission_beyond_the_size_limit_is_stored() {
-    // 64 KiB, less a byte for each field: the kind, the directory, the program and this one.
-    let room = 65_536 - 4 - "command".len() - "in-workspace".len() - "/usr/bin/make".len();
-    let (mut state, id) = asked(command(&"x".repeat(room)));
+    // 64 KiB, less a byte for each field: the kind, the directory, the two paths and this one.
+    let words = ["command", "workspace", "/opt/bin/make", "/usr/bin/make"];
+    let room = 65_536 - 5 - words.concat().len();
+    // No line of an argument is that long.
+    let long = |length| "\n".repeat(length);
+    let (mut state, id) = asked(command(&long(room)));
     assert_eq!((id.process, id.number), (1, 1));
-    let many = |count| {
-        Action::HostCommand(HostCommand {
-            program: "/usr/bin/make".into(),
-            arguments: vec![String::new(); count],
-            directory: Directory::Workspace,
-        })
-    };
-    for action in [command(&"x".repeat(room + 1)), many(65_536)] {
+    // An empty field takes room too.
+    for action in [
+        command(&long(room + 1)),
+        run("workspace", &[&long(room), ""]),
+    ] {
         let too_large = vec![Effect::Respond(Reply::TooLarge)];
         assert_eq!(step(&mut state, Event::Submitted(action)), too_large);
     }
@@ -675,11 +666,21 @@ fn cp08_action_starts_after_its_abort_was_confirmed() {
 #[test]
 fn cp08_abort_of_a_running_action_is_confirmed() {
     for action in [push("main"), command("test")] {
+        let end = |id, why| vec![Effect::EndCommand { id, why }];
+        let is_push = matches!(action, Action::Push(_));
         let (mut state, id) = running(action);
         let too_late = vec![Effect::AbortTooLate(id)];
-        assert_eq!(step(&mut state, Event::AbortRequested(id)), too_late);
+        let (aborted, left) = if is_push {
+            (vec![Effect::AbortTooLate(id)], vec![])
+        } else {
+            (end(id, Stop::Aborted), end(id, Stop::Abandoned))
+        };
+        assert_eq!(step(&mut state, Event::AbortRequested(id)), aborted);
+        assert_eq!(step(&mut state, Event::RequesterGone(id)), left);
+        // It was done before it heard of that.
         assert_ne!(step(&mut state, finished(id, Outcome::Failed)), vec![]);
         assert_eq!(step(&mut state, Event::AbortRequested(id)), too_late);
+        assert_eq!(step(&mut state, Event::RequesterGone(id)), vec![]);
         assert_eq!(
             step(&mut state, Event::ResultRecorded(id)),
             vec![announce(id, Settlement::Completed(Outcome::Failed))]

@@ -10,7 +10,7 @@
 //! in git's own format.
 
 mod body;
-mod held;
+pub(crate) mod held;
 
 use std::io;
 use std::pin::Pin;
@@ -89,7 +89,7 @@ impl hyper::body::Body for Stream {
 
 type Writer = Sender<Bytes, io::Error>;
 
-fn stream<Work>(kind: &str, work: impl FnOnce(Writer) -> Work) -> Answer
+pub(crate) fn stream<Work>(kind: &str, work: impl FnOnce(Writer) -> Work) -> Answer
 where
     Work: Future<Output = ()> + Send + 'static,
 {

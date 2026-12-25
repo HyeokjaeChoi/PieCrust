@@ -143,6 +143,7 @@ async fn start(
 ) -> Result<Begun, String> {
     let World {
         programs,
+        environment,
         llm_key,
         git_token,
         outside,
@@ -172,6 +173,7 @@ async fn start(
         private: vec![places.kept().to_owned()],
         record: Some(held.record()),
         programs,
+        environment,
         llm_key,
         git_token,
         outside,
