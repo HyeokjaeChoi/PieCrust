@@ -28,7 +28,7 @@ use crate::bring_out;
 use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
 use crate::repositories::enter;
 use crate::run_dir::{Directory, is_directory, is_session, left_by, locked};
-use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, replace, small_text, text_of};
+use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, read_policy, replace, small_text, text_of};
 use crate::{Commits, Left, Programs};
 
 /// What a deleted session is called after its id until all of it is gone.
@@ -328,9 +328,10 @@ pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<Stri
 }
 
 /// The folder of the file that the user named, with its links resolved, and the name in it. A path
-/// that goes through the workspace must end in it, because code in the sandbox puts links there.
-/// Nothing of PieCrust's own is named. Folders are compared by what they are: one has several
-/// paths, and code inside chooses what can be asked of the workspace.
+/// that goes through the workspace, or a folder that the policy lets the sandbox write, must end in
+/// one of them, because code inside puts links there. Nothing of PieCrust's own is named. Folders
+/// are compared by what they are: one has several paths, and code inside chooses what can be asked
+/// of the workspace.
 fn picked<'a>(
     places: &Places,
     workspace: &Path,
@@ -353,20 +354,34 @@ fn picked<'a>(
             }
         }
     }
+    let policy = read_policy(&places.policy(workspace)).map_err(|refusal| refusal.to_string())?;
     let workspace = fs::metadata(workspace).map_err(|_| {
         "작업 폴더를 확인할 수 없어, 이 경로가 그 밖으로 나가는지 알 수 없습니다".to_owned()
     })?;
-    let workspace = identity(&workspace);
-    let named = file.parent().unwrap_or(file);
-    if !is_in(&folder, workspace).map_err(unknown)? && passes(named, workspace).map_err(unknown)? {
-        return Err("작업 폴더 밖으로 나가는 링크가 있는 경로입니다".to_owned());
+    let mut roots = vec![identity(&workspace)];
+    for listed in policy.write_paths() {
+        match fs::metadata(listed.to_string()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            listed => roots.push(identity(&listed.map_err(unknown)?)),
+        }
     }
-    Ok((folder, name))
+    let named = file.parent().unwrap_or(file);
+    let mut passed = false;
+    for root in roots {
+        if is_in(&folder, root).map_err(unknown)? {
+            return Ok((folder, name));
+        }
+        passed |= passes(named, root).map_err(unknown)?;
+    }
+    match passed {
+        true => Err("샌드박스가 쓰는 폴더 밖으로 나가는 링크가 있는 경로입니다".to_owned()),
+        false => Ok((folder, name)),
+    }
 }
 
 /// Whether the way to this folder ever stands in the other one. Step by step: a link of the user
-/// may point at one that code inside has made, and then no folder of the path as written is in the
-/// workspace.
+/// may point at one that code inside has made, and then no folder of the path as written is where
+/// it writes.
 fn passes(folder: &Path, through: (u64, u64)) -> io::Result<bool> {
     // It has no link in it, so its parent by name is its parent.
     let mut at = PathBuf::new();
@@ -574,6 +589,49 @@ mod tests {
         assert!(made.is_ok(), "{made:?}");
         assert!(!place.0.join("outside/new").exists());
         assert!(ws.join("aside/new").exists());
+    }
+
+    #[test]
+    fn cp07_picked_link_out_lies_in_a_folder_that_the_policy_opens() {
+        let place = Place::new("policy");
+        let cache = place.0.join("cache");
+        fs::create_dir_all(cache.join("sub")).unwrap();
+        fs::write(cache.join("sub/text"), "cache/sub/text").unwrap();
+        for (target, link) in [
+            ("outside", "out"),
+            ("ws/sub", "ws"),
+            ("cache/sub", "sub/own"),
+        ] {
+            symlink(place.0.join(target), cache.join(link)).unwrap();
+        }
+        symlink(cache.join("out"), place.0.join("ws/twice")).unwrap();
+        let read = |file: &str| place.read(&place.0.join(file));
+        // The user's own link, as long as nothing inside can make it.
+        assert_eq!(read("cache/out/text").as_deref(), Ok("outside/text"));
+
+        let policy = Places::new(&place.0.join("home")).policy(&place.0.join("ws"));
+        fs::create_dir_all(&policy).unwrap();
+        let listed = |paths: &str| fs::write(policy.join("policy.toml"), paths).unwrap();
+        let gone = place.0.join("gone");
+        listed(&format!(
+            "write_paths = ['{}', '{}']",
+            gone.display(),
+            cache.display()
+        ));
+        for out in ["cache/out/text", "cache/sub/../out/text", "ws/twice/text"] {
+            let read = read(out);
+            assert!(read.is_err(), "{out}: {read:?}");
+        }
+        // What the sandbox reads by itself, and what no link of it leads to.
+        assert_eq!(read("cache/sub/text").as_deref(), Ok("cache/sub/text"));
+        assert_eq!(read("cache/sub/own/text").as_deref(), Ok("cache/sub/text"));
+        assert_eq!(read("cache/ws/text").as_deref(), Ok("ws/sub/text"));
+        assert_eq!(read("outside/text").as_deref(), Ok("outside/text"));
+        listed("write_paths = ");
+        assert!(
+            read("outside/text").is_err(),
+            "nobody knows what the policy opens"
+        );
     }
 
     #[test]

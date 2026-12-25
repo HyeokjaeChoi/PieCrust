@@ -1934,3 +1934,11 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-04 | `cp04_own_skill_is_read_where_a_link_leads_that_came_meanwhile` | macos |
 | CP-04 | `cp04_own_skill_is_read_where_a_link_leads_that_came_meanwhile` | linux |
 | CP-07 | `cp07_attached_link_out_is_named_by_its_number` | macos |
+| CP-04 | `cp04_second_spelling_of_head_hides_a_repository` | macos |
+| CP-04 | `cp04_second_spelling_of_head_hides_a_repository` | linux |
+| CP-04 | `cp04_program_comes_into_a_repository_of_the_user` | macos |
+| CP-04 | `cp04_program_comes_into_a_repository_of_the_user` | linux |
+| CP-07 | `cp07_picked_link_out_lies_in_a_folder_that_the_policy_opens` | macos |
+| CP-07 | `cp07_picked_link_out_lies_in_a_folder_that_the_policy_opens` | linux |
+| CP-07 | `cp07_attached_link_out_lies_in_a_folder_that_the_policy_opens` | macos |
+| CP-07 | `cp07_attached_link_out_lies_in_a_folder_that_the_policy_opens` | linux |

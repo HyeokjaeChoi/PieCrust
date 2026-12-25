@@ -9,12 +9,28 @@
 //!
 //! What came new loses the one name without which git sees no repository: `HEAD` of a git
 //! directory, or `.git` if that is a file or a link. Nothing is deleted, and who wants the
-//! repository gives the name back.
+//! repository gives the name back. A folder can hold more than one name that some disk takes for
+//! this one. Each of them goes, and the folder is looked at again afterwards: what is still a
+//! repository then is told.
+//!
+//! A repository that was there before counts as new if anything has changed from which git takes a
+//! program. By gitrepository-layout(5), git-config(1) and githooks(5) of git 2.54, of what lies in a
+//! git directory
+//! - these are noticed: `config`, `config.worktree` (read with `extensions.worktreeConfig`),
+//!   `commondir` and in the directory that it names again `config`, `hooks` file by file, and
+//!   `rebase-merge/git-rebase-todo`, whose `exec` lines `git rebase --continue` runs. `HEAD` too,
+//!   without which it is none.
+//! - these are looked at as repositories of their own: `modules/*` and `worktrees/*`.
+//! - these name no program: `info/attributes` (only a driver, whose program is in `config`),
+//!   `objects/info/alternates` (more objects), `worktrees/*/gitdir` (a way back to the files),
+//!   `remotes` and `branches` (an address: git refuses `ext::` unless the user allows it, and a
+//!   repository in the workspace is itself looked at), and the index, refs, `logs`, `packed-refs`,
+//!   `shallow`, `info/grafts`, `info/exclude` and `info/sparse-checkout`, which are data.
 //!
 //! What this does not see: places outside the workspace, what a commit holds and a `git checkout`
-//! puts back, and repositories that were there before and in which only something other than
-//! `HEAD`, `config`, `commondir` and the hooks has changed. The sandbox has to keep those of the
-//! kind `.git` closed.
+//! puts back, and files that the user's own settings name, by `include.path` or `core.hooksPath`:
+//! the user has decided that git obeys these. The sandbox has to keep those of the kind `.git`
+//! closed.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -26,6 +42,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use piecrust_policy::path::is_same_name;
 use piecrust_sandbox::folder::{FileType, OpenFolder, Stat};
 
 use crate::commits::{Disarmed, Renamed};
@@ -103,9 +120,11 @@ pub fn remember(
         add(b"I", itself.as_bytes());
     }
     // What cannot be read now is new if it can be read later: code inside can open a folder.
-    let missed = known.walk(Instant::now() + LOOK_TIME, |_, repository| {
-        add(b"K", &repository.key);
-        Ok(())
+    let missed = known.walk(Instant::now() + LOOK_TIME, |_, _, found| {
+        found
+            .iter()
+            .for_each(|repository| add(b"K", &repository.key));
+        Vec::new()
     });
     for folder in missed.skipped {
         add(b"S", folder.as_os_str().as_bytes());
@@ -161,33 +180,48 @@ impl Known {
 
     fn disarm(&self, until: Instant) -> Disarmed {
         let mut renamed = Vec::new();
-        let missed = self.walk(until, |open, repository| {
-            if self.keys.contains(&repository.key) {
-                return Ok(());
+        let missed = self.walk(until, |open, folder, found| {
+            let new = |found: Vec<Repository>| {
+                let is_new = |it: &Repository| !self.keys.contains(&it.key);
+                found.into_iter().filter(is_new).map(|it| it.entry)
+            };
+            let entries: Vec<PathBuf> = new(found).collect();
+            for from in &entries {
+                let tag = RandomState::new().hash_one(0_u8) >> 16;
+                let old = from.file_name().unwrap_or_default();
+                let mut name = old.to_owned();
+                name.push(format!(".piecrust-{tag:012x}"));
+                if open.rename(old, &name).is_ok() {
+                    let to = from.with_file_name(name);
+                    let from = from.clone();
+                    renamed.push(Renamed { from, to });
+                }
             }
-            let from = repository.entry;
-            let tag = RandomState::new().hash_one(0_u8) >> 16;
-            let old = from.file_name().unwrap_or_default();
-            let mut new = old.to_owned();
-            new.push(format!(".piecrust-{tag:012x}"));
-            open.rename(old, &new)?;
-            let to = from.with_file_name(new);
-            renamed.push(Renamed { from, to });
-            Ok(())
+            // One that is renamed does not mean that git finds none.
+            match self.look(open, folder, until, &mut Vec::new()) {
+                _ if entries.is_empty() => Vec::new(),
+                // The disk may take a name for `HEAD` that does not look like it.
+                Ok(Some(found)) if found.is_empty() && is_git_directory(open) => {
+                    vec![folder.to_owned()]
+                }
+                Ok(Some(found)) => new(found).collect(),
+                Ok(None) | Err(_) => vec![folder.to_owned()],
+            }
         });
         let mut unchecked = missed.failed;
         unchecked.extend(missed.skipped);
         Disarmed { renamed, unchecked }
     }
 
-    /// Calls `each` for every repository in the workspace but the workspace's own, with the folder
-    /// that its entry is in. Links are not followed. Something of the session may have outlived it,
-    /// or another session is at work here, and either can put a link to any place of the user where
-    /// a folder was. So all that is done with a folder is done with the one that is open.
+    /// Calls `each` with the repositories of every folder that has some, but not with the
+    /// workspace's own. It returns what it could not deal with. Links are not followed. Something
+    /// of the session may have outlived it, or another session is at work here, and either can put
+    /// a link to any place of the user where a folder was. So all that is done with a folder is
+    /// done with the one that is open.
     fn walk(
         &self,
         until: Instant,
-        mut each: impl FnMut(&OpenFolder, Repository) -> io::Result<()>,
+        mut each: impl FnMut(&OpenFolder, &Path, Vec<Repository>) -> Vec<PathBuf>,
     ) -> Missed {
         let mut missed = Missed::default();
         let mut to_read = vec![self.workspace.clone()];
@@ -211,11 +245,8 @@ impl Known {
                     continue;
                 }
             };
-            for repository in found {
-                let entry = repository.entry.clone();
-                if each(&open, repository).is_err() {
-                    missed.failed.push(entry);
-                }
+            if !found.is_empty() {
+                missed.failed.append(&mut each(&open, &folder, found));
             }
         }
         missed.skipped.append(&mut to_read);
@@ -233,7 +264,7 @@ impl Known {
     ) -> io::Result<Option<Vec<Repository>>> {
         let mut found = Vec::new();
         let mut below = Vec::new();
-        let mut head = None;
+        let mut heads = Vec::new();
         let (mut objects, mut refs, mut elsewhere) = (false, false, false);
         for entry in open.entries()? {
             if Instant::now() >= until || to_read.len() + below.len() > WAITING {
@@ -241,15 +272,18 @@ impl Known {
             }
             let (name, kind) = entry?;
             let path = folder.join(&name);
-            // Some disks do not tell cases apart.
-            let is = |other: &str| name.eq_ignore_ascii_case(other);
-            let closed = self.dot_git == DotGit::Closed && is(".git");
+            // Some disks do not tell cases apart, and some leave characters out. Another system may
+            // have this one mounted.
+            let text = name.to_str().unwrap_or_default();
+            let is = |other: &str| is_same_name(text, other);
+            // What the sandbox closes it closes in any case of letters, and nothing more.
+            let closed = self.dot_git == DotGit::Closed && name.eq_ignore_ascii_case(".git");
             if kind.is_dir() {
                 if self.common.as_ref() != Some(&path) && !closed {
                     below.push(path);
                 }
             } else if is("HEAD") {
-                head = Some(path);
+                heads.push(path);
             } else if is(".git") && !closed && !(kind.is_file() && self.of_the_user(open, &path)) {
                 let key = key(&path, [open.about(&name)], true);
                 found.push(Repository { entry: path, key });
@@ -259,24 +293,25 @@ impl Known {
             elsewhere |= is("commondir");
         }
         // git looks at the others only where it finds this one.
-        if let Some(head) = head.filter(|_| elsewhere || (objects && refs)) {
-            // The sandbox keeps a `.git` closed that was there before: what changes in it is the
-            // user's work.
-            let usual = folder
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case(".git"));
+        if !(elsewhere || (objects && refs)) {
+            heads.clear();
+        }
+        // The sandbox keeps a `.git` closed that was there before: what changes in it is the
+        // user's work.
+        let usual = folder
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(".git"));
+        for entry in heads {
             let key = if usual {
-                key(&head, [open.itself()], false)
+                key(&entry, [open.itself()], false)
             } else {
-                let parts = ["HEAD", "config", "commondir", "hooks"];
-                let parts = parts.map(|name| open.about(name.as_ref()));
-                key(&head, parts.into_iter().chain(hooks(folder)), true)
+                key(&entry, programs(open, folder), true)
             };
             if usual && self.keys.contains(&key) {
                 // Neither does anybody look below it: its submodules change with it.
                 return Ok(Some(found));
             }
-            found.push(Repository { entry: head, key });
+            found.push(Repository { entry, key });
         }
         to_read.append(&mut below);
         Ok(Some(found))
@@ -300,8 +335,39 @@ impl Known {
     }
 }
 
-/// What tells the hooks in this folder apart, by name. The user may have made a link of `hooks`: of
-/// what it leads to nothing is read or changed, and only this is asked.
+/// As git decides it, by the names as this disk finds them.
+fn is_git_directory(open: &OpenFolder) -> bool {
+    let has = |name: &str| open.about(name.as_ref()).is_ok();
+    has("HEAD") && (has("commondir") || (has("objects") && has("refs")))
+}
+
+/// What git takes programs from in this git directory, and `HEAD`.
+fn programs(open: &OpenFolder, folder: &Path) -> Vec<io::Result<Stat>> {
+    let names = ["HEAD", "config", "config.worktree", "commondir"];
+    let mut parts: Vec<_> = names.map(|name| open.about(name.as_ref())).into();
+    let rebase = open.folder("rebase-merge".as_ref());
+    parts.push(rebase.and_then(|rebase| rebase.about("git-rebase-todo".as_ref())));
+    parts.extend(hooks(folder));
+    // Of what these two lead to nothing is changed, and only this is asked.
+    if let Some(common) = common(open, folder) {
+        let there = OpenFolder::open(&common);
+        parts.push(there.and_then(|there| there.about("config".as_ref())));
+        parts.extend(hooks(&common));
+    }
+    parts
+}
+
+/// The directory that `commondir` names, as git reads it.
+fn common(open: &OpenFolder, folder: &Path) -> Option<PathBuf> {
+    let mut text = Vec::new();
+    let named = open.file("commondir".as_ref()).ok()?;
+    named.take(SMALL).read_to_end(&mut text).ok()?;
+    let ends = |byte: &u8| matches!(byte, b'\n' | b'\r');
+    let end = text.iter().rposition(|byte| !ends(byte))? + 1;
+    fs::canonicalize(folder.join(OsStr::from_bytes(text.get(..end)?))).ok()
+}
+
+/// What tells the hooks in this folder apart, by name. The user may have made a link of `hooks`.
 fn hooks(folder: &Path) -> Vec<io::Result<Stat>> {
     let hooks = fs::canonicalize(folder.join("hooks")).and_then(|hooks| OpenFolder::open(&hooks));
     let Ok(hooks) = hooks else {
