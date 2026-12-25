@@ -1967,6 +1967,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-22 | `cp22_login_server_out_of_order_is_asked_at_the_same_pace` | all |
 | CP-22 | `cp22_old_account_comes_back_after_a_new_sign_in` | all |
 | CP-22 | `cp22_silent_store_is_taken_for_an_empty_one` | all |
+| CP-22 | `cp22_token_that_has_worked_counts_as_one_in_vain` | all |
+| CP-22 | `cp22_server_is_lost_after_a_new_token` | all |
 | CP-22 | `cp22_more_scope_is_asked_for_without_the_user` | all |
 | CP-06 | `cp06_oauth_secret_is_in_an_error` | all |
 | CP-22 | `cp22_follower_waits_for_nothing` | all |

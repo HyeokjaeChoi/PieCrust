@@ -30,6 +30,7 @@
 - **저장소가 없는 Linux(Secret Service가 답하지 않는 곳)에서는 그 세션에서만 로그인된다.** PieCrust는 token을 평문 파일에 쓰지 않는다. 로그인하기 전에 그렇게 말한다.
 - 세션을 연 뒤에 로그인하면 도구는 다음 세션부터 나온다. pi가 목록을 세션을 열 때 한 번 묻기 때문이고, 패널이 그렇게 말한다.
 - 로그아웃하면 그 세션은 언제나 잊는다. 저장소가 답하지 않으면 거기에는 남고, 그렇게 말한다. 서버 쪽에서도 끊겼는지는 서버가 답할 때만 안다.
+- 세션이 로그인을 처음 읽을 때 저장소가 답하지 않으면 그 세션에서는 로그인하지 않은 것으로 보인다. 저장소가 없는 것과 구별되지 않는다. 다른 세션이 로그인을 바꾸거나 사용자가 다시 로그인하면 풀린다.
 - 브라우저를 여는 프로그램(`open`, `xdg-open`)의 인수에 `state`와 PKCE의 challenge가 있고, 이 컴퓨터의 다른 프로그램이 그것을 볼 수 있다. 그런 프로그램은 **자기 계정**으로 로그인을 끝내서 사용자를 그 계정에 로그인시킬 수 있다. PKCE는 이것을 막지 못한다. 사용자의 code나 token은 얻지 못한다.
 - PieCrust는 자기 client 문서(Client ID Metadata Document)를 웹에 두지 않는다. [명세](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)는 동적 등록을 낡은 것으로 보고 이 문서를 권한다. 동적 등록이 없는 서버에는 사용자가 `client_id`를 적어야 한다.
 
@@ -41,7 +42,7 @@
 - 다른 host의 `resource_metadata`는 읽지 않고 `resource`는 글자가 같아야 한다: `cp22_document_is_looked_for_at_another_host`, `cp22_metadata_of_another_resource_is_used`, `cp22_token_for_a_whole_host_is_not_said_to_be_one`
 - `client_id`는 함께 적은 `issuer`에만 보인다: `cp22_client_id_is_used_at_any_login_server`, `cp22_client_id_is_shown_to_another_login_server`
 - 아무 비밀도 화면, 오류, 인수, 샌드박스에 없다: `cp06_oauth_secret_is_shown_or_seen_inside`, `cp06_oauth_secret_is_in_an_error`, `cp06_sign_in_is_an_argument_or_a_file_of_its_own`
-- 안의 코드는 갱신하는 빠르기를 정하지 못한다: `cp22_sandbox_sets_the_pace_of_refreshes`, `cp22_login_server_out_of_order_is_asked_at_the_same_pace`
+- 안의 코드는 갱신하는 빠르기를 정하지 못한다: `cp22_sandbox_sets_the_pace_of_refreshes`, `cp22_login_server_out_of_order_is_asked_at_the_same_pace`, `cp22_token_that_has_worked_counts_as_one_in_vain`
 - 새로 한 로그인을 저장하지 못해도 옛 로그인으로 돌아가지 않고, 저장소가 답하지 않는 것을 비었다고 하지 않는다: `cp22_old_account_comes_back_after_a_new_sign_in`, `cp22_silent_store_is_taken_for_an_empty_one`
 - 갱신은 한 번에 한 세션이 하고, refresh token은 그것을 준 곳에만 간다: `cp22_two_sessions_refresh_at_once`, `cp22_two_sessions_have_the_lock_at_once`, `cp22_refresh_token_goes_to_another_place`
 - 로그아웃하면 남는 것이 없고 다른 세션도 안다: `cp22_sign_out_leaves_something_behind`, `cp22_session_does_not_hear_of_a_change_by_another`
