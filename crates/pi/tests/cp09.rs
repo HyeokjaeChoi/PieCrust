@@ -11,7 +11,7 @@ use piecrust_core::status::{
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
-use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode};
+use piecrust_pi::{Decoder, Encoder, MAX_LINE, Rejected};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::sample::{Index, select};
@@ -487,7 +487,7 @@ fn cp09_status_of_the_harness_is_misread() {
 
 #[test]
 fn cp16_order_or_question_is_said_to_pi_in_other_words() {
-    let sent = |effect| String::from_utf8(encode(&effect)).unwrap();
+    let sent = |effect| String::from_utf8(Encoder::default().encode(&effect, &[])).unwrap();
     for (effect, line) in [
         (
             Effect::Order(Order::Model("a\"\n".into())),
@@ -588,15 +588,62 @@ fn cp09_message_of_countless_parts_is_taken_apart() {
     assert_eq!(message(4097), Err(Rejected::Malformed("message_end")));
 }
 
+/// pi answers a prompt that it queues at once, and the one before it only when its run begins.
+#[test]
+fn issue_127_answers_come_out_in_another_order_than_the_prompts() {
+    let mut encoder = Encoder::default();
+    let mut number = |effect| {
+        let line = encoder.encode(&effect, &[]);
+        let prompt: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        prompt["id"].as_str().unwrap().to_owned()
+    };
+    let [first, second, third] = [
+        number(Effect::SendPrompt("a".into())),
+        number(Effect::SendSteer("b".into())),
+        number(Effect::SendPrompt("c".into())),
+    ];
+    let answer = |id: &str, disposition: &str| {
+        format!(
+            r#"{{"id":"{id}","type":"response","command":"prompt","success":true,"data":{{"disposition":"{disposition}"}}}}"#
+        ) + "\n"
+    };
+    let mut decoder = Decoder::default();
+    let mut tell = |line: String| decoder.feed(line.as_bytes());
+    let answered = |answer| Ok(Event::PromptAnswered(answer));
+    let malformed = || Err(Rejected::Malformed("response"));
+
+    assert_eq!(tell(answer(&third, "handled")), []);
+    assert_eq!(tell(answer(&second, "queued")), []);
+    // Twice, and one for a prompt that nobody can have sent yet.
+    assert_eq!(tell(answer(&second, "started")), [malformed()]);
+    assert_eq!(tell(answer("64", "queued")), [malformed()]);
+    assert_eq!(tell(answer("63", "queued")), []);
+    // The rest does not wait.
+    assert_eq!(
+        tell("{\"type\":\"agent_start\"}\n".into()),
+        [Ok(Event::RunStarted)]
+    );
+    let refused = r#"{"id":"0","type":"response","command":"prompt","success":false,"error":"no"}"#;
+    assert_eq!(
+        tell(format!("{refused}\n")),
+        [
+            answered(PromptAnswer::Refused("no".into())),
+            answered(PromptAnswer::Queued),
+            answered(PromptAnswer::Handled),
+        ]
+    );
+    assert_eq!(tell(answer(&first, "started")), [malformed()]);
+}
+
 #[test]
 fn cp09_text_breaks_out_of_the_command_sent_to_pi() {
-    let sent = |effect| String::from_utf8(encode(&effect)).unwrap();
+    let sent = |effect| String::from_utf8(Encoder::default().encode(&effect, &[])).unwrap();
     assert_eq!(
         sent(Effect::SendPrompt(
             "a\nb\"\u{2028}\r{\"type\":\"abort\"}".into()
         )),
         concat!(
-            r#"{"type":"prompt","message":"a\nb\""#,
+            r#"{"type":"prompt","id":"0","message":"a\nb\""#,
             "\u{2028}",
             r#"\r{\"type\":\"abort\"}","streamingBehavior":"followUp"}"#,
             "\n"

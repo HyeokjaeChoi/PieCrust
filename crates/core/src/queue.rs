@@ -20,8 +20,9 @@ pub struct Waiting {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queue {
-    /// Sent and not answered, oldest first. The flag says that a run was going on.
-    sent: VecDeque<(Waiting, bool)>,
+    /// Sent and not answered, oldest first. The flag says that a run was going on. `None` for one
+    /// that was taken back: its answer still comes, and is not for the next one.
+    sent: VecDeque<Option<(Waiting, bool)>>,
     /// In the harness, oldest first.
     waiting: VecDeque<Waiting>,
     /// How many the harness last said that it holds: to steer with, and to follow up.
@@ -35,12 +36,13 @@ impl Queue {
 
     pub(crate) fn sent(&mut self, text: &str, steers: bool, during_run: bool) {
         let text = text.to_owned();
-        self.sent.push_back((Waiting { text, steers }, during_run));
+        let message = Waiting { text, steers };
+        self.sent.push_back(Some((message, during_run)));
     }
 
     /// The harness has answered the oldest one.
     pub(crate) fn answered(&mut self, queued: bool) {
-        if let Some((message, _)) = self.sent.pop_front()
+        if let Some(Some((message, _))) = self.sent.pop_front()
             && queued
         {
             self.waiting.push_back(message);
@@ -64,7 +66,7 @@ impl Queue {
     /// What the harness has not taken up yet, as far as is known, oldest first. This is what goes
     /// back to the user when it is taken out of the queue.
     pub fn waiting(&self) -> impl Iterator<Item = &Waiting> {
-        let unanswered = self.sent.iter().filter(|(message, during_run)| {
+        let unanswered = self.sent.iter().flatten().filter(|(message, during_run)| {
             // The stop of a job is no word of the user: the extension takes it.
             *during_run && !message.text.starts_with(STOP_JOB)
         });
@@ -83,7 +85,7 @@ impl Queue {
 
     /// The queue is emptied. Answers to what was sent before may still come.
     pub(crate) fn clear(&mut self) {
-        self.sent.clear();
+        self.sent.iter_mut().for_each(|message| *message = None);
         self.waiting.clear();
     }
 }
@@ -151,6 +153,20 @@ mod tests {
             let session = run([Event::Submit("x".into()), Event::PromptAnswered(answer)]);
             assert_eq!(waiting(&session), []);
         }
+    }
+
+    #[test]
+    fn issue_127_answer_to_words_taken_back_is_paired_with_later_ones() {
+        let mut session = run([
+            Event::Submit("taken back".into()),
+            Event::Unqueue,
+            Event::Submit("later".into()),
+            // This is for the one that the user has back.
+            Event::PromptAnswered(PromptAnswer::Handled),
+        ]);
+        assert_eq!(waiting(&session), [("later", false)]);
+        step(&mut session, Event::PromptAnswered(PromptAnswer::Queued));
+        assert_eq!(waiting(&session), [("later", false)]);
     }
 
     #[test]

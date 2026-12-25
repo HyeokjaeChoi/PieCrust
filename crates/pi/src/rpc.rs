@@ -30,6 +30,12 @@ pub(crate) fn is_summary(start: &[u8]) -> bool {
         .any(|summary| start.starts_with(summary.as_bytes()))
 }
 
+/// The number of the prompt that this line answers, if [`encode`] gave it one.
+pub(crate) fn answered(line: &[u8]) -> Option<u64> {
+    let answer: Answer<'_> = serde_json::from_slice(line).ok()?;
+    answer.id.parse().ok()
+}
+
 pub(crate) fn decode(line: &[u8]) -> Result<Option<Event>, Rejected> {
     let line = std::str::from_utf8(line).map_err(|_| Rejected::NotJson)?;
     // serde also reads a struct from a JSON array.
@@ -414,17 +420,20 @@ fn surrogate(escape: &str) -> Option<Half> {
     }
 }
 
-pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
+/// `number` is the one of a prompt.
+pub(crate) fn encode(effect: &Effect, number: &str, images: &[Image]) -> Vec<u8> {
     let images = (!images.is_empty()).then_some(images);
     match effect {
         // During a run the prompt waits for its end. pi ignores the field when none is going on.
         Effect::SendPrompt(message) => line(&Command {
+            id: Some(number),
             streaming: Some("followUp"),
             message: Some(message),
             images,
             ..Command::new("prompt")
         }),
         Effect::SendSteer(message) => line(&Command {
+            id: Some(number),
             streaming: Some("steer"),
             message: Some(message),
             images,
@@ -670,6 +679,12 @@ struct Response<'a> {
     error: Option<String>,
     #[serde(borrow)]
     data: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Answer<'a> {
+    #[serde(borrow)]
+    id: Cow<'a, str>,
 }
 
 /// The result of a command of the user.

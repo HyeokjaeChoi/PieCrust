@@ -19,7 +19,7 @@ use std::{fs, thread};
 
 use piecrust_core::status::{Order, Question};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
-use piecrust_pi::{Decoder, encode};
+use piecrust_pi::{Decoder, Encoder};
 use piecrust_policy::cost::Rules;
 use piecrust_policy::llm;
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
@@ -52,6 +52,9 @@ export default function (pi) {
     });
     pi.setActiveTools(["read", "bash", "late"]);
   } });
+  pi.on("before_agent_start", async ({ prompt }) => {
+    if (prompt === "slow") await new Promise((done) => setTimeout(done, 500));
+  });
 }
 "#;
 
@@ -60,6 +63,7 @@ struct Pi {
     stdin: ChildStdin,
     output: Receiver<Vec<u8>>,
     decoder: Decoder,
+    encoder: Encoder,
     session: Session,
     rejected: Vec<String>,
 }
@@ -153,6 +157,7 @@ impl Pi {
             stdin,
             output,
             decoder: Decoder::default(),
+            encoder: Encoder::default(),
             session: Session::default(),
             rejected: Vec::new(),
         }
@@ -161,7 +166,8 @@ impl Pi {
     /// What the session process will do: apply the event and send what follows from it.
     fn apply(&mut self, event: Event) {
         for effect in step(&mut self.session, event) {
-            self.stdin.write_all(&encode(&effect)).unwrap();
+            let lines = self.encoder.encode(&effect, &[]);
+            self.stdin.write_all(&lines).unwrap();
         }
     }
 
@@ -312,6 +318,23 @@ fn cp09_real_pi_works_on_after_an_abort() {
 }
 
 #[test]
+fn issue_127_waiting_words_are_lost_when_pi_answers_a_later_prompt_first() {
+    let model = FakeAnthropic::start([Reply::Hang(vec![Block::Text("half an ")])]).unwrap();
+    let mut pi = Pi::start("order", &model);
+    pi.submit("slow");
+    pi.submit("second");
+    pi.until("the first words", |session| {
+        let last = session.transcript().iter().last();
+        matches!(last, Some((_, Item::Answer(text, _))) if text.as_str() == "half an ")
+    });
+    let back = pi.session.queue().returned_by(&Event::Abort);
+    assert_eq!(back, ["second"]);
+    pi.apply(Event::Abort);
+    pi.until_idle();
+    assert_eq!(pi.rejected, [""; 0]);
+}
+
+#[test]
 fn cp09_real_pi_starts_a_prompt_that_was_aborted_before() {
     // pi may or may not get as far as asking the model.
     let model = FakeAnthropic::start([Reply::Hang(vec![])]).unwrap();
@@ -369,7 +392,7 @@ fn cp09_real_pi_waits_for_an_answer_from_nobody() {
 fn cp09_real_pi_has_a_command_that_the_menu_does_not_know() {
     let model = FakeAnthropic::start([Reply::Message(vec![Block::Text("Hello.")])]).unwrap();
     let mut pi = Pi::start("commands", &model);
-    let question = encode(&Effect::Ask(Question::Commands));
+    let question = pi.encoder.encode(&Effect::Ask(Question::Commands), &[]);
     pi.stdin.write_all(&question).unwrap();
     pi.until("commands", |session| !session.status().commands.is_empty());
     let commands = pi.session.status().commands.iter();
@@ -436,9 +459,8 @@ fn everything(id: &str, next: &str) -> FakeAnthropic {
     });
     pi.apply(Event::Abort);
     pi.until_idle();
-    pi.stdin
-        .write_all(&encode(&Effect::Ask(Question::Uses)))
-        .unwrap();
+    let question = pi.encoder.encode(&Effect::Ask(Question::Uses), &[]);
+    pi.stdin.write_all(&question).unwrap();
     pi.until("efforts", |session| !session.status().efforts.is_empty());
     for effort in pi.session.status().efforts.clone() {
         pi.apply(Event::Ordered(Order::Effort(effort)));
@@ -450,7 +472,7 @@ fn everything(id: &str, next: &str) -> FakeAnthropic {
     pi.submit("Go on with other tools.");
     pi.until_idle();
     for effect in step(&mut pi.session, Event::Submit("What is this?".into())) {
-        let mut prompt: Value = serde_json::from_slice(&encode(&effect)).unwrap();
+        let mut prompt: Value = serde_json::from_slice(&pi.encoder.encode(&effect, &[])).unwrap();
         prompt["images"] = json!([{"type": "image", "data": IMAGE, "mimeType": "image/png"}]);
         writeln!(pi.stdin, "{prompt}").unwrap();
     }
@@ -469,9 +491,8 @@ fn everything(id: &str, next: &str) -> FakeAnthropic {
     let mut pi = Pi::run(&root, id, &["--continue"]);
     pi.submit("Go on after a restart.");
     pi.until_idle();
-    pi.stdin
-        .write_all(&encode(&Effect::Ask(Question::Models)))
-        .unwrap();
+    let question = pi.encoder.encode(&Effect::Ask(Question::Models), &[]);
+    pi.stdin.write_all(&question).unwrap();
     pi.until("models", |session| !session.status().models.is_empty());
     pi.apply(Event::Ordered(Order::Model(next.to_owned())));
     pi.submit("Go on with another model.");
@@ -485,7 +506,7 @@ fn everything(id: &str, next: &str) -> FakeAnthropic {
 fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
     let model = FakeAnthropic::start([]).unwrap();
     let mut pi = Pi::start("models", &model);
-    let question = encode(&Effect::Ask(Question::Models));
+    let question = pi.encoder.encode(&Effect::Ask(Question::Models), &[]);
     pi.stdin.write_all(&question).unwrap();
     pi.until("models", |session| !session.status().models.is_empty());
     let models = pi.session.status().models.iter();
