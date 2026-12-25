@@ -1,0 +1,165 @@
+# M7 모델 제공사와 웹 검색: 문서에서 본 것
+
+2026-12-26에 각 회사의 공식 문서와 pi 1.10.0의 코드(`@earendil-works/pi-ai`, `pi-coding-agent`)를 읽었다. **요청은 하나도 보내지 않았고 키도 계정도 쓰지 않았다.** 그래서 여기 적은 것은 문서의 말이지 API의 행동이 아니다. 값은 100만 token에 미국 달러다.
+
+결정은 [ADR 0019](../adr/0019-model-makers.md)와 [ADR 0020](../adr/0020-web-search.md)에 있다. 표의 `[이름]`은 맨 아래 출처다. **†**는 원문을 다시 열어 확인하지 못한 값이다. 만들 때 먼저 확인한다.
+
+## 1. 어디로 어떻게 연결하나
+
+| 제공사 | 자기 API | host와 경로 | pi 1.10.0 |
+|---|---|---|---|
+| Anthropic | 있음 | `api.anthropic.com` `/v1/messages` | 내장, Anthropic Messages |
+| OpenAI | 있음 | `api.openai.com` `/v1/responses` | 내장, Responses |
+| Google | 있음 | `generativelanguage.googleapis.com` `/v1beta/models/{id}:streamGenerateContent` | 내장, 자기 프로토콜 |
+| xAI | 있음 | `api.grok.com` `/v1/responses`. pi에 적힌 `api.x.ai`는 읽은 문서에 없다 [xai-quick] | 내장, Responses |
+| Meta | 있음 | `api.meta.ai` `/v1/responses` | 내장, Responses |
+| DeepSeek | 있음 | `api.deepseek.com` `/chat/completions` | 내장, Chat |
+| Moonshot (Kimi) | 있음 | `api.moonshot.ai` `/v1/chat/completions` | 내장, Chat |
+| MiniMax | 있음 | `api.minimax.io` `/anthropic/v1/messages` | 내장, Anthropic Messages |
+| Z.ai (GLM) | 있음 | `api.z.ai` `/api/paas/v4/chat/completions` | 내장이지만 주소가 Coding Plan의 것(`/api/coding/paas/v4`)이다 |
+| Alibaba (Qwen) | 있음 | `dashscope-intl.aliyuncs.com` `/compatible-mode/v1/chat/completions` (싱가포르). 키는 지역마다 다르다 [qwen-base] | 쓴 만큼 내는 쪽은 없음. 직접 적는다 |
+| Mistral | 있음 | `api.mistral.ai` `/v1/chat/completions` | 내장, Chat의 변형 |
+| Xiaomi (MiMo) | 있음 | `api.xiaomimimo.com` `/v1/chat/completions` | 내장, Chat |
+| StepFun | 있음 | `api.stepfun.ai` `/v1/chat/completions` | 없음. 직접 적는다 |
+| Upstage (Solar) | 있음 | `api.upstage.ai` `/v1/chat/completions` | 없음. 직접 적는다 |
+| Subquadratic | 있음 | `api.subq.ai` `/v1/chat/completions` | 없음. 직접 적는다 |
+| InclusionAI (Ling) | 있지만 돈은 개인 Alipay 계정으로만 낸다 [ling-price] | OpenRouter | 내장, Chat |
+| Cohere | 있지만 약관이 개인적인 사용을 금한다 [cohere-saas] | OpenRouter | 없음 |
+| NVIDIA | 시험용만. 약관이 실제 업무와 비밀 정보를 금하고 넣은 내용을 모델 개선에 쓴다 [nvidia-terms] | OpenRouter | 내장, Chat |
+| Reflection | 공개 베타. 무료이고 하루 한도가 있으며 값이 없다 [reflection-price] | OpenRouter | 없음 |
+| Thinking Machines | 학습 서비스(Tinker)의 베타 [tml-serving] | OpenRouter | 없음 |
+| Amazon | Bedrock은 AWS 계정과 지역별 host가 필요하다 [aws-keys]. Nova 자체 API의 문서는 로그인 뒤에 있어 읽지 못했다 | OpenRouter | 내장, Bedrock 프로토콜 |
+| Tencent | 있다고 하나 문서가 자동 접근을 거부해 **읽지 못했다**. 우회하지 않았다 | OpenRouter | 없음 |
+| Baidu | 국제 플랫폼 `api.baiduqianfan.ai` `/v1/chat/completions` [baidu-chat] | OpenRouter. 데이터 센터는 중국이라고 한다† | 없음 |
+
+키는 Anthropic이 `x-api-key`, Google이 `x-goog-api-key`, 나머지가 `Authorization: Bearer`로 받는다. MiniMax는 프로토콜이 Anthropic의 것이어도 `Authorization: Bearer`다 [minimax-anthropic].
+
+**Google은 자기 프로토콜로만 된다.** 도구를 부른 답에 붙은 생각 서명을 돌려보내지 않으면 400이다 [google-signatures]. OpenAI 호환 주소도 서명을 다른 필드(`extra_content`)로 주는데, pi 1.10.0의 코드에는 그 필드가 없다. `generateContent`는 옛것이 됐지만 계속 지원한다고 적혀 있고 [google-interactions] pi가 쓰는 것도 이것이다.
+
+OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 모델을 실제로 돌리는 곳은 다음과 같다. 2026-12-26에 공개 목록(`/api/v1/models/<id>/endpoints`)에서 봤고, 바뀐다.
+
+| 모델 | 회사가 직접 돌리나 | 고를 자리와 값 (입력/출력) |
+|---|---|---|
+| `amazon/ergo-1.0` | 예 | `amazon-bedrock/global` 1.00/3.00 |
+| `tencent/hy4` | 예 | `tencent/fp4` 0.417/1.2505 |
+| `baidu/ernie-5.5-flash-preview` | 예 | `baidu` 0.28/1.13 |
+| `cohere/command-a-plus` | 예 | `cohere/fp8` 0.30/1.50 |
+| `reflection/beam-1.0-501b-a23b` | 예 | `reflection` 0.125/0.40 |
+| `inclusionai/ling-3.2-flash` | 아니오. 공개된 weight를 다른 회사가 돌린다 | `deepinfra/fp4` 0.30/0.90 |
+| `nvidia/nemotron-3.5-super-vl` | 아니오 | `together` 0.15/0.50 들 9곳 |
+| `thinkingmachines/inkling-2-small` | 아니오 | `fireworks` 0.30/1.00 들 11곳 |
+
+위에 적은 자리는 모두 도구 호출을 받는다고 표시돼 있다. Ling의 가장 새 모델(3.3)은 목록에 없었다.
+
+## 2. 값과 세는 법
+
+"최대 출력에 생각이 드나"가 중요하다. 들지 않으면 `max_tokens`를 낮춰도 청구될 양이 묶이지 않는다.
+
+| 제공사 | 모델과 값 (입력 / cache 읽기 / 출력) | 값이 달라지는 때 | 최대 출력에 생각이 드나 |
+|---|---|---|---|
+| OpenAI | `gpt-6.3-astra` 8/0.40/40, `gpt-6.2-sol` 2/0.10/10, `gpt-6-luna` 0.10/0.01/0.50 [openai-pricing] | 입력 272K 초과. cache 쓰기는 30분 1.25배, 12시간 2.5배 | 예 [openai-reasoning] |
+| Google | `gemini-4-hydrogen` 1.50/0.075/7.50, `gemini-4-neon` 3/0.15/15 | 2027-01-12부터 cache 쓰기가 입력의 1.25배 [google-pricing] | 예 [google-thinking] |
+| xAI | `grok-4.7` 2/0.50/6 [xai-pricing] | 입력 200K부터 두 배. 미국 host는 10% 더 [xai-regions] | 찾지 못함 |
+| Meta | `muse-spark-1.3` 1.25/0.15/4.25 | | 예 [meta-resp] |
+| DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 찾지 못함 |
+| Moonshot | `kimi-k3.1-pro` 2/0.20/10†, `kimi-k3` 3/0.30/15† | cache 쓰기를 5분과 1시간으로 따로 받는다 [kimi-pricing] | 찾지 못함 |
+| MiniMax | `MiniMax-M4` 0.80/0.05/3.10 [minimax-price] | 미국 host는 1.5배 | 예 [minimax-anthropic] |
+| Z.ai | `glm-5.4` 1.40/0.26/4.40, `glm-5.3-flash` 0.15/0.03/0.50 [zai-price] | | 찾지 못함 |
+| Alibaba | `qwen4-max` 1.50/?/4.50, `qwen3.8-flash` 0.15/?/0.47 [qwen-price] | 옛 모델은 입력의 길이. cache 값은 읽지 못했다 | `max_completion_tokens`는 예. `max_tokens`는 모델마다 다르다 [qwen-chat] |
+| Mistral | `mistral-large-4` 0.70/0.07/2.10 [mistral-price] | 지역을 정한 host는 10% 더† | 찾지 못함 |
+| Xiaomi | `mimo-v2.6-pro` 0.435/0.0036/0.87, `mimo-v2.6-flash` 0.14/0.0028/0.28 [xiaomi-price] | | `max_completion_tokens`는 예 [xiaomi-think] |
+| StepFun | `step-5` 1.00/0.10/2.70, `step-3.7-flash` 0.20/0.04/1.15 [step-price] | | 찾지 못함 |
+| Upstage | `solar-pro-4` 0.30/0.06/1.20. 할인 중에는 절반 [upstage-model] | | 찾지 못함 |
+| Subquadratic | `subq-savant-1.4` 0.05/0.005/0.25 [subq-models] | 이미지 입력은 두 배 | 예 [subq-chat] |
+| OpenRouter | 위 표. 값에 이윤을 붙이지 않고 크레딧을 살 때 카드 5.5%(최소 $0.80)를 받는다 [or-faq] | 돌리는 곳마다 다르다 | 돌리는 곳마다 다르다 |
+
+- `usage`는 흐르는 답의 끝에 온다. Chat은 `stream_options.include_usage`를 넣어야 한다. cache는 `prompt_tokens_details.cached_tokens`가 보통이고 DeepSeek은 `prompt_cache_hit_tokens`, StepFun은 `usage.cached_tokens`다.
+- **pi의 가격표는 쓸 수 없다.** `gpt-5.6-sol`이 pi에는 4/0.40/20이고 문서에는 5/0.50/30이다. NVIDIA는 모두 0이다.
+
+## 3. 제공사가 대신 밖에 접속하거나 저장하는 것
+
+| 프로토콜 | 요청의 자리 |
+|---|---|
+| Anthropic Messages | 지금 막는 것 그대로. MiniMax는 `mcp_servers`를 무시한다고 적는다 |
+| Responses | `tools`의 `web_search`, `web_search_preview`, `file_search`, `mcp`, `code_interpreter`, `computer`, `image_generation`, `shell`. `input_image.image_url`의 주소, `input_file.file_url`, `file_id`. `store`(기본값이 저장이다), `background`, `previous_response_id`, `conversation`, `prompt` [openai-create]. 도구의 정의는 `input` 안의 `additional_tools`와 `tool_search_output`으로도 온다 |
+| Google | `tools`의 `googleSearch`, `urlContext`, `codeExecution`, `fileSearch`, `googleMaps`, `computerUse`, `mcpServers`. `fileData`, `cachedContent` [google-generate] |
+| Chat: `tools`에 다른 `type` | Z.ai `web_search`, `retrieval` [zai-chat]. Mistral `web_search`, `code_interpreter`, `document_library`와 connector [mistral-chat]. Moonshot `builtin_function`†. OpenRouter `openrouter:*` [or-servertools] |
+| Chat: 최상위 필드 | Alibaba와 Ling `enable_search`, `search_options`. Alibaba `enable_code_interpreter`. OpenAI식 `web_search_options`. OpenRouter `plugins`, `models`, `preset`† |
+| 모델의 이름 | OpenAI `gpt-5-search-api`는 언제나 검색한다. OpenRouter의 `:online`, `@preset/…`, `openrouter/fusion`, `perplexity/…` |
+| 계정의 설정 | OpenRouter는 plugin을 계정 전체의 기본값으로 켤 수 있다. 요청에 `{"id": "web", "enabled": false}`를 넣으면 꺼지지만, 계정에서 "Prevent overrides"를 켰으면 꺼지지 않는다 [or-plugins] |
+
+pi 1.10.0이 스스로 보내는 것 가운데 위에 드는 것은 없다. `store: false`는 Responses에 언제나 넣는다.
+
+## 4. 데이터에 대해 문서가 하는 말
+
+키를 넣는 화면에 옮길 것이다. 문서가 말하지 않은 것은 "문서에서 찾지 못함"이라고 적는다.
+
+| 제공사 | 문서의 말 |
+|---|---|
+| OpenAI | 동의하지 않으면 학습에 쓰지 않는다. 남용 감시 기록은 30일까지 [openai-yourdata] |
+| Google | 무료 몫에 넣은 것은 제품 개선에 쓰고 사람이 볼 수 있다. 돈을 내는 쪽은 아니다 [google-terms] |
+| xAI | 허락 없이 학습하지 않는다. 요청과 답을 30일 둔다. 처리하는 지역은 정해져 있지 않다 [xai-security] |
+| Meta | 사업용 서비스라고 한다. 이름이 `-contributor`로 끝나는 모델은 넣은 것을 학습에 쓴다. 모델마다 되는 나라가 다르다. Muse Wonder는 한국에서 되지 않는다 [meta-tos, meta-geo] |
+| DeepSeek | 중국에서 처리하고 둔다. 모델 개선에 쓰며 거부하는 설정이 있다. 앱과 API를 함께 다루는 처리방침의 말이고, API만의 규칙은 찾지 못했다 [deepseek-privacy] |
+| Z.ai | 싱가포르에서 처리한다. API에 넣은 것은 학습하지 않는다 [zai-privacy] |
+| Alibaba | 학습에 쓰지 않는다. 부른 기록을 저장한다 [qwen-privacy] |
+| Mistral | 유료 모델은 거부하지 않아도 학습하지 않는다. Labs와 Preview 모델은 예외다. 개인은 소비자 약관을 따른다 [mistral-terms] |
+| StepFun | 서버가 미국에 있다 [step-privacy] |
+| Xiaomi | 중국 밖에서는 싱가포르 회사가 제공하고 중국 밖의 서버를 쓴다 [xiaomi-terms] |
+| Upstage | `solar-pro-4`는 저장도 학습도 하지 않는다. `solar-pro-4-contributor`는 1년 두고 학습에 쓴다 [upstage-model] |
+| Subquadratic | 60일 안에 지운다. `store`의 기본값이 저장이다 [subq-data] |
+| OpenRouter | 켜지 않으면 내용을 기록하지 않는다. 돌리는 회사의 규칙은 따로이고 `data_collection: "deny"`로 모으는 곳을 뺄 수 있다 [or-faq, or-routing] |
+| Moonshot, MiniMax | 이번에 읽지 않았다 |
+
+쓰는 법에 대한 것: Z.ai의 Coding Plan은 정해진 도구에서만 허용되고 어기면 계정이 막힐 수 있다 [zai-devpack]. 그래서 쓴 만큼 내는 주소만 쓴다. Kimi, Qwen, MiniMax의 구독 상품도 같은 까닭으로 넣지 않는다.
+
+## 5. 웹 검색
+
+| | 찾기만 하나 | 값 | 필요한 것 | 검색어가 가는 곳 |
+|---|---|---|---|---|
+| Anthropic `web_search_20250305` | 검색만 한다고 적혀 있다. 페이지를 그때 여는지는 적혀 있지 않다 [ant-websearch] | 1,000번 $10, 결과의 token은 따로 | Anthropic 키 | Anthropic. 하위 처리자 목록에서 "Web Search"의 회사는 Brave Search, TurboPuffer, Parallel Web Systems이고 모두 미국이다 [ant-subproc] |
+| OpenAI `web_search`, `external_web_access: false` | 예. 색인과 cache만 쓴다. 기본값은 그때 연다 [openai-websearch] | 1,000번 $10, 결과의 token은 따로 | OpenAI 키 | OpenAI |
+| xAI, Mistral, DeepSeek, Qwen, MiMo의 검색 | 아니오. 페이지를 열거나, 끄는 법을 찾지 못했다† | 1,000번 $5부터 | 그 회사의 키 | 그 회사 |
+| Google `google_search` | 예† | 1,000번 $14, 달마다 5,000번 무료(돈을 내는 쪽) [google-pricing] | Google 키 | Google. 답과 함께 검색 제안을 화면에 그려야 한다† |
+| Brave Search API | 예. 자기 색인 | 1,000번 $5, 달마다 $5만큼 무료 [brave-price] | 계정과 카드 | Brave. 검색어를 90일까지 둔다 [brave-privacy] |
+| Exa | 예. 본문을 함께 받을 수도 있다 | 1,000번 $4부터, 달마다 $10만큼 무료 [exa-price] | 계정 | Exa |
+| Tavily (키 없이) | 예 | 무료. 한도는 적혀 있지 않다 [tavily-keyless] | 없음 | Tavily. 한도에 닿으면 에이전트에게 하는 지시문을 답으로 보낸다 |
+
+pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 않고 버린다. 그래서 어느 제공사의 검색도 본 대화의 요청에 넣을 수 없다.
+
+## 확인하지 못한 것
+
+- **API의 행동 전부.** 도구를 섞은 흐르는 답, 거부한 필드 없이도 도는지, `usage`의 모양은 키로 한 번씩 불러 봐야 안다.
+- 생각 token이 최대 출력에 드는지: xAI, DeepSeek, Moonshot, Z.ai, Mistral, StepFun, Upstage.
+- 이미지 한 장이 가장 많을 때 몇 token인지. Anthropic 말고는 모으지 않았다.
+- 끊긴 답을 얼마로 받는지. 어느 제공사에서도 찾지 않았다.
+- Tencent의 자기 API, Amazon Nova의 자기 API, Moonshot과 MiniMax의 데이터 규칙, Alibaba와 Moonshot의 값 일부(†).
+- Ling, Baidu, Cohere, Reflection의 약관이 OpenRouter를 거칠 때 어떻게 되는지.
+- Anthropic의 기본형 검색에 `tool_choice`를 쓸 수 있는지, 검색어의 최대 길이, `gpt-6-luna`가 `external_web_access: false`를 받는지.
+
+## 출처
+
+모두 2026-12-26에 열었고 200을 받았다.
+
+- Anthropic: [ant-websearch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [ant-pricing](https://platform.claude.com/docs/en/about-claude/pricing), [ant-subproc](https://trust.anthropic.com/subprocessors)
+- OpenAI: [openai-pricing](https://developers.openai.com/api/docs/pricing.md), [openai-create](https://developers.openai.com/api/reference/resources/responses/methods/create.md), [openai-reasoning](https://developers.openai.com/api/docs/guides/reasoning.md), [openai-websearch](https://developers.openai.com/api/docs/guides/tools-web-search.md), [openai-yourdata](https://developers.openai.com/api/docs/guides/your-data.md)
+- Google: [google-generate](https://aistudio.google.com/api-reference/generate-content/generate-content.md), [google-signatures](https://aistudio.google.com/docs/thought-signatures.md?generate-content=true), [google-openai](https://aistudio.google.com/docs/openai.md), [google-thinking](https://ai.google.dev/gemini-api/docs/thinking.md.txt), [google-interactions](https://ai.google.dev/gemini-api/docs/interactions.md.txt), [google-pricing](https://aistudio.google.com/docs/pricing.md), [google-terms](https://aistudio.google.com/docs/terms.md)
+- xAI: [xai-quick](https://docs.grok.com/developers/quickstart.md), [xai-regions](https://docs.grok.com/developers/advanced-api-usage/regions.md), [xai-pricing](https://docs.grok.com/developers/pricing.md), [xai-security](https://docs.grok.com/developers/faq/security.md)
+- Meta: [meta-resp](https://dev.meta.ai/docs/protocols/responses.md), [meta-models](https://dev.meta.ai/docs/models.md), [meta-pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), [meta-tos](https://dev.meta.ai/legal/terms-of-service), [meta-geo](https://dev.meta.ai/legal/geographic-use-policy)
+- DeepSeek: [deepseek-pricing](https://api-docs.deepseek.com/quick_start/pricing/), [deepseek-thinking](https://api-docs.deepseek.com/guides/thinking_mode/), [deepseek-chat](https://api-docs.deepseek.com/api/create-chat-completion), [deepseek-privacy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html)
+- Moonshot: [kimi-overview](https://platform.kimi.ai/docs/api/overview.md), [kimi-chat](https://platform.kimi.ai/docs/api/chat.md), [kimi-pricing](https://platform.kimi.ai/docs/pricing/chat.md)
+- MiniMax: [minimax-anthropic](https://platform.minimax.io/docs/api-reference/text-anthropic-api.md), [minimax-price](https://platform.minimax.io/docs/pricing/overview.md)
+- Z.ai: [zai-chat](https://docs.z.ai/api-reference/llm/chat-completion.md), [zai-price](https://docs.z.ai/guides/overview/pricing.md), [zai-privacy](https://docs.z.ai/legal-agreement/privacy-policy.md), [zai-devpack](https://docs.z.ai/devpack/usage-policy.md)
+- Alibaba: [qwen-base](https://www.alibabacloud.com/help/en/model-studio/base-url), [qwen-chat](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions), [qwen-price](https://www.alibabacloud.com/help/en/model-studio/model-pricing), [qwen-privacy](https://www.alibabacloud.com/help/en/model-studio/privacy-notice)
+- Mistral: [mistral-chat](https://docs.mistral.ai/api/endpoint/chat), [mistral-price](https://docs.mistral.ai/inference/pricing), [mistral-terms](https://legal.mistral.ai/terms/commercial-terms-of-service)
+- Xiaomi: [xiaomi-think](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/text-generation/deep-thinking.md), [xiaomi-price](https://mimo.mi.com/docs/en-US/price/pay-as-you-go.md), [xiaomi-terms](https://mimo.mi.com/docs/en-US/quick-start/terms/user-agreement.md)
+- StepFun: [step-chat](https://platform.stepfun.ai/docs/en/api-reference/chat/chat-completion-create.md), [step-price](https://platform.stepfun.ai/docs/en/guides/pricing/details.md), [step-privacy](https://platform.stepfun.ai/docs/en/agreement/userprivacy.md)
+- Upstage: [upstage-chat](https://console.upstage.ai/api/chat.md), [upstage-model](https://console.upstage.ai/docs/models/solar-pro-4.md)
+- Subquadratic: [subq-chat](https://docs.subq.ai/markdown/endpoints/chat-completions-api.md), [subq-models](https://docs.subq.ai/markdown/using-the-api/models.md), [subq-data](https://docs.subq.ai/markdown/using-the-api/data-retention.md)
+- InclusionAI: [ling-chat](https://developer.ant-ling.com/en/docs/api-reference/chat/openai/), [ling-price](https://developer.ant-ling.com/en/docs/models/price/)
+- Cohere: [cohere-saas](https://cohere.com/saas-agreement), [cohere-compat](https://docs.cohere.com/v2/docs/compatibility-api.md). NVIDIA: [nvidia-terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+- Reflection: [reflection-compat](https://developers.reflection.ai/openai-compatibility.md), [reflection-price](https://reflection.ai/legal/beta-pricing-information). Thinking Machines: [tml-serving](https://tinker-docs.thinkingmachines.ai/tinker/serving/overview/index.md)
+- Amazon: [aws-keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.md). Baidu: [baidu-chat](https://intl.cloud.baidu.com/en/doc/qianfan/s/3m7of64lb-intl-en), [baidu-models](https://api.baiduqianfan.ai/v1/models)
+- OpenRouter: [or-models](https://openrouter.ai/api/v1/models), [or-routing](https://openrouter.ai/docs/guides/routing/provider-selection.md), [or-plugins](https://openrouter.ai/docs/guides/features/plugins.md), [or-servertools](https://openrouter.ai/docs/guides/features/server-tools.md), [or-faq](https://openrouter.ai/docs/faq.md)
+- 검색: [brave-price](https://api-dashboard.search.brave.com/documentation/pricing), [brave-privacy](https://api-dashboard.search.brave.com/documentation/resources/privacy-notice), [exa-price](https://exa.ai/pricing), [tavily-keyless](https://docs.tavily.com/documentation/keyless.md)
+- 순위: [Artificial Analysis](https://artificialanalysis.ai/leaderboards/providers)
