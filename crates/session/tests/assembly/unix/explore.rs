@@ -2,7 +2,8 @@
 //! sandbox, which asks the same fake model.
 //!
 //! A tool of an explorer that runs is its read of a named pipe that nobody writes to: it waits in
-//! opening it. A probe for a reader would let it go on, so the test looks once, after the end.
+//! opening it. A probe for a reader lets it go on, so the test looks only after the end, and then
+//! keeps the writing end: whoever is left goes on to read, and stays a reader.
 
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
@@ -19,7 +20,7 @@ use piecrust_testkit::{Block, Reply};
 use super::cp08::O_NONBLOCK;
 use super::fixture::{
     PATIENCE, Place, Root, Tried, bash, check, done, named_pipe, on_runtime, outputs, processes,
-    random, said, same,
+    random, said, same, until_free,
 };
 use super::ui::{Home, Ui};
 
@@ -86,13 +87,24 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
         )?;
         thread::sleep(Duration::from_millis(20));
     }
-    let opened = OpenOptions::new()
-        .write(true)
-        .custom_flags(O_NONBLOCK)
-        .open(&pipe);
-    // ENXIO: a pipe without a reader.
-    let none = opened.is_err_and(|error| error.raw_os_error() == Some(6));
-    check(none, "something inside still reads the pipe", &pipe)
+    // Without it a reader that is left would hear the end of the pipe and leave it.
+    let mut kept = Vec::new();
+    let what = format!("something inside still reads {}", pipe.display());
+    until_free(end, &what, || {
+        let opened = OpenOptions::new()
+            .write(true)
+            .custom_flags(O_NONBLOCK)
+            .open(&pipe);
+        match opened {
+            Ok(writer) => {
+                kept.push(writer);
+                Ok(false)
+            }
+            // ENXIO: a pipe without a reader.
+            Err(error) if error.raw_os_error() == Some(6) => Ok(true),
+            Err(error) => Err(said(error)),
+        }
+    })
 }
 
 fn pipes(place: &Place, names: &[&str]) -> Tried {
