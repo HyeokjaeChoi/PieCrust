@@ -28,7 +28,7 @@
 | D-2 | UI와 경계 관리자를 나누는가 | 나눈다. 세션마다 세션 프로세스 하나, TUI와 GUI는 거기 붙는 client. 상주 데몬은 없다 ([ADR 0003](adr/0003-session-process.md)) | 프로토콜, 인증, 수명 관리가 늘어난다 (2.6절) |
 | D-3 | 에이전트의 일을 어디서 하는가 | 하네스 전체는 안에서 돈다. 밖으로 나가는 일은 셋이고 하나씩 승인한다: proxy가 붙잡은 push 한 번, 이 세션 동안의 새 도메인, 호스트 명령 한 번(Docker, iOS 시뮬레이터 등, 기억하지 않는다) ([ADR 0004](adr/0004-boundary-crossings.md)) | **승인한 호스트 명령은 사용자 계정의 모든 권한으로 돈다.** 그 명령이 읽는 워크스페이스 파일까지 믿는 것이다 (2.7절). 매번 묻는 불편. 새 쓰기 경로와 loopback port는 정책 파일 편집과 재개 |
 | D-4 | 노력이 상한을 넘으면 | 멈추고 소유자에게 묻는다. **소유자 없이 줄이는 것은 없다.** 마일스톤별 상한은 소유자가 적은 때부터 적용한다 | 미리 정해 둔 축소 순서 |
-| D-5 | Windows 네이티브 격리가 M0에서 실패하면 | WSL2로 지원한다 | Windows 네이티브 GUI. 앱 전체가 Linux 빌드로 WSL 안에서 돌고 한글 입력 품질은 모른다 |
+| D-5 | Windows 네이티브 격리가 M0에서 실패하면 | **실패했다. WSL2로 지원한다**([ADR 0009](adr/0009-sandbox-per-os.md)) | Windows 네이티브 GUI. 앱 전체가 Linux 빌드로 WSL 안에서 돌고 한글 입력 품질은 모른다 |
 | D-6 | 에이전트에게 별도 GitHub 계정을 주는가 | 주지 않는다. 대신 게이트 파일을 바꾸는 PR은 에이전트가 병합하지 않는다 | 이 규칙은 약속이지 강제가 아니다 (6.3절) |
 | D-7 | v1을 줄이는가 | 줄이지 않는다. 세션 목록(M2b, M5), diff 화면(M2b, M5), 예약된 실제 모델 시험(M2b), rune 업그레이드 PR 자동화(M5)를 모두 넣는다 | 마일스톤이 커진다 |
 
@@ -72,7 +72,7 @@ PieCrust/
 ├── packages/
 │   └── pi-extension/          # 하네스 레이어. TypeScript, 일반 feature 모듈
 │       └── src/{index.ts, features/host-command/}
-├── specs/approval.qnt         # 승인 규약의 Quint 명세
+├── specs/                     # Quint 명세: 승인 규약, 비용 한도, 되돌리기
 ├── scripts/                   # gate.sh  check-repo-rules.sh  arch-check.mjs  mutation-floor.mjs
 ├── .githooks/  .claude/  .github/workflows/
 └── docs/{master-plan.md, adr/, critical-paths.md, evidence/}
@@ -212,7 +212,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 - **메시지.** 길이를 앞에 붙인 JSON이고 상한이 있다. UI가 붙으면 `Session` 전체를 여러 frame으로 나눠 보내고 그 뒤로 번호가 붙은 사건을 보낸다. UI는 같은 `core::step`으로 사본을 갱신하고, 번호가 비면 전체를 다시 받는다. 읽지 않는 UI는 상한에서, 멈춰서 1분 동안 답하지 않는 UI는 그때 연결을 끊는다. 끊긴 UI는 다시 돌 때 세션 프로세스가 있으면 스스로 붙고, 없으면 끝났다고 말한다.
 - **버전.** 인사 메시지에 프로토콜 번호와 빌드 ID(커밋, 수정 여부, `piecrust-session` 실행 파일의 hash)를 싣는다. 다르면 UI가 "세션을 끝내고 다시 시작"을 제안한다. 그러지 않으면 다시 빌드한 뒤에도 예전 경계 관리자가 조용히 돈다. 인사와 종료 메시지의 형식은 버전이 올라가도 바꾸지 않는다. 커밋된 예제 메시지와 비교하는 테스트가 번호를 안 올린 변경을 잡는다.
-- **인증.** socket은 사용자만 들어갈 수 있는 디렉터리에 두고 상대의 사용자 ID를 확인한다. Windows pipe는 현재 사용자만 허용하고 첫 instance만 만들며 원격 연결을 거부한다 ([tokio](https://docs.rs/tokio/latest/tokio/net/windows/named_pipe/struct.ServerOptions.html)). pipe의 이름은 뜰 때마다 임의로 정해 token과 함께 사용자만 읽는 파일에 적는다. 그래서 다른 프로세스가 이름을 먼저 차지해 token을 받아 갈 수 없다.
+- **인증.** socket은 사용자만 들어갈 수 있는 디렉터리에 두고 상대의 사용자 ID를 확인한다.
 - **샌드박스도 같은 사용자로 돈다.** 사용자 ID로는 구별되지 않는다. 샌드박스 규칙이 socket 연결을 막고, 별도로 같은 디렉터리의 임의 token을 내게 한다. Linux abstract socket은 쓰지 않는다.
 
 **수명**
@@ -258,11 +258,11 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 **호스트 명령**
 
 1. 요청은 프로그램 이름과 인수 목록이다. shell 문자열도, 프로그램 경로도 받지 않는다.
-2. 세션 프로세스가 **호스트의 `PATH`에서** 프로그램을 찾는다. 상대 경로, 빈 항목, 샌드박스가 쓸 수 있는 디렉터리는 건너뛰고, 찾은 파일의 실제 위치가 그런 곳이어도 거부한다. 명령의 자식에게 주는 `PATH`도 이 걸러진 목록이다. asdf나 mise의 shim은 화면의 경로와 다른 프로그램을 고를 수 있고 이것은 막지 못한다.
+2. 세션 프로세스가 **호스트의 `PATH`에서** 프로그램을 찾는다. 상대 경로, 빈 항목, 샌드박스가 쓸 수 있는 디렉터리는 건너뛰고, 찾은 파일의 실제 위치가 그런 곳이어도 거부한다. **실행은 찾은 경로로 한다.** symlink를 푼 경로로 실행하면 이름을 보고 동작을 고르는 프로그램(rustup의 `cargo`, OrbStack의 `docker`)이 깨진다([S7](evidence/m0-s7-host-commands.md)). 명령의 자식에게 주는 `PATH`도 이 걸러진 목록이다. rustup, asdf, mise의 shim은 다른 프로그램을 고를 수 있고, 워크스페이스의 `rust-toolchain.toml`이 안쪽의 프로그램을 가리키게 할 수도 있다. 이것은 막지 못한다. GUI를 Finder에서 띄우면 `PATH`에 `/usr/bin` 같은 네 곳뿐이므로 로그인 shell에서 한 번 읽어 온다(추론).
 3. 작업 디렉터리는 둘 중 하나다: 워크스페이스의 뿌리, 또는 세션 프로세스가 실행마다 샌드박스 밖에 새로 만드는 빈 디렉터리. 하위 디렉터리는 승인 뒤에 symlink로 바뀔 수 있어 받지 않는다.
-4. 화면은 프로그램의 절대 경로, 한 줄에 하나씩의 인수, 작업 디렉터리를 모두 보여 준다.
+4. 화면은 찾은 경로, 그것이 다르면 실제 파일의 경로, 한 줄에 하나씩의 인수, 작업 디렉터리를 모두 보여 준다.
 5. 승인은 **저장된 그 `Action`의 실행 한 번**이다. 기억하지 않고 "항상 허용"은 없다.
-6. 허용 목록의 환경 변수, 빈 stdin, 제어 터미널 없음으로 띄운다. 출력은 상한에서 자르고 비신뢰 글로 다룬다. 자기 프로세스 트리에서 돌고 중단하거나 세션이 끝나면 함께 끝난다.
+6. 허용 목록의 환경 변수, 빈 stdin, 제어 터미널 없음으로 띄운다. 출력은 상한에서 자르고 비신뢰 글로 다룬다. 자기 세션(`setsid`)에서 돌고 중단하거나 세션이 끝나면 함께 끝난다. process group 하나만 끝내면 `xcodebuild`의 스크립트가 남았으므로 그 세션의 모든 group에 신호를 보낸다.
 
 **승인의 뜻은 화면에 그대로 적는다.** "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다." 명령줄만 읽어서는 안전을 알 수 없다. compose 파일은 홈을 mount할 수 있고 `xcodebuild`는 프로젝트의 스크립트를 실행한다.
 
@@ -275,7 +275,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 
 - 워크스페이스마다 `loopback_ports`에 번호를 하나씩 적는다. 범위는 받지 않고, 세션 프로세스가 듣는 port는 거부한다. 세션을 시작할 때 한 번 읽고, 바꾸려면 재개한다. 실행 중에 승인으로 여는 길은 없다.
 - 시작 화면이 저장소 목록과 함께 보여 준다. "이 세션의 샌드박스는 이 컴퓨터의 127.0.0.1:5432에 직접 접속합니다. 그 port에 무엇이 떠 있든 닿고, proxy와 도메인 정책을 거치지 않습니다."
-- macOS는 Seatbelt 규칙 한 줄이다(로컬 확인). Linux와 Windows는 proxy와 같은 통로를 하나 더 두고 세션 프로세스가 그 port로 잇는다(미확인). Windows에는 network namespace가 없어 안쪽 중계기가 같은 번호를 쓸 수 없을 것이다(추론). 그러면 안쪽에는 다른 번호를 준다.
+- macOS는 Seatbelt 규칙 한 줄이다(로컬 확인). Linux와 WSL2는 proxy와 같은 통로를 하나 더 두고 세션 프로세스가 그 port로 잇는다. 1024 이상이면 같은 번호를 쓴다(S3).
 - 닿는 컨테이너에 바깥 네트워크가 있으면 그것을 거쳐 나갈 수 있다. README에 이 사실과 "port는 `127.0.0.1`에만 묶는다"를 적는다.
 
 **도메인.** 허용되지 않은 host로 가는 연결을 proxy가 붙잡고 묻는다. 승인하면 그 host의 443 port가 이 세션 동안 열린다. **요청은 연결이 아니라 host에 묶인다.** 같은 host를 기다리는 연결은 요청 하나로 합치고, 연결이 끊겨도 요청은 남는다. pip은 15초면 끊으므로(로컬 확인) 그러지 않으면 사람의 답과 살아 있는 연결이 만나지 못한다. 승인 뒤의 재시도가 지나간다. 정책 파일이 거부한 host와 이 세션에서 이미 거부한 host는 묻지 않고 막는다. LLM host도 묻지 않고 막는다. 공격자의 키로 직접 붙는 통로가 되기 때문이다. proxy가 이름을 풀고, 사설이나 loopback 주소면 거부하고, 확인한 그 주소로 접속한다. 허용한 host를 거쳐 다른 곳으로 가는 것은 막지 못한다.
@@ -409,7 +409,7 @@ UNC와 장치 경로는 파일 시스템을 건드리기 **전에** 문자열로
 | 터미널 | 제어 터미널 열기, stderr로 escape 쓰기, `TIOCSTI`, Windows console 입력 |
 | macOS | Apple Events, launch services, Mach와 XPC로 바깥 프로세스 띄우기, 자격 증명 저장소 |
 | Linux | `io_uring`, namespace, Unix socket, D-Bus로 바깥 서비스 띄우기, X11과 Wayland 입력 |
-| Windows | named pipe, 예약 작업, 창 메시지, UNC 경로. WSL2라면 Windows 실행 파일 호출과 `/mnt/c` |
+| WSL2 | Windows 실행 파일 호출, interop socket, `/init`, `/mnt/c`, WSLg |
 
 [Codex](https://github.com/openai/codex/tree/main/codex-rs/linux-sandbox/tests/suite)의 시험도 참고한다. Linux에서 `landlock`을 더하면 `HardRequirement`로 두고, UDP는 막지 못하므로(S1) network namespace를 대신하지 않는다.
 
@@ -476,7 +476,7 @@ hook 관리 도구는 쓰지 않는다. hook 파일은 실행 권한으로 커�
 
 - 공개 저장소의 표준 runner는 무료다 ([GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). 동시에 도는 macOS job은 5개까지다 ([한도](https://docs.github.com/en/actions/reference/limits)). 이미지는 이름으로 고정한다.
 - Ubuntu의 AppArmor 제한을 끄지 않는다. `ubuntu-26.04` 이미지에는 `bwrap`과 그것만 허용하는 profile이 이미 있다(S1). 이미지가 바뀌면 건너뛰지 않고 실패한다.
-- Windows runner는 관리자 권한으로 돈다. 새로 만든 비관리자 계정에서 한 번 더 돌린다. S1에서는 두 계정의 결과가 같았다.
+- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). Windows 네이티브 job은 시작을 거부하는지만 본다.
 - `pull_request`에 branch 조건을 두지 않는다. `main`이 아닌 branch 위에 쌓은 PR에서도 CI가 돌아야 한다(6.3절).
 - 모든 workflow는 `permissions: contents: read`, SHA로 고정한 action, `persist-credentials: false`, 제한 시간, PR별 이전 실행 취소, cargo의 `--locked`를 쓴다.
 - **CI에 저장한 secret은 하나도 없다.** 에이전트가 workflow를 고쳐 읽을 수 있기 때문이다(추론). `live-llm`은 저장한 키 대신 실행할 때 받는 짧은 token을 쓴다. `pull_request_target`은 쓰지 않는다.
@@ -542,7 +542,7 @@ I/O마다 그것을 맡은 task를 하나 두고, `select!`는 취소에 안전�
 
 자식 정리는 `Drop`이 아니라 OS에 맡긴다(CP-08).
 
-- **Windows.** `KILL_ON_JOB_CLOSE`를 켜고 이탈을 막은 Job Object에 멈춘 채로 넣은 뒤 재개한다. 넣지 못하면 시작하지 않는다.
+- **Linux의 thread.** `bwrap`의 `--die-with-parent`는 띄운 thread를 따라간다. 세션과 수명이 같은 thread에서 띄운다(S3).
 - **Linux.** PID namespace를 쓴다. `PDEATHSIG`를 함께 쓰면 앱만큼 오래 사는 thread에서 띄운다. 이 신호는 자식을 만든 **thread**의 죽음을 따른다 ([man7](https://man7.org/linux/man-pages/man2/pr_set_pdeathsig.2const.html)).
 - **macOS.** 같은 역할의 kernel 기능을 찾지 못했다. process group과 stdin이 닫히면 끝나는 자식으로 협조적인 자손을 정리한다.
 - **호스트 명령.** 작은 감시 프로세스를 사이에 둔다. 세션 프로세스와 이어진 pipe가 닫히면 macOS에서는 명령이 속한 세션의 모든 process group을, Linux에서는 명령에서 나온 모든 프로세스를 끝낸다.
@@ -629,15 +629,15 @@ pi는 stdout을 읽지 않으면 멈추므로 UI가 느려도 계속 읽는다. 
 |---|---|---|---|
 | **S1. 표준 runner의 샌드박스** | 네 이미지에서 샌드박스를 띄우고, 막을 것과 허용할 것을 짝으로 시험한다 | **끝남. 네 이미지 모두 통과** ([기록](evidence/m0-s1-runner-sandbox.md)) | |
 | **S2. rune, toolchain, 빌드 비용** | 세 runner 이미지에서 창과 headless 테스트를 1.100.1과 1.99.1로 돌린다. 원격 이미지가 접속을 만드는지, 빌드 비용은 얼마인지 잰다 | **끝남. 둘 다 통과** ([기록](evidence/m0-s2-rune-toolchain.md)). 한글 입력은 소유자의 확인을 기다린다 | |
-| **S3. 세 OS 샌드박스 안의 pi** | [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)의 절차를 기본 정책과 디렉터리 배치의 초안으로 돌린다. 가짜 모델 서버로 프롬프트, `bash`, 파일 수정, 중단, 재개를 한 번씩. UI socket과 Docker socket을 포함해 막혀야 할 것을 시도한다. **심은 명령이 호스트의 git에서 도는가**(`commondir`, `gitdir:` 파일, 새로 만든 `.git`), 막으면 어떤 git 명령이 깨지는가. pip, npm, cargo, curl이 붙잡힌 연결을 얼마나 기다리는가, CONNECT에 세션 token(`Proxy-Authorization`)을 보내지 않는 도구는 무엇인가. pi가 보내는 LLM 요청의 필드와 `anthropic-beta` 값을 적는다. 떨어져 나간 자손을 다음 시작 때 찾을 수 있는가. Windows는 네이티브와 WSL2이고, WSL2가 runner에서 도는지도 본다. 시작 시간과 메모리를 잰다 | **macOS 끝남. 통과** ([기록](evidence/m0-s3-pi-macos-sandbox.md)). Linux와 Windows는 남음. 통과 조건: 세 OS에서 다섯 동작이 되고 막을 것이 막힌다 | pi를 고쳐야만 되면 같은 절차로 `goose acp`를 시험하고 하네스 결정을 다시 연다. Windows 네이티브만 실패하면 D-5 |
+| **S3. 세 OS 샌드박스 안의 pi** | [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)의 절차를 기본 정책과 디렉터리 배치의 초안으로 돌린다. 가짜 모델 서버로 프롬프트, `bash`, 파일 수정, 중단, 재개를 한 번씩. UI socket과 Docker socket을 포함해 막혀야 할 것을 시도한다. **심은 명령이 호스트의 git에서 도는가**(`commondir`, `gitdir:` 파일, 새로 만든 `.git`), 막으면 어떤 git 명령이 깨지는가. pip, npm, cargo, curl이 붙잡힌 연결을 얼마나 기다리는가, CONNECT에 세션 token(`Proxy-Authorization`)을 보내지 않는 도구는 무엇인가. pi가 보내는 LLM 요청의 필드와 `anthropic-beta` 값을 적는다. 떨어져 나간 자손을 다음 시작 때 찾을 수 있는가. Windows는 네이티브와 WSL2이고, WSL2가 runner에서 도는지도 본다. 시작 시간과 메모리를 잰다 | **끝남.** [macOS](evidence/m0-s3-pi-macos-sandbox.md), [Linux와 WSL2](evidence/m0-s3-linux-windows.md) 통과. Windows 네이티브 실패, D-5 적용 | pi를 고쳐야만 되면 같은 절차로 `goose acp`를 시험하고 하네스 결정을 다시 연다. Windows 네이티브만 실패하면 D-5 |
 | **S4. 붙잡아 두는 git push** | GitHub 저장소의 시험 branch에 샌드박스 안에서 push한다. 사람이 답할 때까지 몇 분 붙잡기, 큰 pack, 명령 목록이 조각 경계에 걸리는 chunked 본문, 압축된 본문, shallow clone, 깨진 pkt-line을 보내는 client, 두 가지로 읽히는 요청(2.7절), push option, 목록 밖 저장소의 fetch. 실제 git이 보내는 capability를 적는다. Workflows 권한이 없는 token으로 workflow 파일을 push한다 | **끝남. 통과** ([기록](evidence/m0-s4-approvals-push-llm.md)). Workflows 권한 없는 token은 소유자가 시험. 통과 조건: 화면에 나온 저장소, branch, SHA만 도착하고 나머지는 거부된다. 기다리다 client가 끊으면 전달되지 않는다 | 붙잡기만 안 되면 바로 거부하고, 승인 뒤 저장소와 branch와 두 SHA가 모두 같은 다음 push 한 번을 받는다. 자격 증명 방식이 안 되면 D-3을 다시 연다 |
 | **S5. proxy 뒤의 prompt cache** | 같은 여러 turn 대화를 직접 연결과 proxy로 실행해 cache 토큰을 비교한다. 소유자의 실제 키가 필요하다 | 차이가 없거나 설정으로 없앨 수 있다 | proxy나 설정을 고친다. base URL이 `api.anthropic.com`이 아니면 message threads가 기본으로 꺼진다 ([pi 문서](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models-configuration.md)) |
 | **S6. Quint** | 승인 규약의 명세를 TLC로 검사하고 Rust에 재생한다. 양쪽에 버그를 심어 찾는지 본다 | **끝남. 통과** ([기록](evidence/m0-s6-quint.md)). GitHub runner에서는 아직 돌리지 않음 | |
-| **S7. 호스트 명령** | 2.7절의 조건으로 macOS에서 `docker compose`, `xcrun simctl`, `xcodebuild`를 돌린다. 중단과 세션 프로세스의 `kill -9` 뒤에 남는 것을 적는다. GUI를 Finder에서 띄웠을 때의 `PATH`를 본다. 빈 디렉터리에서 `gh pr create`가 끝까지 되는지 본다. Windows의 `docker`에 공백과 따옴표가 든 인수를 준다 | 실제로 쓸 명령이 입력 없이 돌고 필요한 환경 변수 목록이 나온다 | 안 되는 명령을 소유자에게 보인다. 샌드박스에 socket을 여는 것은 대안이 아니다 |
+| **S7. 호스트 명령** | 2.7절의 조건으로 macOS에서 `docker compose`, `xcrun simctl`, `xcodebuild`를 돌리고, 중단과 `kill -9` 뒤에 남는 것을 적는다 | **끝남. 통과** ([기록](evidence/m0-s7-host-commands.md)). 환경 변수는 `PATH`, `HOME`, `LANG`으로 충분했다. `gh pr create`와 Windows `docker`의 인수는 M3와 M4에서 본다 | |
 
-**S1의 결과.** Linux는 bwrap, macOS는 Seatbelt, Windows는 AppContainer와 Job Object로 워크스페이스 밖 쓰기, 홈 읽기, 네트워크를 막고 proxy로 가는 길만 열었다. 부모를 강제로 죽이면 떨어져 나간 자손이 Linux와 Windows에서는 끝났고 macOS에서는 갇힌 채 남았다. **실제 Windows 11, 데스크톱 Ubuntu, WSL2는 시험하지 않았다.**
+**S1의 결과.** Linux는 bwrap, macOS는 Seatbelt, Windows는 AppContainer와 Job Object로 워크스페이스 밖 쓰기, 홈 읽기, 네트워크를 막고 proxy로 가는 길만 열었다. 부모를 강제로 죽이면 떨어져 나간 자손이 Linux와 Windows에서는 끝났고 macOS에서는 갇힌 채 남았다. **실제 Windows 11과 데스크톱 Ubuntu는 시험하지 않았다.**
 
-**S2의 결과.** rune의 `rev`는 `770d5997031ed8b092f0b4903035e06f94d26528`이다. 2026-12-26T05:01:01Z에 7일이 되므로 그 전에는 작업공간에 넣지 않는다. Windows의 debug 창은 기본 stack 1MiB에서 넘쳤고 headless 테스트는 그것을 잡지 못했다. GUI의 `build.rs`가 stack을 8MiB로 늘리고, CI는 창을 실제로 한 번 연다. Markdown의 원격 이미지와 링크는 누르기 전에는 접속을 만들지 않았다.
+**S2의 결과.** rune의 `rev`는 `770d5997031ed8b092f0b4903035e06f94d26528`이다. 2026-12-26T05:01:01Z에 7일이 되지만, 소유자가 2026-12-23에 이 `rev` 하나만 예외로 하고 바로 쓰기로 했다. 이후의 rune 업그레이드와 다른 의존성에는 7일 규칙을 그대로 쓴다. Windows의 debug 창은 기본 stack 1MiB에서 넘쳤고 headless 테스트는 그것을 잡지 못했다. GUI의 `build.rs`가 stack을 8MiB로 늘리고, CI는 창을 실제로 한 번 연다. Markdown의 원격 이미지와 링크는 누르기 전에는 접속을 만들지 않았다.
 
 S3, S4, S6, S7은 pi 1.10.0으로 바로 돌린다. S7은 S4와 함께 한다. S5만 소유자의 키를 기다린다.
 
@@ -760,23 +760,23 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 
 **티켓.** 해결 #11, #12.
 
-### 8.7 M4. Linux와 Windows가 같은 약속을 지킨다
+### 8.7 M4. Linux와 WSL2가 같은 약속을 지킨다
 
 **목표.** M3까지의 TUI가 세 OS에서 같은 보장을 준다. GUI보다 위험이 크므로 먼저 한다.
 
 **먼저 필요한 것.** M3의 코드, S3의 Linux와 Windows 결과.
 
-**산출물.** `sandbox`의 `linux`와 `windows`, Windows pipe, OS별 프로세스 정리, 전체 탈출 시험, 샌드박스가 안 될 때의 안내 문구.
+**산출물.** `sandbox`의 `linux`(bwrap, seccomp, 중계기), 사본 `.git`과 commit을 꺼내 오는 단계([ADR 0009](adr/0009-sandbox-per-os.md)), 프로세스 정리, 전체 탈출 시험, 샌드박스가 안 될 때의 안내 문구.
 
 **종료 조건.**
 
-- 세 OS의 `rust` job에서 탈출 시험이 건너뜀 없이 통과한다. UI의 socket이나 pipe에 닿으려는 probe도 들어 있다. AppArmor profile이 없는 Ubuntu 24.04에서는 해결 방법을 적은 문구와 함께 거부한다. 정책에 적은 loopback port가 세 OS에서 붙는다. Windows에서 남이 만든 pipe에는 token이 가지 않는다.
-- Linux와 Windows에서 세션 프로세스를 강제로 죽이면 샌드박스의 적대적인 자손까지 남지 않는다.
-- **호스트 명령.** 공백, 따옴표, 끝의 역슬래시, 빈 문자열, 한글이 든 인수가 세 OS의 probe에 화면과 똑같이 도착한다. Windows에서는 프로그램이 인수 문자열을 스스로 나누므로 ([Rust 문서](https://doc.rust-lang.org/std/process/index.html#windows-argument-splitting)) 다르게 나누는 프로그램까지 보장하지는 못한다고 README에 적는다. `.bat`와 `.cmd`는 `cmd.exe`가 다시 해석하므로 거부한다. 중단하면 세 OS에서 프로세스 트리가 끝난다.
-- **Windows 네이티브일 때.** 비관리자 계정으로 한 사이클이 돌고, 설치에 관리자 권한이 필요하면 README에 적혀 있다. 시작과 종료를 확인하는 PTY 테스트 하나가 통과한다.
-- **WSL2일 때(D-5).** UI와 세션 프로세스를 포함한 앱 전체가 WSL 안에서 돌고, 샌드박스 안에서 Windows 실행 파일 호출과 `/mnt/c` 접근이 막힌다. "호스트"는 그 WSL이다. README에 설치 절차가 있다.
+- macOS, Linux, WSL2에서 탈출 시험이 건너뜀 없이 통과한다. UI의 socket에 닿으려는 probe도 들어 있다. AppArmor profile이 없는 Ubuntu 24.04에서는 해결 방법을 적은 문구와 함께 거부한다. 정책에 적은 loopback port가 세 곳에서 붙는다.
+- **commit 꺼내기.** Linux와 WSL2에서 에이전트의 commit이 사용자의 branch로 옮겨지고, 새 submodule 링크가 든 commit은 거부된다. 사용자가 그사이 commit했으면 덮어쓰지 않고 알린다. 심은 함정 22가지가 호스트에서 명령을 돌리지 못한다.
+- Linux와 WSL2에서 세션 프로세스를 강제로 죽이면 샌드박스의 적대적인 자손까지 남지 않는다.
+- **호스트 명령.** 공백, 따옴표, 끝의 역슬래시, 빈 문자열, 한글이 든 인수가 macOS, Linux, WSL2의 probe에 화면과 똑같이 도착한다. 중단하면 프로세스 트리가 끝난다.
+- **Windows(D-5).** UI와 세션 프로세스를 포함한 앱 전체가 WSL 안에서 돌고, 샌드박스 안에서 Windows 실행 파일 호출과 `/mnt/c` 접근이 막힌다. "호스트"는 그 WSL이다. README에 설치 절차가 있다. 네이티브 빌드는 그 절차를 가리키며 거부한다.
 
-**켜지는 게이트.** 나머지 OS의 CP-04, CP-08, CP-14, `sandbox-linux-restricted`, 비관리자 Windows, CodeQL.
+**켜지는 게이트.** Linux와 WSL2의 CP-04, CP-08, CP-14, `sandbox-linux-restricted`, CodeQL.
 
 **티켓.** #8의 결정을 구현한다. 새 결정이 필요하면 ADR 0001을 고친다.
 
@@ -853,7 +853,7 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 | # | 위험 | 신호 | 대응 |
 |---|---|---|---|
 | R1 | pi가 어떤 OS의 샌드박스에서 돌지 않는다 | S3 실패 | goose로 같은 시험. 하네스 결정을 다시 연다 |
-| R2 | Windows 격리가 예상보다 크다 | AppContainer는 CI에서 됐다(S1). pi가 그 안에서 안 돌거나 실제 Windows 11에서 다르다 | D-5 |
+| R2 | WSL2에서 TUI나 GUI를 쓰기 불편하다 | 한글 입력, 클립보드, `/mnt/c`의 워크스페이스를 시험하지 않았다(S3) | M2b와 M5에서 손으로 확인한다. 네이티브를 다시 볼 조건은 [ADR 0009](adr/0009-sandbox-per-os.md) |
 | R3 | rune이 깨지거나 멈춘다. 외부 PR을 받지 않는다. 2026-10-22에 생겼고 릴리스가 없다. 자체 전체 테스트는 2026-12-23에 본 최근 60회에 성공이 하나도 없었다 ([macOS](https://github.com/anomalyco/rune/actions/workflows/macos-tests.yml), [Linux, Windows](https://github.com/anomalyco/rune/actions/workflows/linux-windows-tests.yml)). 원인은 모른다 | rune PR에서 우리 GUI 테스트 실패 | upstream의 초록불을 근거로 삼지 않는다. rune은 `apps/gui` 밖에 쓰지 않는다 |
 | R4 | toolchain이 rune과 맞지 않는다 | S2 실패, rune의 고정값 변경 | 2.8절의 대안 |
 | R5 | pi 업그레이드가 확장이나 RPC를 깬다. 새 LLM 필드가 허용 목록에 걸린다 | 계약 테스트, `tsc`, `live-llm` 실패 | 고정 버전에 머문다. 필요하면 ADR 0002의 SDK 호스트 단계로 |

@@ -466,7 +466,7 @@ fn cp12_gui_waiting_prompt_is_gone_from_the_window() {
     ui.events([
         Event::Submit("테스트도 고쳐 줘".into()),
         held(1),
-        Event::PromptAnswered(PromptAnswer::Queued),
+        Event::PromptAnswered(0, PromptAnswer::Queued),
     ]);
     assert!(ui.shows("대기 중 1개") && ui.shows("테스트도 고쳐 줘"));
     // Its turn has come, and it is part of the conversation.
@@ -489,7 +489,7 @@ fn cp12_gui_waiting_message_is_lost_or_steering_is_not_told_apart() {
     ui.chord(Key::Enter, COMMAND);
     assert_eq!(ui.sent(), [Command::Steer("그리고 문서".into())]);
 
-    let queued = Event::PromptAnswered(PromptAnswer::Queued);
+    let queued = Event::PromptAnswered(0, PromptAnswer::Queued);
     ui.events([
         Event::Submit("테스트도 고쳐 줘".into()),
         queued.clone(),

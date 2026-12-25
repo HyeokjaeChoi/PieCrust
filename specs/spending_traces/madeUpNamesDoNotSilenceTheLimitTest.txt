@@ -1,0 +1,32 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+arrived 1 made-1 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 1 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-1, wrote none 0 0 0 0
+arrived 2 made-2 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 2 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-2, wrote none 0 0 0 0
+arrived 3 made-3 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 3 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-3, wrote none 0 0 0 0
+arrived 4 made-4 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 4 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-4, wrote none 0 0 0 0
+arrived 5 made-5 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 5 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-5, wrote none 0 0 0 0
+arrived 6 made-6 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 6 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-6, wrote none 0 0 0 0
+arrived 7 made-7 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 7 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-7, wrote none 0 0 0 0
+arrived 8 made-8 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 8 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told Asked made-8, wrote none 0 0 0 0
+arrived 9 made-9 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+ended 9 Free works -> limit none spent 0 held 0 uncounted 0 guessed 0, told More, wrote none 0 0 0 0
+limit 1 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0, wrote 1 0 0 0 0
+arrived 10 own 2 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused OverLimit, told NotSent own OverLimit
+arrived 10 made-1 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-1 Unpriced
+arrived 10 made-2 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-2 Unpriced
+arrived 10 made-3 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-3 Unpriced
+arrived 10 made-4 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-4 Unpriced
+arrived 10 made-5 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-5 Unpriced
+arrived 10 made-6 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-6 Unpriced
+arrived 10 made-7 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-7 Unpriced
+arrived 10 made-8 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told NotSent made-8 Unpriced
+arrived 10 made-9 0 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused Unpriced, told More
+spoke -> limit 1 spent 0 held 0 uncounted 0 guessed 0
+arrived 10 own 2 works -> limit 1 spent 0 held 0 uncounted 0 guessed 0 over, refused OverLimit, told NotSent own OverLimit

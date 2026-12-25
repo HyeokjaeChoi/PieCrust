@@ -9,9 +9,9 @@
 //!
 //! let mut session = Session::default();
 //! let effects = step(&mut session, Event::Submit("hi".into()));
-//! assert_eq!(effects, [Effect::SendPrompt("hi".into())]);
+//! assert_eq!(effects, [Effect::SendPrompt(0, "hi".into())]);
 //!
-//! step(&mut session, Event::PromptAnswered(PromptAnswer::Started));
+//! step(&mut session, Event::PromptAnswered(0, PromptAnswer::Started));
 //! step(&mut session, Event::RunStarted);
 //! step(&mut session, Event::MessageStarted);
 //! step(&mut session, Event::BlockStarted { block: 0, content: Block::Answer(String::new()) });

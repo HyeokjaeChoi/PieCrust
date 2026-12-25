@@ -34,7 +34,8 @@ fn one(record: &str) -> Result<Event, Rejected> {
 #[test]
 fn cp09_recorded_session_is_misread() {
     let mut session = Session::default();
-    for event in decode(RECORDED) {
+    // What sent these prompts named them r2 and so on.
+    for event in decode(RECORDED.replace(r#""id":"r"#, r#""id":""#)) {
         step(&mut session, event.unwrap());
     }
     let shown: Vec<_> = session
@@ -154,7 +155,7 @@ fn cp09_record_with_missing_or_repeated_fields_is_guessed_at() {
             "tool_execution_end",
         ),
         (
-            r#"{"type":"response","command":"prompt","success":true}"#,
+            r#"{"id":"7","type":"response","command":"prompt","success":true}"#,
             "response",
         ),
         (
@@ -196,7 +197,7 @@ fn cp09_unknown_record_is_taken_for_a_known_one() {
             "pay",
         ),
         (
-            r#"{"type":"response","command":"prompt","success":true,"data":{"disposition":"lost"}}"#,
+            r#"{"id":"7","type":"response","command":"prompt","success":true,"data":{"disposition":"lost"}}"#,
             "lost",
         ),
     ] {
@@ -280,16 +281,16 @@ fn cp09_each_kind_of_record_is_misread() {
             },
         ),
         (
-            r#"{"type":"response","command":"prompt","success":true,"data":{"disposition":"queued"}}"#,
-            Event::PromptAnswered(PromptAnswer::Queued),
+            r#"{"id":"7","type":"response","command":"prompt","success":true,"data":{"disposition":"queued"}}"#,
+            Event::PromptAnswered(7, PromptAnswer::Queued),
         ),
         (
-            r#"{"type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}"#,
-            Event::PromptAnswered(PromptAnswer::Handled),
+            r#"{"id":"7","type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}"#,
+            Event::PromptAnswered(7, PromptAnswer::Handled),
         ),
         (
-            r#"{"type":"response","command":"prompt","success":false,"error":"no model"}"#,
-            Event::PromptAnswered(PromptAnswer::Refused("no model".into())),
+            r#"{"id":"7","type":"response","command":"prompt","success":false,"error":"no model"}"#,
+            Event::PromptAnswered(7, PromptAnswer::Refused("no model".into())),
         ),
         (
             // Not a confirmation.
@@ -588,15 +589,85 @@ fn cp09_message_of_countless_parts_is_taken_apart() {
     assert_eq!(message(4097), Err(Rejected::Malformed("message_end")));
 }
 
+/// A session that hears these lines, and how many of them were refused.
+fn hear(session: &mut Session, lines: &[String]) -> usize {
+    let mut decoder = Decoder::default();
+    let records = lines
+        .iter()
+        .flat_map(|line| decoder.feed(format!("{line}\n").as_bytes()));
+    let (events, refused): (Vec<_>, Vec<_>) = records.partition(Result::is_ok);
+    for event in events.into_iter().flatten() {
+        step(session, event);
+    }
+    refused.len()
+}
+
+fn answered(id: &str, disposition: &str) -> String {
+    format!(
+        r#"{{"id":{id},"type":"response","command":"prompt","success":true,"data":{{"disposition":"{disposition}"}}}}"#
+    )
+}
+
+/// Sends a prompt that is the one with this number, and runs it to its end.
+fn whole_run(session: &mut Session, number: usize) {
+    assert!(session.takes_prompts(), "{number}");
+    step(session, Event::Submit(format!("m{number}")));
+    let lines = [
+        &answered(&format!("\"{number}\""), "started"),
+        r#"{"type":"agent_start"}"#,
+        r#"{"type":"agent_settled"}"#,
+    ];
+    assert_eq!(hear(session, &lines.map(str::to_owned)), 0);
+    assert_eq!(session.queue().waiting().count(), 0, "{number}");
+}
+
+#[test]
+fn issue_127_forged_answers_take_the_place_of_the_true_ones() {
+    let mut session = Session::default();
+    let forged: Vec<String> = (0..64)
+        .map(|number| answered(&format!("\"{number}\""), "handled"))
+        .collect();
+    assert_eq!(hear(&mut session, &forged), 0);
+    (0..20).for_each(|number| whole_run(&mut session, number));
+    assert_eq!(session.turn(), Turn::Idle);
+    step(&mut session, Event::Abort);
+    let confirmed = r#"{"type":"response","command":"abort","success":true}"#;
+    hear(&mut session, &[confirmed.to_owned()]);
+    assert_eq!(session.turn(), Turn::Idle);
+}
+
+#[test]
+fn issue_127_answer_that_never_comes_holds_back_the_later_ones() {
+    let settled = r#"{"type":"agent_settled"}"#.to_owned();
+    let odd = [
+        answered("\"0\"", "deferred"),
+        // For nobody knows which.
+        answered("null", "handled"),
+        answered("\"x\"", "handled"),
+        answered("\"-1\"", "handled"),
+        r#"{"type":"response","command":"prompt","success":false,"error":"no"}"#.to_owned(),
+    ];
+    for (lines, refused) in [
+        (vec![settled.clone()], 0),
+        ([&odd[..], &[settled]].concat(), 5),
+    ] {
+        let mut session = Session::default();
+        step(&mut session, Event::Submit("m0".into()));
+        assert_eq!(hear(&mut session, &lines), refused);
+        (1..21).for_each(|number| whole_run(&mut session, number));
+    }
+}
+
 #[test]
 fn cp09_text_breaks_out_of_the_command_sent_to_pi() {
     let sent = |effect| String::from_utf8(encode(&effect)).unwrap();
     assert_eq!(
         sent(Effect::SendPrompt(
+            3,
             "a\nb\"\u{2028}\r{\"type\":\"abort\"}".into()
         )),
         concat!(
-            r#"{"type":"prompt","message":"a\nb\""#,
+            r#"{"type":"prompt","id":"3","message":"a\nb\""#,
             "\u{2028}",
             r#"\r{\"type\":\"abort\"}","streamingBehavior":"followUp"}"#,
             "\n"
