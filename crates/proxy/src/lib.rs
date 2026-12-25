@@ -74,8 +74,11 @@
 //! tells the owner.
 //!
 //! ```no_run
-//! # async fn example(policy: piecrust_policy::Policy, private: std::path::PathBuf)
-//! # -> std::io::Result<()> {
+//! # async fn example(
+//! #     policy: piecrust_policy::Policy,
+//! #     private: std::path::PathBuf,
+//! #     sign_ins: std::sync::Arc<dyn piecrust_proxy::SignIns>,
+//! # ) -> std::io::Result<()> {
 //! use std::sync::{Arc, Mutex};
 //!
 //! use piecrust_policy::cost::Ledger;
@@ -90,6 +93,7 @@
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
 //!     mcp: Vec::new(),
 //!     mcp_token: Arc::new(|_address| Ok(None)),
+//!     sign_ins,
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
