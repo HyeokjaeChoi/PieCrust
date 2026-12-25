@@ -53,7 +53,16 @@ impl Browser {
             .env("PATH", "/usr/bin:/bin")
             .env("LANG", "en_US.UTF-8")
             .env("HOME", home)
-            .env("TMPDIR", home)
+            // On Linux Chrome makes a socket in it, whose whole path may have 107 bytes and no more.
+            // It keeps to the directory that it is started in.
+            .env(
+                "TMPDIR",
+                if cfg!(target_os = "linux") {
+                    Path::new(".")
+                } else {
+                    home
+                },
+            )
             // macOS asks the system for the home, and the variable alone does not change it.
             .env("CFFIXED_USER_HOME", home)
             .current_dir(home)
