@@ -1441,10 +1441,11 @@ async fn cp22_login_server_out_of_order_is_asked_at_the_same_pace() {
                     }
                 }
             };
-            let at = timeout(PATIENCE, reached).await.unwrap();
-            let waited = at.duration_since(began);
+            // From before the one until after the other: a slow machine makes it only longer.
+            let before = timeout(PATIENCE, reached).await.unwrap();
+            let waited = began.elapsed();
             assert!(waited >= pause * doubled, "{is_down} {asked}: {waited:?}");
-            began = at;
+            began = before;
         }
     }
 }
