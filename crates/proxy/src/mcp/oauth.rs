@@ -34,7 +34,7 @@ use tokio::time::timeout;
 use tokio_rustls::rustls::SupportedCipherSuite;
 use tokio_rustls::rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256;
 
-use super::{Server, Speech, Token, lock, upstream};
+use super::{Server, Token, lock, upstream};
 use crate::{Shared, base64, random, same, sole, tunnel};
 
 /// Where sign-ins are kept, for all sessions of the user: the credential store. Each is called on
@@ -166,6 +166,17 @@ impl Account {
         }
     }
 
+    /// The server has taken what was sent.
+    pub(super) fn accepted(&self, sent: &HeaderValue) {
+        let mut held = lock(&self.held);
+        if held.is_refused(sent) {
+            held.refused = None;
+        }
+        if let Some(asked) = held.asked.as_mut().filter(|asked| asked.said.is_none()) {
+            asked.in_vain = 0;
+        }
+    }
+
     /// What the panel shows of it.
     pub(super) fn token(&self) -> Token {
         lock(&self.held).token()
@@ -189,11 +200,11 @@ impl Held {
         self.refused.as_ref() == Some(value)
     }
 
-    /// The header, unless the token has really ended or was refused.
+    /// The header, unless the token has really ended. One that was refused may have been refused
+    /// for what code in the sandbox had sent with it.
     fn usable(&self) -> Option<HeaderValue> {
         let entry = self.entry.as_ref()?;
-        let value = header(entry)?;
-        (!self.is_refused(&value) && !entry.ends_before(seconds())).then_some(value)
+        header(entry).filter(|_| !entry.ends_before(seconds()))
     }
 }
 
@@ -294,8 +305,7 @@ fn take_over(
     };
     if !is_same {
         held.missing = None;
-        // It may be somebody else now, and the old session is not theirs.
-        *lock(&server.speech) = Speech::Unknown;
+        lock(&server.speech).forget_session();
     }
     held.entry = entry;
     true
@@ -340,8 +350,7 @@ async fn find(shared: &Shared, server: &Server, account: &Account) -> Result<Hea
         let held = lock(&account.held);
         let entry = held.entry.as_ref().ok_or_else(signed_out)?;
         let value = header(entry).ok_or_else(unfit)?;
-        let usable = held.usable();
-        if usable.is_some() && !entry.ends_before(soon()) {
+        if !held.is_refused(&value) && !entry.ends_before(soon()) {
             return Ok(value);
         }
         if let Some(asked) = held
@@ -349,8 +358,7 @@ async fn find(shared: &Shared, server: &Server, account: &Account) -> Result<Hea
             .as_ref()
             .filter(|asked| asked.is_fresh(shared.limits.refresh_pause))
         {
-            let is_refused = held.is_refused(&value);
-            return usable.ok_or_else(|| no_other(held.token(), asked, is_refused));
+            return held.usable().ok_or_else(|| no_other(held.token(), asked));
         }
         value
     };
@@ -362,21 +370,14 @@ async fn find(shared: &Shared, server: &Server, account: &Account) -> Result<Hea
     Err(refreshed.err().unwrap_or_else(unfit))
 }
 
-/// The token is of no use, and it is too early to ask for another.
-fn no_other(token: Token, asked: &Asked, is_refused: bool) -> NoToken {
-    let (user, model) = match &asked.said {
-        Some(said) => (&**said, NO_NEW),
-        None if is_refused => (
-            "서버가 방금 받은 token도 받지 않았습니다. 다시 로그인하세요",
-            "the server does not accept the user's sign-in",
-        ),
-        None => (
-            "로그인 서버가 준 token이 벌써 끝났습니다. 잠시 뒤에 다시 하세요",
-            NO_NEW,
-        ),
-    };
-    let user = user.to_owned();
-    NoToken { token, user, model }
+/// The token has ended, and it is too early to ask for another.
+fn no_other(token: Token, asked: &Asked) -> NoToken {
+    let ended = "로그인 서버가 준 token이 벌써 끝났습니다. 잠시 뒤에 다시 하세요";
+    NoToken {
+        token,
+        user: asked.said.as_deref().unwrap_or(ended).to_owned(),
+        model: NO_NEW,
+    }
 }
 
 fn unfit() -> NoToken {
@@ -1059,7 +1060,7 @@ async fn end(shared: &Shared, server: &Server, account: &Account) -> Result<(), 
         looked = look(shared, server, account).await;
         older = std::mem::take(&mut *lock(&account.held)).entry;
     }
-    *lock(&server.speech) = Speech::Unknown;
+    lock(&server.speech).forget_session();
     let mut is_revoked = true;
     for entry in own.entry.iter().chain(&older) {
         is_revoked &= entry.revocation.is_some();
@@ -1079,11 +1080,11 @@ async fn end(shared: &Shared, server: &Server, account: &Account) -> Result<(), 
         }
     });
     // Without a store there was nothing in it. One that had the entry only does not answer.
-    if forgotten.await.is_err()
-        && (was_kept || ask_store(shared, |store| Ok(store.lasts())).await != Ok(false))
-    {
+    if forgotten.await.is_err() {
         lock(&account.held).apart = true;
-        return Err(NOT_DELETED);
+        if was_kept || ask_store(shared, |store| Ok(store.lasts())).await != Ok(false) {
+            return Err(NOT_DELETED);
+        }
     }
     // What could not be read could not be taken back either.
     if !is_revoked || looked.is_err() {

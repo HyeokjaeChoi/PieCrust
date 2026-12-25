@@ -1226,6 +1226,20 @@ async fn cp22_silent_store_is_taken_for_an_empty_one() {
     // Once more, and it is gone.
     stage.world.proxy.mcp().sign_out("notes").await;
     assert_eq!(stage.shelf.at(NOTES), None);
+
+    // It has an older one, of which this session does not know.
+    let stage = Stage::new().await;
+    stage.shelf.put(NOTES, &entry(77, 9_999_999_999));
+    stage.shelf.is_absent(true);
+    stage.shelf.is_stuck(true);
+    stage.sign_in("notes").await;
+    stage.world.proxy.mcp().sign_out("notes").await;
+    stage.shelf.is_absent(false);
+    stage.shelf.put("https://elsewhere.example/", "x");
+    stage.list("notes").await;
+    assert_eq!(stage.known("notes").token, McpTokenState::SignedOut);
+    let is_old = |got: &Got| got.header("authorization") == Some("Bearer ACCESS-77");
+    assert!(!stage.got().iter().any(is_old));
 }
 
 /// Nothing is left: not here, not at the login server, and not in another session.
@@ -1332,7 +1346,8 @@ async fn cp03_mcp_call_is_sent_again_after_a_refresh() {
     assert_eq!(stage.count("POST /token"), 1);
 }
 
-/// A server that refuses every token does not get the login server asked with each call.
+/// A server that refuses a token does not get the login server asked with each call. Meanwhile the
+/// token goes on being sent: maybe it was refused for what code in the sandbox had called.
 #[tokio::test]
 async fn cp22_sandbox_has_tokens_made_without_end() {
     let mut stage = Stage::new().await;
@@ -1340,13 +1355,13 @@ async fn cp22_sandbox_has_tokens_made_without_end() {
     stage.list("notes").await;
     stage.change(|got| (got.host == MCP).then(|| http("401 Unauthorized", "", "")));
     let before = stage.count("POST /token");
-    assert!(matches!(stage.call().await, CallEnd::Failed(_)));
     for _ in 0..5 {
         let end = stage.call().await;
-        assert!(matches!(end, CallEnd::NotSent(_)), "{end:?}");
+        assert!(matches!(end, CallEnd::Failed(_)), "{end:?}");
     }
+    stage.change(|_| None);
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
     assert_eq!(stage.count("POST /token"), before);
-    assert_eq!(stage.count("POST /a/mcp"), 3);
 }
 
 /// The sandbox does not set the pace at which a login server is asked: not while that one is out of
@@ -1366,11 +1381,18 @@ async fn cp22_sandbox_sets_the_pace_of_refreshes() {
             "POST /token" => Some(answer.clone()),
             _ => refused(got),
         });
-        assert!(matches!(stage.call().await, CallEnd::Failed(_)));
         for _ in 0..5 {
+            assert!(matches!(stage.call().await, CallEnd::Failed(_)));
+        }
+        assert_eq!(stage.count("POST /token"), 1);
+        // One that has ended is not sent.
+        let sent = stage.count("POST /a/mcp");
+        stage.shelf.put(NOTES, &entry(1, 1));
+        for _ in 0..3 {
             assert!(matches!(stage.call().await, CallEnd::NotSent(_)));
         }
         assert_eq!(stage.count("POST /token"), 1);
+        assert_eq!(stage.count("POST /a/mcp"), sent);
     }
 
     // It is sent as long as it has not ended.
@@ -1448,6 +1470,73 @@ async fn cp22_login_server_out_of_order_is_asked_at_the_same_pace() {
             began = before;
         }
     }
+}
+
+/// A server that never says when its tokens end gives no reason for longer pauses: each of them
+/// has worked.
+#[tokio::test]
+async fn cp22_token_that_has_worked_counts_as_one_in_vain() {
+    let pause = Duration::from_millis(500);
+    let limits = Limits {
+        refresh_pause: pause,
+        ..QUICK
+    };
+    let mut stage = Stage::with(SERVERS, "", limits, |_| {}).await;
+    stage.sign_in("notes").await;
+    stage.list("notes").await;
+    for round in 0..6 {
+        assert_eq!(stage.call().await, CallEnd::Succeeded);
+        // The access token ends, and the refresh token is still good.
+        let given = *stage.play.given.lock().unwrap();
+        stage.change(move |got| {
+            let old = format!("Bearer ACCESS-{given}");
+            let is_old = got.header("authorization") == Some(&*old);
+            is_old.then(|| http("401 Unauthorized", "", ""))
+        });
+        let began = std::time::Instant::now();
+        let back = async { while stage.call().await != CallEnd::Succeeded {} };
+        timeout(PATIENCE, back).await.unwrap();
+        // It would be sixteen in the end.
+        assert!(
+            began.elapsed() < pause * 8,
+            "{round}: {:?}",
+            began.elapsed()
+        );
+    }
+    // One that was refused for one call, and taken with the next, needs no other.
+    stage.change(|got| (got.host == MCP).then(|| http("401 Unauthorized", "", "")));
+    assert!(matches!(stage.call().await, CallEnd::Failed(_)));
+    stage.change(|_| None);
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    let before = stage.count("POST /token");
+    let later = timeout(pause * 2, std::future::pending::<()>());
+    assert!(later.await.is_err());
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    assert_eq!(stage.count("POST /token"), before);
+}
+
+/// What a server speaks is found out once in a session. It does not change with the token.
+#[tokio::test]
+async fn cp22_server_is_lost_after_a_new_token() {
+    let mut stage = Stage::new().await;
+    stage.change(|got| {
+        let said = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"no"}}"#;
+        let is_old = got.body.contains("\"initialize\"");
+        is_old.then(|| http("404 Not Found", "content-type: application/json\r\n", said))
+    });
+    stage.sign_in("notes").await;
+    let second = stage.beside().await;
+    for stage in [&stage, &second] {
+        assert!(stage.list("notes").await.contains(r#""name":"write""#));
+    }
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    second.sign_in("notes").await;
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    stage.sign_in("notes").await;
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    stage.world.proxy.mcp().sign_out("notes").await;
+    stage.sign_in("notes").await;
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
 }
 
 /// The server wants more than the token allows: nothing happens before the user presses, and then

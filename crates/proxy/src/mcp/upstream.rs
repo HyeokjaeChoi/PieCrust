@@ -55,6 +55,16 @@ pub(super) enum Speech {
     Agreed(Revision, Option<HeaderValue>),
 }
 
+impl Speech {
+    /// It may be somebody else now, and the old session is not theirs. The new revision has none,
+    /// and only the one list of tools can find out that a server speaks it.
+    pub(super) fn forget_session(&mut self) {
+        if !matches!(self, Self::Agreed(Revision::New, _)) {
+            *self = Self::Unknown;
+        }
+    }
+}
+
 /// How a call ended. The texts are for the user, and safe to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallEnd {
@@ -165,6 +175,9 @@ impl Line<'_> {
             let _in_time = timeout(ERROR_TIME, reading).await;
             let start = String::from_utf8(start).unwrap_or_default();
             return Heard::Status(status, start, said);
+        }
+        if let (Some(account), Some(sent)) = (&self.server.account, &self.authorization) {
+            account.accepted(sent);
         }
         let kind = sole(&head.headers, CONTENT_TYPE.as_str()).unwrap_or_default();
         let kind = kind.split(|&byte| byte == b';').next().unwrap_or_default();

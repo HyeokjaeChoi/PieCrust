@@ -280,8 +280,7 @@ impl Server {
             *opened = None;
         }
         drop(opened);
-        // It may be somebody else now, and the old session is not theirs.
-        *lock(&self.speech) = Speech::Unknown;
+        lock(&self.speech).forget_session();
         let mut known = self.known();
         known.token = token;
         known.state = State::NotCalled;
