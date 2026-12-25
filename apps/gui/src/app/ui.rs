@@ -108,6 +108,8 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let band = approval::band(&app.approval, k, App::approval_port());
     // The ground of the window, which is a frame around the work in one look.
     let window = if k.crust { k.bg.basement } else { k.bg.default };
+    // On every page for as long as it is on.
+    let talk = app.chat.is_conversing().then(|| talking(app, k));
     el().w_full()
         .h_full()
         .fill(window.rest)
@@ -117,9 +119,32 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .w_full()
                 .h_full()
                 .child(row().w_full().grow(1.0).min_h(0.0).children(columns))
-                .children(band),
+                .children(band)
+                .children(talk),
         )
         .children(layers)
+}
+
+/// Says that the conversation by voice is on, and turns it off.
+fn talking(app: &App, k: &Kit) -> El {
+    let words = if app.chat.is_reading() {
+        "● 음성 대화 · 읽는 중, Esc로 멈춥니다"
+    } else {
+        "● 음성 대화"
+    };
+    let off = button("음성 대화 끄기", k).on_press(|app: &mut App, tx: &mut Tx| {
+        app.chat.converse();
+        chat::focus(tx);
+    });
+    row()
+        .key("talk")
+        .w_full()
+        .px(S4)
+        .py(S1)
+        .gap(S2)
+        .center_y()
+        .child(label(words, theme::SMALL, k.fg.neutral).grow(1.0))
+        .child(off.build(k))
 }
 
 fn bar(inset: f32) -> El {

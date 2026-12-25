@@ -87,6 +87,8 @@ pub(crate) struct Chat {
     decoder: Option<Rc<Pictures>>,
     /// Voice input. `None` in a window that was given none.
     pub(super) voice: Option<Dictation>,
+    /// The dictated words are to be sent: the conversation by voice.
+    sends: bool,
     /// The pictures of the prompts that this window sent with files, by what was written.
     sent_pictures: Vec<(String, Vec<Option<Picture>>)>,
 }
@@ -111,6 +113,9 @@ impl Chat {
     pub(crate) fn attach(&mut self, workspace: Text, folder: PathBuf, session: Session) {
         // What was said belongs to where it was said.
         self.drop_dictation();
+        if let Some(voice) = &mut self.voice {
+            voice.reset(&session);
+        }
         // Files were judged by the folder they were picked for, and another one does not get them
         // unasked. Without a folder there is no other one yet: a session of another build.
         let other = !folder.as_os_str().is_empty() && folder != self.folder;
@@ -257,6 +262,48 @@ impl Chat {
         }
     }
 
+    /// Turns the conversation by voice on or off.
+    pub(crate) fn converse(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.converse(&self.session);
+        }
+    }
+
+    pub(crate) fn is_conversing(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_conversing)
+    }
+
+    pub(crate) fn is_reading(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_reading)
+    }
+
+    /// Reads on in the answer. Returns whether the screen changes with it.
+    pub(crate) fn read_aloud(&mut self, waits: bool) -> bool {
+        let voice = self.voice.as_mut();
+        voice.is_some_and(|voice| voice.follow(&self.session, waits))
+    }
+
+    /// Returns whether it was reading.
+    pub(crate) fn hush(&mut self) -> bool {
+        self.voice.as_mut().is_some_and(Dictation::hush)
+    }
+
+    /// What the words that were just dictated send. Nothing answers a question by voice, and
+    /// nothing is sent past a card or without a session.
+    pub(crate) fn send_heard(&mut self, card: bool) -> Option<Request> {
+        if !std::mem::take(&mut self.sends) {
+            return None;
+        }
+        let away = self.seat.opening || self.seat.state != State::Attached;
+        if card || away || self.session.question().is_some() {
+            if let Some(voice) = &mut self.voice {
+                voice.kept_back();
+            }
+            return None;
+        }
+        self.submit(false)
+    }
+
     /// Ends a recording, whose words still come. Returns whether there was one.
     pub(crate) fn stop_dictating(&mut self) -> bool {
         let voice = self.voice.as_mut().filter(|voice| voice.is_recording());
@@ -320,7 +367,15 @@ impl Chat {
         }
         let changed = words.is_some() || voice.status() != before;
         if let Some(words) = words {
-            // At the caret and not sent. The input can take it back in one step.
+            if voice.sends_now() {
+                // Only what was said alone, and never a command.
+                let alone = self.draft.text.is_empty() && !self.draft.is_composing();
+                self.sends = alone && !words.starts_with(['/', '!']);
+                if !self.sends {
+                    voice.kept_back();
+                }
+            }
+            // At the caret. What sends it comes after. The input can take it back in one step.
             self.mention(&words);
         }
         changed
