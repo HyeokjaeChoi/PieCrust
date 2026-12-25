@@ -695,7 +695,7 @@ mod tests {
                 since: Instant::now(),
                 model: false,
                 effort: false,
-                limit: None,
+                limit: false,
             },
             report: Report::new(json),
             id: "0000000000000001".to_owned(),
@@ -747,7 +747,7 @@ mod tests {
                 since: Instant::now(),
                 model: false,
                 effort: false,
-                limit: None,
+                limit: false,
             };
             run.choose();
             let Some((Outcome::Failed(unknown), _)) = &run.ending else {
