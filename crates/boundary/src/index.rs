@@ -10,6 +10,8 @@
 //!   one above while the user gives a name. See [`kept`](crate::kept).
 //! - `view.json`: the session as the UI last showed it.
 //! - `record.jsonl`: pi's own record, which code in the sandbox writes. Nothing here reads it.
+//! - `costs.json`: what the session has cost and the limit that the user set, see
+//!   [`Costs`](crate::Costs).
 //! - `approvals`: the [`journal`](crate::journal) of what the user was asked and what became of it.
 //!
 //! The list is made from `about.json` and `name` alone, never from what a sandbox wrote.
@@ -30,6 +32,9 @@ use crate::{Choice, Left, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
+/// Some hundred bytes for each image.
+const IMAGES: &str = "images";
+const MAX_IMAGES: u64 = 1 << 20;
 /// A transcript is 16 MiB at most, and JSON at most doubles that.
 pub(crate) const MAX_VIEW: u64 = 64 << 20;
 /// Four bytes for a character at most.
@@ -40,6 +45,7 @@ pub(crate) const ABOUT: &str = "about.json";
 pub(crate) const NAME: &str = "name";
 pub(crate) const VIEW: &str = "view.json";
 pub(crate) const RECORD: &str = "record.jsonl";
+pub(crate) const COSTS: &str = "costs.json";
 
 /// What the list shows of a session, and where its files are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +156,15 @@ impl Held {
         self.write(ABOUT, about)
     }
 
+    /// The images that the model of the session has: their copies and their bytes in base64.
+    pub fn images(&self) -> Vec<(String, usize)> {
+        read(&self.directory.join(IMAGES), MAX_IMAGES).unwrap_or_default()
+    }
+
+    pub fn write_images(&self, images: &[(String, usize)]) -> io::Result<()> {
+        self.write(IMAGES, &images)
+    }
+
     /// The session as it was last kept, if this build still understands it.
     pub fn view<T: DeserializeOwned>(&self) -> Option<T> {
         read(&self.directory.join(VIEW), MAX_VIEW)
@@ -162,6 +177,11 @@ impl Held {
     /// For [`Start::record`](crate::Start::record).
     pub fn record(&self) -> PathBuf {
         self.directory.join(RECORD)
+    }
+
+    /// For a session that begins with a conversation from elsewhere: what pi knows of it.
+    pub fn write_record(&self, record: &str) -> io::Result<()> {
+        replace(&self.record(), &mut record.as_bytes())
     }
 
     /// For [`Start::journal`](crate::Start::journal).

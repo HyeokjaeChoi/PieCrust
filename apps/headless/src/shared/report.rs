@@ -11,14 +11,27 @@ use serde_json::{Value, json};
 pub(crate) struct Report {
     json: bool,
     /// Whether stdout is a terminal.
-    terminal: bool,
+    pub(crate) terminal: bool,
     /// Whether nobody reads stdout any more.
     pub(crate) closed: bool,
+    /// Every line beside the answer, and every event, for the tests.
+    #[cfg(test)]
+    pub(crate) said: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
 }
 
 /// Safe for a terminal: no control sequence and no character that turns text around.
 pub(crate) fn clean(text: &str) -> String {
     Text::new(text).as_str().to_owned()
+}
+
+/// Puts a text that may be long into an event: as much as [`clean`] keeps, and in `dropped` how
+/// many bytes it left out.
+pub(crate) fn long(event: &mut Value, key: &str, text: &str) {
+    let shown = Text::new(text);
+    event[key] = json!(shown.as_str());
+    if shown.dropped() > 0 {
+        event["dropped"] = json!(shown.dropped());
+    }
 }
 
 impl Report {
@@ -27,6 +40,8 @@ impl Report {
             json,
             terminal: io::stdout().is_terminal(),
             closed: false,
+            #[cfg(test)]
+            said: std::rc::Rc::default(),
         }
     }
 
@@ -41,9 +56,12 @@ impl Report {
     }
 
     /// Without `--json`, a sentence beside the answer.
-    pub(crate) fn aside(&self, sentence: &str) {
+    pub(crate) fn aside(&mut self, sentence: &str) {
         if !self.json {
-            drop(writeln!(io::stderr(), "{}", clean(sentence)));
+            let sentence = clean(sentence);
+            #[cfg(test)]
+            self.said.borrow_mut().push(sentence.clone());
+            drop(writeln!(io::stderr(), "{sentence}"));
         }
     }
 
@@ -52,18 +70,27 @@ impl Report {
         if self.json || answer.is_empty() {
             return;
         }
-        let mut answer = if self.terminal {
-            clean(answer)
+        let (mut answer, cut) = if self.terminal {
+            let shown = Text::new(answer);
+            (shown.as_str().to_owned(), shown.dropped())
         } else {
-            answer.to_owned()
+            (answer.to_owned(), 0)
         };
         if !answer.ends_with('\n') {
             answer.push('\n');
         }
         self.write(&answer);
+        if cut > 0 {
+            self.aside(&format!(
+                "답이 길어 끝의 {cut}바이트는 보이지 않았습니다. 모두 보려면 파이프나 파일로 \
+                 받으세요."
+            ));
+        }
     }
 
     fn line(&mut self, line: &str) {
+        #[cfg(test)]
+        self.said.borrow_mut().push(line.to_owned());
         self.write(&format!("{line}\n"));
     }
 

@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 piecrust-core = { version = "0.0.0", path = "../core" }
+# Attached files are bytes, and a message is text. Already in the tree.
+base64 = "0.22.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 

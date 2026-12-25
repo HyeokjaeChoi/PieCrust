@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     // `piecrust-inside` of another package for an example.
     if matches!(
         env::args().nth(1).as_deref(),
-        Some("try" | "watch" | "read")
+        Some("try" | "watch" | "read" | "put")
     ) {
         return piecrust_sandbox::inside();
     }

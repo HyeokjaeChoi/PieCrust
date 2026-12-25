@@ -2,7 +2,17 @@
 //! offers them while the name is being written, their own first and then those of the harness.
 
 use piecrust_core::Session;
+use piecrust_core::find::strokes;
 use piecrust_core::status::Command;
+
+/// What `/review` of both UIs says to the model. The changes are those of the session, in the
+/// sandbox.
+pub const REVIEW: &str = "이 세션에서 바뀐 것을 검토해 주세요. 세션을 시작한 commit과 견주어 git diff와 \
+git status로 바뀐 곳을 모두 보고, 버그, 빠진 경우, 깨질 테스트를 파일과 줄을 들어 알려 주세요. 파일은 \
+고치지 마세요.";
+/// What `/init` says. The file that comes of it is a change like any other.
+pub const INIT: &str = "이 저장소를 살펴보고 에이전트를 위한 AGENTS.md를 워크스페이스 뿌리에 써 주세요. \
+빌드와 테스트 방법, 지켜야 할 규칙처럼 코드에서 확인한 것만 짧게 적고, 이미 있으면 고칠 곳만 바꾸세요.";
 
 /// What a UI does itself.
 pub trait Own {
@@ -138,46 +148,9 @@ pub fn meaning<'a, T: Own>(written: &str, own: &'a [T], session: &Session) -> Me
     }
 }
 
-/// The keys that type a text on the usual Korean keyboard, in small letters. A syllable that is
-/// being composed looks like another one: on the way to `도움말` there is `동`, and only the keys
-/// say that it is the way there.
-fn strokes(text: &str) -> String {
-    const FIRST: [&str; 19] = [
-        "ㄱ", "ㄲ", "ㄴ", "ㄷ", "ㄸ", "ㄹ", "ㅁ", "ㅂ", "ㅃ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅉ", "ㅊ",
-        "ㅋ", "ㅌ", "ㅍ", "ㅎ",
-    ];
-    const VOWELS: [&str; 21] = [
-        "ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅗㅏ", "ㅗㅐ", "ㅗㅣ", "ㅛ", "ㅜ",
-        "ㅜㅓ", "ㅜㅔ", "ㅜㅣ", "ㅠ", "ㅡ", "ㅡㅣ", "ㅣ",
-    ];
-    const LAST: [&str; 28] = [
-        "", "ㄱ", "ㄲ", "ㄱㅅ", "ㄴ", "ㄴㅈ", "ㄴㅎ", "ㄷ", "ㄹ", "ㄹㄱ", "ㄹㅁ", "ㄹㅂ", "ㄹㅅ",
-        "ㄹㅌ", "ㄹㅍ", "ㄹㅎ", "ㅁ", "ㅂ", "ㅂㅅ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ",
-        "ㅎ",
-    ];
-    let mut strokes = String::new();
-    for c in text.chars() {
-        let at = |first: char| (u32::from(c) - u32::from(first)) as usize;
-        let key = |keys: &[&'static str], at: usize| keys.get(at).copied().unwrap_or_default();
-        match c {
-            '가'..='힣' => strokes.extend([
-                key(&FIRST, at('가') / 588),
-                key(&VOWELS, at('가') % 588 / 28),
-                key(&LAST, at('가') % 28),
-            ]),
-            // Some terminals send a syllable as its parts.
-            '\u{1100}'..='\u{1112}' => strokes.push_str(key(&FIRST, at('\u{1100}'))),
-            '\u{1161}'..='\u{1175}' => strokes.push_str(key(&VOWELS, at('\u{1161}'))),
-            '\u{11a8}'..='\u{11c2}' => strokes.push_str(key(&LAST, at('\u{11a7}'))),
-            _ => strokes.extend(c.to_lowercase()),
-        }
-    }
-    strokes
-}
-
 #[cfg(test)]
 mod tests {
-    use piecrust_core::status::Report;
+    use piecrust_core::status::{CommandOrigin, Report};
     use piecrust_core::{Event, Text, step};
 
     use super::*;
@@ -202,6 +175,7 @@ mod tests {
         let command = |name: &str| Command {
             name: Text::new(name),
             about: Text::new("x"),
+            origin: CommandOrigin::Harness,
         };
         let commands = ["skill:helper", "review", "Help", "new"]
             .map(command)

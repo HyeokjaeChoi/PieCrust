@@ -14,6 +14,7 @@
 //!   many it left out. Folders come first.
 //! - For a file: `f` with its size and then, up to the end, its first bytes; `l` with where the
 //!   link says that it leads; or `o` for a pipe, a socket or a device, which it does not open.
+//! - `whole <path>...` writes all of each as a [`State`], or `!` and why not: see [`Why`].
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, FileType, Metadata, OpenOptions};
@@ -25,13 +26,46 @@ use std::process::ExitCode;
 
 use piecrust_policy::display::composed;
 
-use crate::{MAX_ENTRIES, MAX_FILE};
+use crate::{MAX_CHANGED, MAX_ENTRIES, MAX_FILE, State, encode_state};
 
 /// Why something is not shown. `None` for a link on the way.
-type Closed = Option<i32>;
+pub(crate) type Closed = Option<i32>;
 
 fn closed(error: io::Error) -> Closed {
     Some(error.raw_os_error().unwrap_or(libc::EIO))
+}
+
+/// Why a whole file is not handed out, or not changed.
+#[derive(Debug)]
+pub(crate) enum Why {
+    Closed(Closed),
+    /// Not a plain file.
+    Kind,
+    /// It has a second name, so changing it would change another file.
+    Links,
+    /// More than [`MAX_CHANGED`].
+    Big,
+    /// Not what was expected.
+    Changed,
+    /// What could not be put back lies in this file, beside the one that was asked for.
+    Left(String),
+}
+
+impl Why {
+    pub(crate) fn io(error: io::Error) -> Self {
+        Self::Closed(closed(error))
+    }
+
+    pub(crate) fn said(&self) -> String {
+        match self {
+            Self::Closed(number) => number.map(|number| number.to_string()).unwrap_or_default(),
+            Self::Kind => "kind".to_owned(),
+            Self::Links => "links".to_owned(),
+            Self::Big => "big".to_owned(),
+            Self::Changed => "changed".to_owned(),
+            Self::Left(name) => format!("left {name}"),
+        }
+    }
 }
 
 /// Whether the sandbox closes what is there. macOS refuses it by itself. On Linux it is covered:
@@ -48,6 +82,7 @@ pub(crate) fn read(what: &OsStr, paths: &[OsString]) -> Option<io::Result<ExitCo
     let read = match (what.to_str()?, paths) {
         ("folders", _) => folders(paths),
         ("file", [path]) => file(path),
+        ("whole", _) => whole(paths),
         _ => return None,
     };
     Some(read.map(|()| ExitCode::SUCCESS))
@@ -84,6 +119,59 @@ fn file(path: &OsStr) -> io::Result<()> {
     to.flush()
 }
 
+fn whole(paths: &[OsString]) -> io::Result<()> {
+    let root = std::env::current_dir()?;
+    let mut to = io::stdout().lock();
+    for path in paths {
+        match state(&root, path.as_ref()) {
+            Ok(state) => to.write_all(&encode_state(&state))?,
+            Err(why) => token(&mut to, b'!', why.said().as_bytes())?,
+        }
+    }
+    to.flush()
+}
+
+/// The file at this path below `root`, reached through no link. There is none where a folder on
+/// the way is missing.
+pub(crate) fn state(root: &Path, path: &Path) -> Result<State, Why> {
+    let name = path.file_name().ok_or(Why::Closed(None))?;
+    match enter(root, path.parent().ok_or(Why::Closed(None))?) {
+        Err(Some(libc::ENOENT)) => Ok(None),
+        Err(why) => Err(Why::Closed(why)),
+        Ok(()) => here(name),
+    }
+}
+
+/// The file of this name in the working directory, all of it.
+pub(crate) fn here(name: &OsStr) -> Result<State, Why> {
+    match fs::symlink_metadata(name) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Why::io(error)),
+        Ok(found) if !found.is_file() => return Err(Why::Kind),
+        Ok(_) => {}
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(name)
+        .map_err(Why::io)?;
+    let found = file.metadata().map_err(Why::io)?;
+    // Set-ID and sticky bits cannot be written again.
+    if !found.is_file() || found.mode() & 0o7000 != 0 {
+        return Err(Why::Kind);
+    }
+    if found.nlink() > 1 {
+        return Err(Why::Links);
+    }
+    let mut bytes = Vec::new();
+    let mut all = file.take(MAX_CHANGED as u64 + 1);
+    all.read_to_end(&mut bytes).map_err(Why::io)?;
+    if bytes.len() > MAX_CHANGED {
+        return Err(Why::Big);
+    }
+    Ok(Some((found.mode() & 0o777, bytes)))
+}
+
 fn token(to: &mut impl Write, kind: u8, words: &[u8]) -> io::Result<()> {
     to.write_all(&[kind])?;
     to.write_all(words)?;
@@ -96,7 +184,7 @@ fn refuse(to: &mut impl Write, why: Closed) -> io::Result<()> {
 }
 
 /// Makes `folder` the working directory, if no link leads there.
-fn enter(root: &Path, folder: &Path) -> Result<(), Closed> {
+pub(crate) fn enter(root: &Path, folder: &Path) -> Result<(), Closed> {
     let inside = |part| matches!(part, Component::Normal(_));
     if !folder.components().all(inside) {
         return Err(None);
@@ -115,8 +203,11 @@ fn enter(root: &Path, folder: &Path) -> Result<(), Closed> {
         }
     })?;
     let here = std::env::current_dir().map_err(closed)?;
-    // The disk may spell the same letters in another way.
-    let same = |path: &Path| Some(composed(path.to_str()?).to_lowercase());
+    // The disk of macOS may spell the same letters in another way. On Linux those are other names.
+    let same = |path: &Path| match path.to_str()? {
+        path if cfg!(target_os = "macos") => Some(composed(path).to_lowercase()),
+        path => Some(path.to_owned()),
+    };
     let there = here.strip_prefix(root).ok().and_then(same);
     if there.is_some() && there == same(folder) {
         Ok(())
@@ -193,7 +284,7 @@ fn content(root: &Path, path: &Path) -> Result<(u8, Vec<u8>, Vec<u8>), Closed> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::hash::{BuildHasher, RandomState};
     use std::os::unix::fs::symlink;
 
@@ -201,10 +292,14 @@ mod tests {
 
     const OUTSIDE: &str = "from outside";
 
+    /// The working directory is that of the whole process, so one test uses it at a time.
+    pub(crate) static WORKING_DIRECTORY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// An agent that swaps a file for a link or a pipe, and a folder for a link, as fast as it can.
     /// Without a sandbox around the reader, so that only its own care counts.
     #[test]
     fn cp04_link_that_appears_between_look_and_read_is_followed() {
+        let _alone = WORKING_DIRECTORY.lock();
         let root = fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = root.join(format!(
             "pc-reader-{:016x}",

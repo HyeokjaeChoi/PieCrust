@@ -41,6 +41,10 @@ pub struct Files {
     pub(crate) denied: Vec<String>,
     pub(crate) developer_dir: PathBuf,
     pub(crate) helper: PathBuf,
+    /// Where what was discarded is kept until the session is deleted. Outside every sandbox.
+    pub(crate) copies: Option<PathBuf>,
+    /// The record of the workspace's skills that the user has confirmed. Outside every sandbox.
+    pub(crate) confirmed: PathBuf,
 }
 
 impl Files {
@@ -70,7 +74,7 @@ impl Files {
         file(&self.read(&["file", path.as_str()], limit, patience)?)
     }
 
-    fn work(&self) -> Work<'_> {
+    pub(crate) fn work(&self) -> Work<'_> {
         Work {
             root: &self.workspace,
             denied: &self.denied,
@@ -230,7 +234,7 @@ fn listed(names: &Names, has_git: bool) -> Listed {
 }
 
 /// Why the program could not read something. `said` is the number of an error, or nothing.
-fn closed_because(said: &[u8]) -> Text {
+pub(crate) fn closed_because(said: &[u8]) -> Text {
     let number = std::str::from_utf8(said)
         .ok()
         .and_then(|said| said.parse().ok());

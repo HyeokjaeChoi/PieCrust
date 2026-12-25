@@ -92,7 +92,7 @@ fn cp12_gui_session_ends_without_a_yes_or_cannot_be_ended() {
         ui.events([Event::HarnessExited]);
         assert!(ui.names("alertdialog").is_empty());
         ui.click("button", "더 보기");
-        assert_eq!(ui.names("menuitem").len(), 3, "nothing is left to end");
+        assert_eq!(ui.names("menuitem").len(), 7, "nothing is left to end");
         ui.press(Key::Escape);
         assert!(!ui.shows("샌드박스 안"));
         ui.sent();

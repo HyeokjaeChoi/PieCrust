@@ -7,10 +7,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use piecrust_policy::llm::{Refusal, Request, check};
+use piecrust_policy::llm::{Refusal, Request};
 use serde_json::{Map, Value, json};
 
-use crate::{Fixture, decide};
+use crate::{Fixture, check, decide};
 
 const RECORDING: &str = include_str!("../fixtures/llm_requests_pi_1.10.0.json");
 
@@ -483,6 +483,8 @@ fn cp06_header_set_that_pi_sends_is_refused() -> Fixture {
                     if *line != "(none)" {
                         headers.push(("anthropic-beta", line.as_bytes()));
                         betas = line.split(',').collect();
+                        // It goes with the choice of the user.
+                        betas.remove("server-side-fallback-2026-07-01");
                     }
                     let request = Request {
                         method,

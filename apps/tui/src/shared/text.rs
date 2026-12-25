@@ -211,7 +211,10 @@ pub(crate) fn paint_rule(buffer: &mut Buffer, area: Rect) {
 /// Paints as many hints as fit, the first ones first. Returns the column for the next.
 pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) -> u16 {
     let mut x = area.x;
-    for hint in hints {
+    for hint in hints.iter().map(|hint| hint.now()) {
+        if hint.label.is_empty() {
+            continue;
+        }
         let columns = width(hint.label) + 1 + width(hint.meaning);
         let left = area.right().saturating_sub(x);
         if columns > left.into() {

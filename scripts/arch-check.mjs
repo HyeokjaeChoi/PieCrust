@@ -7,8 +7,8 @@ import { join } from 'node:path';
 const CRATES = {
   'piecrust-core': { deps: ['piecrust-policy', 'serde'], dev: ['proptest'] },
   'piecrust-pi': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
-  'piecrust-protocol': { deps: ['piecrust-core', 'serde', 'serde_json'], dev: ['proptest'] },
-  'piecrust-client': { deps: ['piecrust-core', 'piecrust-protocol', 'serde_json', 'time', 'tokio'], dev: [] },
+  'piecrust-protocol': { deps: ['piecrust-core', 'base64', 'serde', 'serde_json'], dev: ['proptest'] },
+  'piecrust-client': { deps: ['piecrust-core', 'piecrust-protocol', 'rustix', 'serde_json', 'time', 'tokio'], dev: [] },
   'piecrust-testkit': {
     deps: [
       'piecrust-client',
@@ -29,8 +29,8 @@ const CRATES = {
     deps: ['piecrust-policy', 'flate2', 'hyper', 'hyper-util', 'http-body-util', 'tokio', 'tokio-rustls', 'webpki-roots', 'secrecy'],
     dev: ['rcgen', 'proptest'],
   },
-  'piecrust-sandbox': { deps: ['piecrust-policy', 'libc'], dev: [] },
-  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'rune', 'rune-kit', 'rune-markdown', 'serde_json'], dev: ['piecrust-testkit'] },
+  'piecrust-sandbox': { deps: ['piecrust-policy', 'libc', 'rustix'], dev: [] },
+  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'rune', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
   'piecrust-headless': { deps: ['piecrust-client', 'piecrust-core', 'serde_json', 'signal-hook'], dev: [] },
   'piecrust-tui': {
     deps: [
@@ -57,6 +57,7 @@ const CRATES = {
       'serde_json',
       'tokio',
       'security-framework',
+      'ring',
     ],
     dev: ['piecrust-proxy', 'piecrust-testkit'],
   },

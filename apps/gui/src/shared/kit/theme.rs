@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rune::{Color, Spring, SpringPair, TextStyle};
 use rune_kit::{
-    ButtonMetrics, BySize, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit, KitEnv, KitTheme,
-    MenuMetrics, Radius, TextAreaMetrics,
+    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit,
+    KitEnv, KitTheme, MenuMetrics, Radius, TextAreaMetrics,
 };
 
 use super::Cx;
@@ -75,10 +75,18 @@ pub(crate) const TOOL_ROW: f32 = 28.0;
 pub(crate) const BUTTON: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
+/// The highest that the question of the model and its choices get before they scroll.
+pub(crate) const ASKED: f32 = 220.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;
+/// From this width on the row below the input has room for all of its buttons, and the most
+/// letters of the folder that it names.
+pub(crate) const ROOMY: f32 = 480.0;
+pub(crate) const FOLDER: usize = 24;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;
+/// The side of the box of a choice that is on or off.
+pub(crate) const CHECK: f32 = 16.0;
 /// How far the sign of PieCrust's own words is out in the margin: the icon and the gap to them.
 pub(crate) const MARGIN_SIGN: f32 = ICON + S1;
 /// The output of a tool scrolls inside this height.
@@ -98,6 +106,9 @@ pub(crate) const OPEN: f32 = 0.08;
 pub(crate) const BUTTON_INK: f32 = 0.06;
 /// The input, and a message of the user.
 pub(crate) const INPUT_ROUND: f32 = 20.0;
+/// The side of the small picture of an attached image.
+pub(crate) const THUMBNAIL: f32 = 32.0;
+pub(crate) const THUMBNAIL_ROUND: f32 = 8.0;
 pub(crate) const PROMPT_ROUND: f32 = 16.0;
 /// The shadow under what lies over the text, as offset, blur and strength.
 pub(crate) const FLOATS: (f32, f32, f32) = (2.0, 8.0, 0.08);
@@ -162,12 +173,15 @@ pub(crate) const DOT: f32 = 6.0;
 pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
 pub(crate) const CODE: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).mono();
 
-/// The tokens for the appearance that the system asks for.
-pub(crate) fn kit<S>(cx: &Cx<S>) -> Rc<Kit> {
+/// The tokens for the appearance that the user chose, or else the one that the system asks for.
+pub(crate) fn kit<S>(cx: &Cx<S>, dark: Option<bool>) -> Rc<Kit> {
     thread_local! {
         static THEME: KitTheme = KitTheme::new(build);
     }
-    THEME.with(|theme| theme.kit(&KitEnv::of(cx)))
+    let mut env = KitEnv::of(cx);
+    // Not every system repaints a window in the scheme that it was told to have.
+    env.dark = dark.unwrap_or(env.dark);
+    THEME.with(|theme| theme.kit(&env))
 }
 
 pub(crate) fn build(env: &KitEnv) -> Kit {
@@ -200,6 +214,8 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         k.c.text_accent = Color::srgb(link);
         k.roles.link = Some(Color::srgb(link));
     }
+    // The track of a switch that is off. rune's is white, which cannot be seen on a white card.
+    k.c.layer_04 = Color::srgb(if env.dark { 0x0073_7473 } else { 0x008E_8F8E });
     k.ty.ui = UI;
     // The label of a button. Its ground says what it is, not its weight.
     k.ty.ui_medium = UI;
@@ -265,6 +281,15 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         label: SMALL,
         fill: Some(k.alpha(k.c.text_base, BUTTON_INK)),
         ..KeybindMetrics::kit(&k)
+    });
+    // rune's box has an edge that can hardly be seen while it is off.
+    k.metrics.checkbox = Some(CheckboxColors {
+        size: CHECK,
+        fill: k.c.bg_accent,
+        border: k.c.bg_accent,
+        mark: k.c.knob_on,
+        unchecked_border: Some(k.c.border_strong),
+        ..CheckboxColors::kit(&k)
     });
     k.metrics.text_area = Some(TextAreaMetrics {
         style: BODY,

@@ -10,7 +10,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::thread;
 use std::time::Duration;
@@ -37,6 +37,8 @@ const READ: usize = 64 << 10;
 /// What a session process says before it gives up: one sentence, and then maybe a line for each thing
 /// that it brought out of sessions that were cut short.
 const MAX_REASON: u64 = 64 << 10;
+/// A path and the beginning of a prompt.
+const MAX_ABOUT: u64 = 64 << 10;
 
 /// A connection to a session process that has accepted the token.
 pub(crate) struct Connection {
@@ -76,6 +78,16 @@ impl Reach {
         &self.config
     }
 
+    /// The workspace of a session, as its process wrote it down, where no sandbox reaches, before
+    /// it answered.
+    pub(crate) fn folder(&self, id: &SessionId) -> Option<PathBuf> {
+        let mut about = String::new();
+        let file = File::open(self.places.about(id)).ok()?;
+        file.take(MAX_ABOUT).read_to_string(&mut about).ok()?;
+        let about: serde_json::Value = serde_json::from_str(&about).ok()?;
+        Some(about.get("workspace")?.as_str()?.into())
+    }
+
     /// Attaches to the session, whose process is started if there is none.
     pub(crate) async fn open(&self, open: Open) -> Result<Reached, String> {
         let (id, workspace) = match open {
@@ -87,6 +99,7 @@ impl Reach {
                 let unknown = |_| format!("{id}: 그런 세션이 없습니다");
                 (id.parse().map_err(unknown)?, None)
             }
+            Open::Last(_) => return Err("이어서 할 세션을 목록에서 찾지 않았습니다".to_owned()),
         };
         let socket = self.places.socket(&id);
         if socket.as_os_str().len() > MAX_SOCKET_PATH {

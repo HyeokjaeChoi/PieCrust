@@ -20,9 +20,13 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b
   "accessibility", # NSAccessibility and AT-SPI
   "metal-backend", # needed on macOS, ignored elsewhere
   "layer-effects", # without it nothing fades or turns, and rune does not say so
+  "gif", "jpeg", "png", "webp", # small pictures of the images that the user attaches, and of no others
+  "native-file-dialog", # the dialog of the system for attaching files
   "x11",           # Wayland needs no feature
 ] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1", default-features = false, features = ["extra-widgets", "markdown", "menu"] }
+# The system notifications, while the window is not in front.
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1" }
 # The parser that the Markdown of rune-kit uses, to tell its words from its code and its syntax.
 rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.1.0" }
 # The arguments of a tool call.

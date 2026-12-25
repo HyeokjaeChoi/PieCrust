@@ -1,6 +1,8 @@
 use crossterm::event::KeyCode;
-use piecrust_client::{Ask, Command, Update};
-use piecrust_core::status::Order;
+use piecrust_client::instructions::{Instructions, Part, Trust};
+use piecrust_client::{Ask, Command, Found, Update, slash};
+use piecrust_core::status::{self, CommandOrigin, Order, Report};
+use piecrust_core::{Event, Text};
 use piecrust_testkit::{fixtures, replay};
 
 use super::{NONE, Ui};
@@ -10,10 +12,21 @@ impl Ui {
         Ui::after(80, 40, fixtures::planning_session())
     }
 
-    fn command(&mut self, name: &str) {
+    pub(super) fn command(&mut self, name: &str) {
         self.write(name);
         self.key(KeyCode::Enter, NONE);
     }
+}
+
+/// The panel of the instructions, with this in it.
+fn panel(width: u16, height: u16, change: impl FnOnce(&mut Instructions)) -> Ui {
+    let mut shown = fixtures::instructions();
+    change(&mut shown);
+    let mut ui = Ui::new(width, height);
+    ui.command("/지침");
+    let found = Found::Instructions(Ok(Box::new(shown)));
+    ui.update(Update::Found(Ask::Instructions, found));
+    ui
 }
 
 #[test]
@@ -67,7 +80,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
 
 #[test]
 fn cp12_instructions_are_not_shown_as_the_model_got_them() {
-    let mut ui = Ui::new(80, 40);
+    let mut ui = Ui::new(80, 60);
     ui.command("/지침");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Instructions)]);
     assert!(ui.screen().contains("지침을 읽는 중입니다"));
@@ -83,5 +96,125 @@ fn cp12_instructions_are_not_shown_as_the_model_got_them() {
         "안에서 온 내용",
     ] {
         assert!(screen.contains(line), "{line}:\n{screen}");
+    }
+}
+
+#[test]
+fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
+    let mut ui = Ui::new(80, 60);
+    ui.command("/지침");
+    ui.update(Update::Found(
+        Ask::Instructions,
+        replay::found(&Ask::Instructions),
+    ));
+    let screen = ui.screen();
+    for line in [
+        "\"release-notes\" · 내 스킬",
+        "\"deploy\" · 이 폴더의 스킬",
+        "`scripts/ship.sh`를 돌린다.",
+        "\"assets/logo.png\" · 내용을 보일 수 없음, 48213바이트",
+        "\"scripts/old.sh\" · 글이 아닌 바이트 1개",
+        "# caf\\xe9",
+        "\"scripts/ship.sh\" · 실행 파일",
+        "cargo build --release",
+        "scp target/release/x host:",
+        "파일이 64개보다 많아",
+    ] {
+        assert!(screen.contains(line), "{line}:\n{screen}");
+    }
+    drop(ui.sent());
+    // Nothing is turned on that the user has not been taken to.
+    ui.key(KeyCode::Char(' '), NONE);
+    assert_eq!(ui.sent(), []);
+    // The first Tab marks the only one that the user can say something about.
+    ui.key(KeyCode::Tab, NONE);
+    let screen = ui.screen();
+    // With what they would not have seen, right there.
+    let picked = screen.split("› \"deploy\" · 이 폴더의 스킬").nth(1);
+    let after: Vec<&str> = picked.unwrap().lines().skip(1).take(2).collect();
+    assert!(after[0].contains("꺼짐"), "{screen}");
+    let unseen = "내용을 보일 수 없는 파일 1개도 함께 켜집니다: \"assets/logo.png\"";
+    assert!(after[1].contains(unseen), "{screen}");
+    ui.key(KeyCode::Char(' '), NONE);
+    let yes = Ask::Skill(Text::new("deploy"), true);
+    assert_eq!(ui.sent(), [Command::Ask(yes)]);
+}
+
+#[test]
+fn cp12_menu_hides_who_wrote_a_command_or_review_is_not_sent() {
+    let mut ui = Ui::after(80, 40, fixtures::status());
+    ui.write("/s");
+    let screen = ui.screen();
+    for line in ["내 스킬. ", "이 폴더의 스킬. "] {
+        assert!(screen.contains(line), "{line}:\n{screen}");
+    }
+    let mut ui = Ui::after(80, 40, fixtures::status());
+    ui.write("/fix");
+    assert!(ui.screen().contains("내 명령. "), "{}", ui.screen());
+    for (written, prompt) in [("/검토", slash::REVIEW), ("/init", slash::INIT)] {
+        let mut ui = Ui::new(80, 24);
+        ui.command(written);
+        assert_eq!(ui.sent(), [Command::Submit(prompt.to_owned())]);
+    }
+    // A command of the user's own with that name neither takes its place nor stands beside it.
+    let review = status::Command {
+        name: Text::new("review"),
+        about: Text::new("내 것"),
+        origin: CommandOrigin::MyCommand,
+    };
+    let reported = Event::Reported(Report::Commands(vec![review]));
+    let mut ui = Ui::after(80, 24, [reported.clone()]);
+    ui.write("/rev");
+    let screen = ui.screen();
+    let ours = screen
+        .matches("이 세션에서 바뀐 것을 에이전트가 검토")
+        .count();
+    assert_eq!(ours, 1, "{screen}");
+    assert!(!screen.contains("내 명령"), "{screen}");
+    let mut ui = Ui::after(80, 24, [reported]);
+    ui.command("/review");
+    assert_eq!(ui.sent(), [Command::Submit(slash::REVIEW.to_owned())]);
+}
+
+#[test]
+fn cp12_way_back_is_missing_in_a_narrow_panel() {
+    // With the longest words for the picked skill.
+    let mut ui = panel(40, 24, |shown| {
+        let skills = shown.skills.iter_mut();
+        skills.for_each(|skill| skill.trust = Trust::Changed);
+    });
+    ui.key(KeyCode::Tab, NONE);
+    let last = ui.rows().pop().unwrap();
+    for word in ["Space", "Esc", "돌아가기"] {
+        assert!(last.contains(word), "{word}: {last}");
+    }
+}
+
+#[test]
+fn cp10_file_of_a_skill_speaks_for_piecrust() {
+    // Words of PieCrust in both files of a skill and in a name, on lines that go on too.
+    let forged = format!("\"mine\" · 내 스킬\n\n켜짐\n{}\n", "켜짐 ".repeat(40));
+    for width in [80, 40] {
+        let ui = panel(width, 100, |shown| {
+            shown.skills.retain(|skill| skill.name.as_str() == "deploy");
+            let skill = shown.skills.first_mut().unwrap();
+            skill.text = Text::new(&forged);
+            skill.others = vec![Part {
+                path: Text::new(&format!("{} 켜짐", "a".repeat(80))),
+                runs: false,
+                size: 9,
+                strange: 0,
+                text: Some(Text::new(&forged)),
+            }];
+        });
+        let rows = ui.rows();
+        let theirs = rows.iter();
+        let theirs = theirs.filter(|row| row.contains("mine") || row.contains("켜짐"));
+        let theirs: Vec<&String> = theirs.collect();
+        // Both files, and the end of the name.
+        assert!(theirs.len() >= 7, "{}", ui.screen());
+        for row in theirs {
+            assert!(row.starts_with("    "), "{row:?}:\n{}", ui.screen());
+        }
     }
 }

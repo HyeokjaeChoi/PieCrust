@@ -2,6 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
+use piecrust_client::review::Review;
 use piecrust_client::{
     Ask, Changes, Command, Environment, Found, Mcp, Open, Update, approval, mcp_servers,
 };
@@ -14,9 +15,10 @@ use super::chat::session_after;
 use super::{CTRL, NONE, Ui};
 
 fn changes(diff: &str, cut: Option<&str>) -> Update {
-    let (diff, cut) = (Text::new(diff), cut.map(Text::new));
-    let hidden = Some(0);
-    let changes = Changes { diff, cut, hidden };
+    let changes = Changes {
+        cut: cut.map(Text::new),
+        ..fixtures::changes(diff)
+    };
     Update::Found(Ask::Changes, Found::Changes(Ok(changes)))
 }
 
@@ -175,6 +177,8 @@ fn cp16_model_or_cost_cannot_be_seen_or_chosen() {
         .usage
         .clone()
         .unwrap();
+    assert!(screen.starts_with("모델 "), "{screen}");
+    assert!(!screen.contains('$'), "{screen}");
     for shown in used.lines() {
         assert!(screen.contains(&shown), "{shown}:\n{screen}");
     }
@@ -280,6 +284,13 @@ fn cp12_session_cannot_be_found_or_another_one_opens() {
     assert!(screen.contains("쓰던 글"));
 }
 
+fn asked_for_the_diff() -> [Command; 2] {
+    [
+        Command::Ask(Ask::Changes),
+        Command::Ask(Ask::Review(Review::Discarded)),
+    ]
+}
+
 #[test]
 fn cp12_diff_shows_other_lines_than_git() {
     let diff = "diff --git a/가.rs b/가.rs\nindex 1..2 100644\n--- a/가.rs\n+++ b/가.rs\n\
@@ -287,7 +298,7 @@ fn cp12_diff_shows_other_lines_than_git() {
                 \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     assert!(ui.screen().contains("바뀐 내용을 읽는 중입니다"));
     ui.update(changes(diff, None));
     let rows = ui.rows();
@@ -325,15 +336,14 @@ fn cp12_diff_shows_other_lines_than_git() {
     ui.update(Update::Event(Event::RunStarted));
     assert_eq!(ui.sent(), []);
     ui.update(Update::Event(Event::RunSettled));
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     ui.update(changes("", None));
     assert!(ui.screen().contains("바뀐 것이 없습니다"));
     assert!(!ui.screen().contains(".gitignore"), "{}", ui.screen());
     // A session that hides its only new file does not look like one that changed nothing.
     let hides = Changes {
-        diff: Text::new(""),
-        cut: None,
         hidden: Some(1),
+        ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
     assert!(

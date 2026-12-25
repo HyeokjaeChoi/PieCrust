@@ -25,6 +25,7 @@ type Line = (&'static [&'static Key], &'static str);
 const KEYS: &[Line] = &[
     (&[&keys::ENTER], "보내기. 작업 중이면 끝난 뒤에 이어집니다"),
     (&[&keys::SLASH], "맨 앞에 쓰면 명령 고르기"),
+    (&[&keys::PICK], "지난 기록을 골라 펼치거나 복사하기"),
     (
         &[&keys::NEWLINE],
         "줄바꿈. 터미널에 따라 Shift+Enter도 됩니다",
@@ -42,7 +43,6 @@ const KEYS: &[Line] = &[
         &[&keys::SHOW_APPROVAL],
         "기다리는 승인 보기. 답하는 키는 그 화면에 있습니다",
     ),
-    (&[&keys::PICK], "지난 기록을 골라 펼치거나 복사하기"),
     (
         &[&keys::PAGE_UP, &keys::PAGE_DOWN],
         "한 화면씩 넘기기. Alt+↑ Alt+↓도 됩니다",
@@ -72,11 +72,12 @@ const LABELS: u16 = 24;
 /// in number, and everything else is known from other terminals.
 fn rows() -> Vec<(Vec<&'static str>, String)> {
     let command = |entry: &Entry| {
-        let labels = entry.key.iter().map(|key| key.label).collect();
+        let key = keys::of(entry.names[1], entry.key);
+        let labels = key.iter().map(|key| key.label).collect();
         (labels, format!("/{}  {}", entry.names[0], entry.about))
     };
     let key = |(bound, words): &Line| {
-        let labels = bound.iter().map(|key| key.label).collect();
+        let labels = bound.iter().map(|key| key.now().label).collect();
         (labels, (*words).to_owned())
     };
     let blank = || std::iter::once((Vec::new(), String::new()));

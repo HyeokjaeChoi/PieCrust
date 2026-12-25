@@ -52,6 +52,7 @@
 #![forbid(unsafe_code)]
 
 mod asks;
+mod attached;
 #[cfg(unix)]
 mod door;
 mod news;
@@ -63,6 +64,7 @@ mod turn;
 #[cfg_attr(not(unix), path = "no_uis.rs")]
 mod uis;
 
+use std::collections::BTreeSet;
 use std::future::pending;
 use std::io::{self, Read, Write};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
@@ -72,12 +74,14 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
-    Brought, Ended, Files, GitToken, Left, LlmKey, McpToken, NotBrought, Outside, Programs, Settle,
-    Started, Surroundings, UserEnvironment, WithoutGit,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, McpToken,
+    NotBrought, Notes, Outside, Programs, Servers, Settle, Started, Surroundings, UserEnvironment,
+    WithoutGit, not_chosen,
 };
-use piecrust_core::status::{Order, Question};
+use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
-use piecrust_pi::{Decoder, Rejected, encode};
+use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
+use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
@@ -86,7 +90,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 use news::News;
 pub use programs::{environment, programs};
 #[cfg(unix)]
-pub use serve::run;
+pub use serve::{doctor, run};
 pub use stop::told_to_stop;
 pub use turn::one_turn;
 use uis::Served;
@@ -104,6 +108,8 @@ const READ: usize = 64 << 10;
 const WAITING_READS: usize = 1;
 /// Writes that wait for pi. All that follows from one read is one write.
 const WAITING_WRITES: usize = 64;
+/// Models that are remembered. pi offers sixteen, and code inside can name any.
+const MOST_USED: usize = 64;
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
@@ -150,7 +156,16 @@ pub const SILENCE: Duration = Duration::from_secs(60);
 
 enum Command {
     /// Hands the text back when the session cannot take it.
-    Submit(String, oneshot::Sender<Result<(), String>>),
+    /// The flag says to steer. The images go with it to the harness, and to no UI.
+    Submit(
+        String,
+        bool,
+        Vec<(String, Image)>,
+        oneshot::Sender<Result<(), String>>,
+    ),
+    Unqueue,
+    Reply(String, Option<String>),
+    Shell(String, oneshot::Sender<Result<(), String>>),
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
@@ -166,6 +181,9 @@ pub struct Handle {
     surroundings: Surroundings,
     files: Files,
     instructions: Arc<Instructions>,
+    notes: Notes,
+    attachments: Attachments,
+    servers: Servers,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -180,13 +198,65 @@ impl Handle {
     /// Sends a prompt. When this returns, the session is no longer idle. While it is stopping or
     /// over, the text comes back.
     pub async fn submit(&self, text: String) -> Result<(), String> {
+        self.prompt(text, false, Vec::new()).await
+    }
+
+    /// Like [`submit`](Self::submit), but a run that goes on gets it before its next step.
+    pub async fn steer(&self, text: String) -> Result<(), String> {
+        self.prompt(text, true, Vec::new()).await
+    }
+
+    /// Like the two above, with files. They are kept where the sandbox reads them and cannot
+    /// write, and the prompt lists them.
+    pub async fn attach(
+        &self,
+        text: String,
+        steers: bool,
+        files: Vec<Upload>,
+    ) -> Result<(), String> {
+        let (kept, said) = (self.attachments.clone(), text.clone());
+        let made = spawn_blocking(move || attached::prompt(&kept, &said, files)).await;
+        let Ok(Ok((prompt, images))) = made else {
+            return Err(text);
+        };
+        self.prompt(prompt, steers, images).await.map_err(|_| text)
+    }
+
+    async fn prompt(
+        &self,
+        text: String,
+        steers: bool,
+        images: Vec<(String, Image)>,
+    ) -> Result<(), String> {
         let (answer, answered) = oneshot::channel();
-        match self.commands.send(Command::Submit(text, answer)).await {
+        let command = Command::Submit(text, steers, images, answer);
+        match self.commands.send(command).await {
             // The loop answers every command that it took, so there is an answer.
             Ok(()) => answered.await.unwrap_or(Ok(())),
-            Err(mpsc::error::SendError(Command::Submit(text, _))) => Err(text),
+            Err(mpsc::error::SendError(Command::Submit(text, ..))) => Err(text),
             Err(_) => Ok(()),
         }
+    }
+
+    /// Takes back what waits in the queue.
+    pub async fn unqueue(&self) {
+        drop(self.commands.send(Command::Unqueue).await);
+    }
+
+    /// Runs a command of the user inside the sandbox. Gives it back if it cannot run now.
+    pub async fn shell(&self, command: String) -> Result<(), String> {
+        let (answer, answered) = oneshot::channel();
+        match self.commands.send(Command::Shell(command, answer)).await {
+            // The loop answers every command that it took, so there is an answer.
+            Ok(()) => answered.await.unwrap_or(Ok(())),
+            Err(mpsc::error::SendError(Command::Shell(command, _))) => Err(command),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Answers the question of the model that has this id, or passes it over.
+    pub async fn reply(&self, id: String, answer: Option<String>) {
+        drop(self.commands.send(Command::Reply(id, answer)).await);
     }
 
     /// What waits for the user to approve it. A UI attaches to this, beside
@@ -251,12 +321,16 @@ enum Next {
     Command(Option<Command>),
     Commits(Commits),
     Unasked(Unasked),
+    Costs(CostNews),
     News(Option<Vec<String>>),
     Records(Option<Records>),
 }
 
 struct Loop {
     approvals: Approvals,
+    costs: Option<Costs>,
+    /// The models that pi has said it uses, since this process runs.
+    used: BTreeSet<String>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -275,6 +349,12 @@ struct Loop {
     unasked: mpsc::Receiver<Unasked>,
     /// Why that failed the last time. Said once, not after every turn.
     not_brought: Option<NotBrought>,
+    /// Go with the prompt that the next step sends.
+    images: Vec<Image>,
+    /// Every image that the model still has, also from earlier runs of the session.
+    sent: Vec<attached::Sent>,
+    /// Those of them whose message pi has not reported yet.
+    unseen: Vec<String>,
     logged: usize,
 }
 
@@ -305,6 +385,7 @@ fn begin(
     let about_git = without_git.or(large_files).filter(|line| !known(line));
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
+    let no_memory = started.no_memory.clone().filter(|line| !known(line));
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -334,12 +415,17 @@ fn begin(
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
+        attachments: started.attachments(),
+        servers: started.servers(),
         commands: commands_in,
         session: seen,
     };
     let mut running = Loop {
         approvals: started.approvals.clone(),
+        costs: started.costs.take(),
+        used: BTreeSet::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         unasked: std::mem::replace(&mut started.unasked, mpsc::channel(1).1),
@@ -353,9 +439,18 @@ fn begin(
         bringing: None,
         not_brought: None,
         logged: 0,
+        images: Vec::new(),
+        sent: Vec::new(),
+        unseen: Vec::new(),
     };
-    let earlier = started.earlier.iter().flat_map(Left::lines);
-    running.explain_all(about_git.into_iter().chain(changed).chain(earlier));
+    if let Some(served) = &running.served {
+        running.sent = served.images();
+    }
+    running.show_costs();
+    let damaged = running.session.borrow().cost().problem().map(str::to_owned);
+    let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
+    let at_start = about_git.into_iter().chain(changed).chain(no_memory);
+    running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
     (handle, ended)
@@ -392,6 +487,8 @@ impl Loop {
         while let Ok(Some(lines)) = timeout(Duration::ZERO, news.next()).await {
             self.explain_all(lines);
         }
+        // With what the last answer has cost.
+        self.show_costs();
         let (ended, left) = ended.unwrap_or((Ended::SurvivorsPossible, Left::default()));
         self.explain_all(left.lines());
         match reason {
@@ -432,7 +529,7 @@ impl Loop {
         // Prompts that were on their way go back to who wrote them.
         self.commands.close();
         while let Some(command) = self.commands.recv().await {
-            if let Command::Submit(text, answer) = command {
+            if let Command::Submit(text, .., answer) | Command::Shell(text, answer) = command {
                 drop(answer.send(Err(text)));
             }
         }
@@ -518,6 +615,7 @@ impl Loop {
                 bringing,
                 before_push,
                 unasked,
+                costs,
                 ..
             } = self;
             let came_or_left = async {
@@ -548,6 +646,7 @@ impl Loop {
                             commits = finished(bringing) => Next::Commits(commits),
                             Some(commits) = before_push.recv() => Next::Commits(commits),
                             Some(call) = unasked.recv() => Next::Unasked(call),
+                            news = told(costs) => Next::Costs(news),
                             lines = news.next() => Next::News(lines),
                         }
                     } => Some(next),
@@ -575,14 +674,27 @@ impl Loop {
                     kept.send(()).ok();
                     continue;
                 }
+                Next::Costs(news) => {
+                    match news {
+                        CostNews::Changed => self.show_costs(),
+                        CostNews::Line(line) => self.explain(line),
+                        CostNews::Asked(model) if !self.used.contains(&model) => {
+                            self.explain(not_chosen(&model));
+                        }
+                        CostNews::Asked(_) => {}
+                    }
+                    continue;
+                }
                 Next::News(lines) => {
                     self.explain_all(lines.unwrap_or_else(|| vec![OVER.to_owned()]));
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
+                    // A command of the user is no run: stopping it leaves what runs have left.
                     let (now, compacts) = {
                         let session = self.session.borrow();
-                        (session.run(), session.status().compacting.is_some())
+                        let compacts = session.status().compacting.is_some();
+                        (session.run(), compacts || session.shell_runs())
                     };
                     match turn {
                         // The run that it was for has ended by itself.
@@ -595,13 +707,60 @@ impl Loop {
                     }
                     self.abort().await
                 }
-                Next::Command(Some(Command::Submit(text, answer))) => {
-                    let takes = self.has_room() && self.session.borrow().takes_prompts();
+                Next::Command(Some(Command::Unqueue)) => {
+                    if !self.has_room() {
+                        continue;
+                    }
+                    self.step(Event::Unqueue)
+                }
+                Next::Command(Some(Command::Shell(command, answer))) => {
+                    let takes = self.has_room() && self.session.borrow().takes_shell();
+                    if !takes {
+                        drop(answer.send(Err(command)));
+                        continue;
+                    }
+                    drop(answer.send(Ok(())));
+                    self.step(Event::Shell(command))
+                }
+                Next::Command(Some(Command::Reply(id, answer))) => {
+                    if !self.has_room() {
+                        continue;
+                    }
+                    self.step(Event::Reply { id, answer })
+                }
+                Next::Command(Some(Command::Submit(text, steers, images, answer))) => {
+                    let mut takes = self.has_room() && self.session.borrow().takes_prompts();
+                    if takes && attached::full(&self.sent, &images) {
+                        takes = false;
+                        self.explain_all([attached::FULL.to_owned()]);
+                    }
                     if takes {
                         self.approvals.prompted().await;
                     }
+                    if let Some(costs) = self.costs.as_ref().filter(|_| takes) {
+                        costs.asked_again();
+                        // Before the prompt shows, so that nobody takes the old state for its own.
+                        self.show_costs();
+                    }
                     let (told, answered) = if takes {
-                        (self.step(Event::Submit(text)), Ok(()))
+                        if !images.is_empty() {
+                            // A command of pi may write the message anew, without the list.
+                            if !text.starts_with('/') {
+                                let paths = images.iter().map(|(path, _)| path.clone());
+                                self.unseen.extend(paths);
+                            }
+                            let sizes = images.iter();
+                            let sizes = sizes.map(|(path, image)| (path.clone(), image.data.len()));
+                            self.sent.extend(sizes);
+                            self.keep_sent();
+                        }
+                        self.images = images.into_iter().map(|(_, image)| image).collect();
+                        let event = if steers {
+                            Event::Steer(text)
+                        } else {
+                            Event::Submit(text)
+                        };
+                        (self.step(event), Ok(()))
                     } else {
                         (Vec::new(), Err(text))
                     };
@@ -615,6 +774,9 @@ impl Loop {
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
                         self.plan(started, true).await;
+                    }
+                    if let Some(costs) = &self.costs {
+                        costs.order(&order);
                     }
                     let told = self.step(Event::Ordered(order.clone()));
                     if let Order::Plan(false) = order {
@@ -642,6 +804,13 @@ impl Loop {
         }
     }
 
+    /// So that a session that is opened again knows what its model already has.
+    fn keep_sent(&self) {
+        if let Some(served) = &self.served {
+            served.keep_images(&self.sent);
+        }
+    }
+
     /// A UI that sends without end must not fill the queue: pi would look as if it did not read.
     fn has_room(&self) -> bool {
         self.to_harness.capacity() > WAITING_WRITES / 2
@@ -649,6 +818,9 @@ impl Loop {
 
     /// Stops the run. Before the screen says so, nothing that waits for an approval can start.
     async fn abort(&mut self) -> Vec<u8> {
+        if let Some(costs) = &self.costs {
+            costs.stopped();
+        }
         self.approvals.abort().await;
         self.step(Event::Abort)
     }
@@ -659,6 +831,15 @@ impl Loop {
                 "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 host, 호스트 명령에는 \
                  그대로 적용됩니다."
             ));
+        }
+    }
+
+    /// Shows how the costs stand now, if that is something new.
+    fn show_costs(&mut self) {
+        if let Some(cost) = self.costs.as_mut().map(Costs::now)
+            && cost != *self.session.borrow().cost()
+        {
+            drop(self.step(Event::Costs(cost)));
         }
     }
 
@@ -679,18 +860,30 @@ impl Loop {
         };
         let events = records.decoded.into_iter().filter_map(understood);
         let mut events: Vec<Event> = events.collect();
+        let compacted = |event: &Event| {
+            matches!(
+                event,
+                Event::Reported(Report::Compacted(Compacted::Done { .. }))
+            )
+        };
+        let compacted = events.iter().any(compacted);
         if let Some(served) = &mut self.served {
             events = served.send(events);
         }
+        attached::seen(&mut self.unseen, &events);
+        // Of the prompt in this very step, if one is.
+        let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
         let change = |session: &mut Session| {
             for event in events {
-                let before = session.turn();
+                let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
-                    told.extend(encode(&effect));
+                    told.extend(encode_with(&effect, &images));
                 }
-                // Here, because the next event may say that pi runs again.
-                if before != Turn::Idle && session.turn() == Turn::Idle {
+                // Here, because the next event may say that pi runs again. A command of the
+                // user may also have committed.
+                let done = ran && !session.shell_runs();
+                if (before != Turn::Idle || done) && session.turn() == Turn::Idle {
                     let ends = if before == Turn::Stopping {
                         aborted
                     } else {
@@ -711,7 +904,38 @@ impl Loop {
         if let Some(served) = &mut self.served {
             served.keep(&self.session.borrow());
         }
+        if let Some(model) = &self.session.borrow().status().model
+            && self.used.len() < MOST_USED
+            && !self.used.contains(model.id.as_str())
+        {
+            self.used.insert(model.id.as_str().to_owned());
+        }
+        let session = self.session.borrow();
+        let rests = session.turn() == Turn::Idle && session.queue().waiting().next().is_none();
+        drop(session);
+        // What no message has named by now was refused or taken back: the model never got it, and
+        // it must not count against what the model can still take.
+        if rests && !self.unseen.is_empty() {
+            self.sent.retain(|(path, _)| !self.unseen.contains(path));
+            self.unseen.clear();
+            self.keep_sent();
+        }
+        if compacted && !self.sent.is_empty() {
+            let session = self.session.borrow();
+            let transcript = session.transcript().iter().map(|(_, item)| item);
+            attached::compacted(&mut self.sent, transcript);
+            drop(session);
+            self.keep_sent();
+        }
         told
+    }
+}
+
+/// Waits for the next thing to tell about the costs.
+async fn told(costs: &mut Option<Costs>) -> CostNews {
+    match costs {
+        Some(costs) => costs.next().await,
+        None => pending().await,
     }
 }
 

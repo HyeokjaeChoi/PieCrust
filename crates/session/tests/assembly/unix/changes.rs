@@ -107,6 +107,36 @@ pub(crate) fn cp12_change_of_the_workspace_is_missing_in_the_diff() -> Tried {
     )
 }
 
+/// Changes that leave size and times as git wrote them down, all within one second. git sees
+/// them only as long as the index of the diff is no younger than the files.
+pub(crate) fn cp12_change_that_keeps_size_and_times_is_missing_in_the_diff() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "second() { stat -c %$1 \"$3\" 2>/dev/null || stat -f %$2 \"$3\"; }
+         noted() { git ls-files --debug \"$1\" | sed -n 's/^ *ctime: \\([0-9]*\\):.*/\\1/p'; }
+         for try in 1 2 3 4 5 6 7 8 9; do
+             echo aaa > text; printf 'a\\0b' > bytes; git add text bytes
+             git commit -qm same --allow-empty
+             touch -r text \"$ROOT/text\"; touch -r bytes \"$ROOT/bytes\"
+             echo bbb > text; printf 'a\\0c' > bytes
+             touch -r \"$ROOT/text\" text; touch -r \"$ROOT/bytes\" bytes
+             index=$(second Y m .git/index); same=0
+             for file in text bytes; do
+                 [ \"$(second Y m $file)\" = \"$index\" ] && [ \"$(second Z c $file)\" = \"$(noted $file)\" ] \\
+                     && same=$((same + 1))
+             done
+             [ $same = 2 ] && exit 0
+             git checkout -q -- text bytes
+         done
+         exit 1",
+    )?;
+    // Past the second of the files, and with a new file, which the diff writes into its index.
+    let (_started, changes) = machine.changes("sleep 1; echo new > new")?;
+    let diff = changes.diff.as_str();
+    same("files", files(diff), vec!["bytes", "new", "text"])?;
+    check(diff.contains("\n-aaa\n+bbb\n"), "the text", diff)
+}
+
 pub(crate) fn cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of() -> Tried {
     let machine = Machine::new()?;
     machine.host(

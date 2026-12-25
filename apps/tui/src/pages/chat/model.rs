@@ -1,9 +1,12 @@
 //! Where the reader is in the conversation, and what the keys do.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::Command;
+use piecrust_client::attach::Tray;
+use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
-use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
+use piecrust_client::voice::Dictation;
+use piecrust_client::{Ask, Command, Naming};
+use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn};
 
 use super::find::Find;
 use super::layout::{Row, Shelf, can_unfold};
@@ -27,12 +30,35 @@ pub(super) struct Shown {
     pub(super) to: usize,
 }
 
+/// Whether a run goes on that a message can follow or steer.
+/// A command of the user for the sandbox, if it can run now.
+fn shell(command: &str, session: &Session) -> Reply {
+    if command.is_empty() {
+        Reply::Say("! 뒤에 샌드박스 안에서 실행할 명령을 쓰세요")
+    } else if session.turn() == Turn::Ended {
+        Reply::Say("끝난 세션입니다. /세션에서 고르면 이어집니다")
+    } else if session.shell_runs() {
+        Reply::Say("앞의 명령이 아직 실행 중입니다. 중단하거나 기다리세요")
+    } else if !session.takes_shell() {
+        Reply::Say("지금은 실행할 수 없습니다. 잠시 뒤에 다시 보내세요")
+    } else {
+        Reply::Send(Command::Shell(command.to_owned()))
+    }
+}
+
+pub(super) fn goes_on(session: &Session) -> bool {
+    matches!(session.turn(), Turn::Waiting | Turn::Running)
+}
+
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(super) draft: Draft,
     /// What the UI does itself when it is written behind a `/`.
     commands: &'static [Entry],
     menu: slash::Menu,
+    /// The files behind an `@`.
+    pub(super) naming: Naming,
+    /// Of the one list that is open.
     pub(super) menu_scroll: Scroll,
     pub(super) shelf: Shelf,
     /// The first row on the screen. Without one the screen follows the end.
@@ -47,6 +73,37 @@ pub(crate) struct Chat {
     pub(super) height: usize,
     /// Columns of the whole page. The transcript may have fewer.
     pub(super) width: usize,
+    /// The files that go with the next prompt.
+    pub(crate) tray: Tray,
+    /// Voice input. `None` in a UI that was given none.
+    pub(super) voice: Option<Dictation>,
+    /// The input before dictated words came, and the text with them.
+    dictated: Option<(Draft, String)>,
+    /// The question that Enter in the input answers. Not one that came while something else was
+    /// being written: that is still a message of its own.
+    answers: Option<String>,
+}
+
+/// The path behind `/첨부` or `/attach`, as a terminal writes a file that was dropped on it: in
+/// quotes, or with `\` before blanks. On Windows `\` separates folders, and a terminal quotes.
+fn attached_path(written: &str) -> Option<String> {
+    let rest = written.strip_prefix("/첨부 ");
+    let rest = rest.or_else(|| written.strip_prefix("/attach "))?.trim();
+    let quoted = ['\'', '"']
+        .into_iter()
+        .find_map(|quote| rest.strip_prefix(quote)?.strip_suffix(quote));
+    let path = quoted.map_or_else(
+        || {
+            let mut escaped = false;
+            let kept = rest.chars().filter(|c| {
+                escaped = cfg!(unix) && !escaped && *c == '\\';
+                !escaped
+            });
+            kept.collect()
+        },
+        str::to_owned,
+    );
+    (!path.is_empty()).then_some(path)
 }
 
 impl Chat {
@@ -63,11 +120,15 @@ impl Chat {
 
     /// Another session is shown. The input stays.
     pub(crate) fn attached(&mut self) {
+        // What was said belongs to where it was said.
+        self.drop_dictation();
         *self = Self {
+            voice: self.voice.take(),
             draft: std::mem::take(&mut self.draft),
             commands: self.commands,
             height: self.height,
             width: self.width,
+            tray: std::mem::take(&mut self.tray),
             ..Self::default()
         };
     }
@@ -75,6 +136,21 @@ impl Chat {
     /// Call it after each event of the session.
     pub(crate) fn session_changed(&mut self, event_grew_text: bool) {
         self.shelf.session_changed(event_grew_text);
+    }
+
+    /// Call it after each input. The app asks the session.
+    pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.naming.follow(self.draft.before());
+        self.naming.ask()
+    }
+
+    /// Whether the files that it asked for have not come.
+    pub(crate) fn waits_for_files(&self) -> bool {
+        self.naming.waits()
+    }
+
+    pub(crate) fn files_arrived(&mut self, files: Result<Files, Text>) {
+        self.naming.arrived(files);
     }
 
     pub(crate) fn grows_text(event: &Event) -> bool {
@@ -114,6 +190,111 @@ impl Chat {
         Reply::Redraw
     }
 
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.voice = voice;
+    }
+
+    /// Starts to listen, or ends and keeps what was said.
+    pub(crate) fn dictate(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.toggle();
+        }
+    }
+
+    /// Only on the user's own wish: macOS fetches its speech model.
+    fn get_voice_model(&mut self) -> Reply {
+        let Some(voice) = self.voice.as_mut().filter(|voice| voice.offers_install()) else {
+            return Reply::Say("받을 음성 모델이 없습니다. 먼저 /받아쓰기를 해 보세요");
+        };
+        voice.install();
+        self.clear_draft();
+        Reply::Redraw
+    }
+
+    pub(crate) fn is_dictating(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_live)
+    }
+
+    /// A card takes the keys: a recording ends, and its words still come.
+    pub(crate) fn cut_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cut();
+        }
+    }
+
+    /// The page goes: a recording is thrown away.
+    pub(crate) fn cover_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cover();
+        }
+    }
+
+    /// The frame with the dictated words is on the screen.
+    pub(crate) fn words_seen(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.seen();
+        }
+    }
+
+    /// Throws away what is under way.
+    pub(crate) fn drop_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cancel();
+        }
+    }
+
+    /// Takes in what voice input heard. Returns whether the screen changes with it.
+    pub(crate) fn hear(&mut self) -> bool {
+        let Some(voice) = &mut self.voice else {
+            return false;
+        };
+        let before = voice.status();
+        let words = voice.poll();
+        let changed = words.is_some() || voice.status() != before;
+        if let Some(words) = words {
+            // At the cursor and not sent.
+            let without = self.draft.clone();
+            self.mention(&words);
+            self.dictated = Some((without, self.draft.text().to_owned()));
+        }
+        changed
+    }
+
+    /// The keys of voice input, before those of the page. `works` says whether Esc has a run to
+    /// stop. Returns whether the key was one of them.
+    pub(crate) fn dictation_key(&mut self, key: &KeyEvent, works: bool) -> bool {
+        let undoable = self.can_undo_dictation();
+        let Some(voice) = &mut self.voice else {
+            return false;
+        };
+        // Words that have just come have not been read: what would send them is dropped.
+        if voice.holds_enter() && (keys::ENTER.is(key) || keys::STEER.is(key)) {
+            return true;
+        }
+        let out = keys::ESCAPE.is(key) || keys::INTERRUPT.is(key);
+        if voice.is_recording() && keys::ENTER.is(key) {
+            voice.stop();
+        } else if voice.is_live() && out
+            // What went wrong is put away, where Esc has nothing else to do.
+            || voice.status().is_some() && keys::ESCAPE.is(key) && !works
+        {
+            voice.cancel();
+        } else if undoable && keys::UNDO_DICTATION.is(key) {
+            if let Some((without, _)) = self.dictated.take() {
+                self.draft = without;
+                voice.taken_back();
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn can_undo_dictation(&self) -> bool {
+        let dictated = self.dictated.as_ref();
+        dictated.is_some_and(|(_, with)| with == self.draft.text())
+    }
+
     /// The words for a file, at the cursor and apart from the words around it.
     pub(crate) fn mention(&mut self, file: &str) {
         let apart = if self.draft.ends_word() { " " } else { "" };
@@ -122,6 +303,11 @@ impl Chat {
 
     /// The submitted prompt is on its way.
     pub(crate) fn sent(&mut self) {
+        // What voice input said went wrong is old now.
+        if !self.is_dictating() {
+            self.drop_dictation();
+        }
+        self.tray.sent();
         self.clear_draft();
         self.anchor = None;
     }
@@ -129,7 +315,19 @@ impl Chat {
     /// A prompt that the session did not take is in the input again, behind what is there.
     pub(crate) fn returned(&mut self, prompt: &str) {
         self.recalled = None;
-        self.draft.append(prompt);
+        // Behind a `!` command the words would run as part of it.
+        if self.draft.text().starts_with('!') && !prompt.starts_with('!') {
+            let both = format!("{prompt}\n{}", self.draft.text());
+            self.draft.replace(&both);
+        } else {
+            self.draft.append(prompt);
+        }
+    }
+
+    /// The session did not take a prompt. It and its files are in the composer again.
+    pub(crate) fn refused(&mut self, prompt: &str) {
+        self.returned(prompt);
+        self.tray.returned();
     }
 
     pub(crate) fn has_draft(&self) -> bool {
@@ -142,6 +340,7 @@ impl Chat {
     }
 
     pub(crate) fn key(&mut self, key: &KeyEvent, session: &Session) -> Reply {
+        self.follow_question(session);
         self.menu.follow(self.draft.text());
         if let Some(reply) = self.scroll_key(key, session) {
             return reply;
@@ -166,7 +365,10 @@ impl Chat {
             return reply;
         }
         if keys::ENTER.is(key) {
-            return self.submit(session);
+            return self.submit(session, false);
+        }
+        if keys::STEER.is(key) && goes_on(session) && self.has_draft() {
+            return self.submit(session, true);
         }
         if keys::OLDER.is(key) || keys::NEWER.is(key) {
             return Reply::redraw_if(self.recall(session, keys::OLDER.is(key)));
@@ -233,17 +435,49 @@ impl Chat {
         Some((offers, picked.min(last)))
     }
 
-    /// Returns whether it was open.
+    /// The files that fit the name behind an `@`, while the keys go to the input.
+    pub(super) fn open_naming(&self) -> Option<&Naming> {
+        let writes = self.picked.is_none() && self.find.is_none();
+        (writes && self.naming.open().is_some()).then_some(&self.naming)
+    }
+
+    /// Returns whether one was open.
     pub(crate) fn close_menu(&mut self, session: &Session) -> bool {
-        let open = self.open_menu(session).is_some();
-        if open {
+        if self.open_menu(session).is_some() {
             self.menu.close(self.draft.text());
+        } else if self.open_naming().is_some() {
+            self.naming.close();
+        } else {
+            return false;
         }
-        open
+        true
+    }
+
+    fn naming_key(&mut self, key: &KeyEvent) -> Option<Reply> {
+        let naming = self.open_naming()?;
+        let picked = naming.picked();
+        let next = if keys::UP.is(key) {
+            picked.saturating_sub(1)
+        } else if keys::DOWN.is(key) {
+            picked + 1
+        } else if keys::ENTER.is(key) {
+            if let Some((at, file)) = naming.take(picked) {
+                self.draft.rewrite(at, &file);
+                return Some(Reply::Redraw);
+            }
+            // Whoever is faster than the list does not mean to send half of a name.
+            return naming.waits().then_some(Reply::Nothing);
+        } else {
+            return None;
+        };
+        self.naming.pick(next);
+        Some(Reply::redraw_if(self.naming.picked() != picked))
     }
 
     fn menu_key(&mut self, key: &KeyEvent, session: &Session) -> Option<Reply> {
-        let (offers, picked) = self.open_menu(session)?;
+        let Some((offers, picked)) = self.open_menu(session) else {
+            return self.naming_key(key);
+        };
         let next = if keys::UP.is(key) {
             picked.saturating_sub(1)
         } else if keys::DOWN.is(key) {
@@ -266,9 +500,49 @@ impl Chat {
         Some(Reply::redraw_if(next != picked))
     }
 
-    fn submit(&mut self, session: &Session) -> Reply {
-        if self.draft.text().trim().is_empty() {
+    pub(super) fn follow_question(&mut self, session: &Session) {
+        let asked = session.question().map(|asked| &asked.id);
+        // What is being dictated counts as written.
+        let dictating = self.voice.as_ref().is_some_and(Dictation::is_recording);
+        if asked.is_some() && !dictating && self.draft.text().is_empty() {
+            self.answers = asked.cloned();
+        }
+    }
+
+    /// The question, if Enter answers it.
+    pub(super) fn answers<'a>(&self, session: &'a Session) -> Option<&'a Asked> {
+        let asked = session.question();
+        asked.filter(|asked| self.answers.as_ref() == Some(&asked.id))
+    }
+
+    /// The number of a choice stands for it, and 0 passes the question over.
+    fn answer(&self, asked: &Asked) -> Command {
+        let typed = self.draft.text().trim();
+        let number = typed.parse::<usize>().ok();
+        let choice = number.and_then(|n| asked.choices.get(n.checked_sub(1)?));
+        let answer = match choice {
+            Some(choice) => Some(choice.as_str().to_owned()),
+            None if number == Some(0) => None,
+            None => Some(self.draft.text().to_owned()),
+        };
+        let id = asked.id.clone();
+        Command::Reply { id, answer }
+    }
+
+    fn submit(&mut self, session: &Session, steers: bool) -> Reply {
+        let files = !self.tray.files().is_empty();
+        if self.draft.text().trim().is_empty() && !files {
             return Reply::Nothing;
+        }
+        // Not in the list of commands: the line of voice input names it when it is of use.
+        if matches!(
+            self.draft.text().trim_end(),
+            "/받아쓰기 받기" | "/dictate get"
+        ) {
+            return self.get_voice_model();
+        }
+        if let Some(path) = attached_path(self.draft.text()) {
+            return Reply::Attach(path);
         }
         match meaning(self.draft.text(), self.commands, session) {
             Meaning::Prompt => {}
@@ -277,15 +551,40 @@ impl Chat {
                 return Reply::Say("없는 명령이라 보내지 않았습니다. /도움말에 목록이 있습니다");
             }
         }
+        if let Some(command) = self.draft.text().strip_prefix('!') {
+            return shell(command.trim(), session);
+        }
         match session.turn() {
             Turn::Idle if !session.takes_prompts() => {
                 Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
             }
+            Turn::Running
+                if !steers
+                    && !files
+                    && let Some(asked) = self.answers(session) =>
+            {
+                Reply::Send(self.answer(asked))
+            }
+            Turn::Idle | Turn::Waiting | Turn::Running if self.tray.held().is_some() => {
+                Reply::Say("비밀이 든 파일로 보입니다. 보내려면 같은 /첨부를 한 번 더 하세요")
+            }
             Turn::Idle | Turn::Waiting | Turn::Running => {
-                Reply::Send(Command::Submit(self.draft.text().to_owned()))
+                let (text, steers) = (self.draft.text().to_owned(), steers && goes_on(session));
+                Reply::Send(if files {
+                    let files = self.tray.uploads();
+                    Command::Attach {
+                        text,
+                        steers,
+                        files,
+                    }
+                } else if steers {
+                    Command::Steer(text)
+                } else {
+                    Command::Submit(text)
+                })
             }
             Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
-            Turn::Ended => Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다"),
+            Turn::Ended => Reply::Say("끝난 세션입니다. /세션에서 고르면 이어집니다"),
         }
     }
 

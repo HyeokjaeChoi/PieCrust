@@ -61,10 +61,26 @@ fn cp12_gui_narrow_window_has_no_way_to_another_session() {
 }
 
 #[test]
+fn cp16_gui_narrow_window_loses_the_folder_or_the_reasoning_effort() {
+    let mut ui = Ui::new(SMALL);
+    ui.events(fixtures::status());
+    // The name of the folder stays, and the effort moves to the menu of the model.
+    assert!(ui.shows("work"), "{:?}", ui.names("button"));
+    assert!(
+        !ui.names("button")
+            .iter()
+            .any(|name| name.starts_with("추론"))
+    );
+    ui.click("button", "모델, Claude Sonnet 4.6");
+    ui.click("menuitemradio", "추론 높음");
+    assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
+}
+
+#[test]
 fn cp12_gui_diff_shows_other_lines_than_git() {
     let mut ui = Ui::new(WIDE);
     ui.click("button", "바뀐 내용");
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     assert!(ui.shows("바뀐 내용을 읽는 중입니다"));
     ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
@@ -88,9 +104,8 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
     assert!(ui.shows("바뀐 것이 없습니다") && !ui.shows(".gitignore"));
     // A session that hides its only new file does not look like one that changed nothing.
     let hides = Changes {
-        diff: Text::new(""),
-        cut: None,
         hidden: Some(1),
+        ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
     assert!(ui.shows("새 파일이나 폴더: 1개"));
@@ -103,9 +118,9 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
     ui.update(Update::Found(
         Ask::Changes,
         Found::Changes(Ok(Changes {
-            diff: Text::new(&fixtures::large_diff(1, 3)),
             cut: Some(Text::new("너무 깁니다. 여기까지만")),
             hidden: None,
+            ..fixtures::changes(&fixtures::large_diff(1, 3))
         })),
     ));
     assert!(ui.shows("너무 깁니다. 여기까지만") && ui.shows(Changes::LEFT_OUT));
@@ -209,7 +224,8 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     assert!(ui.shows("src/file0.rs"));
     // The run may have changed the files again.
     ui.events([Event::RunSettled]);
-    let looks = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    let mut looks = asked_for_the_diff().to_vec();
+    looks.push(Command::Ask(Ask::Commands));
     assert_eq!(ui.sent(), looks);
     assert!(ui.shows("src/file0.rs") && ui.shows("다시 읽는 중"));
     ui.changes(&fixtures::large_diff(1, 3));
@@ -220,7 +236,9 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     ui.events(fixtures::prompt("더 고쳐 줘"));
     drop(ui.sent());
     ui.events([Event::RunSettled]);
-    assert_eq!(ui.sent(), looks);
+    // The closed panel needs no word of what can be got back.
+    let closed = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    assert_eq!(ui.sent(), closed);
     ui.changes(&fixtures::large_diff(12, 3));
     assert!(ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");
@@ -383,14 +401,14 @@ fn cp04_gui_copies_another_command_than_the_shown_one() {
 
 #[test]
 fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
-    const USAGE: &str = "토큰과 비용, 컨텍스트 24%";
+    const USAGE: &str = "토큰, 컨텍스트 24%";
     let mut ui = Ui::new(USUAL);
     assert!(!ui.shows("Claude"));
     ui.events(fixtures::status());
     ui.click("button", USAGE);
-    assert!(ui.shows("안에서 온 내용") && ui.shows("비용 $0.41"));
+    assert!(ui.shows("안에서 온 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
     ui.press(Key::Escape);
-    assert!(!ui.shows("비용 $"));
+    assert!(!ui.shows("입력 1.2k"));
     ui.click("button", "모델, Claude Sonnet 4.6");
     ui.click("menuitemradio", "Claude Opus 5.5");
     let opus = Order::Model("claude-opus-5-5".into());
@@ -614,7 +632,7 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
 }
 
 /// Everything below, from the window up. Its tints are translucent.
-fn ground(ui: &Ui, path: &str) -> Color {
+pub(super) fn ground(ui: &Ui, path: &str) -> Color {
     let mut below = ui.window.elements();
     below.retain(|other| path == other.path || path.starts_with(&format!("{}/", other.path)));
     below.sort_by_key(|other| other.path.len());
@@ -623,7 +641,7 @@ fn ground(ui: &Ui, path: &str) -> Color {
 }
 
 /// The words that are hard to read on what is under them.
-fn faint(ui: &Ui) -> Vec<String> {
+pub(super) fn faint(ui: &Ui) -> Vec<String> {
     let mut faint = Vec::new();
     for element in ui.window.elements() {
         let Some(text) = element.text else { continue };
@@ -636,12 +654,12 @@ fn faint(ui: &Ui) -> Vec<String> {
 }
 
 /// The input for a message, if it is there. The field above the sessions is another one.
-fn inputs(ui: &Ui) -> Vec<String> {
+pub(super) fn inputs(ui: &Ui) -> Vec<String> {
     let names = ui.names("textbox");
     names.into_iter().filter(|name| name == "메시지").collect()
 }
 
-fn contrast(a: Color, b: Color) -> f32 {
+pub(super) fn contrast(a: Color, b: Color) -> f32 {
     let luminance = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)

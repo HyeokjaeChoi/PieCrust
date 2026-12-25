@@ -85,6 +85,7 @@ impl Host {
             policy: Arc::clone(&policy),
             packs: self.directory.join("packs"),
             questions,
+            spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
             outside: outside.into(),
         };
         let proxy = Proxy::start(config).await.unwrap();

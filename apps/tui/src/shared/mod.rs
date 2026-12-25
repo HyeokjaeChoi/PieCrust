@@ -9,7 +9,7 @@ pub(crate) mod text;
 pub(crate) mod theme;
 
 use menu::Entry;
-use piecrust_client::Command;
+use piecrust_client::{Command, StatusPart, Theme};
 
 /// Where only the app can go.
 #[derive(Clone, Copy)]
@@ -23,6 +23,24 @@ pub(crate) enum Place {
     Find,
     /// Plan mode on, or off again.
     Plan,
+    /// The page of the diagnosis.
+    Doctor,
+    /// Voice input, on or off.
+    Dictate,
+    /// The path for the export of the open session.
+    Export,
+    /// The path of a file of another tool.
+    Import,
+}
+
+/// What the page of the settings asks for.
+pub(crate) enum Change {
+    Theme(Theme),
+    Notify(bool),
+    /// Whether the status line shows this part.
+    Status(StatusPart, bool),
+    /// Another key for a slash command, by its English name, or its own again.
+    Key(&'static str, Option<String>),
 }
 
 /// What a page asks of the app after a key.
@@ -36,22 +54,35 @@ pub(crate) enum Reply {
     Run(&'static Entry),
     /// Text for the clipboard.
     Copy(String),
+    /// An address for the user's own browser. **Only a key of the user may lead here.**
+    Open(String),
     /// Something to say to the user until the next key.
     Say(&'static str),
     /// Puts the words for a file into the message that is being written, and goes there.
     Mention(String),
+    /// A file that the user named behind `/첨부`, or `-` to take all of them off.
+    Attach(String),
     /// Back to the chat, with this in the input behind what is there. The user sends it or not.
     Write(&'static str),
     /// Plan mode off, this prompt to the model, and back to the chat.
     Proceed(&'static str),
     /// Plan mode off, and back to the chat with this in the input, for the user to change.
     Edit(String),
+    /// Back to the chat, with this in the input behind what is there.
+    Compose(String),
     /// Back to the chat.
     Leave,
+    /// A proposal of a note that is out of the way for this session.
+    PutAway(String),
     /// What Esc does in the chat while work goes on.
     Stop,
     /// Ends one job inside. What is written in the input stays there.
     StopJob(u32),
+    /// The same for an explorer.
+    StopExplorer(u32),
+    Change(Change),
+    /// Looks at the machine again.
+    Diagnose,
 }
 
 impl Reply {

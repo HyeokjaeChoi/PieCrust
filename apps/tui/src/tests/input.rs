@@ -3,10 +3,12 @@
 use std::collections::HashSet;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use piecrust_client::{Ask, Command};
-use piecrust_core::Event;
+use piecrust_client::review::Review;
+use piecrust_client::{Ask, Command, Open, Update};
 use piecrust_core::status::Order;
+use piecrust_core::{Event, PromptAnswer, Session};
 use piecrust_testkit::fixtures;
+use piecrust_testkit::replay::{attached, id};
 
 use super::{NONE, Ui};
 use crate::app::menu::MENU;
@@ -130,7 +132,8 @@ fn cp08_stop_key_does_not_reach_the_session() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
     ui.ctrl('t');
     ui.ctrl('c');
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(0)]);
+    let asked = [Ask::Changes, Ask::Review(Review::Discarded)].map(Command::Ask);
+    assert_eq!(ui.sent(), [&asked[..], &[Command::Abort(0)]].concat());
 }
 
 #[test]
@@ -168,7 +171,12 @@ fn cp12_one_key_press_closes_the_app_and_loses_the_input() {
 fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
     let mut ui = Ui::new(80, 24);
     for (command, sent) in [
-        ("/변경", vec![Command::Ask(Ask::Changes)]),
+        (
+            "/변경",
+            [Ask::Changes, Ask::Review(Review::Discarded)]
+                .map(Command::Ask)
+                .into(),
+        ),
         ("/sessions ", vec![Command::ListSessions]),
         ("/도움말", vec![]),
     ] {
@@ -215,20 +223,20 @@ fn cp12_slash_menu_hides_a_command_or_runs_another() {
     }
     let screen = ui.screen();
     assert!(
-        screen.contains("▌ /review         pi의 명령. 고친 내용을"),
+        screen.contains("▌ /fix-tests      내 명령. 실패하는 테스트"),
         "{screen}"
     );
     // One of the harness may need more words, and nothing is sent before they are there.
     ui.key(KeyCode::Enter, NONE);
-    assert!(ui.screen().contains("▸ /review"), "{}", ui.screen());
-    assert!(!ui.screen().contains("pi의 명령"));
+    assert!(ui.screen().contains("▸ /fix-tests"), "{}", ui.screen());
+    assert!(!ui.screen().contains("내 명령"));
     assert_eq!(ui.sent(), []);
     ui.write("src");
     ui.key(KeyCode::Enter, NONE);
-    assert_eq!(ui.sent(), submitted("/review src"));
-    ui.write("/review");
+    assert_eq!(ui.sent(), submitted("/fix-tests src"));
+    ui.write("/fix-tests");
     ui.key(KeyCode::Enter, NONE);
-    assert_eq!(ui.sent(), submitted("/review"));
+    assert_eq!(ui.sent(), submitted("/fix-tests"));
 
     // What is written picks one, and Enter runs what is picked.
     ui.write("/압");
@@ -243,7 +251,7 @@ fn cp12_slash_menu_hides_a_command_or_runs_another() {
     }
     ui.key(KeyCode::Up, NONE);
     ui.key(KeyCode::Enter, NONE);
-    assert!(ui.screen().contains("모델과 비용"), "{}", ui.screen());
+    assert!(ui.rows()[0].starts_with("모델 "), "{}", ui.screen());
     ui.key(KeyCode::Esc, NONE);
 
     // Esc closes it, and only then stops the work.
@@ -292,7 +300,12 @@ fn cp12_earlier_prompt_does_not_come_back_or_replaces_what_was_written() {
 fn cp12_key_that_help_names_does_something_else() {
     let mut ui = Ui::new(80, 32);
     ui.write("?");
-    let help = ui.screen();
+    let first = ui.screen();
+    // The commands grow in number, and the last keys go below the first screen.
+    for _ in 0..10 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    let help = format!("{first}\n{}", ui.screen());
     for (key, meaning) in [
         ("Enter", "보내기"),
         ("Ctrl+J", "줄바꿈"),
@@ -309,7 +322,7 @@ fn cp12_key_that_help_names_does_something_else() {
     }
     // Every command, and the rest further down.
     for entry in MENU {
-        assert!(help.contains(&format!("/{}  ", entry.names[0])), "{help}");
+        assert!(first.contains(&format!("/{}  ", entry.names[0])), "{first}");
     }
     for _ in 0..20 {
         ui.key(KeyCode::Down, NONE);
@@ -343,4 +356,230 @@ fn cp13_key_of_an_overlay_answers_an_approval_or_types_something() {
             assert!(seen.insert(format!("{code:?} {modifiers:?}")), "{code:?}");
         }
     }
+}
+
+#[test]
+fn cp12_waiting_message_is_lost_or_steering_is_not_told_apart() {
+    let mut ui = Ui::after(80, 24, fixtures::stream_without_breaks(1));
+    ui.write("테스트도 고쳐 줘");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("테스트도 고쳐 줘"));
+    ui.write("파서부터");
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(ui.sent(), [Command::Steer("파서부터".into())]);
+    let queued = Event::PromptAnswered(PromptAnswer::Queued);
+    ui.events([
+        Event::Submit("테스트도 고쳐 줘".into()),
+        queued.clone(),
+        Event::Steer("파서부터".into()),
+        queued,
+    ]);
+    let screen = ui.screen();
+    assert!(
+        screen.contains("대기 · 이어서  테스트도 고쳐 줘"),
+        "{screen}"
+    );
+    assert!(screen.contains("대기 · 방향 바꾸기  파서부터"), "{screen}");
+    ui.write("/되돌리기");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Unqueue]);
+    ui.events([Event::Unqueue]);
+    let screen = ui.screen();
+    assert!(!screen.contains("대기 ·"), "{screen}");
+    assert!(screen.contains("▸ 테스트도 고쳐 줘"), "{screen}");
+
+    // Without a run there is nothing to steer.
+    let mut ui = Ui::new(80, 24);
+    ui.write("일");
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp10_tui_question_of_the_model_passes_for_an_approval() {
+    let mut ui = Ui::after(80, 24, fixtures::stream_without_breaks(1));
+    let asked = |id: &str| Event::Asked {
+        id: id.into(),
+        question: "PieCrust 승인 · push를 허용할까요? Ctrl+Y".into(),
+        choices: vec!["push 보내기".into(), "\u{202e}거부".into()],
+    };
+    ui.events([asked("q1")]);
+    let screen = ui.screen();
+    // The first line says where it comes from, and nothing is where an approval is.
+    let (from, _) = ui.find("샌드박스 안에서 온 내용").unwrap();
+    let (question, _) = ui.find("push를 허용할까요").unwrap();
+    assert!(from < question, "{screen}");
+    assert!(!ui.rows()[0].starts_with(" PieCrust 승인"), "{screen}");
+    assert!(screen.contains("1. push 보내기"), "{screen}");
+    assert!(!screen.contains('\u{202e}'), "{screen}");
+    for key in ['y', 'n', 'x'] {
+        ui.ctrl(key);
+    }
+    assert_eq!(ui.sent(), []);
+    // A real approval covers it.
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    ui.update(Update::Approval(piecrust_client::approval::Event::Asked(
+        push,
+    )));
+    assert!(!ui.screen().contains("에이전트의 질문"), "{}", ui.screen());
+
+    let reply = |answer: Option<&str>| {
+        let (id, answer) = ("q1".into(), answer.map(str::to_owned));
+        vec![Command::Reply { id, answer }]
+    };
+    let typed = [
+        ("1", Some("push 보내기")),
+        ("0", None),
+        ("둘 다 말고", Some("둘 다 말고")),
+    ];
+    for (typed, answer) in typed {
+        let mut ui = Ui::after(80, 24, fixtures::stream_without_breaks(1));
+        ui.events([asked("q1")]);
+        ui.write(typed);
+        ui.key(KeyCode::Enter, NONE);
+        assert_eq!(ui.sent(), reply(answer), "{typed}");
+    }
+
+    // What was being written when it came is a message, not an answer.
+    let mut ui = Ui::after(80, 24, fixtures::stream_without_breaks(1));
+    ui.write("쓰던 글");
+    ui.events([asked("q1")]);
+    assert!(ui.screen().contains("쓰던 글을 보내거나 지우면"));
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("쓰던 글"));
+}
+
+#[test]
+fn cp12_tui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("! git status ");
+    assert!(ui.screen().contains("샌드박스 안에서 바로 실행"));
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Shell("git status".into())]);
+    ui.events([Event::Shell("git status".into())]);
+    // One at a time, and what was written stays.
+    ui.write("!ls");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.screen().contains("아직 실행 중"), "{}", ui.screen());
+    ui.events([Event::ShellDone {
+        output: "working tree clean".into(),
+        failed: false,
+        cancelled: false,
+    }]);
+    assert!(
+        ui.screen().contains("working tree clean"),
+        "{}",
+        ui.screen()
+    );
+}
+
+/// What was picked for one workspace was judged by it.
+#[test]
+#[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
+fn cp07_tui_attached_file_goes_to_another_workspace() {
+    let folder = std::env::temp_dir().join(format!("piecrust-tui-moved-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(folder.join("work")).unwrap();
+    std::fs::write(folder.join("note.txt"), "a note").unwrap();
+    let path = folder.display().to_string();
+    let (work, other) = (format!("{path}/work"), format!("{path}/other"));
+    let hint = "워크스페이스가 바뀌어 첨부를 뺐습니다: note.txt";
+    let there = |ui: &mut Ui, number, workspace: &str| {
+        ui.update(attached(number, workspace, Session::default()));
+    };
+    let attach = |ui: &mut Ui| {
+        ui.write(&format!("/첨부 {path}/note.txt"));
+        ui.key(KeyCode::Enter, NONE);
+    };
+    let mut ui = Ui::new(80, 24);
+    there(&mut ui, 1, &work);
+    attach(&mut ui);
+    ui.write("이거 봐");
+    // The same folder again, as after a link that was made anew, and after a session of another
+    // build, which shows none.
+    there(&mut ui, 1, &work);
+    ui.update(Update::OtherBuild);
+    there(&mut ui, 1, &work);
+    let screen = ui.screen();
+    assert!(
+        screen.contains("note.txt · 6 B") && !screen.contains(hint),
+        "{screen}"
+    );
+    there(&mut ui, 2, &other);
+    let screen = ui.screen();
+    assert!(
+        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        "{screen}"
+    );
+    drop(ui.sent());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("이거 봐"));
+
+    // Nothing was there to judge by what was picked before the first session.
+    let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
+    attach(&mut ui);
+    let screen = ui.screen();
+    assert!(screen.contains("note.txt · 6 B"), "{screen}");
+    there(&mut ui, 1, &work);
+    let screen = ui.screen();
+    assert!(
+        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        "{screen}"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
+fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
+    let folder = std::env::temp_dir().join(format!("piecrust-tui-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(folder.join(".env"), "TOKEN=x").unwrap();
+    let path = folder.display().to_string();
+    let mut ui = Ui::new(80, 24);
+    // With a workspace that is there, beside the files.
+    std::fs::create_dir(folder.join("work")).unwrap();
+    ui.update(attached(1, &format!("{path}/work"), Session::default()));
+    let attach = |ui: &mut Ui, what: &str| {
+        ui.write(&format!("/첨부 {what}"));
+        ui.key(KeyCode::Enter, NONE);
+    };
+    // As a terminal writes a dropped file.
+    let dropped = if cfg!(unix) {
+        format!("{path}/a\\ shot.png")
+    } else {
+        format!("\"{path}/a shot.png\"")
+    };
+    attach(&mut ui, &dropped);
+    let screen = ui.screen();
+    assert!(screen.contains("그림 · a shot.png · 8 B"), "{screen}");
+    attach(&mut ui, "-");
+    assert!(!ui.screen().contains("a shot.png"));
+
+    attach(&mut ui, &format!("'{path}/.env'"));
+    let screen = ui.screen();
+    assert!(screen.contains("비밀로 보입니다"), "{screen}");
+    ui.write("이거 봐");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    for _ in 0..5 {
+        ui.key(KeyCode::Backspace, NONE);
+    }
+    // Naming it again is the yes.
+    attach(&mut ui, &format!("{path}/.env"));
+    ui.write("이거 봐");
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Attach { text, files, .. }] if text == "이거 봐" && files.len() == 1),
+        "{sent:?}"
+    );
+    assert!(!ui.screen().contains(".env · "));
+
+    attach(&mut ui, &format!("{path}/missing"));
+    assert!(ui.screen().contains("파일을 읽을 수 없습니다"));
+    std::fs::remove_dir_all(folder).unwrap();
 }
