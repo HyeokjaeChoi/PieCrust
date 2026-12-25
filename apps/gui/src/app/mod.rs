@@ -317,8 +317,6 @@ impl App {
                 "연결이 끊겨 승인에 답할 수 없습니다. 아직 기다리면 다시 연결했을 때 다시 묻습니다.",
             ));
         }
-        self.sessions.failed();
-        self.looks_around = false;
         if matches!(
             self.dialog,
             Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..))

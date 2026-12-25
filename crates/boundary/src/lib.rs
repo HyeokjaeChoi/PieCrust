@@ -93,6 +93,7 @@ pub mod journal;
 #[cfg(unix)]
 pub mod kept;
 mod mcp;
+#[cfg(unix)]
 mod memory;
 #[cfg(unix)]
 pub mod points;

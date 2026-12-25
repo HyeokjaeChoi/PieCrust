@@ -320,10 +320,50 @@ fn cp12_key_that_help_names_does_something_else() {
             "{key}:\n{help}"
         );
     }
-    // Every command, and the rest further down.
-    for entry in MENU {
-        assert!(help.contains(&format!("/{}  ", entry.names[0])), "{help}");
-    }
+    // Every command in its place, on a screen that has room for all.
+    let mut tall = Ui::new(80, 64);
+    tall.write("?");
+    let command = |row: &String| {
+        let (_, words) = row.split_once(" /")?;
+        let (name, _) = words.split_once("  ")?;
+        (!name.is_empty()).then(|| name.to_owned())
+    };
+    let commands: Vec<String> = tall.rows().iter().filter_map(command).collect();
+    let all = [
+        "바뀐 내용",
+        "파일",
+        "브랜치",
+        "작업",
+        "할 일",
+        "계획",
+        "지침",
+        "기억",
+        "MCP 서버",
+        "브라우저",
+        "실행 환경",
+        "모델",
+        "압축",
+        "비용",
+        "검토",
+        "지침 초안",
+        "세션",
+        "내보내기",
+        "가져오기",
+        "갈라내기",
+        "새로",
+        "종료",
+        "찾기",
+        "첨부",
+        "받아쓰기",
+        "음성대화",
+        "실행",
+        "되돌리기",
+        "설정",
+        "진단",
+        "도움말",
+    ];
+    assert_eq!(commands, all, "{}", tall.screen());
+    // The rest is further down.
     for _ in 0..20 {
         ui.key(KeyCode::Down, NONE);
     }

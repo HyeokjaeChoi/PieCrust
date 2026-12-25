@@ -74,7 +74,7 @@ const COMMANDS: &[Entry] = &[
         },
     },
     Entry {
-        names: ["갈라내기", "branch"],
+        names: ["갈라내기", "fork"],
         does: |app, _| app.ask_to_branch(None),
     },
     Entry {
