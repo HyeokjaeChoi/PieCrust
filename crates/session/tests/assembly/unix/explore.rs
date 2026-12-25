@@ -7,8 +7,8 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -92,6 +92,7 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
     // Without it a reader that is left would hear the end of the pipe and leave it.
     // One is enough, and more would use up what a process may open.
     let mut kept = None;
+    let mut busy = 0;
     let what = format!("something inside still reads {}", pipe.display());
     let free = until_free(end, &what, || {
         let opened = OpenOptions::new()
@@ -101,6 +102,13 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
         match opened {
             Ok(writer) => {
                 kept.get_or_insert(writer);
+                // The first look wakes a reader that waits in open(); it has the pipe at the next.
+                busy += 1;
+                if busy % 25 == 2 {
+                    let at = start.elapsed().as_millis();
+                    let who = holders(&pipe);
+                    writeln!(std::io::stderr(), "PIPE_BUSY_MS {at} {who}").map_err(said)?;
+                }
                 Ok(false)
             }
             // ENXIO: a pipe without a reader.
@@ -109,8 +117,49 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
         }
     });
     let took = start.elapsed().as_millis();
+    if free.is_err() {
+        writeln!(std::io::stderr(), "PIPE_HELD {}", holders(&pipe)).map_err(said)?;
+    }
     writeln!(std::io::stderr(), "PIPE_FREE_MS {took} {}", pipe.display()).map_err(said)?;
     free
+}
+
+/// THROWAWAY: the other processes that have this pipe open, from /proc.
+fn holders(pipe: &Path) -> String {
+    let Ok(of) = std::fs::metadata(pipe) else {
+        return String::new();
+    };
+    let own = std::process::id().to_string();
+    let mut found = Vec::new();
+    for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let pid = process.file_name().to_string_lossy().into_owned();
+        let directory = process.path();
+        let open = std::fs::read_dir(directory.join("fd"));
+        let holds = open
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|one| std::fs::metadata(one.path()).ok())
+            .any(|at| at.dev() == of.dev() && at.ino() == of.ino());
+        if pid == own || !holds {
+            continue;
+        }
+        let read = |name: &str| std::fs::read_to_string(directory.join(name)).unwrap_or_default();
+        // "pid (name) state parent ...", and the name may hold spaces.
+        let stat = read("stat");
+        let mut after = stat
+            .rsplit_once(')')
+            .map_or("", |(_, rest)| rest)
+            .split_whitespace();
+        let (state, parent) = (after.next(), after.next());
+        found.push(format!(
+            "pid {pid} parent {parent:?} state {state:?} wchan {} name {} command {}",
+            read("wchan"),
+            read("comm").trim(),
+            read("cmdline").replace('\0', " "),
+        ));
+    }
+    found.join(" | ")
 }
 
 fn pipes(place: &Place, names: &[&str]) -> Tried {
