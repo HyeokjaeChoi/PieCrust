@@ -1800,6 +1800,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_offered_server_cannot_be_found_or_withdrawn` | all |
 | CP-12 | `cp12_gui_offered_server_cannot_be_found_or_withdrawn` | all |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_out_of_sight` | all |
+| CP-12 | `cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | macos |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | linux |
