@@ -880,9 +880,10 @@ impl Entry {
             Json::Bool(_) | Json::Number(_) | Json::List(_) | Json::Object(_) => None,
         };
         let token = |token: &str| is_visible(token, MAX_TOKEN).then(|| token.to_owned());
-        let expires = match json.member("expires")? {
-            Json::Null => None,
-            other => Some(other.count()?),
+        let expires = json.member("expires")?;
+        let expires = match (expires, expires.count()) {
+            (Json::Null, _) => None,
+            (_, count) => Some(count?),
         };
         Some(Self {
             issuer: Issuer::parse(text(&json, "issuer")?)?,

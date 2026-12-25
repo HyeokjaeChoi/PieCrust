@@ -12,6 +12,7 @@ mod hostile;
 mod listener;
 mod llm;
 mod mcp;
+mod oauth;
 mod push;
 mod serve;
 mod spending;
@@ -43,7 +44,8 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, McpToken, News, Proxy, Question, Spending, provider,
+    Config, Fake, GitToken, Keep, Limits, McpToken, News, Proxy, Question, Shelf, Spending,
+    provider,
 };
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
@@ -229,6 +231,18 @@ impl World {
         questions: mpsc::Sender<Question>,
         (mcp, mcp_token): (Vec<(Name, Remote)>, McpToken),
     ) -> Self {
+        let of_mcp = (mcp, mcp_token, Shelf::default());
+        Self::with_sign_ins(policy, fake, limits, git_token, questions, of_mcp).await
+    }
+
+    async fn with_sign_ins(
+        policy: &str,
+        fake: Fake,
+        limits: Limits,
+        git_token: GitToken,
+        questions: mpsc::Sender<Question>,
+        (mcp, mcp_token, sign_ins): (Vec<(Name, Remote)>, McpToken, Shelf),
+    ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
         let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
@@ -241,6 +255,7 @@ impl World {
             git_token,
             mcp,
             mcp_token,
+            sign_ins: Arc::new(sign_ins),
             policy: policy.clone(),
             packs: packs.clone(),
             questions,

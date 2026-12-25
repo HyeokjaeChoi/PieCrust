@@ -1,21 +1,24 @@
 //! The client of the real server. Every request is made of constants and of what the policy wrote,
 //! goes to the one address in the configuration over a connection of its own, and is sent once.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
     ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HOST, HeaderMap,
-    HeaderName, HeaderValue, USER_AGENT,
+    HeaderName, HeaderValue, USER_AGENT, WWW_AUTHENTICATE,
 };
 use hyper::{Method, Request};
 use piecrust_policy::mcp::message::{self, Called, Events, Revision, refusal};
+use piecrust_policy::mcp::oauth::{Challenge, challenge};
 use piecrust_policy::mcp::{Permitted, Tools};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout, timeout_at};
 
+use super::oauth::{self, NoToken};
 use super::{Server, Token, lock, not_sent};
 use crate::{Shared, sole, tunnel};
 
@@ -70,8 +73,8 @@ enum Heard<T> {
     NotSent,
     /// Something may have left, and no answer came that means anything.
     Unclear,
-    /// Any status but 200, with the start of the body.
-    Status(u16, String),
+    /// Any status but 200, with the start of the body and what is said of a token.
+    Status(u16, String, Challenge),
     Said(T, HeaderMap),
 }
 
@@ -87,9 +90,9 @@ impl Trouble {
     fn of<T>(heard: &Heard<T>) -> Self {
         Self::Other(match heard {
             Heard::NotSent => UNREACHABLE.to_owned(),
-            Heard::Status(401 | 403, _) => return Self::Token,
-            Heard::Status(300..=399, _) => MOVED.to_owned(),
-            Heard::Status(status, _) => status_text(*status),
+            Heard::Status(401 | 403, ..) => return Self::Token,
+            Heard::Status(300..=399, ..) => MOVED.to_owned(),
+            Heard::Status(status, ..) => status_text(*status),
             Heard::Unclear | Heard::Said(..) => UNREAD.to_owned(),
         })
     }
@@ -141,6 +144,15 @@ impl Line<'_> {
         };
         let (head, mut body) = answer.into_parts();
         if head.status != 200 {
+            let status = head.status.as_u16();
+            let said = head.headers.get_all(WWW_AUTHENTICATE).iter();
+            let said = challenge(said.filter_map(|value| value.to_str().ok()));
+            if let Some(account) = &self.server.account {
+                account.refused(status, &said, self.authorization.as_ref());
+                if self.authorization.is_some() {
+                    self.server.known().token = account.token();
+                }
+            }
             let mut start = Vec::new();
             let reading = async {
                 while let Ok(Some(piece)) = next(&mut body).await {
@@ -152,7 +164,7 @@ impl Line<'_> {
             };
             let _in_time = timeout(ERROR_TIME, reading).await;
             let start = String::from_utf8(start).unwrap_or_default();
-            return Heard::Status(head.status.as_u16(), start);
+            return Heard::Status(status, start, said);
         }
         let kind = sole(&head.headers, CONTENT_TYPE.as_str()).unwrap_or_default();
         let kind = kind.split(|&byte| byte == b';').next().unwrap_or_default();
@@ -271,11 +283,11 @@ impl Line<'_> {
                 next
             }
             Heard::Said(First::Refused(why), _) => return Err(Trouble::Other(why)),
-            Heard::Status(400, body) if message::speaks_new(&body, 1) => {
+            Heard::Status(400, body, _) if message::speaks_new(&body, 1) => {
                 let why = message::called(&body, 1).and_then(|answer| answer.failed);
                 return Err(Trouble::Other(why.unwrap_or_default()));
             }
-            heard @ (Heard::NotSent | Heard::Status(300..=399 | 401 | 403, _)) => {
+            heard @ (Heard::NotSent | Heard::Status(300..=399 | 401 | 403, ..)) => {
                 return Err(Trouble::of(&heard));
             }
             Heard::Said(First::Old, _) | Heard::Status(..) | Heard::Unclear => {
@@ -325,12 +337,23 @@ fn is_visible(value: &[u8]) -> bool {
     (1..=MAX_VALUE).contains(&value.len()) && value.iter().all(u8::is_ascii_graphic)
 }
 
-/// The value of the header, if the server gets a token. An error says what is known of the token
-/// now, and has a text for the user and one for the model.
+/// The value of the header, if the server gets a token. What is known of the token now is with the
+/// server.
 async fn authorization(
-    shared: &Shared,
-    server: &Server,
-) -> Result<Option<HeaderValue>, (Token, &'static str, &'static str)> {
+    shared: &Arc<Shared>,
+    server: &Arc<Server>,
+) -> Result<Option<HeaderValue>, NoToken> {
+    if server.account.is_some() {
+        return oauth::authorization(shared, server).await;
+    }
+    if let Some(authorization) = server.authorization.get() {
+        return Ok(authorization.clone());
+    }
+    let none = |token: Token, user: &str, model| NoToken {
+        token,
+        user: user.to_owned(),
+        model,
+    };
     if !server.remote.token {
         return Ok(None);
     }
@@ -339,66 +362,96 @@ async fn authorization(
         Ok(Ok(Some(token))) => token,
         Ok(Ok(None)) => {
             let model = "the user has stored no token for this server";
-            return Err((Token::Missing, "이 서버의 token이 없습니다", model));
+            return Err(none(Token::Missing, "이 서버의 token이 없습니다", model));
         }
         Ok(Err(_)) | Err(_) => {
             let model = "the token for this server could not be read";
-            return Err((Token::NotRead, "이 서버의 token을 읽지 못했습니다", model));
+            let user = "이 서버의 token을 읽지 못했습니다";
+            return Err(none(Token::NotRead, user, model));
         }
     };
     let bearer: SecretString = format!("Bearer {}", token.expose_secret()).into();
     let value = HeaderValue::from_str(bearer.expose_secret()).ok();
     let visible = is_visible(token.expose_secret().as_bytes());
-    let mut value = value.filter(|_| visible).ok_or((
-        Token::Stored,
-        "저장된 token에 쓸 수 없는 글자가 있거나 너무 깁니다",
-        "the token for this server cannot be used",
-    ))?;
+    let unfit = || {
+        let user = "저장된 token에 쓸 수 없는 글자가 있거나 너무 깁니다";
+        none(
+            Token::Stored,
+            user,
+            "the token for this server cannot be used",
+        )
+    };
+    let mut value = value.filter(|_| visible).ok_or_else(unfit)?;
     value.set_sensitive(true);
+    server.known().token = Token::Stored;
+    // Kept for the calls, so that nobody asks for the token again.
+    let _only_time = server.authorization.set(Some(value.clone()));
     Ok(Some(value))
+}
+
+/// Asks for the tools without a token, only to hear what the server says of one. It does nothing
+/// at the server. An error is for the user.
+pub(super) async fn probe(shared: &Shared, server: &Server) -> Result<Challenge, String> {
+    let line = Line {
+        shared,
+        server,
+        authorization: None,
+    };
+    let request = Revision::New.list_tools(1, None);
+    let speech = (Some(Revision::New), None);
+    let (mut room, deadline) = (MAX_LIST, Instant::now() + shared.limits.sign_in_request);
+    let heard = line.ask(&request, speech, &mut room, deadline, |_| Some(()));
+    match heard.await {
+        Heard::NotSent => Err(UNREACHABLE.to_owned()),
+        Heard::Status(300..=399, ..) => Err(MOVED.to_owned()),
+        Heard::Status(.., said) => Ok(said),
+        // Where to sign in may be known all the same.
+        Heard::Said(..) | Heard::Unclear => Ok(Challenge::default()),
+    }
 }
 
 /// Asks the server for its tools, and finds out on the way how to speak to it. An error is for the
 /// model; the user sees the reason in the panel.
-pub(super) async fn list(shared: &Shared, server: &Server) -> Result<Tools, String> {
-    let authorization = match authorization(shared, server).await {
-        Ok(authorization) => authorization,
-        Err((token, user, model)) => {
-            server.known().token = token;
-            server.failed(user);
-            return Err(model.to_owned());
-        }
-    };
-    if authorization.is_some() {
-        server.known().token = Token::Stored;
-    }
-    // Kept for the calls, so that nobody asks for the token again.
-    let _only_time = server.authorization.set(authorization.clone());
-    let line = Line {
-        shared,
-        server,
-        authorization,
-    };
-    match line.list().await {
-        Ok(tools) => {
-            server.works();
-            Ok(tools)
-        }
-        Err(Trouble::Token) => {
-            server.refused_token();
-            Err(NO_TOKEN.to_owned())
-        }
-        Err(Trouble::Other(why)) => {
-            server.failed(&why);
-            Err("the server did not list its tools".to_owned())
+pub(super) async fn list(shared: &Arc<Shared>, server: &Arc<Server>) -> Result<Tools, String> {
+    // To ask for the list does nothing at the server, so it is asked for once more with a new
+    // token if the first was refused.
+    let mut again = server.account.is_some();
+    loop {
+        let authorization = match authorization(shared, server).await {
+            Ok(authorization) => authorization,
+            Err(none) => {
+                server.known().token = none.token;
+                server.failed(&none.user);
+                return Err(none.model.to_owned());
+            }
+        };
+        let line = Line {
+            shared,
+            server,
+            authorization,
+        };
+        match line.list().await {
+            Ok(tools) => {
+                server.works();
+                return Ok(tools);
+            }
+            Err(Trouble::Token) if again => again = false,
+            Err(Trouble::Token) => {
+                server.refused_token();
+                return Err(NO_TOKEN.to_owned());
+            }
+            Err(Trouble::Other(why)) => {
+                server.failed(&why);
+                return Err("the server did not list its tools".to_owned());
+            }
         }
     }
 }
 
 /// Sends a call. The text is the result for the sandbox.
 pub(super) async fn call(
-    shared: &Shared,
-    server: &Server,
+    shared: &Arc<Shared>,
+    server: &Arc<Server>,
     permitted: &impl Permitted,
 ) -> (CallEnd, String) {
     let nothing = |user: &str, model: &str| (CallEnd::NotSent(user.to_owned()), not_sent(model));
@@ -407,9 +460,15 @@ pub(super) async fn call(
         (CallEnd::Failed(user.to_owned()), model)
     };
     let unreachable = "the server could not be reached";
-    // The tools were listed before anybody could call one, and this was set before that.
-    let Some(authorization) = server.authorization.get().cloned() else {
-        return nothing("서버의 도구를 아직 모릅니다", unreachable);
+    // Whatever has to be done for a token is done before the call goes out. After a 401 the next
+    // call gets a new one, and this one is over.
+    let authorization = match authorization(shared, server).await {
+        Ok(authorization) => authorization,
+        Err(none) => {
+            server.known().token = none.token;
+            server.failed(&none.user);
+            return nothing(&none.user, none.model);
+        }
     };
     let line = Line {
         shared,
@@ -443,16 +502,16 @@ pub(super) async fn call(
             (failed.map_or(CallEnd::Succeeded, CallEnd::Failed), result)
         }
         // What it did can be told at the address that it names, which is not followed.
-        Heard::Status(300..=399, _) => {
+        Heard::Status(300..=399, ..) => {
             server.failed(MOVED);
             (CallEnd::Unknown, refusal(UNKNOWN))
         }
-        Heard::Status(401, _) => {
+        Heard::Status(401, ..) => {
             server.refused_token();
             failed(REFUSED, NO_TOKEN)
         }
         // 408 can come from something in front of the server, which waited for it in vain.
-        Heard::Status(status @ 400..=499, body) if status != 408 => {
+        Heard::Status(status @ 400..=499, body, _) if status != 408 => {
             // The session is over. This call was not carried out, and is not sent again.
             if status == 404 && revision != Revision::New {
                 *lock(&server.speech) = Speech::Unknown;

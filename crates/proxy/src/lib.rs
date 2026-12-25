@@ -142,6 +142,8 @@ mod llm;
 mod mcp;
 mod outside;
 mod serve;
+#[cfg(any(test, feature = "fake-outside"))]
+mod shelf;
 mod spending;
 #[cfg(test)]
 #[expect(clippy::indexing_slicing, reason = "a test may panic")]
@@ -183,6 +185,7 @@ pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
 pub use crate::llm::Models;
 pub use crate::mcp::held::{Caller, HeldCall};
+pub use crate::mcp::oauth::{Ready as SignInReady, SignIns, Step as SignInStep};
 pub use crate::mcp::upstream::CallEnd;
 pub use crate::mcp::{
     Known as McpKnown, McpToken, PREFIX as MCP_PREFIX, Servers as McpServers, State as McpState,
@@ -192,6 +195,8 @@ pub use crate::mcp::{
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
 pub use crate::serve::{Server, Servers};
+#[cfg(any(test, feature = "fake-outside"))]
+pub use crate::shelf::Shelf;
 pub use crate::spending::{Account, Keep, News, Spending};
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
@@ -212,6 +217,8 @@ pub struct Config {
     /// its name.
     pub mcp: Vec<(Name, Remote)>,
     pub mcp_token: McpToken,
+    /// Where the user's sign-ins at MCP servers are kept.
+    pub sign_ins: Arc<dyn SignIns>,
     /// The session's policy. The proxy reads it for every tunnel, so a host that the
     /// session approves or refuses later counts from then on.
     pub policy: Arc<Mutex<Policy>>,
@@ -299,6 +306,10 @@ struct Limits {
     /// For a server to answer a call, and the bytes of the answer.
     mcp_call_time: Duration,
     mcp_answer: usize,
+    /// For a request about a sign-in, its connection included.
+    sign_in_request: Duration,
+    /// For a whole sign-in, from the user's press on.
+    sign_in: Duration,
     /// For how long a cancellation is kept that came ahead of its call.
     mcp_early: Duration,
     /// Ports of servers in the sandbox, connections that wait for a client of one port, and
@@ -335,7 +346,8 @@ impl Limits {
     /// may outlive its client: 2 * 2 more. A host command has its connection and three for the
     /// program: 8 * 4 more. A request of MCP has its connection and one to the server: 32 * 2
     /// more. Servers in the sandbox wait with 32 * 8, their clients have two each, 2 * 128, and an
-    /// offered one has three for its listener: 32 * 3, and 32 strangers. That is 1,156 + 64 in all.
+    /// offered one has three for its listener: 32 * 3, and 32 strangers. A sign-in has a listener,
+    /// 16 visitors and one request: 18 more. That is 1,174 + 64 in all.
     /// macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
@@ -358,6 +370,8 @@ impl Limits {
         mcp_list_time: Duration::from_secs(60),
         mcp_call_time: Duration::from_secs(600),
         mcp_answer: 8 << 20,
+        sign_in_request: Duration::from_secs(10),
+        sign_in: Duration::from_secs(600),
         mcp_early: Duration::from_secs(10),
         served: 32,
         waiting: 8,
@@ -375,9 +389,11 @@ impl Limits {
 
     /// How long an honest call of an MCP tool can take apart from the time in which the user
     /// thinks: until its turn to be asked about has come behind every other question, to start a
-    /// session with the server again, and to be answered. Each contact also connects.
+    /// session with the server again, and to be answered. Each contact also connects. For a new
+    /// token another session may have to be done with its own first.
     const fn mcp_time(&self) -> Duration {
         let mut time = self.mcp_list_time.as_secs() + self.mcp_call_time.as_secs();
+        time += 3 * self.sign_in_request.as_secs();
         time += 2 * 3 * self.dial_time.as_secs();
         let mut others = self.mcp_asked + self.commands + self.pushes;
         while others > 0 {
@@ -412,8 +428,10 @@ struct Shared {
     git: Arc<Semaphore>,
     pushes: Arc<Semaphore>,
     commands: Arc<Semaphore>,
-    mcp: mcp::Servers,
+    mcp: mcp::Remotes,
     mcp_token: McpToken,
+    sign_ins: Arc<dyn SignIns>,
+    desk: mcp::oauth::Desk,
     mcp_places: Arc<Semaphore>,
     mcp_asked: Arc<Semaphore>,
     table: Arc<serve::Table>,
@@ -484,7 +502,6 @@ impl Proxy {
 
         let models = llm::Models::default();
         let (here, proxy) = watch::channel(());
-        let mcp = mcp::Servers::new(config.mcp, limits.mcp_allowed);
         let shared = Arc::new(Shared {
             port,
             proxy_authorization: format!(
@@ -507,8 +524,10 @@ impl Proxy {
             git: Arc::new(Semaphore::new(limits.git)),
             pushes: Arc::new(Semaphore::new(limits.pushes)),
             commands: Arc::new(Semaphore::new(limits.commands)),
-            mcp: mcp.clone(),
+            mcp: mcp::remotes(config.mcp, limits.mcp_allowed),
             mcp_token: config.mcp_token,
+            sign_ins: config.sign_ins,
+            desk: mcp::oauth::Desk::new(),
             mcp_places: Arc::new(Semaphore::new(limits.mcp)),
             mcp_asked: Arc::new(Semaphore::new(limits.mcp_asked)),
             table: Arc::new(serve::Table::new(limits)),
@@ -522,6 +541,7 @@ impl Proxy {
             proxy,
             spending: config.spending,
         });
+        let mcp = mcp::Servers::new(&shared);
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
