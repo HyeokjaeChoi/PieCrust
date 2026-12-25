@@ -126,7 +126,18 @@ struct Back {
     /// The session that the user came from. Undoing this goes back to it.
     earlier: SessionId,
     then: String,
+    /// Those that were chosen. It stays so: a start that is stopped while it tells of them tells
+    /// again.
     files: Vec<String>,
+    /// Those of them that somebody else has written since, so undoing this does not choose them.
+    #[serde(default)]
+    since: BTreeSet<String>,
+}
+
+impl Back {
+    fn undone(&self) -> impl Iterator<Item = &String> {
+        self.files.iter().filter(|path| !self.since.contains(*path))
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -450,7 +461,7 @@ impl Points {
         let restored: BTreeSet<&str> = run
             .back
             .iter()
-            .flat_map(|back| back.files.iter().map(String::as_str))
+            .flat_map(|back| back.undone().map(String::as_str))
             .collect();
         let by_tools = |path: &str| {
             restored.contains(path)
@@ -557,7 +568,7 @@ impl Points {
             if run.session == self.session || back.earlier == self.session {
                 ways.push(WayBack {
                     run: run.id,
-                    files: u32::try_from(back.files.len()).unwrap_or(u32::MAX),
+                    files: u32::try_from(back.undone().count()).unwrap_or(u32::MAX),
                     at: run.began / 1000,
                     until: run.began / 1000 + MOST_AGE.as_secs(),
                 });
@@ -1324,6 +1335,7 @@ impl Taking<'_> {
                 earlier: order.earlier.clone(),
                 then: then.clone(),
                 files: changes.iter().map(path).collect(),
+                since: BTreeSet::new(),
             }),
         });
         // From here on there is a way back.
@@ -1452,9 +1464,8 @@ impl Taking<'_> {
         of.to = taken.as_ref().ok().map(|taken| taken.point.clone());
         let count = of.back.as_ref().map_or(0, |back| back.files.len());
         if let (Some(back), Ok(states)) = (&mut of.back, &states) {
-            // Somebody else wrote these, so undoing this does not choose them.
-            back.files
-                .retain(|path| states.get(path).is_none_or(|state| *state != SINCE));
+            let since = states.iter().filter(|(_, state)| **state == SINCE);
+            back.since = since.map(|(path, _)| path.clone()).collect();
         }
         let stopped = answers.is_none();
         let answers = answers.unwrap_or_default();
@@ -1710,6 +1721,7 @@ mod tests {
                 earlier: earlier.clone(),
                 then: String::new(),
                 files: Vec::new(),
+                since: BTreeSet::new(),
             }),
             ..run(number, session, 1)
         };

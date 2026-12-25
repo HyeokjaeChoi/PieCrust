@@ -424,6 +424,13 @@ pub(crate) fn cp21_half_an_undo_is_told_as_a_whole_one() -> Tried {
     tells(&ui, "c · 그 뒤에 바뀌었습니다")?;
     tells(&ui, "d · 되돌리기 전 그대로입니다")?;
     tells(&ui, ".piecrust-tmp-1234")?;
+    // As if it had been stopped again before it had said so.
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    fs::write(folder.join("restore.json"), &order).map_err(said)?;
+    let mut ui = home.open(Open::Existing(branch.to_string()))?;
+    let again = told(&ui).matches("c · 그 뒤에 바뀌었습니다").count();
+    same("told of it", again, 2)?;
     // What the user wrote is not chosen on the way back.
     let way = ui.ways_back()?.ways.first().copied().ok_or("no way back")?;
     let look = ui.look(At::Restore(way.run))?;
