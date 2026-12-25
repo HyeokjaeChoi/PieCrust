@@ -107,6 +107,8 @@ mod servers;
 #[cfg(unix)]
 mod shim;
 #[cfg(unix)]
+mod skills;
+#[cfg(unix)]
 mod start;
 #[cfg(not(unix))]
 mod unsupported;

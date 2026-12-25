@@ -570,7 +570,9 @@ pub fn found(ask: &Ask) -> Found {
         }
         Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
         Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
-        Ask::Instructions => Found::Instructions(Ok(Box::new(fixtures::instructions()))),
+        Ask::Instructions | Ask::Skill(..) => {
+            Found::Instructions(Ok(Box::new(fixtures::instructions())))
+        }
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),

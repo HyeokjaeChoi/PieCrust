@@ -46,6 +46,9 @@ pub enum Ask {
     Offer(u16),
     /// Ends that, and every connection that came of it.
     Withdraw(u16),
+    /// The user's yes or no to a skill of the workspace, by its name, as
+    /// [`Instructions`] shows it. Answered with [`Found::Instructions`].
+    Skill(Text, bool),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -82,7 +85,7 @@ impl Found {
             }
             Ask::File(path) => Self::File(path.clone(), Err(why)),
             Ask::Git => Self::Git(Err(why)),
-            Ask::Instructions => Self::Instructions(Err(why)),
+            Ask::Instructions | Ask::Skill(..) => Self::Instructions(Err(why)),
             Ask::Commands => Self::Commands(Err(why)),
             Ask::Review(_) => Self::Review(Err(why)),
             Ask::Memory(_) => Self::Memory(Err(why)),

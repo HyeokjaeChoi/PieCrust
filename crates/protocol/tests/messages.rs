@@ -5,7 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Order, Report, Retry, Usage,
+    Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Order, Report, Retry,
+    Usage,
 };
 use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
@@ -14,7 +15,9 @@ use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, Req
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
-use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::instructions::{
+    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+};
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
@@ -223,6 +226,7 @@ fn reports() -> Vec<Report> {
             Report::Retried => Report::Commands(vec![Command {
                 name: Text::new("skill:s"),
                 about: Text::new("d"),
+                origin: CommandOrigin::FolderSkill,
             }]),
             Report::Commands(_) => note(None),
             Report::Note { text: None, .. } => note(Some("1/3")),
@@ -691,6 +695,23 @@ fn instructions() -> Instructions {
             file(Origin::Folder, Since::Gone),
         ],
         left_out: vec![Text::new("l")],
+        skills: [Trust::On, Trust::Off, Trust::Changed]
+            .map(|trust| Skill {
+                name: Text::new("s"),
+                origin: Origin::Folder,
+                text: Text::new("t"),
+                others: vec![Part {
+                    path: Text::new("a"),
+                    runs: true,
+                    size: 1,
+                    strange: 1,
+                    text: (trust == Trust::On).then(|| Text::new("b")),
+                }],
+                hash: Text::new("h"),
+                given: false,
+                trust,
+            })
+            .into(),
     }
 }
 
@@ -757,6 +778,7 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Mcp),
         ToSession::Ask(Ask::Offer(5173)),
         ToSession::Ask(Ask::Withdraw(5173)),
+        ToSession::Ask(Ask::Skill(Text::new("s"), true)),
     ];
     let changes = |cut, hidden| {
         let changes = Changes {
@@ -831,7 +853,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
-            ToSession::Ask(Ask::Review(_) | Ask::Memory(_)) => {}
+            ToSession::Ask(Ask::Review(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
             ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }

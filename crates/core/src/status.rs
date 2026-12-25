@@ -161,6 +161,32 @@ pub enum Compacting {
 pub struct Command {
     pub name: Text,
     pub about: Text,
+    pub origin: CommandOrigin,
+}
+
+/// Who wrote a command of the harness, as the harness says it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommandOrigin {
+    /// Came with pi or with what `PieCrust` adds to it.
+    #[default]
+    Harness,
+    /// A file of the user's own.
+    MyCommand,
+    MySkill,
+    /// A skill of the workspace that the user has confirmed.
+    FolderSkill,
+}
+
+impl CommandOrigin {
+    /// Beside the command in a menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Harness => "pi의 명령",
+            Self::MyCommand => "내 명령",
+            Self::MySkill => "내 스킬",
+            Self::FolderSkill => "이 폴더의 스킬",
+        }
+    }
 }
 
 impl Command {

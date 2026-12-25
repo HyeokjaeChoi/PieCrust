@@ -57,6 +57,7 @@ const CRATES = {
       'serde_json',
       'tokio',
       'security-framework',
+      'ring',
     ],
     dev: ['piecrust-proxy', 'piecrust-testkit'],
   },

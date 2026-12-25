@@ -29,6 +29,7 @@ mod question;
 mod review;
 mod served;
 mod shell;
+mod skills;
 mod ui;
 
 use std::io::{self, Write};
@@ -118,6 +119,15 @@ tests! {
         cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one
         cp12_instructions_shown_are_not_those_that_the_model_got
         cp19_agent_changes_a_file_while_the_session_only_plans;
+    skills:
+        cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_changed
+        cp04_skill_is_written_from_inside_or_takes_a_closed_file_along
+        cp05_skill_of_the_workspace_over_a_limit_is_given_in_part_or_without_a_word
+        cp10_name_of_a_skill_speaks_for_piecrust
+        cp12_yes_to_one_skill_counts_for_another
+        cp12_yes_counts_for_a_file_that_the_user_was_not_shown
+        cp04_skill_that_the_agent_wrote_counts_as_the_users_own
+        #[cfg(target_os = "macos")] cp05_confirmed_skill_that_cannot_be_copied_stops_every_start;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown

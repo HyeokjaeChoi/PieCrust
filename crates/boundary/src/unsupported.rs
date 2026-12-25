@@ -7,9 +7,11 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::time::Duration;
 
 #[cfg(not(unix))]
-use piecrust_core::FilePath;
+use piecrust_core::{FilePath, Text};
 #[cfg(not(unix))]
 use piecrust_protocol::files;
+#[cfg(not(unix))]
+use piecrust_protocol::instructions::Instructions;
 #[cfg(not(unix))]
 use piecrust_protocol::review::{Discarded, Review};
 use piecrust_sandbox::{Ended, Settle};
@@ -71,6 +73,14 @@ impl Files {
     }
 
     pub fn review(&self, _asked: &Review, _patience: Duration) -> Result<Vec<Discarded>, String> {
+        match self.0 {}
+    }
+
+    pub fn marked(&self, _shown: Instructions) -> Instructions {
+        match self.0 {}
+    }
+
+    pub fn confirm(&self, _shown: &Instructions, _name: &Text, _on: bool) -> Result<(), String> {
         match self.0 {}
     }
 }

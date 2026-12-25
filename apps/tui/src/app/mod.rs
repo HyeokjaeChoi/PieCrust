@@ -1432,6 +1432,19 @@ impl App {
                 if !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
                     hints.push(keys::ESCAPE.to("돌아가기"));
                 }
+                // The way back always shows: where not all fit, others go, from the end.
+                let columns = |hint: &keys::Key| {
+                    let hint = hint.now();
+                    width(hint.label) + 1 + width(hint.meaning) + usize::from(theme::HINT_GAP)
+                };
+                let room = usize::from(area.width + theme::HINT_GAP);
+                while hints.iter().map(columns).sum::<usize>() > room {
+                    let other = |hint: &keys::Key| hint.label != keys::ESCAPE.label;
+                    let Some(last) = hints.iter().rposition(other) else {
+                        break;
+                    };
+                    hints.remove(last);
+                }
                 hints
             }
             Page::Ask => Ask::hints(),

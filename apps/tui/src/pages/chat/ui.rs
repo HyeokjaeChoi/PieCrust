@@ -203,7 +203,8 @@ impl Chat {
                 Offer::Own(entry) => (entry.names[0], entry.about.to_owned()),
                 Offer::Prompt(command) => {
                     let about = first_line(command.about.as_str());
-                    (command.name.as_str(), format!("pi의 명령. {about}"))
+                    let from = command.origin.label();
+                    (command.name.as_str(), format!("{from}. {about}"))
                 }
             };
             let place = indent(place, theme::INDENT);

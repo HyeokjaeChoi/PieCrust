@@ -41,6 +41,7 @@ use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret, there};
+use crate::skills;
 use crate::versions::versions;
 use crate::{
     Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
@@ -414,6 +415,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         developer_dir: inputs.developer_dir.clone(),
         helper: inputs.helper.clone(),
         copies,
+        confirmed: inputs.state_dir.join(skills::CONFIRMED),
     };
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
@@ -523,28 +525,40 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let environment = environment.map_err(Refusal::Harness)?;
     let given = inputs.state_dir.join(INSTRUCTIONS_GIVEN);
     let by = commits.is_ok().then_some(name);
+    let began = commits.as_ref().ok().and_then(Commits::began);
+    // The user's skills and commands lie where their instructions do.
+    let kept_folder = own_instructions.with_file_name("");
+    let problem = |error| directory_problem(session_dir, error);
+    let writable = surroundings.writable().map_err(Refusal::Harness)?;
     let of_notes = inputs.state_dir.clone();
-    let (instructions, prompt, no_memory) = part(move || {
-        let (instructions, mut prompt) = instructions::gather(
+    let (instructions, prompt, skill_arguments, no_memory) = part(move || {
+        let (mut instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
             &given,
             &environment,
             by.as_deref(),
+            began.as_deref(),
         );
         // A session goes on without them, and says so.
         let notes = memory::prompt(&of_notes);
         prompt.push_str(notes.as_deref().unwrap_or_default());
-        Ok((instructions, prompt, notes.err()))
+        let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
+        Ok(found.map(|found| {
+            instructions.skills = found.skills;
+            instructions.left_out.extend(found.left_out);
+            (instructions, prompt, found.arguments, notes.err())
+        }))
     })
-    .await?;
+    .await?
+    .map_err(problem)?;
     settings_file(PROMPT, &prompt).map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
         path.to_str().map(str::to_owned).ok_or_else(not_text)
     };
-    let arguments = [
+    let mut arguments = vec![
         text(pi_cli)?,
         "--mode".to_owned(),
         "rpc".to_owned(),
@@ -566,6 +580,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "--session".to_owned(),
         text(session_dir.join(RECORD))?,
     ];
+    arguments.extend(skill_arguments);
     let record = record.map(text).transpose()?;
     let helper = text(inputs.helper.clone())?;
     let https_proxy = proxy.https_proxy();
@@ -1060,7 +1075,7 @@ fn keep_apart(own: &[PathBuf], reached: &[&PathBuf], policy: &Policy) -> Result<
 
 /// Whether `below` is `above` or lies under it. The files are compared and not the names, which
 /// a disk can spell in several ways.
-fn holds(above: &Path, below: &Path) -> io::Result<bool> {
+pub(crate) fn holds(above: &Path, below: &Path) -> io::Result<bool> {
     let identity = |path: &Path| fs::metadata(path).map(|found| (found.dev(), found.ino()));
     let above = identity(above)?;
     for ancestor in fs::canonicalize(below)?.ancestors() {

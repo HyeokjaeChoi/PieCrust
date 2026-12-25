@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Step,
-    Usage, tokens,
+    Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Order, Question, Report,
+    Retry, Step, Usage, tokens,
 };
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Source, Text, Turn, step,
@@ -851,6 +851,7 @@ fn cp09_status_from_inside_grows_without_end() {
     assert!(retry.reason.as_str().len() < 17_000);
 
     let command = |name: &str| Command {
+        origin: CommandOrigin::Harness,
         name: Text::new(name),
         about: Text::new(&"a".repeat(1_000)),
     };

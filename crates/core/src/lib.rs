@@ -47,7 +47,7 @@ mod transcript;
 
 pub use file_path::FilePath;
 pub use markdown::{SECRETS, markdown};
-pub use piecrust_policy::display::composed;
+pub use piecrust_policy::display::{composed, quoted};
 pub use question::Asked;
 pub use queue::{Queue, Waiting};
 pub use session::{
