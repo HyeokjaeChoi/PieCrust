@@ -31,7 +31,7 @@
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
-| CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
+| CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -1500,12 +1500,14 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-17 | `cp17_tui_proposal_is_kept_before_all_of_it_was_on_the_screen` | all |
 | CP-17 | `cp17_tui_proposals_put_away_block_the_later_ones` | all |
 | CP-17 | `cp17_tui_note_names_another_session_than_its_own` | all |
+| CP-17 | `cp17_tui_time_before_a_key_counts_runs_under_a_card` | all |
 | CP-17 | `cp17_gui_kept_text_is_not_what_was_shown` | all |
 | CP-17 | `cp17_gui_click_after_the_list_moved_keeps_another_proposal` | all |
 | CP-17 | `cp17_gui_note_is_forgotten_without_a_press` | all |
 | CP-17 | `cp17_gui_key_of_the_notes_opens_something_else` | all |
 | CP-17 | `cp17_gui_proposal_is_kept_before_all_of_it_was_on_the_screen` | all |
 | CP-17 | `cp17_gui_proposals_put_away_block_the_later_ones` | all |
+| CP-17 | `cp17_gui_time_before_a_press_counts_runs_under_another_page` | all |
 | CP-17 | `cp17_two_sessions_lose_an_entry` | macos |
 | CP-17 | `cp17_two_sessions_lose_an_entry` | linux |
 | CP-17 | `cp17_note_waits_without_end_for_another_writer` | macos |
@@ -1843,10 +1845,19 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | linux |
 | CP-26 | `cp26_headless_run_believes_a_pi_that_says_too_little` | macos |
 | CP-26 | `cp26_headless_run_believes_a_pi_that_says_too_little` | linux |
+| CP-26 | `cp26_model_that_only_pi_names_counts_as_chosen` | macos |
+| CP-26 | `cp26_model_that_only_pi_names_counts_as_chosen` | linux |
+| CP-26 | `cp26_headless_run_that_waited_in_vain_does_not_name_the_limit` | macos |
+| CP-26 | `cp26_headless_run_that_waited_in_vain_does_not_name_the_limit` | linux |
+| CP-26 | `cp26_headless_run_fails_because_of_the_limit_and_does_not_say_so` | all |
 | CP-26 | `cp26_user_is_not_told_what_to_do_about_a_request_that_was_not_sent` | all |
 | CP-26 | `cp26_user_is_not_told_who_answered_or_where_to_choose` | all |
 | CP-26 | `cp26_limit_or_choices_are_lost_when_the_session_is_opened_again` | macos |
 | CP-26 | `cp26_limit_or_choices_are_lost_when_the_session_is_opened_again` | linux |
+| CP-26 | `cp26_answers_that_were_cut_off_are_forgotten_when_the_session_is_opened_again` | macos |
+| CP-26 | `cp26_answers_that_were_cut_off_are_forgotten_when_the_session_is_opened_again` | linux |
+| CP-26 | `cp26_power_failure_takes_back_what_was_sent_under_a_limit` | macos |
+| CP-26 | `cp26_power_failure_takes_back_what_was_sent_under_a_limit` | linux |
 | CP-26 | `cp26_new_version_changes_what_was_spent` | macos |
 | CP-26 | `cp26_new_version_changes_what_was_spent` | linux |
 | CP-26 | `cp26_damaged_record_is_taken_for_a_session_without_a_limit` | macos |
@@ -1871,6 +1882,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_answer_may_get_longer_than_the_limit_pays` | all |
 | CP-26 | `cp26_answer_is_begun_that_ends_before_the_model_has_thought` | all |
 | CP-26 | `cp26_requests_beside_each_other_pass_the_limit_together` | all |
+| CP-26 | `cp26_model_that_answers_instead_reads_for_free_what_the_first_one_wrote` | all |
 | CP-26 | `cp26_beginning_that_the_api_has_counted_is_counted_by_its_bytes` | all |
 | CP-26 | `cp26_other_beginning_is_taken_for_one_that_the_api_has_counted` | all |
 | CP-26 | `cp26_input_that_looks_like_an_image_is_counted_as_one` | all |
@@ -1909,6 +1921,11 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_cost_that_cannot_be_written_down_is_forgotten` | all |
 | CP-26 | `cp26_damaged_record_is_replaced_before_the_user_has_said_how_to_go_on` | all |
 | CP-26 | `cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work` | all |
+| CP-26 | `cp26_code_inside_silences_what_is_told_of_the_limit` | all |
+| CP-26 | `cp26_small_request_takes_back_that_the_limit_was_reached` | all |
+| CP-26 | `cp26_news_without_room_are_never_told` | all |
+| CP-26 | `cp26_request_that_waits_for_others_is_not_told` | all |
+| CP-26 | `cp26_some_order_of_events_makes_the_costs_or_the_news_wrong` | all |
 | CP-26 | `cp26_pi_sends_a_request_that_may_pass_the_limit` | macos |
 | CP-26 | `cp26_pi_sends_a_request_that_may_pass_the_limit` | linux |
 | CP-26 | `cp26_code_inside_goes_around_the_limit_or_the_count` | macos |
@@ -1921,3 +1938,5 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | macos |
+| CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | linux |
