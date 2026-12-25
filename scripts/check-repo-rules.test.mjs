@@ -13,14 +13,10 @@ after(() => rmSync(copy, { recursive: true, force: true, maxRetries: 5 }));
 const git = (...args) => spawnSync('git', ['-C', copy, ...args], { encoding: 'utf8' });
 git('init', '-q');
 git('config', 'core.autocrlf', 'false');
-for (const path of ['.cargo', '.githooks', '.github', 'clippy.toml', 'docs/critical-paths.md', 'scripts']) {
+for (const path of ['.cargo', '.githooks', '.github', 'apps', 'clippy.toml', 'crates', 'docs/adr', 'docs/critical-paths.md', 'scripts']) {
   cpSync(join(repo, path), join(copy, path), { recursive: true });
 }
-for (const crate of ['crates/policy', 'crates/core', 'crates/pi', 'crates/protocol', 'apps/acp', 'apps/gui', 'apps/headless', 'apps/tui']) {
-  cpSync(join(repo, `${crate}/clippy.toml`), join(copy, `${crate}/clippy.toml`));
-}
 const lib = 'crates/policy/src/lib.rs';
-cpSync(join(repo, lib), join(copy, lib));
 git('add', '.');
 git('update-index', '--chmod=+x', '.githooks/pre-commit', '.githooks/pre-push', 'scripts/gate.sh');
 
@@ -83,6 +79,13 @@ edited('a mutation exception without a reason', /unexpected line/, '.cargo/mutan
 edited('a setting that narrows the mutation run', /unexpected line/, '.cargo/mutants.toml', (s) => `exclude_globs = ["*"]\n${s}`);
 edited('a CI job that ci-required ignores', /must need every other job/, '.github/workflows/ci.yml', (s) =>
   s.replace('\njobs:\n', '\njobs:\n  extra:\n    runs-on: ubuntu-slim\n'),
+);
+const adr = 'docs/adr/0010-memory-only-by-the-user.md';
+const noSection = /0010-\S+ has no section/;
+edited('an ADR without a section on its tests', noSection, adr, (s) => s.replace('\n## 검사\n', '\n'));
+edited('an ADR whose section says nothing', noSection, adr, (s) => s.replace(/\n## 검사\n[^]*/, '\n## 검사\n\n- 나중에\n'));
+edited('an ADR that names a test that is not there', /0010-\S+ names a test that does not exist: cp17_no_such_test\n/, adr, (s) =>
+  s.replace('cp17_forgotten_text_comes_back', 'cp17_no_such_test'),
 );
 const policyConfig = join(copy, 'crates/policy/clippy.toml');
 const saved = readFileSync(policyConfig, 'utf8');

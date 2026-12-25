@@ -20,3 +20,7 @@
 - 악의적인 서버가 남의 로그인 서버를 가리켜 다른 서비스의 token을 얻으려 할 수 있다. 명세의 `resource`를 보지 않는 로그인 서버에서는 통한다. 그래서 브라우저를 열기 전에 로그인할 곳과 token을 받을 곳을 나란히 보인다.
 - 로그아웃은 이 컴퓨터에서는 언제나 지운다. 서버 쪽에서도 끊겼는지는 서버가 답할 때만 안다.
 - PieCrust는 자기 client 문서(Client ID Metadata Document)를 웹에 두지 않는다. [명세](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)는 동적 등록을 낡은 것으로 보고 이 문서를 권한다. 동적 등록이 없는 서버에는 사용자가 `client_id`를 적어야 한다.
+
+## 검사
+
+- 검사 없음: 로그인(OAuth), token의 저장과 갱신. 아직 구현이 없다.

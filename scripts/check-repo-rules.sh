@@ -91,6 +91,20 @@ bad=$(find_lines -vE "^  '[^']+', # .+" <<<"$exceptions")
 [ -z "$bad" ] || fail "unexpected line in .cargo/mutants.toml: $bad"
 [ -z "$exceptions" ] || [ "$(wc -l <<<"$exceptions")" -le "$ceiling" ] || fail "more than $ceiling mutation exceptions"
 
+# Every ADR says which tests hold its decisions, or that none does.
+# This proves that the link exists, not that the text is true.
+defined=$(files -z '*.rs' | xargs -0 perl -ne 'print "$1\n" if /\bfn\s+((?:cp[0-9]{2}|issue_[0-9]+|budget)_\w+)\s*[(<]/')
+adrs=$(files 'docs/adr/*.md')
+[ -n "$adrs" ] || fail "found no ADR to check"
+for adr in $adrs; do
+  section=$(sed -n '/^## 검사\r*$/,/^## /p' "$adr")
+  named=$(find_lines -oE '\b(cp[0-9]+|issue_[0-9]+|budget)_[a-z0-9_]+' <<<"$section")
+  [ -n "$named" ] || grep -q '검사 없음: ' <<<"$section" || fail "$adr has no section '## 검사' with a test name or '검사 없음: '"
+  for name in $named; do
+    grep -qx "$name" <<<"$defined" || fail "$adr names a test that does not exist: $name"
+  done
+done
+
 # git ignores a hook that is not executable.
 for script in .githooks/pre-commit .githooks/pre-push scripts/gate.sh; do
   case "$(git ls-files -s "$script")" in
