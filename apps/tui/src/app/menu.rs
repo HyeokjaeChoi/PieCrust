@@ -92,6 +92,12 @@ pub(crate) const MENU: &[Entry] = &[
         does: Does::Go(Place::Dictate),
     },
     Entry {
+        names: ["음성대화", "talk"],
+        key: None,
+        about: "눌러 말하면 보내고 답을 읽어 줍니다. 다시 하면 끕니다",
+        does: Does::Go(Place::Talk),
+    },
+    Entry {
         names: ["실행", "run"],
         key: None,
         about: "!명령: 샌드박스 안에서 바로 실행",

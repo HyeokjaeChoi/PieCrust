@@ -7,11 +7,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_core::Text;
-use piecrust_policy::mcp::{Place, Remote, Servers, Tool};
+use piecrust_policy::mcp::{Address, Place, Remote, Servers, Tool};
 use piecrust_protocol::mcp;
 use piecrust_proxy::{McpKnown, McpServers, McpState, McpTokenState};
-
-use crate::start::mcp_account;
 
 /// The name of the file of the servers in [`Start::state_dir`](crate::Start::state_dir).
 pub const MCP_FILE: &str = "mcp.toml";
@@ -23,6 +21,12 @@ const OF_THE_REPOSITORY: [&str; 4] = [
     ".cursor/mcp.json",
     ".vscode/mcp.json",
 ];
+
+/// The name of a token in the credential store. It has the whole address, so a token goes nowhere
+/// else after the user has changed the address in their configuration.
+pub(crate) fn mcp_account(address: &Address) -> String {
+    format!("mcp {address}")
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Mcp {
