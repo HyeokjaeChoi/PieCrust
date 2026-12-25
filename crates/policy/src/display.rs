@@ -123,6 +123,41 @@ pub fn quoted(untrusted: &str) -> String {
     quoted
 }
 
+/// A string of JSON that is drawn exactly as it is written: whatever [`DisplayText`] would change
+/// in it is an escape, which means the same to whoever reads the JSON.
+///
+/// A combining mark is written as itself only behind a character that is, so the text can be broken
+/// into lines behind any escape.
+pub(crate) fn quote_visibly(untrusted: &str, out: &mut String) {
+    out.push('"');
+    // At the start of a string and behind an escape there is nothing for a mark to stand on.
+    let mut marks = MAX_MARKS;
+    for c in untrusted.chars() {
+        let changes = is_form_selector(c) || is_invisible(c) || visible(c) != c;
+        let escape = match c {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            _ if changes || (is_mark(c) && marks == MAX_MARKS) => "\\u",
+            _ => {
+                out.push(c);
+                marks = if is_mark(c) { marks + 1 } else { 0 };
+                continue;
+            }
+        };
+        marks = MAX_MARKS;
+        if escape == "\\u" {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("{escape}{unit:04x}"));
+            }
+        } else {
+            out.push_str(escape);
+        }
+    }
+    out.push('"');
+}
+
 /// A file that a person reads before saying yes to it, for [`DisplayText`]: with an escape in the
 /// place of every character that drawing would leave out or turn into another. Only a tab is still
 /// drawn as four spaces, the end of a line in Windows as any other, and a very long line on several.
@@ -177,6 +212,12 @@ fn is_invisible(c: char) -> bool {
         .chain(&OTHERS)
         .any(|range| range.contains(&c))
         || u32::from(c) & 0xfffe == 0xfffe
+}
+
+/// Whether it is drawn as a part of the character before it, and not as one of its own.
+pub fn joins(c: char) -> bool {
+    // The Thai and Lao AM have a ring that sits on the letter, and Unicode calls them letters.
+    is_mark(c) || is_form_selector(c) || matches!(c, '\u{e33}' | '\u{eb3}')
 }
 
 /// Also the vowels and finals of decomposed Hangul, which join the letter before them.

@@ -116,7 +116,16 @@ const APPROVAL_RUST = [
     'Some(Phase::Pending) => self.settle(id, Settlement::Expired),\n                Some(\n                    Phase::RecordingIntent(_)\n                    | Phase::Closing(_)',
     'Some(Phase::Pending | Phase::RecordingIntent(_)) => self.settle(id, Settlement::Expired),\n                Some(\n                    Phase::Closing(_)'],
   ['a host question ends with its connection', STEP,
-    'Some(Action::Push(_) | Action::HostCommand(_)) => self.stop(id, Stop::Abandoned),\n', 'Some(_) => self.stop(id, Stop::Abandoned),\n                #[expect(unreachable_patterns, reason = "a bug")]\n'],
+    'Some(Action::OpenHost(_)) | None => vec![],', 'Some(Action::OpenHost(_)) => self.stop(id, Stop::Abandoned),\n                None => vec![],'],
+  ['an MCP call goes on without its requester', STEP,
+    'Some(Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_)) => {\n',
+    'Some(Action::McpCall(_)) => vec![],\n                Some(Action::Push(_) | Action::HostCommand(_)) => {\n'],
+  ['an MCP call is not marked', STEP,
+    'Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_) => self.unknown.len(),',
+    'Action::McpCall(_) => 0,\n            Action::Push(_) | Action::HostCommand(_) => self.unknown.len(),'],
+  ['a restart forgets an MCP call', RECOVERY,
+    'Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_) => true,',
+    'Action::McpCall(_) => false,\n        Action::Push(_) | Action::HostCommand(_) => true,'],
   ['a connection waits for a question that was aborted', STEP,
     'Phase::Pending | Phase::RecordingIntent(_))\n        };', 'Phase::Pending | Phase::RecordingIntent(_) | Phase::Closing(_))\n        };'],
   ['an approval counts while writes fail', STEP,
@@ -162,7 +171,7 @@ const APPROVAL_RUST = [
   ['a restart calls an approved host unknown', RECOVERY,
     'Action::OpenHost(_) => false,', 'Action::OpenHost(_) => true,'],
   ['a restart takes an aborted request for unknown', RECOVERY,
-    '&& intents.get_mut(&id).is_some_and(|a| a.take().is_some())', '&& intents.get_mut(&id).is_some()'],
+    'result.is_none() && may_have_run(action)', '(result.is_none() || true) && may_have_run(action)'],
 ];
 
 // The first two are rules that the code had until they were found in review, and the next two are
