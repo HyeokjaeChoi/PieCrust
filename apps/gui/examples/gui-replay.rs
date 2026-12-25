@@ -9,7 +9,8 @@
 //! `panic`, `refuse` and `say` do. The arguments belong to the window toolkit, such as
 //! `--snap picture.png` with the feature `tooling`. With it, `PLANNED=1` shows an icon for every
 //! panel that is planned, to see that the frame holds them, and `VOICE=1` records with scripts in
-//! the place of the microphone.
+//! the place of the microphone, which fail with `VOICE=broken`. Files are only attached in a
+//! folder that is there: `WORK=folder`.
 //! It prints `attached` when the window has taken in the session.
 #![forbid(unsafe_code)]
 
@@ -29,7 +30,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     #[expect(clippy::print_stdout, reason = "scripts/open-window.mjs waits for it")]
     let attached = || println!("attached");
     replay.on_list = Some(attached);
-    let open = Open::New("~/work/parser".into());
+    #[expect(clippy::disallowed_methods, reason = "as above")]
+    let work = std::env::var("WORK").unwrap_or_else(|_| "~/work/parser".into());
+    let open = Open::New(work.into());
     let connect = move |open| replay.connect(open);
     #[cfg(feature = "tooling")]
     #[expect(clippy::disallowed_methods, reason = "as above")]
@@ -39,9 +42,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     #[cfg(all(feature = "tooling", unix))]
     #[expect(clippy::disallowed_methods, reason = "as above")]
-    if std::env::var_os("VOICE").is_some() {
+    if let Some(kind) = std::env::var_os("VOICE") {
         let voice = piecrust_testkit::FakeVoice::new("replay", "테스트를 돌려 줘");
-        piecrust_gui::run_with_voice(connect, Some(open), voice.dictation());
+        let dictation = voice.dictation();
+        // Without its scripts a recording fails.
+        let _scripts = (kind != *"broken").then_some(voice);
+        piecrust_gui::run_with_voice(connect, Some(open), dictation);
         return Ok(());
     }
     piecrust_gui::run(connect, Some(open), None);

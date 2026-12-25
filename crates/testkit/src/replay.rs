@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::attach::ATTACHED_MARK;
+use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
     Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, Update,
 };
@@ -126,7 +127,7 @@ pub struct Replay {
 
 impl Replay {
     /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
-    /// `talk`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `talk`, `review` (a `talk` with a short diff), `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts), `nokey` (none starts for want of a key), `question` (the model asks)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
@@ -147,7 +148,7 @@ impl Replay {
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
             "short" => fixtures::short_session(),
-            "talk" => fixtures::talk(),
+            "talk" | "review" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
             "question" => {
@@ -221,6 +222,7 @@ impl Replay {
                 0
             },
             memory: fixtures::memory(),
+            short_diff: self.name == "review",
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -244,6 +246,8 @@ struct Process {
     /// Pieces of an answer until a step is done and a job has ended. 0 for never.
     tick_in: u32,
     memory: Memory,
+    /// Two hunks that are both in sight.
+    short_diff: bool,
 }
 
 /// The UI has gone.
@@ -378,6 +382,10 @@ impl Process {
                     self.remember(&asked);
                     let found = Found::Memory(Ok(self.memory.clone()));
                     self.tell(Update::Found(Ask::Memory(asked), found))?;
+                }
+                Ok(Command::Ask(Ask::Changes)) if self.short_diff => {
+                    let found = Found::Changes(Ok(fixtures::changes(SHORT_DIFF)));
+                    self.tell(Update::Found(Ask::Changes, found))?;
                 }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
@@ -610,6 +618,11 @@ impl Process {
     }
 }
 
+const SHORT_DIFF: &str = "diff --git a/src/parser.rs b/src/parser.rs\n\
+    index 1111111..2222222 100644\n--- a/src/parser.rs\n+++ b/src/parser.rs\n\
+    @@ -1,3 +1,3 @@\n fn lines(text: &str) {\n-    text.split('\\n')\n+    text.lines()\n }\n\
+    @@ -9,2 +9,3 @@\n #[test]\n fn windows() {\n+    assert_eq!(count(\"a\\r\\n\"), 1);\n";
+
 /// An answer to each question that a UI can ask.
 pub fn found(ask: &Ask) -> Found {
     match ask {
@@ -628,6 +641,12 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
         Ask::Instructions => Found::Instructions(Ok(Box::new(fixtures::instructions()))),
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
+        // What was thrown away is offered back.
+        Ask::Review(Review::Discard(discard)) => Found::Review(Ok(vec![Discarded {
+            id: 1,
+            path: discard.path.clone(),
+            hunk: discard.hunk,
+        }])),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
     }
