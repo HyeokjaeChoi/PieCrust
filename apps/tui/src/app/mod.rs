@@ -6,6 +6,7 @@ mod help;
 pub(crate) mod menu;
 mod terminal;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -70,6 +71,8 @@ pub(crate) struct App {
     /// The one that stays while others are opened, and the session it is about.
     kept: Option<(&'static Entry, Box<dyn Overlay>)>,
     kept_for: Option<String>,
+    /// The proposals of notes that the user has put away in this session.
+    put_away: BTreeSet<String>,
     ask: Ask,
     /// Over the page, whichever it is.
     approval: Approval,
@@ -111,6 +114,7 @@ impl App {
             over: None,
             kept: None,
             kept_for: None,
+            put_away: BTreeSet::new(),
             ask: Ask::new(Question::End),
             approval: Approval::new(Instant::now()),
             workspace: Text::default(),
@@ -400,6 +404,7 @@ impl App {
             self.kept_for = self.desk.id().map(str::to_owned);
             self.kept = None;
             self.over.take_if(|(_, over)| over.stays());
+            self.put_away.clear();
         }
         self.busy_since = None;
         self.looks_around = false;
@@ -759,6 +764,9 @@ impl App {
                 self.over = Some((entry, kept.map_or_else(overlay, |(_, over)| over)));
                 self.page = Page::Over;
                 let now = self.now;
+                if let Some((_, over)) = &mut self.over {
+                    over.given(&self.put_away);
+                }
                 let lists = self.over().is_some_and(|over| {
                     over.tick(now);
                     over.lists()
@@ -913,6 +921,10 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::PutAway(text) => {
+                self.put_away.insert(text);
+                self.changed = true;
+            }
             Reply::Attach(path) => self.attach(&path),
             Reply::Mention(file) => {
                 self.page = Page::Chat;

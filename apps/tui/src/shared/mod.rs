@@ -58,6 +58,8 @@ pub(crate) enum Reply {
     Compose(String),
     /// Back to the chat.
     Leave,
+    /// A proposal of a note that is out of the way for this session.
+    PutAway(String),
     /// What Esc does in the chat while work goes on.
     Stop,
     /// Ends one job inside. What is written in the input stays there.

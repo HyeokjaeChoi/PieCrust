@@ -813,6 +813,8 @@ impl App {
             Key::Escape if self.go_back(tx) => {}
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
+            Key::PageUp if self.page_notes(-1, tx) => {}
+            Key::PageDown if self.page_notes(1, tx) => {}
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
             Key::Command('n') => self.ask(Request::New, tx),

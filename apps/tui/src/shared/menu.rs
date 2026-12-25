@@ -1,5 +1,6 @@
 //! What a slash command and a key open or do, and what an overlay is.
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use crossterm::event::KeyEvent;
@@ -62,6 +63,9 @@ pub(crate) trait Overlay {
 
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
+
+    /// The proposals of notes that the user has put away in this session, when it opens.
+    fn given(&mut self, _put_away: &BTreeSet<String>) {}
 
     /// Whether it names sessions, so that the list is asked for when it opens.
     fn lists(&self) -> bool {
