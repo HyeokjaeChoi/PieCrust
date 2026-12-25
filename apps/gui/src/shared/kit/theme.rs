@@ -306,27 +306,27 @@ impl Kit {
 }
 
 /// Each role on a light and on a dark page.
-const LOOK: &str = "crust 0
+const LOOK: &str = "crust 1
 form 0
-bg_basement ECEEF2 0A0B0E
-bg_basement_hover E3E5E9 18191C
-bg_basement_pressed DADCE0 202224
-bg_default FFFFFF 151619
-bg_default_hover F0F2F6 202224
-bg_default_pressed E7EAED 292A2D
-bg_floating FFFFFF 212326
-bg_floating_hover EEF0F4 2D2F32
-bg_floating_pressed E4E6EA 36383B
-bg_neutral_weak ECEEF2 232427
-bg_neutral_weak_hover E2E5E8 2C2E31
-bg_neutral_weak_pressed D9DBDF 35373A
-fg_neutral 1A1C1F EAEBED
-fg_muted 54575C B2B4B8
-fg_subtle 5A5D62 A0A2A6
-fg_disabled ACAEB1 5C5E61
-stroke_muted E1E3E7 26282A
-stroke_weak D2D4D8 35373A
-stroke_contrast 85888D 737478
+bg_basement F3F0ED 0C0B09
+bg_basement_hover EAE7E3 1B1816
+bg_basement_pressed E2DED9 23211F
+bg_default FFFFFF 1C1A18
+bg_default_hover F5F3F0 262523
+bg_default_pressed ECEAE7 2F2D2C
+bg_floating FFFFFF 272524
+bg_floating_hover F2F0ED 333130
+bg_floating_pressed E8E6E2 3C3938
+bg_neutral_weak F1EFEC 292725
+bg_neutral_weak_hover E8E6E2 33312F
+bg_neutral_weak_pressed DFDDD9 3B3937
+fg_neutral 1D1B19 ECEBEA
+fg_muted 595653 B6B4B2
+fg_subtle 5F5C5A A5A4A2
+fg_disabled AFADAB 5F5D5B
+stroke_muted E4E2E0 292726
+stroke_weak D6D4D2 383635
+stroke_contrast 8A8784 807D7A
 fg_critical B81F14 FF8A7D
 fg_warning 7A5A12 DDB04A
 fg_positive 006B56 46C99C
@@ -335,18 +335,18 @@ fg_informative 0F59C2 83BCF9
 bg_informative_weak EFF6FF 202742
 bg_critical_weak FDF0F0 322323
 bg_critical_solid CA1D13 C93A2D
-bg_critical_solid_hover B3180F D2463A
+bg_critical_solid_hover B3180F D14539
 bg_critical_solid_pressed 921708 B33024
 bg_warning_weak FFF4D1 302819
 bg_warning_solid F2B705 E0A91E
 fg_on_warning 2A1F00 2A1F00
 bg_positive_weak EDFAF6 202926
 shadow 000000 000000
-bg_accent_solid 1A1C20 F3F4F5
-bg_accent_solid_hover 2A3038 FFFFFF
-bg_accent_solid_pressed 454C59 DCDEE3
-fg_accent 1A1C20 F3F4F5
-fg_on_accent FFFFFF 16171B
+bg_accent_solid 762351 AC527A
+bg_accent_solid_hover 661343 B2587F
+bg_accent_solid_pressed 540836 9B466C
+fg_accent 762351 D282A0
+fg_on_accent FFFFFF FFFFFF
 ";
 
 /// The two values of a role, in the look of the file that `LOOK` names if it has the role.
