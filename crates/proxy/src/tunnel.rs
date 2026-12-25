@@ -62,13 +62,13 @@ pub(crate) async fn open(shared: &Shared, host: &str) -> Result<TcpStream, Answe
 /// set is dropped. An error holds an answer if there is more to say than that it failed.
 pub(crate) async fn https<Content>(
     shared: &Shared,
-    host: &'static str,
+    host: &str,
 ) -> Result<(SendRequest<Content>, JoinSet<()>), Option<Answer>>
 where
     Content: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
 {
     let stream = open(shared, host).await?;
-    let name = ServerName::try_from(host).map_err(|_| None)?;
+    let name = ServerName::try_from(host.to_owned()).map_err(|_| None)?;
     let secured = timeout(shared.limits.dial_time, shared.tls.connect(name, stream)).await;
     let secured = secured.map_err(|_| None)?.map_err(|_| None)?;
     let (sender, connection) = http1::handshake(TokioIo::new(secured))

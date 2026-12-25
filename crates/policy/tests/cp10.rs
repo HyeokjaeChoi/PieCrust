@@ -2,7 +2,7 @@
 //!
 //! Each name says what is broken when the test fails.
 
-use piecrust_policy::display::{DisplayText, MAX_LINE, MAX_MARKS, composed, revealed};
+use piecrust_policy::display::{DisplayText, MAX_LINE, MAX_MARKS, composed, joins, revealed};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::test_runner::Config;
@@ -292,4 +292,14 @@ fn cp12_one_name_of_a_file_is_two() {
         assert_eq!(composed(&parts), whole);
         assert_eq!(composed(whole), whole);
     }
+}
+
+#[test]
+fn cp11_part_of_a_letter_is_taken_for_one_of_its_own() {
+    // An accent, a sign, a joiner, a selector, a Hangul vowel and final, the Thai and the Lao AM.
+    let parts = "\u{301}\u{20e3}\u{200d}\u{fe0f}\u{1161}\u{11a8}\u{d7b0}\u{e33}\u{eb3}";
+    assert_eq!(parts.chars().find(|c| !joins(*c)), None);
+    // The letters before and behind the AM, and a first Hangul consonant.
+    let letters = "a1 가漢\u{1100}\u{e32}\u{e40}\u{eb0}";
+    assert_eq!(letters.chars().find(|c| joins(*c)), None);
 }

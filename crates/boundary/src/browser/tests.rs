@@ -92,6 +92,8 @@ impl World {
         let config = Config {
             llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
             git_token: Arc::new(|| Ok(None)),
+            mcp: Vec::new(),
+            mcp_token: Arc::new(|_| Ok(None)),
             policy: Arc::clone(&policy),
             packs: directory.join("packs"),
             questions: ask,
@@ -470,7 +472,11 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
     .then((there) => { key.textContent = 'authenticator ' + there; });
   setTimeout(() => { late.textContent = 'late word'; throw new Error('late'); }, 100);
 </script>";
-    let other = "<p>other<iframe src=/in></iframe><iframe src=http://127.0.0.1:5173/far></iframe>";
+    // The first frame has loaded long before the page.
+    let other = "<p>other<iframe src=/in></iframe><iframe src=http://127.0.0.1:5173/far></iframe>
+<iframe id=slow></iframe><p id=late></p><script>
+  slow.contentDocument.open();
+  setTimeout(() => { late.textContent = 'all of it'; slow.contentDocument.close(); }, 2000)</script>";
     let pages = [
         ("/a?b=1", page),
         ("/other", other),
@@ -534,6 +540,7 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
     let text = world.show("/other").await;
     for expected in [
         "\ntext \"other\"\n",
+        "\ntext \"all of it\"\n",
         "\nframe: http://localhost:5173/in\ntext \"inner\"\n",
         "\nFrames of other sites, which are left out:\n- http://127.0.0.1:5173/far\n",
     ] {

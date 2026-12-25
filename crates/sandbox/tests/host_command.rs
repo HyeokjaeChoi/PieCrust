@@ -420,7 +420,9 @@ fn cp08_command_without_session_process_and_watcher_outlives_the_next_start() ->
         let (running, stop) = start(&place.0, approved("/bin/sh", "/bin/sh", &arguments)?)?;
         Ok((all_there(&alive, LINES)?.0, running, stop))
     };
-    let (mut watched, running, stop) = of(&whole, &format!("{DESCENDANTS} wait"))?;
+    // Only the lost command needs one that ignores the request: each costs the whole GRACE.
+    let heeding = DESCENDANTS.replace("trap '' HUP TERM INT; ", "");
+    let (mut watched, running, stop) = of(&whole, &format!("{heeding} wait"))?;
     let (mut lost, ..) = of(&broken, &without_watcher())?;
     piecrust_sandbox::process_tree::end_leftovers();
     assert_eq!(lost.read_to_end(&mut Vec::new())?, 0);

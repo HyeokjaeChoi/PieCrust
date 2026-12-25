@@ -18,7 +18,10 @@
 //! - **Host commands**: `POST /host-command` with the session token as its API key. One that
 //!   `piecrust_policy::host_command` understands is a [`Question`]. Nothing runs here: the owner
 //!   finds the program, asks, runs it and tells the [`Requester`].
-//!
+//! - **MCP**: `POST /mcp/<server>`, with the session token as its API key too. PieCrust speaks
+//!   MCP here itself. A call of a tool is a [`Question`]. It goes to the server as a new request
+//!   with the user's token once it is approved, or once the owner of the proxy lets one go whose
+//!   tool the user has allowed by name.
 //! - **The browser**: `POST /browser` in the same way brings a [`PageRequest`].
 //!
 //! Beside them is the table of the servers in the sandbox (`serve.rs`): `GET /serve/<port>`
@@ -30,7 +33,8 @@
 //! in the sandbox, which may care about it. A request to
 //! any route but `CONNECT` must name this listener in `Host`. Code in the sandbox knows the token; the
 //! token keeps out everything else on this machine. The real key never leaves this
-//! process except inside TLS to the LLM API, and the git token except inside TLS to GitHub.
+//! process except inside TLS to the LLM API, the git token except inside TLS to GitHub, and the
+//! token of an MCP server except inside TLS to that server.
 //!
 //! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby's open-uri
 //! send the token with their first `CONNECT`, and git sends it after the 407 that asks for
@@ -87,6 +91,8 @@
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
+//!     mcp: Vec::new(),
+//!     mcp_token: Arc::new(|_address| Ok(None)),
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
@@ -138,6 +144,7 @@ mod browser;
 mod git;
 mod host_command;
 mod llm;
+mod mcp;
 mod outside;
 mod serve;
 mod spending;
@@ -166,6 +173,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use piecrust_policy::Policy;
 use piecrust_policy::git::Advertised;
+use piecrust_policy::mcp::{AllowedCall, McpCall, Name, Remote};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -180,6 +188,12 @@ pub use crate::browser::{PageRequest, Pages};
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
 pub use crate::llm::Models;
+pub use crate::mcp::held::{Caller, HeldCall};
+pub use crate::mcp::upstream::CallEnd;
+pub use crate::mcp::{
+    Known as McpKnown, McpToken, PREFIX as MCP_PREFIX, Servers as McpServers, State as McpState,
+    Token as McpTokenState,
+};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
@@ -200,6 +214,10 @@ pub struct Config {
     /// The user's key for the LLM API. It is sent to the LLM host only.
     pub llm_key: SecretString,
     pub git_token: GitToken,
+    /// The remote MCP servers of the session. The request target of each is [`MCP_PREFIX`] and
+    /// its name.
+    pub mcp: Vec<(Name, Remote)>,
+    pub mcp_token: McpToken,
     /// The session's policy. The proxy reads it for every tunnel, so a host that the
     /// session approves or refuses later counts from then on.
     pub policy: Arc<Mutex<Policy>>,
@@ -216,7 +234,7 @@ pub struct Config {
     pub outside: Outside,
 }
 
-/// Something that only the user can allow. The request in the sandbox waits for as long as
+/// Something that only the user can allow, or has allowed by name. The request in the sandbox waits for as long as
 /// this lives, and is refused when it is dropped.
 #[derive(Debug)]
 #[must_use]
@@ -224,6 +242,10 @@ pub enum Question {
     Push(Box<HeldPush>),
     Command(CommandQuestion),
     Host(HostQuestion),
+    Mcp(Box<HeldCall<McpCall>>),
+    /// The user is not asked about this one: they have allowed its tool by name. Whoever takes it
+    /// decides whether it goes out now, and tells the user of it.
+    AllowedMcp(Box<HeldCall<AllowedCall>>),
 }
 
 /// A running proxy. Dropping it stops it.
@@ -234,10 +256,13 @@ pub struct Proxy {
     git_config: SecretString,
     stalled: watch::Receiver<bool>,
     models: llm::Models,
+    mcp: mcp::Servers,
     offers: Arc<serve::Offers>,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
     _accepting: JoinSet<()>,
+    /// Its other end is [`Shared::proxy`].
+    _here: watch::Sender<()>,
 }
 
 /// Bounds on what one session's sandbox can make this process hold.
@@ -270,6 +295,20 @@ struct Limits {
     question_pause: Duration,
     /// Host commands at once, waiting and running.
     commands: usize,
+    /// Requests of MCP at once, waiting calls among them.
+    mcp: usize,
+    /// Calls at once that the user is asked about, until they end.
+    mcp_asked: usize,
+    /// Calls at once to one server that need no question. One more is refused, so none waits for
+    /// a place while the user stops the session.
+    mcp_allowed: usize,
+    /// For a server to name its revision and all its tools.
+    mcp_list_time: Duration,
+    /// For a server to answer a call, and the bytes of the answer.
+    mcp_call_time: Duration,
+    mcp_answer: usize,
+    /// For how long a cancellation is kept that came ahead of its call.
+    mcp_early: Duration,
     /// Ports of servers in the sandbox, connections that wait for a client of one port, and
     /// clients with a server, wherever they come from. Servers wait and clients come from the
     /// sandbox too, so none of them shares a place with the tunnels or the LLM API.
@@ -282,7 +321,7 @@ struct Limits {
     strangers: usize,
     /// Connections of the browser that shows pages of the project.
     pages: usize,
-    /// From one sign of life to the next while a host command waits or runs.
+    /// From one sign of life to the next while a host command or an MCP call waits or runs.
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
     git_idle: Duration,
@@ -304,10 +343,11 @@ impl Limits {
     /// A connection takes one descriptor, and one more to the outside once it has a place:
     /// 128 + 2 * (128 + 32 + 16) = 480. A push has its pack too, and its connection to GitHub
     /// may outlive its client: 2 * 2 more. A host command has its connection and three for the
-    /// program: 8 * 4 more. Servers in the sandbox wait with 32 * 8, their clients have two each,
-    /// 2 * 128, and an offered one has three for its listener: 32 * 3, and 32 strangers. Pages
-    /// have two for each connection and three for their listener: 2 * 64 + 3. That is
-    /// 1,287 in all. macOS gives a process 256 for everything, so its
+    /// program: 8 * 4 more. A request of MCP has its connection and one to the server: 32 * 2
+    /// more. Servers in the sandbox wait with 32 * 8, their clients have two each, 2 * 128, and an
+    /// offered one has three for its listener: 32 * 3, and 32 strangers. Pages have two for each
+    /// connection and three for their listener: 2 * 64 + 3. That is 1,351 in all.
+    /// macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
     const PRODUCT: Self = Self {
@@ -323,6 +363,13 @@ impl Limits {
         push_time: Duration::from_secs(600),
         question_pause: Duration::from_secs(5),
         commands: 8,
+        mcp: 32,
+        mcp_asked: 8,
+        mcp_allowed: 4,
+        mcp_list_time: Duration::from_secs(60),
+        mcp_call_time: Duration::from_secs(600),
+        mcp_answer: 8 << 20,
+        mcp_early: Duration::from_secs(10),
         served: 32,
         waiting: 8,
         joined: 128,
@@ -337,7 +384,25 @@ impl Limits {
         tunnel_idle: Duration::from_secs(600),
         stall_time: Duration::from_secs(5),
     };
+
+    /// How long an honest call of an MCP tool can take apart from the time in which the user
+    /// thinks: until its turn to be asked about has come behind every other question, to start a
+    /// session with the server again, and to be answered. Each contact also connects.
+    const fn mcp_time(&self) -> Duration {
+        let mut time = self.mcp_list_time.as_secs() + self.mcp_call_time.as_secs();
+        time += 2 * 3 * self.dial_time.as_secs();
+        let mut others = self.mcp_asked + self.commands + self.pushes;
+        while others > 0 {
+            time += self.question_pause.as_secs();
+            others -= 1;
+        }
+        Duration::from_secs(time)
+    }
 }
+
+/// How long pi has to wait for a call of an MCP tool beside the time that the user takes to
+/// answer. With less, pi gives up on a call that was approved in the last moment.
+pub const MCP_TIME: Duration = Limits::PRODUCT.mcp_time();
 
 struct Shared {
     port: u16,
@@ -359,6 +424,10 @@ struct Shared {
     git: Arc<Semaphore>,
     pushes: Arc<Semaphore>,
     commands: Arc<Semaphore>,
+    mcp: mcp::Servers,
+    mcp_token: McpToken,
+    mcp_places: Arc<Semaphore>,
+    mcp_asked: Arc<Semaphore>,
     table: Arc<serve::Table>,
     waiting: Arc<Semaphore>,
     joined: Arc<Semaphore>,
@@ -370,6 +439,8 @@ struct Shared {
     packs: PathBuf,
     questions: mpsc::Sender<Question>,
     browser: mpsc::Sender<PageRequest>,
+    /// Closed once the [`Proxy`] is dropped, for what no connection's task owns.
+    proxy: watch::Receiver<()>,
     spending: Spending,
 }
 
@@ -429,6 +500,8 @@ impl Proxy {
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
 
         let models = llm::Models::default();
+        let (here, proxy) = watch::channel(());
+        let mcp = mcp::Servers::new(config.mcp, limits.mcp_allowed);
         let shared = Arc::new(Shared {
             port,
             proxy_authorization: format!(
@@ -451,6 +524,10 @@ impl Proxy {
             git: Arc::new(Semaphore::new(limits.git)),
             pushes: Arc::new(Semaphore::new(limits.pushes)),
             commands: Arc::new(Semaphore::new(limits.commands)),
+            mcp: mcp.clone(),
+            mcp_token: config.mcp_token,
+            mcp_places: Arc::new(Semaphore::new(limits.mcp)),
+            mcp_asked: Arc::new(Semaphore::new(limits.mcp_asked)),
             table: Arc::new(serve::Table::new(limits)),
             waiting: Arc::new(Semaphore::new(limits.served * limits.waiting)),
             joined: Arc::new(Semaphore::new(limits.joined)),
@@ -460,6 +537,7 @@ impl Proxy {
             packs: config.packs,
             questions: config.questions,
             browser: config.browser,
+            proxy,
             spending: config.spending,
         });
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
@@ -473,8 +551,10 @@ impl Proxy {
             git_config,
             stalled,
             models,
+            mcp,
             offers,
             _accepting: accepting,
+            _here: here,
         })
     }
 
@@ -504,6 +584,11 @@ impl Proxy {
     /// The models that were asked. It goes on as the proxy does.
     pub fn models(&self) -> llm::Models {
         self.models.clone()
+    }
+
+    /// What is known of the remote MCP servers. It goes on as the proxy does.
+    pub fn mcp(&self) -> mcp::Servers {
+        self.mcp.clone()
     }
 
     /// The servers in the sandbox.
@@ -783,6 +868,10 @@ async fn route(
     if request.uri() == browser::TARGET {
         admit(shared, connection, &shared.commands).await?;
         return browser::ask(shared, request).await;
+    }
+    if request.uri().path().starts_with(mcp::PREFIX) {
+        admit(shared, connection, &shared.mcp_places).await?;
+        return mcp::serve(shared, request).await;
     }
     if request.uri().path().starts_with(serve::PREFIX) {
         return serve::wait(shared, connection, &request).await;

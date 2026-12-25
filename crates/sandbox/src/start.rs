@@ -70,7 +70,7 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
     cleared(inputs, policy, Some(group)).err()
 }
 
-/// Open descriptors the session process may need at once. The proxy alone needs up to 1,156,
+/// Open descriptors the session process may need at once. The proxy alone needs up to 1,351,
 /// and macOS starts a process with a limit of 256 for everything.
 const DESCRIPTORS: libc::rlim_t = 2048;
 
