@@ -523,6 +523,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
     let own = own
         .into_iter()
         .chain(panels.map(|panel| (panel.id, panel.name)));
+    // Memory is the second tab of a panel, so it has no icon to be listed by.
     let own = own.chain([("memory", "기억"), ("settings", "설정"), ("help", "도움말")]);
     // What has no shortcut is not listed.
     rows.extend(

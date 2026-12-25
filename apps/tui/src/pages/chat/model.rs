@@ -36,7 +36,7 @@ fn shell(command: &str, session: &Session) -> Reply {
     if command.is_empty() {
         Reply::Say("! 뒤에 샌드박스 안에서 실행할 명령을 쓰세요")
     } else if session.turn() == Turn::Ended {
-        Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다")
+        Reply::Say("끝난 세션입니다. /세션에서 고르면 이어집니다")
     } else if session.shell_runs() {
         Reply::Say("앞의 명령이 아직 실행 중입니다. 중단하거나 기다리세요")
     } else if !session.takes_shell() {

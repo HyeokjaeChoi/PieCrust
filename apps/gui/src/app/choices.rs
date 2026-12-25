@@ -58,11 +58,14 @@ pub(super) fn chord(letter: char, shift: bool) -> String {
 }
 
 /// The system and the fields take these: copy, paste, cut, all, undo, quit, close, hide and
-/// minimize.
+/// minimize. Only the last is free with Shift.
 fn reserved(chord: &str) -> bool {
     let Some(rest) = chord.strip_prefix("cmd+") else {
         return true;
     };
+    if rest == "shift+m" {
+        return false;
+    }
     let mut letters = rest.strip_prefix("shift+").unwrap_or(rest).chars();
     let (Some(letter), None) = (letters.next(), letters.next()) else {
         return true;

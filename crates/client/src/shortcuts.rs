@@ -66,7 +66,7 @@ pub fn rebind(
     };
     let wanted = chord.or(action.default);
     if let Some(wanted) = wanted {
-        if chord.is_some() && reserved(wanted) {
+        if reserved(wanted) {
             return Err("승인에 답하거나 다른 일에 쓰는 키라서 바꿀 수 없습니다".to_owned());
         }
         let now = bound(actions, chosen, &reserved);
@@ -126,10 +126,5 @@ mod tests {
             bound(&actions, &by_hand, reserved),
             [Some("ctrl+t"), Some("ctrl+f"), None]
         );
-        // A UI may give an action a key of its own that nothing else can be given. It comes back.
-        let actions = [action("notes", Some("ctrl+y"))];
-        let mut chosen = BTreeMap::from([("notes".to_owned(), "ctrl+b".to_owned())]);
-        rebind(&actions, &mut chosen, reserved, "notes", None).unwrap();
-        assert_eq!(bound(&actions, &chosen, reserved), [Some("ctrl+y")]);
     }
 }

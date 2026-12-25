@@ -906,7 +906,7 @@ impl App {
         if let Some(panel) = self.layout.of_id(id) {
             self.toggle(panel, tx);
         } else if id == "memory" {
-            // The second tab of a panel, so its key also puts it away.
+            // The second tab of a panel: its key closes it again, as the key of a panel does.
             self.memory(true, tx);
         } else {
             self.does(id, tx);
