@@ -139,7 +139,7 @@ fn part<S: 'static>(
             // What the line before some of them means, too.
             let sources = row()
                 .w_full()
-                .wrap()
+                .flex_wrap()
                 .gap(S3)
                 .mt(S1)
                 .child(source(Git::SOURCE))
@@ -228,12 +228,11 @@ fn kept<S: 'static>(kept: &Kept, page: &Page, k: &Kit, port: Port<S, Page>) -> E
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 (port.get_mut)(state).copied.copy(command.clone(), tx);
             });
-        row()
+        // The button is below: beside the words it left too little room for the SHA at their end.
+        col()
             .w_full()
-            .gap(S1)
-            .center_y()
-            .child(words.grow(1.0))
-            .child(copy.build(k))
+            .child(words)
+            .child(row().w_full().child(el().grow(1.0)).child(copy.build(k)))
     };
     let commands = col()
         .w_full()

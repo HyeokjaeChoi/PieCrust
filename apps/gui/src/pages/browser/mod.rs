@@ -135,7 +135,7 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
     });
     let buttons = row()
         .w_full()
-        .wrap()
+        .flex_wrap()
         .gap(S2)
         .mt(S1)
         .children(open)
