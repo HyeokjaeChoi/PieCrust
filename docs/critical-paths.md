@@ -2078,3 +2078,5 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | linux |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | macos |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | linux |
+| CP-21 | `cp21_large_folder_is_recorded_or_not_said` | macos |
+| CP-21 | `cp21_large_folder_is_recorded_or_not_said` | linux |

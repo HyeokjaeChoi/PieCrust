@@ -66,6 +66,7 @@ tests! {
         cp21_undo_takes_a_change_of_the_user_along
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
+        cp21_large_folder_is_recorded_or_not_said
         cp21_way_back_goes_early_or_unsaid;
     attach:
         cp04_attached_file_can_be_changed_or_does_not_reach_the_model

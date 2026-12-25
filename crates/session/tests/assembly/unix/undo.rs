@@ -928,6 +928,25 @@ pub(crate) fn cp21_slow_recording_holds_up_the_run_or_is_not_said() -> Tried {
     ui.end()
 }
 
+/// It is refused by the size that the files say they have. Nothing here takes room on the disk.
+pub(crate) fn cp21_large_folder_is_recorded_or_not_said() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [writes("a", "agent"), done()])?;
+    home.put("a", "before")?;
+    for number in 0..129 {
+        let file = home.place.path("ws").join(format!("large-{number}"));
+        let file = fs::File::create(file).map_err(said)?;
+        file.set_len(16 << 20).map_err(said)?;
+    }
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    home.holds(&[("a", "agent")])?;
+    let message = first(&ui)?;
+    let refused = ui.look(At::Message(message)).err().unwrap_or_default();
+    check(refused.contains("커서"), "why", &refused)?;
+    ui.end()
+}
+
 pub(crate) fn cp21_way_back_goes_early_or_unsaid() -> Tried {
     let root = Root::new()?;
     let script = [
