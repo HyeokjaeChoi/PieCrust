@@ -253,6 +253,7 @@ fn cp29_file_that_is_no_list_of_hooks_is_guessed_at() {
         assert_eq!(parse(text), Err(NotHooks), "{text}");
     }
     assert_eq!(parse(r#"{"hooks":{}}"#), Ok(Default::default()));
+    assert!(NotHooks.to_string().contains("hooks.json"));
 }
 
 proptest! {
