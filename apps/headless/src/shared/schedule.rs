@@ -263,7 +263,11 @@ mod tests {
             ("StandardOutPath", ".log"),
             ("StandardErrorPath", ".err.log"),
         ] {
-            let entry = format!("<key>{key}</key><string>/h/Library/Logs/{name}{log}</string>");
+            // Joined as the product joins: this test runs on Windows too.
+            let file = Path::new("/h")
+                .join("Library/Logs")
+                .join(format!("{name}{log}"));
+            let entry = format!("<key>{key}</key><string>{}</string>", file.display());
             assert!(plist.contains(&entry), "{plist}");
             assert!(
                 written.how.contains(&format!("{name}{log}")),
