@@ -18,7 +18,7 @@ use libc::{c_int, c_long};
 
 #[path = "../os/unix.rs"]
 mod unix;
-use unix::signal_mask;
+use unix::signals_as_usual;
 pub(crate) use unix::{block_signals, lead_session, readable};
 
 fn done(result: c_int) -> io::Result<()> {
@@ -257,7 +257,7 @@ pub(crate) fn enter_program(command: &mut Command, processes: Option<libc::rlim_
             // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
             done(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &raw const limit) })?;
         }
-        signal_mask(libc::sigemptyset)
+        signals_as_usual()
     };
     // SAFETY: the closure runs in the forked child before exec, and makes calls that take no
     // lock and allocate nothing.

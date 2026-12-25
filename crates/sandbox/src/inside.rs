@@ -232,7 +232,7 @@ fn watch(program: &OsString, arguments: &[OsString]) -> ExitCode {
     )]
     let mut command = Command::new(program);
     command.args(arguments);
-    os::unblock_signals(&mut command);
+    os::usual_signals(&mut command);
     let mut program = match command.spawn() {
         Ok(program) => program,
         Err(error) => {
