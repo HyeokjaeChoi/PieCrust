@@ -126,19 +126,20 @@ fn cp23_shell_of_a_terminal_cannot_use_it() -> Tried {
     let sizes = shell.until("resized\r\n")?;
     assert!(sizes.contains("50 132\r\n"), "{sizes}");
 
-    // One key ends the program in front and not the shell, another one only stops it.
-    shell.types("(echo go''es; exec sleep 1000); echo $? en''ded\n")?;
+    // One key ends the program in front and not the shell, another one only stops it. The program
+    // says itself that it runs: a shell on its way to it would keep the key for itself.
+    let runs = |says: &str| format!("perl -e '$| = 1; print \"{says}\\n\"; sleep 1000'\n");
+    shell.types(&runs("go\".\"es"))?;
     shell.until("goes\r\n")?;
     shell.types("\u{3}")?;
+    shell.until("> ")?;
     shell.types("echo af''ter\n")?;
     shell.until("after\r\n")?;
-    shell.types("(echo st''ops; exec sleep 1000)\n")?;
+    shell.types(&runs("st\".\"ops"))?;
     shell.until("stops\r\n")?;
     shell.types("\u{1a}")?;
     shell.until("Stopped")?;
-    shell.types("kill -9 %1\n")?;
-    shell.until("Killed")?;
-    shell.types("exit 7\n")?;
+    shell.types("kill -9 %1; wait %1; exit 7\n")?;
     let (_, ended) = shell.rest()?;
     assert_eq!(ended, Ended::Exited(7));
     Ok(())
