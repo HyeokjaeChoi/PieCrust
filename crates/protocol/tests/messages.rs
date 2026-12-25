@@ -388,7 +388,7 @@ fn servers() -> Mcp {
         name: Text::new(name),
         place,
     };
-    let remote = |token, state| {
+    let signs_in = |token, sign_in, state| {
         let tool = mcp::Tool {
             name: Text::new("get"),
             about: Text::new("읽는다"),
@@ -398,11 +398,39 @@ fn servers() -> Mcp {
         mcp::Place::Remote(Box::new(mcp::Remote {
             address: Text::new("https://a.example/mcp"),
             token,
+            sign_in,
             state,
             tools: vec![tool],
             missing: vec![Text::new("gett")],
             left_out: 1,
         }))
+    };
+    let remote = |token, state| signs_in(token, None, state);
+    let ready = |more: bool| {
+        let step = mcp::Step::Ready(Box::new(mcp::Ready {
+            at: Text::new("https://b.example"),
+            result_to: more.then(|| Text::new("https://c.example")),
+            scope: Text::new("read"),
+            whole_host: more.then(|| Text::new("https://a.example")),
+            lasts: more,
+            page: "https://b.example/x?state=1".to_owned(),
+        }));
+        Some(mcp::SignIn {
+            step: Some(step),
+            said: None,
+            tools_come_later: false,
+        })
+    };
+    let finding = Some(mcp::SignIn {
+        step: Some(mcp::Step::FindingOut),
+        said: Some(Text::new("가")),
+        tools_come_later: true,
+    });
+    let signed_in = |missing| mcp::Token::SignedIn {
+        at: Text::new("https://b.example"),
+        scope: Text::new("read"),
+        kept: true,
+        missing,
     };
     let account = Text::new("mcp https://a.example/mcp");
     let why = Text::new("503");
@@ -427,8 +455,25 @@ fn servers() -> Mcp {
                 "d",
                 remote(mcp::Token::Stored, mcp::State::Failed { why, at: 3 }),
             ),
+            server(
+                "e",
+                signs_in(mcp::Token::SignedOut, finding, mcp::State::NotCalled),
+            ),
+            server(
+                "f",
+                signs_in(signed_in(None), ready(false), mcp::State::NotCalled),
+            ),
+            server(
+                "g",
+                signs_in(
+                    signed_in(Some(Text::new("write"))),
+                    ready(true),
+                    mcp::State::NotCalled,
+                ),
+            ),
         ],
         not_read: vec![Text::new(".mcp.json")],
+        version: 4,
     }
 }
 
@@ -817,6 +862,9 @@ fn cp11_message_changes_without_a_new_version() {
         },
         ToSession::Shell("ls 가".into()),
         ToSession::Ask(Ask::Mcp),
+        ToSession::Ask(Ask::McpFollow(4)),
+        ToSession::Ask(Ask::McpSignIn(Text::new("e"))),
+        ToSession::Ask(Ask::McpSignOut(Text::new("e"))),
         ToSession::Ask(Ask::Offer(5173)),
         ToSession::Ask(Ask::Withdraw(5173)),
         ToSession::Ask(Ask::Skill(Text::new("s"), true)),
@@ -893,6 +941,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Reply { .. } | ToSession::Shell(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
+            ToSession::Ask(Ask::McpFollow(_) | Ask::McpSignIn(_) | Ask::McpSignOut(_)) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
             ToSession::Ask(Ask::Review(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
             ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}

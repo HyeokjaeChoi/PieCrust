@@ -51,6 +51,7 @@ fn run() -> Result<ExitCode, String> {
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
             environment: piecrust_session::environment()?,
+            sign_ins: piecrust_boundary::sign_ins(&same),
             llm_key: Box::new(move || piecrust_boundary::llm_key(&kept)),
             git_token: std::sync::Arc::new(move || piecrust_boundary::git_token(&same)),
             mcp_token: std::sync::Arc::new(move |address| {

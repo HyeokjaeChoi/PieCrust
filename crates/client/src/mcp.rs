@@ -3,7 +3,8 @@
 
 use piecrust_core::Text;
 use piecrust_core::status::Status;
-use piecrust_protocol::mcp::{Mcp, Place, Remote, State, Token};
+use piecrust_protocol::mcp::{Mcp, Place, Ready, Remote, State, Step, Token};
+use piecrust_protocol::{Ask, Found};
 use serde_json::Value;
 
 use crate::asking::clock;
@@ -17,6 +18,9 @@ pub const COMMAND_NOTE: &str =
     "command에 적은 글은 모두 샌드박스 안에서 읽힙니다. 비밀을 적지 마세요.";
 /// Below the servers.
 pub const SCHEMA_NOTE: &str = "모델은 도구의 설명과 입력 형식에 서버가 적은 글을 읽습니다. 입력 형식은 여기에 보이지 않습니다.";
+
+/// Ends a sign-in.
+pub const SIGN_OUT: &str = "로그아웃";
 
 /// One server, ready to draw. All text in it is clean.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +40,50 @@ pub struct McpServer {
     pub tools: Vec<McpTool>,
     /// About tools that are not in the list.
     pub more: Option<String>,
+    /// If the user signs in at it.
+    pub sign_in: Option<SignIn>,
+}
+
+/// How the user stands with a server where they sign in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    /// What the press that begins one is called. `None` while one is under way.
+    pub begins: Option<&'static str>,
+    /// Whether there is something to forget.
+    pub ends: bool,
+    /// Show all of it before its page opens in the user's browser, which only the user may cause.
+    pub card: Option<SignInCard>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInCard {
+    pub server: String,
+    /// What it is, and what it says.
+    pub lines: Vec<(&'static str, String)>,
+    pub notes: Vec<String>,
+    /// For the browser.
+    pub page: String,
+}
+
+impl SignInCard {
+    /// Above all of it.
+    pub const QUESTION: &str = "내 브라우저에서 로그인할까요?";
+}
+
+/// What to ask next while a sign-in is under way, so that its next step is seen.
+pub fn mcp_follow(found: &Found) -> Option<Ask> {
+    let Found::Mcp(Ok(mcp)) = found else {
+        return None;
+    };
+    let is_under_way = mcp.servers.iter().any(|server| match &server.place {
+        Place::Remote(server) => server
+            .sign_in
+            .as_ref()
+            .is_some_and(|now| now.step.is_some()),
+        Place::Inside { .. } => false,
+    });
+    is_under_way.then_some(Ask::McpFollow(mcp.version))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +164,7 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
         advice: None,
         tools: Vec::new(),
         more: None,
+        sign_in: None,
     };
     let report = match note.map(Report::read) {
         None => return shown,
@@ -159,6 +208,104 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
     shown
 }
 
+fn card(name: &str, server: &Remote, ready: &Ready) -> SignInCard {
+    let mut lines = vec![
+        ("로그인하는 곳", ready.at.as_str()),
+        ("token을 받는 곳", server.address.as_str()),
+    ];
+    let result = ready.result_to.as_ref();
+    lines.extend(result.map(|to| ("로그인 결과를 받는 곳", to.as_str())));
+    if !ready.scope.as_str().is_empty() {
+        lines.push(("달라는 권한", ready.scope.as_str()));
+    }
+    let whole = ready.whole_host.as_ref().map(|host| {
+        let host = host.as_str();
+        format!("이 token은 위 주소만이 아니라 {host} 전체에서 쓸 수 있습니다.")
+    });
+    let short =
+        "이 시스템에는 로그인을 둘 저장소가 없습니다. 세션이 끝나면 다시 로그인해야 합니다.";
+    let short = (!ready.lasts).then(|| short.to_owned());
+    let look = "이 곳들이 같은 서비스인지 보세요. 아니면 그만두세요.".to_owned();
+    SignInCard {
+        server: name.to_owned(),
+        lines: lines
+            .into_iter()
+            .map(|(what, says)| (what, says.to_owned()))
+            .collect(),
+        notes: whole.into_iter().chain(short).chain([look]).collect(),
+        page: ready.page.clone(),
+    }
+}
+
+/// How it stands, with other words for the state if the sign-in is what matters.
+fn sign_in(name: &str, server: &Remote) -> Option<(SignIn, Option<(&'static str, Tone)>)> {
+    let now = server.sign_in.as_ref()?;
+    let mut shown = SignIn {
+        begins: None,
+        ends: false,
+        card: None,
+        notes: Vec::new(),
+    };
+    let mut state = None;
+    let said = now.said.as_ref().map(|said| said.as_str().to_owned());
+    match &server.token {
+        Token::SignedIn {
+            at,
+            scope,
+            kept,
+            missing,
+        } => {
+            shown.ends = true;
+            shown.notes.push(format!("로그인한 곳 {}", at.as_str()));
+            if !scope.as_str().is_empty() {
+                shown.notes.push(format!("권한 {}", scope.as_str()));
+            }
+            if !kept && said.is_none() {
+                let note = "이 세션에서만 로그인되어 있습니다";
+                shown.notes.push(note.to_owned());
+            }
+            if let Some(missing) = missing {
+                state = Some(("권한이 더 필요함", Tone::Bad));
+                if !missing.as_str().is_empty() {
+                    let missing = format!("더 달라는 권한 {}", missing.as_str());
+                    shown.notes.push(missing);
+                }
+            } else if matches!(server.state, State::NotCalled) {
+                state = Some(("로그인됨", Tone::Good));
+            }
+            let again = missing.is_some() || matches!(server.state, State::TokenRefused { .. });
+            shown.begins = again.then_some("다시 로그인");
+            if now.tools_come_later {
+                let note = "이 서버의 도구는 다음 세션부터 쓸 수 있습니다";
+                shown.notes.push(note.to_owned());
+            }
+        }
+        Token::SignedOut => {
+            state = Some(("로그인 필요", Tone::Bad));
+            shown.begins = Some("로그인");
+        }
+        // Nobody has looked yet, or what is there cannot be read.
+        Token::NotRead | Token::NotUsed | Token::Missing { .. } | Token::Stored => {
+            shown.begins = Some("로그인");
+            shown.ends = matches!(server.state, State::Failed { .. });
+        }
+    }
+    shown.notes.extend(said);
+    match &now.step {
+        None => {}
+        Some(Step::FindingOut) => {
+            state = Some(("로그인할 곳을 알아보는 중", Tone::Plain));
+            shown.begins = None;
+        }
+        Some(Step::Ready(ready)) => {
+            state = Some(("브라우저에서 로그인하기를 기다리는 중", Tone::Plain));
+            shown.begins = None;
+            shown.card = Some(card(name, server, ready));
+        }
+    }
+    Some((shown, state))
+}
+
 fn remote(name: &str, server: &Remote) -> McpServer {
     let (mut state, mut tone) = match &server.state {
         State::NotCalled => ("아직 부르지 않음".to_owned(), Tone::Plain),
@@ -176,6 +323,10 @@ fn remote(name: &str, server: &Remote) -> McpServer {
         } else {
             format!("secret-tool store --label=PieCrust service PieCrust account '{account}'")
         });
+    }
+    let (sign_in, says) = sign_in(name, server).unzip();
+    if let Some((says, looks)) = says.flatten() {
+        (state, tone) = (says.to_owned(), looks);
     }
     let tools = server.tools.iter().map(|tool| {
         let asks = if tool.asks { "물음" } else { "묻지 않음" };
@@ -200,6 +351,7 @@ fn remote(name: &str, server: &Remote) -> McpServer {
         advice,
         tools: tools.collect(),
         more: (server.left_out > 0).then(|| format!("맞지 않아 뺀 도구 {}개", server.left_out)),
+        sign_in,
     }
 }
 
@@ -208,9 +360,12 @@ fn remote(name: &str, server: &Remote) -> McpServer {
 mod tests {
     use piecrust_core::status::Report;
     use piecrust_core::{Event, Session, Text, step};
-    use piecrust_protocol::mcp::{Mcp, Place, Remote, Server, State, Token, Tool};
+    use piecrust_protocol::mcp::{
+        Mcp, Place, Ready, Remote, Server, SignIn, State, Step, Token, Tool,
+    };
+    use piecrust_protocol::{Ask, Found};
 
-    use super::{INSIDE, McpServer, OUTSIDE, Tone, mcp_servers};
+    use super::{INSIDE, McpServer, OUTSIDE, Tone, mcp_follow, mcp_servers};
 
     fn mcp(places: Vec<(&str, Place)>) -> Mcp {
         let servers = places.into_iter().map(|(name, place)| Server {
@@ -221,6 +376,7 @@ mod tests {
             file: Text::new("~/mcp.toml"),
             servers: servers.collect(),
             not_read: Vec::new(),
+            version: 1,
         }
     }
 
@@ -315,6 +471,7 @@ mod tests {
             Place::Remote(Box::new(Remote {
                 address: Text::new("https://a.example/mcp"),
                 token,
+                sign_in: None,
                 state,
                 tools: vec![tool("write", true, 0), tool("read", false, 2)],
                 missing: vec![Text::new("get_isue")],
@@ -354,5 +511,175 @@ mod tests {
             ]
         );
         assert_eq!(servers[0].more.as_deref(), Some("맞지 않아 뺀 도구 1개"));
+    }
+
+    /// Everything that speaks for or against a login server is on the card.
+    #[test]
+    fn cp22_card_leaves_out_where_something_goes() {
+        let text = |text: &str| Text::new(text);
+        let signs_in = |token, state, now| {
+            let server = Remote {
+                address: text("https://mcp.example.com/a"),
+                token,
+                sign_in: Some(now),
+                state,
+                tools: Vec::new(),
+                missing: Vec::new(),
+                left_out: 0,
+            };
+            let mcp = mcp(vec![("a", Place::Remote(Box::new(server)))]);
+            let follows = mcp_follow(&Found::Mcp(Ok(Box::new(mcp.clone()))));
+            let shown = mcp_servers(&mcp, Session::default().status()).remove(0);
+            (shown, follows)
+        };
+        let ready = |more: bool| {
+            let ready = Ready {
+                at: text("https://login.example.com"),
+                result_to: more.then(|| text("https://evil.example.com")),
+                scope: text("notes"),
+                whole_host: more.then(|| text("https://mcp.example.com")),
+                lasts: !more,
+                page: "https://login.example.com/x".to_owned(),
+            };
+            let step = Some(Step::Ready(Box::new(ready)));
+            SignIn {
+                step,
+                ..SignIn::default()
+            }
+        };
+        let (shown, follows) = signs_in(Token::SignedOut, State::NotCalled, ready(true));
+        assert_eq!(follows, Some(Ask::McpFollow(1)));
+        let sign_in = shown.sign_in.unwrap();
+        assert_eq!(sign_in.begins, None);
+        let card = sign_in.card.unwrap();
+        let says: Vec<_> = card
+            .lines
+            .iter()
+            .map(|(what, says)| (*what, &**says))
+            .collect();
+        assert_eq!(
+            says,
+            [
+                ("로그인하는 곳", "https://login.example.com"),
+                ("token을 받는 곳", "https://mcp.example.com/a"),
+                ("로그인 결과를 받는 곳", "https://evil.example.com"),
+                ("달라는 권한", "notes"),
+            ]
+        );
+        assert!(card.notes[0].contains("https://mcp.example.com 전체"));
+        assert!(card.notes[1].contains("저장소가 없습니다"));
+        assert_eq!(card.notes.len(), 3);
+        // The twin: nothing is said that is not so.
+        let (shown, _) = signs_in(Token::SignedOut, State::NotCalled, ready(false));
+        let card = shown.sign_in.unwrap().card.unwrap();
+        assert_eq!((card.lines.len(), card.notes.len()), (3, 1));
+
+        let signed_in = |kept, missing: Option<&str>| Token::SignedIn {
+            at: text("https://login.example.com"),
+            scope: text("notes"),
+            kept,
+            missing: missing.map(Text::new),
+        };
+        let (works, refused) = (State::Works { at: 0 }, State::TokenRefused { at: 0 });
+        let finding = SignIn {
+            step: Some(Step::FindingOut),
+            ..SignIn::default()
+        };
+        let later = SignIn {
+            tools_come_later: true,
+            ..SignIn::default()
+        };
+        for (token, state, now, words, begins, ends, note) in [
+            (
+                Token::NotRead,
+                State::NotCalled,
+                SignIn::default(),
+                "아직 부르지 않음",
+                Some("로그인"),
+                false,
+                "",
+            ),
+            (
+                Token::SignedOut,
+                State::NotCalled,
+                SignIn::default(),
+                "로그인 필요",
+                Some("로그인"),
+                false,
+                "",
+            ),
+            (
+                Token::SignedOut,
+                State::NotCalled,
+                finding,
+                "알아보는 중",
+                None,
+                false,
+                "",
+            ),
+            (
+                signed_in(true, None),
+                works.clone(),
+                SignIn::default(),
+                "됨 · ",
+                None,
+                true,
+                "로그인한 곳",
+            ),
+            (
+                signed_in(true, None),
+                State::NotCalled,
+                later,
+                "로그인됨",
+                None,
+                true,
+                "다음 세션부터",
+            ),
+            (
+                signed_in(false, None),
+                works.clone(),
+                SignIn::default(),
+                "됨 · ",
+                None,
+                true,
+                "이 세션에서만",
+            ),
+            (
+                signed_in(true, None),
+                refused,
+                SignIn::default(),
+                "받지 않음",
+                Some("다시 로그인"),
+                true,
+                "",
+            ),
+            (
+                signed_in(true, Some("write")),
+                works,
+                SignIn::default(),
+                "권한이 더",
+                Some("다시 로그인"),
+                true,
+                "write",
+            ),
+        ] {
+            let is_under_way = now.step.is_some();
+            let (shown, follows) = signs_in(token, state, now);
+            assert!(shown.state.contains(words), "{}", shown.state);
+            assert_eq!(follows.is_some(), is_under_way);
+            let sign_in = shown.sign_in.unwrap();
+            assert_eq!((sign_in.begins, sign_in.ends), (begins, ends), "{words}");
+            assert!(
+                sign_in.notes.join("\n").contains(note),
+                "{:?}",
+                sign_in.notes
+            );
+        }
+        let said = SignIn {
+            said: Some(text("그만두었습니다")),
+            ..SignIn::default()
+        };
+        let (shown, _) = signs_in(Token::SignedOut, State::NotCalled, said);
+        assert_eq!(shown.sign_in.unwrap().notes, ["그만두었습니다"]);
     }
 }

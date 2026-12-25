@@ -14,6 +14,8 @@ pub struct Mcp {
     pub servers: Vec<Server>,
     /// Configurations of MCP servers in the workspace. Nothing reads them.
     pub not_read: Vec<Text>,
+    /// Another number after each step of a sign-in.
+    pub version: u64,
 }
 
 impl Sourced for Mcp {
@@ -43,6 +45,8 @@ pub enum Place {
 pub struct Remote {
     pub address: Text,
     pub token: Token,
+    /// If the user signs in at it.
+    pub sign_in: Option<SignIn>,
     pub state: State,
     pub tools: Vec<Tool>,
     /// Names that the user has allowed and the server does not offer: a typing error, or a tool
@@ -62,6 +66,52 @@ pub enum Token {
         account: Text,
     },
     Stored,
+    SignedOut,
+    SignedIn {
+        /// The login server, as it calls itself.
+        at: Text,
+        scope: Text,
+        /// Whether the credential store has it. If not, it ends with the session.
+        kept: bool,
+        /// What the server has asked for beyond it.
+        missing: Option<Text>,
+    },
+}
+
+/// A sign-in that the user has started, or how the last one or a sign-out ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    /// `None` if nothing is under way.
+    pub step: Option<Step>,
+    /// What did not go as the user wanted.
+    pub said: Option<Text>,
+    /// The harness has asked for the tools in vain before. They come with the next session.
+    pub tools_come_later: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Step {
+    FindingOut,
+    Ready(Box<Ready>),
+}
+
+/// What the user has to see before their browser opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    /// The host where the user signs in.
+    pub at: Text,
+    /// The host that gets what the browser comes back with, if it is another one.
+    pub result_to: Option<Text>,
+    pub scope: Text,
+    /// The whole host for which the token is good, if it is good for more than the one address.
+    pub whole_host: Option<Text>,
+    /// Whether the sign-in is still there after this session.
+    pub lasts: bool,
+    /// For the user's browser, and for nothing else.
+    pub page: String,
 }
 
 /// How the last request to the server went. `at` is in seconds since 1970.

@@ -89,6 +89,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         llm_key: Box::new(|| Ok(KEY.to_owned().into())),
         git_token: std::sync::Arc::new(|| Ok(None)),
         mcp_token: std::sync::Arc::new(|_| Ok(None)),
+        sign_ins: std::sync::Arc::new(piecrust_proxy::Shelf::default()),
         outside: fake.into(),
     };
 
