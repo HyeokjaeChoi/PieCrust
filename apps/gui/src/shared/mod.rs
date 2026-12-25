@@ -5,7 +5,7 @@ pub(crate) mod panel;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;
-use piecrust_client::{Ask, Command, SessionId, State, StatusPart, Theme, slash};
+use piecrust_client::{Ask, Command, SessionId, SignInCard, State, StatusPart, Theme, slash};
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +86,8 @@ pub(crate) enum Request {
     OpenLink(String),
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
+    /// The user wants to see where they sign in at an MCP server.
+    SignIn(Box<SignInCard>),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.
     Look(Ask),
     /// Puts the words for a file into the message that is being written, and goes there.

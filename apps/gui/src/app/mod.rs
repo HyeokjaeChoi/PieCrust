@@ -21,15 +21,16 @@ use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Notice, Open, Servers,
-    SessionEntry, SessionId, SettingsFile, State, Update, Watch, export_name,
+    SessionEntry, SessionId, SettingsFile, SignInCard, State, Update, Watch, export_name,
+    mcp_follow,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
-use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
+use crate::pages::{browser, mcp};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
@@ -73,6 +74,8 @@ enum Dialog {
     /// Asks before the server on this port is opened to the user's own browser. A yes counts from
     /// this time of the window's clock on.
     Offer(u16, f64),
+    /// Asks before the user's own browser opens the page of this card. A yes counts as above.
+    SignIn(Box<SignInCard>, f64),
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
@@ -298,7 +301,10 @@ impl App {
         }
         self.sessions.failed();
         self.looks_around = false;
-        if matches!(self.dialog, Some(Dialog::Ask(_) | Dialog::Offer(..))) {
+        if matches!(
+            self.dialog,
+            Some(Dialog::Ask(_) | Dialog::Offer(..) | Dialog::SignIn(..))
+        ) {
             self.dialog = None;
         }
     }
@@ -329,7 +335,7 @@ impl App {
                 if matches!(event, Event::HarnessExited) {
                     self.beside.browser = Default::default();
                     self.dialog
-                        .take_if(|dialog| matches!(dialog, Dialog::Offer(..)));
+                        .take_if(|dialog| matches!(dialog, Dialog::Offer(..) | Dialog::SignIn(..)));
                 }
                 self.apply(event);
                 if let Some(notice) = self.choices.watch.after(before, self.chat.session()) {
@@ -361,8 +367,17 @@ impl App {
                 ));
             }
             Update::Found(ask, found) => {
+                let next = mcp_follow(&found);
                 if let Some(address) = self.found(found) {
                     self.open_server(&address, tx);
+                }
+                // The question does not outlive what it was about.
+                if matches!(&self.dialog, Some(Dialog::SignIn(card, _)) if !self.beside.mcp.has(card))
+                {
+                    self.close_dialog(tx);
+                }
+                if let Some(next) = next {
+                    self.look(next);
                 }
                 // The workspace is another one now.
                 if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
@@ -608,6 +623,10 @@ impl App {
             Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Browse(port) => self.browse(port, tx),
+            Request::SignIn(card) => {
+                let from = Self::after_a_double_click(tx);
+                self.dialog = Some(Dialog::SignIn(card, from));
+            }
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -697,13 +716,38 @@ impl App {
         match running.map(|server| server.address.clone()) {
             Some(Some(address)) => self.open_server(&address, tx),
             Some(None) => {
-                let from = tx.clock() + tx.double_click_interval();
-                // A frame then, so that the clock of the window has got there.
-                tx.wake_at(from);
+                let from = Self::after_a_double_click(tx);
                 self.dialog = Some(Dialog::Offer(port, from));
             }
             None => {}
         }
+    }
+
+    /// When a press counts on a button that has only now come up: the second click of a double
+    /// click may land on it before anything was read.
+    fn after_a_double_click(tx: &mut Tx) -> f64 {
+        let from = tx.clock() + tx.double_click_interval();
+        // A frame then, so that the clock of the window has got there.
+        tx.wake_at(from);
+        from
+    }
+
+    /// The user has seen the whole card and said yes.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only for the user's own press, and only what the card was about"
+    )]
+    fn open_sign_in(&mut self, tx: &mut Tx) {
+        let Some(Dialog::SignIn(card, from)) = &self.dialog else {
+            return;
+        };
+        if tx.clock() < *from {
+            return;
+        }
+        let page = card.page.clone();
+        self.close_dialog(tx);
+        let failed = tx.open_url(&page).is_err();
+        self.beside.mcp.unopened = failed.then_some(page);
     }
 
     /// The user has read the warning and said yes.
@@ -711,7 +755,6 @@ impl App {
         let Some(Dialog::Offer(port, from)) = self.dialog else {
             return;
         };
-        // The second click of a double click may land on the button before anything was read.
         if tx.clock() < from {
             return;
         }
@@ -852,6 +895,7 @@ impl App {
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
             Some(Dialog::Offer(..)) => browser::focus(tx),
+            Some(Dialog::SignIn(..)) => mcp::focus(tx),
             _ => chat::focus(tx),
         }
     }

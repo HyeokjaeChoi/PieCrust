@@ -17,8 +17,8 @@ use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Servers,
-    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, bound, rebind,
-    review::Review,
+    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, bound, mcp_follow,
+    rebind, review::Review,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -509,7 +509,11 @@ impl App {
                 {
                     self.to_open = Some(address.clone());
                 }
+                let next = mcp_follow(&found);
                 self.found(found);
+                if let Some(next) = next {
+                    self.look_for(next);
+                }
                 // The workspace is another one now.
                 if matches!(ask, Asked::Review(Review::Discard(_) | Review::Undo(_))) {
                     self.look_for(Asked::Changes);

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
+use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{Panel, Place, Side};
@@ -80,6 +80,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
+        Some(Dialog::SignIn(card, _)) => sign_in(card, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
@@ -440,6 +441,46 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
                         .child(paragraph(server, theme::BODY_STRONG, k.c.text_base))
                         .child(paragraph(OFFER_WARNING, theme::BODY, k.c.text_base)),
                 )
+                .child(buttons),
+        )
+        .build(k, layers);
+}
+
+/// Where the user signs in at an MCP server, and who gets what of it.
+fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .child(el().grow(1.0))
+        .child(button("취소", k).on_press(close).build(k).autofocus())
+        .child(
+            button("브라우저에서 열기", k)
+                .on_press(App::open_sign_in)
+                .build(k),
+        );
+    let lines = card.lines.iter().map(|(what, says)| {
+        col()
+            .w_full()
+            .child(paragraph(*what, theme::SMALL, k.c.text_muted))
+            .child(paragraph(says.as_str(), theme::CODE, k.c.text_base))
+    });
+    let notes = card.notes.iter();
+    let notes = notes.map(|note| paragraph(note.as_str(), theme::BODY, k.c.text_base));
+    let server = format!("MCP 서버 {}", card.server);
+    Card::alert("sign-in", SignInCard::QUESTION)
+        .open(true)
+        .fit()
+        .body_padded(true)
+        .width(theme::DIALOG)
+        .close_button(false)
+        .on_close_tx(close)
+        .child(
+            col()
+                .w_full()
+                .gap(S4)
+                .child(paragraph(server, theme::BODY_STRONG, k.c.text_base))
+                .child(col().w_full().gap(S2).children(lines))
+                .child(col().w_full().gap(S2).children(notes))
                 .child(buttons),
         )
         .build(k, layers);
