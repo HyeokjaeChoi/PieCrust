@@ -15,12 +15,14 @@ use piecrust_policy::Policy;
 use piecrust_protocol::servers::{MAX_SERVERS, Server};
 use piecrust_proxy as proxy;
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::run_dir::ports;
 
 /// Code inside can change the list as often as it likes. A UI hears of it at most this often.
 const PAUSE: Duration = Duration::from_millis(100);
+/// How long a server may take from its start until it is known.
+const COMING: Duration = Duration::from_secs(2);
 
 /// Below the session directory, where nothing inside writes. It is a part of this program.
 const FILE: &str = "ro/serve.cjs";
@@ -104,6 +106,18 @@ impl Servers {
         let running = servers.borrow();
         let running = running.iter().filter(|server| server.running);
         running.map(|server| server.port).collect()
+    }
+
+    /// Whether something runs on this port, now or in a moment: on Linux somebody looks for new
+    /// ones twice a second only.
+    pub(crate) async fn runs(&self, port: u16) -> bool {
+        let mut list = self.proxy.list();
+        let runs = |servers: &Vec<proxy::Server>| {
+            let mut servers = servers.iter();
+            servers.any(|server| server.running && server.port == port)
+        };
+        let there = timeout(COMING, list.wait_for(runs)).await;
+        there.is_ok_and(|there| there.is_ok())
     }
 
     pub fn withdraw(&self, port: u16) {

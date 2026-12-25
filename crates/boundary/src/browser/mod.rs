@@ -161,18 +161,18 @@ impl Maker {
 
     async fn open(&self, chrome: &mut Option<Chrome>, wanted: &str) -> Result<(), Problem> {
         let to = address(wanted).map_err(|refusal| said(refusal.to_string()))?;
-        if let Place::Inside(port) = to.place() {
+        if let Place::Inside(port) = to.place()
+            && !self.servers.runs(*port).await
+        {
             let running = self.servers.running();
-            if !running.contains(port) {
-                let running: Vec<String> = running.iter().map(ToString::to_string).collect();
-                let others = match running.as_slice() {
-                    [] => "No server runs in the sandbox".to_owned(),
-                    ports => format!("Servers run on {}", ports.join(", ")),
-                };
-                return Err(said(format!(
-                    "no server runs on port {port} of the sandbox. {others}"
-                )));
-            }
+            let running: Vec<String> = running.iter().map(ToString::to_string).collect();
+            let others = match running.as_slice() {
+                [] => "No server runs in the sandbox".to_owned(),
+                ports => format!("Servers run on {}", ports.join(", ")),
+            };
+            return Err(said(format!(
+                "no server runs on port {port} of the sandbox. {others}"
+            )));
         }
         let chrome = match chrome {
             Some(chrome) => chrome,
