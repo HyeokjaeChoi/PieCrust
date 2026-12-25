@@ -498,11 +498,11 @@ token을 받는 곳   https://mcp.example.com/mcp
 3. `127.0.0.1`의 아무 port에 listener를 연다. 돌아올 주소는 `http://127.0.0.1:<port>/callback`.
 4. `client_id`가 있으면 쓴다. 없으면 **로그인할 때마다** 등록한다(이름 `PieCrust`, `token_endpoint_auth_method: none`, `application_type: native`, 위의 주소 하나). 그래서 등록을 따로 기억할 것이 없고 port가 바뀌어도 된다. 서버가 비밀이 있는 client만 주면 "이 서버는 아직 지원하지 않습니다".
 5. 권한: `scope`가 있으면 그것, 없으면 401이 말한 것, 없으면 `scopes_supported`. 다시 로그인할 때는 앞의 것과 서버가 더 달라고 한 것을 합친다(`scope`를 적었으면 그것만). 로그인 서버가 `offline_access`를 알리면 더한다.
-6. 주소: `state`와 PKCE verifier는 32바이트 난수. `resource`는 여기와 token 요청에 모두 넣는다.
+6. 주소: `state`와 PKCE verifier는 32바이트 난수. `resource`는 여기와 token 요청에 모두 넣는다. 로그인 서버가 알린 주소에 IANA의 OAuth 목록에 있는 이름(`request_uri`, `response_mode` 같은 것)이 이미 있으면 그만둔다: 화면에 보인 것과 다른 요청이 될 수 있다.
 7. 돌아온 요청은 `GET /callback?…`이고 `Host`가 그 주소이고 `state`가 같을 때만 본다. 아니면 400을 주고 **계속 기다린다.** `iss`가 있으면 적어 둔 `issuer`와 글자대로 비교하고, 서버가 준다고 알렸는데 없으면 버린다. 이때 함께 온 오류 글은 보이지 않는다.
 8. code를 token으로 바꾸고, 저장소에 쓰고, 다시 읽어 확인하고, 그다음 `로그인됨`이라고 한다.
 
-브라우저에 주는 것은 상수로 된 쪽 하나다(`Content-Security-Policy: default-src 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`). 로그인은 세션에 한 번에 하나, 10분. 다른 서버의 로그인을 시작하면 앞의 것은 버린다.
+브라우저에 주는 것은 상수로 된 쪽 하나다(`Content-Security-Policy: default-src 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`). 로그인은 세션에 한 번에 하나, 10분. 다른 서버의 로그인을 시작하면 앞의 것은 버린다. code를 이미 보냈으면 그 로그인은 끝까지 간다.
 
 ### 데이터
 
@@ -527,11 +527,11 @@ SignedOut, SignedIn { at: Text, scope: Text, kept: bool, missing: Option<Text> }
 
 `McpFollow(version)`은 그 뒤로 달라졌을 때, 도는 로그인이 없으면 바로 답한다. UI는 로그인이 도는 동안 답을 받을 때마다 다시 보낸다. 두 번 온 `SignIn`은 기다리는 로그인의 같은 주소를 답한다. 두 번 온 `SignOut`은 할 일이 없다.
 
-**갱신**: 보내기 직전에 남은 시간이 60초가 안 되면 한다. `~/…/oauth.lock`(PieCrust의 상태 폴더, 모든 세션이 함께 쓴다)을 잡고, Keychain을 다시 읽고, 다른 세션이 이미 바꿨으면 그것을 쓴다. 새 token은 **쓰기 전에 저장한다.** 새 token은 저장된 token endpoint에만 묻는다. `invalid_grant`면 항목을 지우고 `로그인 필요`. 받은 지 60초가 안 된 token을 서버가 거절하면 갱신하지 않는다: 안의 코드가 로그인 서버를 끝없이 부르게 할 수 있다. 저장에 실패하면 이 세션에서만 쓰고 그렇게 말한다.
+**갱신**: 보내기 직전에 남은 시간이 60초가 안 되면 한다. `~/…/oauth.lock`(PieCrust의 상태 폴더, 모든 세션이 함께 쓴다)을 잡고, Keychain을 다시 읽고, 다른 세션이 이미 바꿨으면 그것을 쓴다. 새 token은 **쓰기 전에 저장한다.** 새 token은 저장된 token endpoint에만 묻는다. `invalid_grant`면 항목을 지우고 `로그인 필요`. 세션마다, 서버마다 로그인 서버에 물은 뒤 60초 안에는 다시 묻지 않는다. 묻는 데 실패했거나 새 token도 거절당하기를 되풀이하면 그 시간이 두 배씩, 16분까지 는다: 안의 코드가 로그인 서버를 부르는 빠르기를 정하면 안 된다. 그동안은 남은 token을 정말 끝날 때까지 쓰고, 끝났으면 앞서 한 말을 되풀이한다. 저장에 실패하면 이 세션에서만 쓰고 그렇게 말한다. 그런 세션은 저장소에 남은 옛 로그인으로 돌아가지 않는다. 저장소가 답하지 않는 것은 항목이 없는 것으로 보지 않는다.
 
 **401을 받은 `tools/call`은 갱신한 뒤에도 다시 보내지 않는다.** 승인 하나는 한 번이다(CP-03). 실패라고 답하고, 다음 호출이 새 token을 쓴다.
 
-**로그아웃**: refresh token과 access token을 `revocation_endpoint`에 보내고, 답과 상관없이 지운다. 그 host가 token endpoint와 다르면 없는 것으로 본다: refresh token은 그것을 준 곳에만 간다. 다른 세션은 다음 요청 전에 `oauth.lock`의 길이가 바뀐 것을 보고 저장소를 다시 읽는다.
+**로그아웃**: refresh token과 access token을 `revocation_endpoint`에 보내고, 답과 상관없이 지운다. 지우지 못하면 이 세션은 더 쓰지 않고, 다음 세션이 다시 쓸 수 있다고 말한다. code를 token으로 바꾸는 중이면 그것이 끝나기를 기다렸다가 그 token을 끊는다. 그 host가 token endpoint와 다르면 없는 것으로 본다: refresh token은 그것을 준 곳에만 간다. 다른 세션은 다음 요청 전에 `oauth.lock`의 길이가 바뀐 것을 보고 저장소를 다시 읽는다.
 
 ### 위협
 
