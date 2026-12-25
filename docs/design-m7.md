@@ -456,22 +456,26 @@ CP-01과 06의 문장에 "MCP 호출"을, 02, 03, 08에는 "**묻는** MCP 호�
 [servers.notes]
 url = "https://mcp.example.com/mcp"
 oauth = true
+# issuer = "https://auth.example.com"   client_id를 받은 로그인 서버. 둘은 함께 적는다
 # client_id = "…"   서버가 프로그램 등록을 받지 않을 때. 비밀이 아니다
 # scope = "read"    서버가 달라는 것보다 좁힐 때
 ```
 
 1. MCP 패널의 서버에 `로그인 필요`와 `로그인`.
-2. 누르면 밖에서 로그인할 곳을 알아내고 보인다. 여기서 아직 아무것도 열지 않는다.
+2. 누르면 밖에서 로그인할 곳을 알아낸다. 다 되면 `로그인하는 곳 보기`가 나오고, 그것이 아래를 보인다. 여기서 아직 아무것도 열지 않는다. 여는 키는 Enter가 아니고(TUI는 `y`), 두 번 누른 클릭의 둘째도 열지 않는다.
 
 ```text
 로그인하는 곳     https://auth.example.com
 token을 받는 곳   https://mcp.example.com/mcp
+로그인 결과를 받는 곳   https://…        로그인하는 곳과 host가 다를 때만
 달라는 권한       notes:read notes:write
-두 곳이 같은 서비스인지 보세요. 아니면 그만두세요.
+이 token은 … https://mcp.example.com 전체에서 쓸 수 있습니다.   그럴 때만
+이 시스템에는 로그인을 둘 저장소가 없습니다. …                   그럴 때만
+이 곳들이 같은 서비스인지 보세요. 아니면 그만두세요.
 [브라우저에서 열기]
 ```
 
-3. 사용자의 브라우저에서 로그인하면 브라우저에 "PieCrust로 돌아가세요", 패널에 `로그인됨 · 14:03`.
+3. 사용자의 브라우저에서 로그인하면 브라우저에 "PieCrust로 돌아가세요", 패널에 `로그인됨`, 로그인한 곳, 권한. 세션을 열 때 목록을 받지 못했으면 "이 서버의 도구는 다음 세션부터 쓸 수 있습니다".
 4. `로그아웃`. 서버가 끊었다고 답하지 않으면: "이 컴퓨터에서는 지웠습니다. 서버에서는 아직 쓸 수 있으니 그 서비스의 설정에서 끊으세요."
 
 도는 중에 끊기면 그 호출은 실패하고 패널이 `로그인 필요`가 된다. 서버가 권한이 모자란다고 하면(403 `insufficient_scope`) `권한이 더 필요함`과 `다시 로그인`. **브라우저가 저절로 열리는 일은 없다.** 안에서 부르는 호출은 로그인을 시작하지 못한다.
@@ -480,29 +484,29 @@ token을 받는 곳   https://mcp.example.com/mcp
 
 | 조각 | 자리 | 하는 일 |
 |---|---|---|
-| `policy::oauth` | 순수 | `WWW-Authenticate`, metadata 둘, 등록 답, token 답, 돌아온 요청 줄을 읽는다. 열 주소와 보낼 본문을 만든다 |
-| `proxy::oauth` | 밖 | 3절의 client로 요청(https, 443, 공인 주소, redirect 없음. 답 64 KiB, 10초). 돌아올 자리의 listener |
-| `boundary::oauth` | 밖 | 로그인 하나의 상태, Keychain, 갱신과 그 잠금 |
-| UI | 사용자의 화면 | 사용자가 누르면 주소를 연다. GUI는 `Tx::open_url`, TUI는 `/usr/bin/open`에 인수 하나로. 열지 못하면 주소를 보인다 |
+| `policy::mcp::oauth` | 순수 | `WWW-Authenticate`, metadata 둘, 등록 답, token 답, 돌아온 요청 줄을 읽는다. 열 주소와 보낼 본문을 만든다 |
+| `proxy::mcp::oauth` | 밖 | 요청(https, 443, 공인 주소, `denied_domains` 밖, redirect 없음. 답 64 KiB, 10초). 돌아올 자리의 listener. 로그인 하나의 상태, 갱신, 로그아웃 |
+| `boundary::oauth` | 밖 | Keychain이나 Secret Service에 읽고 쓰기, 세션 사이의 잠금 |
+| UI | 사용자의 화면 | 사용자가 누르면 주소를 연다. GUI는 `Tx::open_url`, TUI는 `/usr/bin/open`이나 `xdg-open`에 인수 하나로. 열지 못하면 주소를 보인다 |
 
-새 의존성은 없다. SHA-256과 난수는 이미 있는 `ring`, base64는 proxy의 것이다.
+새 의존성은 없다. SHA-256과 난수는 이미 있는 rustls의 것, base64는 proxy의 것이다.
 
 ### 로그인
 
-1. token 없이 `tools/list`를 보내 401을 받는다. `resource_metadata`가 같은 host면 그것을, 아니면 `/.well-known/oauth-protected-resource<경로>`와 뿌리의 것을 차례로 읽는다. `resource`는 `url`과 origin이 같고 경로가 그 앞부분이어야 한다.
-2. `authorization_servers`의 **첫째**로 간다. RFC 8414와 OpenID의 자리를 명세의 순서로 읽는다. 문서의 `issuer`가 요청한 것과 한 글자라도 다르거나, `code_challenge_methods_supported`에 `S256`이 없거나, endpoint가 https와 443이 아니면 그만둔다.
+1. token 없이 `tools/list`를 보내 401을 받는다. `resource_metadata`가 같은 host면 그것을, 아니면 `/.well-known/oauth-protected-resource<경로>`와 뿌리의 것을 차례로 읽는다. 다른 host의 `resource_metadata`는 읽지 않는다(ADR 0014). 문서의 `resource`는 `url`과 글자가 같아야 한다. 뿌리의 문서는 origin만 적어도 되고, 그러면 token이 그 host 전체에서 통한다고 보인다. 다르면 서버가 적은 것과 우리가 기다린 것을 함께 말한다. 비교하기 전에 하는 일은 `mcp.toml`의 주소를 읽을 때와 같다: host를 소문자로 하고, 그 끝의 점을 뺀다. `:443`, 끝의 `/`, `%` 표기, 경로의 대소문자, 사용자 이름, `#`은 맞추어 주지 않는다.
+2. `authorization_servers`의 **첫째**로 간다. `issuer`를 적었으면 글자가 같은 것으로 가고, 없으면 그만둔다. RFC 8414와 OpenID의 자리를 명세의 순서로 읽는다. 문서의 `issuer`가 요청한 것과 한 글자라도 다르거나, `code_challenge_methods_supported`에 `S256`이 없거나, endpoint가 https와 443이 아니면 그만둔다.
 3. `127.0.0.1`의 아무 port에 listener를 연다. 돌아올 주소는 `http://127.0.0.1:<port>/callback`.
 4. `client_id`가 있으면 쓴다. 없으면 **로그인할 때마다** 등록한다(이름 `PieCrust`, `token_endpoint_auth_method: none`, `application_type: native`, 위의 주소 하나). 그래서 등록을 따로 기억할 것이 없고 port가 바뀌어도 된다. 서버가 비밀이 있는 client만 주면 "이 서버는 아직 지원하지 않습니다".
-5. 권한: `scope`가 있으면 그것, 없으면 401이 말한 것, 없으면 `scopes_supported`. 다시 로그인할 때는 앞의 것과 합친다. 로그인 서버가 `offline_access`를 알리면 더한다.
+5. 권한: `scope`가 있으면 그것, 없으면 401이 말한 것, 없으면 `scopes_supported`. 다시 로그인할 때는 앞의 것과 서버가 더 달라고 한 것을 합친다(`scope`를 적었으면 그것만). 로그인 서버가 `offline_access`를 알리면 더한다.
 6. 주소: `state`와 PKCE verifier는 32바이트 난수. `resource`는 여기와 token 요청에 모두 넣는다.
 7. 돌아온 요청은 `GET /callback?…`이고 `Host`가 그 주소이고 `state`가 같을 때만 본다. 아니면 400을 주고 **계속 기다린다.** `iss`가 있으면 적어 둔 `issuer`와 글자대로 비교하고, 서버가 준다고 알렸는데 없으면 버린다. 이때 함께 온 오류 글은 보이지 않는다.
-8. code를 token으로 바꾸고, Keychain에 쓰고, 그다음 `로그인됨`이라고 한다.
+8. code를 token으로 바꾸고, 저장소에 쓰고, 다시 읽어 확인하고, 그다음 `로그인됨`이라고 한다.
 
 브라우저에 주는 것은 상수로 된 쪽 하나다(`Content-Security-Policy: default-src 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`). 로그인은 세션에 한 번에 하나, 10분. 다른 서버의 로그인을 시작하면 앞의 것은 버린다.
 
 ### 데이터
 
-Keychain의 `PieCrust` / `mcp-oauth <주소>`에 JSON 하나, 16 KiB까지.
+Keychain(Linux는 Secret Service)의 `PieCrust` / `mcp-oauth <주소>`에 JSON 하나, 16 KiB까지. Linux에서는 `secret-tool`의 stdin으로 쓴다: 인수는 모든 프로세스가 본다. 쓰지 못하면 그 세션에서만 로그인된다.
 
 ```json
 {"version":1,"issuer":"…","token_endpoint":"…","revocation_endpoint":null,"client_id":"…",
@@ -510,20 +514,24 @@ Keychain의 `PieCrust` / `mcp-oauth <주소>`에 JSON 하나, 16 KiB까지.
 ```
 
 ```rust
-// 2절의 Ask::Mcp에 무엇을 할지가 붙는다. 답은 언제나 Found::Mcp(지금의 전체)다.
-pub enum McpAsk { Look, SignIn(Text), SignOut(Text) }
+// Ask에 더한다. 답은 언제나 Found::Mcp(지금의 전체)다.
+McpFollow(u64), McpSignIn(Text), McpSignOut(Text)
+// Mcp에 더한다. 로그인이 한 걸음 갈 때마다 다른 수
+version: u64
+// Remote에 더한다. oauth가 아닌 서버는 None
+sign_in: Option<SignIn { step: Option<Step>, said: Option<Text>, tools_come_later: bool }>
+enum Step { FindingOut, Ready(Ready { at, result_to, scope, whole_host, lasts, page }) }
 // 3절의 Token에 더한다
-SignedOut, FindingOut, Ready { at: Text, scope: Text, page: Text }, SignedIn { at: Text, scope: Text, since: u64 },
-ScopeMissing { scope: Text }, SignInFailed(Text)
+SignedOut, SignedIn { at: Text, scope: Text, kept: bool, missing: Option<Text> }
 ```
 
-두 번 온 `SignIn`은 기다리는 로그인의 같은 주소를 답한다. 두 번 온 `SignOut`은 할 일이 없다.
+`McpFollow(version)`은 그 뒤로 달라졌을 때, 도는 로그인이 없으면 바로 답한다. UI는 로그인이 도는 동안 답을 받을 때마다 다시 보낸다. 두 번 온 `SignIn`은 기다리는 로그인의 같은 주소를 답한다. 두 번 온 `SignOut`은 할 일이 없다.
 
-**갱신**: 보내기 직전에 남은 시간이 60초가 안 되면 한다. `~/…/oauth.lock`(PieCrust의 상태 폴더, 모든 세션이 함께 쓴다)을 잡고, Keychain을 다시 읽고, 다른 세션이 이미 바꿨으면 그것을 쓴다. 새 token은 **쓰기 전에 저장한다.** `invalid_grant`면 항목을 지우고 `로그인 필요`. 저장에 실패하면 이 세션에서만 쓰고 그렇게 말한다.
+**갱신**: 보내기 직전에 남은 시간이 60초가 안 되면 한다. `~/…/oauth.lock`(PieCrust의 상태 폴더, 모든 세션이 함께 쓴다)을 잡고, Keychain을 다시 읽고, 다른 세션이 이미 바꿨으면 그것을 쓴다. 새 token은 **쓰기 전에 저장한다.** 새 token은 저장된 token endpoint에만 묻는다. `invalid_grant`면 항목을 지우고 `로그인 필요`. 받은 지 60초가 안 된 token을 서버가 거절하면 갱신하지 않는다: 안의 코드가 로그인 서버를 끝없이 부르게 할 수 있다. 저장에 실패하면 이 세션에서만 쓰고 그렇게 말한다.
 
 **401을 받은 `tools/call`은 갱신한 뒤에도 다시 보내지 않는다.** 승인 하나는 한 번이다(CP-03). 실패라고 답하고, 다음 호출이 새 token을 쓴다.
 
-**로그아웃**: refresh token(없으면 access token)을 `revocation_endpoint`에 보내고, 답과 상관없이 지운다. 다른 세션이 들고 있던 token은 만료되거나 401을 받을 때까지 남는다.
+**로그아웃**: refresh token과 access token을 `revocation_endpoint`에 보내고, 답과 상관없이 지운다. 다른 세션은 다음 요청 전에 `oauth.lock`의 길이가 바뀐 것을 보고 저장소를 다시 읽는다.
 
 ### 위협
 
@@ -531,6 +539,8 @@ ScopeMissing { scope: Text }, SignInFailed(Text)
 |---|---|
 | 서버가 남의 로그인 서버를 가리켜 다른 서비스의 token을 얻는다 | 두 곳을 나란히 보인다. `resource`. 서버의 주소는 사용자가 적은 것이다. **나머지는 남는다**(ADR 0014) |
 | 안에서 로그인을 일으킨다 | 시작은 UI의 `SignIn`뿐이다. 401은 상태만 바꾼다 |
+| 로그인 서버가 authorization endpoint만 남의 것으로 적어 code를 받는다 | host가 다르면 `로그인 결과를 받는 곳`을 보인다. PKCE와 `iss`는 이것을 막지 못한다 |
+| 서버가 밖의 요청을 아무 host에나 보내게 한다 | 다른 host의 `resource_metadata`는 읽지 않는다. 공인 주소와 443만, `denied_domains` 밖만, redirect 없음. 로그인 서버의 host는 서버가 고른다: **사용자가 누르면 문서를 읽는 GET 셋까지와 등록 하나는 간다** |
 | 다른 프로그램이나 웹페이지가 돌아올 자리에 답을 넣는다 | 32바이트 `state`, `Host` 확인. 틀린 답은 기다림을 끝내지 못한다 |
 | 안에서 그 자리에 닿는다 | 샌드박스는 proxy의 port에만 닿는다(CP-04). `loopback_ports`에 우연히 같은 port가 있어도 `state`를 모른다 |
 | code를 훔친다 | PKCE. verifier는 프로세스 밖으로 token 요청에만 간다 |
@@ -544,14 +554,19 @@ CP-06의 문장에 "OAuth의 code, verifier, refresh token"을 더한다. 새 **
 
 | 테스트 | crate |
 |---|---|
-| `cp22_sandbox_starts_a_sign_in` | session |
+| `cp22_sandbox_has_a_sign_in_started` | proxy |
 | `cp22_answer_of_somebody_else_is_taken` (`state`, `Host`, `iss`, 두 번째 답, 다른 method) | proxy |
 | `cp22_wrong_answer_ends_the_wait` | proxy |
-| `cp22_metadata_of_another_issuer_is_used` (`issuer`, `resource`, S256 없음, http, 다른 port, redirect) | policy, proxy |
-| `cp22_refresh_token_goes_to_another_place` | boundary |
-| `cp22_two_sessions_refresh_at_once` | boundary |
+| `cp22_metadata_of_another_is_used` (`issuer`, `resource`, S256 없음, http, 다른 port, redirect) | policy, proxy |
+| `cp22_code_goes_to_a_host_that_nobody_was_shown` | proxy, client |
+| `cp22_refresh_token_goes_to_another_place` | proxy |
+| `cp22_two_sessions_refresh_at_once` | proxy, 잠금은 boundary |
+| `cp22_sign_out_leaves_something_behind` | proxy |
+| `cp22_sign_in_opens_without_the_users_word` | 두 UI |
 | `cp06_oauth_secret_is_shown_or_seen_inside` | session |
-| `cp03_mcp_call_is_sent_again_after_a_refresh` | boundary |
+| `cp03_mcp_call_is_sent_again_after_a_refresh` | proxy |
+
+모두는 `docs/critical-paths.md`에 있다.
 
 시험은 loopback의 가짜 로그인 서버와 메모리의 가짜 저장소만 쓴다.
 
@@ -565,7 +580,7 @@ client 비밀, 기기 코드 로그인, 저절로 다시 로그인하기, 443이
 
 ### 파일
 
-새로: `crates/{policy,proxy,boundary}/src/oauth.rs`. 고침: `policy/src/mcp.rs`의 필드 셋, `protocol/src/mcp.rs`, `boundary/src/macos.rs`의 저장, 두 UI의 MCP 패널.
+새로: `crates/{policy,proxy}/src/mcp/oauth.rs`, `crates/boundary/src/oauth.rs`. 고침: `policy/src/mcp.rs`, `protocol/src/{ask,mcp}.rs`, `boundary/src/{start,secret}.rs`의 저장, `client/src/mcp.rs`, 두 UI의 MCP 패널.
 
 ---
 
