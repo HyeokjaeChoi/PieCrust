@@ -1281,7 +1281,7 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
     let parent = if narrow { "" } else { parent };
     let place = row()
         .child(path(parent, theme::SMALL, k.c.text_muted))
-        .child(tag(folder(name), theme::SMALL, k.c.text_muted));
+        .child(label(folder(name), theme::SMALL, k.c.text_muted));
     let get_mut = port.get_mut;
     row()
         .w_full()
@@ -1297,7 +1297,7 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
                 .min_w(0.0)
                 .child(label(words, theme::SMALL, color)),
         )
-        // It has only what the others leave, but never less than the name of the folder.
+        // It has only what the others leave: the path goes first, then the name of the folder.
         .child(place.w(0.0).grow(1.0))
         .children(
             (inside && chat.note.is_none())

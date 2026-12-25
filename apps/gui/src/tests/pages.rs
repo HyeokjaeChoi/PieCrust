@@ -1,7 +1,7 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_client::{Mcp, mcp_servers};
-use piecrust_core::status::{Effort, Order, Report, Retry};
+use piecrust_core::status::{Effort, Model, Order, Report, Retry};
 use piecrust_testkit::replay::found;
 
 use super::*;
@@ -76,6 +76,53 @@ fn cp16_gui_narrow_window_loses_the_folder_or_the_reasoning_effort() {
     ui.click("button", "모델, Claude Sonnet 4.6");
     ui.click("menuitemradio", "추론 높음");
     assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
+}
+
+#[test]
+fn cp16_gui_row_below_the_input_lays_one_thing_over_another() {
+    let long = "Claude Sonnet 4.6 아주 긴 이름을 가진 미리보기 모델 2026-12-01";
+    let uses = Event::Reported(Report::Uses {
+        model: Some(Model {
+            id: Text::new("claude-sonnet-4-6"),
+            name: Text::new(long),
+        }),
+        effort: Effort::Medium,
+    });
+    for size in [SMALL, (640.0, 520.0), USUAL] {
+        for runs in [false, true] {
+            let mut session = fixtures::status();
+            session.push(uses.clone());
+            if runs {
+                session.extend(fixtures::stream_without_breaks(1));
+            }
+            let ui = Ui::after(size, session);
+            let case = format!("{}, runs {runs}", size.0);
+            let elements = ui.window.elements();
+            let input = elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some("input"));
+            let [left, top, width, height] = input.unwrap().rect;
+            let row: Vec<(&str, [f32; 4])> = elements
+                .iter()
+                .filter(|element| !element.exiting && element.rect[1] >= top + height)
+                .filter(|element| element.rect[0] >= left - 1.0)
+                .filter_map(|element| Some((element.text.as_deref()?, element.rect)))
+                .filter(|(_, rect)| rect[2] > 0.0)
+                .collect();
+            for (at, (words, [x, _, wide, _])) in row.iter().enumerate() {
+                assert!(x + wide <= left + width + 1.0, "{case}: {words} sticks out");
+                for (others, [other, _, broad, _]) in &row[at + 1..] {
+                    let apart = x + wide <= other + 0.5 || other + broad <= x + 0.5;
+                    assert!(apart, "{case}: {words} and {others} overlap: {row:?}");
+                }
+            }
+            for stays in ["Claude Sonnet", "샌드박스 안"] {
+                let found = row.iter().find(|(words, _)| words.starts_with(stays));
+                let wide = found.map_or(0.0, |(_, rect)| rect[2]);
+                assert!(wide > 40.0, "{case}: {stays} is {wide} wide: {row:?}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@ use piecrust_core::status::Report;
 use piecrust_core::{Block, Text};
 
 use super::*;
-use crate::shared::kit::ElementInfo;
+use crate::shared::kit::{ClipboardContent, ClipboardImage, ElementInfo};
 
 /// What a frame shows, from the frame of the change on.
 fn frames<T>(ui: &mut Ui, count: usize, read: impl Fn(&Ui) -> T) -> Vec<T> {
@@ -295,14 +295,49 @@ fn cp12_gui_notice_makes_the_conversation_jump() {
         Event::Submit("다음에 할 일".into()),
         Event::PromptAnswered(PromptAnswer::Queued),
     ];
-    let cases = [
-        ("끝난 세션입니다", vec![Event::HarnessExited]),
-        ("다음에 할 일", queued.to_vec()),
+    let asked = Event::Asked {
+        id: "q1".into(),
+        question: "어느 쪽을 고칠까요?".into(),
+        choices: vec!["파서".into(), "읽는 곳".into()],
+    };
+    type Comes = Box<dyn Fn(&mut Ui)>;
+    let told = |events: Vec<Event>| -> Comes {
+        Box::new(move |ui: &mut Ui| {
+            for event in events.clone() {
+                arrives(ui, Update::Event(event));
+            }
+        })
+    };
+    // What a run goes on with, what comes, and words of it.
+    let cases: [(bool, Comes, &str); 5] = [
+        (false, told(vec![Event::HarnessExited]), "끝난 세션입니다"),
+        (true, told(queued.to_vec()), "다음에 할 일"),
+        (true, told(vec![asked]), "어느 쪽을 고칠까요"),
+        (
+            false,
+            Box::new(|ui: &mut Ui| {
+                let clipboard = clipboard::memory();
+                ui.window.use_clipboard(&clipboard);
+                let image = ClipboardImage::from_png(super::chat::PIXEL.to_vec()).unwrap();
+                clipboard.set_content(ClipboardContent::default().with_image(image));
+                let paste = KeyEvent {
+                    key: Key::Text("v".into()),
+                    mods: COMMAND,
+                };
+                ui.window.key(paste);
+            }),
+            "붙여넣은 그림.png",
+        ),
+        (
+            false,
+            Box::new(|ui: &mut Ui| ui.window.ime(Ime::Commit("!".into()))),
+            "샌드박스 안에서 바로 실행",
+        ),
     ];
-    for (shown, events) in cases {
+    for (runs, comes, shown) in cases {
         for scrolled in [false, true] {
             let mut session = fixtures::long_session(12);
-            if events.len() > 1 {
+            if runs {
                 session.extend(fixtures::stream_without_breaks(1));
             }
             let mut ui = Ui::after(USUAL, session);
@@ -323,9 +358,7 @@ fn cp12_gui_notice_makes_the_conversation_jump() {
                 (messages.collect::<Vec<_>>(), y + height)
             };
             let before = read(&ui);
-            for event in events.clone() {
-                arrives(&ui, Update::Event(event));
-            }
+            comes(&mut ui);
             let way = frames(&mut ui, 40, read);
             assert!(ui.shows(shown), "{case}");
             let (first, last) = (before.1, way[39].1);
