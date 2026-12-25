@@ -41,9 +41,9 @@ cd <프로젝트 폴더>
 
 폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. `--continue`(`-c`)는 이 폴더에서 마지막으로 쓴 세션을 이어서 연다. 대화는 `/내보내기`로 Markdown 파일에 저장하고, `/가져오기`로 Claude Code나 Codex의 세션 파일에서 가져온다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
 
-말로 적으려면 창에서는 마이크 버튼이나 ⇧⌘R(Linux는 Ctrl+Shift+R), 터미널에서는 `/받아쓰기`다. 글은 입력란에 들어갈 뿐이고 보내지 않는다. Linux와 WSL2는 whisper.cpp가 필요하다([설계](docs/design-voice.md)).
+말로 적으려면 창에서는 마이크 버튼이나 ⇧⌘R(Linux는 Ctrl+Shift+R), 터미널 화면에서는 `/받아쓰기`다. 글은 입력란에 들어갈 뿐이고 보내지 않는다. Linux와 WSL2는 whisper.cpp가 필요하다([설계](docs/design-voice.md)).
 
-비용 패널(⇧⌘E, Linux는 Ctrl+Shift+E, 터미널에서는 `/비용`)에서 세션의 비용 한도를 정하고, 가격이 2배인 빠른 모드와 거부할 때 대신 답할 모델을 켠다. 처음에는 모두 꺼져 있다. 비용은 샌드박스 밖에서 셈한 **추정**이고, 한도를 넘을 수 있는 요청은 보내지 않는다. 계정 전체의 한도는 Claude Console에 있다([ADR 0015](docs/adr/0015-cost-limit.md)).
+비용 패널(⇧⌘E, Linux는 Ctrl+Shift+E, 터미널 화면에서는 `/비용`)에서 세션의 비용 한도를 정하고, 가격이 2배인 빠른 모드와 거부할 때 대신 답할 모델을 켠다. 처음에는 모두 꺼져 있다. 비용은 샌드박스 밖에서 셈한 **추정**이고, 한도를 넘을 수 있는 요청은 보내지 않는다. 계정 전체의 한도는 Claude Console에 있다([ADR 0015](docs/adr/0015-cost-limit.md)).
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
 
@@ -178,6 +178,17 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 - **macOS에서 `NODE_OPTIONS`를 덮어쓰는 script의 서버는 뜨지 않는다.** 있던 값을 남기고 더한다(`NODE_OPTIONS="$NODE_OPTIONS --inspect"`).
 - 서버는 32개까지 보인다. macOS에서 일꾼이 8개를 넘는 `cluster`는 아홉째부터 `ENOBUFS`로 실패하고, `req.socket.localPort`는 부른 port가 아니다. 안에서 `https`로 띄운 서버는 목록에는 나와도 열리지 않는다.
 - **webpack-dev-server는 연 페이지를 저절로 고치지 않는다.** 그 페이지가 주소에 보이는 port가 아니라 서버 자신의 port를 부르기 때문이다. 새로 고치면 바뀐 것이 보인다. 저절로 바뀌게 하려면 설정의 `devServer`에 `client: { webSocketURL: 'auto://0.0.0.0:0/ws' }`를 더한다. vite, Next.js, astro는 그대로 된다.
+
+## 안의 터미널
+
+사용자가 세션 안에서 직접 명령을 돌리는 셸이다(GUI ⇧⌘T, Linux는 Ctrl+Shift+T, TUI `/터미널`). 에이전트와 같은 규칙의 샌드박스에서 돌고 세션마다 하나다. 에이전트는 이 터미널을 읽지도 끝내지도 못한다([ADR 0016](docs/adr/0016-terminal.md)).
+
+- **비밀번호나 키를 적지 않는다.** 에이전트가 고친 프로그램을 여기서 돌리면 그 프로그램이 입력을 읽는다.
+- 닫거나 다른 화면으로 가도 셸은 돈다. 끝내려면 `끝내기`(TUI `/터미널끄기`)나 `exit`다. 세션이 끝나면 함께 끝난다. TUI에서는 `Ctrl+]`로 나오고 나머지 키는 셸로 간다.
+- 여기서 하는 push와 정책 밖의 도메인도 묻는다. 묻는 동안 친 키는 버린다. 여기서 한 commit은 터미널이 끝날 때 내 저장소로 나온다.
+- 셸은 내 설정 파일을 읽지 않는다. macOS는 `zsh`, Linux와 WSL2는 `bash`다.
+- **macOS에서는 `/dev/tty`를 여는 프로그램(`top`, `script`)과 port를 듣는 프로그램이 되지 않는다.** 서버는 에이전트에게 띄우게 한다.
+- 화면은 200칸과 60줄까지, 지난 줄은 1,000줄까지다. 색은 16색이고 마우스는 프로그램에 가지 않는다.
 
 ## 저장소 설정 (소유자)
 

@@ -392,3 +392,44 @@ const FILE_EVENTS: &str = r###"; File watchers: without it they fall back to pol
 const POLICY_DENIED: &str = r###"(deny file-read* file-write* file-link file-clone file-map-executable file-test-existence file-ioctl process-exec* (subpath (param "@")))
 (deny file-write-unlink file-write-create file-link file-clone (path-ancestors (param "@")))
 "###;
+
+#[cfg(test)]
+mod tests {
+    use piecrust_policy::path::PathFlavor;
+
+    use super::*;
+
+    #[test]
+    fn cp23_terminal_opens_more_than_its_own_device() -> Result<(), String> {
+        let policy = Policy::parse("", PathFlavor::MacOs, crate::on_disk)
+            .map_err(|error| format!("{error:?}"))?;
+        let rules = |terminal| {
+            let places = Places {
+                workspace: "/w",
+                git_dir: "/w/.git",
+                has_git: true,
+                submodules: &[],
+                session_dir: "/s",
+                pi: "/pi",
+                node: "/node",
+                developer_dir: "/dev-tools",
+                helper: "/helper",
+                proxy_port: NonZeroU16::MIN,
+                terminal,
+            };
+            let arguments = arguments(&places, &policy, None);
+            let lines = arguments.iter().flat_map(|argument| argument.lines());
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let mut shell = rules(Some("/dev/ttys999"));
+        for own in [
+            "(allow file-ioctl (literal (param \"TTY\")))",
+            "-DTTY=/dev/ttys999",
+        ] {
+            let at = shell.iter().position(|line| line == own).ok_or(own)?;
+            shell.remove(at);
+        }
+        assert_eq!(shell, rules(None));
+        Ok(())
+    }
+}

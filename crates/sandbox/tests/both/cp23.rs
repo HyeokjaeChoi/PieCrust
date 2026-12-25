@@ -139,7 +139,8 @@ fn cp23_shell_of_a_terminal_cannot_use_it() -> Tried {
     shell.until("stops\r\n")?;
     shell.types("\u{1a}")?;
     shell.until("Stopped")?;
-    shell.types("kill -9 %1; wait %1; exit 7\n")?;
+    // The first one only warns, because the program is still there. It ends with the sandbox.
+    shell.types("exit 7\nexit 7\n")?;
     let (_, ended) = shell.rest()?;
     assert_eq!(ended, Ended::Exited(7));
     Ok(())
@@ -270,6 +271,8 @@ const SURVIVOR: &str = r#"
 use POSIX;
 $SIG{HUP} = $SIG{TTIN} = $SIG{TTOU} = "IGNORE";
 exit if fork; POSIX::setsid(); exit if fork;
+# Nothing else ends it.
+alarm 60;
 open my $go, "+<", "$ENV{ROOT}/ws/go" or die; open my $told, "+<", "$ENV{ROOT}/ws/told" or die;
 $| = 1; select $told; $| = 1;
 kill "KILL", $ENV{WATCHER};
