@@ -66,6 +66,9 @@ impl fmt::Display for SessionId {
     }
 }
 
+/// The name of the policy file in [`Places::policy`].
+pub const POLICY_FILE: &str = "policy.toml";
+
 /// PieCrust's own directories. No sandbox may reach into either:
 ///
 /// - `~/Library/Application Support/PieCrust`, on Linux `~/.local/share/piecrust`: what stays.

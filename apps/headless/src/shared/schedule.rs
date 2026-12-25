@@ -6,6 +6,17 @@ use std::path::Path;
 
 use crate::shared::args::When;
 
+/// Where the files go.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Put<'a> {
+    /// To stdout.
+    Printed,
+    /// Into this folder, from which the user copies them.
+    Written(&'a Path),
+    /// Into the folder that launchd or systemd reads.
+    Installed,
+}
+
 /// One scheduled run.
 pub(crate) struct Job<'a> {
     pub(crate) program: &'a str,
@@ -21,7 +32,7 @@ pub(crate) struct Job<'a> {
 pub(crate) struct Written {
     /// The name of each file and what is in it.
     pub(crate) files: Vec<(String, String)>,
-    /// How to load and to remove it, for files that lie in `folder`.
+    /// How to load and to remove it, for files that lie where they were put.
     pub(crate) how: String,
 }
 
@@ -37,7 +48,7 @@ impl Job<'_> {
         format!("piecrust-{:08x}", hasher.finish() >> 32)
     }
 
-    pub(crate) fn launchd(&self, home: &Path, at: Option<&Path>) -> Result<Written, String> {
+    pub(crate) fn launchd(&self, home: &Path, put: Put<'_>) -> Result<Written, String> {
         let name = self.name();
         let words = std::iter::once(self.program).chain(self.arguments.iter().map(String::as_str));
         let arguments = words
@@ -52,8 +63,10 @@ impl Job<'_> {
                 format!("  <key>StartInterval</key><integer>{seconds}</integer>\n")
             }
         };
-        let log = home.join("Library/Logs").join(format!("{name}.log"));
-        let log = xml(&log.display().to_string())?;
+        // Apart, so that no line of the answer can stand as one of PieCrust.
+        let logs = home.join("Library/Logs");
+        let log = xml(&logs.join(format!("{name}.log")).display().to_string())?;
+        let errors = xml(&logs.join(format!("{name}.err.log")).display().to_string())?;
         let folder = xml(self.folder)?;
         let path = xml(self.path)?;
         let plist = format!(
@@ -65,16 +78,21 @@ impl Job<'_> {
              <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key><string>{path}</string>\n  \
              </dict>\n\
              {when}  <key>StandardOutPath</key><string>{log}</string>\n  \
-             <key>StandardErrorPath</key><string>{log}</string>\n</dict>\n</plist>\n"
+             <key>StandardErrorPath</key><string>{errors}</string>\n</dict>\n</plist>\n"
         );
         let file = format!("{name}.plist");
-        let here = at.map_or_else(|| file.clone().into(), |at| at.join(&file));
-        let here = shell(&here.display().to_string());
+        let agents = "~/Library/LaunchAgents";
+        let copy = match put {
+            Put::Written(at) => {
+                let here = shell(&at.join(&file).display().to_string());
+                format!("cp {here} {agents}/\n  ")
+            }
+            Put::Printed | Put::Installed => String::new(),
+        };
         let how = format!(
-            "켜기:\n  cp {here} ~/Library/LaunchAgents/\n  \
-             launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{file}\n\
-             지우기:\n  launchctl bootout gui/$(id -u)/{name}\n  rm ~/Library/LaunchAgents/{file}\n\
-             출력: ~/Library/Logs/{name}.log"
+            "켜기:\n  {copy}launchctl bootstrap gui/$(id -u) {agents}/{file}\n\
+             지우기:\n  launchctl bootout gui/$(id -u)/{name}\n  rm {agents}/{file}\n\
+             출력: ~/Library/Logs/{name}.log (답), ~/Library/Logs/{name}.err.log (PieCrust의 줄)"
         );
         Ok(Written {
             files: vec![(file, plist)],
@@ -82,7 +100,7 @@ impl Job<'_> {
         })
     }
 
-    pub(crate) fn systemd(&self, at: Option<&Path>) -> Result<Written, String> {
+    pub(crate) fn systemd(&self, put: Put<'_>) -> Result<Written, String> {
         let name = self.name();
         // A line break would begin a new setting, and a `\` at the end would take in the next one.
         let folder = self.folder;
@@ -119,12 +137,19 @@ impl Job<'_> {
             (format!("{name}.service"), service),
             (format!("{name}.timer"), timer),
         ];
-        let from = at.map_or_else(|| ".".into(), Path::to_path_buf);
-        let from = shell(&from.display().to_string());
         let units = "~/.config/systemd/user";
+        let first = match put {
+            Put::Printed => format!("위의 두 파일을 {units}/ 에 저장한 뒤\n  "),
+            Put::Written(from) => {
+                let from = shell(&from.display().to_string());
+                format!(
+                    "mkdir -p {units}\n  cp {from}/{name}.service {from}/{name}.timer {units}/\n  "
+                )
+            }
+            Put::Installed => String::new(),
+        };
         let how = format!(
-            "켜기:\n  mkdir -p {units}\n  cp {from}/{name}.service {from}/{name}.timer {units}/\n  \
-             systemctl --user daemon-reload\n  systemctl --user enable --now {name}.timer\n\
+            "켜기:\n  {first}systemctl --user daemon-reload\n  systemctl --user enable --now {name}.timer\n\
              지우기:\n  systemctl --user disable --now {name}.timer\n  \
              rm {units}/{name}.service {units}/{name}.timer\n  systemctl --user daemon-reload\n\
              출력: journalctl --user -u {name}\n\
@@ -188,7 +213,7 @@ mod tests {
             arguments: &arguments,
             when: When::Daily { hour: 9, minute: 5 },
         };
-        let unit = job.systemd(None).unwrap();
+        let unit = job.systemd(Put::Printed).unwrap();
         let service = &unit.files[0].1;
         // The prompt stays one word on one line, whatever it holds.
         assert!(service.ends_with(
@@ -196,7 +221,7 @@ mod tests {
              \"a \\\"b\\\" \\\\ $$HOME %%h\\n[Service]\\nExecStart=/bin/x </string>&\"\n"
         ));
         assert!(unit.files[1].1.contains("OnCalendar=*-*-* 09:05:00"));
-        let plist = job.launchd(Path::new("/home/u"), None).unwrap();
+        let plist = job.launchd(Path::new("/home/u"), Put::Printed).unwrap();
         let plist = &plist.files[0].1;
         assert!(plist.contains("ExecStart=/bin/x &lt;/string&gt;&amp;</string>"));
         assert_eq!(plist.matches("</string>").count(), 8);
@@ -207,20 +232,49 @@ mod tests {
             arguments: &other,
             ..job
         };
-        assert_ne!(other.systemd(None).unwrap().files[0].0, unit.files[0].0);
+        assert_ne!(
+            other.systemd(Put::Printed).unwrap().files[0].0,
+            unit.files[0].0
+        );
         for folder in ["/a\nExecStart=x", "/a\\"] {
             assert!(
                 Job {
                     folder,
                     ..job_of(&arguments)
                 }
-                .systemd(None)
+                .systemd(Put::Printed)
                 .is_err()
             );
         }
         let control = ["-p".to_owned(), "\u{1b}".to_owned()];
-        assert!(job_of(&control).systemd(None).is_err());
-        assert!(job_of(&control).launchd(Path::new("/h"), None).is_err());
+        assert!(job_of(&control).systemd(Put::Printed).is_err());
+        let launchd = job_of(&control).launchd(Path::new("/h"), Put::Printed);
+        assert!(launchd.is_err());
+    }
+
+    #[test]
+    fn cp10_scheduled_run_writes_the_answer_and_piecrust_into_one_log() {
+        let arguments = ["-p".to_owned(), "x".to_owned()];
+        let job = job_of(&arguments);
+        let written = job.launchd(Path::new("/h"), Put::Printed).unwrap();
+        let (file, plist) = &written.files[0];
+        let name = file.strip_suffix(".plist").unwrap();
+        for (key, log) in [
+            ("StandardOutPath", ".log"),
+            ("StandardErrorPath", ".err.log"),
+        ] {
+            // Joined as the product joins: this test runs on Windows too.
+            let file = Path::new("/h")
+                .join("Library/Logs")
+                .join(format!("{name}{log}"));
+            let entry = format!("<key>{key}</key><string>{}</string>", file.display());
+            assert!(plist.contains(&entry), "{plist}");
+            assert!(
+                written.how.contains(&format!("{name}{log}")),
+                "{}",
+                written.how
+            );
+        }
     }
 
     fn job_of(arguments: &[String]) -> Job<'_> {

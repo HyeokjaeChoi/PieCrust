@@ -84,10 +84,10 @@ piecrust -p "테스트를 돌리고 실패를 고쳐 줘"           # 답만 출
 git log -3 | piecrust -p                              # 글을 표준 입력에서 읽는다
 piecrust -p "이어서 해" --continue --timeout 10m --max-cost 1
 piecrust -p "…" --json                                # 한 줄에 사건 하나
-piecrust -p "어제 바뀐 것을 요약해" --at 09:00 --out .  # 예약 파일을 쓰고 켜고 끄는 법을 알려 준다
+piecrust -p "어제 바뀐 것을 요약해" --at 09:00         # 예약 파일을 출력하고 켜고 끄는 법을 알려 준다
 ```
 
-지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. 정책이 이미 허락하는 일은 된다. 계획 모드인 세션을 이어서 하면 계획 모드가 그대로이고 답으로 계획이 나온다. 끄는 것은 화면에서 한다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도, 130/143 Ctrl+C나 TERM이다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
+지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. 정책이 이미 허락하는 일은 된다. 계획 모드인 세션을 이어서 하면 계획 모드가 그대로이고 답으로 계획이 나온다. 끄는 것은 화면에서 한다. **pipe와 파일에서는 답이 모델이 쓴 그대로다.** 제어 문자도 남으니 `| cat`이나 `| tee`로 terminal에 잇거나 log를 그대로 열 때는 모델의 글임을 알고 본다. PieCrust의 줄은 stderr에 있다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도, 130/143 Ctrl+C나 TERM이다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
 
 `--json`의 줄은 `type`으로 가른다. 글의 제어 문자는 언제나 지운다. 첫 줄의 `format`이 1인 동안 아래 필드는 없어지거나 뜻이 바뀌지 않고, 새 `type`과 필드는 더해질 수 있다.
 
@@ -97,10 +97,13 @@ piecrust -p "어제 바뀐 것을 요약해" --at 09:00 --out .  # 예약 파일
 | `text` | `text` (모델의 답 한 덩어리) |
 | `tool`, `tool_end` | `id`, `name`, `input` / `id`, `failed`, `output` |
 | `refused` | `kind` (`push`, `host`, `command`), `what` |
-| `notice`, `problem` | `text` (PieCrust의 말 / 잘못된 것) |
+| `notice`, `problem` | `text` (PieCrust의 말 / 잘못된 것. 안에서 온 이름과 글은 따옴표 안에 한 줄로 든다) |
+| `inside` | `from` (`stderr`, `error`), `text` (샌드박스 안 pi의 오류 출력과 오류를 그대로) |
 | `end` | `status` (`done`, `failed`, `refused`, `limit`, `interrupted`), `reason`, `answer`, `refused`, `cost_usd`, `session` |
 
-예약은 `--at 09:00`(매일)이나 `--every 2h`다. macOS는 launchd plist, Linux는 systemd user timer를 출력하고 아무것도 설치하지 않는다. `--timeout`이 없으면 1시간을 적는다. 지금 셸의 `PATH`를 함께 적어 node를 찾게 한다. 글은 그 파일과 프로세스의 인수에 그대로 보인다.
+`text`, `tool`, `tool_end`, `inside`, `end`의 긴 글은 1 MiB에서 잘리고, 그러면 그 줄의 `dropped`에 뺀 byte 수가 있다. 앞 판과 다른 점: pi의 오류 출력과 오류는 `problem`이 아니라 `inside`로 온다. 릴리스하기 전에 바꿨으므로 `format`은 1이다.
+
+예약은 `--at 09:00`(매일)이나 `--every 2h`다. macOS는 launchd plist, Linux는 systemd user timer를 출력하고 아무것도 설치하지 않는다. `--timeout`이 없으면 1시간을 적는다. 지금 셸의 `PATH`를 함께 적어 node를 찾게 한다. 예약 파일은 작업 폴더, PieCrust의 폴더, 정책이 샌드박스에서 쓰게 하는 폴더에는 쓰지 않는다. 안에서 바꾼 파일을 켜면 샌드박스 밖에서 돌기 때문이다. `--out ~/Library/LaunchAgents`(Linux는 `~/.config/systemd/user`)로 바로 넣거나 그 밖의 폴더를 고른다. launchd의 답과 PieCrust의 줄은 `~/Library/Logs`의 `<이름>.log`와 `<이름>.err.log`에 따로 쌓인다. 글은 그 파일과 프로세스의 인수에 그대로 보인다.
 
 ## 앱으로 쓰기 (macOS)
 

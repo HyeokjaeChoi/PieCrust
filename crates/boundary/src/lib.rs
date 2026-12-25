@@ -153,7 +153,7 @@ pub use unsupported::{
 };
 
 /// The name of the policy file in [`Start::state_dir`].
-pub const POLICY_FILE: &str = "policy.toml";
+pub use piecrust_protocol::POLICY_FILE;
 
 /// Asked once, on a thread of its own, and only when nothing else speaks against the session: the
 /// system may ask the user.
