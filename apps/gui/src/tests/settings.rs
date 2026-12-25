@@ -227,3 +227,27 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     ui.click("button", "진단 열기");
     assert_eq!(ui.sent(), asks);
 }
+
+#[test]
+fn cp12_gui_keys_of_the_help_are_drawn_past_its_card() {
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.choose("도움말과 단축키");
+        let elements = ui.window.elements();
+        let card = elements.iter().find(|element| element.role == "dialog");
+        let [_, top, _, height] = card.unwrap().rect;
+        let last = elements.iter().find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace('\u{2060}', "")
+                .starts_with("작업 중에 창을 닫으면")
+        });
+        let [_, y, _, h] = last.unwrap().visible;
+        assert!(h <= 0.0 || y >= top && y + h <= top + height, "{size:?}");
+        // What is out of sight can be scrolled to.
+        assert!(
+            elements
+                .iter()
+                .any(|element| element.scroll_axes[1] && element.path.contains("shortcuts"))
+        );
+    }
+}
