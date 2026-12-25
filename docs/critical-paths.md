@@ -984,7 +984,6 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-11 | `cp11_detached_ui_answers` | all |
 | CP-11 | `cp11_second_answer_changes_the_outcome` | all |
 | CP-11 | `cp11_two_processes_have_the_journal_of_one_session_open` | all |
-| CP-11 | `cp11_dropped_journal_is_free_while_its_file_is_still_held` | all |
 | CP-13 | `cp13_question_does_not_say_that_nobody_answered_the_one_before` | all |
 | CP-13 | `cp13_question_takes_an_approval_too_early` | all |
 | CP-02 | `cp02_failed_write_is_reported_as_written_or_ruins_the_journal` | macos |
@@ -1662,3 +1661,4 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-10 | `cp10_words_from_inside_stand_as_words_of_piecrust` | all |
 | CP-10 | `cp10_scheduled_run_writes_the_answer_and_piecrust_into_one_log` | all |
 | CP-12 | `cp12_long_answer_is_cut_without_a_word` | all |
+| CP-12 | `cp12_gui_keys_of_the_help_are_drawn_past_its_card` | all |
