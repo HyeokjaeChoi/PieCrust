@@ -85,6 +85,7 @@ module spending {
     | LimitSet({ limit: Limit, works: bool })
     | Spoke
     | Stopped(int)          // the last request that was sent
+    | Closed(bool)          // the session ends by itself and writes once more, if the disk takes it
 
   type Effect =
     | Send
@@ -188,6 +189,7 @@ module spending {
     | LimitSet(s) => ignore({ ...beginAnew(l), limit: s.limit, damaged: false }).save(s.works)
     | Spoke => ignore(beginAnew(l))
     | Stopped(last) => ignore({ ...l, stopped: last })
+    | Closed(works) => ignore(l).save(works)
   }
 
   pure val NOTHING: Kept = { limit: NoLimit, spent: 0, uncounted: 0, guessed: 0, cuts: 0 }
@@ -358,6 +360,7 @@ module spending {
       | LimitSet(s) => s.works
       | Spoke => true
       | Stopped(_) => true
+      | Closed(it) => it
     }
     val tried = writtenIn(d.effects)
     val found = tried.filter(_ => works and not(late))
@@ -368,6 +371,7 @@ module spending {
       | LimitSet(s) => { ...noteUser(watch), limit: s.limit, damaged: false }.noteNews(d.effects)
       | Spoke => noteUser(watch).noteNews(d.effects)
       | Stopped(_) => { ...watch, mayBeCut: watch.running.keys() }
+      | Closed(_) => watch
     }
     all {
       not(watch.dying),
@@ -422,6 +426,10 @@ module spending {
   }
   action speak: bool = deliver(0, Spoke, false)
   action stop: bool = all { watch.running != Map(), deliver(0, Stopped(watch.sent), false) }
+  action close(disks: Set[bool]): bool = {
+    nondet works = disks.oneOf()
+    all { watch.running == Map(), deliver(0, Closed(works), false) }
+  }
 
   /// The process is killed. What ran may cost all that was held for it. From then on the numbers
   /// of the record count. The file may be damaged too.
@@ -472,6 +480,7 @@ module spending {
     setLimit(limits, ANY, ANY),
     speak,
     stop,
+    close(ANY),
     crashAndRestart(ANY),
   }
 

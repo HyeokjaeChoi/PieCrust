@@ -23,7 +23,7 @@ module spending_replay {
     ended(watch.running.keys(), Set(Cut(1)), WORKS, NEVER),
     ended(watch.running.keys(), ENDS, ANY, ANY),
     setLimit(limits, WORKS, NEVER), setLimit(limits, ANY, ANY),
-    speak, stop,
+    speak, stop, close(ANY),
     crashAndRestart(NEVER), crashAndRestart(ANY),
   }
   pure val NEVER: Set[bool] = Set(false)
@@ -80,6 +80,7 @@ module spending_replay {
     .then(crashAndRestart(NEVER)).expect(ledger.spent == 3 and ledger.limit == UpTo(5))
     .then(send(LARGE)).expect(refuses(LARGE, OverLimit))
 
+  /// This specification found that the code counted nothing here.
   run requestWithoutAPriceCountsAfterACrashTest = init
     .then(send(made(1)))
     .then(crashAndRestart(NEVER)).expect(ledger.uncounted == 1)
@@ -96,11 +97,20 @@ module spending_replay {
     .then(send(SMALL)).expect(says(Send) and not(ledger.unkept))
     .then(ended(Set(1), Set(Unsaid), FULL, NEVER)).expect(ledger.unkept)
 
+  /// This specification found that the code forgot here that a request waits.
+  run fullDiskEndsNoWaitTest = limited(5)
+    .then(send(LARGE))
+    .then(send(LARGE)).expect(refuses(LARGE, Busy))
+    .then(finish(1, Counted(1)))
+    .then(arrives(Set(LARGE), FULL)).expect(refuses(LARGE, NotKept) and ledger.busy == 3)
+    .then(send(LARGE)).expect(says(Send) and ledger.busy == 0)
+
   run damagedRecordWaitsForTheUserTest = limited(5)
     .then(crashAndRestart(Set(true))).expect(ledger.damaged)
     .then(send(SMALL)).expect(refuses(SMALL, Damaged) and tells(SMALL, Damaged))
     .then(speak)
     .then(send(SMALL)).expect(refuses(SMALL, Damaged) and tells(SMALL, Damaged))
+    .then(close(WORKS)).expect(disk == Unreadable)
     .then(crashAndRestart(NEVER)).expect(ledger.damaged)
     .then(setLimit(Set(NoLimit), WORKS, NEVER)).expect(not(ledger.damaged))
     .then(send(SMALL)).expect(says(Send))

@@ -96,7 +96,7 @@ function spendingInput({ tag, value }) {
   if (tag === 'Boot') return 'boot';
   if (tag === 'CrashLeaving') return `crash ${value.tag === 'Unreadable' ? 'unreadable' : keptText(value.value)}`;
   const { id, event } = value;
-  const disk = event.value.works ? 'works' : 'full';
+  const disk = event.value.works ?? event.value ? 'works' : 'full';
   switch (event.tag) {
     case 'Arrived':
       return ['arrived', num(id), modelText(event.value.ask.model), num(event.value.ask.needs), disk].join(' ');
@@ -111,6 +111,8 @@ function spendingInput({ tag, value }) {
       return 'spoke';
     case 'Stopped':
       return 'stopped';
+    case 'Closed':
+      return ['closed', disk].join(' ');
     default:
       throw new Error(`unknown event ${event.tag}`);
   }
