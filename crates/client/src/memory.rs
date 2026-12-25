@@ -5,7 +5,8 @@
 //! make one up. It is shown as the literal characters that would be kept, and only the user keeps
 //! it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::time::Duration;
 
 use piecrust_core::{Item, Session, Source, Sourced, Text, ToolState};
@@ -27,6 +28,10 @@ pub const WARNING: &str = "저장하면 다음에 여는 세션부터 이 폴더
     넣지 마세요. 모델 제공자에게 전달됩니다.";
 /// After a note was forgotten.
 pub const FORGOTTEN: &str = "지운 글은 지금 열려 있는 세션과 제안한 대화에는 남아 있습니다.";
+/// Above the kept notes: where the list comes from is not where its words come from.
+pub const KEPT_ARE: &str = "목록은 샌드박스 밖에서 읽었고, 글은 에이전트가 쓴 것입니다.";
+/// Until all of a proposal has been on the screen.
+pub const UNREAD: &str = "끝까지 읽어야 저장할 수 있습니다";
 /// In place of the title of a session that is no longer in the list.
 pub const DELETED_SESSION: &str = "지워진 세션";
 
@@ -50,8 +55,13 @@ impl Sourced for Proposals {
     const SOURCE: Source = Source::Inside;
 }
 
-/// What this session proposes, each text once.
-pub fn proposals(session: &Session, memory: &Memory) -> Proposals {
+/// What stands below the proposals if there are more.
+pub fn waiting(more: usize) -> String {
+    format!("{more}개가 더 있습니다. 앞의 것을 저장하거나 치우면 보입니다")
+}
+
+/// What this session proposes, each text once, without what the user has put away.
+pub fn proposals(session: &Session, memory: &Memory, put_away: &BTreeSet<String>) -> Proposals {
     let mut found = Proposals::default();
     let mut seen = BTreeSet::new();
     let mut open = 0;
@@ -68,9 +78,13 @@ pub fn proposals(session: &Session, memory: &Memory) -> Proposals {
         let Some(text) = input.get("text").and_then(serde_json::Value::as_str) else {
             continue;
         };
-        // What the JSON escaped is made safe to draw only now.
-        let text = Text::new(text);
-        if text.as_str().trim().is_empty() || !seen.insert(text.as_str().to_owned()) {
+        // What the JSON escaped is made safe to draw only now. What is around it cannot be seen,
+        // so it goes: what is shown is what is kept.
+        let text = Text::new(Text::new(text).as_str().trim());
+        if text.as_str().is_empty()
+            || put_away.contains(text.as_str())
+            || !seen.insert(text.as_str().to_owned())
+        {
             continue;
         }
         // Once the list is full, all that follows waits, so that nothing comes in between.
@@ -85,17 +99,24 @@ pub fn proposals(session: &Session, memory: &Memory) -> Proposals {
     found
 }
 
+/// How much of a proposal has been on the screen, from its start and without a gap.
+#[derive(Debug, Default)]
+struct Read {
+    layout: [usize; 2],
+    reached: usize,
+    whole: bool,
+}
+
 /// Follows what is on the screen of the notes, so that a press never means something else than
 /// what the user saw: nothing is taken just after the list has moved, and no note is kept before
-/// its end was on the screen.
+/// all of it was on the screen.
 #[derive(Debug, Default)]
 pub struct Steady {
     /// Since when nothing has moved. `None` while nothing is on the screen.
     since: Option<Duration>,
     kept: Vec<Text>,
     proposed: Vec<Text>,
-    /// Proposals whose last line has been on the screen.
-    read: BTreeSet<String>,
+    read: BTreeMap<String, Read>,
 }
 
 impl Steady {
@@ -120,11 +141,32 @@ impl Steady {
         self.since = None;
     }
 
-    /// The last line of this proposal is on the screen.
-    pub fn seen(&mut self, text: &str) {
-        if !self.read.contains(text) {
-            self.read.insert(text.to_owned());
+    /// This part of a proposal is on the screen, measured from its start in units of the UI's
+    /// own. `layout` is its whole length in them, and whatever else decides what a unit holds,
+    /// such as a width that it is wrapped at: after another layout it is read from its start
+    /// again. One more or less is rounding. Gives whether all of it has been seen only now.
+    pub fn seen(&mut self, text: &str, part: Range<usize>, layout: [usize; 2]) -> bool {
+        if !self.read.contains_key(text) {
+            self.read.insert(text.to_owned(), Read::default());
         }
+        let Some(read) = self.read.get_mut(text).filter(|read| !read.whole) else {
+            return false;
+        };
+        let other = |(before, now): (&usize, &usize)| before.abs_diff(*now) > 1;
+        if read.layout.iter().zip(&layout).any(other) {
+            read.reached = 0;
+        }
+        read.layout = layout;
+        if part.start <= read.reached {
+            read.reached = read.reached.max(part.end);
+        }
+        read.whole = read.reached >= layout[0];
+        read.whole
+    }
+
+    /// Whether all of this proposal has been on the screen.
+    pub fn read(&self, text: &str) -> bool {
+        self.read.get(text).is_some_and(|read| read.whole)
     }
 
     /// When a button counts. Draw a frame then.
@@ -139,7 +181,7 @@ impl Steady {
 
     /// Whether this proposal may be kept now.
     pub fn keeps(&self, now: Duration, text: &str) -> Yes {
-        if !self.read.contains(text) {
+        if !self.read(text) {
             Yes::Unread
         } else if !self.still(now) {
             Yes::TooEarly
@@ -239,11 +281,15 @@ mod tests {
         // Escaped in the JSON, so the transcript did not see them.
         let hidden = r#"{"text":"a\u200bb\u202ec\tend"}"#;
         let session = calls(&[(TOOL, hidden, Some(false))]);
-        let shown = proposals(&session, &Memory::default()).shown;
+        let shown = proposals(&session, &Memory::default(), &BTreeSet::new()).shown;
         let text = &shown.first().unwrap().text;
         assert_eq!(text.as_str(), "a\u{fffd}b\u{fffd}c    end");
         // What goes out to be kept is drawn the same once more.
         assert_eq!(&Text::new(text.as_str()), text);
+        // What has nothing to draw around it is not kept either.
+        let session = calls(&[(TOOL, r#"{"text":"  ok \n\n"}"#, Some(false))]);
+        let shown = proposals(&session, &Memory::default(), &BTreeSet::new()).shown;
+        assert_eq!(shown.first().unwrap().text.as_str(), "ok");
     }
 
     #[test]
@@ -258,7 +304,7 @@ mod tests {
             (TOOL, r#"{"text":"  "}"#, Some(false)),
         ]);
         assert_eq!(
-            proposals(&session, &Memory::default()),
+            proposals(&session, &Memory::default(), &BTreeSet::new()),
             Proposals::default()
         );
     }
@@ -269,11 +315,11 @@ mod tests {
         let mut many: Vec<&str> = many.iter().map(String::as_str).collect();
         many.push("note 0");
         let session = proposed(&many);
-        let before = proposals(&session, &Memory::default());
+        let before = proposals(&session, &Memory::default(), &BTreeSet::new());
         assert_eq!(before.shown.len(), SHOWN);
         assert_eq!(before.more, 5);
         // A kept one stays where it is, and the next comes in at the end.
-        let after = proposals(&session, &kept(&["note 3"]));
+        let after = proposals(&session, &kept(&["note 3"]), &BTreeSet::new());
         assert_eq!(after.shown.len(), SHOWN + 1);
         assert_eq!(after.more, 4);
         assert_eq!(after.shown.get(3).map(|p| p.kept), Some(true));
@@ -288,36 +334,73 @@ mod tests {
     }
 
     #[test]
-    fn cp17_proposal_is_kept_before_its_end_was_on_the_screen() {
+    fn cp17_proposal_is_kept_before_all_of_it_was_on_the_screen() {
         let session = proposed(&["long"]);
         let memory = Memory::default();
         let mut steady = Steady::default();
-        steady.look(Duration::ZERO, &memory, &proposals(&session, &memory));
-        assert_eq!(steady.keeps(10 * HOLD, "long"), Yes::Unread);
-        steady.seen("long");
+        let shown = proposals(&session, &memory, &BTreeSet::new());
+        steady.look(Duration::ZERO, &memory, &shown);
+        let unread = |steady: &Steady| steady.keeps(10 * HOLD, "long") == Yes::Unread;
+        assert!(unread(&steady));
+        // Its end, and then its start: the middle was nowhere.
+        assert!(!steady.seen("long", 60..100, [100, 0]));
+        assert!(!steady.seen("long", 0..40, [100, 0]));
+        assert!(unread(&steady));
+        // What goes on from where it was seen counts, one row or one point at a time.
+        assert!(!steady.seen("long", 40..59, [100, 0]));
+        assert!(!steady.seen("long", 59..99, [100, 0]));
+        assert!(steady.seen("long", 70..100, [100, 0]));
         assert_eq!(steady.keeps(HOLD / 2, "long"), Yes::TooEarly);
         assert_eq!(steady.keeps(HOLD, "long"), Yes::Counts);
+        // Once read it stays read, whatever the layout does.
+        assert!(!steady.seen("long", 0..1, [500, 0]) && steady.read("long"));
+        // Before that, another layout starts over, and a point of rounding does not.
+        assert!(!steady.seen("other", 0..50, [100, 300]));
+        assert!(!steady.seen("other", 50..60, [101, 300]));
+        assert!(!steady.seen("other", 60..100, [120, 250]));
+        assert!(!steady.read("other"));
+        assert!(steady.seen("other", 0..120, [120, 250]));
+    }
+
+    #[test]
+    fn cp17_proposals_put_away_block_the_later_ones() {
+        let many: Vec<String> = (0..22).map(|at| format!("note {at}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let session = proposed(&many);
+        let put_away = BTreeSet::from(["note 0".to_owned()]);
+        let found = proposals(&session, &Memory::default(), &put_away);
+        assert_eq!(texts(&found).first(), Some(&("note 1", false)));
+        assert_eq!(texts(&found).last(), Some(&("note 20", false)));
+        assert_eq!(found.more, 1);
     }
 
     #[test]
     fn cp17_press_after_the_list_moved_counts() {
         let memory = Memory::default();
-        let one = proposals(&proposed(&["a"]), &memory);
+        let one = proposals(&proposed(&["a"]), &memory, &BTreeSet::new());
         let mut steady = Steady::default();
         assert!(!steady.still(10 * HOLD), "nothing is on the screen");
         steady.look(Duration::ZERO, &memory, &one);
         assert!(steady.still(HOLD));
         // A new one below moves nothing.
-        let two = proposals(&proposed(&["a", "b"]), &memory);
+        let two = proposals(&proposed(&["a", "b"]), &memory, &BTreeSet::new());
         steady.look(HOLD, &memory, &two);
         assert!(steady.still(HOLD));
         // A note that is kept or forgotten moves what is under it.
         let memory = kept(&["a"]);
-        steady.look(HOLD, &memory, &proposals(&proposed(&["a", "b"]), &memory));
+        steady.look(
+            HOLD,
+            &memory,
+            &proposals(&proposed(&["a", "b"]), &memory, &BTreeSet::new()),
+        );
         assert!(!steady.still(HOLD) && steady.still(2 * HOLD));
         // So does a proposal that goes, as the oldest items of a long conversation do.
         let memory = kept(&["a"]);
-        steady.look(3 * HOLD, &memory, &proposals(&proposed(&["b"]), &memory));
+        steady.look(
+            3 * HOLD,
+            &memory,
+            &proposals(&proposed(&["b"]), &memory, &BTreeSet::new()),
+        );
         assert!(!steady.still(3 * HOLD));
         steady.away();
         assert!(!steady.still(9 * HOLD));

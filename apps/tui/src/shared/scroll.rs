@@ -39,6 +39,22 @@ impl Scroll {
         (self.top < self.last()).then(|| keys::DOWN.to("아래로"))
     }
 
+    /// One row toward the rest of what spans these rows, if part of it is in sight and the rest
+    /// is off the screen on that side.
+    pub(crate) fn toward(&mut self, up: bool, (head, tail): (usize, usize)) -> bool {
+        let bottom = self.top + self.height;
+        let more = head < bottom && tail >= self.top && self.height > 0;
+        let more = more && if up { head < self.top } else { tail >= bottom };
+        if more {
+            self.top = if up {
+                self.top - 1
+            } else {
+                (self.top + 1).min(self.last())
+            };
+        }
+        more
+    }
+
     pub(crate) fn key(&mut self, key: &KeyEvent) -> Reply {
         let page = self.height.saturating_sub(1).max(1);
         let top = if keys::UP.is(key) {

@@ -2,14 +2,15 @@
 //! They are the second tab of the panel of the instructions.
 //!
 //! Every text is drawn as the characters that would be kept, never as Markdown. The button that
-//! keeps one stands below it, so that its end was on the screen, and no button counts just after
-//! the list has moved. A proposal that is kept stays where it is.
+//! keeps one counts once all of its text has been in the body of the panel, and no button counts
+//! just after the list has moved. A proposal that is kept stays where it is.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use piecrust_client::memory::{self, Memory, Note, Proposal, Proposals, Remember, Steady};
-use piecrust_client::{Ask, SessionId};
-use piecrust_core::{Session, Source, Sourced, Text};
+use piecrust_client::{Ask, SessionId, Yes};
+use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
@@ -36,6 +37,11 @@ pub(crate) struct Page {
     forgets: bool,
     forgot: bool,
     steady: Steady,
+    /// The proposals that the user has put away.
+    put_away: BTreeSet<String>,
+    /// Where the body of the panel and the text of each proposal are, as last laid out.
+    body: [f32; 4],
+    boxes: BTreeMap<String, [f32; 4]>,
     /// The time of the window at its last turn, and whether the buttons counted then.
     now: Duration,
     open: bool,
@@ -59,15 +65,46 @@ impl Page {
         self.found.as_ref().and_then(|found| found.as_ref().ok())
     }
 
-    /// Runs with every turn of the window. Returns whether the buttons are another way now.
-    pub(crate) fn tick(&mut self, now: f64, visible: bool, session: &Session, tx: &mut Tx) -> bool {
+    pub(crate) fn body_at(&mut self, rect: [f32; 4]) {
+        self.body = rect;
+    }
+
+    /// Runs with every turn of the window. `built` is whether the notes are in the window at all,
+    /// `covered` whether something stands over them. Returns whether the buttons are another way
+    /// now.
+    pub(crate) fn tick(
+        &mut self,
+        now: f64,
+        built: bool,
+        covered: bool,
+        session: &Session,
+        tx: &mut Tx,
+    ) -> bool {
         self.now = Duration::try_from_secs_f64(now).unwrap_or_default();
-        if visible {
+        let mut read = false;
+        if !built {
+            self.boxes.clear();
+        }
+        if built && !covered {
             let nothing = Memory::default();
             let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
             let memory = found.unwrap_or(&nothing);
-            let proposals = memory::proposals(session, memory);
+            let proposals = memory::proposals(session, memory, &self.put_away);
             self.steady.look(self.now, memory, &proposals);
+            for proposal in &proposals.shown {
+                let text = proposal.text.as_str();
+                let Some(&[_, y, width, height]) = self.boxes.get(text) else {
+                    continue;
+                };
+                // The part of its box that is within the body, measured from the top of the box.
+                let [_, top, _, tall] = self.body;
+                let (from, to) = ((top - y).max(0.0), (top + tall - y).min(height));
+                if to > from {
+                    let part = from as usize..to.ceil() as usize;
+                    let layout = [height as usize, width as usize];
+                    read |= self.steady.seen(text, part, layout);
+                }
+            }
         } else {
             self.steady.away();
         }
@@ -75,12 +112,16 @@ impl Page {
             tx.wake_at(at.as_secs_f64() + AFTER);
         }
         let open = self.steady.still(self.now);
-        std::mem::replace(&mut self.open, open) != open
+        std::mem::replace(&mut self.open, open) != open || read
     }
 
     /// What a button does, unless the list has just moved under it.
     fn pressed(&mut self, asked: Remember) -> Option<Request> {
-        if !self.steady.still(self.now) {
+        let counts = match &asked {
+            Remember::Keep(text) => self.steady.keeps(self.now, text) == Yes::Counts,
+            _ => self.steady.still(self.now),
+        };
+        if !counts {
             return None;
         }
         // The line above the list goes now, so the list moves up before any answer.
@@ -91,6 +132,13 @@ impl Page {
         self.forgot = false;
         self.forgets = matches!(asked, Remember::Forget(_) | Remember::ForgetFrom(_));
         Some(Request::Look(Ask::Memory(asked)))
+    }
+
+    /// Takes a proposal out of the way, unless the list has just moved under the button.
+    fn put_away(&mut self, text: &str) {
+        if self.steady.still(self.now) {
+            self.put_away.insert(text.to_owned());
+        }
     }
 }
 
@@ -131,7 +179,7 @@ pub(crate) fn view<S: 'static>(
         content.push(paragraph(memory::FORGOTTEN, theme::NOTE, k.c.text_base));
     }
 
-    let mut saved = section("저장한 기억", Memory::SOURCE, k);
+    let mut saved = section("저장한 기억", memory::KEPT_ARE, k);
     match &page.found {
         None => saved = saved.child(meanwhile(note("기억을 읽는 중입니다"))),
         Some(Err(why)) => {
@@ -153,8 +201,10 @@ pub(crate) fn view<S: 'static>(
     content.push(saved);
 
     let nothing = Memory::default();
-    let proposals = memory::proposals(session, page.memory().unwrap_or(&nothing));
-    let mut proposed = section("이번 세션의 제안", Proposals::SOURCE, k).child(paragraph(
+    let notes = page.memory().unwrap_or(&nothing);
+    let proposals = memory::proposals(session, notes, &page.put_away);
+    let from = Proposals::SOURCE.words();
+    let mut proposed = section("이번 세션의 제안", from, k).child(paragraph(
         memory::WARNING,
         theme::NOTE,
         k.c.warning.fg,
@@ -164,19 +214,19 @@ pub(crate) fn view<S: 'static>(
     }
     let open = page.open;
     let each = proposals.shown.iter();
-    proposed = proposed.children(each.map(|proposal| offered(proposal, open, k, port)));
+    proposed = proposed.children(each.map(|proposal| {
+        let read = page.steady.read(proposal.text.as_str());
+        offered(proposal, open, read, k, port)
+    }));
     if proposals.more > 0 {
-        let more = format!(
-            "{}개가 더 있습니다. 앞의 것을 저장하면 보입니다",
-            proposals.more
-        );
+        let more = memory::waiting(proposals.more);
         proposed = proposed.child(paragraph(more, theme::SMALL_NOTE, k.c.text_muted));
     }
     content.push(proposed);
     content
 }
 
-fn section(title: &'static str, source: Source, k: &Kit) -> El {
+fn section(title: &'static str, from: &'static str, k: &Kit) -> El {
     let title_line = tag(title, theme::UI_STRONG, k.c.text_base)
         .role("heading")
         .level(2);
@@ -188,7 +238,7 @@ fn section(title: &'static str, source: Source, k: &Kit) -> El {
         // What is kept or proposed is a thing of several lines.
         .gap(S4)
         .child(col().w_full().gap(S1).child(title_line).child(paragraph(
-            source.words(),
+            from,
             theme::SMALL_NOTE,
             k.c.text_muted,
         )))
@@ -242,23 +292,39 @@ fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, 
         .child(row().w_full().child(from))
 }
 
-fn offered<S: 'static>(proposal: &Proposal, open: bool, k: &Kit, port: Port<S, Page>) -> El {
-    // The button stands below the text, so that the end of the text was on the screen.
+fn offered<S: 'static>(
+    proposal: &Proposal,
+    open: bool,
+    read: bool,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
     let below = if proposal.kept {
         tag("저장됨", theme::SMALL, k.c.success.fg)
     } else {
         let name = format!("저장: {}", first_line(&proposal.text));
         let keep = Remember::Keep(proposal.text.as_str().to_owned());
         button("저장", k)
-            .aria_disabled(!open)
+            .aria_disabled(!(open && read))
             .on_press(press(keep, port))
             .build(k)
             .label(name)
+    };
+    let name = format!("치우기: {}", first_line(&proposal.text));
+    let text = proposal.text.as_str().to_owned();
+    let away = quiet(k, name, "치우기".to_owned())
+        .on_press(move |state: &mut S, _: &mut Tx| (port.get_mut)(state).put_away(&text));
+    let unread = (!proposal.kept && !read)
+        .then(|| paragraph(memory::UNREAD, theme::SMALL_NOTE, k.c.text_muted));
+    let text = proposal.text.as_str().to_owned();
+    let placed = move |state: &mut S, rect| {
+        (port.get_mut)(state).boxes.insert(text.clone(), rect);
     };
     col()
         .key(format!("proposed {}", proposal.text.as_str()))
         .w_full()
         .gap(S1)
-        .child(exact(&proposal.text, k))
-        .child(row().w_full().child(below))
+        .child(exact(&proposal.text, k).on_layout(placed))
+        .child(row().w_full().gap(S2).center_y().child(below).child(away))
+        .children(unread)
 }
