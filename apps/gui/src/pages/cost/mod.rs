@@ -45,9 +45,12 @@ pub(crate) fn view<S: 'static>(
     let problem = cost
         .problem()
         .map(|words| paragraph(words, theme::NOTE, k.fg.warning));
-    let lines = cost.lines().into_iter();
-    let so_far =
-        section("지금까지", k).children(lines.map(|line| paragraph(line, theme::UI, k.fg.neutral)));
+    let mut lines = cost.lines().into_iter();
+    // The first line is what was spent.
+    let spent = lines.next();
+    let so_far = section("지금까지", k)
+        .children(spent.map(|line| paragraph(line, theme::PANEL_TITLE, k.fg.neutral)))
+        .children(lines.map(|line| paragraph(line, theme::NOTE, k.fg.muted)));
     let groups = cost.groups().map(|part| group(part, k, port.ask));
     let body = col()
         .key(BODY)

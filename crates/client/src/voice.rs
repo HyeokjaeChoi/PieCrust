@@ -53,14 +53,13 @@ pub enum Engine {
 
 impl Engine {
     /// The helper beside this program on macOS. Elsewhere what `voice.json` in PieCrust's own
-    /// folder names, where no sandbox may write. `Err` says how to set it up.
+    /// folder names, where no sandbox may write. `Err` says why there is none, or how to set it up.
     pub fn find(home: &Path) -> Result<Self, String> {
         if cfg!(target_os = "macos") {
             let own = std::env::current_exe().and_then(std::fs::canonicalize);
-            own.ok().and_then(|own| Self::app(&own)).ok_or_else(|| {
-                "음성 입력 프로그램이 없습니다. macOS 26 이상에서 scripts/build-voice.sh로 만듭니다"
-                    .to_owned()
-            })
+            own.ok()
+                .and_then(|own| Self::app(&own))
+                .ok_or_else(|| "이 빌드에는 음성 입력이 없습니다".to_owned())
         } else if cfg!(unix) {
             Self::whisper(&Places::new(home).kept().join("voice.json"))
         } else {

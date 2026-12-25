@@ -96,7 +96,7 @@ impl Scratch {
             .create(under)
             // Not recursive: a folder that is already there is somebody else's.
             .and_then(|()| builder.recursive(false).create(&folder))
-            .map_err(|error| failed(format!("{}: {error}", folder.display())))?;
+            .map_err(|error| not_started(&folder, &error))?;
         // Before anything is in it. Where the disk has no locks, nothing is removed either.
         let lock = File::open(&folder).ok();
         if let Some(lock) = &lock {
@@ -162,6 +162,14 @@ impl Drop for Running {
     }
 }
 
+/// The user reads this, so only the last name of the path is in it.
+fn not_started(path: &Path, error: &io::Error) -> End {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    failed(format!(
+        "받아쓰기 프로그램을 시작하지 못했습니다 ({name}: {error})"
+    ))
+}
+
 /// Starts a program of the user's, and reads up to `most` bytes of what it writes.
 #[expect(
     clippy::disallowed_methods,
@@ -184,7 +192,7 @@ fn start(program: &Path, args: &[&str], most: u64) -> Result<(Running, Receiver<
     }
     let mut child = command
         .spawn()
-        .map_err(|error| failed(format!("{}: {error}", program.display())))?;
+        .map_err(|error| not_started(program, &error))?;
     let stdout = child.stdout.take();
     let (send, read) = sync_channel(1);
     thread::spawn(move || {
