@@ -1,12 +1,12 @@
-# M7 설계: 기억, MCP, 되돌리기, 터미널, 서브에이전트
+# M7 설계: 기억, MCP, 되돌리기, 터미널, 서브에이전트, 훅과 플러그인
 
 [마스터플랜](master-plan.md) 8.10의 기능 가운데 신뢰 경계를 건드리는 것들의 설계다. 오래 갈 결정은 ADR에 있고 여기에는 만들 때 필요한 나머지를 적는다. 다 만든 절은 지운다.
 
 - 여기 적은 CP와 테스트 이름은 **계획**이다. `critical-paths.md`에는 그것을 만드는 PR이 더한다(소유자가 병합한다). CP-19는 `m7/guidance`의 계획 모드다. 다른 갈래와 번호가 겹치면 만드는 PR이 다음 빈 번호를 쓴다.
 - "안"은 샌드박스 안, "밖"은 세션 프로세스다. 안에서 온 것은 모두 위조될 수 있다.
 - 크기: S는 하루 안, M은 이삼일, L은 그 이상의 한 사람 몫이다.
-- 4절, 6절, 7절, 8절은 마스터플랜 9.2의 "소유자가 아직 정하지 않은 것"이다. 소유자가 정하면 그 줄을 고친다.
-- 이 문서가 쓰는 번호: CP-17, 18, 20~23, 27. ADR 0010, 0011, 0013, 0014.
+- 4절, 6절, 7절, 8절, 9절은 마스터플랜 9.2의 "소유자가 아직 정하지 않은 것"이다. 소유자가 정하면 그 줄을 고친다.
+- 이 문서가 쓰는 번호: CP-17, 18, 20~23, 27, 29. ADR 0010, 0011, 0013, 0014, 0018.
 
 | 순서 | 일 | 크기 | 먼저 있어야 하는 것 |
 |---|---|---|---|
@@ -18,6 +18,7 @@
 | 6 | [파일 되돌리기](#5-갈라내기와-되돌리기) | L | 5 |
 | 7 | [MCP 로그인](#4-로그인oauth이-필요한-mcp-서버) | L | 3이 실제로 쓰인 뒤 |
 | 소유자가 정한 뒤 | [웹 검색](#8-웹-검색) | M | 비용 한도([ADR 0015](adr/0015-cost-limit.md)) |
+| 소유자가 정한 뒤 | [훅, 그다음 플러그인](#9-훅과-플러그인) | L | 스킬과 명령, 1 |
 | 뒤로 미루기를 권함 | [터미널](#6-터미널) | L | `!명령` |
 
 ---
@@ -1037,3 +1038,243 @@ CP-27 **(계획)**: 웹 검색은 사용자가 그 세션에서 켰을 때만 �
 ### 파일
 
 새로: `crates/policy/src/search.rs`, `crates/proxy/src/search.rs`, `packages/pi-extension/src/features/search/`. 한두 줄: `Order`, `Ask`, `EXTENSION_FILES`, 실행 환경 패널. 크기 M. 마스터플랜 2.6절과 9.2, CP-06과 CP-19의 글을 함께 고친다.
+
+---
+
+## 9. 훅과 플러그인
+
+**소유자가 정할 것이다.** 마스터플랜 9.2는 하네스 레이어에 M7의 목록에 있는 것만 만든다고 했고 이 둘은 거기에 없다. 결정과 이유: [ADR 0018](adr/0018-hooks-and-plugins.md).
+
+**권함: 훅을 먼저 만들고, 그 위에 폴더에서 설치하는 플러그인을 얹는다.** 훅이 없으면 "고칠 때마다 formatter", "끝내기 전에 테스트" 같은 것을 모델에게 부탁할 수밖에 없다. 플러그인은 이미 있는 스킬, 명령, MCP와 새 훅을 한 폴더에서 읽는 일이라 새로 도는 것이 없다.
+
+### 문서에서 본 것 (2026-12-25)
+
+| 도구 | 때 | 어디서 도나 | 저장소의 훅 | 실패하면 |
+|---|---|---|---|---|
+| [Claude Code](https://code.claude.com/docs/en/hooks) | 30가지가 넘는다 | 사용자의 권한으로 샌드박스 [밖](https://code.claude.com/docs/en/plugins/security) | 폴더를 믿으면 돈다 | 계속. `onFailure: "block"`으로 막는다 |
+| [Codex](https://learn.chatgpt.com/docs/hooks) | 아래 다섯과 몇 가지 더 | 사용자의 권한 | 하나씩 보고 믿어야 돈다. 해시가 바뀌면 다시 | 계속 |
+| [Cursor](https://docs.grok.com/build/agents-window/hooks) | 아래 다섯과 여럿 | 사용자의 권한 | 믿은 폴더면 돈다 | 계속. `failClosed`로 막는다 |
+| [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | 다섯(이름은 다르다)과 몇 가지 더 | 사용자의 권한 | 처음이거나 바뀌었으면 [경고하고 돈다](https://geminicli.com/docs/hooks/best-practices/) | 계속 |
+| [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) | 아래 다섯과 여럿 | **샌드박스를 켜면 안.** 관리자의 것만 밖 | 폴더를 믿으면 돈다 | 계속. `preToolUse`는 오류면 막고 시간 초과면 계속 |
+| [OpenCode](https://opencode.ai/docs/plugins/) | 플러그인 코드의 함수 | 프로세스 안 | 돈다 | - |
+| [pi](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/extensions.md) | 확장의 함수 | 프로세스 안 | 믿은 폴더면 돈다 | `tool_call`만 막는다 |
+
+- **다섯이 겹친다.** 세션 시작, 사용자의 메시지, 도구 앞, 도구 뒤, 끝. 앞의 다섯 도구에 모두 있다. 2026년 12월 16일에 나온 [Agent Plugins 1.1.0](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md)도 이 다섯만 공통으로 정했다.
+- **훅의 형식은 Claude Code의 것이 사실상 공통이다.** Codex와 Grok의 TUI가 같은 모양을 읽고, Copilot과 Cursor가 도구 이름을 옮겨 준다.
+- **공식 저장소의 플러그인 57개를 모두 셌다**([저장소](https://github.com/anthropics/claude-plugins-official)). 스킬이나 명령이 든 것 30개, `.mcp.json` 15개(로컬 서버 9개, `env`를 쓰는 것 0개), `hooks/hooks.json` 8개(하나는 비었다). 가장 큰 것은 8.4 MB, 파일이 가장 많은 것은 187개다.
+
+### 정할 것
+
+각 물음에 하나를 권하고, 버린 것은 한 줄로 적는다.
+
+1. **어느 때에 도나.** 권함: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`. 버린 것: `SessionEnd`(세션이 끝나면 안의 것이 모두 끝난다), `PreCompact`와 `SubagentStop`(쓰는 곳이 적고 탐색자는 확장을 읽지 않는다), `Notification`(PieCrust의 알림이 있다), `PermissionRequest`(승인에 답하는 자리다).
+2. **어디서 도나.** 권함: 안에서만. 버린 것: 이름마다 승인받은 밖의 훅(묻지 않는 호스트 명령이 된다), 실행마다 묻는 밖의 훅(도구를 부를 때마다 승인이 떠서 읽지 않게 된다. 밖이 꼭 필요한 일은 지금처럼 모델이 `host_command`로 묻는다).
+3. **누구의 훅인가.** 권함: 사용자의 폴더와 설치한 플러그인. 저장소의 것은 있다고만 알린다. 버린 것: 저장소의 훅을 확인받고 쓰기(명령이 부르는 스크립트를 에이전트가 고친다).
+4. **무엇을 할 수 있나.** 권함: 막기, 글 더하기, 몇 번 더 일하게 하기. 버린 것: 승인에 답하기, 인수와 결과 바꾸기.
+5. **실패하면.** 권함: 계속하고 화면에 남긴다. 훅이 `"onFailure": "block"`이면 막는다. 버린 것: 늘 막기(깨진 훅 하나가 세션을 못 쓰게 한다).
+6. **플러그인은 어디서 오나.** 권함: 이 컴퓨터의 폴더에서만. git 주소는 나중에. 버린 것: 마켓플레이스와 자동 갱신(`git clone`으로 되고, 읽은 것과 도는 것이 달라진다).
+7. **어느 형식을 읽나.** 권함: Claude Code의 것. 이어서 Agent Plugins의 `hooks.json`과 `mcp.json`. 버린 것: PieCrust의 새 형식(쓸 플러그인이 없다), 둘 다 처음부터(GitHub 코드 검색에서 Agent Plugins의 훅 schema를 적은 파일은 176개, `PreToolUse`가 든 `hooks.json`은 3만 개쯤이었다. 검색의 수는 어림이다).
+8. **어디서 보나.** 권함: GUI는 `지침과 기억`의 셋째 탭, TUI는 `/플러그인`. 버린 것: 새 레일 아이콘(자주 열지 않는다), 설정 화면(무엇이 모델에게 가는지 보는 자리는 지침 옆이다).
+
+소유자만 정할 수 있는 것은 셋이다. 만들지 말지, 훅만으로 멈출지, 안전장치가 아니라고 적힌 훅으로 충분한지.
+
+### 사용자가 보는 것
+
+```text
+플러그인                                              샌드박스 안에서만 돕니다
+  내 훅                                  켜짐
+    도구를 쓴 뒤   Edit, Write   "${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh"
+      샌드박스 안의 보고: 12번 돌았습니다. 마지막은 0.2초
+  superpowers   7.1.0   ~/src/superpowers     켜짐
+    세션을 시작할 때   "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd" session-start
+    스킬 15개
+  hookify   0.1.1   ~/src/hookify             꺼짐
+
+  이 폴더에 다른 도구의 훅이 있습니다. PieCrust는 돌리지 않습니다: .codex/hooks.json
+```
+
+- **때를 사용자의 말로 적는다.** `세션을 시작할 때`, `메시지를 보낼 때`, `도구를 쓰기 전`, `도구를 쓴 뒤`, `일을 끝낼 때`. 도구의 이름은 있는 그대로.
+- 맨 위에 늘: "훅은 편의를 위한 것입니다. 샌드박스 안의 코드가 건너뛸 수 있으니 무엇을 막는 데 기대지 마세요. 막는 일은 정책과 승인이 합니다."
+- 이름, 온 곳, 명령, 켜짐은 밖에서 안다. 몇 번 돌았고 어떻게 끝났는지는 안의 말이라 `샌드박스 안의 보고`로 적는다.
+- **설치**: `폴더에서 설치`를 고르고 폴더를 고른다. 그러면 사본에서 읽은 것이 보인다: 이름, 버전, 온 곳, 훅마다 때와 명령 전체, MCP 서버마다 명령 전체, 스킬과 명령의 이름과 글, 나머지 파일의 이름과 크기(열면 글이 보인다), **쓰지 않는 것과 까닭**. 그 아래에: "이 플러그인의 코드는 에이전트가 할 수 있는 일을 모두 할 수 있습니다. 파일을 고치고, 읽은 내용을 허용된 도메인으로 보내고, 비용을 쓸 수 있습니다. 만든 사람을 믿을 때만 켜세요." 마지막 줄이 화면에 온 뒤에만 `확인하고 켜기`를 받는다(1절의 규칙). 카드가 아니라 패널의 목록이고 승인과 같은 말을 쓰지 않는다.
+- **갱신**: `다시 읽기`는 온 곳을 다시 읽어 달라진 것만 보인다. 새 명령과 바뀐 명령은 전체, 바뀐 파일은 이름과 달라진 줄. 켜기 전까지는 앞의 사본이 돈다.
+- **끄기는 곧바로 듣고 켜기는 다음 세션부터다.** 끄면 그 훅은 다시 시작하지 않는다. 이미 읽힌 스킬과 뜬 MCP 서버는 다음 세션에 빠지고, 화면이 그렇게 말한다.
+- `지우기`는 사본과 기록을 지운다. 온 곳은 건드리지 않는다.
+- 대화에서 훅이 한 말은 도구의 출력이나 확장의 알림(`Item::Notice`)으로 그린다. PieCrust의 말(`Announcement`), 승인 카드, 상태 줄에는 오지 않는다. 앞에 확장이 `[훅 superpowers]`를 붙이지만 안에서 꾸밀 수 있는 이름이다. 속지 않게 하는 것은 그 이름이 아니라 그리는 자리다.
+
+### 어디서 무엇이 도나
+
+| 조각 | 자리 | 하는 일 |
+|---|---|---|
+| `policy::hooks`, `policy::plugin` | 순수 함수 | 훅의 JSON, `plugin.json`, `.mcp.json`을 읽어 쓸 것과 쓰지 않을 것으로 나눈다. 화면에 보이는 값과 안에 주는 값이 같은 값이다 |
+| `boundary::plugins` | 세션 프로세스 | 폴더를 읽어 사본을 만들고, 해시를 적고, 켠 것을 세션의 `ro`로 복사한다. 아무것도 실행하지 않는다 |
+| `features/hooks` | 안의 확장 | `ro/hooks.json`을 읽어 때마다 명령을 돌리고 결과를 pi에 준다 |
+| `PIECRUST_INSIDE host` | 안 | 명령 하나를 따로 된 session으로 돌리고, 끝나면 남은 것까지 끝낸다. `jobs`가 쓰는 것 그대로다 |
+
+**사용자의 폴더가 곧 첫 플러그인이다.** `skills/`와 `commands/`가 이미 거기에 있고, 여기에 `hooks/hooks.json`과 그 스크립트가 더해진다. 플러그인의 자리와 똑같아서 읽는 코드가 하나다. 에이전트가 쓸 수 있는 곳을 가리키면 거부하는 것도 스킬의 규칙(`mine`) 그대로다.
+
+```text
+<PieCrust의 폴더>/
+  skills/ commands/              있던 것
+  hooks/hooks.json, fmt.sh       내 훅
+  plugins/<이름>/…               설치한 사본
+  plugins.json                   이름, 온 곳, 버전, 해시, 켜짐
+<세션>/ro/plugins/<이름>/…       켠 것의 사본. 안에서 쓰지 못한다
+<세션>/ro/hooks.json             돌릴 훅의 목록
+<세션>/ro/hooks.off              꺼진 출처의 이름. 계획 모드의 ro/plan과 같은 길
+<세션>/tmp/plugins/<이름>/       플러그인이 쓰는 데이터. 세션과 함께 사라진다
+```
+
+### 훅 하나가 도는 법
+
+pi 1.10.0의 사건에 이렇게 건다. 확장의 맨 끝에 등록해서, 계획 모드가 막은 호출과 `jobs`나 `explore`가 받는 PieCrust의 내부 메시지는 훅까지 오지 않는다.
+
+| 때 | pi의 사건 | 받아들이는 결과 |
+|---|---|---|
+| `SessionStart` | `session_start`에서 시작하고 첫 메시지의 `input`이 기다린다. 거기서 기다려야 중단했을 때 메시지가 돌아온다. `source`는 `startup`이나 `resume` | 글 더하기. 시스템 프롬프트의 한 구역(`systemPromptOptions.sections`)에 넣는다 |
+| `UserPromptSubmit` | `input`. 메시지는 보낸 순서로 하나씩 | 막기, 글 더하기(메시지의 따로 된 조각으로) |
+| `PreToolUse` | `tool_call` | 막기 |
+| `PostToolUse` | `tool_result` | 글 더하기(결과 뒤에 붙인다) |
+| `Stop` | `agent_before_settle`. 멈췄거나 오류로 끝난 수행, 계획 모드에는 돌지 않는다 | 이어서 하기 |
+
+- **명령**: `/bin/bash -c <command>`, 워크스페이스에서. `args`가 있으면 shell 없이. 환경은 에이전트의 shell과 같고 `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`를 더한다. `HOME`은 세션의 것이라 `~/`에 둔 스크립트는 없다.
+- **stdin**: JSON 하나. `session_id`, `cwd`, `hook_event_name`, `permission_mode`(`plan`이나 `default`)와 때마다의 것: `source`, `prompt`, `tool_name`, `tool_input`, `tool_use_id`, `tool_response`, `stop_hook_active`, `last_assistant_message`. `transcript_path`는 주지 않는다. pi의 기록은 모양이 달라 틀린 답을 읽게 된다.
+- **도구의 이름**: `bash`는 `Bash`, `read`는 `Read`, `edit`는 `Edit`, `write`는 `Write`로 옮기고 `path`는 `file_path`로 준다. 나머지는 pi의 이름과 인수 그대로다. `matcher`는 옮긴 이름과 원래 이름 가운데 하나가 맞으면 된다.
+- **결과**: 종료 코드 0이면 stdout의 JSON을 읽는다. `SessionStart`와 `UserPromptSubmit`은 JSON이 아닌 글도 더할 글이다. 2면 막기이고 까닭은 stderr다(`PostToolUse`에서는 더할 글, `Stop`에서는 이어서 할 일). 다른 코드는 실패다.
+- 읽는 칸: `decision: "block"`과 `reason`, `hookSpecificOutput`의 `permissionDecision: "deny"`와 그 까닭(없으면 `systemMessage`), `additionalContext`, `systemMessage`(알림으로). `allow`, `updatedInput`, `updatedToolOutput`은 버리고 패널에 "이 훅이 준 `allow`를 쓰지 않았습니다"라고 센다. `PreToolUse`와 `UserPromptSubmit`의 `ask`와 `continue: false`는 막기로 본다. 사람에게 묻거나 멈추려던 것을 그냥 지나가게 하지 않는다.
+- 모델에게 갈 때는 늘 `[Hook superpowers] …`로 시작한다.
+- **`SessionStart`의 글은 시스템 프롬프트에 있다.** 세션 동안 한 글자도 바뀌지 않으므로 프롬프트 캐시가 그대로 맞고, 대화를 압축해도 남는다. 훅마다 이름을 적고 10,000자까지다. 훅의 출력에는 저장소의 글이 섞일 수 있는데, 저장소의 `AGENTS.md`도 이미 그 자리에 있다.
+- **`UserPromptSubmit`의 글은 사용자의 말과 섞이지 않는다.** pi의 기록에서 메시지의 `content`에 따로 된 조각으로 들어가고, 그 조각에는 `"hook": "<이름>"`이라는 칸이 있다. 글을 뒤져 나누지 않는다. `crates/pi`는 그 칸이 있는 조각을 사용자의 말로 읽지 않으므로 대화, 제목, 되돌리기, 입력칸에는 사용자가 쓴 것만 온다. 훅의 글은 훅의 알림으로 따로 보인다. 확장은 `input`에서 그 세션만 아는 표식을 붙여 두었다가 `message_end`에서 조각으로 바꾼다.
+
+**시간, 양, 되풀이**
+
+| 무엇 | 값 | 까닭 |
+|---|---|---|
+| 한 번의 시간 | 60초. `timeout`으로 1~600초 | 다른 도구는 5초에서 600초까지다. 600초를 기본으로 두면 멈춘 훅이 10분을 먹는다 |
+| 명령이나 인수 하나 | 4,096바이트. 넘으면 그 훅을 쓰지 않는다 | 화면은 더 긴 줄을 나눠 그리므로 도는 그대로 보일 수 없다. 긴 것은 스크립트로 둔다 |
+| stdout | 1 MiB. 넘으면 실패 | |
+| 모델에게 갈 글 | 훅 하나에 10,000자. 넘으면 자르고 그렇게 적는다 | Claude Code와 같다 |
+| 훅의 수 | 세션에 64개 | |
+| `Stop`이 이어 시키기 | 사용자의 메시지 하나에 5번. 넘으면 끝내고 알린다 | Claude Code와 Copilot은 8번, Cursor는 5번이다 |
+| 시간 초과가 세 번 이어지면 | 그 세션에서는 그 훅을 쉬게 하고 알린다. `onFailure: "block"`인 것은 쉬지 않고 계속 막는다 | 도구를 부를 때마다 60초를 기다리지 않는다 |
+
+- 한 때의 훅은 적힌 순서로 하나씩 돈다. 막는 것이 나오면 나머지는 돌지 않는다. 훅이 부른 것은 훅을 부르지 않는다. 훅은 pi의 도구가 아니라 보통 프로그램이기 때문이다.
+- **중단.** pi는 `tool_call`과 `tool_result`에서만 `ctx.signal`을 준다. 그래서 도는 훅이 있는 세션에서는 세션 프로세스가 pi에 보내는 중단 앞에 한 줄(`stop`)을 더한다. 다른 처리기가 기다리는 중에도 확장의 `input`에 닿는다. 기다리는 메시지를 되돌릴 때는 도는 도구의 훅은 두고 메시지만 놓는 줄(`back`)을 보낸다. 두 줄에는 세션마다 다른 값이 들어 있어서 사용자가 같은 말을 쳐도 보통 메시지로 간다. 훅이 없으면 보내지 않는다. 확장은 곧바로 훅을 놓고, 나머지 훅을 시작하지 않고, `Stop`에서 이어 가지 않는다. 남은 프로세스는 세션 프로세스의 정리가 끝낸다(CP-08). 감시자만으로는 TERM을 듣지 않는 훅이 15초쯤 산다. TERM, HUP, INT를 모두 듣지 않는 훅과 그 자식으로 다섯 때를 모두 해 봤다(macOS, 진짜 세션): pi는 1~11 ms 안에 쉬었고, 프로세스는 늦어도 37 ms 뒤에 없었고, 세션은 이어졌다. 수행보다 먼저 시작한 `SessionStart`의 훅도 같다.
+- **보내지 않은 말은 입력칸으로 돌아온다.** 훅이 막은 메시지와 훅이 도는 중에 멈춘 메시지에 pi는 `handled`라고 답한다. 그러면 밖에 있던 사본을 입력칸에 돌려놓는다.
+- 이 한계들은 안에서 지켜지므로 정직한 훅만 묶는다. 밖의 한계는 사용자의 중단과 비용 한도다.
+- 확장의 처리기는 스스로 예외를 잡는다. pi는 `tool_call` 처리기가 던지면 도구를 막으므로, 우리 버그가 모든 도구를 막게 된다.
+
+**승인과의 관계.** 훅은 도구보다 먼저 돌고, 승인은 그 도구나 안의 프로그램이 경계를 넘으려 할 때 밖에서 묻는다. 훅이 `allow`라고 해도 물을 것은 묻는다. 훅이 스스로 push하거나 새 도메인에 가면 그때도 묻고, 카드는 지금처럼 "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다"라고 한다. 훅이 물었다고 적지 않는다. 안에서 온 이름이기 때문이다.
+
+### 플러그인을 읽는 법
+
+- **자리**: `.claude-plugin/plugin.json`, `skills/`, `commands/`, `hooks/hooks.json`, `.mcp.json`. `plugin.json`이 `skills`, `commands`, `hooks`, `mcpServers`에 `./`로 시작하는 경로나 그 목록을 적었으면 [그 뜻대로](https://code.claude.com/docs/en/plugins/manifest-reference) 따라간다. `..`이나 절대 경로는 거부한다. `.claude-plugin/`이 없고 Agent Plugins의 `plugin.json`이 있으면 이름과 `skills/`를 읽는다.
+- **읽기**: 워크스페이스 안의 폴더는 파일 패널의 갇힌 reader로, 다른 곳은 내 스킬을 읽는 코드로 읽는다. 링크는 따르지 않고, `.git`과 `node_modules`는 뺀다. 읽는 사이에 바뀌어도 되도록 **먼저 사본을 만들고 화면은 사본만 읽는다.** `확인하고 켜기`는 화면이 보인 해시를 함께 보내고, 사본의 해시와 다르면 거부한다.
+- **한계**: 플러그인 하나에 16 MiB와 파일 1,024개, 켠 것을 모두 더해 32 MiB. 스킬과 명령은 스킬의 한계(32개, 64개)를 함께 쓴다. 넘으면 일부가 아니라 그 플러그인을 쓰지 않는다.
+- **이름**: `plain`을 지나야 한다. 같은 이름의 플러그인이 있으면 갱신인지 묻지 않고 거부하고 먼저 지우라고 한다. 스킬이나 명령의 이름이 내 것과 겹치면 내 것이 이기고, 빠진 것을 적는다.
+- **세션을 시작할 때** 사본의 해시를 다시 세어 기록과 다르면 끄고 "확인한 뒤에 바뀌어 꺼졌습니다"라고 한다. 스킬의 말과 같다.
+- **MCP**: `command`가 있는 로컬 서버만 [2절](#2-로컬-mcp-서버)의 길로 띄운다. `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}`, `${CLAUDE_PROJECT_DIR}`만 바꿔 넣는다. `env`가 있으면 쓰지 않는다. 원격 서버는 주소를 보이고 "`mcp.toml`에 직접 적으세요"라고 한다. token과 `allow`는 사용자가 정할 것이기 때문이다. `mcp.toml`의 이름과 겹치면 `mcp.toml`이 이긴다.
+- 스킬과 명령의 글에 있는 위의 세 변수도 복사할 때 경로로 바꾼다. 공식 저장소의 글 229개 가운데 43개가 `CLAUDE_PLUGIN_ROOT`를 쓴다.
+
+### Claude Code의 것을 그대로 쓸 수 있나
+
+| 무엇 | 되나 |
+|---|---|
+| `type: "command"`인 다섯 때의 훅, `matcher`, `timeout`, `args`, `onFailure` | 된다 |
+| 스킬, 명령, 로컬 MCP 서버 | 된다 |
+| `type`이 `http`, `prompt`, `agent`, `mcp_tool` | 쓰지 않는다 |
+| `async`, `asyncRewake`, `if`, `once`, 그 밖의 모르는 칸 | 그 훅을 쓰지 않는다. `if`를 모른 척하면 막지 않을 것까지 막는다. 뜻이 바뀌지 않는 `statusMessage`, `shell: "bash"`, `async: false`, `powershell`은 넘긴다 |
+| 다른 때(`PermissionRequest`, `SubagentStart`, `SessionEnd` 등) | 쓰지 않는다 |
+| agent, LSP, monitor, output style, mod, `${user_config.*}` | 쓰지 않는다 |
+
+쓰지 않는 것은 모두 설치 화면에 이름과 까닭이 나온다. 말없이 빠지는 것은 없다.
+
+공식 저장소의 훅이 든 여덟과 널리 쓰는 둘을 **종이로만** 맞춰 봤다. 돌려 보지는 않았다.
+
+| 플러그인 | 결과 |
+|---|---|
+| `explanatory-output-style`, `learning-output-style`, [superpowers](https://github.com/obra/superpowers) | 그대로 된다(`SessionStart`가 글을 더한다) |
+| `hookify` | 네 훅 모두. 안에서 `python3`가 열려 있어야 한다 |
+| [ponytail](https://github.com/DietrichGebert/ponytail) | `SessionStart`와 `UserPromptSubmit`. `SubagentStart`와 mod는 빠진다. 안에 `node`가 있어야 한다 |
+| `claude-security` | `PreToolUse` 하나와 스킬. 나머지 훅은 `if`나 다른 때다 |
+| `ralph-loop` | 되지 않는다. `transcript_path`를 읽는다 |
+| `code-modernization`, `security-guidance` | 훅은 거의 빠진다(`asyncRewake`). 앞의 것은 명령이 남는다 |
+| `theme-examples` | 비었다. mod만 있다 |
+
+### 위협
+
+| 위협 | 막는 것 |
+|---|---|
+| 저장소가 훅을 넣어 두고 폴더를 열게 한다 | 저장소의 훅은 읽지 않는다. pi에는 `--no-extensions`와 `--no-approve`를 준다 |
+| 에이전트가 훅이나 플러그인을 고쳐 다음 세션에 남는다 | 폴더와 사본은 안에서 쓰지 못한다. 안에서 쓸 수 있는 곳을 가리키면 거부한다. 데이터 폴더는 세션과 함께 사라진다 |
+| 설치한 뒤에 온 곳이 바뀐다 | 사본만 돈다. 갱신은 달라진 것을 보고 켠다 |
+| 화면을 읽는 사이에 폴더가 바뀌거나 링크가 된다 | 사본을 먼저 만든다. 링크를 따르지 않는다. 워크스페이스는 갇힌 reader가 읽는다. 켜는 말에 해시가 든다 |
+| 훅이 승인을 대신 답한다 | 답은 UI에서만 온다. `allow`를 버린다. 안에서 승인으로 가는 길이 없다 |
+| 훅의 말이 승인이나 PieCrust의 말처럼 보인다 | 도구의 출력과 확장의 알림으로만 그린다. 글은 `Text`의 규칙으로 닦인다. 이름과 명령은 보이는 그대로가 아니면 거부한다 |
+| 훅이 경고를 지운다 | 밖의 경고는 안에서 온 어떤 말로도 사라지지 않는다. 훅은 표시 자리에 쓰지 못하고, 확장이 쓰는 자리는 `안의 보고`로 그린다 |
+| 훅이 모델을 조종한다 | 막지 못한다. 저장소의 글과 같다. 경계는 샌드박스와 승인이다 |
+| 훅이 읽은 비밀을 보낸다 | 안의 코드와 같다. 허용된 도메인으로는 보낼 수 있다. 설치 화면이 그렇게 말한다 |
+| 악의적인 코드가 막는 훅을 피한다 | **막지 못한다.** 확장을 거치지 않고 하면 된다. 탐색자의 도구 호출에도 훅은 돌지 않는다. 그래서 안전장치라고 부르지 않는다 |
+| `Stop`이 끝없이 일을 시켜 돈을 쓴다 | 5번, 그리고 밖의 비용 한도 |
+| 중단했는데 훅이 계속 돈다 | 중단 앞의 한 줄과 세션의 정리(CP-08) |
+
+### Critical path
+
+CP-29 **(계획)**: 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말로 그려지지 않는다.
+
+| 테스트 | crate |
+|---|---|
+| `cp29_hook_of_the_repository_runs` (진짜 pi: 다른 도구 넷의 설정 파일) | session (macos, linux) |
+| `cp29_hook_runs_outside_the_sandbox` (쓰기, 읽기, 네트워크) | session (macos, linux) |
+| `cp29_hook_answers_an_approval` (`allow`를 준 뒤의 push, 새 host, 호스트 명령, MCP) | session (macos, linux) |
+| `cp29_hook_changes_what_a_tool_gets_or_gave` | extension |
+| `cp29_unused_part_of_a_hook_is_not_named` (모르는 칸, `if`, 다른 때, 다른 `type`) | policy |
+| `cp29_shown_command_is_not_the_one_that_runs` (property) | policy |
+| `cp29_changed_plugin_is_loaded_without_a_yes` (온 곳, 사본, 기록) | boundary |
+| `cp29_yes_to_one_content_turns_on_another` | boundary |
+| `cp29_plugin_reads_through_a_link_or_out_of_its_folder` | boundary |
+| `cp29_plugin_is_run_while_it_is_installed` | boundary |
+| `cp29_agent_writes_a_hook_for_later` | session (macos, linux) |
+| `cp29_turned_off_hook_runs_again` | extension, session |
+| `cp29_broken_hook_stops_all_tools` (없는 명령, 틀린 JSON, 긴 출력, 시간 초과, 우리 예외) | extension |
+| `cp29_failed_hook_that_should_block_lets_through` | extension |
+| `cp29_stop_hook_never_ends` | extension |
+| `cp29_tui_words_of_a_hook_look_like_piecrust`, `cp29_gui_…` | tui, gui |
+| `cp29_tui_plugin_is_turned_on_before_it_was_shown_whole`, `cp29_gui_…` | tui, gui |
+| `cp08_hook_outlives_a_stopped_run` | session (macos, linux) |
+| `cp19_hook_goes_on_working_in_plan_mode` (`Stop`) | extension |
+
+**Quint는 쓰지 않는다.** 훅은 승인의 상태를 바꾸지 않고 읽지도 않는다. 상태는 켜짐과 꺼짐 둘뿐이고 해시를 비교하는 단위 시험이 더 싸다. 파서는 순수 함수라 놓친 mutant 0을 요구한다.
+
+### 확인하지 않은 것
+
+진짜 pi 1.10.0에 시험용 확장과 가짜 모델을 붙여 본 것(2026-12-26). 샌드박스 밖의 macOS에서 했다.
+
+- 감시자는 stdin을 명령에 넘긴다(200 kB까지 봤다). Linux에서는 보지 않았다.
+- `ctx.signal`은 `input`, `before_agent_start`, `agent_before_settle`에서 `undefined`다. `input`에서 기다리는 동안 중단하면 pi는 곧바로 멈췄다고 답하고, 처리기가 끝나면 그 메시지로 모델을 부른다. 위의 한 줄을 보내면 세 곳 모두 수 ms 안에 놓았다.
+- `Stop`이 이어 시키면 `agent_end`와 `agent_start`가 더 오고 `agent_settled`는 맨 끝에 한 번 온다. 그래서 되돌리기의 한 턴은 사용자의 메시지부터 `Turn::Idle`까지고, 이어 한 일도 그 안에 든다.
+- 도는 중에 `sendMessage`로 더한 글은 따로 한 턴이 되어 모델을 한 번 더 부른다. 메시지의 조각으로 넣으면 그러지 않고, 조각의 `hook` 칸은 디스크의 기록에도 남는다.
+- 시스템 프롬프트의 구역은 `/compact` 뒤에도, 수행 도중에 저절로 한 압축 뒤에도 글자 수까지 같았다.
+- 첫 메시지가 `before_agent_start`에서 기다리면 pi는 둘째 메시지에 먼저 답한다. 훅과 상관없는 버그라 먼저 고쳤다([#127](https://github.com/HyeokjaeChoi/PieCrust/issues/127)).
+
+아직 보지 않은 것:
+
+1. Linux에서 `python3`, `node`, `jq`가 안에서 열리나. macOS의 진짜 세션에서는 훅이 셋을 모두 돌렸다(시스템의 `python3`와 `jq`, 사용자의 `node`).
+2. 위 표의 플러그인들이 정말 도나. Codex, Gemini CLI, Copilot, OpenCode, pi의 자리와 실패의 규칙은 문서에서 읽은 것이고 돌려 보지 않았다. Cursor의 문서는 지금 `docs.grok.com`으로 넘어간다.
+
+### 뺀 것
+
+밖에서 도는 훅, 저장소의 훅 켜기, 마켓플레이스, git 주소로 설치(사용자가 `git clone`하고 그 폴더를 고른다. 자주 쓰이면 commit 해시에 묶어 더한다), 자동 갱신, 의존성 설치, 플러그인의 설정과 비밀, 폴더마다 다른 켜기, 훅을 화면에서 쓰고 고치기, 훅 하나씩 끄기(`내 훅`은 파일에서 지우고 플러그인은 통째로 끈다), 나란히 돌리기, 탐색자 안의 훅.
+
+### 파일과 순서
+
+| PR | 파일 | 크기 | 먼저 있어야 하는 것 |
+|---|---|---|---|
+| 1. 내 훅 | 새로: `crates/policy/src/hooks.rs`, `crates/boundary/src/hooks.rs`, `crates/protocol/src/plugins.rs`, `packages/pi-extension/src/features/hooks/index.ts`. 한두 줄: `ask.rs`, `start.rs`, `EXTENSION_FILES`, `src/index.ts`(맨 끝), `GLOSSARY.md`의 `훅`과 `플러그인` | M | 위의 실험(했다) |
+| 2. TUI | 새로: `apps/tui/src/pages/plugins/`. 한두 줄: `menu.rs`, `asks.rs`, `pages/mod.rs` | S | 1의 `protocol` |
+| 3. GUI | 새로: `apps/gui/src/pages/plugins/`. 한두 줄: `지침과 기억`의 탭 | S | 1의 `protocol` |
+| 4. 플러그인 | 새로: `crates/policy/src/plugin.rs`, `crates/boundary/src/plugins.rs`. 고침: `skills.rs`(사본을 만드는 부분을 함께 쓴다), `mcp.rs`(서버의 목록을 더한다) | M | 1 |
+| 5. 설치 화면 | 2와 3의 폴더에 두 UI를 | M | 4, 2, 3 |
+| 6. Agent Plugins의 `hooks.json`과 `mcp.json` | `policy::hooks`, `policy::plugin` | S~M | 4, 쓰려는 플러그인이 있을 때 |
+
+2와 3은 나란히, 4는 2, 3과 나란히 할 수 있다. 1의 첫 commit이 `protocol`의 타입이어야 한다. 훅은 PR 3까지 들어온 뒤에 켠다. 보이지 않는 훅이 먼저 나가지 않는다. 3에서 멈춰도 쓸모가 있다. CP-29와 마스터플랜 9.2의 글은 소유자가 병합한다.
