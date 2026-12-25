@@ -115,11 +115,7 @@ fn pick_with(
         .as_deref()
         .and_then(|root| real.strip_prefix(root).ok());
     // Chosen through the workspace, under whatever spelling or other name of it.
-    let through = |root: &PathBuf| {
-        let mut folders = path.ancestors().skip(1).filter_map(folder_place);
-        folders.any(|folder| folder.starts_with(root))
-    };
-    if inside.is_none() && root.as_ref().is_some_and(through) {
+    if inside.is_none() && root.as_deref().is_some_and(|root| through(&path, root)) {
         return Err("링크를 따라 워크스페이스 밖으로 나가는 경로입니다".to_owned());
     }
     let mut bytes = Vec::new();
@@ -180,22 +176,65 @@ fn place(_file: &File, named: &Path) -> io::Result<PathBuf> {
         .join(named.file_name().unwrap_or_default()))
 }
 
-/// Where a folder really is, spelled as [`place`] spells it: on macOS a resolved path keeps the
-/// way through `/System/Volumes/Data`, and the place of a file does not.
+/// Where a folder really is, spelled as [`place`] spells it, or `None` if it cannot be opened: on
+/// macOS resolving its name keeps the way through `/System/Volumes/Data`, and [`place`] does not.
 #[cfg(unix)]
 fn folder_place(folder: &Path) -> Option<PathBuf> {
     use rustix::fs::{Mode, OFlags};
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    match rustix::fs::open(folder, flags, Mode::empty()) {
-        Ok(opened) => place(&opened.into(), folder).ok(),
-        // One that may be passed through and not listed.
-        Err(_) => fs::canonicalize(folder).ok(),
-    }
+    let opened = rustix::fs::open(folder, flags, Mode::empty()).ok()?;
+    place(&opened.into(), folder).ok()
 }
 
 #[cfg(not(unix))]
 fn folder_place(folder: &Path) -> Option<PathBuf> {
     fs::canonicalize(folder).ok()
+}
+
+/// Whether the way to a file ever stands in the workspace, told by which folder that is and not by
+/// its spelling. Step by step, because a link of the user may point at one that code inside has
+/// made, and then no folder of the path as written is in the workspace. A way that does not end
+/// counts.
+#[cfg(unix)]
+fn through(path: &Path, workspace: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Component;
+    // Needs the right to pass through, and none to list.
+    let which = |folder: &Path| fs::metadata(folder).map(|it| (it.dev(), it.ino()));
+    let Ok(workspace) = which(workspace) else {
+        return true;
+    };
+    // `at` has no link in it, so its parent by name is its parent.
+    let mut at = PathBuf::new();
+    let mut ahead = path.parent().unwrap_or(path).to_path_buf();
+    for _ in 0..4096 {
+        let mut parts = ahead.components();
+        let Some(part) = parts.next() else {
+            return false;
+        };
+        let rest = parts.as_path();
+        if part == Component::ParentDir {
+            at.pop();
+        } else {
+            at.push(part);
+        }
+        if let Ok(target) = fs::read_link(&at) {
+            at.pop();
+            ahead = target.join(rest);
+            continue;
+        }
+        if which(&at).is_ok_and(|at| at == workspace) {
+            return true;
+        }
+        ahead = rest.to_path_buf();
+    }
+    true
+}
+
+#[cfg(not(unix))]
+fn through(path: &Path, workspace: &Path) -> bool {
+    let mut folders = path.ancestors().skip(1).filter_map(folder_place);
+    folders.any(|folder| folder.starts_with(workspace))
 }
 
 /// By the names on the way: what the sandbox keeps closed, and where keys are kept.
@@ -281,6 +320,18 @@ impl Tray {
 
     pub fn clear(&mut self) {
         self.files.clear();
+    }
+
+    /// Takes all out: they were picked, and judged, for another workspace than the one that is
+    /// shown now. Says what to tell the user.
+    pub fn leave(&mut self) -> Option<String> {
+        let files = std::mem::take(self).files.into_iter();
+        let names: Vec<String> = files.map(|file| file.name).collect();
+        let told = || {
+            let names = names.join(", ");
+            format!("워크스페이스가 바뀌어 첨부를 뺐습니다: {names}")
+        };
+        (!names.is_empty()).then(told)
     }
 
     /// Why the prompt cannot go yet.
@@ -405,6 +456,86 @@ mod tests {
         assert_eq!(picked, Err(why));
         // Before a session is open there is none.
         assert!(matches!(pick(&kept, Path::new("")), Ok(Picked::File(_))));
+        fs::remove_dir_all(at).unwrap();
+    }
+
+    /// Code inside may take away the right to list a folder of the workspace, its own root too.
+    #[test]
+    #[cfg(unix)]
+    fn cp07_attached_link_out_of_a_workspace_that_cannot_be_listed() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let at = folder("unlisted");
+        let (work, out) = (at.join("work"), at.join("out"));
+        fs::create_dir(work.join("sub")).unwrap();
+        fs::write(out.join("kept.png"), PNG).unwrap();
+        fs::write(work.join("own.txt"), "inside").unwrap();
+        symlink(&out, work.join("folder")).unwrap();
+        symlink(&out, work.join("sub/folder")).unwrap();
+        symlink(&work, at.join("alias")).unwrap();
+        let mut spellings = vec![work.clone(), at.join("alias")];
+        // macOS has a second way to every file.
+        if cfg!(target_os = "macos") {
+            for spelled in spellings.clone() {
+                let data = Path::new("/System/Volumes/Data");
+                spellings.push(data.join(spelled.strip_prefix("/").unwrap()));
+            }
+        }
+        let mode = |folder: &Path, mode| {
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let (root, sub) = (work.clone(), work.join("sub"));
+        for closed in [&[&root][..], &[&sub], &[&sub, &root]] {
+            closed.iter().for_each(|folder| mode(folder, 0o311));
+            for workspace in &spellings {
+                for named in &spellings {
+                    let under = |file: &str| pick(&named.join(file), workspace);
+                    for file in [
+                        "folder/kept.png",
+                        "sub/folder/kept.png",
+                        "sub/../folder/kept.png",
+                    ] {
+                        let picked = under(file);
+                        assert!(picked.is_err(), "{named:?} {file} in {workspace:?}");
+                    }
+                    // Nothing goes where the workspace itself cannot be opened.
+                    if closed.contains(&&root) {
+                        refused(under("own.txt"), "확인할 수 없어");
+                    } else {
+                        let own = Ok(Picked::Mention("own.txt".to_owned()));
+                        assert_eq!(under("own.txt"), own, "{named:?} in {workspace:?}");
+                    }
+                }
+            }
+            closed.iter().rev().for_each(|folder| mode(folder, 0o755));
+        }
+        fs::remove_dir_all(at).unwrap();
+    }
+
+    /// A link of the user may point at one that code inside has made, past the workspace itself.
+    #[test]
+    #[cfg(unix)]
+    fn cp07_attached_link_of_the_user_points_at_a_planted_one() {
+        use std::os::unix::fs::symlink;
+        let at = folder("pointed");
+        let (work, out) = (at.join("work"), at.join("out"));
+        fs::create_dir(work.join("sub")).unwrap();
+        fs::write(out.join("kept.png"), PNG).unwrap();
+        fs::write(work.join("sub/own.txt"), "inside").unwrap();
+        symlink(&out, work.join("folder")).unwrap();
+        symlink(&out, work.join("sub/folder")).unwrap();
+        symlink(work.join("folder"), at.join("direct")).unwrap();
+        symlink("direct", at.join("twice")).unwrap();
+        symlink("out/../work/folder", at.join("around")).unwrap();
+        symlink(work.join("sub"), at.join("near")).unwrap();
+        symlink(&out, at.join("away")).unwrap();
+        for link in ["direct", "twice", "around", "near/folder"] {
+            refused(pick(&at.join(link).join("kept.png"), &work), "밖으로");
+        }
+        let own = Ok(Picked::Mention("sub/own.txt".to_owned()));
+        assert_eq!(pick(&at.join("near/own.txt"), &work), own);
+        // A way that never was in the workspace is the user's own.
+        let away = pick(&at.join("away/kept.png"), &work);
+        assert!(matches!(away, Ok(Picked::File(_))), "{away:?}");
         fs::remove_dir_all(at).unwrap();
     }
 

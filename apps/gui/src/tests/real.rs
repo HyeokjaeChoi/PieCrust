@@ -9,6 +9,7 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
 use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -52,12 +53,15 @@ impl Real {
         // Before rune brings one that does nothing. A full channel is a window that is awake.
         inbox.open(Arc::new(move || _ = wake.try_send(())));
         let (desk, ended) = real_desk(forward, move |open| connect(config.clone(), open), open);
-        let window = test_window(inbox, desk).headless_runtime(USUAL, Env::new(false, 1.0));
+        let window = test_window(inbox, desk, None, Rc::new(|_| {}))
+            .headless_runtime(USUAL, Env::new(false, 1.0));
         let ui = Ui {
             size: USUAL,
             window,
             updates: sync_channel(1).0,
             links: Links::default(),
+            outside: Rc::default(),
+            clicks: Box::new(|_| {}),
         };
         Self { ui, woken, ended }
     }

@@ -50,6 +50,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         piecrust_gui::run_with_voice(connect, Some(open), dictation);
         return Ok(());
     }
-    piecrust_gui::run(connect, Some(open), None);
+    piecrust_gui::run(connect, Some(open), None, None);
     Ok(())
 }

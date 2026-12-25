@@ -25,5 +25,6 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::from(run(
         move |open| replay.connect(open),
         Some(open),
+        None,
     )?))
 }

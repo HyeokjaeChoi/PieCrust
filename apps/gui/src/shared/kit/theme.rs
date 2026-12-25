@@ -212,12 +212,15 @@ pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
 
-/// The tokens for the appearance that the system asks for.
-pub(crate) fn kit<S>(cx: &Cx<S>) -> Rc<Kit> {
+/// The tokens for the appearance that the user chose, or else the one that the system asks for.
+pub(crate) fn kit<S>(cx: &Cx<S>, dark: Option<bool>) -> Rc<Kit> {
     thread_local! {
         static THEME: KitTheme = KitTheme::new(build);
     }
-    THEME.with(|theme| theme.kit(&KitEnv::of(cx)))
+    let mut env = KitEnv::of(cx);
+    // Not every system repaints a window in the scheme that it was told to have.
+    env.dark = dark.unwrap_or(env.dark);
+    THEME.with(|theme| theme.kit(&env))
 }
 
 pub(crate) fn build(env: &KitEnv) -> Kit {
@@ -250,6 +253,8 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         k.c.text_accent = Color::srgb(link);
         k.roles.link = Some(Color::srgb(link));
     }
+    // The track of a switch that is off. rune's is white, which cannot be seen on a white card.
+    k.c.layer_04 = Color::srgb(if env.dark { 0x0073_7473 } else { 0x008E_8F8E });
     k.ty.ui = UI;
     // For every control, those of rune_kit too.
     k.motion = k

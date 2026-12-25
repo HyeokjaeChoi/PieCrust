@@ -4,7 +4,7 @@
 //! use piecrust_client::{Open, connect_beside_this_program};
 //!
 //! let open = Open::New("/work/project".into());
-//! piecrust_gui::run(connect_beside_this_program, Some(open), None);
+//! piecrust_gui::run(connect_beside_this_program, Some(open), None, None);
 //! ```
 #![forbid(unsafe_code)]
 

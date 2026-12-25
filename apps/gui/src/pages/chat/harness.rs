@@ -1,7 +1,7 @@
 //! The buttons below the input that say which model answers and how full its memory is, and what
 //! opens above them.
 
-use piecrust_client::Command;
+use piecrust_client::{Command, StatusPart};
 use piecrust_core::Sourced;
 use piecrust_core::status::{Effort, Order, Status};
 
@@ -27,7 +27,7 @@ impl Menus {
     }
 }
 
-/// Only what the harness has said so far.
+/// Only what the harness has said so far and the user wants to see.
 pub(super) fn buttons<S: 'static>(
     chat: &Chat,
     // Then the reasoning effort has no button, and is chosen with the model.
@@ -37,6 +37,9 @@ pub(super) fn buttons<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let status = chat.session.status();
+    let shows = |part| chat.status.contains(&part);
+    // Its command opens it where it is not shown.
+    let has_model = shows(StatusPart::Model) || chat.menus.model.is_open();
     let menu = |name: &'static str, words: String, of: fn(&mut Menus) -> &mut MenuState, open| {
         Menu::new(name)
             .label(name)
@@ -61,7 +64,7 @@ pub(super) fn buttons<S: 'static>(
         });
         offered.fold(menu, Menu::item)
     };
-    let model = status.model.as_ref().map(|model| {
+    let model = status.model.as_ref().filter(|_| has_model).map(|model| {
         let name = model.name.as_str().to_owned();
         let offered = status.models.iter().map(|offered| {
             let item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
@@ -69,14 +72,19 @@ pub(super) fn buttons<S: 'static>(
         });
         let menu = menu("모델", name, |menus| &mut menus.model, &chat.menus.model);
         let mut menu = offered.fold(menu, Menu::item);
-        if let Some(effort) = status.effort.filter(|_| narrow) {
+        let folded = status
+            .effort
+            .filter(|_| narrow && shows(StatusPart::Effort));
+        if let Some(effort) = folded {
             menu = efforts(menu.separator(), effort, "추론 ");
         }
         // Its name is all that can be long.
         let button = menu.build(k, layers);
         button.shrink().min_w(0.0)
     });
-    let effort = status.effort.filter(|_| !narrow).map(|effort| {
+    // In a narrow window the menu of the model has it, if that is there.
+    let apart = shows(StatusPart::Effort) && !(narrow && has_model && status.model.is_some());
+    let effort = status.effort.filter(|_| apart).map(|effort| {
         let words = format!("추론 {}", effort.words());
         let menu = menu(
             "추론 강도",
@@ -86,28 +94,37 @@ pub(super) fn buttons<S: 'static>(
         );
         efforts(menu, effort, "").build(k, layers)
     });
-    let usage = status.usage.as_ref().map(|usage| {
-        let percent = usage.context.as_ref().and_then(|context| context.percent());
-        let words = percent.map_or("컨텍스트".into(), |percent| {
-            format!("컨텍스트 {percent}%")
-        });
-        let source = Status::SOURCE.label().to_owned();
-        let lines = usage.lines().into_iter().chain([source]);
-        let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
-        let compact = MenuItem::new("대화 압축")
-            .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
-            .aria_disabled(!chat.session.takes(&Order::Compact));
-        menu(
-            "토큰과 비용",
-            words,
-            |menus| &mut menus.usage,
-            &chat.menus.usage,
-        )
-        .custom(col().px(S3).py(S1).children(lines))
-        .separator()
-        .item(orders(compact, Order::Compact))
-        .build(k, layers)
+    let context = shows(StatusPart::Context).then(|| {
+        let words = StatusPart::Context.of(status);
+        words.unwrap_or_else(|| "컨텍스트".into())
     });
+    let cost = StatusPart::Cost
+        .of(status)
+        .filter(|_| shows(StatusPart::Cost));
+    let words: Vec<String> = context.into_iter().chain(cost).collect();
+    let usage = status
+        .usage
+        .as_ref()
+        .filter(|_| !words.is_empty())
+        .map(|usage| {
+            let words = words.join(" · ");
+            let source = Status::SOURCE.label().to_owned();
+            let lines = usage.lines().into_iter().chain([source]);
+            let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
+            let compact = MenuItem::new("대화 압축")
+                .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
+                .aria_disabled(!chat.session.takes(&Order::Compact));
+            menu(
+                "토큰과 비용",
+                words,
+                |menus| &mut menus.usage,
+                &chat.menus.usage,
+            )
+            .custom(col().px(S3).py(S1).children(lines))
+            .separator()
+            .item(orders(compact, Order::Compact))
+            .build(k, layers)
+        });
     row()
         .shrink()
         .min_w(0.0)
