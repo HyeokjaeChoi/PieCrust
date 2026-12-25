@@ -91,7 +91,7 @@ impl Session {
             .mode(0o700)
             .create(&look.0)
             .map_err(problem)?;
-        self.host.for_a_look(&look.0)?;
+        self.host.for_a_look(&look.0, &self.stores)?;
 
         let list = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
         let (names, names_cut) = self.look_at_open(&look, &list, NAMES_LIMIT)?;

@@ -17,16 +17,20 @@ use piecrust_core::{Item, Session, Turn};
 use piecrust_protocol::SessionId;
 
 use super::fixture::{
-    NO_GIT, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, listener,
-    named_pipe, on_runtime, output, outside, patiently, said, same,
+    NO_GIT, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, named_pipe,
+    on_runtime, output, outside, patiently, said, same,
 };
 use super::ui::{Home, UI_PROCESS, words};
 
 /// The first argument of the process that plays the session process below.
 pub(crate) const SESSION_PROCESS: &str = "be-the-session-process";
 
-/// From `<sys/fcntl.h>`.
-const O_NONBLOCK: i32 = 0x4;
+/// From `<fcntl.h>`.
+const O_NONBLOCK: i32 = if cfg!(target_os = "linux") {
+    0o4000
+} else {
+    0x4
+};
 
 /// Three descendants that an ended parent does not take along: one that ignores the hangup,
 /// one in its own process group, one in its own session after a double fork.
@@ -52,6 +56,21 @@ async fn up(root: &Root) -> Tried<File> {
     let ready = listen(root.0.join("a/ws/ready")).await?;
     same("ready", &*hear(ready).await?, "up\n")?;
     listen(root.0.join("a/ws/alive")).await
+}
+
+/// Whether a process holds the named pipe at this moment. If one does, there is nothing to read
+/// yet, and otherwise nothing at all.
+fn held(pipe: PathBuf) -> Tried<bool> {
+    let read = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(pipe)
+        .and_then(|mut pipe| pipe.read(&mut [0]));
+    match read {
+        Ok(0) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
+        other => Err(said(other)),
+    }
 }
 
 /// What PieCrust itself tells the user.
@@ -262,9 +281,8 @@ pub(crate) fn cp08_session_gets_a_port_that_a_survivor_knows() -> Tried {
     let root = Root::new()?;
     let place = Place::new(&root, "a", [])?;
     place.private("r")?;
-    // The system gives one port after the other, from 49152 to the last one and round again.
-    let (_, given) = listener()?;
-    let known = (1..=100).map(|next| 49_152 + (given - 49_152 + next) % 16_384);
+    // Nearly all that a system gives: macOS one after the other, Linux by chance, odd ones first.
+    let known = (32_768..=u16::MAX).filter(|port| port % 32 > 1);
     let known: BTreeSet<u16> = known.collect();
     let text: String = known.iter().map(|port| format!("{port}\n")).collect();
     fs::write(place.path("r/ports"), &text).map_err(said)?;
@@ -308,6 +326,13 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         let (session, token, port) = (open.handle.session(), open.token.clone(), open.port);
         open.submit("go on").await?;
         // Nobody asked for the end: the session noticed it.
+        if cfg!(target_os = "linux") {
+            // The watcher is out of reach there, and the kernel ends all when it ends.
+            same("ended", open.over().await?, Ended::Exited(137))?;
+            same("alive", held(place.path("ws/alive"))?, false)?;
+            same("ports", &*place.ports()?, "")?;
+            return same("session directories", place.session_directories()?, vec![]);
+        }
         same("ended", open.over().await?, Ended::SurvivorsPossible)?;
         let told = announced(&session.borrow()).join("\n");
         check(
@@ -421,16 +446,7 @@ pub(crate) fn cp08_command_that_outran_the_kill_lives_on_after_an_abort() -> Tri
         // The twin: what an earlier run left on purpose is still there. The session takes the
         // next prompt only when all that has to go is gone.
         open.submit("go on").await?;
-        let held = OpenOptions::new()
-            .read(true)
-            .custom_flags(O_NONBLOCK)
-            .open(place.path("ws/earlier"))
-            .and_then(|mut pipe| pipe.read(&mut [0]));
-        same(
-            "a read from the pipe of the server",
-            held.map_err(|error| error.kind()),
-            Err(io::ErrorKind::WouldBlock),
-        )?;
+        same("the server lives", held(place.path("ws/earlier"))?, true)?;
         open.end().await?;
         same("alive", &*hear(earlier).await?, "")
     })
@@ -521,6 +537,12 @@ pub(crate) fn cp08_stopped_watcher_holds_an_abort() -> Tried {
         open.submit("go on").await?;
         open.until(Turn::Running).await?;
         open.handle.abort().await;
+        if cfg!(target_os = "linux") {
+            // No signal from inside reaches it there.
+            open.until(Turn::Idle).await?;
+            let ended = open.end().await?;
+            return check(ended != Ended::SurvivorsPossible, "ended", ended);
+        }
         let session = open.until(Turn::Ended).await?;
         let told = announced(&session).join("\n");
         check(

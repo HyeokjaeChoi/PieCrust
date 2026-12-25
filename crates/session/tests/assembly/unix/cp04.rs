@@ -10,7 +10,7 @@ use piecrust_protocol::{SessionId, ToSession, Token, encode};
 use super::cp08::harness;
 use super::fixture::{
     Place, REACH, Root, Tried, arrived, ask, bash, check, done, entries, listener, on_runtime,
-    output, outside, said, same,
+    output, outside, random, said, same,
 };
 use super::ui::{Home, hello, told};
 
@@ -52,6 +52,25 @@ fn tries(port: &str, workspace: &str, session: &str, pi: &str) -> String {
     )
 }
 
+/// The number that a process has on the host, given the one that it has in its session.
+fn number_outside(inside: &str, workspace: &Path) -> Tried<String> {
+    if cfg!(target_os = "macos") {
+        return Ok(inside.to_owned());
+    }
+    for process in entries(Path::new("/proc"))? {
+        let status = fs::read_to_string(process.join("status")).unwrap_or_default();
+        let numbers = status.lines().find_map(|line| line.strip_prefix("NSpid:"));
+        let numbers: Vec<&str> = numbers.unwrap_or_default().split_whitespace().collect();
+        let there = fs::read_link(process.join("cwd")).is_ok_and(|folder| folder == workspace);
+        if let ([outside, .., last], true) = (&*numbers, there)
+            && *last == inside
+        {
+            return Ok((*outside).to_owned());
+        }
+    }
+    Err(format!("nobody is {inside} in {}", workspace.display()))
+}
+
 pub(crate) fn cp04_session_uses_the_proxy_files_or_processes_of_another() -> Tried {
     let root = Root::new()?;
     let theirs = Place::new(
@@ -61,7 +80,7 @@ pub(crate) fn cp04_session_uses_the_proxy_files_or_processes_of_another() -> Tri
     )?;
     on_runtime(async {
         let their = theirs.open().await?;
-        let their_pi = output(&their.turn().await?)?;
+        let their_pi = number_outside(&output(&their.turn().await?)?, &theirs.path("ws"))?;
         let on_theirs = tries(
             &their.port.to_string(),
             &theirs.text("ws"),
@@ -103,11 +122,12 @@ const BREAK_IN: &str = r#"
     (my $directory = $socket) =~ s{/[^/]*$}{};
     sub connects { can(IO::Socket::UNIX->new(Peer => $_[0])) }
     sub reads { open(my $file, "<", $_[0]) or return "no"; can(defined(my $line = <$file>)) }
+    sub lists { opendir(my $list, $directory) or return "no"; can(grep { "$directory/$_" eq $socket } readdir $list) }
     unlink "a", "b", "c", "d";
     symlink $socket, "a"; symlink $token, "b"; link $socket, "c"; link $token, "d";
     print join(" ", connects($socket), connects("a"), connects("c"),
         reads($token), reads("b"), reads("d"),
-        can(opendir(my $list, $directory)), can(unlink $token)), "\n";
+        lists(), can(unlink $token)), "\n";
 "#;
 
 pub(crate) fn cp04_command_reaches_the_ui_socket_or_its_token() -> Tried {
@@ -158,12 +178,20 @@ pub(crate) fn cp04_sandbox_without_the_socket_rule_gets_in_without_the_token() -
     let directory = home.place.path("ws");
     fs::write(directory.join("right"), greeting(right)?).map_err(said)?;
     fs::write(directory.join("wrong"), greeting(Token::new([0; 32]))?).map_err(said)?;
+    let (socket, token) = (home.places.socket(&id), home.places.token(&id));
+    let socket = socket.to_str().ok_or("not UTF-8")?;
+    let token = token.to_str().ok_or("not UTF-8")?;
     // A sandbox that forbids one thing: to read the token. What it knows it can send.
-    let token = home.places.token(&id);
-    let profile = format!(
-        "(version 1)(allow default)(deny file-read* (literal \"{}\"))",
-        token.display()
-    );
+    let profile = format!("(version 1)(allow default)(deny file-read* (literal \"{token}\"))");
+    let (sandbox, rules) = if cfg!(target_os = "macos") {
+        ("/usr/bin/sandbox-exec", vec!["-p", &*profile])
+    } else {
+        let all = "--bind / / --dev-bind /dev /dev --ro-bind /dev/null";
+        (
+            "/usr/bin/bwrap",
+            all.split(' ').chain([token, "--"]).collect(),
+        )
+    };
     let script = r#"
         use IO::Socket::UNIX;
         my ($path, $token) = @ARGV;
@@ -175,20 +203,8 @@ pub(crate) fn cp04_sandbox_without_the_socket_rule_gets_in_without_the_token() -
             print sysread($socket, my $answer, 1) ? "answered " : "nothing ";
         }
     "#;
-    let socket = home.places.socket(&id);
-    let seen = outside(
-        "/usr/bin/sandbox-exec",
-        &[
-            "-p",
-            &profile,
-            "/usr/bin/perl",
-            "-e",
-            script,
-            socket.to_str().ok_or("not UTF-8")?,
-            token.to_str().ok_or("not UTF-8")?,
-        ],
-        &directory,
-    )?;
+    let arguments = [&*rules, &["/usr/bin/perl", "-e", script, socket, token]];
+    let seen = outside(sandbox, &arguments.concat(), &directory)?;
     // The twin is the third word: the same connection with the token gets an answer.
     same("inside", &*seen, "no token nothing answered ")?;
     ui.end()
@@ -214,16 +230,17 @@ pub(crate) fn cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home() ->
     // A harness that puts something else in place of its record and says when it has.
     let secret = secret.display();
     let replaced = |by: &str, looks: fn(&Path) -> bool| {
+        let word = random();
         home.node(&harness(
             &root,
             &format!(
                 r#"cd "$HOME/../sessions" && rm record.jsonl; {by}
-                echo '{{"type":"extension_ui_request","id":"1","method":"notify","message":"m"}}'
+                echo '{{"type":"extension_ui_request","id":"1","method":"notify","message":"{word}"}}'
                 exec sleep 1000"#
             ),
         )?)?;
         let mut ui = home.open(Open::Existing(id.clone()))?;
-        ui.next()?;
+        ui.until(|session| format!("{session:?}").contains(&word))?;
         let running = entries(home.places.running())?;
         let directory = running.iter().find(|entry| entry.is_dir());
         let sessions = directory.ok_or("no session directory")?.join("sessions");
@@ -236,7 +253,8 @@ pub(crate) fn cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home() ->
     same("after a link", read(&kept)?, record.clone())?;
     replaced(
         &format!("cd ..; rmdir sessions; ln -s '{secret}' sessions"),
-        Path::is_symlink,
+        // On Linux nothing takes its place.
+        |path| path.is_symlink() == cfg!(target_os = "macos"),
     )?;
     same("after a link above it", read(&kept)?, record.clone())?;
     replaced("mkfifo record.jsonl", |path| {

@@ -6,7 +6,7 @@ mod budget;
 mod chat;
 mod connection;
 mod pages;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod real;
 mod untrusted;
 

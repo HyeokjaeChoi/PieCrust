@@ -41,7 +41,7 @@
 //! beside the UI, outlives the UI, and serves any number of UIs up to eight. Which one started
 //! it makes no difference.
 //!
-//! macOS only so far, like the sandbox. Elsewhere every link says so and ends.
+//! On macOS and Linux, like the sandbox. Elsewhere every link says so and ends.
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
@@ -49,9 +49,9 @@ mod asked;
 mod asking;
 mod desk;
 mod layout;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod link;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod reach;
 
 use std::path::PathBuf;
@@ -64,6 +64,13 @@ pub use layout::LayoutFile;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::{Changes, SessionEntry, approval};
 use tokio::sync::mpsc;
+
+/// What a UI says while a session opens: why that can take as long as the user does.
+pub const OPENING: &str = if cfg!(target_os = "macos") {
+    "macOS가 키체인 접근을 물을 수 있습니다."
+} else {
+    "key 저장소가 잠겨 있으면 시스템이 암호를 물을 수 있습니다."
+};
 
 /// Updates and commands that wait for the other side. A UI that does not take its updates is cut
 /// by the session process at some point, attaches again and gets the whole session.
@@ -224,18 +231,19 @@ pub fn connect_beside_this_program(open: Option<Open>) -> Link {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 use link::start;
 
-/// Refuses: this system has no sandbox yet, and so no session process.
-#[cfg(not(target_os = "macos"))]
+/// Refuses: this system has no sandbox, and so no session process.
+#[cfg(not(unix))]
 fn start(
     _: Config,
     _: Option<Open>,
     _: mpsc::Receiver<Command>,
     updates: std::sync::mpsc::SyncSender<Update>,
 ) {
-    let sentence = "이 운영체제에서는 아직 세션을 열 수 없습니다";
+    let sentence = "이 운영체제에서는 세션을 열 수 없습니다. Windows에서는 PieCrust 전체를 WSL2 안에서 \
+        실행하세요. `wsl --install -d Ubuntu`로 설치하고, 그다음은 README의 Windows 절에 있습니다";
     // There is room for one, and nobody to tell if the UI has gone.
     drop(updates.try_send(Update::Problem(Text::new(sentence))));
 }

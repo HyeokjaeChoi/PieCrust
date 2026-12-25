@@ -8,7 +8,7 @@ mod terminal;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
-use piecrust_client::{Changes, Command, Desk, Open, SessionEntry, State, Update};
+use piecrust_client::{Changes, Command, Desk, OPENING, Open, SessionEntry, State, Update};
 use piecrust_core::{Event, Session, Text, Turn, step};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -658,7 +658,7 @@ impl App {
         match self.link() {
             State::Opening => (
                 "세션을 여는 중입니다",
-                "macOS가 키체인 접근을 물을 수 있습니다.",
+                OPENING,
                 Some("세션이 열리면 보낼 수 있습니다"),
             ),
             State::Choosing => (

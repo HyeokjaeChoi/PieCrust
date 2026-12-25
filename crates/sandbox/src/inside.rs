@@ -44,7 +44,7 @@ pub fn inside() -> ExitCode {
         (Some("try"), _) => attempts(&rest),
         (Some("watch"), Some((program, arguments))) => watch(program, arguments),
         (Some("host"), Some((program, rest))) => match rest.split_first() {
-            Some((name, arguments)) => host(program, name, arguments),
+            Some((name, arguments)) => host(os::lifeline_with_answer(), program, name, arguments),
             None => complain(USAGE),
         },
         _ => complain(USAGE),

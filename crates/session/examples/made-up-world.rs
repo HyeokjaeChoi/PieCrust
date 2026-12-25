@@ -1,15 +1,15 @@
 //! `piecrust-session` and `piecrust-inside` in one program, with a made-up key and a fake model in
-//! place of the Keychain and the network. The end-to-end tests of the UIs start it through
+//! place of the system's store of keys and the network. The end-to-end tests of the UIs start it through
 //! `piecrust_testkit::RealHome`. Everything between a UI and the model is the real thing.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
-#[cfg(target_os = "macos")]
-#[path = "../tests/assembly/macos/program.rs"]
+#[cfg(unix)]
+#[path = "../tests/assembly/unix/program.rs"]
 mod program;
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn main() -> ExitCode {
     use std::io::Write;
 
@@ -24,8 +24,8 @@ fn main() -> ExitCode {
     })
 }
 
-/// There is no sandbox yet.
-#[cfg(not(target_os = "macos"))]
+/// There is no sandbox.
+#[cfg(not(unix))]
 fn main() -> ExitCode {
     ExitCode::FAILURE
 }

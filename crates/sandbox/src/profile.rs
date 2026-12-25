@@ -274,6 +274,10 @@ const GIT: &str = r###"; --- git: GIT is the host's common git directory (WS/.gi
 ; The settings of another repository in the workspace can hold a token. git does not work in it without them.
 (deny file-read-data (require-all (subpath (param "WS"))
   (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.[wW][oO][rR][kK][tT][rR][eE][eE])?$")))
+; The .git of a linked worktree is a file that names a directory. If git could read the name and not the directory, it would take
+; the files there for the workspace's own. The workspace's .git can be such a file too, and that one stays.
+(deny file-read-data (require-all (subpath (param "WS")) (vnode-type REGULAR-FILE)
+  (regex #"/\.[gG][iI][tT]$") (require-not (literal (string-append (param "WS") "/.git")))))
 "###;
 
 /// The `.git` of one submodule: `@` stands for it. A file names a git directory in the host's, and

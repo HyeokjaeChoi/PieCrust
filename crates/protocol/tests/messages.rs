@@ -17,6 +17,13 @@ use proptest::{prop_assert, prop_assert_eq, prop_oneof, proptest};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+/// Where what stays lies below the home `/h`.
+const KEPT: &str = if cfg!(target_os = "linux") {
+    "/h/.local/share/piecrust"
+} else {
+    "/h/Library/Application Support/PieCrust"
+};
+
 fn id() -> SessionId {
     SessionId::new(0x0123_4567_89ab_cdef)
 }
@@ -444,8 +451,8 @@ fn cp11_session_id_or_token_names_something_else() {
         assert!(serde_json::from_str::<SessionId>(&json).is_err(), "{bad}");
     }
     let places = Places::new(Path::new("/h"));
-    let lock = "/h/Library/Application Support/PieCrust/sessions/0123456789abcdef/lock";
-    assert_eq!(places.lock(&id()), Path::new(lock));
+    let lock = Path::new(KEPT).join("sessions/0123456789abcdef/lock");
+    assert_eq!(places.lock(&id()), lock);
     let socket = "/h/.piecrust/0123456789abcdef.sock";
     assert_eq!(places.socket(&id()), Path::new(socket));
     let token = "/h/.piecrust/0123456789abcdef.token";
@@ -607,7 +614,7 @@ proptest! {
 #[test]
 fn cp07_policy_of_one_workspace_lies_where_another_looks() {
     let places = Places::new(Path::new("/h"));
-    let policies = Path::new("/h/Library/Application Support/PieCrust/workspaces");
+    let policies = &*Path::new(KEPT).join("workspaces");
     // Each could be taken for its neighbour, or lies in it.
     let workspaces = [
         "/w",

@@ -71,6 +71,16 @@ pub(crate) fn outside(program: &str, arguments: &[&str], directory: &Path) -> Tr
     }
 }
 
+/// The arguments of all processes, with the environments of those that this user may look at.
+pub(crate) fn processes() -> Tried<String> {
+    let all = if cfg!(target_os = "macos") {
+        "-axEww"
+    } else {
+        "axeww"
+    };
+    outside("/bin/ps", &[all, "-o", "command"], Path::new("/"))
+}
+
 /// False where the caller is itself sandboxed, so that no sandbox can be started: the tests
 /// then have nothing to say and pass, outside CI only.
 #[expect(
@@ -78,21 +88,35 @@ pub(crate) fn outside(program: &str, arguments: &[&str], directory: &Path) -> Tr
     reason = "the tests start real processes and read CI"
 )]
 pub(crate) fn can_sandbox() -> Tried<bool> {
-    let nested = Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+    let (program, arguments, remedy) = if cfg!(target_os = "macos") {
+        (
+            "/usr/bin/sandbox-exec",
+            &["-p", "(version 1)(allow default)"][..],
+            "this process is itself sandboxed. Run scripts/gate.sh full outside a sandbox",
+        )
+    } else {
+        (
+            "/usr/bin/bwrap",
+            &["--unshare-user", "--unshare-net", "--ro-bind", "/", "/"][..],
+            "bwrap is missing or blocked. crates/sandbox/tests/restricted.rs shows what to install",
+        )
+    };
+    let nested = Command::new(program)
+        .args(arguments)
+        .arg("/usr/bin/true")
         .stderr(Stdio::null())
-        .status()
-        .map_err(said)?;
-    if nested.success() {
+        .status();
+    if nested.is_ok_and(|status| status.success()) {
         return Ok(true);
     }
     if std::env::var_os("CI").is_some() {
-        return Err("sandbox-exec cannot start a sandbox here, and CI must".to_owned());
+        return Err(format!(
+            "{program} cannot start a sandbox here, and CI must"
+        ));
     }
     writeln!(
         io::stderr(),
-        "\n!!! SESSION TESTS SKIPPED: this process is itself sandboxed, so sandbox-exec cannot \
-         start a sandbox. NOTHING was tested. Run scripts/gate.sh full outside a sandbox. !!!\n"
+        "\n!!! SESSION TESTS SKIPPED, NOTHING was tested: {remedy}. !!!\n"
     )
     .map_err(said)?;
     Ok(false)
@@ -114,9 +138,15 @@ pub(crate) fn on_runtime<T>(test: impl Future<Output = Tried<T>>) -> Tried<T> {
 pub(crate) struct Root(pub(crate) PathBuf);
 
 impl Root {
-    /// Its path is short, because a socket below it may have 104 bytes at most.
+    /// Its path is short, because a socket below it may have 104 bytes at most. On Linux it is
+    /// not in `/tmp`: the sandbox has one of its own, which would hide a hole.
     pub(crate) fn new() -> Tried<Self> {
-        let root = fs::canonicalize(std::env::temp_dir()).map_err(said)?;
+        let place = if cfg!(target_os = "linux") {
+            "/var/tmp".into()
+        } else {
+            std::env::temp_dir()
+        };
+        let root = fs::canonicalize(place).map_err(said)?;
         let root = root.join(format!("pc{}", random().split_at(8).0));
         fs::create_dir(&root).map_err(said)?;
         Ok(Self(root))
@@ -216,6 +246,7 @@ impl Place {
         UserEnvironment {
             path: path.into(),
             home: self.path("home"),
+            config_home: None,
             language: Some("en_US.UTF-8".into()),
         }
     }

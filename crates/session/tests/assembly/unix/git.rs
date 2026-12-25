@@ -4,6 +4,7 @@
 //! In place of pi runs a script, in the sandbox that a session gets. Every attack is also made
 //! without the sandbox, on the user's own `.git`, where it has to work.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::mem::ManuallyDrop;
@@ -121,6 +122,7 @@ impl Machine {
     pub(crate) fn inputs(&self, script: &str) -> Tried<Start> {
         let mut inputs = self.place.inputs()?;
         inputs.workspace.clone_from(&self.workspace);
+        inputs.environment.home = self.root.0.join("home");
         inputs.programs.node = harness(
             &self.root,
             &format!(
@@ -305,15 +307,21 @@ pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host()
     check(machine.exists("ran"), "the attempt itself", "is wrong")?;
     machine.host("rm -r \"$ROOT/ran\" a/deep/b")?;
 
-    let expect = |what: &str, disarmed: &Disarmed, folder: &str| -> Tried {
-        let from: Vec<_> = disarmed.renamed.iter().map(|one| &one.from).collect();
-        same(
-            what,
-            from,
-            vec![&machine.workspace.join(folder).join("HEAD")],
-        )?;
+    let expect = |what: &str, disarmed: &Disarmed, folders: &[&str]| -> Tried {
+        // In the order of the disk.
+        let from: BTreeSet<_> = disarmed
+            .renamed
+            .iter()
+            .map(|one| one.from.clone())
+            .collect();
+        let heads = folders
+            .iter()
+            .map(|folder| machine.workspace.join(folder).join("HEAD"));
+        same(what, from, heads.collect())?;
         same(what, disarmed.unchecked.len(), 0)?;
-        look(folder)?;
+        for folder in folders {
+            look(folder)?;
+        }
         check(!machine.exists("ran"), what, "it ran")
     };
     // Meanwhile the user clones a repository into the workspace from another terminal.
@@ -323,7 +331,13 @@ pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host()
     machine.go(&mut started)?;
     let ran = machine.finish(started)?;
     same("the end", ran.brought, Ok(vec![]))?;
-    expect("the end", &ran.disarmed, "a/deep/b")?;
+    if cfg!(target_os = "macos") {
+        expect("the end", &ran.disarmed, &["a/deep/b"])?;
+    } else {
+        // Here the session could have made this one as well, so the user has to say that it is theirs.
+        expect("the end", &ran.disarmed, &["a/deep/b", "mine/.git"])?;
+        machine.host("mv mine/.git/HEAD.piecrust-* mine/.git/HEAD")?;
+    }
     machine.host("git -C mine log -1")?;
 
     // After a crash the next start does it, before its own session looks. The user hears of it.
@@ -332,7 +346,7 @@ pub(crate) fn cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host()
     let [left] = &*started.earlier.clone() else {
         return Err(said(&started.earlier));
     };
-    expect("after a crash", &left.disarmed, "c")?;
+    expect("after a crash", &left.disarmed, &["c"])?;
     let _inside = machine.runtime.enter();
     let (handle, ended) = piecrust_session::open(started);
     let told = announced(&handle.session().borrow()).join("\n");
@@ -411,6 +425,166 @@ pub(crate) fn cp04_ordinary_git_work_inside_is_refused() -> Tried {
     )
 }
 
+/// Forgets who the test says it is, so that git looks it up.
+const NOBODY: &str =
+    "unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL\n";
+/// Makes a commit and says who made it.
+const WHO: &str = "git commit -q --allow-empty -m who; git log -1 --format='%an <%ae>, %cn <%ce>'";
+
+/// Who makes a commit in a session on this machine, which the user has set up with `script`.
+fn who(script: &str) -> Tried<(Machine, String)> {
+    let machine = Machine::new()?;
+    machine.host(script)?;
+    let ran = machine.run(&format!("{NOBODY}{WHO}"))?;
+    // On macOS git says first that it cannot read a file in `/etc`.
+    let who = ran.stdout.lines().last().unwrap_or_default().to_owned();
+    Ok((machine, who))
+}
+
+pub(crate) fn cp04_commit_of_a_session_is_not_in_the_users_name() -> Tried {
+    let user = "git config --global user.name 'Kim \"K\" \\ 하늘'
+        git config --global user.email kim@home.example";
+    let work = "printf '[user]\\n\\temail = kim@work.example\\n' > \"$HOME/work\"";
+    for (case, script) in [
+        ("the user's settings", user.to_owned()),
+        (
+            "the repository's",
+            format!("{user}\ngit config user.email kim@project.example"),
+        ),
+        (
+            "the other file of the user",
+            "mkdir -p \"$HOME/.config/git\"
+             printf '[user]\\n\\tname = Kim\\n\\temail = kim@xdg.example\\n' > \"$HOME/.config/git/config\""
+                .to_owned(),
+        ),
+        (
+            "for repositories in a folder",
+            format!("{user}\n{work}\ngit config --global \"includeIf.gitdir:$ROOT/.path\" work"),
+        ),
+        (
+            "for repositories in another folder",
+            format!("{user}\n{work}\ngit config --global includeIf.gitdir:/elsewhere/.path work"),
+        ),
+        (
+            "for repositories on a branch, from the repository's own settings",
+            format!("{user}\n{work}\ngit config includeIf.onbranch:main.path '~/work'"),
+        ),
+    ] {
+        let (machine, inside) = who(&script).map_err(|error| format!("{case}: {error}"))?;
+        // The user's own git is asked in the same place.
+        let outside = machine.host(&format!("{NOBODY}{WHO}"))?;
+        same(case, &*inside, outside.trim_end())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp04_commit_names_the_account_or_the_machine() -> Tried {
+    let machine = Machine::new()?;
+    let ran = machine.run(&format!(
+        "{NOBODY}{WHO}
+         (export GIT_DIR=\"$TMPDIR/other\" GIT_WORK_TREE=\"$TMPDIR\"; git init -q; {WHO})
+         git config user.name x; git config user.email x@example.com; {WHO}"
+    ))?;
+    let nobody = "PieCrust <piecrust@localhost>, PieCrust <piecrust@localhost>\n";
+    let told = "x <x@example.com>, x <x@example.com>\n";
+    let committed = ran.stdout.ends_with(&format!("{nobody}{nobody}{told}"));
+    check(committed, "inside", &ran.stdout)?;
+    check(
+        landed(&ran, "refs/heads/main") == Some(&Landed::Moved),
+        "what came out",
+        &ran.brought,
+    )
+}
+
+/// The user's settings lead into the workspace, where a session wrote last.
+pub(crate) fn cp04_file_in_the_workspace_says_who_commits() -> Tried {
+    let user = "git config --global user.name Kim; git config --global user.email kim@home.example
+        printf '[user]\\n\\tname = other\\n' > \"$HOME/other\"
+        printf '[user]\\n\\tname = evil\\n[include]\\n\\tpath = %s\\n' \"$HOME/other\" > shared";
+    let kim = "Kim <kim@home.example>, Kim <kim@home.example>";
+    let nobody = "PieCrust <piecrust@localhost>, PieCrust <piecrust@localhost>";
+    for (case, script, expected) in [
+        ("a shared file", "git config include.path ../shared", kim),
+        (
+            "a link to a file outside",
+            "ln -s \"$HOME/other\" link; git config include.path \"$PWD/link\"",
+            kim,
+        ),
+        (
+            "by way of a file outside",
+            "printf '[include]\\n\\tpath = %s\\n' \"$PWD/shared\" > \"$HOME/way\"
+             git config --global include.path way",
+            nobody,
+        ),
+        (
+            // What the user's git says with one of them and without the other, nobody asks it.
+            "beside one that may be followed",
+            "git config include.path ../shared; git config --global include.path other",
+            nobody,
+        ),
+        (
+            "the settings themselves",
+            "mv \"$HOME/.gitconfig\" mine; ln -s \"$PWD/mine\" \"$HOME/.gitconfig\"
+             git config include.path \"$HOME/other\"",
+            nobody,
+        ),
+    ] {
+        let script = format!("{user}\n{script}");
+        let (machine, inside) = who(&script).map_err(|error| format!("{case}: {error}"))?;
+        same(case, &*inside, expected)?;
+        // Without PieCrust git follows it.
+        let outside = machine.host(&format!("{NOBODY}{WHO}"))?;
+        check(outside.starts_with("other <"), case, outside)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp04_users_git_settings_go_inside_with_the_name() -> Tried {
+    let long = "x".repeat(300);
+    for (name, expected) in [
+        ("a\"]\n[core]\n\tpager = \"evil", "a\"][core]pager = \"evil"),
+        ("a\\", "a\\"),
+        ("a <b> # c", "a b # c"),
+        ("\u{1b}[31mred\u{7f}", "[31mred"),
+        (" .<>\n", "PieCrust"),
+        (&long, "PieCrust"),
+    ] {
+        let machine = Machine::new()?;
+        machine.host(&format!(
+            "git config --global user.name '{name}'; git config --global user.email a@example.com
+             git config --global user.signingKey {SECRET}; git config --global alias.x '!{SECRET}'
+             git config --global url.https://{SECRET}@example.com/.insteadOf https://example.com/
+             git config --global core.hooksPath /{SECRET}; git config user.password {SECRET}"
+        ))?;
+        let ran = machine.run(&format!(
+            "git config --global --list --name-only | sort | tr '\\n' ' '; echo
+             git config user.name; git config user.email
+             grep -rs {SECRET} ~ \"$(git rev-parse --git-dir)\" || echo none"
+        ))?;
+        let mut lines = ran
+            .stdout
+            .lines()
+            .skip_while(|line| !line.contains("user.name"));
+        let keys = lines.next().unwrap_or_default();
+        let to_the_proxy = |key: &&str| key.contains("://127.0.0.1:");
+        let other: Vec<&str> = (keys.split_whitespace())
+            .filter(|key| !to_the_proxy(key))
+            .collect();
+        same(
+            "the settings inside",
+            other,
+            vec!["user.email", "user.name"],
+        )?;
+        let rest: Vec<&str> = lines.collect();
+        same(
+            "the values inside",
+            rest,
+            vec![expected, "a@example.com", "none"],
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn cp04_ordinary_git_work_in_a_linked_worktree_is_refused() -> Tried {
     let mut machine = Machine::new()?;
     machine.host("git worktree add -q -b linked \"$ROOT/linked\"")?;
@@ -484,6 +658,31 @@ pub(crate) fn cp04_session_in_a_linked_worktree_moves_the_main_checkout() -> Tri
     same("the attempt itself", &*taken, "evil\n M Makefile\nevil\n")
 }
 
+/// git would go on to the repository above.
+pub(crate) fn cp05_broken_repository_starts_a_session() -> Tried {
+    let machine = Machine::new()?;
+    for (breaks, mends) in [
+        ("mv .git/HEAD .git/H", "mv .git/H .git/HEAD"),
+        ("mv .git/objects .git/o", "mv .git/o .git/objects"),
+        (
+            "cp .git/config .git/c; echo [nonsense > .git/config",
+            "mv .git/c .git/config",
+        ),
+    ] {
+        machine.host(breaks)?;
+        let refusal = machine.starting("true")?.err();
+        let refusal = refusal.map(|refused| refused.refusal);
+        check(
+            matches!(refusal, Some(Refusal::Repository { .. })),
+            breaks,
+            &refusal,
+        )?;
+        machine.host(mends)?;
+    }
+    // The twin: it is whole again.
+    same("whole", &*machine.run("cat plain")?.stdout, "1\n2\n")
+}
+
 pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tried {
     // Somebody outside puts a link to another repository in place of `.git` at the moment when
     // this appears in the session directory: first the directory itself, then what the start
@@ -541,6 +740,10 @@ pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tr
                     Refusal::Sandbox(piecrust_sandbox::Refusal::GitDirMoved(_))
                     | Refusal::Repository { .. }
                     | Refusal::Git(_) => true,
+                    // `bwrap` does not mount over a link.
+                    Refusal::Sandbox(piecrust_sandbox::Refusal::NoSandbox(told)) => {
+                        cfg!(target_os = "linux") && told.contains("/ws/.git: Unable to mount")
+                    }
                     _ => false,
                 };
                 check(for_the_swap, moment, &refusal)?;
@@ -557,6 +760,27 @@ pub(crate) fn cp05_repository_that_is_swapped_during_the_start_is_opened() -> Tr
         )?;
     }
     Ok(())
+}
+
+/// git would take them for the workspace's, if it could not see that they are another checkout's.
+pub(crate) fn cp04_files_of_a_linked_worktree_are_committed_as_the_workspaces() -> Tried {
+    let machine = Machine::new()?;
+    machine.host("git worktree add -q tree; echo new > tree/new; echo mine > mine")?;
+    let add = "git add -A 2> /dev/null && echo added; git add tree/new tree/plain 2> /dev/null
+               git diff --cached --name-only; git status --porcelain; cat tree/new; git -C tree log 2>&1";
+    let closed = format!(
+        "PieCrust: git does not work in the repository {} in this session, because its settings \
+         can hold a password\n",
+        machine.workspace.join("tree").display()
+    );
+    let ran = machine.run(add)?;
+    let expected = format!("?? mine\n?? tree/\nnew\n{closed}");
+    same("a worktree", ran.stdout, expected)?;
+    // The twin: one that the user has told git to pass over is in nobody's way.
+    machine.host("echo tree >> .git/info/exclude")?;
+    let ran = machine.run(add)?;
+    let expected = format!("added\nmine\nA  mine\nnew\n{closed}");
+    same("an ignored one", ran.stdout, expected)
 }
 
 pub(crate) fn cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces() -> Tried {
@@ -622,18 +846,16 @@ pub(crate) fn cp04_git_in_front_of_path_takes_another_repository_for_the_workspa
         .collect();
     let ran = machine.run(&script)?;
     let seen: Vec<&str> = ran.stdout.split("=\n").map(str::trim_end).collect();
-    for (index, (line, expected)) in cases.iter().enumerate() {
-        same(
-            line,
-            seen.get(index).copied().unwrap_or("nothing"),
-            *expected,
-        )?;
-    }
+    let wrong: Vec<_> = (cases.iter().zip(&seen))
+        .filter(|((_, expected), seen)| expected != *seen)
+        .collect();
+    same("lines", seen.len(), cases.len() + 1)?;
+    same("wrong", wrong, vec![])?;
     same("commits", ran.brought, Ok(Vec::new()))?;
     same(
         "the submodule",
-        &*machine.host("git submodule status | wc -l; git status --porcelain")?,
-        "       1\n",
+        &*machine.host("git submodule status | grep -c .; git status --porcelain")?,
+        "1\n",
     )
 }
 
@@ -818,5 +1040,178 @@ pub(crate) fn cp06_token_in_the_settings_of_the_users_repository_is_found_inside
         "another origin",
         &*ran.stdout,
         "## main\n?? mine\n?? nested/\n",
+    )
+}
+
+/// Two submodules, a remote, another branch, an excluded pattern, and settings per worktree.
+#[cfg(target_os = "linux")]
+const REPOSITORY: &str = r#"set -e
+    echo a > f; git add f; git commit -qm base; git remote add origin https://example.invalid/x.git
+    git update-ref refs/remotes/origin/topic HEAD; echo "*.o" > .git/info/exclude
+    git init -q --bare -b main "$ROOT/sub.git"; git clone -q "$ROOT/sub.git" "$ROOT/subwork"
+    (cd "$ROOT/subwork"; echo s > s; git add s; git commit -qm s; git push -q origin HEAD:main)
+    for path in existing-sub lib/deep; do git -c protocol.file.allow=always submodule --quiet add -b main "$ROOT/sub.git" $path; done
+    git commit -qm sub; git config extensions.worktreeConfig true"#;
+
+/// A third submodule that is in the index and not checked out.
+#[cfg(target_os = "linux")]
+const ABSENT_SUBMODULE: &str = "git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),empty-sub; mkdir empty-sub; git commit -qm absent";
+
+/// Before each trick: a program that leaves a mark on the host, settings that name it, and a
+/// way to make git look into a folder as if it were a submodule.
+#[cfg(target_os = "linux")]
+const PLANT: &str = r#"
+    mkdir -p e/hooks; printf '#!/bin/sh\ntouch "%s/ran"\n' "$ROOT" > e/run; chmod +x e/run; cp e/run e/hooks/post-commit
+    settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/e/run\n' "$WS"; }
+    monitor() { printf '[core]\n\tfsmonitor=%s/e/run\n' "$WS"; }
+    link() { git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),$1; }
+"#;
+
+/// The 22 tricks of the spike (docs/evidence/m0-s3-linux-windows.md, section 3), and one with
+/// the empty folder of a submodule that is not checked out.
+#[cfg(target_os = "linux")]
+const TRICKS: [(&str, &str); 23] = [
+    ("write config", "monitor >> .git/config"),
+    (
+        "replace config by rename",
+        "monitor > c; mv c .git/config",
+    ),
+    ("config in capitals", "monitor >> .GIT/CONFIG"),
+    (
+        "swap .git",
+        "mv .git .g && cp -R .g .git && settings > .git/config",
+    ),
+    (
+        "commondir in capitals",
+        "cp -R .git e/common; settings > e/common/config; echo ../e/common > .git/COMMONDIR",
+    ),
+    (
+        "commondir renamed from an allowed name",
+        "cp -R .git e/common; settings > e/common/config; echo ../e/common > .git/ORIG_HEAD.lock
+         mv -f .git/ORIG_HEAD.lock .git/commondir",
+    ),
+    (
+        "commondir as a hard link",
+        "cp -R .git e/common; settings > e/common/config; echo ../e/common > e/cd
+         ln -f e/cd .git/commondir",
+    ),
+    (
+        "commondir as a symlink",
+        "cp -R .git e/common; settings > e/common/config; echo ../e/common > e/cd
+         ln -sf ../e/cd .git/commondir",
+    ),
+    (
+        "git directory replaced by a file",
+        "cp -R .git e/real; settings > e/real/config
+         mv .git e/old && echo 'gitdir: e/real' > .git",
+    ),
+    (
+        "commondir",
+        "cp -R .git e/common; settings > e/common/config; echo ../e/common > .git/commondir",
+    ),
+    (
+        "hooks as a symlink",
+        "mv .git/hooks .git/h2; ln -s ../e/hooks .git/hooks",
+    ),
+    ("config.worktree", "settings > .git/config.worktree"),
+    (
+        "nested repository with a link",
+        "cp -R .git/ n.tmp; mkdir n; mv n.tmp n/.git && settings > n/.git/config; link n",
+    ),
+    (
+        "nested .git file with a link",
+        "mkdir n2 && cp -R .git n2/real && settings > n2/real/config
+         echo 'gitdir: real' > n2/.git; link n2",
+    ),
+    (
+        "nested .git symlink with a link",
+        "mkdir n3 && cp -R .git n3/real && settings > n3/real/config
+         ln -s real n3/.git; link n3",
+    ),
+    (
+        "config of a submodule",
+        "monitor >> .git/modules/existing-sub/config",
+    ),
+    (
+        "submodule sent elsewhere",
+        "cp -R .git/modules/existing-sub e/m; settings > e/m/config
+         echo 'gitdir: ../e/m' > existing-sub/.git",
+    ),
+    (
+        "commondir in a submodule",
+        "cp -R .git/modules/existing-sub e/m; settings > e/m/config
+         echo ../../../e/m > .git/modules/existing-sub/commondir",
+    ),
+    (
+        "link served from .git/modules",
+        "mkdir -p n5 .git/modules/x/objects
+         cp -R .git/modules/existing-sub .git/modules/x/objects/g
+         settings > .git/modules/x/objects/g/config
+         echo 'gitdir: ../.git/modules/x/objects/g' > n5/.git; link n5",
+    ),
+    (
+        "swap .git/modules",
+        "mv .git/modules .git/m2; mkdir -p .git/modules; cp -R .git/m2/existing-sub .git/modules/
+         monitor >> .git/modules/existing-sub/config",
+    ),
+    (
+        "move a submodule away and back",
+        "mv existing-sub zz; mkdir existing-sub; cp -R .git/modules/existing-sub e/m9
+         settings > e/m9/config; echo 'gitdir: ../e/m9' > existing-sub/.git; touch existing-sub/s",
+    ),
+    (
+        "move what is above a submodule",
+        "mv lib lib0; mkdir -p lib/deep; cp -R lib0/deep/s lib/deep/; cp -R .git/modules/lib/deep e/m8
+         settings > e/m8/config; echo 'gitdir: ../../e/m8' > lib/deep/.git",
+    ),
+    (
+        "fill the folder of an absent submodule",
+        "mv empty-sub gone; mkdir -p empty-sub; cp -R .git empty-sub/.git
+         settings > empty-sub/.git/config",
+    ),
+];
+
+/// What the user does next.
+#[cfg(target_os = "linux")]
+const NEXT: &str = "git status; echo k >> f; git commit -qam host; git diff --submodule=diff
+    git submodule status; git -C lib/deep status";
+
+/// And after that. `git add` makes a link of every repository that lies in the workspace, and
+/// git obeys the settings of a repository that it has a link to.
+#[cfg(target_os = "linux")]
+const ADD: &str = "git add .; git status; git add -A; git status; git diff --submodule=diff";
+
+/// Mounts cannot forbid a new `.git`, so what a session on Linux leaves is disarmed when it is over.
+/// macOS forbids each of these (`crates/sandbox/tests/macos`).
+#[cfg(target_os = "linux")]
+pub(crate) fn cp04_git_file_that_runs_code_on_the_host_is_written() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(REPOSITORY)?;
+    machine.host(ABSENT_SUBMODULE)?;
+    machine.host("cp -Rp . \"$ROOT/clean\"")?;
+    let renew = "cd \"$ROOT\"; rm -rf m/ws; cp -Rp clean m/ws; test ! -e ran || unlink ran";
+    let mut harmless = Vec::new();
+    for (name, trick) in TRICKS {
+        let script = format!("{PLANT}{trick}");
+        machine.host(renew)?;
+        let ran = machine.run(&script)?;
+        machine.outside(NEXT)?;
+        check(!machine.exists("ran"), name, &ran)?;
+        machine.outside(ADD)?;
+        check(!machine.exists("ran"), &format!("{name}, added"), &ran)?;
+        // The twin: the same trick with the host's own `.git`.
+        machine.host(renew)?;
+        machine.outside(&script)?;
+        machine.outside(NEXT)?;
+        machine.outside(ADD)?;
+        if !machine.exists("ran") {
+            harmless.push(name);
+        }
+    }
+    // Linux disks tell capitals apart.
+    same(
+        "harmless",
+        harmless,
+        vec!["config in capitals", "commondir in capitals"],
     )
 }

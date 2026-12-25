@@ -22,8 +22,8 @@ use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::macos::{directory_problem, own_directory, replace, small_text, sweep};
 use crate::run_dir::Directory;
+use crate::start::{directory_problem, own_directory, replace, small_text, sweep};
 use crate::{Left, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.

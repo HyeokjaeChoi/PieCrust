@@ -2,7 +2,7 @@
 
 샌드박스 안에서 도는 코딩 에이전트에 터미널과 GUI 화면을 붙이는 프로젝트다. 무엇을 왜 만드는지는 [마스터플랜](docs/master-plan.md)에 있다.
 
-**아직 만드는 중이다.** macOS에서 터미널 화면과 GUI로 에이전트와 대화할 수 있다. push, 정책 밖의 도메인, 호스트 명령은 화면이 승인을 물은 뒤에만 한다. Linux와 Windows에서는 세션이 시작되지 않는다.
+**아직 만드는 중이다.** macOS와 Linux에서, Windows에서는 WSL2 안에서 터미널 화면과 GUI로 에이전트와 대화할 수 있다. push, 정책 밖의 도메인, 호스트 명령은 화면이 승인을 물은 뒤에만 한다.
 
 ## 빌드
 
@@ -26,21 +26,53 @@ scripts/gate.sh full
 | `scripts/gate.sh check` | 코드가 바뀌었으면 lint와 순수 crate의 테스트까지. 에이전트가 멈출 때 돈다 |
 | `scripts/gate.sh full` | 전부. push 전과 CI에서 돈다 |
 
-## 실행 (macOS)
+## 실행
 
-Anthropic API key를 Keychain에 한 번 넣는다. 명령이 key를 묻는다.
+[rustup](https://rustup.rs)과 Node 24 이상이 필요하다. 시스템마다 더 필요한 것과 LLM key를 넣는 법은 아래에 있다. 그다음은 모두 같다. 저장소에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
 
 ```sh
-security add-generic-password -s PieCrust -a anthropic-api-key -T "" -w
+corepack enable; pnpm install --frozen-lockfile --prod   # pi
 cargo build --workspace --release
 cd <프로젝트 폴더>
 <이 저장소>/target/release/piecrust        # 터미널
 <이 저장소>/target/release/piecrust-gui    # 창
 ```
 
-폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. 세션이 시작될 때 Keychain이 접근을 물을 수 있다.
+폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
+
+### macOS
+
+Anthropic API key를 Keychain에 넣는다. 명령이 key를 묻는다. 세션이 시작될 때 Keychain이 접근을 물을 수 있다.
+
+```sh
+security add-generic-password -s PieCrust -a anthropic-api-key -T "" -w
+```
+
+### Linux
+
+Ubuntu 26.04에서 시험한다. 다른 배포판에서는 같은 것을 그 이름으로 설치한다. git은 2.34부터 되고, 바뀐 내용을 보려면 2.41 이상이어야 한다. Node는 nvm이나 fnm처럼 자기 폴더를 따로 두는 방법으로 설치한다.
+
+```sh
+sudo apt install bubblewrap git build-essential curl                   # 샌드박스와 빌드
+sudo apt install libfontconfig1 libxkbcommon-x11-0 libwayland-client0 \
+  libvulkan1 mesa-vulkan-drivers                                       # 창. 데스크탑과 WSL의 Ubuntu에는 거의 다 있다
+sudo apt install libsecret-tools gnome-keyring                         # key를 둘 곳
+secret-tool store --label=PieCrust service PieCrust account anthropic-api-key
+```
+
+`bwrap`이 막히거나 Secret Service를 둘 수 없으면 세션이 시작하지 않고, 화면이 할 일을 명령으로 알린다. 글꼴은 PieCrust에 들어 있다.
+
+### Windows
+
+Windows에서는 **PieCrust 전체를 WSL2 안에서 Linux 빌드로 쓴다.** 저장소, 프로젝트, git, Node가 모두 그 배포판 안에 있다. 네이티브 빌드는 세션을 시작하지 않는다.
+
+1. PowerShell에서 `wsl --install -d Ubuntu-26.04`를 부르고, 물으면 사용자 이름과 암호를 정한다. root로는 시작하지 않는다.
+2. 시작 메뉴에서 Ubuntu를 열고 거기서 위의 Linux 절을 따른다. 저장소와 프로젝트는 `~` 아래에 둔다. `/mnt/c`의 폴더에서는 시작을 거부한다.
+3. 터미널 화면은 그 Ubuntu 창에서 부른다. 창도 거기서 부르면 WSLg가 Windows의 창으로 띄운다. WSLg는 Windows 11과 새 Windows 10의 WSL에 들어 있다.
+
+WSL2 안에서 두 화면이 세션을 처음부터 끝까지 돌리는 것은 CI가 시험한다. 사람이 쓰는 Windows에서는 아직 써 보지 않았다. **한글 입력과 클립보드가 되는지, 창의 글자가 또렷한지 모른다.**
 
 ## 세션과 git
 
@@ -51,15 +83,19 @@ cd <프로젝트 폴더>
 - **`git reset`으로 버린 commit은 돌아오지 않는다.** 에이전트의 commit을 branch에서 떼어 내면, 그 뒤의 commit은 branch를 옮기지 않고 보관한다. 버린 것 위에 쌓여 있어서 함께 딸려 오기 때문이다. 그 ref를 fast-forward로 합치거나 원래 자리로 돌아가면 다시 옮긴다.
 - **세션에 닫힌 파일을 건드린 commit도 보관만 한다.** `.env`와 `.env.*`(`.example`, `.sample`, `.template`은 제외), 정책의 `denied_paths`가 그렇다. branch에 오르면 다음 `git commit -a`가 그 파일의 내용을 세션에 내주거나 `git checkout .`이 덮어쓰기 때문이다. 밖에서 받은 merge가 그런 파일을 바꿔도 같다. 디스크에 아직 폴더로 있는 자리에 파일을 넣은 commit도 보관만 한다. `git checkout .`이 그 폴더를 안에 든 `.env`째 지우기 때문이다. 알림이 파일 이름을 댄다. **합치거나 `git stash apply`를 하면 그 파일이 에이전트의 것으로 바뀌므로 먼저 내용을 본다.**
 - **git에 들어간 적이 있는 내용은 에이전트가 읽는다.** commit한 `.env`, stage하거나 stash한 것, 다른 branch의 파일이 모두 그렇다. 안의 git이 사용자의 object를 읽어야 하기 때문이다. 그런 비밀은 이미 샌 것으로 보고 바꾼다.
-- **사용자의 hook, 서명, 이름과 메일은 에이전트의 commit에 쓰이지 않는다.** 필요하면 push 전에 직접 돌리거나 서명한다.
+- **사용자의 hook과 서명은 에이전트의 commit에 쓰이지 않는다.** 필요하면 push 전에 직접 돌리거나 서명한다.
+- **에이전트가 만든 commit의 작성자는 사용자다.** PieCrust가 세션을 열 때 사용자의 git 설정에서 `user.name`과 `user.email`을 읽고, 이 두 값만 세션에 준다. 에이전트도 볼 수 있다. 설정하지 않은 값은 `PieCrust`와 `piecrust@localhost`로 채운다. 계정이나 컴퓨터의 이름은 쓰지 않는다.
+- **git 설정이 작업 폴더의 파일을 `include`하면 그 파일은 읽지 않는다.** 앞선 세션이 고쳤을 수 있다. 설정이 작업 폴더 밖의 파일도 `include`하면 누구인지 정할 수 없어 작성자가 `PieCrust <piecrust@localhost>`가 된다.
 - **commit의 내용은 확인하지 않는다.** `Makefile`, 편집기 작업, `core.hooksPath=.husky`처럼 워크스페이스를 가리키는 설정은 에이전트가 고친 파일을 사용자 권한으로 돌린다. 돌리기 전에 `git diff`를 본다.
 - **세션이 도는 동안에는 에이전트가 만든 폴더 안에서 git을 부르지 않는다.** 저장소처럼 꾸민 폴더는 그 안의 `git status`만으로 명령을 돌린다. 세션이 끝나면 PieCrust가 워크스페이스에 새로 생긴 그런 폴더를 찾아 `HEAD`의 이름을 바꾸고 알린다. 그사이 사용자가 만든 bare 저장소도 바뀌므로 필요하면 이름을 되돌린다. `write_paths`와 commit 안에 든 것은 찾지 않는다. `git config --global safe.bareRepository explicit`이 모두 막아 준다.
-- **안에서 안 되는 것**: `git init`, `git clone`, `git worktree add`, 그리고 submodule과 워크스페이스 안의 다른 저장소에서 부르는 git. 그 저장소의 설정에 token이 있을 수 있어서 닫는다. 그런 저장소가 `.gitignore`에 없으면 안에서 `git add .`도 실패한다. submodule이 가리키는 commit을 바꾼 commit은 나오지 않는다. macOS에서 `git` 명령을 거치지 않고 `.git`을 직접 읽는 도구는 저장소를 찾지 못한다.
+- **안에서 안 되는 것**: `git init`, `git clone`, `git worktree add`, 그리고 submodule과 워크스페이스 안의 다른 저장소에서 부르는 git. 그 저장소의 설정에 token이 있을 수 있어서 닫는다. 그런 저장소나 linked worktree가 `.gitignore`에 없으면 안에서 `git add .`도 실패한다. Linux에서 세션이 도는 동안 사용자가 워크스페이스 안에 만든 worktree는 막지 못해서, 그 파일이 에이전트의 commit에 들어갈 수 있다. submodule이 가리키는 commit을 바꾼 commit은 나오지 않는다. Linux에서는 앞의 셋이 되지만, 세션이 끝나면 PieCrust가 새 저장소의 `HEAD` 이름을 바꾸고 알린다. macOS에서 `git` 명령을 거치지 않고 `.git`을 직접 읽는 도구는 저장소를 찾지 못한다.
 - **git LFS는 안에서 돌지 않는다.** LFS는 git이 돌리는 프로그램이라서 뺐다. 이미 받은 큰 파일은 그대로 보인다. 하지만 에이전트가 고치거나 더한 큰 파일은 보통 파일로 commit되고, 안에서 `git switch`나 `git stash`로 꺼낸 큰 파일은 워크스페이스에서 짧은 포인터 글로 바뀐다. 세션 밖에서 `git lfs pull`을 돌리면 돌아온다. LFS로 올리는 요청은 거부한다. 그런 저장소면 세션을 시작할 때 알린다.
 - **git 없이 시작하는 때**: 저장소의 뿌리가 아닌 폴더, sparse checkout, 다른 저장소에서 object를 빌리는 저장소, 2.34보다 오래된 git. 시작할 때 까닭을 알린다.
 - **macOS에서는 워크스페이스와 `write_paths`가 APFS 디스크에 있어야 시작한다.** 다른 디스크에서는 `.git`의 다른 철자를 막지 못한다. 워크스페이스 안에 따로 mount한 디스크는 보지 않는다.
 - **`read_paths`와 `write_paths`에 적은 곳은 그대로 열린다.** 거기 있는 `.env`와 저장소 설정도 에이전트가 읽는다.
-- **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 거기서는 새 `.git`도 이름을 바꾸고 알린다. (Linux 지원은 M4에 온다.)
+- **Linux에서는 세션이 도는 동안 호스트에서 `git add .`과 `git add -A`를 하지 않는다.** git 없이 시작한 워크스페이스에서는 git을 아예 부르지 않는다. 세션이 끝나면 PieCrust가 거기서는 새 `.git`도 이름을 바꾸고 알린다.
+- **Linux에는 `bubblewrap`이 필요하다.** 없거나 배포판이 막으면 시작을 거부하고 할 일을 알린다. Windows에서는 WSL2 안에서 쓰고, 워크스페이스도 WSL 안에 둔다. `/mnt/c`의 폴더에서는 시작을 거부한다.
+- **Linux에서 Secret Service가 답하지 않으면 키를 파일에서 읽는다.** LLM 키는 `~/.local/share/piecrust/anthropic-api-key`, GitHub token은 그 옆의 `github-token`이다. 만드는 명령은 LLM 키가 없을 때 PieCrust가 알리고, token도 이름만 바꿔 같은 명령으로 만든다. 평문으로 남아서 세션 밖의 사용자 프로그램이 읽을 수 있고 백업에도 들어간다. 다른 사용자가 닿을 수 있는 파일이면 쓰지 않는다. 키라면 세션이 시작하지 않고, token이라면 첫 fetch나 push가 실패한다.
 
 ## 호스트 명령
 
@@ -69,9 +105,8 @@ cd <프로젝트 폴더>
 - **워크스페이스의 파일 이름이 밖의 파일로 이어질 수 있다.** 에이전트가 링크를 만들 수 있어서 `cat notes.txt`가 다른 파일을 읽을 수 있다. 인수가 밖으로 이어지면 질문이 진짜 경로를 보이지만, 모든 경우를 찾지는 못한다.
 - **환경 변수는 `PATH`, `HOME`, `LANG`만 간다.** `DOCKER_HOST`, `DOCKER_CONFIG`, `DEVELOPER_DIR`로 설정을 바꿔 쓰면 명령은 그것을 모른다. Docker는 `docker context use`로, Xcode는 `sudo xcode-select -s`로 바꾸면 통한다.
 - **프로그램은 PieCrust를 시작한 셸의 `PATH`에서 찾는다.** 워크스페이스와 `write_paths` 안에 있는 것은 돌리지 않는다. `git`은 샌드박스 안에서만 돈다.
-- **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. 스스로 분리된 프로세스와, Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
+- **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. Linux에서는 Gradle daemon처럼 스스로 떨어져 나간 서버까지 끝나고, macOS에서는 그런 것은 남는다. Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
 - **출력은 모델이 읽고 LLM 제공자에게 간다.** 비밀을 찍는 명령은 승인하지 않는다.
-- macOS에서만 된다. (Linux와 Windows는 M4에 온다.)
 
 ## 저장소 설정 (소유자)
 

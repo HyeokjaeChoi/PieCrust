@@ -105,7 +105,7 @@ crate로 나누는 기준은 셋이다. 무언가를 못 보게 막아야 하거
 - `policy`는 **이미 풀린 경로를 값으로 받는다.** symlink를 풀고 파일을 여는 일은 파일을 여는 crate가 한다. OS별 경로 규칙은 `cfg`가 아니라 `PathFlavor` 값으로 고른다. 그래서 Linux의 mutation이 세 OS의 규칙을 검사한다.
 - LLM 요청, push 요청의 앞부분(pkt-line), 호스트 명령 요청은 비신뢰 바이트다. 읽는 코드는 바이트를 넣으면 판정이 나오는 순수 함수로 `policy`에 두고 property test와 mutation의 대상으로 삼는다.
 - `sandbox`는 직접 구현하지 않고 OS의 도구를 띄우는 데서 출발한다: macOS `sandbox-exec`(Seatbelt), Linux `bwrap`과 seccomp ([#3](https://github.com/HyeokjaeChoi/PieCrust/issues/3)). Windows는 WSL2에서 Linux 빌드를 쓰고, 네이티브 빌드는 시작을 거부한다([ADR 0009](adr/0009-sandbox-per-os.md)). OS별 구현은 하나씩만 컴파일되므로 trait은 두지 않는다. `common`이나 `utils` crate는 만들지 않는다.
-- **샌드박스에서 proxy로 가는 길은 OS마다 다르다**(S1). macOS는 Seatbelt가 loopback port 하나만 연다. Linux는 network namespace라 호스트의 loopback이 보이지 않으므로 Unix socket 하나를 넣는다. Linux에서는 샌드박스 안의 작은 중계기(`piecrust-session`의 하위 명령)가 loopback port를 그 통로로 잇는다.
+- **샌드박스에서 proxy로 가는 길은 OS마다 다르다**(S1). macOS는 Seatbelt가 loopback port 하나만 연다. Linux는 network namespace라 호스트의 loopback이 보이지 않으므로 Unix socket 하나를 넣는다. Linux에서는 샌드박스 안의 첫 프로세스(`piecrust-inside`)가 loopback port를 그 통로로 잇는다.
 - Linux에서는 호스트의 `/`를 통째로 넣지 않고 필요한 디렉터리만 읽기 전용으로 넣는다. network namespace는 파일 경로에 있는 Unix socket을 막지 않아서, `/`를 읽기 전용으로 넣은 구성은 `/run/docker.sock`에 닿았다(S1).
 
 ### 2.3 규칙과 강제 수단
@@ -251,7 +251,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 **승인의 뜻은 화면에 그대로 적는다.** "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다." 명령줄만 읽어서는 안전을 알 수 없다. compose 파일은 홈을 mount할 수 있고 `xcodebuild`는 프로젝트의 스크립트를 실행한다.
 
 - **Docker socket이나 시뮬레이터 서비스를 샌드박스에 열어 주지 않는다.** Docker도 믿는 사용자만 daemon을 다루게 하라고 적는다 ([문서](https://docs.docker.com/engine/security/)).
-- **중단이 닿지 않는 것이 있다.** 컨테이너와 시뮬레이터는 명령의 자식이 아니라서 명령을 끝내도 남는다. 스스로 `setsid`를 부른 프로세스도 남고, 감시 프로세스 자체가 `kill -9`로 죽으면 명령이 남는다.
+- **중단이 닿지 않는 것이 있다.** 컨테이너와 시뮬레이터는 명령의 자식이 아니라서 명령을 끝내도 남는다. macOS에서는 스스로 `setsid`를 부른 프로세스도 남고, 감시 프로세스 자체가 `kill -9`로 죽으면 명령이 남는다. Linux에서는 둘 다 끝난다. 감시 프로세스가 죽었으면 세션 프로세스가, 그것도 죽었으면 다음 세션의 시작이 끝낸다. 다른 사용자로 도는 것(`sudo`)은 두 OS에서 남는다.
 - **`sh`나 `python`을 막는 목록은 두지 않는다.** 다른 프로그램을 거치면 우회되므로 경계가 되지 않는다.
 - **호스트의 git은 워크스페이스에서 돌리지 않는다.** 워크스페이스의 git 설정이 호스트에서 명령을 돌릴 수 있기 때문이다. `git`은 이름으로 거부하고 안에서 하라고 답한다. `gh`, `hub`, `glab`은 뿌리에서 요청하면 거부하고, 빈 디렉터리에서 `--repo`와 `--head`를 적어 다시 요청하라고 답한다. `gh pr create`는 인수를 다 줘도 작업 디렉터리에서 git을 부르지만, 빈 디렉터리에서는 git 없이 API 호출까지 간다(로컬 확인, gh 2.105.0). 이것은 안내이지 경계가 아니다. 승인한 빌드 스크립트도 git을 부를 수 있다.
 
@@ -451,6 +451,7 @@ hook 관리 도구는 쓰지 않는다. hook 파일은 실행 권한으로 커�
 | `harness` | PR | Linux | 예 | TypeScript 타입, lint, 테스트, lockfile과 다른 설치 | M1b 설치, M3 코드 |
 | `spec` | PR | Linux | 예. 영향 없으면 안에서 건너뜀 | 불변식을 어기는 명세 변경(`quint verify`) | M3 |
 | `sandbox-linux-restricted` | PR | `ubuntu-24.04`. bubblewrap만 설치하고 AppArmor profile은 넣지 않는다 | 예 | AppArmor가 `bwrap`을 막는 기본 Ubuntu에서 안내하고 거부하는가. 설치 전에는 "bwrap 없음"의 안내도 본다(S1) | M4 |
+| `sandbox-wsl` | PR | `windows-2025`에 설치한 WSL2의 Ubuntu 26.04 | 예. 문서만 바뀌면 건너뜀 | 같은 Linux 빌드가 WSL2에서 여는 것: Windows 프로그램, `/mnt/c`, interop socket. 탈출 시험과 세션 전체의 시험을 돌리고, 하나는 root로 돌린다 | M4 |
 | CodeQL | PR, 주간 | GitHub 기본 설정 | 아니오 | 명령과 경로로 흐르는 비신뢰 데이터 | M4. 오탐을 본 뒤 필수 검토 |
 | `advisories` | 주간 | Linux | 아니오. 이슈를 연다 | 코드가 그대로여도 새로 공개된 취약점 | M1a |
 | `live-llm` | 주간, 손으로. `main`만 | `macos-26` | 아니오. 이슈를 연다 | 가짜 서버가 흉내 내지 못한 실제 API와 pi의 변화 | M2b |
@@ -528,7 +529,7 @@ I/O마다 그것을 맡은 task를 하나 두고, `select!`는 취소에 안전�
 - **Linux의 thread.** `bwrap`의 `--die-with-parent`는 띄운 thread를 따라간다. 세션과 수명이 같은 thread에서 띄운다(S3).
 - **Linux.** PID namespace를 쓴다. `PDEATHSIG`를 함께 쓰면 앱만큼 오래 사는 thread에서 띄운다. 이 신호는 자식을 만든 **thread**의 죽음을 따른다 ([man7](https://man7.org/linux/man-pages/man2/pr_set_pdeathsig.2const.html)).
 - **macOS.** 같은 역할의 kernel 기능을 찾지 못했다. process group과 stdin이 닫히면 끝나는 자식으로 협조적인 자손을 정리한다.
-- **호스트 명령.** 작은 감시 프로세스를 사이에 둔다. 세션 프로세스와 이어진 pipe가 닫히면 명령이 속한 세션의 모든 process group을 끝낸다.
+- **호스트 명령.** 작은 감시 프로세스를 사이에 둔다. 세션 프로세스와 이어진 pipe가 닫히면 macOS에서는 명령이 속한 세션의 모든 process group을, Linux에서는 명령에서 나온 모든 프로세스를 끝낸다.
 
 ### 7.2 lint 설정
 
