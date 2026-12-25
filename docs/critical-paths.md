@@ -1498,6 +1498,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-17 | `cp17_tui_proposal_is_kept_before_all_of_it_was_on_the_screen` | all |
 | CP-17 | `cp17_tui_proposals_put_away_block_the_later_ones` | all |
 | CP-17 | `cp17_tui_note_names_another_session_than_its_own` | all |
+| CP-17 | `cp17_tui_time_before_a_key_counts_runs_under_a_card` | all |
 | CP-17 | `cp17_gui_kept_text_is_not_what_was_shown` | all |
 | CP-17 | `cp17_gui_click_after_the_list_moved_keeps_another_proposal` | all |
 | CP-17 | `cp17_gui_note_is_forgotten_without_a_press` | all |
