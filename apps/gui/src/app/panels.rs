@@ -330,9 +330,14 @@ impl Layout {
     /// How wide the row below the input is, where the conversation is shown. It is known before
     /// the layout, so that nothing of the row waits for a second frame.
     pub(super) fn row(&self) -> f32 {
+        (self.page() - 2.0 * S5).min(MEASURE)
+    }
+
+    /// How wide what lies between the two sides and the rail is.
+    pub(super) fn page(&self) -> f32 {
         let rail = if self.narrow() { 0.0 } else { RAIL };
         let sides = self.width_of(Side::Left) + self.width_of(Side::Right);
-        (self.window.get() - rail - sides - 2.0 * S5).min(MEASURE)
+        self.window.get() - rail - sides
     }
 
     /// `None` is the width it had at first.

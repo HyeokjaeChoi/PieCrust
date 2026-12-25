@@ -447,25 +447,29 @@ impl<S: 'static> Row<S> {
         } else {
             k.bg.neutral_weak
         };
-        col().w_full().pt(S5).pb(S2).child(
-            col()
-                .role("article")
-                .label("내 메시지")
-                .w_full()
-                .items_start()
-                .gap(S2)
-                .px(S4)
-                .py(S3)
-                .radius(k.radius.xl)
-                .fill(band.rest)
-                .children((!shown.is_empty()).then(|| {
-                    let words = paragraph(shown, theme::BODY, k.fg.neutral);
-                    self.marked(chat, id, Part::Text, words)
-                }))
-                .children(files)
-                .children(button)
-                .children(shortened(k, text)),
-        )
+        let band = col()
+            .role("article")
+            .label("내 메시지")
+            .items_start()
+            .gap(S2)
+            .px(S4)
+            .py(S3)
+            .fill(band.rest)
+            .children((!shown.is_empty()).then(|| {
+                let words = paragraph(shown, theme::BODY, k.fg.neutral);
+                self.marked(chat, id, Part::Text, words)
+            }))
+            .children(files)
+            .children(button)
+            .children(shortened(k, text));
+        // As wide as its words, or the whole column. Its words start where those of the answer
+        // do either way.
+        let band = if k.form {
+            band.max_w(theme::PROMPT).radius(k.radius.lg)
+        } else {
+            band.w_full().radius(k.radius.xl)
+        };
+        col().w_full().items_start().pt(S5).pb(S2).child(band)
     }
 
     fn thinking(&self, chat: &Chat, id: ItemId, text: &Text, progress: Progress) -> El {
@@ -686,6 +690,18 @@ fn composer<S: 'static>(
             .on_press(move |state: &mut S, tx: &mut Tx| send(state, port, true, tx))
             .build(k)
     });
+    // Without the dark outline, unless the system asks for more contrast.
+    let edge = if k.form && !k.is_increased_contrast() {
+        k.stroke.weak
+    } else {
+        k.stroke.contrast
+    };
+    // White on white would not be seen.
+    let ground = if k.form && !k.crust {
+        k.bg.neutral_weak.rest
+    } else {
+        k.bg.floating.rest
+    };
     let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
         .build(k);
@@ -767,8 +783,8 @@ fn composer<S: 'static>(
         // keyboard shows a ring.
         .plain()
         .build(k)
-        .border(theme::HAIR, k.stroke.contrast)
-        .fill(k.bg.floating.rest)
+        .border(theme::HAIR, edge)
+        .fill(ground)
         .radius(k.radius.xl)
         .key(PROMPT);
     // What comes above the input opens, so that the conversation does not jump. What a session
@@ -1355,19 +1371,9 @@ fn status<S: 'static>(
         None => (turn, k.fg.subtle),
     };
     // Where the agent works, while there is nothing else to say. It stays there without words, as
-    // what leaves would fade out below the state.
-    let place = if words.is_empty() && attached {
-        chat.workspace()
-    } else {
-        ""
-    };
-    // The name of the folder stays when the rest of the path has no room.
-    let cut = place.rfind('/').map_or(0, |at| at + 1);
-    let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
-    let parent = if narrow { "" } else { parent };
-    let place = row()
-        .child(path(parent, theme::SMALL, k.fg.subtle))
-        .child(label(folder(name), theme::SMALL, k.fg.subtle));
+    // what leaves would fade out below the state. A bar that names it leaves nothing to say here.
+    let named = k.form && !chat.items.is_empty();
+    let place = place(chat, words.is_empty() && attached && !named, narrow, k);
     row()
         .w_full()
         .h(theme::STATUS_ROW)
@@ -1391,6 +1397,24 @@ fn status<S: 'static>(
         )
         // As far from the button before it as the buttons are from each other.
         .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.fg.muted).pl(S2)))
+}
+
+/// The folder of the session, or its room without words unless `shown`.
+fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
+    let place = if shown { chat.workspace() } else { "" };
+    // The name of the folder stays when the rest of the path has no room.
+    let cut = place.rfind('/').map_or(0, |at| at + 1);
+    let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
+    let parent = if narrow { "" } else { parent };
+    row()
+        .child(path(parent, theme::SMALL, k.fg.subtle))
+        .child(label(folder(name), theme::SMALL, k.fg.subtle))
+}
+
+/// What the bar says about where the agent works. `None` while there is no conversation.
+pub(crate) fn headed(chat: &Chat, narrow: bool, k: &Kit) -> Option<El> {
+    let shown = chat.seat.state == State::Attached;
+    (!chat.items.is_empty()).then(|| place(chat, shown, narrow, k))
 }
 
 /// A folder whose name would push everything else out of the row is shortened.

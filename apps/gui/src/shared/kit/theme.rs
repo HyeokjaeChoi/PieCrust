@@ -28,6 +28,8 @@ pub(crate) const GRIP: f32 = 8.0;
 pub(crate) const GRIP_STEP: f32 = 16.0;
 /// The widest a line of the conversation gets.
 pub(crate) const MEASURE: f32 = 720.0;
+/// The widest the ground of a message of the user gets, where it is as wide as its words.
+pub(crate) const PROMPT: f32 = MEASURE * 0.8;
 /// Room for two columns of code.
 pub(crate) const SPLIT_DIFF: f32 = 800.0;
 /// The list of changed files, and the least width of the lines beside it.
@@ -277,6 +279,10 @@ pub(crate) struct Kit {
     pub stroke: Stroke,
     /// The ground of the window is a frame around the work.
     pub crust: bool,
+    /// The message of the user is as wide as its words, the bar names the session and its
+    /// folder, and the input has no dark outline.
+    /// TODO: only to choose a look, and gone with the choice.
+    pub form: bool,
 }
 
 impl Deref for Kit {
@@ -301,6 +307,7 @@ impl Kit {
 
 /// Each role on a light and on a dark page.
 const LOOK: &str = "crust 0
+form 0
 bg_basement ECEEF2 0A0B0E
 bg_basement_hover E3E5E9 18191C
 bg_basement_pressed DADCE0 202224
@@ -421,6 +428,7 @@ impl Kit {
         }
         Self {
             crust: role("crust").is_some_and(|(on, _)| on == "1"),
+            form: role("form").is_some_and(|(on, _)| on == "1"),
             kit,
             fg,
             bg,

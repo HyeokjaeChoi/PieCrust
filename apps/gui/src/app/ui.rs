@@ -322,8 +322,12 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
 }
 
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
-    // The list beside it says which session this is.
-    let title = alone.then(|| {
+    // In one look the bar says which session this is also beside the list, and where it works.
+    let narrow_row = app.layout.row() < theme::ROOMY;
+    let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
+    let folder = folder.flatten();
+    // Or else the list beside it says which session this is.
+    let title = (alone || folder.is_some()).then(|| {
         label(
             title(app).unwrap_or("새 대화"),
             theme::UI_STRONG,
@@ -344,9 +348,29 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     let last = app.layout.narrow().then(|| app.layout.last());
     let head = bar(inset)
         .children(alone.then(|| openers(app, k)).into_iter().flatten())
-        .children(alone.then(|| new.build(k)))
-        .children(title.map(|title| title.pl(S1)))
-        .child(el().grow(1.0))
+        .children(alone.then(|| new.build(k)));
+    let head = match folder {
+        Some(folder) => {
+            // Where nothing stands before it, it starts where the words of an answer do.
+            let column = theme::MEASURE + 2.0 * S4;
+            let edge = S2 + S4 + ((app.layout.page() - 2.0 * S2 - column) / 2.0).max(0.0);
+            let before = if alone { S1 } else { edge - inset };
+            // The title has its room first, and the folder what is left.
+            head.child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(S2)
+                    .center_y()
+                    .children(title.map(|title| title.shrink().min_w(0.0).pl(before)))
+                    .child(folder.w(0.0).grow(1.0)),
+            )
+        }
+        None => head
+            .children(title.map(|title| title.pl(S1)))
+            .child(el().grow(1.0)),
+    };
+    let head = head
         // A title or an icon that comes with the sidebar is there at once, as the page is.
         .instant_changes()
         // A column of icons beside it has its own space.
