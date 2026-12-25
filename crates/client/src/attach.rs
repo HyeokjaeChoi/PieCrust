@@ -219,6 +219,11 @@ fn through(path: &Path, workspace: &Path) -> bool {
         } else {
             at.push(part);
         }
+        // Below it macOS names everything on a disk by its number, and shows none of the folders and
+        // links that it goes through.
+        if cfg!(target_vendor = "apple") && at.as_os_str().eq_ignore_ascii_case("/.vol") {
+            return true;
+        }
         if let Ok(target) = fs::read_link(&at) {
             at.pop();
             ahead = target.join(rest);
@@ -570,6 +575,27 @@ mod tests {
         // A way that never was in the workspace is the user's own.
         let away = pick(&at.join("away/kept.png"), &work);
         assert!(matches!(away, Ok(Picked::File(_))), "{away:?}");
+        fs::remove_dir_all(at).unwrap();
+    }
+
+    /// The system has a name by number for everything on a disk, and a link that code inside has
+    /// made is followed under it too.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn cp07_attached_link_out_is_named_by_its_number() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let at = folder("number");
+        let (work, out) = (at.join("work"), at.join("out"));
+        fs::write(out.join("kept.png"), PNG).unwrap();
+        symlink(&out, work.join("folder")).unwrap();
+        let number = |path: &Path| {
+            let it = fs::symlink_metadata(path).unwrap();
+            format!(".vol/{}/{}", it.dev(), it.ino())
+        };
+        for folder in [work.join("folder"), out] {
+            let named = format!("/{}/kept.png", number(&folder));
+            refused(pick(Path::new(&named), &work), "밖으로");
+        }
         fs::remove_dir_all(at).unwrap();
     }
 

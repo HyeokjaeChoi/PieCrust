@@ -15,8 +15,6 @@
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
-#[cfg(target_os = "linux")]
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
@@ -28,10 +26,9 @@ use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
 
 use crate::bring_out;
 use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
+use crate::repositories::enter;
 use crate::run_dir::{Directory, is_directory, is_session, left_by, locked};
-#[cfg(target_os = "macos")]
-use crate::start::O_NOFOLLOW_ANY;
-use crate::start::{O_NOFOLLOW, O_NONBLOCK, SWEEP_PATIENCE, replace, small_text, text_of};
+use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, replace, small_text, text_of};
 use crate::{Commits, Left, Programs};
 
 /// What a deleted session is called after its id until all of it is gone.
@@ -303,16 +300,12 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
         }
         _ => format!("파일을 저장하지 못했습니다: {error}"),
     };
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    let mut new = open_linkless(&file, &mut options).map_err(problem)?;
+    let name = file.file_name().unwrap_or_default();
+    let folder = enter(&folder).map_err(problem)?;
+    let mut new = folder.new_file(name).map_err(problem)?;
     if let Err(error) = new.write_all(text.as_bytes()) {
         // Unless something else has this name by now.
-        let made = new.metadata().map(|made| identity(&made)).ok();
-        let there = fs::symlink_metadata(&file).map(|there| identity(&there));
-        if there.is_ok_and(|there| made == Some(there)) {
-            drop(fs::remove_file(&file));
-        }
+        drop(folder.remove(name, &new));
         return Err(problem(error));
     }
     Ok(file)
@@ -322,7 +315,7 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
 /// only read.
 pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<String, String> {
     let (folder, name) = picked(places, workspace, file)?;
-    let file = open_linkless(&folder.join(name), OpenOptions::new().read(true));
+    let file = enter(&folder).and_then(|folder| folder.file(name));
     let text = file.and_then(|file| text_of(file, MAX_PICKED));
     text.map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => "그런 파일이 없습니다".to_owned(),
@@ -417,27 +410,6 @@ fn is_in(path: &Path, folder: (u64, u64)) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Opens a file by a path whose folders were resolved. If one of them is a link by now, this
-/// fails.
-fn open_linkless(file: &Path, options: &mut OpenOptions) -> io::Result<File> {
-    #[cfg(target_os = "macos")]
-    let (file, flags) = (file, O_NOFOLLOW_ANY);
-    #[cfg(target_os = "linux")]
-    let (folder, flags) = (
-        File::open(file.parent().unwrap_or(file))?,
-        crate::start::O_NOFOLLOW,
-    );
-    #[cfg(target_os = "linux")]
-    let file = {
-        let opened = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
-        if Some(&*fs::read_link(&opened)?) != file.parent() {
-            return Err(io::Error::other("폴더가 그 사이에 바뀌었습니다"));
-        }
-        opened.join(file.file_name().unwrap_or_default())
-    };
-    options.custom_flags(flags | O_NONBLOCK).open(file)
-}
-
 /// The sessions with these words in their name or in what the UI last showed of them, and how
 /// many were not read to the end, because they are too large or it is later than `until`.
 ///
@@ -500,6 +472,7 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
+    use crate::repositories::tests::{after_the_swap, swap_once_entered};
 
     /// A workspace with a file, and `out`, a link to a folder outside that holds `text`.
     struct Place(PathBuf);
@@ -560,6 +533,15 @@ mod tests {
                 assert_eq!(other.as_deref(), Ok("outside/text"), "{root:?}");
             }
         }
+        if cfg!(target_os = "macos") {
+            // By its number, which shows nothing of the way.
+            for link in ["ws/out", "outside"] {
+                let link = fs::symlink_metadata(place.0.join(link)).unwrap();
+                let named = format!("/.vol/{}/{}/text", link.dev(), link.ino());
+                let read = place.read(Path::new(&named));
+                assert!(read.is_err(), "{named}: {read:?}");
+            }
+        }
         fs::rename(place.0.join("ws"), place.0.join("gone")).unwrap();
         let unknown = place.read(&place.0.join("outside/text"));
         assert!(unknown.is_err(), "no workspace to check: {unknown:?}");
@@ -572,16 +554,26 @@ mod tests {
         let places = Places::new(&place.0.join("home"));
         let file = ws.join("sub/text");
         let (folder, name) = picked(&places, &ws, file.to_str().unwrap()).unwrap();
-        let file = folder.join(name);
-        fs::rename(ws.join("sub"), ws.join("aside")).unwrap();
+        assert_eq!((&folder, name.to_str()), (&ws.join("sub"), Some("text")));
+        fs::rename(ws.join("sub"), ws.join("away")).unwrap();
         symlink(place.0.join("outside"), ws.join("sub")).unwrap();
-        let read = open_linkless(&file, OpenOptions::new().read(true));
-        assert!(read.is_err(), "{read:?}");
-        let mut new = OpenOptions::new();
-        new.write(true).create_new(true);
-        let made = open_linkless(&file.with_file_name("new"), &mut new);
-        assert!(made.is_err(), "{made:?}");
+        assert!(enter(&folder).is_err(), "between the look and the opening");
+
+        fs::remove_file(ws.join("sub")).unwrap();
+        fs::rename(ws.join("away"), ws.join("sub")).unwrap();
+        swap_once_entered(&ws.join("sub"), &place.0.join("outside"));
+        let read = place.read(&file);
+        after_the_swap(&ws);
+        assert_eq!(read.as_deref(), Ok("ws/sub/text"), "after the opening");
+
+        fs::remove_file(ws.join("sub")).unwrap();
+        fs::rename(ws.join("aside"), ws.join("sub")).unwrap();
+        swap_once_entered(&ws.join("sub"), &place.0.join("outside"));
+        let made = enter(&folder).and_then(|folder| folder.new_file("new".as_ref()));
+        after_the_swap(&ws);
+        assert!(made.is_ok(), "{made:?}");
         assert!(!place.0.join("outside/new").exists());
+        assert!(ws.join("aside/new").exists());
     }
 
     #[test]

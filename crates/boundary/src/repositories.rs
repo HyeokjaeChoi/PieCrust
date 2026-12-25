@@ -18,20 +18,18 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, Metadata, OpenOptions};
+use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::io;
-#[cfg(not(target_os = "macos"))]
-use std::os::fd::AsRawFd;
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
-#[cfg(target_os = "macos")]
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use piecrust_sandbox::folder::{FileType, OpenFolder, Stat};
+
 use crate::commits::{Disarmed, Renamed};
-use crate::repository::{small, write_whole};
+use crate::repository::{SMALL, write_whole};
 
 /// In the session directory, where nothing inside can write.
 const RECORD: &str = "ro/repositories";
@@ -105,7 +103,7 @@ pub fn remember(
         add(b"I", itself.as_bytes());
     }
     // What cannot be read now is new if it can be read later: code inside can open a folder.
-    let missed = known.walk(Instant::now() + LOOK_TIME, |repository| {
+    let missed = known.walk(Instant::now() + LOOK_TIME, |_, repository| {
         add(b"K", &repository.key);
         Ok(())
     });
@@ -163,18 +161,17 @@ impl Known {
 
     fn disarm(&self, until: Instant) -> Disarmed {
         let mut renamed = Vec::new();
-        let missed = self.walk(until, |repository| {
+        let missed = self.walk(until, |open, repository| {
             if self.keys.contains(&repository.key) {
                 return Ok(());
             }
             let from = repository.entry;
-            let folder = from.parent().unwrap_or(&self.workspace);
             let tag = RandomState::new().hash_one(0_u8) >> 16;
             let old = from.file_name().unwrap_or_default();
             let mut new = old.to_owned();
             new.push(format!(".piecrust-{tag:012x}"));
-            rename_in(folder, old, &new)?;
-            let to = folder.join(new);
+            open.rename(old, &new)?;
+            let to = from.with_file_name(new);
             renamed.push(Renamed { from, to });
             Ok(())
         });
@@ -183,9 +180,15 @@ impl Known {
         Disarmed { renamed, unchecked }
     }
 
-    /// Calls `each` for every repository in the workspace but the workspace's own. Links are not
-    /// followed.
-    fn walk(&self, until: Instant, mut each: impl FnMut(Repository) -> io::Result<()>) -> Missed {
+    /// Calls `each` for every repository in the workspace but the workspace's own, with the folder
+    /// that its entry is in. Links are not followed. Something of the session may have outlived it,
+    /// or another session is at work here, and either can put a link to any place of the user where
+    /// a folder was. So all that is done with a folder is done with the one that is open.
+    fn walk(
+        &self,
+        until: Instant,
+        mut each: impl FnMut(&OpenFolder, Repository) -> io::Result<()>,
+    ) -> Missed {
         let mut missed = Missed::default();
         let mut to_read = vec![self.workspace.clone()];
         while let Some(folder) = to_read.pop() {
@@ -193,8 +196,12 @@ impl Known {
                 missed.skipped.push(folder);
                 continue;
             }
-            let found = match self.look(&folder, until, &mut to_read) {
-                Ok(Some(found)) => found,
+            let looked = enter(&folder).and_then(|open| {
+                let found = self.look(&open, &folder, until, &mut to_read)?;
+                Ok(found.map(|found| (open, found)))
+            });
+            let (open, found) = match looked {
+                Ok(Some(looked)) => looked,
                 Ok(None) => {
                     missed.skipped.push(folder);
                     break;
@@ -206,7 +213,7 @@ impl Known {
             };
             for repository in found {
                 let entry = repository.entry.clone();
-                if each(repository).is_err() {
+                if each(&open, repository).is_err() {
                     missed.failed.push(entry);
                 }
             }
@@ -219,6 +226,7 @@ impl Known {
     /// folder, and which folders are below it. `None` if there is too much, or no time.
     fn look(
         &self,
+        open: &OpenFolder,
         folder: &Path,
         until: Instant,
         to_read: &mut Vec<PathBuf>,
@@ -227,12 +235,12 @@ impl Known {
         let mut below = Vec::new();
         let mut head = None;
         let (mut objects, mut refs, mut elsewhere) = (false, false, false);
-        for entry in fs::read_dir(folder)? {
+        for entry in open.entries()? {
             if Instant::now() >= until || to_read.len() + below.len() > WAITING {
                 return Ok(None);
             }
-            let entry = entry?;
-            let (name, path, kind) = (entry.file_name(), entry.path(), entry.file_type()?);
+            let (name, kind) = entry?;
+            let path = folder.join(&name);
             // Some disks do not tell cases apart.
             let is = |other: &str| name.eq_ignore_ascii_case(other);
             let closed = self.dot_git == DotGit::Closed && is(".git");
@@ -242,8 +250,8 @@ impl Known {
                 }
             } else if is("HEAD") {
                 head = Some(path);
-            } else if is(".git") && !closed && !self.of_the_user(&path) {
-                let key = key(&path, &[&path], true);
+            } else if is(".git") && !closed && !(kind.is_file() && self.of_the_user(open, &path)) {
+                let key = key(&path, [open.about(&name)], true);
                 found.push(Repository { entry: path, key });
             }
             objects |= is("objects");
@@ -258,14 +266,11 @@ impl Known {
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case(".git"));
             let key = if usual {
-                key(&head, &[folder], false)
+                key(&head, [open.about(".".as_ref())], false)
             } else {
-                let parts = ["HEAD", "config", "commondir", "hooks"].map(|name| folder.join(name));
-                let hooks = fs::read_dir(folder.join("hooks")).into_iter().flatten();
-                let mut hooks: Vec<_> = hooks.flatten().take(HOOKS).map(|one| one.path()).collect();
-                hooks.sort();
-                let parts: Vec<&Path> = parts.iter().chain(&hooks).map(PathBuf::as_path).collect();
-                key(&head, &parts, true)
+                let parts = ["HEAD", "config", "commondir", "hooks"];
+                let parts = parts.map(|name| open.about(name.as_ref()));
+                key(&head, parts.into_iter().chain(hooks(folder)), true)
             };
             if usual && self.keys.contains(&key) {
                 // Neither does anybody look below it: its submodules change with it.
@@ -279,52 +284,42 @@ impl Known {
 
     /// Whether this `.git` file leads to a git directory that lies in the workspace's own: that
     /// of a submodule or of a linked worktree.
-    fn of_the_user(&self, file: &Path) -> bool {
+    fn of_the_user(&self, open: &OpenFolder, file: &Path) -> bool {
         let leads = || {
             let common = self.common.as_ref()?;
-            let text = small(file).ok()??;
+            let mut text = Vec::new();
+            let opened = open.file(file.file_name()?).ok()?;
+            opened.take(SMALL).read_to_end(&mut text).ok()?;
             let named = text.strip_prefix(b"gitdir: ")?;
             let named = named.strip_suffix(b"\n").unwrap_or(named);
             let git_dir = fs::canonicalize(file.parent()?.join(OsStr::from_bytes(named))).ok()?;
             let ours = ["modules", "worktrees"].map(|part| common.join(part));
             Some(ours.iter().any(|part| git_dir.starts_with(part)))
         };
-        // Anything else could hold up who opens it.
-        fs::symlink_metadata(file).is_ok_and(|found| found.is_file()) && leads() == Some(true)
+        leads() == Some(true)
     }
 }
 
-/// Renames an entry of the very folder that has this path. Something of the session may have
-/// outlived it, or another session is at work here, and either can put a link to any place of the
-/// user where the folder was.
-fn rename_in(folder: &Path, old: &OsStr, new: &OsStr) -> io::Result<()> {
-    let (_open, itself) = itself(folder)?;
-    fs::rename(itself.join(old), itself.join(new))
+/// What tells the hooks in this folder apart, by name. The user may have made a link of `hooks`: of
+/// what it leads to nothing is read or changed, and only this is asked.
+fn hooks(folder: &Path) -> Vec<io::Result<Stat>> {
+    let hooks = fs::canonicalize(folder.join("hooks")).and_then(|hooks| OpenFolder::open(&hooks));
+    let Ok(hooks) = hooks else {
+        return Vec::new();
+    };
+    let names = hooks.entries().into_iter().flatten().flatten();
+    let mut names: Vec<(OsString, FileType)> = names.take(HOOKS).collect();
+    names.sort_by(|one, other| one.0.cmp(&other.0));
+    names.iter().map(|(name, _)| hooks.about(name)).collect()
 }
 
-/// Opens the folder that has this path, which leads through no link, and gives another name of it.
-/// Nobody can give that one to something else as long as the file is open.
-pub(crate) fn itself(folder: &Path) -> io::Result<(fs::File, PathBuf)> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(target_os = "macos")]
-    options.custom_flags(crate::start::O_NOFOLLOW_ANY);
-    // With the dot only a folder can be opened, and nothing holds this up.
-    let opened = options.open(folder.join("."))?;
-    #[cfg(target_os = "macos")]
-    let itself = {
-        let found = opened.metadata()?;
-        PathBuf::from(format!("/.vol/{}/{}", found.dev(), found.ino()))
-    };
-    #[cfg(not(target_os = "macos"))]
-    let itself = {
-        let itself = PathBuf::from(format!("/proc/self/fd/{}", opened.as_raw_fd()));
-        if fs::read_link(&itself)? != folder {
-            return Err(io::Error::other("폴더가 도중에 바뀌었습니다"));
-        }
-        itself
-    };
-    Ok((opened, itself))
+/// Opens a folder where code inside writes, or may write, by its path, which was resolved. Fails if
+/// a link is on the way by now.
+pub(crate) fn enter(folder: &Path) -> io::Result<OpenFolder> {
+    let open = OpenFolder::open(folder)?;
+    #[cfg(test)]
+    tests::entered(folder);
+    Ok(open)
 }
 
 /// Tells a folder from one that takes its place, also where the disk gives the number of the first
@@ -337,36 +332,80 @@ fn identity(folder: &Path) -> Option<String> {
 
 /// Tells a repository from every other one at this place: by which files these are and, if
 /// asked, by when something about them has changed last. Nobody can set that time.
-fn key(entry: &Path, files: &[&Path], with_time: bool) -> Vec<u8> {
+fn key(
+    entry: &Path,
+    files: impl IntoIterator<Item = io::Result<Stat>>,
+    with_time: bool,
+) -> Vec<u8> {
     let mut key = entry.as_os_str().as_bytes().to_vec();
     for file in files {
-        let state = |found: Metadata| {
-            let time = (with_time).then(|| (found.ctime(), found.ctime_nsec()));
-            format!(" {}:{}:{time:?}", found.dev(), found.ino())
+        let state = |found: Stat| {
+            let time = (with_time).then_some((found.st_ctime, found.st_ctime_nsec));
+            format!(" {}:{}:{time:?}", found.st_dev, found.st_ino)
         };
-        let found = fs::symlink_metadata(file).ok();
-        key.extend(found.map_or(" -".to_owned(), state).into_bytes());
+        key.extend(file.map_or(" -".to_owned(), state).into_bytes());
     }
     key
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
+pub(crate) mod tests {
+    use std::cell::RefCell;
+    use std::fs::{self, Permissions};
     use std::hash::{BuildHasher, RandomState};
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
 
-    use super::rename_in;
+    use super::{DotGit, disarm, enter, remember};
+
+    type Then = (PathBuf, Box<dyn FnOnce()>);
+    thread_local! {
+        static THEN: RefCell<Option<Then>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn entered(folder: &Path) {
+        let due = THEN.with_borrow_mut(|then| then.take_if(|(at, _)| at == folder));
+        if let Some((_, then)) = due {
+            then();
+        }
+    }
+
+    /// The next time that this thread has opened `folder`, and before it does anything with it, a
+    /// link to `other` takes its place, and it goes to `aside` beside it. Nobody can look up a name
+    /// there from then on, so whoever goes by a path is seen each time and not only when a swap
+    /// falls between two steps of the system.
+    pub(crate) fn swap_once_entered(folder: &Path, other: &Path) {
+        let (at, other) = (folder.to_owned(), other.to_owned());
+        let then = move || {
+            let above = at.parent().unwrap();
+            fs::rename(&at, above.join("aside")).unwrap();
+            symlink(other, &at).unwrap();
+            fs::set_permissions(above, Permissions::from_mode(0o000)).unwrap();
+        };
+        THEN.set(Some((folder.to_owned(), Box::new(then))));
+    }
+
+    /// Opens the folder again that held the swapped one. The swap has to have happened.
+    pub(crate) fn after_the_swap(above: &Path) {
+        assert!(THEN.with_borrow(Option::is_none), "nobody opened it");
+        fs::set_permissions(above, Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn root() -> PathBuf {
+        let name = format!("pc-{:016x}", RandomState::new().hash_one(0_u8));
+        fs::canonicalize(std::env::temp_dir()).unwrap().join(name)
+    }
 
     #[test]
     fn cp04_link_in_the_place_of_a_folder_leads_to_a_name_elsewhere() -> std::io::Result<()> {
-        let name = format!("pc-{:016x}", RandomState::new().hash_one(0_u8));
-        let root = fs::canonicalize(std::env::temp_dir())?.join(name);
+        let root = root();
         fs::create_dir_all(root.join("user/deep"))?;
         fs::create_dir(root.join("ws"))?;
         fs::write(root.join("user/deep/HEAD"), "")?;
         let head = |folder: &str| {
-            let renamed = rename_in(&root.join(folder), "HEAD".as_ref(), "away".as_ref());
+            let open = enter(&root.join(folder));
+            let renamed = open.and_then(|open| open.rename("HEAD".as_ref(), "away".as_ref()));
             (renamed.is_ok(), root.join("user/deep/HEAD").exists())
         };
         // The folder itself, and one above it.
@@ -377,5 +416,43 @@ mod tests {
         // The last one is the twin.
         assert_eq!(seen, [(false, true), (false, true), (true, false)]);
         Ok(())
+    }
+
+    #[test]
+    fn cp04_repository_is_disarmed_where_a_link_leads_that_came_meanwhile() {
+        let root = root();
+        let ws = root.join("ws");
+        fs::create_dir_all(root.join("session/ro")).unwrap();
+        fs::create_dir(&ws).unwrap();
+        remember(&ws, None, DotGit::Open, &root.join("session")).unwrap();
+        // One that the session has made, and one of the user elsewhere.
+        for repository in ["ws/deep", "user"] {
+            for part in ["objects", "refs", "hooks"] {
+                fs::create_dir_all(root.join(repository).join(part)).unwrap();
+            }
+            fs::write(root.join(repository).join("HEAD"), repository).unwrap();
+        }
+        swap_once_entered(&ws.join("deep"), &root.join("user"));
+        let disarmed = disarm(
+            &root.join("session"),
+            Instant::now() + Duration::from_secs(60),
+        );
+        after_the_swap(&ws);
+        let disarmed = disarmed.unwrap();
+        let names = |folder: &str| {
+            let entries = fs::read_dir(root.join(folder)).unwrap();
+            let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            names
+        };
+        let head = |folder: &str| root.join(folder).join("HEAD").exists();
+        assert!(head("user"), "of the user: {:?}", names("user"));
+        assert_eq!(names("user"), ["HEAD", "hooks", "objects", "refs"]);
+        assert!(!head("ws/aside"), "still a repository: {disarmed:?}");
+        assert_eq!(disarmed.renamed.len(), 1, "{disarmed:?}");
+        // What is below it cannot be found by its name any more, and is told.
+        assert_eq!(disarmed.unchecked.len(), 3, "{disarmed:?}");
+        fs::remove_dir_all(&root).unwrap();
     }
 }
