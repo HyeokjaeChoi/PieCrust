@@ -13,6 +13,7 @@ mod pages;
 mod real;
 mod review;
 mod sessions;
+mod undo;
 mod untrusted;
 #[cfg(unix)]
 mod voice;

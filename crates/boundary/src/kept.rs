@@ -18,7 +18,7 @@ use std::io::{self, Read, Write};
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -379,14 +379,43 @@ fn picked<'a>(
         "작업 폴더를 확인할 수 없어, 이 경로가 그 밖으로 나가는지 알 수 없습니다".to_owned()
     })?;
     let workspace = identity(&workspace);
-    if !is_in(&folder, workspace).map_err(unknown)? {
-        for above in file.ancestors().skip(1) {
-            if is_in(above, workspace).map_err(unknown)? {
-                return Err("작업 폴더 밖으로 나가는 링크가 있는 경로입니다".to_owned());
-            }
-        }
+    let named = file.parent().unwrap_or(file);
+    if !is_in(&folder, workspace).map_err(unknown)? && passes(named, workspace).map_err(unknown)? {
+        return Err("작업 폴더 밖으로 나가는 링크가 있는 경로입니다".to_owned());
     }
     Ok((folder, name))
+}
+
+/// Whether the way to this folder ever stands in the other one. Step by step: a link of the user
+/// may point at one that code inside has made, and then no folder of the path as written is in the
+/// workspace.
+fn passes(folder: &Path, through: (u64, u64)) -> io::Result<bool> {
+    // It has no link in it, so its parent by name is its parent.
+    let mut at = PathBuf::new();
+    let mut ahead = folder.to_path_buf();
+    for _ in 0..4096 {
+        let mut parts = ahead.components();
+        let Some(part) = parts.next() else {
+            return Ok(false);
+        };
+        let rest = parts.as_path().to_path_buf();
+        if part == Component::ParentDir {
+            at.pop();
+        } else {
+            at.push(part);
+        }
+        let there = fs::symlink_metadata(&at)?;
+        if there.is_symlink() {
+            let target = fs::read_link(&at)?;
+            at.pop();
+            ahead = target.join(rest);
+        } else if identity(&there) == through {
+            return Ok(true);
+        } else {
+            ahead = rest;
+        }
+    }
+    Err(io::Error::other("링크가 끝나지 않습니다"))
 }
 
 fn identity(file: &Metadata) -> (u64, u64) {
@@ -501,6 +530,9 @@ mod tests {
                 fs::write(root.join(file), file).unwrap();
             }
             symlink(root.join("outside"), root.join("ws/out")).unwrap();
+            // The user's own: into the workspace, and to the link in it.
+            symlink(root.join("ws/sub"), root.join("own")).unwrap();
+            symlink("ws/out", root.join("direct")).unwrap();
             Self(root)
         }
 
@@ -531,10 +563,14 @@ mod tests {
             let mode = fs::Permissions::from_mode(mode);
             fs::set_permissions(place.0.join("ws"), mode).unwrap();
             for root in &roots {
-                let out = place.read(&root.join("ws/out/text"));
-                assert!(out.is_err(), "{root:?}: {out:?}");
-                let own = place.read(&root.join("ws/sub/text"));
-                assert_eq!(own.as_deref(), Ok("ws/sub/text"), "{root:?}");
+                for out in ["ws/out/text", "own/../out/text", "direct/text"] {
+                    let read = place.read(&root.join(out));
+                    assert!(read.is_err(), "{root:?} {out}: {read:?}");
+                }
+                for own in ["ws/sub/text", "own/text"] {
+                    let read = place.read(&root.join(own));
+                    assert_eq!(read.as_deref(), Ok("ws/sub/text"), "{root:?} {own}");
+                }
                 let other = place.read(&root.join("outside/text"));
                 assert_eq!(other.as_deref(), Ok("outside/text"), "{root:?}");
             }
@@ -564,6 +600,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "makes a pipe")]
     fn cp08_picked_pipe_holds_up_the_import() {
         let place = Place::new("pipe");
         let pipe = place.0.join("ws/pipe");

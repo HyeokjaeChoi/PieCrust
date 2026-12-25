@@ -1,8 +1,8 @@
 //! `piecrust-session`: one process for one session, which UIs start, leave and come back to.
 
+use std::cell::LazyCell;
 use std::fs;
 use std::future::Future;
-use std::cell::LazyCell;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -187,6 +187,7 @@ struct Begun {
     started: Started,
     unattended: Duration,
     silence: Duration,
+    recording: Duration,
     /// What became of the files of the last process of this session, if it was killed.
     earlier: Vec<String>,
 }
@@ -206,6 +207,7 @@ async fn start(
         outside,
         unattended,
         silence,
+        recording,
     } = spawn_blocking(world)
         .await
         .map_err(|error| error.to_string())??;
@@ -251,6 +253,7 @@ async fn start(
         started,
         unattended,
         silence,
+        recording,
         earlier,
     })
 }
@@ -268,6 +271,7 @@ async fn attend(
         started,
         unattended,
         silence,
+        recording,
         earlier,
     } = begun;
     let mut session = Session::default();
@@ -315,6 +319,9 @@ async fn attend(
     let kept = (places.clone(), id.clone());
     let (handle, mut ended) = begin(started, session, |mut handle| {
         handle.kept = Some(kept);
+        if let Some(recorder) = &mut handle.recorder {
+            recorder.patience = recording;
+        }
         Some(Served::new(
             id, about, held, door, unattended, silence, handle,
         ))

@@ -59,10 +59,9 @@ pub(crate) fn write(denied: &[String]) -> Option<ExitCode> {
             Ok(()) => "+\0".to_owned(),
             Err(why) => format!("!{}\0", why.said()),
         };
-        // At once: if nobody is left to hear it, the rest stays as it is.
         to.write_all(answer.as_bytes()).ok()?;
-        to.flush().ok()?;
     }
+    to.flush().ok()?;
     Some(ExitCode::SUCCESS)
 }
 
@@ -441,6 +440,7 @@ mod tests {
     const KILLED: &str = "PIECRUST_TEST_KILLED";
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "this test itself, to be killed")]
     fn cp21_killed_restore_loses_a_file() {
         let _alone = WORKING_DIRECTORY.lock();
         let states = [file("old"), file("new"), None];
@@ -453,6 +453,10 @@ mod tests {
                 if format!("{step:?}") == at {
                     let me = i32::try_from(std::process::id()).unwrap();
                     crate::os::signal(me, libc::SIGKILL).unwrap();
+                    // The signal ends the whole program, but this thread may still get a step further.
+                    loop {
+                        std::thread::park();
+                    }
                 }
             };
             put(root.as_ref(), "a/b/file".as_ref(), &expected, &new, &kill).unwrap();
@@ -469,7 +473,6 @@ mod tests {
                     place.write("a/b/file", "old");
                 }
                 let asked = format!("{expected} {new} {step:?} {}", place.ws().display());
-                #[expect(clippy::disallowed_methods, reason = "this test itself, to be killed")]
                 let ran = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", "writer::tests::cp21_killed_restore_loses_a_file"])
                     .env(KILLED, asked)
@@ -490,6 +493,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// On Linux only root makes a small disk.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cp21_full_disk_loses_a_file() {
+        let _alone = WORKING_DIRECTORY.lock();
+        let place = Place::new();
+        let run = |arguments: &[&str]| {
+            #[expect(clippy::disallowed_methods, reason = "a small disk for this test")]
+            let ran = std::process::Command::new("/usr/bin/hdiutil")
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{ran:?}");
+        };
+        let (disk, at) = (place.0.join("disk.dmg"), place.0.join("small"));
+        let (disk, at) = (disk.to_str().unwrap(), at.to_str().unwrap());
+        run(&[
+            "create", "-size", "12m", "-fs", "APFS", "-volname", "small", disk,
+        ]);
+        run(&["attach", "-nobrowse", "-mountpoint", at, disk]);
+        let on_disk = Place(at.into());
+        let detach = || run(&["detach", "-force", at]);
+        let tried = std::panic::catch_unwind(|| {
+            fs::create_dir_all(on_disk.ws().join("a/b")).unwrap();
+            on_disk.write("a/b/file", "old");
+            on_disk.write("a/b/gone", "old");
+            let mut full = File::create(on_disk.0.join("full")).unwrap();
+            for size in [1 << 20, 1 << 12] {
+                while full.write_all(&vec![1; size]).is_ok() {}
+            }
+            drop(full.sync_all());
+            let large = Some((0o644, vec![b'n'; 1 << 20]));
+            for (path, expected) in [("a/b/file", file("old")), ("a/b/new", None)] {
+                let refused = said(change(&on_disk, path, &expected, &large));
+                assert!(refused.contains("28"), "{path}: {refused}");
+                assert!(on_disk.left().is_empty(), "{path}");
+            }
+            assert_eq!(on_disk.read("a/b/file").as_deref(), Some("old"));
+            assert_eq!(on_disk.read("a/b/new"), None);
+            // Without room for more, a file can still go.
+            assert_eq!(
+                said(change(&on_disk, "a/b/gone", &file("old"), &None)),
+                "done"
+            );
+        });
+        std::env::set_current_dir("/").unwrap();
+        detach();
+        std::mem::forget(on_disk);
+        tried.unwrap();
     }
 
     /// The agent saves as editors do, as fast as it can.

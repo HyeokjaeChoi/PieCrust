@@ -29,7 +29,6 @@ use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
-use crate::{instructions, points};
 use crate::mcp::{MCP_FILE, Mcp};
 use crate::points::Points;
 use crate::repositories::{DotGit, remember};
@@ -44,6 +43,7 @@ use crate::{
     Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
     Start, Surroundings, WithoutGit, shim,
 };
+use crate::{instructions, points};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;

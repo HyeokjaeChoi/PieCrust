@@ -38,7 +38,10 @@ impl Handle {
         };
         let (files, session) = (self.files.clone(), self.session.clone());
         let asked = asked.clone();
-        let points = self.recorder.as_ref().map(|recorder| recorder.points().clone());
+        let points = self
+            .recorder
+            .as_ref()
+            .map(|recorder| recorder.points().clone());
         beside(move || make(&places, &own, &files, points.as_ref(), &session, &asked)).await
     }
 }
@@ -105,13 +108,10 @@ fn make(
     let listed = index::list(places).map_err(|refusal| refusal.to_string())?;
     let title = listed.iter().find(|entry| entry.id == *own);
     let title = title.map_or("", |entry| entry.title());
-    let stays = view
-        .transcript()
-        .iter()
-        .find_map(|(_, item)| match item {
-            Item::User(text) => Some(text),
-            _ => None,
-        });
+    let stays = view.transcript().iter().find_map(|(_, item)| match item {
+        Item::User(text) => Some(text),
+        _ => None,
+    });
     let first_prompt = stays.or_else(|| screen.get(at)).ok_or(LOST)?;
     let first_prompt = shown_prompt(first_prompt.as_str());
     let said = format!(
@@ -284,7 +284,14 @@ mod tests {
         let attached = attached.as_str();
         // The screen, the record, the message on the screen, forgotten, imported, and where the
         // record is cut.
-        type Case<'a> = (&'a [&'a str], &'a [&'a str], usize, bool, bool, Result<usize, &'a str>);
+        type Case<'a> = (
+            &'a [&'a str],
+            &'a [&'a str],
+            usize,
+            bool,
+            bool,
+            Result<usize, &'a str>,
+        );
         let cases: [Case<'_>; 21] = [
             (&["a", "b"], &["a", "b"], 0, false, false, Ok(0)),
             (&["a", "b"], &["a", "b"], 1, false, false, Ok(1)),

@@ -339,16 +339,24 @@ pub fn look() -> Look {
         effect,
         mark,
     };
-    let others = "에이전트의 편집 도구가 아닌 것이 바꿨습니다";
+    let others = "편집 도구가 아니라 명령이나 다른 프로그램이 바꿨습니다";
     Look {
-        then: "1".repeat(40).into(),
-        now: "2".repeat(40).into(),
+        then: "1".repeat(40),
+        now: "2".repeat(40),
         files: vec![
             listed("src/parser.rs", Effect::Changes, Mark::Chosen),
             listed("src/lines.rs", Effect::Goes, Mark::Chosen),
             listed("tests/windows.txt", Effect::Returns, Mark::Chosen),
-            listed("Cargo.lock", Effect::Changes, Mark::Offered(Text::new(others))),
-            listed("docs/latest", Effect::Changes, Mark::Stays(Text::new("링크입니다"))),
+            listed(
+                "Cargo.lock",
+                Effect::Changes,
+                Mark::Offered(Text::new(others)),
+            ),
+            listed(
+                "docs/latest",
+                Effect::Changes,
+                Mark::Stays(Text::new("링크는 되돌리지 않습니다")),
+            ),
         ],
         nameless: 1,
     }

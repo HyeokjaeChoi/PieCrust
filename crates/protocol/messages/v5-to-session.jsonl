@@ -22,4 +22,9 @@
 {"Reply":{"id":"가","answer":null}}
 {"Shell":"ls 가"}
 {"Ask":"Mcp"}
-{"Ask":{"Branch":{"id":"0123456789abcdef","before":0}}}
+{"Ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":null}}}
+{"Ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":{"then":"1","now":"2","files":["d/가"]}}}}
+{"Ask":{"Points":{"Message":0}}}
+{"Ask":{"Points":{"Restore":4}}}
+{"Ask":"WaysBack"}
+{"Ask":{"TakeBack":{"run":4,"files":{"then":"1","now":"2","files":["d/가"]}}}}

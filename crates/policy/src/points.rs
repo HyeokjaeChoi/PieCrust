@@ -282,7 +282,7 @@ mod tests {
                                 unsure.insert(name);
                             }
                         }
-                        _ => {
+                        By::Start | By::Command(_) | By::Other(_) | By::Meanwhile(_) => {
                             unsure.insert(name);
                         }
                     }
@@ -347,7 +347,7 @@ mod tests {
     }
 
     fn change<'a>(path: &'a str, then: &'a str, now: &'a str) -> Changed<'a> {
-        let blob = |mode| (mode != "").then_some((mode, "1"));
+        let blob = |mode: &'a str| (!mode.is_empty()).then_some((mode, "1"));
         Changed {
             path: path.as_bytes(),
             then: blob(then),

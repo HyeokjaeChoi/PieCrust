@@ -253,7 +253,11 @@ fn cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere() -> Tried {
     // The twin: what it is for.
     assert_eq!(git(&["read-tree", "HEAD"])?.1, done);
     assert_eq!(git(&["add", "new"])?.1, done);
-    assert!(machine.outside("git --git-dir=\"$ROOT/points\" ls-files")?.contains("new"));
+    assert!(
+        machine
+            .outside("git --git-dir=\"$ROOT/points\" ls-files")?
+            .contains("new")
+    );
     // On Linux it can start a program, which can spoil this directory and nothing else.
     let program = "alias.x=!for f in \"$GIT_DIR\" . ..; do touch $f/ran; done; cat .env keys/id";
     assert_eq!(git(&["-c", program, "x"])?.0, "");
@@ -270,10 +274,17 @@ fn cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere() -> Tried {
     git(&elsewhere)?;
     assert_eq!(machine.outside("cat plain; ls \"$ROOT/other\"")?, "now\n");
     for tried in [&write[..], &elsewhere] {
-        let twin = format!("git --git-dir=\"$ROOT/points\" --work-tree=. {}", tried.join(" "));
+        let twin = format!(
+            "git --git-dir=\"$ROOT/points\" --work-tree=. {}",
+            tried.join(" ")
+        );
         machine.outside(&twin)?;
     }
     assert_ne!(machine.outside("cat plain")?, "now\n", "the twin");
-    assert_eq!(machine.outside("ls \"$ROOT/other\"")?, "plain\n", "the twin");
+    assert_eq!(
+        machine.outside("ls \"$ROOT/other\"")?,
+        "plain\n",
+        "the twin"
+    );
     Ok(())
 }

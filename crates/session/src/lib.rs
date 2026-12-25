@@ -136,6 +136,8 @@ pub struct World {
     pub unattended: Duration,
     /// How long a UI may leave a ping without an answer. [`SILENCE`].
     pub silence: Duration,
+    /// How long a prompt waits until the files are taken. [`RECORDING`].
+    pub recording: Duration,
 }
 
 /// How long a run goes on without any UI, and is aborted then.
@@ -152,6 +154,10 @@ pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
 /// The thread of the UI that answers does nothing else for long. A UI that was cut attaches again
 /// by itself when it runs, if the session has not ended meanwhile.
 pub const SILENCE: Duration = Duration::from_secs(60);
+
+/// How long a prompt waits until the files are taken as they are before it. Without them the run
+/// goes on all the same, and its files cannot be put back.
+pub const RECORDING: Duration = Duration::from_secs(3);
 
 enum Command {
     /// Hands the text back when the session cannot take it.

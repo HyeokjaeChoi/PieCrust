@@ -47,7 +47,10 @@ pub enum Ask {
     /// Which times that files were put back can be undone.
     WaysBack,
     /// Undoes one of them, with these files. The next start of the session in the answer does it.
-    TakeBack { run: u64, files: Restore },
+    TakeBack {
+        run: u64,
+        files: Restore,
+    },
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.

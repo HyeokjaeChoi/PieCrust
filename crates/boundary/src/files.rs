@@ -17,9 +17,9 @@ use piecrust_protocol::files::{
 use piecrust_sandbox::{MAX_FILE, Reading, Work, read_files, read_repository};
 
 use crate::Commits;
-use crate::run_dir::{RECORD, open_record};
 use crate::bring_out::{Names, Part, closed, collect, partly};
 use crate::repository::write;
+use crate::run_dir::{RECORD, open_record};
 
 /// The git directory for a workspace that has none.
 const NO_GIT: &str = "ro/files";

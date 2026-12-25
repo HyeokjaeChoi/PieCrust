@@ -223,7 +223,7 @@ fn by_workspace(entries: &[SessionEntry], shown: impl Fn(&SessionEntry) -> bool)
     lines.collect()
 }
 
-fn age_text(age: Duration) -> String {
+pub(crate) fn age_text(age: Duration) -> String {
     let minutes = age.as_secs() / 60;
     match minutes {
         0 => "방금".into(),

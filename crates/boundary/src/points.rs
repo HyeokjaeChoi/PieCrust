@@ -35,9 +35,7 @@ use std::{ffi::OsStr, thread};
 use piecrust_core::{FilePath, ItemId, Text};
 use piecrust_policy::path::commit_touches_closed;
 use piecrust_policy::points::{self, Changed, Known, May, Stays, Unsure};
-use piecrust_protocol::points::{
-    At, Effect, Listed, Look, Lost, Mark, Restore, WayBack, WaysBack,
-};
+use piecrust_protocol::points::{At, Effect, Listed, Look, Lost, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::{Places, SessionEntry, SessionId};
 use piecrust_sandbox::{
     MAX_CHANGED, Reading, State, TEMPORARY, encode_change, free_space, read_repository,
@@ -45,12 +43,12 @@ use piecrust_sandbox::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::Programs;
 use crate::bring_out::{closed, collect};
 use crate::files::Files;
 use crate::index::{self, Held};
 use crate::repository::{make, small, write};
 use crate::start::{O_NOFOLLOW, replace, small_text};
-use crate::Programs;
 
 pub(crate) const FOLDER: &str = "points";
 const RUNS: &str = "points.json";
@@ -195,8 +193,14 @@ struct Taken {
 }
 
 fn now() -> u64 {
-    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    since.map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    millis(SystemTime::now())
+}
+
+fn millis(time: SystemTime) -> u64 {
+    let since = time.duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |since| {
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    })
 }
 
 fn failed(problem: impl std::fmt::Display) -> String {
@@ -269,6 +273,29 @@ impl Runs {
         self.spent |= self.runs.len() != count;
     }
 
+    /// Ends what this session was at when its last process died, and others whose process is gone.
+    fn settle(
+        &mut self,
+        session: &SessionId,
+        lost: bool,
+        opened: u64,
+        is_running: impl Fn(&SessionId) -> bool,
+    ) {
+        let ended = now();
+        for run in &mut self.runs {
+            let is_own = run.session == *session;
+            if is_own && run.began >= opened {
+                continue;
+            }
+            if is_own && lost {
+                run.message = None;
+            }
+            if run.ended.is_none() && (is_own || !is_running(&run.session)) {
+                run.ended = Some(ended);
+            }
+        }
+    }
+
     /// Forgets the older half of the runs that are no way back. `false` if there are none.
     fn forget_half(&mut self) -> bool {
         let plain = self.runs.iter().filter(|run| run.back.is_none()).count();
@@ -291,24 +318,23 @@ impl Runs {
 impl Points {
     /// Has the repository ready before the first prompt, and forgets what is too old. Returns what
     /// there is to tell the user. The first time takes long where there are many files. A session
-    /// that has `lost` its conversation counts its messages from the beginning again.
-    pub fn prepare(&self, lost: bool, patience: Duration) -> Result<Vec<String>, String> {
+    /// that has `lost` its conversation counts its messages from the beginning again. The first
+    /// prompt may have been faster than this, so only what is older than `opened` is an earlier
+    /// process's.
+    pub fn prepare(
+        &self,
+        lost: bool,
+        opened: SystemTime,
+        patience: Duration,
+    ) -> Result<Vec<String>, String> {
         let mut taking = self.taking(Instant::now() + patience)?;
-        for run in &mut taking.runs.runs {
-            if lost && run.session == self.session {
-                run.message = None;
-            }
-        }
-        taking.runs.forget(|id| *id == self.session || is_kept(&self.places, id));
-        // What this session was at when its last process died, and others whose process is gone.
-        let ended = now();
-        for run in &mut taking.runs.runs {
-            let is_open = run.ended.is_none();
-            if is_open && (run.session == self.session || !index::is_running(&self.places, &run.session))
-            {
-                run.ended = Some(ended);
-            }
-        }
+        taking
+            .runs
+            .forget(|id| *id == self.session || is_kept(&self.places, id));
+        let is_running = |id: &SessionId| index::is_running(&self.places, id);
+        taking
+            .runs
+            .settle(&self.session, lost, millis(opened), is_running);
         let taken = taking.take();
         let tidied = taking.tidy();
         write_runs(&self.folder, &taking.runs)?;
@@ -324,11 +350,17 @@ impl Points {
     /// went wrong is told when somebody asks for the point.
     pub fn begin(&self, message: ItemId, patience: Duration) -> Begun {
         let began = now();
-        let noted = self.taking(Instant::now() + patience).and_then(|mut taking| {
-            let from = taking.take().map(|taken| taken.point);
-            taking.begin(message, began, from)
-        });
-        Begun { message, began, noted }
+        let noted = self
+            .taking(Instant::now() + patience)
+            .and_then(|mut taking| {
+                let from = taking.take().map(|taken| taken.point);
+                taking.begin(message, began, from)
+            });
+        Begun {
+            message,
+            began,
+            noted,
+        }
     }
 
     /// Notes that the run is over, and the files as they are.
@@ -372,10 +404,20 @@ impl Points {
         write_runs(&self.folder, &taking.runs)?;
 
         let first = taking.runs.runs.iter().position(|found| found.id == run.id);
-        let since = taking.runs.runs.get(first.unwrap_or_default()..).unwrap_or_default();
-        let earlier = taking.runs.runs.get(..first.unwrap_or_default()).unwrap_or_default();
+        let since = taking
+            .runs
+            .runs
+            .get(first.unwrap_or_default()..)
+            .unwrap_or_default();
+        let earlier = taking
+            .runs
+            .runs
+            .get(..first.unwrap_or_default())
+            .unwrap_or_default();
         let time = now();
-        let beside = earlier.iter().filter(|other| other.ended.unwrap_or(time) >= run.began);
+        let beside = earlier
+            .iter()
+            .filter(|other| other.ended.unwrap_or(time) >= run.began);
         let runs: Vec<points::Run<'_>> = beside
             .map(|run| (false, run))
             .chain(since.iter().map(|other| {
@@ -390,13 +432,19 @@ impl Points {
                 ours,
                 began: run.began,
                 ended: run.ended.unwrap_or(time),
-                trees: run.from.as_ref().zip(run.to.as_ref()).map(|(from, to)| (&*from.tree, &*to.tree)),
+                trees: run
+                    .from
+                    .as_ref()
+                    .zip(run.to.as_ref())
+                    .map(|(from, to)| (&*from.tree, &*to.tree)),
             })
             .collect();
         let mut pairs = vec![(&*from.tree, &*now_taken.tree)];
         pairs.extend(points::gaps(&runs, &from.tree, &now_taken.tree));
         let said = taking.diffs(&pairs)?;
-        let mut diffs = points::read_diffs(&said).ok_or_else(|| failed("diff"))?.into_iter();
+        let mut diffs = points::read_diffs(&said)
+            .ok_or_else(|| failed("diff"))?
+            .into_iter();
         let changes = diffs.next().unwrap_or_default();
         let others: BTreeSet<&[u8]> = diffs.flatten().map(|change| change.path).collect();
         let restored: BTreeSet<&str> = run
@@ -405,20 +453,28 @@ impl Points {
             .flat_map(|back| back.files.iter().map(String::as_str))
             .collect();
         let by_tools = |path: &str| {
-            restored.contains(path) || FilePath::new(path).is_some_and(|path| by_tools.contains(&path))
+            restored.contains(path)
+                || FilePath::new(path).is_some_and(|path| by_tools.contains(&path))
         };
         let names = taking.names(&from.tree)?;
-        let plan = plan(&changes, (&from, &now_taken), &names, Known {
-            others: &others,
-            by_tools: &by_tools,
-            not_taken: &BTreeSet::new(),
-            names_then: &[],
-            denied: &self.files.denied,
-        });
+        let plan = plan(
+            &changes,
+            (&from, &now_taken),
+            &names,
+            Known {
+                others: &others,
+                by_tools: &by_tools,
+                not_taken: &BTreeSet::new(),
+                names_then: &[],
+                denied: &self.files.denied,
+            },
+        );
         let mut nameless = 0;
         let mut files = Vec::new();
         for (change, may) in changes.iter().zip(plan) {
-            let path = std::str::from_utf8(change.path).ok().and_then(FilePath::new);
+            let path = std::str::from_utf8(change.path)
+                .ok()
+                .and_then(FilePath::new);
             let Some(path) = path else {
                 nameless += 1;
                 continue;
@@ -473,7 +529,8 @@ impl Points {
             return Ok(self.session.clone());
         }
         let held = index::hold(&self.places, &back.earlier).map_err(|error| error.to_string())?;
-        let held = held.ok_or("앞 세션이 다른 창에서 돌고 있습니다. 그 세션을 끝내고 다시 하세요")?;
+        let held =
+            held.ok_or("앞 세션이 다른 창에서 돌고 있습니다. 그 세션을 끝내고 다시 하세요")?;
         self.order(&held, restore)?;
         Ok(back.earlier)
     }
@@ -506,7 +563,11 @@ impl Points {
                 });
             }
         }
-        let bytes = if ways.is_empty() { 0 } else { taking.weight(|_| true)? };
+        let bytes = if ways.is_empty() {
+            0
+        } else {
+            taking.weight(|_| true)?
+        };
         Ok(WaysBack { ways, bytes })
     }
 
@@ -548,8 +609,18 @@ impl Points {
             Ok(taking) => taking,
             Err(why) => return not_done(why),
         };
-        let done = |run: &Run| run.back.as_ref().is_some_and(|back| back.order == order.order);
-        if let Some(run) = taking.runs.runs.iter().find(|run| done(run)).map(|run| run.id) {
+        let done = |run: &Run| {
+            run.back
+                .as_ref()
+                .is_some_and(|back| back.order == order.order)
+        };
+        if let Some(run) = taking
+            .runs
+            .runs
+            .iter()
+            .find(|run| done(run))
+            .map(|run| run.id)
+        {
             // The writer of the stopped process ends with the file that it was at.
             wait(WRITER_ENDS);
             return taking.tell(run, None);
@@ -672,7 +743,13 @@ pub(crate) fn forget(places: &Places, workspace: &Path) {
         let mut runs = read_runs(&folder)?;
         runs.forget(|id| is_kept(places, id));
         if runs.runs.is_empty() {
-            write_runs(&folder, &Runs { spent: true, ..Runs::default() })?;
+            write_runs(
+                &folder,
+                &Runs {
+                    spent: true,
+                    ..Runs::default()
+                },
+            )?;
             // These first: then what a stopped deletion leaves is laid out as new.
             let git = folder.join(GIT);
             for file in ["HEAD", "index"] {
@@ -721,11 +798,15 @@ impl Runs {
             At::Message(message) => {
                 let earlier = messages.iter().rfind(|earlier| *earlier < message);
                 self.runs.iter().rev().find(|run| {
-                    run.message.is_some_and(|first| first <= *message && Some(&first) > earlier)
+                    run.message
+                        .is_some_and(|first| first <= *message && Some(&first) > earlier)
                         && is_ours(line, run)
                 })
             }
-            At::Restore(id) => self.runs.iter().find(|run| run.id == *id && run.back.is_some()),
+            At::Restore(id) => self
+                .runs
+                .iter()
+                .find(|run| run.id == *id && run.back.is_some()),
         };
         let run = run.ok_or_else(gone)?;
         match &run.from {
@@ -774,7 +855,7 @@ fn stays(why: Stays) -> &'static str {
     match why {
         Stays::Name => "이름을 읽을 수 없습니다",
         Stays::Closed => "정책이나 샌드박스가 막은 파일입니다",
-        Stays::Link => "link는 되돌리지 않습니다",
+        Stays::Link => "링크는 되돌리지 않습니다",
         Stays::NotTaken => "너무 크거나 담는 동안 바뀌어 담지 못했습니다",
         Stays::Spelling => "그때 있던 파일과 대소문자나 철자만 다릅니다",
     }
@@ -923,13 +1004,25 @@ impl Taking<'_> {
         match self.git(input, with_files, records, arguments, LISTING)? {
             (0, told) => Ok(told),
             // What it says of it may hold words from inside.
-            (code, _) => Err(failed(format!("git {}: {code}", arguments.first().unwrap_or(&"")))),
+            (code, _) => Err(failed(format!(
+                "git {}: {code}",
+                arguments.first().unwrap_or(&"")
+            ))),
         }
     }
 
     /// What is not as the index has it.
     fn changed(&self) -> Result<BTreeSet<Vec<u8>>, String> {
-        let mut ask = ["ls-files", "-z", "-o", "-m", "-d", "--exclude-standard", "--"].to_vec();
+        let mut ask = [
+            "ls-files",
+            "-z",
+            "-o",
+            "-m",
+            "-d",
+            "--exclude-standard",
+            "--",
+        ]
+        .to_vec();
         let closed = closed(&self.points.files.denied);
         ask.extend(closed.iter().map(String::as_str));
         let told = self.told(Vec::new(), true, false, &ask)?;
@@ -957,7 +1050,13 @@ impl Taking<'_> {
     fn take_once(&self) -> Result<Taken, String> {
         let is_first = !self.git_dir.join("index").exists();
         let sorted = self.sort(self.changed()?);
-        let Sorted { gone, new, bytes, mut not_taken, left } = sorted;
+        let Sorted {
+            gone,
+            new,
+            bytes,
+            mut not_taken,
+            left,
+        } = sorted;
         if new.len() > MOST_FILES || bytes > MOST_BYTES {
             return Err(TOO_LARGE.to_owned());
         }
@@ -972,7 +1071,11 @@ impl Taking<'_> {
         if !new.is_empty() {
             // ponytail: the first time git does not wait until all of it is on the disk, which
             // would take twice as long. The system sees to that within a minute.
-            let fast: &[&str] = if is_first { &["-c", "core.fsync=none"] } else { &[] };
+            let fast: &[&str] = if is_first {
+                &["-c", "core.fsync=none"]
+            } else {
+                &[]
+            };
             let add = [
                 "--literal-pathspecs",
                 "add",
@@ -1062,7 +1165,10 @@ impl Taking<'_> {
     }
 
     fn diffs(&self, pairs: &[(&str, &str)]) -> Result<Vec<u8>, String> {
-        let input: String = pairs.iter().map(|(from, to)| format!("{from} {to}\n")).collect();
+        let input: String = pairs
+            .iter()
+            .map(|(from, to)| format!("{from} {to}\n"))
+            .collect();
         let ask = [
             "diff-tree",
             "--stdin",
@@ -1077,14 +1183,24 @@ impl Taking<'_> {
 
     /// Every file of a tree, each with a NUL.
     fn names(&self, tree: &str) -> Result<Vec<u8>, String> {
-        self.told(Vec::new(), false, false, &["ls-tree", "-r", "-z", "--name-only", tree])
+        self.told(
+            Vec::new(),
+            false,
+            false,
+            &["ls-tree", "-r", "-z", "--name-only", tree],
+        )
     }
 
     /// What the ways back take that nothing else needs, in bytes on the disk.
     fn weight(&self, counts: impl Fn(&Run) -> bool) -> Result<u64, String> {
-        let ways = self.runs.runs.iter().filter(|run| run.back.is_some() && counts(run));
-        let trees: BTreeSet<&str> =
-            ways.filter_map(|run| Some(&*run.from.as_ref()?.tree)).collect();
+        let ways = self
+            .runs
+            .runs
+            .iter()
+            .filter(|run| run.back.is_some() && counts(run));
+        let trees: BTreeSet<&str> = ways
+            .filter_map(|run| Some(&*run.from.as_ref()?.tree))
+            .collect();
         if trees.is_empty() {
             return Ok(0);
         }
@@ -1093,8 +1209,13 @@ impl Taking<'_> {
         if let Some(last) = &self.runs.last {
             ask.extend(["--not", &*last.tree]);
         }
+        // Otherwise git looks for files of these names, which the sandbox refuses.
+        ask.push("--");
         let told = self.told(Vec::new(), false, false, &ask)?;
-        String::from_utf8_lossy(&told).trim().parse().map_err(failed)
+        String::from_utf8_lossy(&told)
+            .trim()
+            .parse()
+            .map_err(failed)
     }
 
     /// Keeps the repository small enough: the oldest runs go first, the ways back never.
@@ -1124,7 +1245,11 @@ impl Taking<'_> {
     /// Changes the files, if they are still what the user was shown. Returns the run that notes it
     /// and why files are not as they were to be.
     fn put_back(&mut self, order: &Order) -> Result<(u64, BTreeMap<String, String>), String> {
-        let Restore { then, now: shown, files } = &order.restore;
+        let Restore {
+            then,
+            now: shown,
+            files,
+        } = &order.restore;
         let is_tree = |tree: &str| tree.len() == 40 && tree.bytes().all(|b| b.is_ascii_hexdigit());
         if !is_tree(then) || !is_tree(shown) || files.is_empty() {
             return Err(failed(RESTORE));
@@ -1135,11 +1260,15 @@ impl Taking<'_> {
         let from = self.take()?.point;
         write_runs(&self.points.folder, &self.runs)?;
         let said = self.diffs(&[(then, &from.tree), (shown, &from.tree)])?;
-        let mut diffs = points::read_diffs(&said).ok_or_else(|| failed("diff"))?.into_iter();
+        let mut diffs = points::read_diffs(&said)
+            .ok_or_else(|| failed("diff"))?
+            .into_iter();
         let mut changes = diffs.next().unwrap_or_default();
         let chosen: BTreeSet<&FilePath> = files.iter().collect();
         let is_chosen = |change: &Changed<'_>| {
-            let path = std::str::from_utf8(change.path).ok().and_then(FilePath::new);
+            let path = std::str::from_utf8(change.path)
+                .ok()
+                .and_then(FilePath::new);
             path.is_some_and(|path| chosen.contains(&path))
         };
         // The jobs of the earlier session may have written others until it ended.
@@ -1156,7 +1285,10 @@ impl Taking<'_> {
             names_then: &[],
             denied: &self.points.files.denied,
         };
-        let of_then = Point { tree: then.clone(), not_taken: Vec::new() };
+        let of_then = Point {
+            tree: then.clone(),
+            not_taken: Vec::new(),
+        };
         let mut may = plan(&changes, (&of_then, &from), &names, nobody).into_iter();
         changes.retain(|change| may.next().is_some_and(|may| may.is_ok()) && is_chosen(change));
         // One less than the user has agreed to is another result than they have seen.
@@ -1166,7 +1298,8 @@ impl Taking<'_> {
         points::in_order(&mut changes);
         let sizes = self.sizes(&changes)?;
         let size_of = |blob: Option<points::Blob<'_>>| {
-            blob.and_then(|(_, id)| sizes.get(id).copied()).unwrap_or_default()
+            blob.and_then(|(_, id)| sizes.get(id).copied())
+                .unwrap_or_default()
         };
         let new: u64 = changes.iter().map(|change| size_of(change.then)).sum();
         let workspace = &self.points.files.workspace;
@@ -1242,7 +1375,9 @@ impl Taking<'_> {
         let mut contents: HashMap<String, Vec<u8>> = HashMap::new();
         let mut rest = &*said;
         while !rest.is_empty() {
-            let (id, content, after) = content(rest).filter(|_| code == 0).ok_or_else(|| failed("cat-file"))?;
+            let (id, content, after) = content(rest)
+                .filter(|_| code == 0)
+                .ok_or_else(|| failed("cat-file"))?;
             contents.insert(id.to_owned(), content.to_vec());
             rest = after;
         }
@@ -1317,7 +1452,8 @@ impl Taking<'_> {
         let count = of.back.as_ref().map_or(0, |back| back.files.len());
         if let (Some(back), Ok(states)) = (&mut of.back, &states) {
             // Somebody else wrote these, so undoing this does not choose them.
-            back.files.retain(|path| states.get(path).is_none_or(|state| *state != SINCE));
+            back.files
+                .retain(|path| states.get(path).is_none_or(|state| *state != SINCE));
         }
         let stopped = answers.is_none();
         let answers = answers.unwrap_or_default();
@@ -1329,7 +1465,10 @@ impl Taking<'_> {
                     (path.clone(), why.unwrap_or_else(|| (*state).to_owned()))
                 })
                 .collect(),
-            Err(_) => answers.iter().map(|(path, why)| (path.clone(), said(why))).collect(),
+            Err(_) => answers
+                .iter()
+                .map(|(path, why)| (path.clone(), said(why)))
+                .collect(),
         };
         match (&states, stopped) {
             (Err(why), true) => lines.push(format!(
@@ -1340,7 +1479,11 @@ impl Taking<'_> {
                 count - not.len()
             )),
             (_, false) => {
-                let some = if not.is_empty() { String::new() } else { format!("{count}개 가운데 ") };
+                let some = if not.is_empty() {
+                    String::new()
+                } else {
+                    format!("{count}개 가운데 ")
+                };
                 lines.push(format!("{some}파일 {}개를 되돌렸습니다", count - not.len()));
             }
         }
@@ -1372,7 +1515,12 @@ impl Taking<'_> {
 
     /// The files of this run that are not as they were to be, and what they are.
     fn states(&self, run: u64, now: &Point) -> Result<BTreeMap<String, &'static str>, String> {
-        let run = self.runs.runs.iter().find(|found| found.id == run).ok_or_else(gone)?;
+        let run = self
+            .runs
+            .runs
+            .iter()
+            .find(|found| found.id == run)
+            .ok_or_else(gone)?;
         let (from, back) = run.from.as_ref().zip(run.back.as_ref()).ok_or_else(gone)?;
         let said = self.diffs(&[(&back.then, &now.tree), (&from.tree, &now.tree)])?;
         let diffs = points::read_diffs(&said).ok_or_else(|| failed("diff"))?;
@@ -1390,11 +1538,14 @@ impl Taking<'_> {
             if !unknown && !from_then.contains(name) {
                 return None;
             }
-            Some((path.clone(), match (unknown, from_before.contains(name)) {
-                (true, _) => "어떤 상태인지 확인하지 못했습니다",
-                (_, false) => "되돌리기 전 그대로입니다",
-                (_, true) => SINCE,
-            }))
+            Some((
+                path.clone(),
+                match (unknown, from_before.contains(name)) {
+                    (true, _) => "어떤 상태인지 확인하지 못했습니다",
+                    (_, false) => "되돌리기 전 그대로입니다",
+                    (_, true) => SINCE,
+                },
+            ))
         };
         Ok(back.files.iter().filter_map(state).collect())
     }
@@ -1402,9 +1553,16 @@ impl Taking<'_> {
     /// What a writer that was stopped has left, also among the files that git ignores.
     fn all_left(&self) -> Vec<String> {
         let pattern = format!(":(top,glob)**/{TEMPORARY}*");
-        let told = self.told(Vec::new(), true, false, &["ls-files", "-z", "-o", "--", &pattern]);
+        let told = self.told(
+            Vec::new(),
+            true,
+            false,
+            &["ls-files", "-z", "-o", "--", &pattern],
+        );
         let told = told.unwrap_or_default();
-        words(&told).map(|name| String::from_utf8_lossy(name).into_owned()).collect()
+        words(&told)
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect()
     }
 }
 
@@ -1431,14 +1589,19 @@ impl Sorted {
 fn ids(changes: &[Changed<'_>]) -> Vec<u8> {
     let blobs = changes.iter().flat_map(|change| [change.then, change.now]);
     let ids: BTreeSet<&str> = blobs.flatten().map(|(_, id)| id).collect();
-    ids.iter().flat_map(|id| [id.as_bytes(), b"\n"].concat()).collect()
+    ids.iter()
+        .flat_map(|id| [id.as_bytes(), b"\n"].concat())
+        .collect()
 }
 
 /// One content as `git cat-file --batch` writes it, with its name, and what follows it.
 fn content(said: &[u8]) -> Option<(&str, &[u8], &[u8])> {
     let end = said.iter().position(|byte| *byte == b'\n')?;
     let (line, rest) = said.split_at_checked(end)?;
-    let [id, "blob", size] = std::str::from_utf8(line).ok()?.split(' ').collect::<Vec<_>>()[..]
+    let [id, "blob", size] = std::str::from_utf8(line)
+        .ok()?
+        .split(' ')
+        .collect::<Vec<_>>()[..]
     else {
         return None;
     };
@@ -1460,7 +1623,10 @@ fn said(why: &str) -> String {
                 Text::new(name).as_str()
             ),
             (None, Ok(number)) => {
-                format!("바꾸지 못했습니다: {}", io::Error::from_raw_os_error(number))
+                format!(
+                    "바꾸지 못했습니다: {}",
+                    io::Error::from_raw_os_error(number)
+                )
             }
             (None, Err(_)) => "바꾸지 못했습니다".to_owned(),
         },
@@ -1476,7 +1642,13 @@ fn ignores_case(workspace: &Path) -> bool {
         };
         let swapped: String = name
             .chars()
-            .map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() })
+            .map(|c| {
+                if c.is_ascii_lowercase() {
+                    c.to_ascii_uppercase()
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
             .collect();
         if swapped == name {
             continue;
@@ -1493,7 +1665,141 @@ fn size(folder: &Path) -> u64 {
     entries
         .filter_map(|entry| {
             let there = entry.metadata().ok()?;
-            Some(if there.is_dir() { size(&entry.path()) } else { there.blocks() * 512 })
+            Some(if there.is_dir() {
+                size(&entry.path())
+            } else {
+                there.blocks() * 512
+            })
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(number: u64) -> ItemId {
+        serde_json::from_value(number.into()).unwrap()
+    }
+
+    fn run(number: u64, session: &SessionId, message: u64) -> Run {
+        Run {
+            id: number,
+            session: session.clone(),
+            message: Some(id(message)),
+            from: Some(Point {
+                tree: number.to_string(),
+                not_taken: Vec::new(),
+            }),
+            to: None,
+            began: number,
+            ended: Some(number),
+            why: None,
+            back: None,
+        }
+    }
+
+    /// It leads from one session to the other, so either of them needs it.
+    #[test]
+    fn cp21_way_back_goes_with_one_of_its_sessions() {
+        let [here, gone, other] = [1, 2, 3].map(SessionId::new);
+        let back = |number, session, earlier: &SessionId| Run {
+            back: Some(Back {
+                order: 0,
+                earlier: earlier.clone(),
+                then: String::new(),
+                files: Vec::new(),
+            }),
+            ..run(number, session, 1)
+        };
+        let mut runs = Runs {
+            runs: vec![
+                run(1, &here, 1),
+                run(2, &gone, 1),
+                back(3, &here, &gone),
+                back(4, &gone, &here),
+                back(5, &gone, &other),
+                back(6, &here, &gone),
+            ],
+            ..Runs::default()
+        };
+        let time = now();
+        for run in &mut runs.runs {
+            run.began = time;
+        }
+        runs.runs.last_mut().unwrap().began = time - 31 * 24 * 60 * 60 * 1000;
+        runs.forget(|id| *id == here);
+        let left = |runs: &Runs| runs.runs.iter().map(|run| run.id).collect::<Vec<_>>();
+        assert_eq!((left(&runs), runs.spent), (vec![1, 3, 4], true));
+        // For want of room only what is no way back goes.
+        assert!(runs.forget_half() && !runs.forget_half());
+        assert_eq!(left(&runs), [3, 4]);
+    }
+
+    /// Whoever gets the repository ready may come after the first prompt.
+    #[test]
+    fn cp21_first_prompt_is_taken_for_one_of_an_earlier_process() {
+        let [own, running, dead] = [1, 2, 3].map(SessionId::new);
+        let open = |number, session| Run {
+            ended: None,
+            ..run(number, session, 1)
+        };
+        let mut runs = Runs {
+            runs: vec![
+                open(1, &own),
+                open(2, &running),
+                open(3, &dead),
+                open(10, &own),
+            ],
+            ..Runs::default()
+        };
+        runs.settle(&own, true, 10, |id| *id == running);
+        let left = runs.runs.iter();
+        let left: Vec<_> = left
+            .map(|run| (run.id, run.message.is_some(), run.ended.is_none()))
+            .collect();
+        let expected = [
+            (1, false, false),
+            (2, true, true),
+            (3, true, false),
+            (10, true, true),
+        ];
+        assert_eq!(left, expected);
+    }
+
+    /// A message gets its id when the agent repeats it, so a run is noted with that id or an
+    /// earlier one.
+    #[test]
+    fn cp21_message_shows_the_files_of_another_run() {
+        let (own, earlier) = (SessionId::new(1), SessionId::new(2));
+        let runs = Runs {
+            // The session was branched before message 12 of the earlier one.
+            runs: vec![
+                run(1, &earlier, 1),
+                run(2, &earlier, 6),
+                run(3, &earlier, 12),
+                run(5, &own, 20),
+                // Another session in the same workspace.
+                run(6, &SessionId::new(3), 13),
+            ],
+            ..Runs::default()
+        };
+        // 8 was sent into the run that 7 began, and the run of 14 was not noted.
+        let messages = [2, 7, 8, 14, 20].map(id);
+        let line = vec![(own, Some(id(20))), (earlier, Some(id(8)))];
+        let found = |message| {
+            let found = runs.find(&At::Message(id(message)), &messages, &line);
+            found.ok().map(|(_, run)| run.id)
+        };
+        let cases = [
+            (2, Some(1)),
+            (7, Some(2)),
+            (8, None),
+            (14, None),
+            (20, Some(5)),
+        ];
+        for (message, run) in cases {
+            assert_eq!(found(message), run, "{message}");
+        }
+    }
 }

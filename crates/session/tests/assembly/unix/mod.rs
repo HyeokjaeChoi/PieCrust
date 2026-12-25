@@ -56,6 +56,8 @@ tests! {
         cp21_undo_beside_another_session_changes_its_files
         cp21_undo_overwrites_what_changed_since_it_was_shown
         cp21_undo_takes_a_change_of_the_user_along
+        #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
+        cp21_slow_recording_holds_up_the_run_or_is_not_said
         cp21_way_back_goes_early_or_unsaid;
     attach:
         cp04_attached_file_can_be_changed_or_does_not_reach_the_model

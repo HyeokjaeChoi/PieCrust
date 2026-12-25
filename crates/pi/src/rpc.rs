@@ -331,7 +331,10 @@ fn block(part: Part<'_>, kind: &'static str) -> Result<Block, Rejected> {
 }
 
 /// The content of a user message or a tool result: a string, or a list of texts and images.
-pub(crate) fn content_text(content: Option<&RawValue>, kind: &'static str) -> Result<String, Rejected> {
+pub(crate) fn content_text(
+    content: Option<&RawValue>,
+    kind: &'static str,
+) -> Result<String, Rejected> {
     let Some(content) = content.map(RawValue::get) else {
         return Ok(String::new());
     };

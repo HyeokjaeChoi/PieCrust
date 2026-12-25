@@ -213,7 +213,10 @@ pub(crate) fn cp09_git_directory_without_an_end_holds_up_the_deletion() -> Tried
     let begun = Instant::now();
     let weighed = home.keep(Kept::Weigh(id.clone()))?;
     same("not counted", weighed, KeptAnswer::Weighed(None.into()))?;
-    let answer = home.keep(Kept::Delete { id, told: None.into() })?;
+    let answer = home.keep(Kept::Delete {
+        id,
+        told: None.into(),
+    })?;
     same("deleted", answer, KeptAnswer::Deleted(vec![]))?;
     check(
         begun.elapsed() < Duration::from_secs(10),

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use piecrust_boundary::points::{Begun, Points};
 use piecrust_core::{FilePath, Item, ItemId, Session, ToolState, Turn};
@@ -16,8 +16,8 @@ use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout_at};
 
-/// How long a prompt waits. A run without a point goes on all the same.
-const BEFORE: Duration = Duration::from_secs(3);
+use crate::RECORDING;
+
 /// Nobody waits for this but the next prompt, and that no longer than it does by itself.
 const AFTER: Duration = Duration::from_mins(1);
 /// For the first time that a workspace is taken.
@@ -31,6 +31,8 @@ type Going = Option<(u64, Begun)>;
 #[derive(Debug, Clone)]
 pub(crate) struct Recorder {
     points: Points,
+    /// How long a prompt waits.
+    pub(crate) patience: Duration,
     /// Held while something is taken, so that one waits for the other.
     going: Arc<Mutex<Going>>,
 }
@@ -39,15 +41,16 @@ impl Recorder {
     /// `lost` if the session does not know its earlier conversation. Beside everything else it
     /// gets the repository ready. What there is to tell the user comes over `tell`.
     pub(crate) fn new(points: Points, lost: bool, tell: mpsc::Sender<Vec<String>>) -> Self {
-        let preparing = points.clone();
+        let (preparing, opened) = (points.clone(), SystemTime::now());
         // Why it cannot is said to who asks for a point.
         drop(spawn_blocking(move || {
-            if let Ok(lines) = preparing.prepare(lost, FIRST) {
+            if let Ok(lines) = preparing.prepare(lost, opened, FIRST) {
                 drop(tell.try_send(lines));
             }
         }));
         Self {
             points,
+            patience: RECORDING,
             going: Arc::default(),
         }
     }
@@ -62,7 +65,7 @@ impl Recorder {
         if !rests(&session.borrow()) {
             return None;
         }
-        let until = Instant::now() + BEFORE;
+        let until = Instant::now() + self.patience;
         let going = timeout_at(until, Arc::clone(&self.going).lock_owned()).await;
         let mut going = going.ok()?;
         let (run, next) = {
@@ -167,6 +170,7 @@ mod tests {
             (r#"{ "path" : "a" , "cont"#, Some("a")),
             (r#"{"path":"cut"#, None),
             (r#"{"content":"\"path\":\"a\""#, None),
+            (r#"{"edits":[{"path":"a""#, None),
             (r#"{"path":1}"#, None),
             ("", None),
         ] {

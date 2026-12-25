@@ -1076,9 +1076,9 @@ fn cp21_branch_keeps_the_ids_after_a_forgotten_beginning() {
         session.transcript().forgotten()
     );
     assert!(
-        before
+        before.transcript().iter().eq(session
             .transcript()
             .iter()
-            .eq(session.transcript().iter().take_while(|(id, _)| *id != last))
+            .take_while(|(id, _)| *id != last))
     );
 }

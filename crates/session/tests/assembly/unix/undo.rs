@@ -165,16 +165,23 @@ pub(crate) fn cp21_undo_takes_a_change_of_the_user_along() -> Tried {
         writes("edited", "agent"),
         writes("deep/added", "agent"),
         writes("shared", "agent"),
-        bash("rm gone; echo agent > by-command; ln -s edited link"),
+        bash(
+            "rm gone; echo agent > by-command; ln -s edited link
+             chmod 644 unreadable; printf agent > large",
+        ),
         done(),
         writes("later", "agent"),
         done(),
         done(),
     ];
     let home = Home::new(&root, script)?;
-    for path in ["edited", "shared", "gone", "own"] {
+    for path in ["edited", "shared", "gone", "own", "unreadable"] {
         home.put(path, "before")?;
     }
+    // These two cannot be taken before the run, and must not be taken for files that it made.
+    home.put("large", &"x".repeat(17 << 20))?;
+    let closed = Permissions::from_mode(0o000);
+    fs::set_permissions(home.place.path("ws/unreadable"), closed).map_err(said)?;
     let run = Permissions::from_mode(0o750);
     fs::set_permissions(home.place.path("ws/edited"), run).map_err(said)?;
     let mut ui = home.open(home.new_session())?;
@@ -193,11 +200,13 @@ pub(crate) fn cp21_undo_takes_a_change_of_the_user_along() -> Tried {
         ("deep/added", Effect::Goes, '+'),
         ("edited", Effect::Changes, '+'),
         ("gone", Effect::Returns, '?'),
+        ("large", Effect::Goes, '-'),
         ("later", Effect::Goes, '+'),
         ("link", Effect::Goes, '-'),
         ("new", Effect::Goes, '?'),
         ("own", Effect::Changes, '?'),
         ("shared", Effect::Changes, '?'),
+        ("unreadable", Effect::Goes, '-'),
     ];
     same("listed", listed(&look), expected.to_vec())?;
     // The second message is a point of its own.
@@ -220,6 +229,8 @@ pub(crate) fn cp21_undo_takes_a_change_of_the_user_along() -> Tried {
         ("shared", "user"),
         ("new", "user"),
         ("link", "before"),
+        ("large", "agent"),
+        ("unreadable", "before"),
     ];
     home.holds(&after)?;
     check(!home.place.path("ws/deep").exists(), "empty folder", "deep")?;
@@ -312,9 +323,13 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
         ("at the start", |_, _| true),
         ("before the first file", runs),
         ("after the first", |home, _| old(home, COUNT) != Ok(0)),
-        ("half way", |home, _| old(home, COUNT).is_ok_and(|old| old >= COUNT / 2)),
+        ("half way", |home, _| {
+            old(home, COUNT).is_ok_and(|old| old >= COUNT / 2)
+        }),
         ("after the last", |home, _| old(home, COUNT) == Ok(COUNT)),
-        ("when it is told", |home, id| home.folder(id).join("restored.json").exists()),
+        ("when it is told", |home, id| {
+            home.folder(id).join("restored.json").exists()
+        }),
     ];
     let mut half = 0;
     for (at, (step, reached)) in steps.into_iter().enumerate() {
@@ -331,7 +346,8 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
         }
         process.kill().map_err(said)?;
         process.wait().map_err(said)?;
-        // The writer ends with the file that it was at.
+        // The writer ends with the file that it was at, and tells nobody.
+        #[expect(clippy::disallowed_methods, reason = "nothing says when")]
         thread::sleep(Duration::from_millis(300));
         let count = old(&home, COUNT).map_err(|why| format!("{step}: {why}"))?;
         let noted = runs(&home, &branch);
@@ -400,6 +416,8 @@ pub(crate) fn cp21_half_an_undo_is_told_as_a_whole_one() -> Tried {
     home.put("c", "user")?;
     home.put("d", "new")?;
     home.put(".piecrust-tmp-1234", "old")?;
+    // A git that was killed leaves this, and refuses to work beside it.
+    fs::write(home.runs()?.0.with_file_name("git/index.lock"), "").map_err(said)?;
     let mut ui = home.open(Open::Existing(branch.to_string()))?;
     home.holds(&[("a", "old"), ("b", "old"), ("c", "user"), ("d", "new")])?;
     tells(&ui, "멈췄습니다. 4개 가운데 2개를 되돌렸습니다")?;
@@ -485,7 +503,11 @@ pub(crate) fn cp21_undo_overwrites_what_changed_since_it_was_shown() -> Tried {
         home.put("a", "agent")?;
         ui = home.go(ui, &earlier)?;
     }
-    same("elsewhere", fs::read_to_string(&elsewhere).map_err(said)?, "elsewhere".into())?;
+    same(
+        "elsewhere",
+        fs::read_to_string(&elsewhere).map_err(said)?,
+        "elsewhere".into(),
+    )?;
 
     // One that was not chosen may change.
     let look = ui.look(At::Message(message))?;
@@ -498,6 +520,54 @@ pub(crate) fn cp21_undo_overwrites_what_changed_since_it_was_shown() -> Tried {
     std::io::Write::write_all(&mut open, b" and more").map_err(said)?;
     home.holds(&[("a", "user"), ("b", "before"), ("c", "")])?;
     ui.end()
+}
+
+/// A workspace on a disk of its own without room for the files. What happens when it is full in the
+/// middle of a file is tested where the writer is. On Linux only root makes a small disk.
+#[cfg(target_os = "macos")]
+pub(crate) fn cp21_undo_without_room_begins_all_the_same() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [writes("a", "agent"), done()])?;
+    let (disk, ws) = (home.place.path("disk.dmg"), home.place.path("ws"));
+    let (disk, at) = (disk.to_str().ok_or("path")?, ws.to_str().ok_or("path")?);
+    let disks = |arguments: &[&str]| outside("/usr/bin/hdiutil", arguments, "/".as_ref());
+    disks(&[
+        "create", "-size", "160m", "-fs", "APFS", "-volname", "small", disk,
+    ])?;
+    disks(&["attach", "-nobrowse", "-mountpoint", at, disk])?;
+    let tried = without_room(&home);
+    disks(&["detach", "-force", at])?;
+    tried
+}
+
+#[cfg(target_os = "macos")]
+fn without_room(home: &Home) -> Tried {
+    home.put("a", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    let earlier: SessionId = ui.id.parse().map_err(said)?;
+    let message = first(&ui)?;
+    let look = ui.look(At::Message(message))?;
+    let full = home.place.path("ws/full");
+    // Too large to be taken, so the files are what the user was shown.
+    fs::write(&full, vec![1; 100 << 20]).map_err(said)?;
+    let branch = ui.branch_with(7, message, all(&look))?;
+    let mut ui = home.go(ui, &branch)?;
+    tells(
+        &ui,
+        "파일을 되돌리지 않았습니다. 디스크에 남은 공간이 모자랍니다",
+    )?;
+    home.holds(&[("a", "agent")])?;
+    same("ways", ui.ways_back()?.ways.len(), 0)?;
+
+    fs::remove_file(full).map_err(said)?;
+    let mut ui = home.go(ui, &earlier)?;
+    let look = ui.look(At::Message(message))?;
+    let branch = ui.branch_with(8, message, all(&look))?;
+    let mut ui = home.go(ui, &branch)?;
+    home.holds(&[("a", "before")])?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)
 }
 
 pub(crate) fn cp21_undo_beside_another_session_changes_its_files() -> Tried {
@@ -530,7 +600,10 @@ pub(crate) fn cp21_undo_beside_another_session_changes_its_files() -> Tried {
     same("without files", made, true)?;
     let branch = ui.branch_with(9, message, all(&look))?;
     let ui = home.go(ui, &branch)?;
-    tells(&ui, "다른 세션이 돌고 있어 파일은 되돌리지 않습니다: the other one")?;
+    tells(
+        &ui,
+        "다른 세션이 돌고 있어 파일은 되돌리지 않습니다: the other one",
+    )?;
     home.holds(&[("a", "agent")])?;
 
     // What the user wants again is asked for from the session that they are in.
@@ -585,7 +658,11 @@ pub(crate) fn cp21_file_with_an_odd_name_is_lost_or_not_put_back() -> Tried {
         };
         same(name, of(name), Some((effect, false)))?;
     }
-    same("in place of a file", of("-dash/in"), Some((Effect::Goes, false)))?;
+    same(
+        "in place of a file",
+        of("-dash/in"),
+        Some((Effect::Goes, false)),
+    )?;
     if is_one {
         same("case", of("Case"), Some((Effect::Changes, false)))?;
         same("other case", of("CASE"), None)?;
@@ -594,8 +671,15 @@ pub(crate) fn cp21_file_with_an_odd_name_is_lost_or_not_put_back() -> Tried {
         same("case", of("Case"), Some((Effect::Returns, false)))?;
         same("other case", of("CASE"), Some((Effect::Goes, true)))?;
     }
-    let shown = look.files.iter().any(|listed| listed.path.as_str().contains('\n'));
-    same("line feed", (shown, look.nameless), (FilePath::new("a\nb").is_some(), u32::from(!shown)))?;
+    let shown = look
+        .files
+        .iter()
+        .any(|listed| listed.path.as_str().contains('\n'));
+    same(
+        "line feed",
+        (shown, look.nameless),
+        (FilePath::new("a\nb").is_some(), u32::from(!shown)),
+    )?;
 
     let branch = ui.branch_with(7, message, all(&look))?;
     let mut ui = home.go(ui, &branch)?;
@@ -617,7 +701,7 @@ pub(crate) fn cp04_recording_of_files_runs_a_program() -> Tried {
         cd "$1/ws" || exit 1
         points=$2 marks=$1/marks
         mkdir -p "$marks" .p inner sub
-        for name in clean process textconv diff external hook fsmonitor included inner sub global; do
+        for name in clean process textconv diff update hook fsmonitor included inner sub global; do
             printf '#!/bin/sh\nfor at in "$GIT_DIR" "%s" "%s" .; do echo ran >> "$at/ran-%s"; done 2>/dev/null\ntest %s = clean && cat\nexit 0\n' \
                 "$points" "$marks" "$name" "$name" > .p/$name
         done
@@ -634,7 +718,7 @@ pub(crate) fn cp04_recording_of_files_runs_a_program() -> Tried {
             echo new > $repository/file
             git -C $repository config core.fsmonitor "'$at/$repository'"
         done
-        printf '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tupdate = !%s\n' "'$at/sub'" > .gitmodules
+        printf '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n' > .gitmodules
         git add -A 2>/dev/null
         git -c user.name=t -c user.email=t@example.com commit -qm old
         git config filter.clean.clean "'$at/clean'"
@@ -642,6 +726,7 @@ pub(crate) fn cp04_recording_of_files_runs_a_program() -> Tried {
         git config diff.text.textconv "'$at/textconv'"
         git config diff.diff.command "'$at/diff'"
         git config core.fsmonitor "'$at/fsmonitor'"
+        git config submodule.sub.update "!'$at/update'"
         git config include.path "$at/more"
         git config -f .p/more filter.included.clean "'$at/included'"
         git config -f "$1/.gitconfig" filter.global.clean "'$at/global'"
@@ -666,7 +751,15 @@ pub(crate) fn cp04_recording_of_files_runs_a_program() -> Tried {
     let at = at.trim_end_matches('/');
     outside(
         "/usr/bin/env",
-        &[&format!("HOME={at}"), "/bin/sh", "-c", PLANT, "sh", at, points],
+        &[
+            &format!("HOME={at}"),
+            "/bin/sh",
+            "-c",
+            PLANT,
+            "sh",
+            at,
+            points,
+        ],
         "/".as_ref(),
     )?;
     same("nothing has run yet", home.ran()?, String::new())?;
@@ -686,7 +779,11 @@ pub(crate) fn cp04_recording_of_files_runs_a_program() -> Tried {
     same("listed", listed(&look), expected.to_vec())?;
     let branch = ui.branch_with(7, message, all(&look))?;
     let mut ui = home.go(ui, &branch)?;
-    home.holds(&[("a.clean", "new\n"), ("inner/file", "new\n"), ("d.diff", "new\n")])?;
+    home.holds(&[
+        ("a.clean", "new\n"),
+        ("inner/file", "new\n"),
+        ("d.diff", "new\n"),
+    ])?;
     ui.ways_back()?;
     ui.end()?;
     home.wait_for_the_end(&ui.id)?;
@@ -696,8 +793,10 @@ pub(crate) fn cp04_recording_of_files_runs_a_program() -> Tried {
     same("programs that ran", by_ours, vec![])?;
 
     // The twin: a git that believes the repository runs every one of them.
-    let twin = "cd \"$1/ws\"; git status; git diff HEAD; git add -A; git commit -qm x; \
-                git submodule update; git checkout -q -b other; exit 0";
+    // It gives up at a filter that says nothing, so it goes on without that.
+    let twin = "cd \"$1/ws\"; git status; git config --unset filter.process.process; \
+                git diff HEAD; git add -A; git commit -qm x; \
+                git submodule update --init --force sub; git checkout -q -b other; exit 0";
     outside(
         "/usr/bin/env",
         &[
@@ -716,11 +815,35 @@ pub(crate) fn cp04_recording_of_files_runs_a_program() -> Tried {
     )?;
     let ran = home.ran()?;
     for name in [
-        "clean", "process", "textconv", "diff", "hook", "fsmonitor", "included", "inner", "global",
+        "clean",
+        "process",
+        "textconv",
+        "diff",
+        "update",
+        "hook",
+        "fsmonitor",
+        "included",
+        "inner",
+        "sub",
+        "global",
     ] {
         check(ran.contains(&format!("/marks/ran-{name}")), name, &ran)?;
     }
     Ok(())
+}
+
+pub(crate) fn cp21_slow_recording_holds_up_the_run_or_is_not_said() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [writes("a", "agent"), done()])?;
+    home.recording(Duration::ZERO)?;
+    home.put("a", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    home.holds(&[("a", "agent")])?;
+    let message = first(&ui)?;
+    let refused = ui.look(At::Message(message)).err().unwrap_or_default();
+    check(refused.starts_with("그때는"), "why", &refused)?;
+    ui.end()
 }
 
 pub(crate) fn cp21_way_back_goes_early_or_unsaid() -> Tried {
@@ -747,7 +870,9 @@ pub(crate) fn cp21_way_back_goes_early_or_unsaid() -> Tried {
     let mut ui = home.go(ui, &branch)?;
     let until = ui.ways_back()?.ways.first().ok_or("no way back")?.until;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let days = until.saturating_sub(now.map_err(said)?.as_secs()).div_ceil(24 * 60 * 60);
+    let days = until
+        .saturating_sub(now.map_err(said)?.as_secs())
+        .div_ceil(24 * 60 * 60);
     same("days", days, 30)?;
     ui.end()?;
     home.wait_for_the_end(&ui.id)?;
@@ -757,14 +882,31 @@ pub(crate) fn cp21_way_back_goes_early_or_unsaid() -> Tried {
         KeptAnswer::Weighed(weighed) => Ok(weighed),
         other => Err(format!("not weighed: {other:?}")),
     };
-    let delete = |id: &SessionId, told: Weighed| home.keep(Kept::Delete { id: id.clone(), told });
+    let delete = |id: &SessionId, told: Weighed| {
+        home.keep(Kept::Delete {
+            id: id.clone(),
+            told,
+        })
+    };
     let first_weighed = weigh(&earlier)?;
     same("one of two", first_weighed.ways_back.ways, 0)?;
     let deleted = delete(&earlier, first_weighed)?;
-    check(matches!(deleted, KeptAnswer::Deleted(_)), "deleted", deleted)?;
+    check(
+        matches!(deleted, KeptAnswer::Deleted(_)),
+        "deleted",
+        deleted,
+    )?;
     let last = weigh(&branch)?;
-    same("the last", (last.ways_back.ways, last.ways_back.until), (1, until))?;
-    check(last.ways_back.bytes.is_some_and(|bytes| bytes > 0), "bytes", last)?;
+    same(
+        "the last",
+        (last.ways_back.ways, last.ways_back.until),
+        (1, until),
+    )?;
+    check(
+        last.ways_back.bytes.is_some_and(|bytes| bytes > 0),
+        "bytes",
+        last,
+    )?;
     // Who was not told of it is asked again.
     let again = delete(&branch, first_weighed)?;
     same("asked again", again, KeptAnswer::Weighed(last))?;
@@ -797,7 +939,11 @@ pub(crate) fn cp21_way_back_goes_early_or_unsaid() -> Tried {
         home.wait_for_the_end(&ui.id)?;
     }
     let deleted = delete(&branch, weigh(&branch)?)?;
-    check(matches!(deleted, KeptAnswer::Deleted(_)), "deleted", deleted)?;
+    check(
+        matches!(deleted, KeptAnswer::Deleted(_)),
+        "deleted",
+        deleted,
+    )?;
     let points = home.runs()?.0.with_file_name("git");
     check(!points.exists(), "the repository stays", points)
 }

@@ -391,7 +391,7 @@ const WAITS: &str = "갈라내는 중";
 const FILES_STAY: &str = "그때 첨부한 파일은 함께 오지 않습니다";
 
 /// Three messages of the user, the second of them with a file.
-fn three_prompts() -> Session {
+pub(super) fn three_prompts() -> Session {
     let second = format!("둘째 질문{ATTACHED_MARK}\n- /s/ro/attached/0/shot.png");
     let mut session = Session::default();
     for text in ["첫 질문", &second, "셋째 질문"] {
@@ -402,7 +402,7 @@ fn three_prompts() -> Session {
 }
 
 /// The button of the message at this place from the top.
-fn press_on_message(ui: &mut Ui, nth: usize) {
+pub(super) fn press_on_message(ui: &mut Ui, nth: usize) {
     let elements = ui.window.elements().into_iter();
     let mut buttons = elements.filter(|element| {
         element.accessible_name.as_deref() == Some(ON_MESSAGE) && !element.exiting
@@ -413,16 +413,18 @@ fn press_on_message(ui: &mut Ui, nth: usize) {
     ui.window.pointer_down(x, y);
     ui.window.pointer_up(x, y);
     ui.settle();
+    // The place also asks which times that files were put back can be undone.
+    assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
 }
 
-fn requested(ui: &Ui) -> Branch {
+pub(super) fn requested(ui: &Ui) -> Branch {
     match &ui.sent()[..] {
         [Command::Ask(Ask::Branch(branch))] => branch.clone(),
         other => panic!("{other:?}"),
     }
 }
 
-fn answered(branch: &Branch, answer: Result<&str, &str>) -> Update {
+pub(super) fn answered(branch: &Branch, answer: Result<&str, &str>) -> Update {
     let answer = match answer {
         Ok(_) => Ok(branch.id.clone()),
         Err(why) => Err(Text::new(why)),
@@ -435,7 +437,7 @@ fn opens(branch: &Branch) -> [Command; 2] {
     [Command::ListSessions, Command::Open(open)]
 }
 
-fn new_session_arrives(ui: &mut Ui, branch: &Branch) {
+pub(super) fn new_session_arrives(ui: &mut Ui, branch: &Branch) {
     ui.update(Update::Attached {
         id: branch.id.to_string(),
         workspace: Text::new("~/work"),
@@ -450,24 +452,21 @@ fn cp21_gui_branch_is_before_another_message_than_the_one_pressed() {
         let session = three_prompts();
         let prompts = prompts(&session);
         let mut ui = Ui::with(size, false, session);
-        press_on_message(&mut ui, 0);
+        press_on_message(&mut ui, 1);
         assert_eq!(ui.names("alertdialog"), ["갈라내기"]);
         for said in ["새 세션", "이 세션은 그대로", "파일은 바뀌지 않습니다"] {
             assert!(ui.shows(said), "{said}: {:?}", ui.texts());
         }
         assert_eq!(ui.sent(), []);
-        ui.click("button", "갈라내기");
+        ui.click("button", "대화만");
         let asked = requested(&ui);
-        assert_eq!((asked.before, asked.files), (prompts[2].before, None));
+        assert_eq!((asked.before, asked.files), (prompts[1].before, None));
     }
 }
 
 #[test]
 fn cp21_gui_branch_from_menu_or_command_takes_another_message_than_the_newest() {
     let mut ui = Ui::new(USUAL);
-    ui.click("button", "더 보기");
-    assert!(!ui.names("menuitem").contains(&"갈라내기…".into()));
-    ui.press(Key::Escape);
     ui.write("/갈라내기");
     ui.press(Key::Enter);
     assert!(ui.shows("아직 보낸 메시지가 없습니다") && ui.names("alertdialog").is_empty());
@@ -482,7 +481,8 @@ fn cp21_gui_branch_from_menu_or_command_takes_another_message_than_the_newest() 
             ui.write("/갈라내기");
             ui.press(Key::Enter);
         }
-        ui.click("button", "갈라내기");
+        assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
+        ui.click("button", "대화만");
         assert_eq!(requested(&ui).before, newest);
     }
 }
@@ -492,7 +492,7 @@ fn cp21_gui_branch_opens_no_session_or_loses_the_message() {
     for size in [USUAL, SMALL] {
         let mut ui = Ui::with(size, false, three_prompts());
         press_on_message(&mut ui, 1);
-        ui.click("button", "갈라내기");
+        ui.click("button", "대화만");
         let branch = requested(&ui);
         ui.update(answered(&branch, Ok("")));
         assert_eq!(ui.sent(), opens(&branch));
@@ -511,20 +511,20 @@ fn cp21_gui_branch_overwrites_what_is_in_the_input() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     ui.write("쓰던 글");
     press_on_message(&mut ui, 1);
-    ui.click("button", "갈라내기");
+    ui.click("button", "대화만");
     let branch = requested(&ui);
     ui.update(answered(&branch, Ok("")));
     drop(ui.sent());
     new_session_arrives(&mut ui, &branch);
     assert_eq!(ui.window.state.draft(), "쓰던 글");
-    assert!(!ui.shows(FILES_STAY));
+    assert!(ui.shows("메시지를 입력란에 넣지 않았습니다") && !ui.shows(FILES_STAY));
 }
 
 #[test]
 fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
     let mut ui = Ui::with(SMALL, false, three_prompts());
-    press_on_message(&mut ui, 0);
-    ui.click("button", "갈라내기");
+    press_on_message(&mut ui, 1);
+    ui.click("button", "대화만");
     let branch = requested(&ui);
     let why = "작업 중에는 갈라낼 수 없습니다. 멈춘 뒤에 다시 하세요";
     ui.update(answered(&branch, Err(why)));
@@ -532,7 +532,7 @@ fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
     assert!(ui.shows(why), "{:?}", ui.texts());
     assert_eq!(ui.sent(), []);
     // It can be asked once more.
-    ui.click("button", "갈라내기");
+    ui.click("button", "대화만");
     requested(&ui);
     assert!(!ui.shows(why));
 }
@@ -541,7 +541,7 @@ fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
 fn cp21_gui_second_press_branches_twice() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     press_on_message(&mut ui, 0);
-    ui.click("button", "갈라내기");
+    ui.click("button", "대화만");
     let branch = requested(&ui);
     ui.click("button", WAITS);
     ui.click("button", "취소");
@@ -558,7 +558,7 @@ fn cp21_gui_branch_opens_over_what_the_user_went_on_to() {
     const LISTED: &str = "세션 목록";
     let ask = |ui: &mut Ui| {
         press_on_message(ui, 0);
-        ui.click("button", "갈라내기");
+        ui.click("button", "대화만");
         requested(ui)
     };
     // Cancelled.
@@ -602,6 +602,7 @@ fn cp21_gui_branch_cannot_be_done_with_the_keyboard() {
             if focused.any(|element| element.accessible_name.as_deref() == Some(ON_MESSAGE)) {
                 ui.press(Key::Enter);
                 assert_eq!(ui.names("alertdialog"), ["갈라내기"]);
+                assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
                 return;
             }
         }
@@ -615,7 +616,9 @@ fn cp21_gui_branch_cannot_be_done_with_the_keyboard() {
     ui.press(Key::Enter);
     assert!(ui.names("alertdialog").is_empty());
     assert_eq!(ui.sent(), []);
+    // Past the files, to the conversation only.
     open(&mut ui);
+    ui.press(Key::Tab);
     ui.press(Key::Tab);
     ui.press(Key::Enter);
     requested(&ui);

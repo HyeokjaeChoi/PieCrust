@@ -1,5 +1,6 @@
 //! The window: which pages are in it, where a key goes, and what the session process hears.
 
+mod branch;
 mod commands;
 mod inbox;
 mod panels;
@@ -8,11 +9,13 @@ mod ui;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
+use branch::{Branching, Place};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
-use piecrust_client::branching::{self, Prompt};
+use piecrust_client::branching::Prompt;
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -20,7 +23,7 @@ use piecrust_client::{
     State, Update, Weighed, export_name,
 };
 use piecrust_core::status::{Order, Report};
-use piecrust_core::{Event, ItemId, SECRETS, Session, Text, Turn};
+use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
@@ -36,7 +39,6 @@ use crate::shared::{Port, Request, Seat};
 const AT_ONCE: usize = 4096;
 /// How long a closed window waits until the last commands are written.
 const LAST_COMMANDS: Duration = Duration::from_secs(1);
-const BRANCH_LISTED: &str = "갈라낸 새 세션은 세션 목록에서 열 수 있습니다";
 
 pub(crate) struct App {
     chat: Chat,
@@ -60,13 +62,8 @@ pub(crate) struct App {
     branching: Option<Branching>,
     /// The message that goes into the input of this session once it is there.
     brings: Option<(SessionId, Prompt)>,
-}
-
-struct Branching {
-    id: SessionId,
-    before: ItemId,
-    /// The session that was asked.
-    of: Option<String>,
+    /// The place opens if files can be put back, though there is no message to branch before.
+    looks_back: bool,
 }
 
 enum Dialog {
@@ -76,8 +73,8 @@ enum Dialog {
     Ask(Question),
     /// The name that this session gets, as it is typed.
     Name(SessionId, Box<TextEdit>),
-    /// Asks whether a new session begins before this message, and says why it was refused.
-    Branch(Prompt, Option<Text>),
+    /// A new session from an earlier message, and putting files back.
+    Branch(Box<Place>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -156,6 +153,7 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) ->
         looks_for: None,
         branching: None,
         brings: None,
+        looks_back: false,
     };
     app.listens(voice);
     app.follow_desk();
@@ -239,15 +237,18 @@ impl App {
         if self.desk.id().is_none() {
             chat::focus(tx);
         }
+        self.sessions.failed();
+        self.looks_around = false;
+        self.looks_back = false;
+        if let Some(asked) = self.branching.take() {
+            self.chat.tell(asked.unanswered());
+        }
         if self.approval.forget() {
             self.chat.tell(Text::new(
                 "연결이 끊겨 승인에 답할 수 없습니다. 아직 기다리면 다시 연결했을 때 다시 묻습니다.",
             ));
         }
-        self.sessions.failed();
-        self.looks_around = false;
-        self.branching = None;
-        if matches!(self.dialog, Some(Dialog::Ask(_) | Dialog::Branch(..))) {
+        if matches!(self.dialog, Some(Dialog::Ask(_) | Dialog::Branch(_))) {
             self.dialog = None;
         }
     }
@@ -296,8 +297,13 @@ impl App {
                 ));
             }
             Update::Found(Ask::Branch(asked), Found::Branch(answer)) => {
-                self.branched(&asked.id, answer);
+                self.branched(At::Message(asked.before), Some(&asked.id), answer);
             }
+            Update::Found(Ask::TakeBack { run, .. }, Found::TakeBack(answer)) => {
+                self.branched(At::Restore(run), None, answer);
+            }
+            Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
+            Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
             Update::Found(ask, found) => {
                 self.found(found);
                 // The workspace is another one now.
@@ -390,79 +396,24 @@ impl App {
         }
         // What was asked of another session is not answered here.
         let of = self.desk.id();
-        if self
-            .branching
-            .take_if(|branching| branching.of.as_deref() != of)
-            .is_some()
-        {
-            self.chat.tell(Text::new(BRANCH_LISTED));
+        if let Some(asked) = self.branching.take_if(|asked| asked.of() != of) {
+            self.chat.tell(asked.unanswered());
         }
+        self.looks_back = false;
         if let Some((id, prompt)) = self.brings.take()
             && self.desk.id() == Some(id.as_str())
-            && !self.chat.has_draft()
         {
+            if self.chat.has_draft() {
+                self.chat.tell(Text::new(
+                    "쓰던 글이 있어 메시지를 입력란에 넣지 않았습니다. 메시지는 앞 세션에 있습니다",
+                ));
+                return;
+            }
             self.chat.returned(&prompt.written);
             if prompt.had_files {
                 self.chat.tell(Text::new(
                     "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                 ));
-            }
-        }
-    }
-
-    /// Opens the dialog for the message before which this is, or for the newest one.
-    fn ask_to_branch(&mut self, before: Option<ItemId>) {
-        let mut prompts = branching::prompts(self.chat.session()).into_iter();
-        match prompts.find(|prompt| before.is_none_or(|before| prompt.before == before)) {
-            Some(prompt) => self.dialog = Some(Dialog::Branch(prompt, None)),
-            None => self.chat.say("아직 보낸 메시지가 없습니다"),
-        }
-    }
-
-    /// The yes of the dialog. It stays until the answer is there.
-    fn branch(&mut self) {
-        let Some(Dialog::Branch(prompt, refused)) = &mut self.dialog else {
-            return;
-        };
-        if self.branching.is_some() {
-            return;
-        }
-        let asked = branching::branch(prompt.before, None);
-        match self.desk.send(Command::Ask(Ask::Branch(asked.clone()))) {
-            Ok(()) => {
-                *refused = None;
-                self.branching = Some(Branching {
-                    id: asked.id,
-                    before: asked.before,
-                    of: self.desk.id().map(str::to_owned),
-                });
-            }
-            Err(why) => *refused = Some(Text::new(why)),
-        }
-    }
-
-    /// The new session is opened only if the user still waits for it in the dialog.
-    fn branched(&mut self, id: &SessionId, answer: Result<SessionId, Text>) {
-        let Some(asked) = self.branching.take_if(|branching| branching.id == *id) else {
-            return;
-        };
-        match (answer, &mut self.dialog) {
-            (Err(why), Some(Dialog::Branch(prompt, refused))) if prompt.before == asked.before => {
-                *refused = Some(why);
-            }
-            (Err(why), _) => self.chat.tell(why),
-            (Ok(new), Some(Dialog::Branch(prompt, _))) if prompt.before == asked.before => {
-                let prompt = prompt.clone();
-                self.dialog = None;
-                self.list();
-                let sent = self.desk.open(Open::Existing(new.to_string()));
-                if self.sent(sent) {
-                    self.brings = Some((new, prompt));
-                }
-            }
-            (Ok(_), _) => {
-                self.list();
-                self.chat.tell(Text::new(BRANCH_LISTED));
             }
         }
     }

@@ -3,9 +3,9 @@
 
 use std::time::Duration;
 
+use piecrust_core::Text;
 #[cfg(unix)]
 use piecrust_core::Turn;
-use piecrust_core::Text;
 use piecrust_protocol::{Ask, Found};
 use tokio::task::spawn_blocking;
 
@@ -97,9 +97,8 @@ impl Handle {
         work: impl FnOnce(&crate::points::Recorder) -> Result<T, String> + Send + 'static,
     ) -> Result<T, Text> {
         let recorder = self.recorder.clone();
-        let recorder = recorder.ok_or_else(|| {
-            Text::new("저장하지 않는 세션에서는 파일을 되돌릴 수 없습니다")
-        })?;
+        let recorder = recorder
+            .ok_or_else(|| Text::new("저장하지 않는 세션에서는 파일을 되돌릴 수 없습니다"))?;
         if self.session.borrow().turn() != Turn::Idle {
             return Err(Text::new(
                 "에이전트가 일하는 중에는 파일을 되돌릴 수 없습니다. 멈추거나 끝난 뒤에 하세요",

@@ -202,7 +202,9 @@ impl Held {
     /// Takes away what was written for a new session that could not be made.
     pub fn unmake(&self) {
         // It is written last, so only what was on its way to it can be there.
-        drop(fs::remove_file(self.directory.join(ABOUT).with_extension("new")));
+        drop(fs::remove_file(
+            self.directory.join(ABOUT).with_extension("new"),
+        ));
         for name in [RECORD, VIEW, IMAGES, NAME, RESTORE] {
             let file = self.directory.join(name);
             // With what `replace` had not renamed yet. Neither may be there.

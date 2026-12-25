@@ -39,7 +39,9 @@ pub fn what_goes(weighed: &Weighed) -> String {
 
 /// How long this time, in seconds since 1970, is away.
 pub fn days_until(until: u64, now: SystemTime) -> String {
-    let now = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let now = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
     match until.saturating_sub(now.as_secs()).div_ceil(24 * 60 * 60) {
         0 | 1 => "하루".to_owned(),
         days => format!("{days}일"),

@@ -18,11 +18,16 @@ pub struct Entry {
 pub enum EntryKind {
     /// A message of the user: the text that `Event::UserMessage` gave of it, and the bytes of its
     /// images in base64.
-    User { text: String, images: usize },
+    User {
+        text: String,
+        images: usize,
+    },
     /// Told of a conversation with another tool, as [`record`](crate::record) writes it.
     Imported,
     /// The messages before the entry of this id are summarized. It is its own if all are.
-    Compaction { kept: String },
+    Compaction {
+        kept: String,
+    },
     Other,
 }
 
@@ -117,7 +122,10 @@ mod tests {
             (r#""plain""#, "plain", 0),
             (r#""cut \ud83d""#, "cut \u{fffd}", 0),
         ] {
-            assert_eq!(read(&message("user", content)), of("a1", user(text, images)));
+            assert_eq!(
+                read(&message("user", content)),
+                of("a1", user(text, images))
+            );
             // The same words as the UI got.
             let event = format!(
                 "{{\"type\":\"message_end\",\"message\":{{\"role\":\"user\",\"content\":{content}}}}}\n"
@@ -125,7 +133,10 @@ mod tests {
             let heard = Decoder::default().feed(event.as_bytes());
             assert_eq!(heard, [Ok(Event::UserMessage(text.to_owned()))]);
         }
-        assert_eq!(read(&message("assistant", r#""x""#)), of("a1", EntryKind::Other));
+        assert_eq!(
+            read(&message("assistant", r#""x""#)),
+            of("a1", EntryKind::Other)
+        );
         assert_eq!(read(&message("user", "7")), of("a1", EntryKind::Other));
 
         let custom = |custom: &str| {

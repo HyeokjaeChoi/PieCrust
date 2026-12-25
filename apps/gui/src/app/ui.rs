@@ -1,11 +1,9 @@
 use std::rc::Rc;
 
-use piecrust_client::branching::Prompt;
 use piecrust_client::{MAX_NAME, what_goes};
-use piecrust_core::Text;
 
 use super::panels::{Panel, Place, Side};
-use super::{App, Dialog, Question};
+use super::{App, Dialog, Question, branch};
 use crate::features::approval;
 use crate::pages::{chat, sessions};
 use crate::shared::Request;
@@ -109,9 +107,8 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
-        Some(Dialog::Branch(prompt, refused)) => {
-            let waits = app.branching.is_some();
-            branch_off(prompt, refused.as_ref(), waits, k, &mut layers);
+        Some(Dialog::Branch(place)) => {
+            branch::view(place, app.branching.as_ref(), k, &mut layers);
         }
         None => {}
     }
@@ -341,12 +338,9 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         )
         .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list))
         .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
-        .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import));
-    // Only a message of the user names a session.
-    if app.chat.title().is_some() {
-        menu = menu
-            .item(MenuItem::new("갈라내기…").on_select(|app: &mut App| app.ask_to_branch(None)));
-    }
+        .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import))
+        // Also without a message: putting files back may be undone there.
+        .item(MenuItem::new("갈라내기…").on_select(|app: &mut App| app.ask_to_branch(None)));
     if app.lives() {
         menu = menu.separator().item(
             MenuItem::new("세션 끝내기…")
@@ -357,7 +351,7 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     menu.build(k, layers)
 }
 
-fn close(app: &mut App, tx: &mut Tx) {
+pub(super) fn close(app: &mut App, tx: &mut Tx) {
     app.close_dialog(tx);
 }
 
@@ -468,61 +462,6 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
                     theme::BODY,
                     k.c.text_base,
                 )))
-                .child(buttons),
-        )
-        .build(k, layers);
-}
-
-/// Asks whether to branch before this message of the user. The keyboard is on what changes nothing,
-/// as in every question here.
-fn branch_off(prompt: &Prompt, refused: Option<&Text>, waits: bool, k: &Kit, layers: &mut Vec<El>) {
-    let written = Text::new(&prompt.written);
-    let mut lines = written.as_str().lines();
-    let begins = lines.find(|line| !line.trim().is_empty());
-    let message = label(begins.unwrap_or("첨부 파일"), theme::UI, k.c.text_base);
-    // The ground of the message in the conversation.
-    let message = row()
-        .w_full()
-        .px(S3)
-        .py(S2)
-        .radius(k.radius.md)
-        .fill(k.c.layer_01)
-        .child(message);
-    let about = [
-        "이 메시지 앞까지의 대화로 새 세션을 만들고, 메시지는 입력란에 넣습니다.",
-        "이 세션은 그대로 남고, 파일은 바뀌지 않습니다.",
-    ];
-    let about = about.map(|line| paragraph(line, theme::BODY, k.c.text_base));
-    let refused = refused.map(|why| {
-        paragraph(why.as_str(), theme::UI, k.c.danger.fg)
-            .role("alert")
-            .label(why.as_str().to_owned())
-    });
-    let yes = if waits {
-        button("갈라내는 중", k).aria_disabled(true)
-    } else {
-        button("갈라내기", k).on_press(App::branch)
-    };
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button("취소", k).on_press(close).build(k).autofocus())
-        .child(yes.build(k));
-    Card::alert("branch", "갈라내기")
-        .open(true)
-        .fit()
-        .body_padded(true)
-        .width(theme::DIALOG)
-        .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(message)
-                .child(col().w_full().gap(S1).children(about))
-                .children(refused)
                 .child(buttons),
         )
         .build(k, layers);

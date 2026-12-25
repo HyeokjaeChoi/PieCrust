@@ -155,7 +155,15 @@ fn before_each_of_three() -> Tried {
 
 fn before_and_after_a_compaction() -> Tried {
     let root = Root::new()?;
-    let replies = ["1-answer", "2-answer", "THE-SUMMARY", "3-answer", "4-answer", "ok", "ok"];
+    let replies = [
+        "1-answer",
+        "2-answer",
+        "THE-SUMMARY",
+        "3-answer",
+        "4-answer",
+        "ok",
+        "ok",
+    ];
     let home = Home::new(&root, replies.map(answer))?;
     let mut ui = home.open(home.new_session())?;
     // pi keeps only the newest messages, about 20,000 tokens of them, so the first one goes.
@@ -225,11 +233,18 @@ pub(crate) fn cp21_branch_changes_the_earlier_session() -> Tried {
     let earlier = (ui.id.clone(), "1-question".to_owned());
     check(listed.contains(&earlier), "the earlier one", &listed)?;
     ui.say("3-question")?;
-    check(words(&ui.session).contains(&"3-answer".to_owned()), "no answer", &ui.session)?;
+    check(
+        words(&ui.session).contains(&"3-answer".to_owned()),
+        "no answer",
+        &ui.session,
+    )?;
 
     // The name of a branch of a branch says it once, also after a long title.
     let name = "긴".repeat(MAX_NAME);
-    let rename = Kept::Rename { id: branch.clone(), name };
+    let rename = Kept::Rename {
+        id: branch.clone(),
+        name,
+    };
     same("named", home.keep(rename)?, KeptAnswer::Renamed)?;
     let mut branched = home.open(Open::Existing(branch.to_string()))?;
     branched.say("again")?;
@@ -241,7 +256,10 @@ pub(crate) fn cp21_branch_changes_the_earlier_session() -> Tried {
         entry.map(|(_, title)| title.clone())
     };
     // The space before the suffix is one of the characters.
-    let expected = format!("{} (갈라냄)", "긴".repeat(MAX_NAME - "(갈라냄)".chars().count() - 1));
+    let expected = format!(
+        "{} (갈라냄)",
+        "긴".repeat(MAX_NAME - "(갈라냄)".chars().count() - 1)
+    );
     same("name", title(&again), Some(expected.clone()))?;
     same("name", title(&again_again), Some(expected))?;
     branched.end()?;
@@ -261,7 +279,10 @@ const FOREIGN: &str = concat!(
 pub(crate) fn cp21_branch_is_made_twice_or_half() -> Tried {
     let root = Root::new()?;
     let hang = Reply::Hang(vec![Block::Text("on the way")]);
-    let home = Home::new(&root, [answer("1-answer"), answer("2-answer"), hang, answer("ok")])?;
+    let home = Home::new(
+        &root,
+        [answer("1-answer"), answer("2-answer"), hang, answer("ok")],
+    )?;
     let mut ui = home.open(home.new_session())?;
     ui.say("1-question")?;
     ui.say("2-question")?;

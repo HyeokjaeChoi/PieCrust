@@ -11,6 +11,7 @@ pub(crate) mod theme;
 use menu::Entry;
 use piecrust_client::Command;
 use piecrust_client::branching::Prompt;
+use piecrust_client::points::Restore;
 
 /// Where only the app can go.
 #[derive(Clone, Copy)]
@@ -59,8 +60,11 @@ pub(crate) enum Reply {
     Compose(String),
     /// Back to the chat.
     Leave,
-    /// A new session from before this message, which goes into its input.
-    Branch(Prompt),
+    /// A new session from before this message, which goes into its input, with these files put
+    /// back if any.
+    Branch(Prompt, Option<Restore>),
+    /// Undoes one time that files were put back, with these files.
+    TakeBack(u64, Restore),
     /// What Esc does in the chat while work goes on.
     Stop,
     /// Ends one job inside. What is written in the input stays there.
