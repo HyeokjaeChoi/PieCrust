@@ -786,7 +786,9 @@ fn composer<S: 'static>(
         .border(theme::HAIR, edge)
         .fill(ground)
         .radius(k.radius.xl)
-        .key(PROMPT);
+        .key(PROMPT)
+        // Where the keyboard came to it, the dark edge says so, over the weak one.
+        .focus_ring_for("input", theme::HAIR, -theme::HAIR, k.stroke.contrast);
     // What comes above the input opens, so that the conversation does not jump. What a session
     // brings along is there: its place is new with it.
     let opens = |name: &str, content: Option<El>| {

@@ -66,13 +66,28 @@ fn cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read() {
     let mut ui = Ui::after(USUAL, fixtures::long_session(40));
     assert!(ui.shows("답 39.11"));
     assert!(!ui.shows("답 0.0 "), "rows out of sight are not built");
-    let mut seen: Vec<String> = ui.texts();
+    // What the conversation itself shows: the bar above it names the session by its first prompt.
+    let read = |ui: &Ui| -> Vec<String> {
+        let elements = ui.window.elements();
+        let log = elements
+            .iter()
+            .find(|element| element.accessible_name.as_deref() == Some("대화 기록"));
+        let under = format!("{}/", log.unwrap().path);
+        let inside = elements
+            .iter()
+            .filter(|element| element.path.starts_with(&under));
+        inside
+            .filter_map(|element| element.text.as_ref().or(element.accessible_name.as_ref()))
+            .map(|text| text.replace(['\u{2060}', '\u{2066}', '\u{2069}'], ""))
+            .collect()
+    };
+    let mut seen = read(&ui);
     for _ in 0..200 {
-        if ui.shows("질문 0") {
+        if seen.iter().any(|text| text.contains("질문 0")) {
             break;
         }
         ui.press(Key::PageUp);
-        seen.extend(ui.texts());
+        seen.extend(read(&ui));
     }
     let seen = seen.join("\n");
     for turn in 0..40 {

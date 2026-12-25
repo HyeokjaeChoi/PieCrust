@@ -308,7 +308,7 @@ impl Kit {
 
 /// Each role on a light and on a dark page.
 const LOOK: &str = "crust 1
-form 0
+form 1
 bg_basement F3F0ED 0C0B09
 bg_basement_hover EAE7E3 1B1816
 bg_basement_pressed E2DED9 23211F
@@ -352,6 +352,13 @@ fg_on_accent FFFFFF FFFFFF
 
 /// The two values of a role, in the look of the file that `LOOK` names if it has the role.
 /// TODO: only to choose a look, and gone with the choice.
+#[cfg_attr(
+    feature = "tooling",
+    expect(
+        clippy::disallowed_methods,
+        reason = "the switch that chooses a look, in no release, and gone with the choice"
+    )
+)]
 fn role(name: &str) -> Option<(&'static str, &'static str)> {
     let find = |look: &'static str| {
         look.lines().find_map(|line| {

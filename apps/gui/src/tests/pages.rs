@@ -7,6 +7,7 @@ use piecrust_testkit::replay::{checks, found};
 use super::*;
 use crate::shared::kit::{ElementInfo, KitEnv, theme};
 use piecrust_core::step;
+use piecrust_testkit::{FakeVoice, fixtures};
 
 #[test]
 fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
@@ -1074,16 +1075,19 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         let elements = ui.window.elements();
         // The ground of the open session is the strongest tint under any words. No link and
         // nothing faint need be on it now, and either may come to be.
-        // The frame of the input has its role too, and the border.
+        // The frame of a field has its role too, and the border. The composer's frame, the one
+        // around the box named 메시지, has a test of its own below.
+        let composer = elements.iter().find(|element| {
+            element.role == "textbox" && element.accessible_name.as_deref() == Some("메시지")
+        });
+        let composer = composer.unwrap().path.clone();
         let edges: Vec<f32> = elements
             .iter()
             .filter(|element| element.role == "textbox")
+            .filter(|element| !composer.starts_with(&format!("{}/", element.path)))
             .filter_map(|element| Some(contrast(element.border_color?, ground(&ui, &element.path))))
             .collect();
-        assert!(
-            !edges.is_empty() && edges.iter().all(|edge| *edge >= 3.0),
-            "{edges:?}"
-        );
+        assert!(edges.iter().all(|edge| *edge >= 3.0), "{edges:?}");
     }
 }
 
@@ -1538,5 +1542,142 @@ fn cp12_gui_words_of_a_card_are_outside_of_it() {
         ui.press(Key::Escape);
         ui.update(Update::OtherBuild);
         fallen(&ui, &case("restart"));
+    }
+}
+
+/// The composer has no dark outline at rest. Its surface, its words and its buttons set it off,
+/// and the outline comes with the keyboard or with increased contrast.
+#[test]
+fn cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed() {
+    let composer = |ui: &Ui| {
+        let found = ui.window.find_all_by_role("textbox", "메시지");
+        found.into_iter().next().unwrap()
+    };
+    // The frame around the editor, which draws the ground and the edge.
+    let frame = |ui: &Ui| {
+        let path = composer(ui).path;
+        let path = path.strip_suffix("/scroll/input").unwrap().to_owned();
+        let mut elements = ui.window.elements().into_iter();
+        elements.find(|element| element.path == path).unwrap()
+    };
+    for dark in [false, true] {
+        let k = theme::build(&KitEnv::new(dark));
+        // The words, the placeholder and the caret have the inks that rune's input takes.
+        let readable = |ui: &Ui, when: &str| {
+            let ground = ground(ui, &composer(ui).path);
+            for (ink, least) in [
+                (k.c.text_base, 4.5),
+                (k.field_placeholder_color(), 4.5),
+                // The caret.
+                (k.c.text_base, 3.0),
+            ] {
+                let ratio = contrast(ink, ground);
+                assert!(ratio >= least, "{when}, dark {dark}: {ratio}");
+            }
+        };
+        let mut ui = Ui::begin(WIDE, dark, Some(Open::Existing(id(9))));
+        readable(&ui, "connecting");
+        ui.update(attached(9, "~/work", Session::default()));
+        readable(&ui, "empty");
+        ui.lose_link();
+        readable(&ui, "lost");
+
+        // Its buttons: idle with words, and at work with and without them.
+        let glyphs = |ui: &mut Ui, names: &[&str]| {
+            for name in names {
+                let button = ui.window.find_all_by_role("button", name);
+                let button = button.into_iter().next().unwrap();
+                let [x, y, width, height] = button.rect;
+                for hovered in [false, true] {
+                    if hovered {
+                        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+                    } else {
+                        ui.window.pointer_move(0.0, 0.0);
+                    }
+                    ui.settle();
+                    let elements = ui.window.elements();
+                    let under = format!("{}/", button.path);
+                    let glyph = elements.iter().find(|element| {
+                        element.path.starts_with(&under) && element.text_color.is_some()
+                    });
+                    let glyph = glyph.unwrap();
+                    let ratio = contrast(glyph.text_color.unwrap(), ground(ui, &glyph.path));
+                    assert!(
+                        ratio >= 3.0,
+                        "{name}, dark {dark}, hovered {hovered}: {ratio}"
+                    );
+                }
+            }
+            ui.window.pointer_move(0.0, 0.0);
+            ui.settle();
+        };
+        let voice = FakeVoice::new("gui-composer", "말");
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.window.state.listens(Some(voice.dictation()));
+        ui.write("글");
+        glyphs(&mut ui, &["받아쓰기", "파일 첨부", "보내기"]);
+        assert_eq!(composer(&ui).text_color, Some(k.c.text_base));
+        ui.events(fixtures::prompt("고쳐 줘"));
+        glyphs(&mut ui, &["지금 방향 바꾸기", "이 작업 뒤에 이어서 보내기"]);
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.events(fixtures::prompt("고쳐 줘"));
+        glyphs(&mut ui, &["작업 중단"]);
+
+        // What the keyboard came to has an edge that is seen against both sides of it.
+        let ring = |ui: &Ui| -> Vec<[f32; 4]> {
+            let instances = ui.window.instances.iter();
+            let edges = instances.filter(|i| i.fill == [0.0; 4] && i.border[3] > 0.0);
+            edges.map(|i| i.border).collect()
+        };
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        let before = ring(&ui);
+        ui.press(Key::Tab);
+        ui.chord(
+            Key::Tab,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        ui.settle();
+        assert!(composer(&ui).focus_visible);
+        let new: Vec<[f32; 4]> = ring(&ui)
+            .into_iter()
+            .filter(|edge| !before.contains(edge))
+            .collect();
+        assert!(!new.is_empty(), "no edge for the keyboard, dark {dark}");
+        let frame_path = frame(&ui).path;
+        let (around, _) = frame_path.rsplit_once('/').unwrap();
+        for [r, g, b, _] in new {
+            // An instance holds its colour as the screen takes it.
+            let linear = |c: f32| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            let edge = Color {
+                r: linear(r),
+                g: linear(g),
+                b: linear(b),
+                a: 1.0,
+            };
+            for side in [ground(&ui, &frame_path), ground(&ui, around)] {
+                let ratio = contrast(edge, side);
+                assert!(ratio >= 3.0, "keyboard, dark {dark}: {ratio}");
+            }
+        }
+
+        // With increased contrast the edge is there at rest.
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.window.set_system_increased_contrast(true);
+        ui.settle();
+        let frame = frame(&ui);
+        let (around, _) = frame.path.rsplit_once('/').unwrap();
+        for side in [ground(&ui, &frame.path), ground(&ui, around)] {
+            let ratio = contrast(frame.border_color.unwrap(), side);
+            assert!(ratio >= 3.0, "increased contrast, dark {dark}: {ratio}");
+        }
     }
 }

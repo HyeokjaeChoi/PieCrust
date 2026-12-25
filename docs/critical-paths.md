@@ -592,6 +592,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-10 | `cp10_gui_link_opens_something_else_than_a_web_page` | linux |
 | CP-10 | `cp10_gui_link_or_image_is_fetched_or_opened_without_asking` | macos |
 | CP-10 | `cp10_gui_link_or_image_is_fetched_or_opened_without_asking` | linux |
+| CP-12 | `cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed` | macos |
+| CP-12 | `cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed` | linux |
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | macos |
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | linux |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | macos |
