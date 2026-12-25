@@ -16,7 +16,7 @@ use piecrust_protocol::attach::Upload;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{
-    Change as Since, Instruction, Instructions, Origin, Skill, Trust,
+    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
@@ -669,7 +669,12 @@ fn instructions() -> Instructions {
                 name: Text::new("s"),
                 origin: Origin::Folder,
                 text: Text::new("t"),
-                others: vec![Text::new("a")],
+                others: vec![Part {
+                    path: Text::new("a"),
+                    runs: true,
+                    size: 1,
+                    text: (trust == Trust::On).then(|| Text::new("b")),
+                }],
                 hash: Text::new("h"),
                 given: false,
                 trust,

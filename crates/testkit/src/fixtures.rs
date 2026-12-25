@@ -9,7 +9,7 @@ use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Orde
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{
-    Change as Since, Instruction, Instructions, Origin, Skill, Trust,
+    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
@@ -207,7 +207,9 @@ pub fn instructions() -> Instructions {
                 )),
             ),
         ],
-        left_out: vec![Text::new("스킬 big: 파일이 64개보다 많아 주지 않았습니다")],
+        left_out: vec![Text::new(
+            "스킬 \"big\": 파일이 64개보다 많아 주지 않았습니다",
+        )],
         skills: vec![
             Skill {
                 name: Text::new("release-notes"),
@@ -224,7 +226,22 @@ pub fn instructions() -> Instructions {
                 text: Text::new(
                     "---\nname: deploy\ndescription: 이 저장소를 배포하기\n---\n\n`scripts/ship.sh`를 돌린다.\n",
                 ),
-                others: vec![Text::new("scripts/ship.sh")],
+                others: vec![
+                    Part {
+                        path: Text::new("assets/logo.png"),
+                        runs: false,
+                        size: 48_213,
+                        text: None,
+                    },
+                    Part {
+                        path: Text::new("scripts/ship.sh"),
+                        runs: true,
+                        size: 58,
+                        text: Some(Text::new(
+                            "#!/bin/sh\nset -eu\ncargo build --release\nscp target/release/x host:\n",
+                        )),
+                    },
+                ],
                 hash: Text::new("2"),
                 given: false,
                 trust: Trust::Off,

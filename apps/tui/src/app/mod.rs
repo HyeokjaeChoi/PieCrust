@@ -1169,6 +1169,14 @@ impl App {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
                 hints.push(keys::ESCAPE.to("돌아가기"));
+                // The way back always shows: where not all fit, others go, from the end.
+                let columns = |hint: &keys::Key| {
+                    width(hint.label) + 1 + width(hint.meaning) + usize::from(theme::HINT_GAP)
+                };
+                let room = usize::from(area.width + theme::HINT_GAP);
+                while hints.len() > 1 && hints.iter().map(columns).sum::<usize>() > room {
+                    hints.remove(hints.len() - 2);
+                }
                 hints
             }
             Page::Ask => Ask::hints(),

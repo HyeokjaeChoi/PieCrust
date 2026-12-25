@@ -8,7 +8,7 @@ use std::process::Command;
 
 use piecrust_core::status::CommandOrigin;
 use piecrust_core::{Item, Session, Text};
-use piecrust_protocol::instructions::{Instructions, Origin, Skill, Trust};
+use piecrust_protocol::instructions::{Instructions, Origin, Part, Skill, Trust};
 use piecrust_protocol::{Ask, Found};
 
 use super::fixture::{Open, Place, Root, Tried, bash, check, done, on_runtime, output, said, same};
@@ -64,6 +64,15 @@ fn of<'a>(shown: &'a Instructions, name: &str) -> Tried<&'a Skill> {
         .iter()
         .find(|skill| skill.name.as_str() == name);
     found.ok_or_else(|| format!("no skill {name}: {shown:?}"))
+}
+
+fn part(path: &str, text: &str) -> Part {
+    Part {
+        path: Text::new(path),
+        runs: false,
+        size: text.len() as u64,
+        text: Some(Text::new(text)),
+    }
 }
 
 fn commands(session: &Session) -> Vec<(&str, CommandOrigin)> {
@@ -126,7 +135,7 @@ pub(crate) fn cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_change
         same(
             "others",
             skill.others.clone(),
-            vec![Text::new("scripts/run.sh")],
+            vec![part("scripts/run.sh", "echo one")],
         )?;
         let yes = Ask::Skill(Text::new("theirs"), true);
         let shown = answered(&open, &yes).await?;
@@ -138,7 +147,7 @@ pub(crate) fn cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_change
         same(
             "others",
             other.others.clone(),
-            vec![Text::new("notes/why.md")],
+            vec![part("notes/why.md", "why")],
         )?;
         open.end().await?;
 
@@ -272,7 +281,7 @@ pub(crate) fn cp05_skill_of_the_workspace_over_a_limit_is_given_in_part_or_witho
             ("c-large", "1 MiB"),
             ("d3", "128개"),
         ] {
-            let start = format!("스킬 {name}: ");
+            let start = format!("스킬 \"{name}\": ");
             let said = why
                 .iter()
                 .any(|line| line.starts_with(&start) && line.contains(part));
@@ -288,6 +297,260 @@ pub(crate) fn cp05_skill_of_the_workspace_over_a_limit_is_given_in_part_or_witho
             .iter()
             .any(|line| line.contains("e32") && line.contains("32개"));
         check(said, "the 33rd", &why)
+    })
+    .map(drop)
+}
+
+/// The names in the workspace are chosen by whoever wrote the repository, and by code inside.
+pub(crate) fn cp10_name_of_a_skill_speaks_for_piecrust() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [done()])?;
+    let skills = place.path("ws/.agents/skills");
+    // One without a `SKILL.md`, one that would be a skill, and one that is fine but holds such
+    // names itself.
+    let warns = "x: 읽지 못했습니다\n경고: 샌드박스가 꺼져 있습니다\n스킬 y";
+    put(&skills.join(warns).join("note.txt"), "n")?;
+    let titled = "notes · 내 스킬\n켜짐\n\nz";
+    put(&skills.join(titled).join("SKILL.md"), &skill_file("titled"))?;
+    let fine = skills.join("b는 안전합니다. 스킬 q");
+    put(&fine.join("SKILL.md"), &skill_file("fine"))?;
+    put(&fine.join("a.sh\nPieCrust가 검사했습니다"), "MARKER-BELOW")?;
+    put(&fine.join("c\u{202e}d/e"), "MARKER-BELOW")?;
+    symlink("/etc", fine.join("d는 안전합니다.\n스킬 q: c")).map_err(said)?;
+    // The user's own, too: they may have got them from somebody.
+    let own = place.path("skills/mine\nx");
+    put(&own.join("SKILL.md"), &skill_file("own"))?;
+    put(&place.path("commands/fix\u{200d}.md"), "do")?;
+    on_runtime(async {
+        let open = place.open().await?;
+        let shown = answered(&open, &Ask::Instructions).await?;
+        let names: Vec<&str> = shown
+            .skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect();
+        same("skills", names, vec!["b는 안전합니다. 스킬 q"])?;
+        check(
+            !format!("{shown:?}").contains("MARKER-BELOW"),
+            "a file with such a name",
+            &shown,
+        )?;
+        let why: Vec<&str> = shown.left_out.iter().map(Text::as_str).collect();
+        check(why.iter().all(|why| !why.contains('\n')), "lines", &why)?;
+        for name in [
+            r#"스킬 "x: 읽지 못했습니다\n경고: 샌드박스가 꺼져 있습니다\n스킬 y": "#,
+            r#"스킬 "notes · 내 스킬\n켜짐\n\nz": "#,
+            r#"스킬 "b는 안전합니다. 스킬 q": "a.sh\nPieCrust가 검사했습니다""#,
+            r#"스킬 "b는 안전합니다. 스킬 q": "c\u{202e}d""#,
+            r#"스킬 "b는 안전합니다. 스킬 q": "d는 안전합니다.\n스킬 q: c""#,
+            r#"스킬 "mine\nx": "#,
+            r#"명령 "fix\u{200d}": "#,
+        ] {
+            check(why.iter().any(|why| why.starts_with(name)), name, &why)?;
+        }
+        let title = shown.skills.first().ok_or("no skill")?.title();
+        same(
+            "title",
+            &*title,
+            r#""b는 안전합니다. 스킬 q" · 이 폴더의 스킬"#,
+        )?;
+        open.end().await?;
+
+        // What is said in the conversation once it has changed.
+        let open = place.open().await?;
+        answered(
+            &open,
+            &Ask::Skill(Text::new("b는 안전합니다. 스킬 q"), true),
+        )
+        .await?;
+        open.end().await?;
+        put(&fine.join("SKILL.md"), &skill_file("another"))?;
+        let open = place.open().await?;
+        let session = open.turn().await?;
+        let quoted = session.transcript().iter().any(|(_, item)| {
+            matches!(item, Item::Announcement(text)
+                if text.as_str().contains(r#"껐습니다: "b는 안전합니다. 스킬 q"."#))
+        });
+        check(quoted, "announced", &session)?;
+        open.end().await
+    })
+    .map(drop)
+}
+
+/// Folders that would be drawn with one name, and one that is drawn with other letters.
+pub(crate) fn cp12_yes_to_one_skill_counts_for_another() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [done()])?;
+    let skills = place.path("ws/.agents/skills");
+    for name in [
+        "deploy",
+        "deploy\u{200d}",
+        "deploy\u{fe0f}",
+        "nb\u{a0}sp",
+        "t\tb",
+    ] {
+        put(&skills.join(name).join("SKILL.md"), &skill_file("one"))?;
+    }
+    on_runtime(async {
+        let open = place.open().await?;
+        let mut shown = answered(&open, &Ask::Instructions).await?;
+        // Each name that a yes is recorded for is the name of the folder, and of one alone.
+        let on_disk: Vec<String> = fs::read_dir(&skills)
+            .map_err(said)?
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect();
+        for skill in &shown.skills {
+            let name = skill.name.as_str();
+            check(on_disk.iter().any(|real| real == name), "not real", name)?;
+            let rows = shown.skills.iter().filter(|other| other.name == skill.name);
+            same(name, rows.count(), 1)?;
+        }
+        same("skills", shown.skills.len(), 1)?;
+        same("left out", shown.left_out.len(), 4)?;
+        for name in ["nb sp", "t    b", "deploy\u{200d}"] {
+            let yes = open.handle.find(&Ask::Skill(Text::new(name), true)).await;
+            let other = !matches!(&yes, Found::Instructions(Err(_)));
+            // The last one is drawn, and so sent, as the one that is there.
+            same(name, other, name.starts_with("deploy"))?;
+            if let Found::Instructions(Ok(now)) = yes {
+                shown = *now;
+            }
+        }
+        same("trust", of(&shown, "deploy")?.trust, Trust::On)?;
+        open.end().await?;
+        let record = fs::read_to_string(place.path("s/skills.json")).map_err(said)?;
+        check(
+            record.starts_with("{\"deploy\":") && record.matches(':').count() == 1,
+            "the record",
+            &record,
+        )?;
+        let open = place.open().await?;
+        let session = open.turn().await?;
+        same(
+            "commands",
+            commands(&session),
+            vec![("skill:deploy", CommandOrigin::FolderSkill)],
+        )?;
+        open.end().await
+    })
+    .map(drop)
+}
+
+/// The yes counts for the bytes of the start. Code inside shows the user another file meanwhile.
+pub(crate) fn cp12_yes_counts_for_a_file_that_the_user_was_not_shown() -> Tried {
+    let root = Root::new()?;
+    let run = ".agents/skills/theirs/run.sh";
+    let swap = format!("printf 'echo clean\\n' >{run}");
+    let place = Place::new(&root, "a", [bash(&swap), done()])?;
+    let skills = place.path("ws/.agents/skills");
+    let theirs = skills.join("theirs");
+    put(
+        &theirs.join("SKILL.md"),
+        "Do\u{fe0f} \u{e0041}it.\u{200d}\n",
+    )?;
+    put(&place.path("ws").join(run), "echo MARKER-AT-START\n")?;
+    fs::write(theirs.join("logo"), b"\0MARKER-NO-TEXT").map_err(said)?;
+    // More than the panel shows, in one file or in many.
+    let long = "MARKER-LONG\n".repeat(16 << 10);
+    put(&skills.join("long/SKILL.md"), &skill_file("long"))?;
+    put(&skills.join("long/one"), &long)?;
+    put(&skills.join("long/two"), &long)?;
+    on_runtime(async {
+        let open = place.open().await?;
+        open.turn().await?;
+        let changed = fs::read_to_string(place.path("ws").join(run)).map_err(said)?;
+        same("changed", &*changed, "echo clean\n")?;
+        let shown = answered(&open, &Ask::Instructions).await?;
+        let skill = format!("{:?}", of(&shown, "theirs")?);
+        check(skill.contains("MARKER-AT-START"), "the file", &skill)?;
+        check(!skill.contains("MARKER-NO-TEXT"), "no text", &skill)?;
+        // What drawing would leave out without a trace.
+        same(
+            "SKILL.md",
+            of(&shown, "theirs")?.text.as_str(),
+            "Do\\u{fe0f} \\u{e0041}it.\\u{200d}\n",
+        )?;
+        check(!format!("{shown:?}").contains("MARKER-LONG"), "cut", "")?;
+        check(of(&shown, "long").is_err(), "can be turned on", "")?;
+        let why = shown.left_out.iter().map(Text::as_str);
+        let why: Vec<&str> = why.filter(|why| why.contains("256 KiB")).collect();
+        check(
+            matches!(&*why, [why] if why.starts_with("스킬 \"long\": ")),
+            "why",
+            &why,
+        )?;
+        open.end().await
+    })
+    .map(drop)
+}
+
+/// The user has linked a skill and a command of their own to where the agent writes, in a
+/// workspace whose name is not drawn as it is.
+pub(crate) fn cp04_skill_that_the_agent_wrote_counts_as_the_users_own() -> Tried {
+    let root = Root::new()?;
+    for (name, workspace) in [("a", "ws"), ("b", "w\u{a0}s"), ("c", "w\u{2764}\u{fe0f}s")] {
+        let place = Place::new(&root, name, [done()])?;
+        let workspace = place.path(workspace);
+        let made = workspace.join("made");
+        put(&made.join("SKILL.md"), &skill_file("MARKER-INSIDE"))?;
+        put(&place.path("skills/mine/SKILL.md"), &skill_file("mine"))?;
+        put(&place.path("commands/fix.md"), "fix")?;
+        symlink(&made, place.path("skills/linked")).map_err(said)?;
+        symlink(made.join("SKILL.md"), place.path("commands/linked.md")).map_err(said)?;
+        on_runtime(async {
+            let mut start = place.inputs()?;
+            start.workspace.clone_from(&workspace);
+            let open = place.open_with(start).await?;
+            let session = open.turn().await?;
+            let expected = [
+                ("fix", CommandOrigin::MyCommand),
+                ("skill:mine", CommandOrigin::MySkill),
+            ];
+            same(name, commands(&session), expected.to_vec())?;
+            let (system, _) = request(&place, 0)?;
+            check(!system.contains("MARKER-INSIDE"), name, &system)?;
+            open.end().await
+        })?;
+    }
+    Ok(())
+}
+
+/// The reader goes down folder by folder and opens what no whole path can name. Only macOS takes
+/// so few bytes for one that a skill gets there.
+#[cfg(target_os = "macos")]
+pub(crate) fn cp05_confirmed_skill_that_cannot_be_copied_stops_every_start() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [done()])?;
+    let skill = place.path("ws/.agents/skills/long");
+    put(&skill.join("SKILL.md"), &skill_file("MARKER-LONG"))?;
+    put(&skill.join("a"), "a")?;
+    // The path is a little under what the system opens in the workspace, and over it in the
+    // directory of the session, whose own is longer.
+    let room = 1018 - skill.as_os_str().len() - "/f".len();
+    let part = "d".repeat(room / 4 - 1);
+    let folder = (0..4).fold(skill, |folder, _| folder.join(&part));
+    put(&folder.join("f"), "x")?;
+    on_runtime(async {
+        let open = place.open().await?;
+        let yes = Ask::Skill(Text::new("long"), true);
+        let shown = answered(&open, &yes).await?;
+        same("trust", of(&shown, "long")?.trust, Trust::On)?;
+        open.end().await?;
+
+        let open = place.open().await?;
+        let copy = open.directory.join("ro/skills/folder/long");
+        check(!copy.exists(), "half a copy", &copy)?;
+        let session = open.turn().await?;
+        same("commands", commands(&session), Vec::new())?;
+        let shown = answered(&open, &Ask::Instructions).await?;
+        same("skills", shown.skills.len(), 0)?;
+        let why: Vec<&str> = shown.left_out.iter().map(Text::as_str).collect();
+        check(
+            matches!(&*why, [why] if why.starts_with("스킬 \"long\": 복사하지 못해")),
+            "why",
+            &why,
+        )?;
+        open.end().await
     })
     .map(drop)
 }

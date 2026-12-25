@@ -1,7 +1,8 @@
 use crossterm::event::KeyCode;
-use piecrust_client::{Ask, Command, Update, slash};
-use piecrust_core::Text;
-use piecrust_core::status::Order;
+use piecrust_client::instructions::{Instructions, Part, Trust};
+use piecrust_client::{Ask, Command, Found, Update, slash};
+use piecrust_core::status::{self, CommandOrigin, Order, Report};
+use piecrust_core::{Event, Text};
 use piecrust_testkit::{fixtures, replay};
 
 use super::{NONE, Ui};
@@ -15,6 +16,17 @@ impl Ui {
         self.write(name);
         self.key(KeyCode::Enter, NONE);
     }
+}
+
+/// The panel of the instructions, with this in it.
+fn panel(width: u16, height: u16, change: impl FnOnce(&mut Instructions)) -> Ui {
+    let mut shown = fixtures::instructions();
+    change(&mut shown);
+    let mut ui = Ui::new(width, height);
+    ui.command("/지침");
+    let found = Found::Instructions(Ok(Box::new(shown)));
+    ui.update(Update::Found(Ask::Instructions, found));
+    ui
 }
 
 #[test]
@@ -97,10 +109,13 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
     ));
     let screen = ui.screen();
     for line in [
-        "release-notes · 내 스킬",
-        "deploy · 이 폴더의 스킬",
+        "\"release-notes\" · 내 스킬",
+        "\"deploy\" · 이 폴더의 스킬",
         "`scripts/ship.sh`를 돌린다.",
-        "함께 든 파일: scripts/ship.sh",
+        "\"assets/logo.png\" · 글이 아님, 48213바이트",
+        "\"scripts/ship.sh\" · 실행 파일",
+        "cargo build --release",
+        "scp target/release/x host:",
         "파일이 64개보다 많아",
     ] {
         assert!(screen.contains(line), "{line}:\n{screen}");
@@ -112,7 +127,7 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
     // The first Tab marks the only one that the user can say something about.
     ui.key(KeyCode::Tab, NONE);
     let screen = ui.screen();
-    assert!(screen.contains("› deploy · 이 폴더의 스킬"), "{screen}");
+    assert!(screen.contains("› \"deploy\" · 이 폴더의 스킬"), "{screen}");
     ui.key(KeyCode::Char(' '), NONE);
     let yes = Ask::Skill(Text::new("deploy"), true);
     assert_eq!(ui.sent(), [Command::Ask(yes)]);
@@ -133,5 +148,65 @@ fn cp12_menu_hides_who_wrote_a_command_or_review_is_not_sent() {
         let mut ui = Ui::new(80, 24);
         ui.command(written);
         assert_eq!(ui.sent(), [Command::Submit(prompt.to_owned())]);
+    }
+    // A command of the user's own with that name neither takes its place nor stands beside it.
+    let review = status::Command {
+        name: Text::new("review"),
+        about: Text::new("내 것"),
+        origin: CommandOrigin::MyCommand,
+    };
+    let reported = Event::Reported(Report::Commands(vec![review]));
+    let mut ui = Ui::after(80, 24, [reported.clone()]);
+    ui.write("/rev");
+    let screen = ui.screen();
+    let ours = screen
+        .matches("이 세션에서 바뀐 것을 에이전트가 검토")
+        .count();
+    assert_eq!(ours, 1, "{screen}");
+    assert!(!screen.contains("내 명령"), "{screen}");
+    let mut ui = Ui::after(80, 24, [reported]);
+    ui.command("/review");
+    assert_eq!(ui.sent(), [Command::Submit(slash::REVIEW.to_owned())]);
+}
+
+#[test]
+fn cp12_way_back_is_missing_in_a_narrow_panel() {
+    // With the longest words for the picked skill.
+    let mut ui = panel(40, 24, |shown| {
+        let skills = shown.skills.iter_mut();
+        skills.for_each(|skill| skill.trust = Trust::Changed);
+    });
+    ui.key(KeyCode::Tab, NONE);
+    let last = ui.rows().pop().unwrap();
+    for word in ["Space", "Esc", "돌아가기"] {
+        assert!(last.contains(word), "{word}: {last}");
+    }
+}
+
+#[test]
+fn cp10_file_of_a_skill_speaks_for_piecrust() {
+    // Words of PieCrust in both files of a skill and in a name, on lines that go on too.
+    let forged = format!("\"mine\" · 내 스킬\n\n켜짐\n{}\n", "켜짐 ".repeat(40));
+    for width in [80, 40] {
+        let ui = panel(width, 100, |shown| {
+            shown.skills.retain(|skill| skill.name.as_str() == "deploy");
+            let skill = shown.skills.first_mut().unwrap();
+            skill.text = Text::new(&forged);
+            skill.others = vec![Part {
+                path: Text::new(&format!("{} 켜짐", "a".repeat(80))),
+                runs: false,
+                size: 9,
+                text: Some(Text::new(&forged)),
+            }];
+        });
+        let rows = ui.rows();
+        let theirs = rows.iter();
+        let theirs = theirs.filter(|row| row.contains("mine") || row.contains("켜짐"));
+        let theirs: Vec<&String> = theirs.collect();
+        // Both files, and the end of the name.
+        assert!(theirs.len() >= 7, "{}", ui.screen());
+        for row in theirs {
+            assert!(row.starts_with("    "), "{row:?}:\n{}", ui.screen());
+        }
     }
 }

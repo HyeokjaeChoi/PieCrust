@@ -298,13 +298,19 @@ impl Known {
 /// outlived it, or another session is at work here, and either can put a link to any place of the
 /// user where the folder was.
 fn rename_in(folder: &Path, old: &OsStr, new: &OsStr) -> io::Result<()> {
+    let (_open, itself) = itself(folder)?;
+    fs::rename(itself.join(old), itself.join(new))
+}
+
+/// Opens the folder that has this path, which leads through no link, and gives another name of it.
+/// Nobody can give that one to something else as long as the file is open.
+pub(crate) fn itself(folder: &Path) -> io::Result<(fs::File, PathBuf)> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "macos")]
     options.custom_flags(crate::start::O_NOFOLLOW_ANY);
     // With the dot only a folder can be opened, and nothing holds this up.
     let opened = options.open(folder.join("."))?;
-    // Another name of what is open, which nobody can give to something else meanwhile.
     #[cfg(target_os = "macos")]
     let itself = {
         let found = opened.metadata()?;
@@ -318,7 +324,7 @@ fn rename_in(folder: &Path, old: &OsStr, new: &OsStr) -> io::Result<()> {
         }
         itself
     };
-    fs::rename(itself.join(old), itself.join(new))
+    Ok((opened, itself))
 }
 
 /// Tells a folder from one that takes its place, also where the disk gives the number of the first

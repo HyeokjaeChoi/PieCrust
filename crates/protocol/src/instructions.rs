@@ -1,7 +1,7 @@
 //! What the model was told beside the conversation: `PieCrust`'s own text and the instruction
 //! files, as the session process read them when the session began.
 
-use piecrust_core::{Source, Sourced, Text};
+use piecrust_core::{Source, Sourced, Text, quoted};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,19 +22,50 @@ pub struct Instructions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Skill {
-    /// The name of its folder.
+    /// The name of its folder, letter for letter.
     pub name: Text,
     pub origin: Origin,
-    /// Its `SKILL.md`, for one of the workspace, which the user reads before confirming it.
+    /// Its `SKILL.md`, for one of the workspace, which the user reads before confirming it. All of
+    /// it, with an escape for what would not show.
     pub text: Text,
     /// Its other files, likewise.
-    pub others: Vec<Text>,
+    pub others: Vec<Part>,
     /// Of all that is in it. A yes counts for exactly this.
     pub hash: Text,
     /// The model of this session has it.
     pub given: bool,
     /// What a session that starts now does with it.
     pub trust: Trust,
+}
+
+/// Another file of a skill, as it was when the session began.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    /// Below the folder of the skill, letter for letter.
+    pub path: Text,
+    /// Whether it is marked as a program.
+    pub runs: bool,
+    /// Bytes.
+    pub size: u64,
+    /// All of it, with an escape for what would not show. Nothing if it is no text.
+    pub text: Option<Text>,
+}
+
+impl Part {
+    /// The name, and what the text does not say.
+    pub fn title(&self) -> String {
+        let mut title = quoted(self.path.as_str());
+        if self.runs {
+            title.push_str(" · 실행 파일");
+        }
+        if self.text.is_none() {
+            title.push_str(&format!(" · 글이 아님, {}바이트", self.size));
+        } else if self.size == 0 {
+            title.push_str(" · 빈 파일");
+        }
+        title
+    }
 }
 
 /// What the user has said about a skill of the workspace. The user's own are on.
@@ -47,13 +78,19 @@ pub enum Trust {
 }
 
 impl Skill {
-    /// The name and where it is from.
+    /// What a UI says above the skills.
+    pub const ABOUT: &str = "스킬. 이 폴더의 것은 내용을 읽고 켜야 에이전트에게 갑니다. 켜고 끈 \
+                             것은 다음 세션부터 따릅니다. 여기 보이는 파일은 세션을 시작할 때 읽은 \
+                             것이고, 켜면 이 내용만 켜집니다. 파일 패널은 지금의 파일을 보이므로 \
+                             다를 수 있습니다.";
+
+    /// The name in quotes, because the workspace chose it, and where it is from.
     pub fn title(&self) -> String {
         let origin = match self.origin {
             Origin::User => "내 스킬",
             Origin::Folder => "이 폴더의 스킬",
         };
-        format!("{} · {origin}", self.name.as_str())
+        format!("{} · {origin}", quoted(self.name.as_str()))
     }
 
     /// In a few words whether the model has it, and what comes next.
@@ -151,7 +188,7 @@ impl Instructions {
             .skills
             .iter()
             .filter(|skill| skill.trust == Trust::Changed);
-        let skills: Vec<&str> = skills.map(|skill| skill.name.as_str()).collect();
+        let skills: Vec<String> = skills.map(|skill| quoted(skill.name.as_str())).collect();
         let skills = (!skills.is_empty()).then(|| {
             format!(
                 "이 폴더의 스킬이 확인한 뒤에 바뀌어 껐습니다: {}. '지침과 기억'에서 다시 확인하세요.",
@@ -237,6 +274,18 @@ mod tests {
             assert_eq!(skill.offer().map(|(_, on)| on), offer);
         }
         let title = skill(Origin::Folder, Trust::Off, false).title();
-        assert_eq!(title, "deploy · 이 폴더의 스킬");
+        assert_eq!(title, "\"deploy\" · 이 폴더의 스킬");
+        let part = |runs, size, text: Option<&str>| Part {
+            path: Text::new("a, b"),
+            runs,
+            size,
+            text: text.map(Text::new),
+        };
+        assert_eq!(part(false, 1, Some("x")).title(), "\"a, b\"");
+        assert_eq!(part(false, 0, Some("")).title(), "\"a, b\" · 빈 파일");
+        assert_eq!(
+            part(true, 7, None).title(),
+            "\"a, b\" · 실행 파일 · 글이 아님, 7바이트"
+        );
     }
 }

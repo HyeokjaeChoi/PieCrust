@@ -1,8 +1,9 @@
 //! Plan mode, the list of steps and the instructions.
 
+use piecrust_client::instructions::Part;
 use piecrust_client::slash;
 use piecrust_core::Text;
-use piecrust_core::status::Order;
+use piecrust_core::status::{self, CommandOrigin, Order, Report};
 use piecrust_testkit::replay::found;
 
 use super::*;
@@ -96,10 +97,12 @@ fn cp12_gui_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
         shortcut(&mut ui, 'i');
         ui.update(Update::Found(Ask::Instructions, found(&Ask::Instructions)));
         for text in [
-            "release-notes · 내 스킬",
-            "deploy · 이 폴더의 스킬",
+            "\"release-notes\" · 내 스킬",
+            "\"deploy\" · 이 폴더의 스킬",
             "`scripts/ship.sh`를 돌린다.",
-            "함께 든 파일: scripts/ship.sh",
+            "\"assets/logo.png\" · 글이 아님, 48213바이트",
+            "\"scripts/ship.sh\" · 실행 파일",
+            "cargo build --release\nscp target/release/x host:",
         ] {
             assert!(ui.shows(text), "{text}");
         }
@@ -108,7 +111,10 @@ fn cp12_gui_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
     shortcut(&mut ui, 'i');
     ui.update(Update::Found(Ask::Instructions, found(&Ask::Instructions)));
     drop(ui.sent());
-    ui.click("button", "deploy 켜기");
+    // The button comes after all that the skill holds: scroll the panel to its end.
+    ui.window.core_mut().wheel_xy(1370.0, 450.0, 0.0, -4000.0);
+    ui.settle();
+    ui.click("button", "\"deploy\" 켜기");
     let yes = Ask::Skill(Text::new("deploy"), true);
     assert!(ui.sent().contains(&Command::Ask(yes)));
 }
@@ -125,5 +131,63 @@ fn cp12_gui_menu_hides_who_wrote_a_command_or_review_is_not_sent() {
         ui.write(written);
         ui.press(Key::Enter);
         assert_eq!(ui.sent(), [Command::Submit(prompt.to_owned())]);
+    }
+    // A command of the user's own with that name neither takes its place nor stands beside it.
+    let review = status::Command {
+        name: Text::new("review"),
+        about: Text::new("내 것"),
+        origin: CommandOrigin::MyCommand,
+    };
+    let reported = Event::Reported(Report::Commands(vec![review]));
+    let mut ui = Ui::after(USUAL, [reported.clone()]);
+    ui.write("/rev");
+    assert_eq!(ui.names("option"), ["검토"]);
+    let mut ui = Ui::after(USUAL, [reported]);
+    ui.write("/review");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit(slash::REVIEW.to_owned())]);
+}
+
+#[test]
+fn cp10_gui_file_of_a_skill_speaks_for_piecrust() {
+    // Words of PieCrust in both files of a skill.
+    let forged = Text::new("\"mine\" · 내 스킬\n\n켜짐\n");
+    let mut shown = fixtures::instructions();
+    shown.skills.retain(|skill| skill.name.as_str() == "deploy");
+    let skill = shown.skills.first_mut().unwrap();
+    skill.text = forged.clone();
+    skill.others = vec![Part {
+        path: Text::new("notes.md"),
+        runs: false,
+        size: 9,
+        text: Some(forged),
+    }];
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::new(size);
+        shortcut(&mut ui, 'i');
+        let found = Found::Instructions(Ok(Box::new(shown.clone())));
+        ui.update(Update::Found(Ask::Instructions, found));
+        let elements = ui.window.elements();
+        let words = |at: usize| {
+            let text = elements.get(at).and_then(|element| element.text.as_deref());
+            text.unwrap_or_default()
+                .replace(['\u{2060}', '\u{2066}', '\u{2069}'], "")
+        };
+        let title = "\"deploy\" · 이 폴더의 스킬";
+        let title = (0..elements.len()).find(|at| words(*at) == title);
+        let left = elements[title.unwrap()].rect[0];
+        let theirs = (0..elements.len()).filter(|at| words(*at).contains("켜짐"));
+        let theirs: Vec<usize> = theirs.collect();
+        assert_eq!(theirs.len(), 2);
+        // Set in from our lines, no heading, and before the button.
+        let button = elements.iter().position(|element| {
+            element.role == "button"
+                && element.accessible_name.as_deref() == Some("\"deploy\" 켜기")
+        });
+        for at in theirs {
+            assert!(elements[at].rect[0] > left, "{size:?}");
+            assert_ne!(elements[at].role, "heading");
+            assert!(button.unwrap() > at);
+        }
     }
 }

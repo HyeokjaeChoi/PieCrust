@@ -3,17 +3,14 @@
 
 use piecrust_client::Ask;
 use piecrust_client::instructions::{Change, Instruction, Instructions, Skill};
-use piecrust_core::{Sourced, Text};
+use piecrust_core::{Sourced, Text, quoted};
 
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, button, col, paragraph, row, tag};
+use crate::shared::kit::{El, Kit, ScrollSpec, Tx, boxed, button, col, paragraph, row, tag};
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "지침과 기억";
-/// Above the skills.
-const SKILLS: &str = "스킬. 이 폴더의 것은 내용을 읽고 켜야 에이전트에게 갑니다. 켜고 끈 것은 다음 \
-세션부터 따릅니다.";
 const BODY: &str = "instructions";
 
 /// `None` until the first answer.
@@ -78,7 +75,7 @@ fn sections<S: 'static>(
     let why = shown.left_out.iter();
     sections.extend(why.map(|why| paragraph(why.as_str(), theme::UI, k.c.danger.fg)));
     if !shown.skills.is_empty() {
-        sections.push(small(SKILLS));
+        sections.push(small(Skill::ABOUT));
     }
     sections.extend(shown.skills.iter().map(|skill| self::skill(skill, k, ask)));
     let title = "PieCrust가 덧붙인 설명";
@@ -94,17 +91,17 @@ fn skill<S: 'static>(skill: &Skill, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
     let muted = |words: String| paragraph(words, theme::SMALL, k.c.text_muted);
     let key = format!("skill {:?} {}", skill.origin, skill.name.as_str());
     let mut body = section(key, skill.title(), k).child(muted(skill.state().to_owned()));
-    let text = skill.text.as_str().trim_end();
-    if !text.is_empty() {
-        body = body.child(paragraph(text, theme::CODE, k.c.text_base));
-    }
-    if !skill.others.is_empty() {
-        let others: Vec<&str> = skill.others.iter().map(Text::as_str).collect();
-        body = body.child(muted(format!("함께 든 파일: {}", others.join(", "))));
+    body = body.children(held(&skill.text, k));
+    for part in &skill.others {
+        let title = paragraph(part.title(), theme::SMALL_STRONG, k.c.text_base)
+            .role("heading")
+            .level(3);
+        let text = part.text.as_ref().and_then(|text| held(text, k));
+        body = body.child(title).children(text);
     }
     if let Some((words, on)) = skill.offer() {
         let name = skill.name.clone();
-        let label = format!("{} {words}", skill.name.as_str());
+        let label = format!("{} {words}", quoted(skill.name.as_str()));
         let press = button(words, k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 ask(state, Request::Look(Ask::Skill(name.clone(), on)), tx);
@@ -114,6 +111,16 @@ fn skill<S: 'static>(skill: &Skill, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
         body = body.child(row().child(press));
     }
     body
+}
+
+/// What a file of a skill holds. A stranger chose the words, so they stand apart from ours.
+fn held(text: &Text, k: &Kit) -> Option<El> {
+    let text = text.as_str();
+    (!text.is_empty()).then(|| {
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        let words = paragraph(text, theme::CODE, k.c.text_base);
+        boxed(k, col().child(words))
+    })
 }
 
 fn section(key: String, title: String, k: &Kit) -> El {

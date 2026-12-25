@@ -483,8 +483,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     // The user's skills and commands lie where their instructions do.
     let kept_folder = own_instructions.with_file_name("");
     let problem = |error| directory_problem(session_dir, error);
-    let writable = std::iter::once(&environment.workspace).chain(&environment.write);
-    let writable: Vec<PathBuf> = writable.map(|path| path.as_str().into()).collect();
+    let writable = surroundings.writable().map_err(Refusal::Harness)?;
     let (instructions, prompt, skill_arguments) = part(move || {
         let (mut instructions, prompt) = instructions::gather(
             &of_files,
@@ -972,7 +971,7 @@ fn keep_apart(own: &[PathBuf], reached: &[&PathBuf], policy: &Policy) -> Result<
 
 /// Whether `below` is `above` or lies under it. The files are compared and not the names, which
 /// a disk can spell in several ways.
-fn holds(above: &Path, below: &Path) -> io::Result<bool> {
+pub(crate) fn holds(above: &Path, below: &Path) -> io::Result<bool> {
     let identity = |path: &Path| fs::metadata(path).map(|found| (found.dev(), found.ino()));
     let above = identity(above)?;
     for ancestor in fs::canonicalize(below)?.ancestors() {

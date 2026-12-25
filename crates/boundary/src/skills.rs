@@ -7,6 +7,10 @@
 //! every sandbox, holds a hash of what was copied. The workspace is read by the confined reader of
 //! the file panel, so no link out of it is followed and nothing closed to the sandbox is read.
 //!
+//! What the user confirms is what the model gets: the panel shows every file as it was read, whole
+//! and with an escape for what would not show, and a skill for which that is too much cannot be
+//! turned on. A name is taken only if it is drawn letter for letter on one line.
+//!
 //! What is over a limit is left out as a whole, and said. Part of a skill would be another skill.
 
 use std::collections::BTreeMap;
@@ -17,12 +21,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
+use piecrust_policy::display::{DisplayText, quoted, revealed};
 use piecrust_protocol::files::{Folder, Kind, MAX_FOLDERS};
-use piecrust_protocol::instructions::{Instructions, Origin, Skill, Trust};
+use piecrust_protocol::instructions::{self, Instructions, Origin, Skill, Trust};
 use piecrust_sandbox::State;
 use ring::digest;
 
 use crate::files::Files;
+use crate::repositories::itself;
+use crate::start::{O_NOFOLLOW, O_NONBLOCK, holds};
 
 /// Where the user's own lie, in the folder of what stays.
 const OWN_SKILLS: &str = "skills";
@@ -39,12 +46,15 @@ pub(crate) const CONFIRMED: &str = "skills.json";
 
 /// Skills of one origin.
 const MOST_SKILLS: usize = 32;
-/// Files of one skill, how deep its folders go and how large they are together.
+/// Files of one skill, or what is left out of it; how deep its folders go and how large they are together.
 const MOST_FILES: usize = 64;
 const MOST_DEPTH: usize = 4;
 const MOST_BYTES: usize = 1 << 20;
 /// Bytes of a `SKILL.md` or a command: the model may get all of it.
 const MOST_TEXT: usize = 64 << 10;
+/// Bytes of a skill of the workspace as the user is shown it. With all of them a message to a UI
+/// stays far below the 64 MiB that it takes.
+const MOST_SHOWN: usize = 256 << 10;
 const MOST_COMMANDS: usize = 64;
 /// Files of all skills of the workspace together.
 const MOST_FOLDER_FILES: usize = 128;
@@ -84,18 +94,22 @@ pub(crate) fn gather(
     writable: &[PathBuf],
 ) -> io::Result<Given> {
     let mut given = Given::default();
+    let until = Instant::now() + READ_TIME;
     let copies = files.session_dir.join(COPIES);
     let confirmed = read_confirmed(confirmed);
 
     let own = copies.join("own");
     for (name, parts) in own_skills(&kept.join(OWN_SKILLS), writable, &mut given.left_out) {
-        copy(&own.join(&name), &parts)?;
+        if let Some(why) = copy(&own.join(&name), &parts)? {
+            given.left_out.push(named(&name, &why));
+            continue;
+        }
         given
             .skills
             .push(skill(name, Origin::User, &parts, true, Trust::On));
     }
     let folder = copies.join("folder");
-    for (name, parts) in folder_skills(files, &mut given.left_out) {
+    for (name, parts) in folder_skills(files, until, &mut given.left_out) {
         let hash = hash(&parts);
         let trust = match confirmed.get(&name) {
             Some(was) if *was == hash => Trust::On,
@@ -103,8 +117,9 @@ pub(crate) fn gather(
             None => Trust::Off,
         };
         let on = trust == Trust::On;
-        if on {
-            copy(&folder.join(&name), &parts)?;
+        if on && let Some(why) = copy(&folder.join(&name), &parts)? {
+            given.left_out.push(named(&name, &why));
+            continue;
         }
         given
             .skills
@@ -117,7 +132,7 @@ pub(crate) fn gather(
             runs: false,
             bytes,
         };
-        copy(&commands, &[part])?;
+        write(&commands, &[part])?;
     }
 
     // The user's own first: of two skills with one name pi keeps the first.
@@ -147,19 +162,29 @@ fn skill(name: String, origin: Origin, parts: &[Part], given: bool, trust: Trust
     // The user knows their own. One of the workspace is read before it is confirmed.
     let shown = origin == Origin::Folder;
     let head = parts.iter().find(|part| part.path == HEAD);
-    let text = head
-        .filter(|_| shown)
-        .map(|part| String::from_utf8_lossy(&part.bytes));
+    let text = head.filter(|_| shown).and_then(text_of);
     let others = parts.iter().filter(|part| shown && part.path != HEAD);
+    let others = others.map(|part| instructions::Part {
+        path: Text::new(&part.path),
+        runs: part.runs,
+        size: part.bytes.len() as u64,
+        text: text_of(part),
+    });
     Skill {
         name: Text::new(&name),
         origin,
-        text: Text::new(text.as_deref().unwrap_or_default()),
-        others: others.map(|part| Text::new(&part.path)).collect(),
+        text: text.unwrap_or_default(),
+        others: others.collect(),
         hash: Text::new(&hash(parts)),
         given,
         trust,
     }
+}
+
+/// What the user is shown of a file, all of it. Nothing if it is no text.
+fn text_of(part: &Part) -> Option<Text> {
+    let text = std::str::from_utf8(&part.bytes).ok()?;
+    (!text.contains('\0')).then(|| Text::new(&revealed(text)))
 }
 
 /// Of the names, what is in the files and whether they can be run. `parts` are sorted.
@@ -175,8 +200,21 @@ fn hash(parts: &[Part]) -> String {
     all.finish().as_ref().iter().map(hex).collect()
 }
 
+/// Writes a skill to `to`, or says why that failed and leaves nothing there. The system may take
+/// no path as long as one in there, and that must not stop the session. An error if a part stays:
+/// pi would take it for a skill.
+fn copy(to: &Path, parts: &[Part]) -> io::Result<Option<Why>> {
+    let Err(error) = write(to, parts) else {
+        return Ok(None);
+    };
+    match fs::remove_dir_all(to) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(Some(format!("복사하지 못해 주지 않았습니다: {error}"))),
+    }
+}
+
 /// Writes the files below `to`, which only this user reads.
-fn copy(to: &Path, parts: &[Part]) -> io::Result<()> {
+fn write(to: &Path, parts: &[Part]) -> io::Result<()> {
     for part in parts {
         let path = to.join(&part.path);
         if let Some(folder) = path.parent() {
@@ -198,6 +236,24 @@ fn copy(to: &Path, parts: &[Part]) -> io::Result<()> {
 
 /// Why a skill or a command is not given.
 type Why = String;
+
+/// Refuses a name that is drawn as another one or on several lines. The user says yes to the name
+/// that is drawn, and the sentences of `PieCrust` hold it.
+fn plain(name: &str) -> Result<(), Why> {
+    match DisplayText::verbatim(name) {
+        Some(_) if !name.contains('\n') => Ok(()),
+        _ => Err("이름에 그대로 보일 수 없는 글자가 있어 주지 않았습니다".to_owned()),
+    }
+}
+
+/// Notes what is in a skill and is not given. Too much of that is too many files.
+fn note(notes: &mut Vec<String>, below: &str, why: &str) -> Result<(), Why> {
+    if notes.len() == MOST_FILES {
+        return Err(too_many());
+    }
+    notes.push(format!("{}: {why}", quoted(below)));
+    Ok(())
+}
 
 /// The entries of a folder of the user's own, by name, without the hidden ones. Nothing if there is
 /// no folder.
@@ -226,12 +282,14 @@ fn entries(folder: &Path, left_out: &mut Vec<Text>) -> Vec<(String, PathBuf)> {
 /// nor to a folder that holds some of that.
 fn mine(path: &Path, writable: &[PathBuf]) -> Result<PathBuf, Why> {
     let real = fs::canonicalize(path).map_err(|error| error.to_string())?;
-    let within = writable.iter().any(|writable| {
-        let writable = fs::canonicalize(writable);
-        writable.is_ok_and(|writable| real.starts_with(&writable) || writable.starts_with(&real))
-    });
-    if within {
-        return Err("에이전트가 쓸 수 있는 곳을 가리켜 주지 않았습니다".to_owned());
+    // What cannot be looked up may be the very place.
+    let unknown = |error: io::Error| {
+        format!("에이전트가 쓸 수 있는 곳인지 확인하지 못해 주지 않았습니다: {error}")
+    };
+    for writable in writable {
+        if holds(writable, &real).map_err(unknown)? || holds(&real, writable).map_err(unknown)? {
+            return Err("에이전트가 쓸 수 있는 곳을 가리켜 주지 않았습니다".to_owned());
+        }
     }
     Ok(real)
 }
@@ -246,7 +304,8 @@ fn own_skills(
         if !path.is_dir() {
             continue;
         }
-        let read = mine(&path, writable).and_then(|real| {
+        let read = plain(&name).and_then(|()| mine(&path, writable));
+        let read = read.and_then(|real| {
             if skills.len() == MOST_SKILLS {
                 return Err(format!("스킬은 {MOST_SKILLS}개까지만 줍니다"));
             }
@@ -266,10 +325,12 @@ fn own_skills(
 }
 
 fn named(skill: &str, why: &str) -> Text {
-    Text::new(&format!("스킬 {skill}: {why}"))
+    Text::new(&format!("스킬 {}: {why}", quoted(skill)))
 }
 
 /// All files below a folder of the user's own, without the hidden ones, `node_modules` and links.
+/// Nothing may write there ([`mine`]). Whoever does so nevertheless and puts a link or a pipe in
+/// the place of something gets nothing else read, and holds nobody up.
 fn walk(
     folder: &Path,
     below: &str,
@@ -278,7 +339,8 @@ fn walk(
     notes: &mut Vec<String>,
 ) -> Result<(), Why> {
     let problem = |error: io::Error| format!("읽지 못했습니다: {error}");
-    for entry in fs::read_dir(folder).map_err(problem)? {
+    let (_open, itself) = itself(folder).map_err(problem)?;
+    for entry in fs::read_dir(&itself).map_err(problem)? {
         let entry = entry.map_err(problem)?;
         let name = entry.file_name();
         let name = name.to_str().ok_or("이름이 글이 아닌 파일이 있습니다")?;
@@ -286,12 +348,16 @@ fn walk(
             continue;
         }
         let path = format!("{below}{name}");
+        if let Err(why) = plain(name) {
+            note(notes, &path, &why)?;
+            continue;
+        }
         let kind = entry.file_type().map_err(problem)?;
         if kind.is_symlink() {
-            notes.push(format!("{path}는 link라 주지 않았습니다"));
+            note(notes, &path, "link라 주지 않았습니다")?;
         } else if kind.is_dir() {
             let depth = depth.checked_sub(1).ok_or_else(too_deep)?;
-            walk(&entry.path(), &format!("{path}/"), depth, parts, notes)?;
+            walk(&folder.join(name), &format!("{path}/"), depth, parts, notes)?;
         } else if kind.is_file() {
             if parts.len() == MOST_FILES {
                 return Err(too_many());
@@ -315,9 +381,12 @@ fn too_many() -> Why {
     format!("파일이 {MOST_FILES}개보다 많아 주지 않았습니다")
 }
 
-/// A plain file: whether it can be run, and its bytes, one more than `most` of them at most.
+/// A plain file, which is no link itself: whether it can be run, and its bytes, one more than `most` of them at most.
 fn read(path: &Path, most: usize) -> io::Result<(bool, Vec<u8>)> {
-    let file = fs::File::open(path)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+        .open(path)?;
     let about = file.metadata()?;
     if !about.is_file() {
         return Err(io::Error::other("일반 파일이 아닙니다"));
@@ -336,6 +405,9 @@ fn checked(parts: &mut [Part]) -> Result<(), Why> {
     if head.bytes.len() > MOST_TEXT {
         return Err(format!("{HEAD}가 64 KiB보다 커서 주지 않았습니다"));
     }
+    if text_of(head).is_none() {
+        return Err(format!("{HEAD}가 글이 아니라 주지 않았습니다"));
+    }
     let all: usize = parts.iter().map(|part| part.bytes.len()).sum();
     if all > MOST_BYTES {
         return Err(too_large());
@@ -343,12 +415,15 @@ fn checked(parts: &mut [Part]) -> Result<(), Why> {
     Ok(())
 }
 
-fn folder_skills(files: &Files, left_out: &mut Vec<Text>) -> Vec<(String, Vec<Part>)> {
+fn folder_skills(
+    files: &Files,
+    until: Instant,
+    left_out: &mut Vec<Text>,
+) -> Vec<(String, Vec<Part>)> {
     // Without one there is nothing to start a program for.
     if fs::symlink_metadata(files.workspace.join(FOLDER_SKILLS)).is_err() {
         return Vec::new();
     }
-    let until = Instant::now() + READ_TIME;
     let top = FilePath::new(FOLDER_SKILLS).map(|top| listed(files, &[top], until));
     let top = match top.unwrap_or_else(|| Err("읽지 못했습니다".to_owned())) {
         Ok(top) => top,
@@ -365,7 +440,9 @@ fn folder_skills(files: &Files, left_out: &mut Vec<Text>) -> Vec<(String, Vec<Pa
         if name.starts_with('.') || kind == Kind::File {
             continue;
         }
-        if kind != Kind::Folder {
+        if let Err(why) = plain(name) {
+            left_out.push(named(name, &why));
+        } else if kind != Kind::Folder {
             left_out.push(named(name, "link라 읽지 않았습니다"));
         } else if skills.len() == MOST_SKILLS {
             let why = format!("스킬은 {MOST_SKILLS}개까지만 봅니다");
@@ -462,13 +539,17 @@ fn sort(skill: &mut Listing, folder: Result<Folder, Text>) -> Result<(), Why> {
         if name.starts_with('.') || name == "node_modules" {
             continue;
         }
-        match kind {
-            Kind::Folder => skill.level.push(path),
-            Kind::File => skill.found.push(path),
-            Kind::Link | Kind::Other => {
-                let below = path.as_str().strip_prefix(&skill.start).unwrap_or_default();
-                let note = format!("{below}는 일반 파일이 아니라 주지 않았습니다");
-                skill.notes.push(note);
+        let below = path.as_str().strip_prefix(&skill.start).unwrap_or_default();
+        match (plain(name), kind) {
+            (Err(why), _) => note(&mut skill.notes, below, &why)?,
+            (_, Kind::Folder) => skill.level.push(path),
+            (_, Kind::File) => skill.found.push(path),
+            (_, Kind::Link | Kind::Other) => {
+                note(
+                    &mut skill.notes,
+                    below,
+                    "일반 파일이 아니라 주지 않았습니다",
+                )?;
             }
         }
     }
@@ -514,8 +595,8 @@ fn parts_of(skill: &Listing, states: Vec<Result<State, String>>) -> Result<Vec<P
     let mut parts = Vec::new();
     for (path, state) in skill.found.iter().zip(states) {
         let below = path.as_str().strip_prefix(&skill.start).unwrap_or_default();
-        let state = state.map_err(|why| format!("{below}: {why}"))?;
-        let (mode, bytes) = state.ok_or_else(|| format!("{below}: 지금은 없습니다"))?;
+        let state = state.map_err(|why| format!("{}: {why}", quoted(below)))?;
+        let (mode, bytes) = state.ok_or_else(|| format!("{}: 지금은 없습니다", quoted(below)))?;
         parts.push(Part {
             path: below.to_owned(),
             runs: mode & 0o111 != 0,
@@ -523,6 +604,10 @@ fn parts_of(skill: &Listing, states: Vec<Result<State, String>>) -> Result<Vec<P
         });
     }
     checked(&mut parts)?;
+    let shown = parts.iter().filter_map(text_of);
+    if shown.map(|text| text.as_str().len()).sum::<usize>() > MOST_SHOWN {
+        return Err("글이 256 KiB보다 많아 다 보일 수 없으므로 켤 수 없습니다".to_owned());
+    }
     Ok(parts)
 }
 
@@ -564,7 +649,8 @@ fn own_commands(
         let Some(command) = name.strip_suffix(".md") else {
             continue;
         };
-        let read = mine(&path, writable).and_then(|real| {
+        let read = plain(command).and_then(|()| mine(&path, writable));
+        let read = read.and_then(|real| {
             // pi takes the name of the file, and a command is written as one word.
             if command.is_empty() || command.contains(char::is_whitespace) {
                 return Err("이름에 빈칸이 있어 주지 않았습니다".to_owned());
@@ -572,7 +658,7 @@ fn own_commands(
             if commands.len() == MOST_COMMANDS {
                 return Err(format!("명령은 {MOST_COMMANDS}개까지만 줍니다"));
             }
-            let (_, bytes) = read(&real, MOST_TEXT).map_err(|error| error.to_string())?;
+            let bytes = command_file(&real).map_err(|error| error.to_string())?;
             if bytes.len() > MOST_TEXT {
                 return Err("64 KiB보다 커서 주지 않았습니다".to_owned());
             }
@@ -580,10 +666,19 @@ fn own_commands(
         });
         match read {
             Ok(bytes) => commands.push((name, bytes)),
-            Err(why) => left_out.push(Text::new(&format!("명령 {command}: {why}"))),
+            Err(why) => left_out.push(Text::new(&format!("명령 {}: {why}", quoted(command)))),
         }
     }
     commands
+}
+
+fn command_file(real: &Path) -> io::Result<Vec<u8>> {
+    let (folder, name) = real
+        .parent()
+        .zip(real.file_name())
+        .ok_or(io::ErrorKind::NotFound)?;
+    let (_open, folder) = itself(folder)?;
+    Ok(read(&folder.join(name), MOST_TEXT)?.1)
 }
 
 /// Without a record, or with one that cannot be read, nothing of the workspace is on.
@@ -689,7 +784,7 @@ mod tests {
         assert_eq!(parts, [("SKILL.md", false), ("scripts/run.sh", true)]);
         let left_out: Vec<&str> = left_out.iter().map(Text::as_str).collect();
         assert_eq!(left_out.len(), 3, "{left_out:?}");
-        assert!(left_out[1].contains("key는 link"), "{left_out:?}");
+        assert!(left_out[1].contains("\"key\": link"), "{left_out:?}");
         for refused in [left_out[0], left_out[2]] {
             assert!(refused.contains("에이전트가 쓸 수 있는 곳"), "{left_out:?}");
         }
@@ -722,7 +817,7 @@ mod tests {
         let found = own_skills(&skills, &[], &mut left_out);
         assert_eq!(found.len(), MOST_SKILLS);
         let said = |name: &str, why: &str| {
-            let start = format!("스킬 {name}: ");
+            let start = format!("스킬 \"{name}\": ");
             let said = left_out.iter().map(Text::as_str);
             said.into_iter()
                 .any(|line| line.starts_with(&start) && line.contains(why))
@@ -752,6 +847,148 @@ mod tests {
         let mut said = left_out.iter().map(Text::as_str);
         assert!(said.any(|why| why.contains("64개까지")), "{left_out:?}");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// What the sandbox writes cannot be told from what is the user's if it cannot be looked up.
+    #[test]
+    fn cp04_place_that_cannot_be_looked_up_is_taken_for_the_users_own() {
+        let root = folder();
+        write(&root.join("skills/mine/SKILL.md"), "mine");
+        write(&root.join("commands/fix.md"), "fix");
+        let gone = [root.join("ws"), root.join("gone")];
+        fs::create_dir(&gone[0]).unwrap();
+        let mut left_out = Vec::new();
+        let skills = own_skills(&root.join("skills"), &gone, &mut left_out);
+        let commands = own_commands(&root.join("commands"), &gone, &mut left_out);
+        assert!(skills.is_empty() && commands.is_empty(), "{left_out:?}");
+        assert_eq!(left_out.len(), 2, "{left_out:?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Code that swaps a file for a link or a pipe, and a folder for a link, as fast as it can.
+    /// It gets nowhere near a skill of the user's own, but only as long as [`mine`] holds.
+    #[test]
+    fn cp04_link_that_appears_while_an_own_skill_is_read_is_followed() {
+        let root = folder();
+        let skill = root.join("skills/s");
+        write(&skill.join("SKILL.md"), "inside");
+        write(&skill.join("file"), "inside");
+        write(&skill.join("folder/file"), "inside");
+        write(&root.join("commands/c.md"), "inside");
+        write(&root.join("outside/file"), "from outside");
+        write(&root.join("outside/other"), "from outside");
+        // A link that is there from the start may be the user's own, but not into this.
+        let outside = [root.join("outside")];
+        symlink(root.join("outside/file"), root.join("link")).unwrap();
+        symlink(root.join("outside"), root.join("way")).unwrap();
+        #[expect(clippy::disallowed_methods, reason = "std makes no named pipe")]
+        let made = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(root.join("pipe"))
+            .status();
+        assert!(made.unwrap().success());
+
+        let look = || {
+            let mut seen = [0; 4];
+            for _ in 0..5000 {
+                let mut left_out = Vec::new();
+                let skills = own_skills(&root.join("skills"), &outside, &mut left_out);
+                for part in skills.iter().flat_map(|(_, parts)| parts) {
+                    assert_eq!(part.bytes, b"inside", "{}", part.path);
+                    seen[0] += usize::from(part.path == "file");
+                    seen[1] += usize::from(part.path == "folder/file");
+                }
+                seen[2] += usize::from(skills.is_empty() || !left_out.is_empty());
+                let commands = own_commands(&root.join("commands"), &outside, &mut left_out);
+                for (_, bytes) in commands {
+                    assert_eq!(bytes, b"inside");
+                    seen[3] += 1;
+                }
+            }
+            seen
+        };
+        let turn = |from: &Path, to: &str| fs::rename(from, root.join(to)).unwrap();
+        let swaps = [
+            ("skills/s/file", "link"),
+            ("skills/s/file", "pipe"),
+            ("skills/s/folder", "way"),
+            ("commands/c.md", "link"),
+            ("commands/c.md", "pipe"),
+        ];
+        let seen = std::thread::scope(|scope| {
+            let looking = scope.spawn(look);
+            while !looking.is_finished() {
+                for (real, other) in swaps {
+                    turn(&root.join(real), "aside");
+                    turn(&root.join(other), real);
+                    turn(&root.join(real), other);
+                    turn(&root.join("aside"), real);
+                }
+            }
+            looking.join().unwrap()
+        });
+        fs::remove_dir_all(&root).unwrap();
+        // Otherwise nothing was tried.
+        assert!(seen.iter().all(|&times| times > 50), "{seen:?}");
+    }
+
+    /// The reader does not answer: a disk that hangs, or a program that code inside keeps busy.
+    /// Linux shows the helper no shell that could play it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cp05_skills_that_cannot_be_read_hold_up_the_start() {
+        let root = folder();
+        write(&root.join("ws/.agents/skills/s/SKILL.md"), "s");
+        let helper = root.join("helper");
+        // As the watcher of such a program, it ends when the session lets go of descriptor 3.
+        write(&helper, "#!/bin/sh\nexec cat <&3\n");
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+        let files = Files {
+            commits: None,
+            workspace: root.join("ws"),
+            session_dir: root.join("session"),
+            denied: Vec::new(),
+            developer_dir: "/usr".into(),
+            helper,
+            copies: None,
+            confirmed: root.join("confirmed"),
+        };
+        let mut left_out = Vec::new();
+        let began = Instant::now();
+        let until = began + Duration::from_millis(300);
+        let skills = folder_skills(&files, until, &mut left_out);
+        let took = began.elapsed();
+        assert!(skills.is_empty() && took < READ_TIME, "{took:?}");
+        let why: Vec<&str> = left_out.iter().map(Text::as_str).collect();
+        assert!(
+            matches!(&*why, [why] if why.contains("제때 다 읽지 못했습니다")),
+            "{why:?}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A UI cuts the link at a message that is too long, and would ask for it again and again.
+    #[test]
+    fn cp09_skills_make_an_answer_that_no_ui_takes() {
+        // What becomes the longest JSON: each byte is drawn as six that JSON writes as seven.
+        let bytes = vec![1; MOST_SHOWN / "\\u{1}".len()];
+        let part = |path: &str, bytes: &[u8]| Part {
+            path: path.to_owned(),
+            runs: true,
+            bytes: bytes.to_vec(),
+        };
+        let parts = [part("a", &bytes), part(HEAD, b"s")];
+        let skill = || skill("s".repeat(255), Origin::Folder, &parts, false, Trust::Off);
+        let shown = Instructions {
+            skills: (0..MOST_SKILLS).map(|_| skill()).collect(),
+            ..Instructions::default()
+        };
+        let answer = piecrust_protocol::Found::Instructions(Ok(Box::new(shown)));
+        let length = piecrust_protocol::encode(&answer).unwrap().len();
+        let most = piecrust_protocol::MAX_TO_UI / 4;
+        assert!(
+            (MOST_SKILLS * MOST_SHOWN..most).contains(&length),
+            "{length}"
+        );
     }
 
     #[test]
