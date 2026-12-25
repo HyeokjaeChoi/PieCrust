@@ -102,7 +102,7 @@ const RESULT_LEN: u64 = 128;
 /// The journal of a session, held by the one process of that session.
 #[derive(Debug)]
 pub struct Journal {
-    /// Locked until it is closed, also by the end of the process.
+    /// Locked until the journal is dropped, or the process ends.
     file: File,
     /// The bytes up to here are on the disk, and are whole records.
     certain: u64,
@@ -155,24 +155,29 @@ impl Journal {
             TryLockError::WouldBlock => OpenError::InUse,
             TryLockError::Error(error) => OpenError::Io(error),
         })?;
+        // From here on the lock is given back by the drop, also on an error.
+        let mut journal = Self {
+            file,
+            certain: 0,
+            open: 0,
+            broken: true,
+            start: String::new(),
+        };
         // The mode above is for a new file only, so that nobody opens it before this line.
         #[cfg(unix)]
-        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        journal
+            .file
+            .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
 
         let mut text = Vec::new();
-        (&file).take(MAX_LEN + 1).read_to_end(&mut text)?;
+        (&journal.file).take(MAX_LEN + 1).read_to_end(&mut text)?;
         if text.len() as u64 > MAX_LEN {
             return Err(OpenError::TooLarge);
         }
         let past = recovery::read(&text).map_err(OpenError::Unreadable)?;
 
-        let mut journal = Self {
-            file,
-            certain: past.intact() as u64,
-            open: 0,
-            broken: true,
-            start: past.start(),
-        };
+        journal.certain = past.intact() as u64;
+        journal.start = past.start();
         let approvals = recovery::recover(past, policy);
         if journal.is_full() {
             let unknown = approvals.unknown().clone();
@@ -272,6 +277,16 @@ impl Journal {
     }
 }
 
+/// The lock is given back before the file is closed. A program that is starting holds the file of
+/// its parent for a moment, so a close alone does not give the lock back then, and Windows says
+/// that it may give the lock of a closed file back later.
+impl Drop for Journal {
+    fn drop(&mut self) {
+        // The close gives it back as well.
+        drop(self.file.unlock());
+    }
+}
+
 fn full() -> io::Error {
     io::Error::other("승인 기록이 가득 찼습니다")
 }
@@ -309,6 +324,7 @@ impl Error for OpenError {}
 mod tests {
     use piecrust_policy::approval::{Conclusion, Outcome};
     use piecrust_policy::host_command::HostCommand;
+    use piecrust_policy::path::PathFlavor;
 
     use super::*;
 
@@ -330,5 +346,21 @@ mod tests {
         let conclusion = Conclusion::Ran(Outcome::Succeeded);
         let result = Record::Result { id, conclusion }.to_text().len() as u64;
         assert!(result <= RESULT_LEN);
+    }
+
+    /// Then a session that ends and begins again at once could be refused.
+    #[test]
+    fn cp11_dropped_journal_is_free_while_its_file_is_still_held() {
+        let folder = std::env::temp_dir().join(format!("pc-journal-free-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("journal");
+        let policy = Policy::parse("", PathFlavor::Linux, |path| Some(path.to_owned())).unwrap();
+        let (journal, _) = Journal::open(&path, &policy).unwrap();
+        let other = journal.file.try_clone().unwrap();
+        drop(journal);
+        let again = Journal::open(&path, &policy);
+        assert!(again.is_ok(), "{:?}", again.err());
+        drop((other, again));
+        fs::remove_dir_all(folder).unwrap();
     }
 }
