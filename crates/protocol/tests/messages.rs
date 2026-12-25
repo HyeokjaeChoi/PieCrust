@@ -658,7 +658,9 @@ fn commands() -> Commands {
             State::Stopped => Some(State::NotStarted),
             State::NotStarted => Some(State::Failed),
             State::Failed => Some(State::Unknown),
-            State::Unknown => None,
+            State::Unknown => Some(State::Done),
+            State::Done => Some(State::Limit),
+            State::Limit => None,
         };
         commands.push(Job {
             command: Text::new("/bin/docker ps"),

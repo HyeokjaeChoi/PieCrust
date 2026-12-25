@@ -78,6 +78,8 @@ pub(crate) enum Reply {
     Stop,
     /// Ends one job inside. What is written in the input stays there.
     StopJob(u32),
+    /// The same for an explorer.
+    StopExplorer(u32),
     Change(Change),
     /// Looks at the machine again.
     Diagnose,

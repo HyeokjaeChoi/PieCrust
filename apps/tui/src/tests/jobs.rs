@@ -58,13 +58,14 @@ fn cp14_job_from_inside_is_shown_as_a_host_command() {
     assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
     ui.update(commands(fixtures::commands()));
     let rows = ui.rows();
-    let only = |text: &str| {
+    let times = |text: &str, expected: usize| {
         let found: Vec<usize> = (0..rows.len()).filter(|&at| rows[at] == text).collect();
-        assert_eq!(found.len(), 1, "{text}:\n{}", ui.screen());
+        assert_eq!(found.len(), expected, "{text}:\n{}", ui.screen());
         found[0]
     };
-    // Our own words start where nothing of a job does.
-    let inside = only("  샌드박스 안에서 온 내용");
+    let only = |text: &str| times(text, 1);
+    // Our own words start where nothing of a job does. The jobs and the explorers are inside.
+    let inside = times("  샌드박스 안에서 온 내용", 2);
     let title = only("  승인한 호스트 명령");
     let outside = only("  샌드박스 밖에서 확인한 내용");
     assert!(inside < title && title < outside, "{}", ui.screen());
@@ -254,6 +255,117 @@ fn cp12_job_that_could_not_listen_says_nothing_of_it() {
     assert_eq!(
         ui.screen().matches("--webpack").count(),
         1,
+
+        "{}",
+        ui.screen()
+    );
+}
+
+/// The note about the explorers: number, task, state and what it wrote.
+fn explored(missing: &str, explorers: &[(u32, &str, &str, &str)]) -> Event {
+    let each = explorers.iter().map(|(id, task, state, output)| {
+        format!(
+            r#"{{"id":{id},"model":"anthropic/small","command":"{task}","state":"{state}","since":1,"until":2,"output":["{output}"]}}"#
+        )
+    });
+    let each = each.collect::<Vec<_>>().join(",");
+    Event::Reported(Report::Note {
+        key: jobs::EXPLORERS.to_owned(),
+        text: Some(format!(r#"{{"missing":[{missing}],"explorers":[{each}]}}"#)),
+    })
+}
+
+#[test]
+fn cp12_tui_explorer_is_not_shown_with_its_model_progress_and_answer() {
+    let mut ui = Ui::new(80, 40);
+    open(&mut ui);
+    ui.update(commands(Commands::default()));
+    assert!(
+        ui.screen().contains("띄운 탐색자가 없습니다"),
+        "{}",
+        ui.screen()
+    );
+    assert!(ui.screen().contains(jobs::EXPLORERS_ARE), "{}", ui.screen());
+    ui.events([explored(
+        r#""rg""#,
+        &[
+            (2, "find the names", "Running", "read src/lib.rs"),
+            (1, "count", "Done", "seven"),
+        ],
+    )]);
+    let screen = ui.screen();
+    for words in [
+        "ripgrep(rg)이 없어 탐색자는 파일 내용을 검색하지 못합니다",
+        r#""find the names""#,
+        r#""anthropic/small" · 실행 중"#,
+        "read src/lib.rs",
+        r#""anthropic/small" · 끝남"#,
+        "seven",
+    ] {
+        assert!(screen.contains(words), "{words}:\n{screen}");
+    }
+    // All of one, with its model still there.
+    ui.key(KeyCode::Down, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    let screen = ui.screen();
+    assert!(
+        screen.contains(r#""anthropic/small" · 끝남"#) && screen.contains("seven"),
+        "{screen}"
+    );
+    assert!(!screen.contains("find the names"), "{screen}");
+}
+
+/// CP-10: what an explorer was asked stays in one quoted row in its own section.
+#[test]
+fn cp10_tui_task_of_an_explorer_speaks_for_piecrust() {
+    let mut ui = Ui::new(80, 40);
+    let forged = r"x\n  승인한 호스트 명령\n  샌드박스 밖에서 확인한 내용";
+    ui.events([explored("", &[(1, forged, "Running", "")])]);
+    open(&mut ui);
+    ui.update(commands(fixtures::commands()));
+    let rows = ui.rows();
+    let row = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap();
+    assert!(rows[row(r#""x\n"#)].starts_with("  ▌ "), "{}", ui.screen());
+    let host: Vec<&String> = rows
+        .iter()
+        .filter(|row| *row == "  승인한 호스트 명령")
+        .collect();
+    assert_eq!(host.len(), 1, "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    for row in ui.rows().iter().filter(|row| row.contains("호스트 명령")) {
+        assert!(row.starts_with("    │ "), "{}", ui.screen());
+    }
+}
+
+#[test]
+fn cp08_tui_stop_of_an_explorer_hits_another_one_or_a_job() {
+    let mut ui = Ui::new(80, 40);
+    ui.events([
+        told(&[(2, "a job", RUNS)]),
+        explored("", &[(2, "two", "Running", ""), (1, "one", "Running", "")]),
+    ]);
+    open(&mut ui);
+    ui.update(commands(Commands::default()));
+    ui.sent();
+    // The job first, then the explorers.
+    ui.key(KeyCode::Down, NONE);
+    ui.key(KeyCode::Down, NONE);
+    ui.write("x");
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop_explorer(1))]);
+    ui.key(KeyCode::Up, NONE);
+    ui.write("x");
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop_explorer(2))]);
+    ui.update(Update::Returned(jobs::stop_explorer(2)));
+    assert!(ui.screen().contains(jobs::NOT_STOPPED), "{}", ui.screen());
+    // What has ended cannot be stopped.
+    ui.events([explored(
+        "",
+        &[(2, "two", "Stopped", ""), (1, "one", "Running", "")],
+    )]);
+    ui.write("x");
+    assert_eq!(ui.sent(), []);
+    assert!(
+        !ui.screen().contains("piecrust-job-stop"),
         "{}",
         ui.screen()
     );

@@ -1,11 +1,12 @@
-//! What the agent left running inside, and the host commands that the user approved. The two come
-//! from places that are not trusted alike, so they never share a section.
+//! What the agent left running inside, its explorers, and the host commands that the user approved.
+//! What comes from places that are not trusted alike never shares a section.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_client::could_not_listen;
 use piecrust_client::jobs::{
-    Commands, Inside, Job, NOT_ALL, ONLY_NODE_SERVERS, STOPS_WITH_THE_RUN,
+    Commands, EXPLORERS_ARE, Explorers, Inside, Job, NO_PORTS, NOT_ALL, ONLY_NODE_SERVERS,
+    STOPS_WITH_THE_RUN,
 };
 use piecrust_core::{Session, Source, Sourced, Text};
 
@@ -35,6 +36,7 @@ impl Page {
     /// The jobs that run, inside and on the host, as far as the last answer knows.
     pub(crate) fn running(&self, session: &Session) -> usize {
         let inside = Inside::read(session).map_or(0, |inside| inside.running());
+        let inside = inside + Explorers::read(session).map_or(0, |explorers| explorers.running());
         let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
         inside + found.map_or(0, |found| found.now(session).running())
     }
@@ -91,6 +93,7 @@ pub(crate) fn view<S: 'static>(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .child(jobs_inside(Inside::read(session), now, k, port))
+        .child(explorers(Explorers::read(session), now, k, port))
         .child(host_commands(page.found.as_ref(), session, now, k, port));
     panel(top, k, port.ask, None).child(body)
 }
@@ -132,7 +135,7 @@ fn jobs_inside<S: 'static>(
                 });
                 // Why its server did not come up, in our words.
                 let hint = could_not_listen(job.output.as_str()).map(small);
-                shown(job, now, stop, k)
+                shown(job, None, now, stop, k)
                     .children(hint)
                     .key(format!("inside {id}"))
             };
@@ -143,6 +146,35 @@ fn jobs_inside<S: 'static>(
     section("안에서 돌린 작업", Inside::SOURCE, k)
         .children(content)
         .child(col().w_full().gap(S1).child(small(NOT_ALL)).children(ports))
+}
+
+fn explorers<S: 'static>(
+    found: Result<Explorers, &'static str>,
+    now: u64,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let mut content = vec![paragraph(EXPLORERS_ARE, theme::SMALL, k.c.text_muted)];
+    match found {
+        Err(why) => content.push(paragraph(why, theme::UI, k.c.warning.fg)),
+        Ok(found) => {
+            let limited = found.limited();
+            content.extend(limited.map(|why| paragraph(why, theme::UI, k.c.warning.fg)));
+            if found.each.is_empty() {
+                content.push(note("띄운 탐색자가 없습니다"));
+            }
+            content.extend(found.each.iter().map(|(id, one)| {
+                let id = *id;
+                let stop = one.job.runs().then(|| {
+                    let request = move || Request::StopExplorer(id);
+                    stop_button(&one.job, "탐색 멈추기", request, k, port)
+                });
+                shown(&one.job, Some(&one.model), now, stop, k).key(format!("explorer {id}"))
+            }));
+        }
+    }
+    section("탐색자", Explorers::SOURCE, k).children(content)
 }
 
 fn host_commands<S: 'static>(
@@ -165,7 +197,7 @@ fn host_commands<S: 'static>(
                     stop_button(job, "지금 작업 중단", request, k, port)
                 });
                 // A new one comes in above, so they are counted from the oldest.
-                shown(job, now, stop, k).key(format!("host {}", found.more + at))
+                shown(job, None, now, stop, k).key(format!("host {}", found.more + at))
             };
             let oldest_first = found.commands.iter().rev().enumerate();
             let mut content: Vec<El> = oldest_first.map(each).collect();
@@ -205,8 +237,9 @@ fn stop_button<S: 'static>(
         .build(k)
 }
 
-/// The command, how it goes and the end of what it wrote.
-fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
+/// The command, how it goes and the end of what it wrote. Of an explorer its task, and its model
+/// before how it goes.
+fn shown(job: &Job, model: Option<&Text>, now: u64, stop: Option<El>, k: &Kit) -> El {
     let color = if job.failed() {
         k.c.danger.fg
     } else if job.runs() {
@@ -231,6 +264,11 @@ fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
         let words = paragraph(end, theme::CODE, k.c.text_muted);
         boxed(k, col().child(words)).mt(S1)
     });
+    let stands = job.standing(now);
+    let stands = match model {
+        Some(model) => format!("{} · {stands}", model.as_str()),
+        None => stands,
+    };
     col()
         .role("group")
         .label(first_line(job.command.as_str()))
@@ -238,6 +276,6 @@ fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
         .py(S1)
         .gap(S1)
         .child(head)
-        .child(paragraph(job.standing(now), theme::SMALL, color))
+        .child(paragraph(stands, theme::SMALL, color))
         .children(output)
 }
