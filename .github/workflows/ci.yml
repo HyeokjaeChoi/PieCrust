@@ -279,7 +279,7 @@ jobs:
       - name: The checked-in runs are those of the specification
         if: steps.affected.outputs.yes
         run: |
-          node scripts/spec-traces.mjs
+          node scripts/spec-traces.mjs ${{ matrix.spec }}
           test -z "$(git status --porcelain specs | tee /dev/stderr)"
       - name: Install the Rust toolchain
         if: steps.affected.outputs.yes

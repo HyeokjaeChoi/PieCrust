@@ -1,6 +1,6 @@
 // Makes the traces of specs/*_replay.qnt that the tests in `SPECS` replay.
-//   spec-traces.mjs                       rewrites the directories in `SPECS`: every named run, and
-//                                         the ten of 1000 random ones that add the most
+//   spec-traces.mjs [<specification>]     rewrites the directory in `SPECS`, or all: every named
+//                                         run, and the ten of 1000 random ones that add the most
 //   spec-traces.mjs <specification> <dir> <seed> <count>
 //                                         random ones only, for TRACE_DIR. Same seed, same traces.
 // Sample i uses seed + i, so keep two seeds at least <count> apart. More than a few thousand
@@ -177,11 +177,12 @@ function checkedIn(spec) {
 }
 
 const [spec, dir, seed, count] = process.argv.slice(2);
-if (spec === undefined) {
-  for (const each of Object.keys(SPECS)) checkedIn(each);
+if (dir === undefined) {
+  if (spec && !SPECS[spec]) throw new Error(`there are ${Object.keys(SPECS).join(' and ')}`);
+  for (const each of spec ? [spec] : Object.keys(SPECS)) checkedIn(each);
 } else {
   if (!SPECS[spec] || !/^\d+$/.test(seed) || !/^\d+$/.test(count)) {
-    throw new Error('usage: spec-traces.mjs [<specification> <dir> <seed> <count>]');
+    throw new Error('usage: spec-traces.mjs [<specification> [<dir> <seed> <count>]]');
   }
   mkdirSync(dir, { recursive: true });
   for (const [name, states] of randomRuns(spec, seed, count)) write(spec, join(dir, name), states);
