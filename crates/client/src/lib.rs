@@ -75,8 +75,8 @@ pub mod voice;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, doctor, here, usage};
-pub use asking::{Asking, Card, Field, Line, Part, Yes};
+pub use asked::{Asked, asked, doctor, here, project, usage};
+pub use asking::{Asking, Card, Field, Line, Part, Yes, utc};
 pub use desk::{Desk, Dial, State};
 pub use kept::{export_name, last_in, what_goes};
 pub use layout::LayoutFile;
@@ -98,7 +98,7 @@ pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
     jobs, mcp::Mcp, review,
 };
-pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
+pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId};
 pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};

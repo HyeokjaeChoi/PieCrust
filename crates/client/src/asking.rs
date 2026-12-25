@@ -569,6 +569,17 @@ pub(crate) fn clock(seconds: u64) -> String {
     format!("{:02}:{:02}{zone}", at.hour(), at.minute())
 }
 
+/// As programs write a moment, in RFC 3339 and UTC.
+pub fn utc(seconds: u64) -> String {
+    let at = i64::try_from(seconds).ok();
+    let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp(at).ok());
+    let at = at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let (year, month, day) = at.to_calendar_date();
+    let (hour, minute, second) = at.to_hms();
+    let month = u8::from(month);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
 #[cfg(test)]
 mod tests {
     use piecrust_protocol::SessionId;
@@ -599,6 +610,13 @@ mod tests {
 
     fn answers(asking: &Asking, now: Duration) -> [bool; 2] {
         [Answer::Approve, Answer::Deny].map(|answer| asking.answer(answer, now).is_some())
+    }
+
+    #[test]
+    fn cp28_time_of_a_session_is_not_the_one_that_was_kept() {
+        assert_eq!(utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc(1_709_210_096), "2024-02-29T12:34:56Z");
+        assert_eq!(utc(u64::MAX), "1970-01-01T00:00:00Z");
     }
 
     #[test]
