@@ -138,9 +138,12 @@ fn cp11_ui_hides_a_field_of_an_mcp_call() {
 
 /// The window wraps a line without a sign that it goes on. What comes next would begin where a
 /// member begins.
+///
+/// All of them are members of one argument: a window for each took 44 seconds in CI. Members of
+/// the same name begin at the same column.
 #[test]
 fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
-    let long = |sign: &str| format!(r#"{{"cmd":"x","note":"{}","dry":true}}"#, sign.repeat(400));
+    let long = |sign: &str| format!(r#""note":"{}""#, sign.repeat(400));
     // It breaks at the hyphen, and then looks like `"dry_run":true,`.
     let forged = "\u{2010}\u{2ba}\u{1d68d}\u{1d69b}\u{1d6a2}\u{2cd}\u{1d69b}\u{1d69e}\u{1d697}\u{2ba}\
                   \u{a789}\u{1d69d}\u{1d69b}\u{1d69e}\u{1d68e}\u{fe50}";
@@ -164,48 +167,45 @@ fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
     .map(long)
     .to_vec();
     let forged = format!("{}{forged}", "я".repeat(38));
-    all.push(format!(
-        r#"{{"cmd":"x","note":"{forged}","dry_run":false}}"#
-    ));
+    all.push(format!(r#""note":"{forged}""#));
     // Letters that are nearly five columns wide, and behind them a place to break.
     for count in 1..=7 {
         let wide = "\u{102a}".repeat(count);
         all.push(format!(
-            "{{\"cmd\":\"x\",\"note\":\"{wide} \u{2ba}dry_run\u{2ba}\u{a789}true\u{fe50}\",\"dry_run\":false}}"
+            "\"note\":\"{wide} \u{2ba}dry_run\u{2ba}\u{a789}true\u{fe50}\""
         ));
     }
-    all.push(format!(r#"{{"{}":{number},"dry":true}}"#, "k".repeat(36)));
-    let below = r#"{"a":"#.repeat(8);
-    let deep = format!(r#"{below}{{"{}":{number}}}"#, "k".repeat(22));
+    all.push(format!(r#""{}":{number}"#, "k".repeat(36)));
+    let below = r#""a":{"#.repeat(8);
+    let deep = format!(r#"{below}"{}":{number}"#, "k".repeat(22));
     all.push(deep + &"}".repeat(8));
+    let arguments = format!(r#"{{{},"dry":true}}"#, all.join(","));
     let mut wrapped = Vec::new();
-    for arguments in all {
-        for size in [USUAL, SMALL] {
-            let [.., mut call] = questions();
-            if let What::McpCall { arguments: all, .. } = &mut call.what {
-                all.clone_from(&arguments);
-            }
-            let mut ui = Ui::new(size);
-            ui.asks(&call);
-            let elements = ui.window.elements().into_iter();
-            let elements = elements.filter(|element| !element.exiting);
-            let mut texts = elements.filter_map(|element| Some((element.text?, element.rect[3])));
-            assert!(texts.any(|(text, _)| text == "인수"));
-            let mut rows = texts.take_while(|(text, _)| *text != call.warnings[0]);
-            let (first, height) = rows.next().unwrap();
-            assert_eq!(first, "{");
-            let mut value = first;
-            for (text, of_this) in rows {
-                // A sign of another font makes its row a point higher. A second row is as high again.
-                if of_this > 1.5 * height {
-                    wrapped.push(format!("{size:?}: {text}"));
-                }
-                if !["", "↳"].contains(&text.trim()) {
-                    value += &text;
-                }
-            }
-            assert_eq!(value, arguments);
+    for size in [USUAL, SMALL] {
+        let [.., mut call] = questions();
+        if let What::McpCall { arguments: all, .. } = &mut call.what {
+            all.clone_from(&arguments);
         }
+        let mut ui = Ui::new(size);
+        ui.asks(&call);
+        let elements = ui.window.elements().into_iter();
+        let elements = elements.filter(|element| !element.exiting);
+        let mut texts = elements.filter_map(|element| Some((element.text?, element.rect[3])));
+        assert!(texts.any(|(text, _)| text == "인수"));
+        let mut rows = texts.take_while(|(text, _)| *text != call.warnings[0]);
+        let (first, height) = rows.next().unwrap();
+        assert_eq!(first, "{");
+        let mut value = first;
+        for (text, of_this) in rows {
+            // A sign of another font makes its row a point higher. A second row is as high again.
+            if of_this > 1.5 * height {
+                wrapped.push(format!("{size:?}: {text}"));
+            }
+            if !["", "↳"].contains(&text.trim()) {
+                value += &text;
+            }
+        }
+        assert_eq!(value, arguments);
     }
     assert!(wrapped.is_empty(), "{wrapped:#?}");
 }
