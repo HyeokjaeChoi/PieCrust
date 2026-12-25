@@ -267,6 +267,31 @@ impl Chat {
         voice.map(Dictation::stop).is_some()
     }
 
+    /// A card takes the keys: a recording ends, and its words still come.
+    pub(crate) fn cut_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cut();
+        }
+    }
+
+    /// The conversation is out of sight: a recording is thrown away. Returns whether there was
+    /// one.
+    pub(crate) fn cover_dictation(&mut self) -> bool {
+        self.voice.as_mut().is_some_and(Dictation::cover)
+    }
+
+    /// Dictated words have just come, and an Enter would send them unread.
+    pub(super) fn holds_enter(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::holds_enter)
+    }
+
+    /// The dictated words are on the screen.
+    pub(crate) fn words_seen(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.seen();
+        }
+    }
+
     /// Throws away what is under way. Returns whether there was something.
     pub(crate) fn drop_dictation(&mut self) -> bool {
         let voice = self.voice.as_mut().filter(|voice| voice.is_live());

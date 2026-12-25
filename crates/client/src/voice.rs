@@ -2,7 +2,8 @@
 //!
 //! A UI holds one [`Dictation`]. It asks [`Dictation::poll`] a few times a second while
 //! [`Dictation::is_live`], puts what comes back at the cursor, and shows [`Dictation::status`].
-//! Nothing is sent. Dropping it ends the recording.
+//! Nothing is sent, and no Enter sends the words before [`Dictation::holds_enter`] allows it.
+//! Dropping it ends the recording, and waits a moment for what it started.
 //!
 //! The sound stays on this computer and never reaches a session process or a sandbox. On macOS a
 //! helper app records and recognises, and only the words come back over a socket in a folder of
@@ -22,6 +23,11 @@ mod work;
 
 /// How long one recording may be.
 const LIMIT: Duration = Duration::from_secs(60);
+/// No key puts words into the input, so for this long after they are on the screen an Enter does
+/// not send them: the hold of the approvals.
+const HOLD: Duration = Duration::from_secs(1);
+/// How long leaving waits for what a recording started to end.
+const LEAVING: Duration = Duration::from_secs(1);
 /// Characters of one dictation that go into the input box.
 const MAX_WORDS: usize = 4000;
 /// Characters of what was heard so far that the status shows. Hangul takes two columns each, so
@@ -120,10 +126,12 @@ struct Live {
     stop: SyncSender<()>,
     heard: Receiver<Heard>,
     phase: Phase,
+    /// It ends without a key of the user, and the line says so with the words.
+    by_itself: bool,
 }
 
 enum Phase {
-    Opening,
+    Opening(Instant),
     Listening { since: Instant, partial: String },
     Writing,
     Installing,
@@ -139,6 +147,19 @@ pub struct Dictation {
     note: Option<String>,
     no_model: bool,
     limit: Duration,
+    /// Words have come that may not have been read. `None` inside: not on the screen yet.
+    held: Option<Option<Instant>>,
+    /// Every thread that works has a sender, so that leaving can wait until none does.
+    working: (Option<SyncSender<()>>, Receiver<()>),
+}
+
+impl Drop for Dictation {
+    /// The recorder, whisper and the recording go with the UI.
+    fn drop(&mut self) {
+        (self.live, self.working.0) = (None, None);
+        // Nothing is ever sent: this returns when the last thread has ended.
+        self.working.1.recv_timeout(LEAVING).ok();
+    }
 }
 
 impl Dictation {
@@ -152,6 +173,7 @@ impl Dictation {
     }
 
     fn of(engine: Result<Engine, String>, folder: &Path) -> Self {
+        let (works, ended) = sync_channel(0);
         Self {
             engine,
             folder: folder.to_owned(),
@@ -159,6 +181,8 @@ impl Dictation {
             note: None,
             no_model: false,
             limit: LIMIT,
+            held: None,
+            working: (Some(works), ended),
         }
     }
 
@@ -182,10 +206,33 @@ impl Dictation {
                     live.phase = Phase::Writing;
                 }
                 // Nothing was heard yet.
-                Phase::Opening => self.live = None,
+                Phase::Opening(_) => self.live = None,
                 Phase::Writing | Phase::Installing => {}
             }
         }
+    }
+
+    /// Something takes the keys, as an approval card does: a recording ends with what it has, by
+    /// itself, and words that are there count as not seen.
+    pub fn cut(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.by_itself |= matches!(live.phase, Phase::Listening { .. });
+        }
+        self.stop();
+        if let Some(seen) = &mut self.held {
+            *seen = None;
+        }
+    }
+
+    /// The input goes out of sight: a recording is thrown away, and the line says so. Returns
+    /// whether there was one.
+    pub fn cover(&mut self) -> bool {
+        let recording = self.is_recording();
+        if recording {
+            self.cancel();
+            self.note = Some("대화가 가려져 받아쓰기를 버렸습니다".into());
+        }
+        recording
     }
 
     /// Throws the recording away. Also puts away what went wrong.
@@ -193,6 +240,25 @@ impl Dictation {
         self.live = None;
         self.note = None;
         self.no_model = false;
+        self.held = None;
+    }
+
+    /// Words have just come, and an Enter would send them unread.
+    pub fn holds_enter(&self) -> bool {
+        let fresh = |seen: Option<Instant>| seen.is_none_or(|since| since.elapsed() < HOLD);
+        self.held.is_some_and(fresh)
+    }
+
+    /// The user has taken the words out again: there is nothing unread.
+    pub fn taken_back(&mut self) {
+        (self.held, self.note) = (None, None);
+    }
+
+    /// The words are on the screen: the hold counts from now.
+    pub fn seen(&mut self) {
+        if let Some(seen @ None) = &mut self.held {
+            *seen = Some(Instant::now());
+        }
     }
 
     /// Lets macOS fetch its speech model. Only on the user's own wish.
@@ -223,7 +289,7 @@ impl Dictation {
             return self.note.clone();
         };
         Some(match &live.phase {
-            Phase::Opening => "마이크를 켜는 중".to_owned(),
+            Phase::Opening(_) => "마이크를 켜는 중".to_owned(),
             Phase::Listening { since, partial } => {
                 let seconds = since.elapsed().as_secs().min(self.limit.as_secs());
                 let limit = self.limit.as_secs();
@@ -246,9 +312,27 @@ impl Dictation {
     pub fn poll(&mut self) -> Option<String> {
         loop {
             let live = self.live.as_mut()?;
+            // The thread behind this holds the limit too. The line says that the words are made.
+            if let Phase::Listening { since, .. } = live.phase
+                && since.elapsed() >= self.limit
+            {
+                live.by_itself = true;
+                // A thread that has gone on by itself does not need it.
+                live.stop.try_send(()).ok();
+                live.phase = Phase::Writing;
+            }
             let heard = match live.heard.try_recv() {
                 Ok(heard) => heard,
-                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Empty) => {
+                    // A helper that calls and says nothing would be waited for without an end.
+                    if let Phase::Opening(since) = live.phase
+                        && since.elapsed() >= self.limit
+                    {
+                        self.live = None;
+                        self.note = Some("마이크가 켜지지 않습니다. 다시 켜 보세요".into());
+                    }
+                    return None;
+                }
                 Err(TryRecvError::Disconnected) => Heard::Failed("음성 입력이 끊겼습니다".into()),
             };
             match heard {
@@ -264,11 +348,18 @@ impl Dictation {
                     }
                 }
                 Heard::Text(words) => {
+                    // Words that come while it still listens ended it too.
+                    let by_itself = live.by_itself || matches!(live.phase, Phase::Listening { .. });
                     self.live = None;
                     let words = clean(&words);
                     if words.is_empty() {
                         self.note = Some("알아들은 말이 없습니다".into());
                         return None;
+                    }
+                    self.held = Some(None);
+                    if by_itself {
+                        self.note =
+                            Some("받아쓰기가 저절로 끝났습니다. 글을 읽고 Enter로 보내세요".into());
                     }
                     return Some(words);
                 }
@@ -301,13 +392,22 @@ impl Dictation {
         let (stop, stops) = sync_channel(1);
         let (says, heard) = sync_channel(64);
         let (folder, limit) = (self.folder.clone(), self.limit);
-        thread::spawn(move || work::work(engine, &folder, install, limit, &stops, &says));
+        let working = self.working.0.clone();
+        thread::spawn(move || {
+            let _working = working;
+            work::work(engine, &folder, install, limit, &stops, &says);
+        });
         let phase = if install {
             Phase::Installing
         } else {
-            Phase::Opening
+            Phase::Opening(Instant::now())
         };
-        self.live = Some(Live { stop, heard, phase });
+        self.live = Some(Live {
+            stop,
+            heard,
+            phase,
+            by_itself: false,
+        });
     }
 }
 

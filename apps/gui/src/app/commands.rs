@@ -80,8 +80,11 @@ const COMMANDS: &[Entry] = &[
     Entry {
         names: ["받아쓰기", "dictate"],
         does: |app, tx| {
-            app.chat.dictate();
-            chat::focus(tx);
+            // Behind a page nothing would say that the microphone is on.
+            if !app.is_covered() {
+                app.chat.dictate();
+                chat::focus(tx);
+            }
         },
     },
     Entry {

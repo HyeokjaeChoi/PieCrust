@@ -238,16 +238,24 @@ impl App {
             });
         }
         changed |= self.beside.follow();
-        // The card takes the keys, so a recording ends with what it has.
-        if self.approval.is_open() {
-            self.chat.stop_dictating();
+        // Behind a page or a dialog nothing would say that the microphone is on.
+        if self.is_covered() {
+            changed |= self.chat.cover_dictation();
         }
         changed |= panels::tick(self, now, tx);
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
         }
-        self.chat.tick(now, tx) || changed
+        changed |= self.chat.tick(now, tx);
+        // The card takes the keys, so a recording ends with what it has. Words under it are
+        // not seen.
+        if self.approval.is_open() {
+            self.chat.cut_dictation();
+        } else {
+            self.chat.words_seen();
+        }
+        changed
     }
 
     /// The pages show what the desk knows.
@@ -965,6 +973,11 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// Whether a page or a dialog lies over the conversation.
+    fn is_covered(&self) -> bool {
+        self.dialog.is_some() || self.layout.hides_conversation()
     }
 
     /// What a shortcut does. Unlike the same after a `/`, it leaves what is written alone.

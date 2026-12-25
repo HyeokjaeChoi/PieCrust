@@ -379,6 +379,10 @@ impl App {
     /// The last frame has reached the terminal.
     pub(crate) fn written(&mut self) {
         self.approval.written();
+        // Not under a card, which is all that is there.
+        if !self.approval.is_open() {
+            self.chat.words_seen();
+        }
     }
 
     /// Whether the terminal has to be told that an approval waits now, or none.
@@ -419,11 +423,11 @@ impl App {
         }
         self.changed |= self.approval.tick(now);
         if self.page != Page::Chat {
-            self.chat.drop_dictation();
+            self.chat.cover_dictation();
         }
         // The card takes the keys, so a recording ends with what it has.
         if self.approval.is_open() {
-            self.chat.stop_dictating();
+            self.chat.cut_dictation();
         }
         self.changed |= self.chat.hear();
     }
@@ -754,7 +758,10 @@ impl App {
             return;
         }
         if keys::INTERRUPT.is(key) {
-            if busy {
+            // A recording goes first, and the run goes on.
+            if self.page == Page::Chat && !asked && self.chat.dictation_key(key, busy) {
+                self.changed = true;
+            } else if busy {
                 self.stop();
             } else if self.page == Page::Chat && !asked && self.chat.close_find() {
                 self.changed = true;
