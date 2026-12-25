@@ -127,9 +127,7 @@ impl Session {
         let keep = Arc::new(move |kept: &Kept| {
             let (works, tried) = &mut *keeps.lock().unwrap();
             *tried = Some(kept.clone());
-            works
-                .then_some(())
-                .ok_or(io::ErrorKind::StorageFull.into())
+            works.then_some(()).ok_or(io::ErrorKind::StorageFull.into())
         });
         let (spending, news) = Spending::new(ledger, keep);
         Self {
