@@ -1,19 +1,25 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use piecrust_client::attach::{Attachment, Folders, Picked, Tray, listed, pick, written};
+use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
-use piecrust_client::{Command, State};
-use piecrust_core::{Event, Item, ItemId, PromptAnswer, Session, Text, Turn, step};
+use piecrust_client::voice::Dictation;
+use piecrust_client::{Ask, Command, Naming, State, StatusPart};
+use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL, step};
 
 use super::call::{Part, parts};
 use super::find::Find;
 use super::harness::Menus;
 use crate::shared::kit::theme::FEW_STEPS;
-use crate::shared::kit::{TextEdit, Tx, starts};
+use crate::shared::kit::{ClipboardContent, Picture, Pictures, TextEdit, Tx, Waker, starts};
 use crate::shared::{Own, Request, Seat};
 
 /// A prompt longer than this many bytes starts folded.
 pub(super) const LONG_PROMPT: usize = 8 * 1024;
+/// Seconds after which voice input is asked again.
+const HEARD_AGAIN: f64 = 0.2;
 
 /// What an unfolded item needs beside its text.
 #[derive(Clone)]
@@ -33,19 +39,14 @@ struct Work {
     done: bool,
 }
 
-/// A prompt that the harness has not repeated yet.
-pub(super) struct Sent {
-    pub(super) text: Text,
-    /// Nothing until the harness answers, then whether it waits for the run before it.
-    waits: Option<bool>,
-}
-
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(crate) seat: Seat,
     /// Said above the input until the user closes it or goes on.
     pub(crate) told: Option<Text>,
     pub(super) workspace: Text,
+    /// The same as it is named on the disk, for the files that are attached. Empty before.
+    folder: Folders,
     pub(super) session: Session,
     /// The items that `session` still has, oldest first. They give a row its item.
     pub(super) items: VecDeque<ItemId>,
@@ -58,8 +59,6 @@ pub(crate) struct Chat {
     works: VecDeque<Work>,
     /// Work that is over and still shows its steps, by its first one.
     shown: BTreeSet<ItemId>,
-    /// Oldest first.
-    sent: VecDeque<Sent>,
     /// The end of the conversation is out of sight.
     pub(super) behind: bool,
     pub(super) draft: TextEdit,
@@ -72,8 +71,32 @@ pub(crate) struct Chat {
     pub(crate) menus: Menus,
     /// What the window does itself when it is written behind a `/`.
     own: Rc<[Own]>,
+    /// What the line under the input shows of the session, as the user chose it.
+    pub(crate) status: BTreeSet<StatusPart>,
     slash: slash::Menu,
+    /// The files behind an `@`.
+    pub(super) naming: Naming,
+    /// The question that Enter in the composer answers. Not one that came while something else was
+    /// being written: that is still a message of its own.
+    answers: Option<String>,
+    /// How wide the row below the input was drawn.
+    pub(super) row: f32,
+    /// The files that go with the next prompt.
+    pub(super) tray: Tray,
+    /// Beside the files of the tray, the small picture of each that is an image.
+    pub(super) pictures: Vec<Option<Picture>>,
+    /// `None` without a window: then no picture is made.
+    decoder: Option<Rc<Pictures>>,
+    /// Voice input. `None` in a window that was given none.
+    pub(super) voice: Option<Dictation>,
+    /// The dictated words are to be sent: the conversation by voice.
+    sends: bool,
+    /// The pictures of the prompts that this window sent with files, by what was written.
+    sent_pictures: Vec<(String, Vec<Option<Picture>>)>,
 }
+
+/// Prompts whose pictures are kept.
+const KEPT_PICTURES: usize = 8;
 
 impl Chat {
     pub(crate) fn new(own: Rc<[Own]>) -> Self {
@@ -83,18 +106,119 @@ impl Chat {
         }
     }
 
+    /// The window's own commands, with the shortcuts that they have now.
+    pub(crate) fn commands(&mut self, own: Rc<[Own]>) {
+        self.own = own;
+    }
+
     /// Another session is shown. The input stays.
-    pub(crate) fn attach(&mut self, workspace: Text, session: Session) {
+    pub(crate) fn attach(&mut self, workspace: Text, folder: Folders, session: Session) {
+        // What was said belongs to where it was said.
+        self.drop_dictation();
+        if let Some(voice) = &mut self.voice {
+            voice.reset(&session);
+        }
+        // Files were judged by the folder they were picked for, and another one does not get them
+        // unasked. Without a folder there is no other one yet: a session of another build.
+        let other = !folder.workspace.as_os_str().is_empty() && folder != self.folder;
+        let left = other.then(|| self.tray.leave()).flatten();
+        let folder = if other {
+            folder
+        } else {
+            std::mem::take(&mut self.folder)
+        };
         *self = Self {
+            voice: self.voice.take(),
             seat: self.seat,
             workspace,
+            folder,
             session,
             attached: self.attached.wrapping_add(1),
             draft: std::mem::take(&mut self.draft),
             own: self.own.clone(),
+            status: std::mem::take(&mut self.status),
+            // It is told only when it changes.
+            row: self.row,
+            // What was about to be sent stays with the input.
+            tray: std::mem::take(&mut self.tray),
+            pictures: std::mem::take(&mut self.pictures),
+            decoder: self.decoder.clone(),
             ..Self::default()
         };
         self.follow();
+        if let Some(why) = left {
+            self.pictures.clear();
+            self.tell(Text::new(&why));
+        }
+    }
+
+    /// The window is there, and wakes when a picture is ready.
+    pub(crate) fn decodes(&mut self, waker: Waker) {
+        self.decoder = Some(Rc::new(Pictures::new(waker)));
+    }
+
+    /// Files that the user picked, dropped or pasted. Text of the workspace becomes its path.
+    pub(crate) fn attach_paths(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            match pick(path, &self.folder) {
+                Ok(Picked::Mention(file)) => self.mention(&file),
+                Ok(Picked::File(file)) => self.attach_file(file),
+                Err(why) => self.tell(Text::new(&why)),
+            }
+        }
+    }
+
+    pub(crate) fn attach_file(&mut self, file: Attachment) {
+        if let Err(why) = self.tray.add(file) {
+            self.tell(Text::new(&why));
+        }
+        self.look_at_tray();
+    }
+
+    /// An image or files are attached, and words go into the input.
+    pub(super) fn pasted(&mut self, content: &ClipboardContent) {
+        if !content.files().is_empty() {
+            self.attach_paths(content.files());
+        } else if let Some(image) = content.image() {
+            let name = "붙여넣은 그림.png".to_owned();
+            self.attach_file(Attachment::new(name, image.png().to_vec()));
+        } else if !content.text().is_empty() {
+            self.draft.insert(content.text());
+        }
+    }
+
+    pub(super) fn allow(&mut self, at: usize) {
+        self.tray.allow(at);
+    }
+
+    pub(super) fn detach(&mut self, at: usize) {
+        self.tray.remove(at);
+        self.look_at_tray();
+    }
+
+    /// The files of the tray changed. The same bytes are decoded once, as long as a picture of
+    /// them is held.
+    fn look_at_tray(&mut self) {
+        let decoder = self.decoder.as_deref();
+        let picture = |file: &Attachment| decoder?.of(&file.bytes);
+        self.pictures = self.tray.files().iter().map(picture).collect();
+    }
+
+    /// The pictures that go with a prompt of the conversation, as far as this window sent it.
+    pub(super) fn pictures_of(&self, prompt: &str) -> &[Option<Picture>] {
+        if listed(prompt).next().is_none() {
+            return &[];
+        }
+        let mut sent = self.sent_pictures.iter().rev();
+        let found = sent.find(|(text, _)| text == written(prompt));
+        found.map_or(&[], |(_, pictures)| pictures)
+    }
+
+    /// The session did not take a prompt. It and its files are in the input again.
+    pub(crate) fn refused(&mut self, prompt: &str) {
+        self.returned(prompt);
+        self.tray.returned();
+        self.look_at_tray();
     }
 
     pub(crate) fn session(&self) -> &Session {
@@ -118,11 +242,147 @@ impl Chat {
     pub(crate) fn returned(&mut self, prompt: &str) {
         // A new `TextEdit` would lose the keyboard.
         self.draft.finish_composition();
+        // Behind a `!` command the words would run as part of it.
+        if self.draft.text.starts_with('!') && !prompt.starts_with('!') {
+            self.draft.set_caret(0);
+            self.draft.insert(&format!("{prompt}\n"));
+            return;
+        }
         self.draft.set_caret(self.draft.text.len());
         if !self.draft.text.is_empty() {
             self.draft.insert("\n");
         }
         self.draft.insert(prompt);
+    }
+
+    pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
+        self.voice = voice;
+    }
+
+    /// Starts to listen, or ends and keeps what was said.
+    pub(crate) fn dictate(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.toggle();
+        }
+    }
+
+    /// Turns the conversation by voice on or off.
+    pub(crate) fn converse(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.converse(&self.session);
+        }
+    }
+
+    pub(crate) fn is_conversing(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_conversing)
+    }
+
+    pub(crate) fn is_reading(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_reading)
+    }
+
+    /// Reads on in the answer. Returns whether the screen changes with it.
+    pub(crate) fn read_aloud(&mut self, waits: bool) -> bool {
+        let voice = self.voice.as_mut();
+        voice.is_some_and(|voice| voice.follow(&self.session, waits))
+    }
+
+    /// Returns whether it was reading.
+    pub(crate) fn hush(&mut self) -> bool {
+        self.voice.as_mut().is_some_and(Dictation::hush)
+    }
+
+    /// What the words that were just dictated send. Nothing answers a question by voice, and
+    /// nothing is sent past a card or without a session.
+    pub(crate) fn send_heard(&mut self, card: bool) -> Option<Request> {
+        if !std::mem::take(&mut self.sends) {
+            return None;
+        }
+        let away = self.seat.opening || self.seat.state != State::Attached;
+        if card || away || self.session.question().is_some() {
+            if let Some(voice) = &mut self.voice {
+                voice.kept_back();
+            }
+            return None;
+        }
+        self.submit(false)
+    }
+
+    /// Ends a recording, whose words still come. Returns whether there was one.
+    pub(crate) fn stop_dictating(&mut self) -> bool {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_recording());
+        voice.map(Dictation::stop).is_some()
+    }
+
+    /// A card takes the keys: a recording ends, and its words still come.
+    pub(crate) fn cut_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cut();
+        }
+    }
+
+    /// The conversation is out of sight: a recording is thrown away. Returns whether there was
+    /// one.
+    pub(crate) fn cover_dictation(&mut self) -> bool {
+        self.voice.as_mut().is_some_and(Dictation::cover)
+    }
+
+    /// Dictated words have just come, and an Enter would send them unread.
+    pub(super) fn holds_enter(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::holds_enter)
+    }
+
+    /// The dictated words are on the screen.
+    pub(crate) fn words_seen(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.seen();
+        }
+    }
+
+    /// Throws away what is under way. Returns whether there was something.
+    pub(crate) fn drop_dictation(&mut self) -> bool {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_live());
+        voice.map(Dictation::cancel).is_some()
+    }
+
+    /// Puts away what voice input said went wrong.
+    pub(super) fn close_voice_note(&mut self) {
+        if let Some(voice) = self.voice.as_mut().filter(|voice| !voice.is_live()) {
+            voice.cancel();
+        }
+    }
+
+    /// Only on the user's own wish: macOS fetches its speech model.
+    pub(super) fn get_voice_model(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.install();
+        }
+    }
+
+    /// Takes in what voice input heard. Returns whether the screen changes with it.
+    fn hear(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(voice) = &mut self.voice else {
+            return false;
+        };
+        let before = voice.status();
+        let words = voice.poll();
+        if voice.is_live() {
+            tx.wake_at(now + HEARD_AGAIN);
+        }
+        let changed = words.is_some() || voice.status() != before;
+        if let Some(words) = words {
+            if voice.sends_now() {
+                // Only what was said alone, and never a command.
+                let alone = self.draft.text.is_empty() && !self.draft.is_composing();
+                self.sends = alone && !words.starts_with(['/', '!']);
+                if !self.sends {
+                    voice.kept_back();
+                }
+            }
+            // At the caret. What sends it comes after. The input can take it back in one step.
+            self.mention(&words);
+        }
+        changed
     }
 
     /// The words for a file, at the caret and apart from the words around it. What is selected
@@ -148,7 +408,9 @@ impl Chat {
             Item::User(text) => Some(text.as_str()),
             _ => None,
         });
-        first?.lines().find(|line| !line.trim().is_empty())
+        let first = written(first?);
+        let line = first.lines().find(|line| !line.trim().is_empty());
+        Some(line.unwrap_or("첨부 파일"))
     }
 
     #[cfg(test)]
@@ -174,49 +436,16 @@ impl Chat {
 
     /// The effects belong to the session process, which carried them out.
     pub(crate) fn apply(&mut self, event: Event) {
-        self.follow_prompts(&event);
+        let back = self.session.queue().returned_by(&event);
         step(&mut self.session, event);
-        if matches!(self.session.turn(), Turn::Idle | Turn::Ended) {
-            self.sent.clear();
+        for message in &back {
+            self.returned(message);
         }
+        if !back.is_empty() {
+            self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
+        }
+        self.follow_question();
         self.follow();
-    }
-
-    /// The transcript has a prompt only once the harness repeats it, which can take a whole run.
-    fn follow_prompts(&mut self, event: &Event) {
-        match event {
-            Event::Submit(text) if !matches!(self.session.turn(), Turn::Stopping | Turn::Ended) => {
-                self.sent.push_back(Sent {
-                    text: Text::new(text),
-                    waits: None,
-                });
-            }
-            // The answers come in the order of the prompts.
-            Event::PromptAnswered(answer) => {
-                let asked = self.sent.iter().position(|sent| sent.waits.is_none());
-                let Some(asked) = asked else { return };
-                match answer {
-                    PromptAnswer::Started | PromptAnswer::Queued => {
-                        if let Some(sent) = self.sent.get_mut(asked) {
-                            sent.waits = Some(*answer == PromptAnswer::Queued);
-                        }
-                    }
-                    PromptAnswer::Handled | PromptAnswer::Refused(_) => {
-                        self.sent.remove(asked);
-                    }
-                }
-            }
-            Event::UserMessage(_) => {
-                self.sent.pop_front();
-            }
-            _ => {}
-        }
-    }
-
-    /// The prompts that wait for the end of this run.
-    pub(super) fn waiting(&self) -> impl Iterator<Item = &Text> {
-        let waiting = self.sent.iter().filter(|sent| sent.waits == Some(true));
-        waiting.map(|sent| &sent.text)
     }
 
     /// Costs what is new, not what is there.
@@ -233,6 +462,14 @@ impl Chat {
         let new = transcript.iter().rev().map(|(id, _)| id);
         let new: Vec<ItemId> = new.take_while(|id| Some(*id) > last).collect();
         self.items.extend(new.iter().rev());
+        // The user wants to see what their own command says.
+        for &id in &new {
+            if let Some(item) = transcript.get(id)
+                && is_shell(item)
+            {
+                self.unfolded.insert(id, unfold(item));
+            }
+        }
         self.follow_work(&new);
         let transcript = self.session.transcript();
         for (id, unfolded) in &mut self.unfolded {
@@ -352,6 +589,7 @@ impl Chat {
     /// Keeps the seconds of a turn. Returns whether they changed, and wakes the window only while
     /// a turn runs.
     pub(crate) fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let heard = self.hear(now, tx);
         self.slash.follow(&self.draft.text);
         let before = self.seconds;
         if !self.goes_on() {
@@ -370,12 +608,75 @@ impl Chat {
             #[expect(clippy::cast_precision_loss, reason = "seconds of one turn")]
             tx.wake_at(since + (seconds + 1) as f64);
         }
-        before != self.seconds
+        before != self.seconds || heard
     }
 
     /// As it is on the screen, with the syllable that is being composed.
     fn written(&self) -> String {
         self.draft.display().0
+    }
+
+    /// Call it with each frame: nobody is told of a syllable that is being composed.
+    pub(crate) fn asks(&mut self) -> Option<Ask> {
+        self.follow_question();
+        self.follow_naming();
+        self.naming.ask()
+    }
+
+    fn follow_question(&mut self) {
+        let asked = self.session.question().map(|asked| &asked.id);
+        // Also what the input method composes counts as written, and what is being dictated.
+        let dictating = self.voice.as_ref().is_some_and(Dictation::is_recording);
+        if asked.is_some() && !dictating && self.draft.display().0.is_empty() {
+            self.answers = asked.cloned();
+        }
+    }
+
+    /// The question, if Enter answers it.
+    pub(super) fn answers(&self) -> Option<&Asked> {
+        let asked = self.session.question();
+        asked.filter(|asked| self.answers.as_ref() == Some(&asked.id))
+    }
+
+    pub(crate) fn is_written(&self, words: &str) -> bool {
+        self.draft.text == words
+    }
+
+    /// The words of the input went as an answer. The files stay.
+    pub(crate) fn answered(&mut self) {
+        self.draft.clear();
+        self.note = None;
+    }
+
+    pub(super) fn follow_naming(&mut self) {
+        let (written, composed) = self.draft.display();
+        let caret = match composed {
+            Some((_, end)) => end,
+            None if self.draft.anchor == self.draft.focus => self.draft.focus,
+            None => 0,
+        };
+        self.naming.follow(written.get(..caret).unwrap_or_default())
+    }
+
+    /// Whether the files that it asked for have not come.
+    pub(crate) fn waits_for_files(&self) -> bool {
+        self.naming.waits()
+    }
+
+    pub(crate) fn files_arrived(&mut self, files: Result<Files, Text>) {
+        self.naming.arrived(files);
+    }
+
+    /// Writes the file in place of the `@` and what is typed behind it. Returns whether there was
+    /// one.
+    pub(super) fn name(&mut self, at: usize) -> bool {
+        let Some((from, file)) = self.naming.take(at) else {
+            return false;
+        };
+        self.draft.finish_composition();
+        self.draft.set_selection(from, self.draft.focus);
+        self.draft.insert(&file);
+        true
     }
 
     /// The commands that fit what is written, and the one that Enter takes. Nothing while there
@@ -426,7 +727,13 @@ impl Chat {
     }
 
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
-    pub(super) fn submit(&mut self) -> Option<Request> {
+    /// With `steers` a run that goes on gets it before its next step.
+    pub(super) fn submit(&mut self, steers: bool) -> Option<Request> {
+        if let Some(command) = self.draft.text.strip_prefix('!') {
+            let command = command.trim().to_owned();
+            self.note = self.no_shell(&command);
+            return (self.note.is_none()).then_some(Request::Send(Command::Shell(command)));
+        }
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
@@ -445,11 +752,67 @@ impl Chat {
             Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
         let prompt = self.draft.text.as_str();
-        (self.note.is_none() && !prompt.trim().is_empty())
-            .then(|| Request::Send(Command::Submit(prompt.into())))
+        let goes = matches!(self.session.turn(), Turn::Waiting | Turn::Running);
+        let files = !self.tray.files().is_empty();
+        let command = if files {
+            Command::Attach {
+                text: prompt.into(),
+                steers: steers && goes,
+                files: self.tray.uploads(),
+            }
+        } else if steers && goes {
+            Command::Steer(prompt.into())
+        } else {
+            Command::Submit(prompt.into())
+        };
+        if let Some(asked) = self.answers()
+            && !steers
+            && !files
+            && !prompt.trim().is_empty()
+        {
+            let id = asked.id.clone();
+            let answer = Some(prompt.into());
+            return Some(Request::Send(Command::Reply { id, answer }));
+        }
+        if let Some(why) = self.tray.held() {
+            self.told = Some(Text::new(&why));
+            return None;
+        }
+        let something = files || !prompt.trim().is_empty();
+        (self.note.is_none() && something).then_some(Request::Send(command))
+    }
+
+    /// Why a command cannot run now.
+    fn no_shell(&self, command: &str) -> Option<&'static str> {
+        if command.is_empty() {
+            Some("! 뒤에 샌드박스 안에서 실행할 명령을 쓰세요")
+        } else if self.session.shell_runs() {
+            Some("앞의 명령이 아직 실행 중입니다. 중단하거나 기다리세요")
+        } else if !self.session.takes_shell() && self.session.turn() != Turn::Ended {
+            Some("지금은 실행할 수 없습니다. 잠시 뒤에 다시 보내세요")
+        } else if self.session.turn() == Turn::Ended {
+            Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다")
+        } else {
+            None
+        }
+    }
+
+    /// Whether what is written is a command for the sandbox.
+    pub(super) fn writes_shell(&self) -> bool {
+        self.draft.text.starts_with('!')
     }
 
     pub(crate) fn sent(&mut self) {
+        self.close_voice_note();
+        if self.pictures.iter().any(Option::is_some) {
+            let pictures = std::mem::take(&mut self.pictures);
+            self.sent_pictures.push((self.draft.text.clone(), pictures));
+            if self.sent_pictures.len() > KEPT_PICTURES {
+                self.sent_pictures.remove(0);
+            }
+        }
+        self.tray.sent();
+        self.pictures.clear();
         self.draft.clear();
         self.note = None;
     }
@@ -477,7 +840,12 @@ pub(super) struct Fold {
 
 /// What the agent does on the way to an answer.
 fn is_work(item: &Item) -> bool {
-    matches!(item, Item::Tool(_) | Item::Thinking(..))
+    matches!(item, Item::Tool(_) | Item::Thinking(..)) && !is_shell(item)
+}
+
+/// A command that the user ran.
+fn is_shell(item: &Item) -> bool {
+    matches!(item, Item::Tool(tool) if tool.name.as_str() == USER_SHELL)
 }
 
 fn unfold(item: &Item) -> Unfolded {

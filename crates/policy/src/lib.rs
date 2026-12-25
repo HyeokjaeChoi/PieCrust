@@ -3,6 +3,7 @@
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
 
 pub mod approval;
+pub mod cost;
 pub mod display;
 pub mod domain;
 mod file;
@@ -10,10 +11,13 @@ pub mod git;
 pub mod host_command;
 pub mod launch;
 pub mod llm;
+pub mod mcp;
+pub mod memory;
 pub mod path;
 pub mod push;
 pub mod recovery;
 pub mod tls;
 pub mod tunnel;
+pub mod usage;
 
 pub use file::{Policy, PolicyError, Repository};

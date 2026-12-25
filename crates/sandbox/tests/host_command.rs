@@ -272,6 +272,18 @@ fn all_there(alive: &Path, count: usize) -> Tried<(BufReader<File>, String)> {
     Ok((alive, String::from_utf8(lines)?))
 }
 
+/// macOS wakes who waits for the death of a child also when it is only stopped.
+#[test]
+fn cp14_command_that_is_only_stopped_counts_as_ended() -> Tried {
+    let place = Place::new()?;
+    // The time after it is stopped is for the watcher, to take that for something it is not.
+    let script = "(until /bin/ps -o state= -p $$ | grep -q T; do sleep 0.1; done; \
+                  sleep 1; kill -CONT $$) & kill -STOP $$; wait; exit 7";
+    let done = finished(&place.0, BASH, &["-c", script])?;
+    assert_eq!(done.end, End::Exited(7), "{}", text(&done));
+    Ok(())
+}
+
 #[test]
 fn cp08_stopped_command_leaves_a_process_behind() -> Tried {
     let place = Place::new()?;
@@ -408,7 +420,9 @@ fn cp08_command_without_session_process_and_watcher_outlives_the_next_start() ->
         let (running, stop) = start(&place.0, approved("/bin/sh", "/bin/sh", &arguments)?)?;
         Ok((all_there(&alive, LINES)?.0, running, stop))
     };
-    let (mut watched, running, stop) = of(&whole, &format!("{DESCENDANTS} wait"))?;
+    // Only the lost command needs one that ignores the request: each costs the whole GRACE.
+    let heeding = DESCENDANTS.replace("trap '' HUP TERM INT; ", "");
+    let (mut watched, running, stop) = of(&whole, &format!("{heeding} wait"))?;
     let (mut lost, ..) = of(&broken, &without_watcher())?;
     piecrust_sandbox::process_tree::end_leftovers();
     assert_eq!(lost.read_to_end(&mut Vec::new())?, 0);

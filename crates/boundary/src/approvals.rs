@@ -26,11 +26,23 @@
 //! A host command that runs is ended with all its processes when the work is stopped, and when
 //! whoever asked for it is gone. Nothing else ends it: there is no time limit.
 //!
+//! # Calls that the user is not asked about
+//!
+//! A call of a remote MCP tool that the user has named in `allow` comes here too. It goes out
+//! only after its line is in the conversation, and at most [`UNASKED`] of them for each prompt of
+//! the user ([`Approvals::prompted`]). The journal does not have them.
+//!
+//! # While the session only plans
+//!
+//! [`Approvals::plan`] makes this refuse every push, new host, host command and call of a remote MCP
+//! server without asking the user, also a call that it would not ask about, and what waited by
+//! then. What the user approved before goes on.
+//!
 //! # What still gets through
 //!
 //! - Whether a screen kept to [`Question::hold`] cannot be seen from here.
-//! - A push that a client gave up in the last moment before its start still goes out. A push has
-//!   to begin at some moment.
+//! - A push or an MCP call that a client gave up in the last moment before its start still goes
+//!   out. It has to begin at some moment.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Display;
@@ -49,9 +61,12 @@ use piecrust_policy::display::DisplayText;
 use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
 use piecrust_policy::host_command::{self, HostCommand, Refusal, WayOut};
+use piecrust_policy::mcp::{AllowedCall, McpCall};
 use piecrust_policy::push::Outcome;
-use piecrust_policy::recovery;
-use piecrust_proxy::{Client, HeldPush, HostQuestion, Question as Request, Requester};
+use piecrust_policy::recovery::{self, Listed};
+use piecrust_proxy::{
+    CallEnd, Caller, Client, HeldCall, HeldPush, HostQuestion, Question as Request, Requester,
+};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
@@ -64,31 +79,56 @@ use crate::host_command::{Commands, Ended, UNKNOWN};
 use crate::journal::{Journal, OpenError};
 
 use piecrust_protocol::SessionId;
+use piecrust_protocol::approval::command_line;
 pub use piecrust_protocol::approval::{
     Answer, Directory, Ending, Event, Question, RequestId, What,
 };
 use piecrust_protocol::git::{Push, Pushed};
+use piecrust_protocol::jobs::{self, Job, State};
 
 /// Brings the commits of the session into the user's repository, and says whether this one is there
 /// then. It is called before each push is asked about, on a thread of its own: the user can look
 /// at a commit with their own git before they approve it.
 pub type BringOut = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// A call that goes out without a question, before it does.
+#[derive(Debug)]
+pub struct Unasked {
+    /// For the conversation.
+    pub line: String,
+    /// Tell when the conversation has it. The call waits for that, and does not go out if this is
+    /// dropped.
+    pub kept: oneshot::Sender<()>,
+}
+
+/// How many MCP calls go out without a question after each prompt of the user.
+const UNASKED: usize = 100;
+
 /// How long a question waits for an answer. git waits as long, and connections to a host give
 /// up earlier, but the answer still serves the next one.
 pub const WAIT: Duration = Duration::from_secs(30 * 60);
 
+/// Characters of the arguments in the line about a call that is not asked about.
+const SHOWN_ARGUMENTS: usize = 200;
 /// Events that wait for one UI. There are a few for each answer of a person.
 const UI_QUEUE: usize = 64;
+/// Host commands that the panel shows.
+const COMMANDS: usize = 20;
 /// The longest pause between two tries whether the journal can be written again.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 const STOPPED: &str = "the work was stopped before the user approved it";
+const PLANS: &str = "the user switched plan mode on, so there is no push, no new host, no host \
+    command and no call of a remote MCP server. Propose a plan instead";
 const REFUSED: &str = "the user refused it";
 const EXPIRED: &str = "nobody answered in time";
 const NOT_RECORDED: &str = "PieCrust could not record the approval, so nothing was done";
 const QUEUE_FULL: &str = "too many requests wait for the user already";
 const TOO_LARGE: &str = "it is too large to be shown";
+const SPENT: &str = "for each of their prompts the user lets 100 calls go out without a question, \
+                     and there is none left. Tell them what is left to do, and wait for their next \
+                     prompt";
+const NOT_TOLD: &str = "PieCrust could not tell the user of it";
 
 const NOT_CHECKED: &str = "PieCrust는 이 commit의 내용을 확인하지 않았습니다.";
 const UNRELATED: &str =
@@ -103,6 +143,11 @@ const RUNS_CODE: &str = "빌드 도구나 스크립트 실행기입니다. 에�
 const OUTSIDE: &str = "샌드박스 밖에서 당신 계정의 모든 권한으로 실행되고, 출력은 에이전트와 LLM 제공자에게 전달됩니다.";
 const FILES: &str = "워크스페이스의 파일은 에이전트가 썼을 수 있고, 파일 이름이 워크스페이스 밖의 파일로 이어질 수도 있습니다.";
 const ENDS: &str = "시간 제한은 없고, 작업을 중지하면 멈춥니다. 끝나면 남은 프로세스도 끝내지만, 스스로 분리된 프로세스는 남을 수 있습니다.";
+
+const WITH_TOKEN: &str = "이 요청은 당신의 계정으로 서버에 전달되고 되돌릴 수 없습니다.";
+const WITHOUT_TOKEN: &str = "이 요청은 서버에 전달되고 되돌릴 수 없습니다.";
+const ANYONE: &str = "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.";
+const ANSWER: &str = "답은 에이전트와 LLM 제공자에게 전달됩니다.";
 
 /// The approvals of one session. Every clone may do the same.
 #[derive(Debug, Clone)]
@@ -145,7 +190,10 @@ enum Command {
         answer: rules::Answer,
     },
     Abort(oneshot::Sender<()>),
+    Prompted,
+    Plan(bool, oneshot::Sender<()>),
     Pushes(oneshot::Sender<Result<Vec<Push>, String>>),
+    Commands(oneshot::Sender<Result<jobs::Commands, String>>),
 }
 
 impl Approvals {
@@ -157,7 +205,7 @@ impl Approvals {
         journal: &Path,
         policy: Arc<Mutex<Policy>>,
         questions: mpsc::Receiver<Request>,
-        bring_out: BringOut,
+        (bring_out, unasked): (BringOut, mpsc::Sender<Unasked>),
         commands: Commands,
         wait: Duration,
     ) -> Result<(Self, Driver), OpenError> {
@@ -166,7 +214,14 @@ impl Approvals {
             Err(_) => return Err(io::Error::other("the policy is lost").into()),
         };
         let journal = Arc::new(Mutex::new(journal));
-        let hands = Hands::new(session, journal, policy, bring_out, commands, wait);
+        let hands = Hands::new(
+            session,
+            journal,
+            policy,
+            (bring_out, unasked),
+            commands,
+            wait,
+        );
         Ok(drive(state, hands, questions))
     }
 
@@ -206,12 +261,40 @@ impl Approvals {
         drop(is_done.await);
     }
 
+    /// Call it when the user has sent a prompt, before the agent hears of it. Nothing inside can
+    /// make a prompt, so nothing inside can get more calls without a question.
+    pub async fn prompted(&self) {
+        drop(self.commands.send(Command::Prompted).await);
+    }
+
+    /// Whether the session only plans from now on. When this returns with `true`, nothing that
+    /// waited for an answer can start any more, and nothing new is asked.
+    pub async fn plan(&self, plans: bool) {
+        let (done, is_done) = oneshot::channel();
+        // Without a driver nothing starts either.
+        drop(self.commands.send(Command::Plan(plans, done)).await);
+        drop(is_done.await);
+    }
+
     /// The pushes that the user approved in this session, by earlier processes of it too, the
     /// newest first. The journal alone says so, and nothing inside can write in it. `Err` is a
     /// sentence for the user.
     pub async fn pushes(&self) -> Result<Vec<Push>, String> {
+        self.look(Command::Pushes).await
+    }
+
+    /// The same for host commands. How long one ran and what it wrote is known of those that this
+    /// process has started.
+    pub async fn commands(&self) -> Result<jobs::Commands, String> {
+        self.look(Command::Commands).await
+    }
+
+    async fn look<T>(
+        &self,
+        ask: impl FnOnce(oneshot::Sender<Result<T, String>>) -> Command,
+    ) -> Result<T, String> {
         let (tell, told) = oneshot::channel();
-        drop(self.commands.send(Command::Pushes(tell)).await);
+        drop(self.commands.send(ask(tell)).await);
         let over = |_| "세션이 끝났습니다".to_owned();
         told.await.map_err(over)?
     }
@@ -292,6 +375,18 @@ enum Report {
         outcome: Outcome,
         messages: Vec<u8>,
     },
+    Called {
+        id: rules::RequestId,
+        end: CallEnd,
+        result: String,
+    },
+    /// The conversation has the line about a call that is not asked about, or never gets it.
+    Told {
+        number: u64,
+        kept: bool,
+    },
+    /// A call that was not asked about is over, and its caller knows.
+    Over,
     Repair {
         number: u64,
         pause: Duration,
@@ -309,6 +404,13 @@ enum Waiting {
         result: Option<(Outcome, Vec<u8>)>,
     },
     Host(Host, Vec<HostQuestion>),
+    Mcp {
+        /// Until it starts.
+        held: Option<Box<HeldCall<McpCall>>>,
+        caller: Caller,
+        /// Once it has ended, and until that is on the disk.
+        result: Option<(CallEnd, String)>,
+    },
     Command {
         /// Until it starts.
         request: Option<host_command::Request>,
@@ -337,16 +439,25 @@ struct Hands {
     journal: Arc<Mutex<Journal>>,
     policy: Arc<Mutex<Policy>>,
     bring_out: BringOut,
+    /// Where the lines go about calls that are not asked about.
+    unasked: mpsc::Sender<Unasked>,
+    /// How many of them may still go out.
+    left: usize,
     commands: Arc<Commands>,
     wait: Duration,
     /// Pushes and commands that nobody is asked about yet, because their commits are on the way
-    /// out or the program is being looked up. The proxy lets a few in at a time.
+    /// out or the program is being looked up, and calls whose line is on its way into the
+    /// conversation. The proxy lets a few in at a time.
     preparing: BTreeMap<u64, Request>,
+    /// The session only plans.
+    plans: bool,
     /// The number of the last one.
     prepared: u64,
     /// The request that is being submitted in this very step, and whether the user can look at it.
     asking: Option<(Request, bool)>,
     open: BTreeMap<rules::RequestId, Open>,
+    /// The last host commands that were approved.
+    ran: BTreeMap<rules::RequestId, Job>,
     /// With the wait for the UI to leave.
     uis: BTreeMap<UiId, (mpsc::Sender<Event>, AbortHandle)>,
     /// The number of the last repair that was asked for.
@@ -388,18 +499,31 @@ async fn run(
                 Command::Answer { ui, id, unknown, answer } => {
                     rules::Event::Answered { ui, id, unknown, answer }
                 }
+                Command::Prompted => {
+                    hands.left = UNASKED;
+                    continue;
+                }
                 Command::Abort(done) => {
-                    while let Ok(question) = questions.try_recv() {
-                        refuse(question, STOPPED);
-                    }
-                    for (_, question) in std::mem::take(&mut hands.preparing) {
-                        refuse(question, STOPPED);
-                    }
+                    hands.left = 0;
+                    hands.refuse_unasked(&mut questions, STOPPED);
                     let ids: Vec<rules::RequestId> = hands.open.keys().copied().collect();
                     for id in ids {
                         handle(&mut state, &mut hands, rules::Event::AbortRequested(id));
                     }
                     // Nobody may wait for it any more.
+                    done.send(()).ok();
+                    continue;
+                }
+                Command::Plan(plans, done) => {
+                    hands.plans = plans;
+                    if plans {
+                        hands.refuse_unasked(&mut questions, PLANS);
+                        let open = hands.open.iter().filter(|(_, open)| !open.approved);
+                        let ids: Vec<rules::RequestId> = open.map(|(id, _)| *id).collect();
+                        for id in ids {
+                            handle(&mut state, &mut hands, rules::Event::AbortRequested(id));
+                        }
+                    }
                     done.send(()).ok();
                     continue;
                 }
@@ -409,6 +533,12 @@ async fn run(
                     let unknown = state.unknown().keys().copied().collect();
                     let journal = Arc::clone(&hands.journal);
                     spawn_blocking(move || tell.send(pushes(&journal, &unknown)));
+                    continue;
+                }
+                Command::Commands(tell) => {
+                    let unknown = state.unknown().keys().copied().collect();
+                    let (journal, ran) = (Arc::clone(&hands.journal), hands.ran.clone());
+                    spawn_blocking(move || tell.send(commands_in(&journal, &unknown, ran)));
                     continue;
                 }
             },
@@ -455,7 +585,7 @@ impl Hands {
         session: SessionId,
         journal: Arc<Mutex<Journal>>,
         policy: Arc<Mutex<Policy>>,
-        bring_out: BringOut,
+        (bring_out, unasked): (BringOut, mpsc::Sender<Unasked>),
         commands: Commands,
         wait: Duration,
     ) -> Self {
@@ -464,12 +594,16 @@ impl Hands {
             journal,
             policy,
             bring_out,
+            unasked,
+            left: 0,
             commands: Arc::new(commands),
             wait,
             preparing: BTreeMap::new(),
+            plans: false,
             prepared: 0,
             asking: None,
             open: BTreeMap::new(),
+            ran: BTreeMap::new(),
             uis: BTreeMap::new(),
             repair: 0,
             broken: None,
@@ -505,15 +639,48 @@ impl Hands {
         rules::Event::UiAttached(ui)
     }
 
-    /// Looks at what a question is about before anyone is asked. `None` if that takes a while: a
-    /// report of it comes later.
+    /// What nobody has seen yet. A report about one of them finds nothing any more.
+    fn refuse_unasked(&mut self, questions: &mut mpsc::Receiver<Request>, reason: &'static str) {
+        while let Ok(question) = questions.try_recv() {
+            refuse(question, reason);
+        }
+        for (_, question) in std::mem::take(&mut self.preparing) {
+            refuse(question, reason);
+        }
+    }
+
+    /// Looks at what a question is about before anyone is asked. `None` if that takes a while, and
+    /// a report of it comes later, or if nobody is asked.
     fn prepare(&mut self, question: Request) -> Option<rules::Event> {
+        if self.plans {
+            refuse(question, PLANS);
+            return None;
+        }
         self.prepared += 1;
         let number = self.prepared;
         match &question {
             Request::Host(host) => {
                 let action = Action::OpenHost(host.host().clone());
                 return Some(self.submit(question, action, true));
+            }
+            Request::Mcp(held) => {
+                let action = Action::McpCall(held.call().clone());
+                return Some(self.submit(question, action, true));
+            }
+            Request::AllowedMcp(held) => {
+                let Some(left) = self.left.checked_sub(1) else {
+                    refuse(question, SPENT);
+                    return None;
+                };
+                self.left = left;
+                let line = without_question(held.call(), left);
+                let lines = self.unasked.clone();
+                self.tasks.spawn(async move {
+                    let (kept, is_kept) = oneshot::channel();
+                    let told = lines.send(Unasked { line, kept }).await;
+                    let kept = told.is_ok() && is_kept.await.is_ok();
+                    Report::Told { number, kept }
+                });
             }
             Request::Push(held) => {
                 let commit = held.push().new_id().to_string();
@@ -575,8 +742,36 @@ impl Hands {
                     }
                 }
             }
+            Report::Told { number, kept } => {
+                let question = self.preparing.remove(&number)?;
+                let Request::AllowedMcp(held) = question else {
+                    return None;
+                };
+                if kept {
+                    self.send_allowed(*held);
+                } else {
+                    refuse(Request::AllowedMcp(held), NOT_TOLD);
+                }
+                None
+            }
+            Report::Over => None,
+            Report::Called { id, end, result } => {
+                let outcome = match end {
+                    CallEnd::Succeeded => Some(rules::Outcome::Succeeded),
+                    CallEnd::Failed(_) | CallEnd::NotSent(_) => Some(rules::Outcome::Failed),
+                    CallEnd::Unknown => None,
+                };
+                if let Some(Waiting::Mcp { result: kept, .. }) = self.waiting(id) {
+                    *kept = Some((end, result));
+                }
+                Some(rules::Event::ActionFinished { id, outcome })
+            }
             Report::Ran { id, ended } => {
                 let outcome = ended.outcome;
+                if let Some(job) = self.ran.get_mut(&id) {
+                    (job.state, job.until) = (ended.state, Some(seconds()));
+                    job.output.clone_from(&ended.output);
+                }
                 if let Some(Waiting::Command {
                     running, result, ..
                 }) = self.waiting(id)
@@ -628,14 +823,26 @@ impl Hands {
         }
     }
 
+    /// The user has allowed this one by name, and the conversation says that it goes.
+    fn send_allowed(&mut self, held: HeldCall<AllowedCall>) {
+        let caller = held.caller();
+        if caller.is_gone() {
+            return;
+        }
+        self.tasks.spawn(async move {
+            let (_, result) = held.send().await;
+            caller.tell(result);
+            Report::Over
+        });
+    }
+
     fn carry_out(&mut self, effect: Effect, events: &mut VecDeque<rules::Event>) {
         match effect {
             Effect::Respond(reply) => self.respond(reply),
             Effect::StartTimer(id) => {
                 let end = Instant::now() + self.wait;
                 if let Some(open) = self.open.get_mut(&id) {
-                    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-                    open.expires = since.map_or(0, |now| (now + self.wait).as_secs());
+                    open.expires = seconds() + self.wait.as_secs();
                 }
                 self.watch(id, async move {
                     sleep_until(end).await;
@@ -649,12 +856,28 @@ impl Hands {
                 unknown,
                 unanswered,
             } => {
-                let has_it = self.open.get(&id).is_none_or(|open| open.has_it);
+                let open = self.open.get(&id);
+                let has_it = open.is_none_or(|open| open.has_it);
                 let unseen = (!has_it).then(|| NOT_BROUGHT.to_owned());
+                let of_call = match open.map(|open| &open.waiting) {
+                    Some(Waiting::Mcp { held, .. }) => {
+                        let with_token = held.as_ref().is_none_or(|held| held.uses_token());
+                        Some(
+                            if with_token {
+                                WITH_TOKEN
+                            } else {
+                                WITHOUT_TOKEN
+                            }
+                            .to_owned(),
+                        )
+                    }
+                    _ => None,
+                };
+                let first = unseen.into_iter().chain(of_call);
                 let question = Question {
                     id: self.sent(id),
                     what: what(&action),
-                    warnings: unseen.into_iter().chain(warnings(&action)).collect(),
+                    warnings: first.chain(warnings(&action)).collect(),
                     unknown,
                     unanswered: unanswered.map(|settlement| ending(settlement, String::new())),
                     expires: self.open.get(&id).map_or(0, |open| open.expires),
@@ -665,6 +888,21 @@ impl Hands {
             Effect::Withdraw(id) => {
                 if let Some(open) = self.open.get_mut(&id) {
                     open.approved = true;
+                }
+                // It starts when the disk has the intent. A UI asks as soon as it hears of the yes.
+                if let Some(Waiting::Command { .. }) = self.waiting(id) {
+                    let job = Job {
+                        // The journal holds it.
+                        command: Text::default(),
+                        state: State::Running,
+                        since: Some(seconds()),
+                        until: None,
+                        output: Text::default(),
+                    };
+                    self.ran.insert(id, job);
+                    if self.ran.len() > COMMANDS {
+                        self.ran.pop_first();
+                    }
                 }
                 self.tell_all(&Event::Approved(self.sent(id)));
             }
@@ -677,7 +915,7 @@ impl Hands {
                 let id = approved.id();
                 let held = match self.waiting(id) {
                     Some(Waiting::Push { held, .. }) => held.take(),
-                    Some(Waiting::Host(..) | Waiting::Command { .. }) | None => None,
+                    _ => None,
                 };
                 let Some(held) = held else {
                     // Never the case. Nothing was sent.
@@ -693,6 +931,22 @@ impl Hands {
                     }
                 });
             }
+            Effect::StartMcpCall(approved) => {
+                let id = approved.id();
+                let held = match self.waiting(id) {
+                    Some(Waiting::Mcp { held, .. }) => held.take(),
+                    _ => None,
+                };
+                let Some(held) = held else {
+                    // Never the case. Nothing was sent.
+                    let outcome = Some(rules::Outcome::Failed);
+                    return events.push_back(rules::Event::ActionFinished { id, outcome });
+                };
+                self.tasks.spawn(async move {
+                    let (end, result) = held.send(approved).await;
+                    Report::Called { id, end, result }
+                });
+            }
             Effect::StartHostCommand(approved) => {
                 let id = approved.id();
                 let (stop, stopped) = oneshot::channel();
@@ -703,7 +957,7 @@ impl Hands {
                         *running = Some(stop);
                         request.take()
                     }
-                    Some(Waiting::Host(..) | Waiting::Push { .. }) | None => None,
+                    _ => None,
                 };
                 let Some(request) = request else {
                     // Never the case. Nothing ran.
@@ -767,6 +1021,28 @@ impl Hands {
                     rules::Event::RequesterGone(id)
                 });
             }
+            (Reply::Waiting(id), Request::Mcp(held)) => {
+                let caller = held.caller();
+                let waiting = Waiting::Mcp {
+                    held: Some(held),
+                    caller: caller.clone(),
+                    result: None,
+                };
+                let open = Open {
+                    waiting,
+                    has_it,
+                    approved: false,
+                    expires: 0,
+                    watches: Vec::new(),
+                };
+                self.open.insert(id, open);
+                self.watch(id, async move {
+                    caller.gone().await;
+                    rules::Event::RequesterGone(id)
+                });
+            }
+            // Never the case: nobody is asked about one.
+            (Reply::Waiting(_), request @ Request::AllowedMcp(_)) => refuse(request, REFUSED),
             // Its connection may leave: the answer is about the host.
             (Reply::Waiting(id), Request::Host(question)) => {
                 let host = question.host().clone();
@@ -843,6 +1119,23 @@ impl Hands {
                 }
                 client.tell(outcome, messages);
             }
+            Some(Waiting::Mcp {
+                held,
+                caller,
+                result,
+            }) => match result {
+                Some((end, text)) => {
+                    match end {
+                        CallEnd::Failed(why) => failure = why,
+                        CallEnd::NotSent(why) => failure = format!("보내지 않았습니다. {why}"),
+                        CallEnd::Succeeded | CallEnd::Unknown => {}
+                    }
+                    caller.tell(text);
+                }
+                // To let go of it says that nobody knows.
+                None if ran => drop(held),
+                None => caller.refuse(reason),
+            },
             Some(Waiting::Host(host, questions)) => {
                 if settlement == Settlement::Refused
                     && let Ok(mut policy) = self.policy.lock()
@@ -935,16 +1228,70 @@ fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
     journal.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What the journal says about every push. The caller holds up no other work: this waits for the
+/// Since 1970.
+fn seconds() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |now| now.as_secs())
+}
+
+/// What the journal says, the newest first. The caller holds up no other work: this waits for the
 /// disk.
+fn listed<T>(
+    journal: &Mutex<Journal>,
+    read: impl Fn(&[u8]) -> Result<Vec<Listed<T>>, recovery::Unreadable>,
+) -> Result<Vec<Listed<T>>, String> {
+    let text = lock(journal).text().map_err(|error| error.to_string())?;
+    let mut found = read(&text).map_err(|at| OpenError::Unreadable(at).to_string())?;
+    found.reverse();
+    Ok(found)
+}
+
+/// Every host command. The journal alone says how one ended, and `ran` adds what it does not hold.
+fn commands_in(
+    journal: &Mutex<Journal>,
+    unknown: &BTreeSet<rules::RequestId>,
+    mut ran: BTreeMap<rules::RequestId, Job>,
+) -> Result<jobs::Commands, String> {
+    let mut found = listed(journal, recovery::commands)?;
+    let more = found.len().saturating_sub(COMMANDS);
+    found.truncate(COMMANDS);
+    let job = |Listed {
+                   id,
+                   action,
+                   conclusion,
+               }: Listed<HostCommand>| {
+        let known = ran.remove(&id);
+        let state = match conclusion {
+            Some(Conclusion::Ran(rules::Outcome::Succeeded)) => State::Exited(0),
+            Some(Conclusion::Ran(rules::Outcome::Failed)) => {
+                let ended = known.as_ref().filter(|job| !job.runs());
+                ended.map_or(State::Failed, |job| job.state)
+            }
+            Some(Conclusion::Ran(rules::Outcome::Cut(_))) => State::Stopped,
+            Some(Conclusion::DidNotRun(_)) => State::NotStarted,
+            None if unknown.contains(&id) => State::Unknown,
+            None => State::Running,
+        };
+        Job {
+            command: Text::new(&command_line(action.program(), action.arguments())),
+            state,
+            since: known.as_ref().and_then(|job| job.since),
+            until: known.as_ref().and_then(|job| job.until),
+            output: known.map(|job| job.output).unwrap_or_default(),
+        }
+    };
+    Ok(jobs::Commands {
+        commands: found.into_iter().map(job).collect(),
+        more,
+    })
+}
+
+/// What became of every push.
 fn pushes(
     journal: &Mutex<Journal>,
     unknown: &BTreeSet<rules::RequestId>,
 ) -> Result<Vec<Push>, String> {
-    let text = lock(journal).text().map_err(|error| error.to_string())?;
-    let found = recovery::pushes(&text);
-    let mut found = found.map_err(|at| OpenError::Unreadable(at).to_string())?;
-    found.reverse();
+    let found = listed(journal, recovery::pushes)?;
     let ended = |id, conclusion| match conclusion {
         Some(Conclusion::Ran(rules::Outcome::Succeeded)) => Pushed::Done,
         Some(Conclusion::Ran(rules::Outcome::Failed)) => Pushed::Refused,
@@ -957,14 +1304,14 @@ fn pushes(
     Ok(found
         .into_iter()
         .map(
-            |recovery::Pushed {
+            |Listed {
                  id,
-                 push,
+                 action,
                  conclusion,
              }| Push {
-                repository: Text::new(&push.repository().to_string()),
-                branch: Text::new(push.branch().as_str()),
-                id: Text::new(&push.new_id().to_string()),
+                repository: Text::new(&action.repository().to_string()),
+                branch: Text::new(action.branch().as_str()),
+                id: Text::new(&action.new_id().to_string()),
                 ended: ended(id, conclusion),
             },
         )
@@ -979,6 +1326,8 @@ fn refuse(request: Request, reason: &'static str) {
             drop(held);
             client.tell(Outcome::Refused(reason.to_owned()), Vec::new());
         }
+        Request::Mcp(held) => held.caller().refuse(reason),
+        Request::AllowedMcp(held) => held.caller().refuse(reason),
         Request::Host(question) => question.answer(Err(reason)),
         Request::Command(question) => not_run(&question.requester(), &reason),
     }
@@ -1017,6 +1366,7 @@ fn what(action: &Action) -> What {
             bytes: push.pack_bytes(),
         },
         Action::OpenHost(host) => What::Host(host.to_string()),
+        Action::McpCall(call) => called(call),
         Action::HostCommand(command) => What::Command {
             program: command.program().to_owned(),
             real: (command.real() != command.program()).then(|| command.real().to_owned()),
@@ -1027,6 +1377,33 @@ fn what(action: &Action) -> What {
             },
         },
     }
+}
+
+fn called(call: &McpCall) -> What {
+    What::McpCall {
+        server: call.server().to_string(),
+        address: call.address().to_string(),
+        tool: call.tool().to_string(),
+        arguments: call.arguments().to_owned(),
+    }
+}
+
+/// For the conversation, before a call goes out that the user is not asked about.
+fn without_question(call: &McpCall, left: usize) -> String {
+    let mut arguments: String = call.arguments().chars().take(SHOWN_ARGUMENTS).collect();
+    if arguments.len() < call.arguments().len() {
+        arguments.push('…');
+    }
+    let what = called(call).in_short();
+    let last = if left == 0 {
+        format!(
+            " 묻지 않고 보내는 {UNASKED}번을 다 썼습니다. 다음 메시지를 보낼 때까지 이런 호출을 \
+             거부합니다."
+        )
+    } else {
+        String::new()
+    };
+    format!("묻지 않고 보냅니다 · {what} {arguments}.{last}")
 }
 
 fn warnings(action: &Action) -> Vec<String> {
@@ -1045,6 +1422,8 @@ fn warnings(action: &Action) -> Vec<String> {
         Action::OpenHost(host) if takes_pushes(host) => &[TAKES_PUSHES],
         Action::OpenHost(_) => &[],
         Action::HostCommand(_) => &[OUTSIDE, FILES, ENDS],
+        // The first one is about the server.
+        Action::McpCall(_) => &[ANYONE, ANSWER],
     };
     found.extend(warnings.iter().map(|warning| (*warning).to_owned()));
     found

@@ -1,6 +1,6 @@
 //! `piecrust-session`: the process of one session. A UI starts it with `piecrust-client`, leaves
-//! and comes back; nobody types this. `--list` prints the sessions as JSON, and
-//! `--kept` names, deletes or searches them.
+//! and comes back; nobody types this. `--list` prints the sessions as JSON,
+//! `--kept` names, deletes or searches them, and `--doctor` says what would stop a session.
 //!
 //! Where its files lie is in `piecrust_protocol::Places`. The policy of a workspace is
 //! `workspaces/<path of the workspace>/policy.toml` in `~/Library/Application Support/PieCrust` on
@@ -37,7 +37,14 @@ fn run() -> Result<ExitCode, String> {
     let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
     let places = Places::new(&home);
     let kept = places.kept().to_owned();
-    let same = kept.clone();
+    if arguments == ["--doctor"] {
+        let own = std::env::current_exe().map_err(|error| error.to_string())?;
+        let helper = own.with_file_name("piecrust-inside");
+        let programs = piecrust_session::programs(helper, vec![own]);
+        let key = piecrust_boundary::has_llm_key(&kept);
+        return piecrust_session::doctor(&places, programs, key);
+    }
+    let (same, again) = (kept.clone(), kept.clone());
     let world = || {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let helper = own.with_file_name("piecrust-inside");
@@ -46,6 +53,9 @@ fn run() -> Result<ExitCode, String> {
             environment: piecrust_session::environment()?,
             llm_key: Box::new(move || piecrust_boundary::llm_key(&kept)),
             git_token: std::sync::Arc::new(move || piecrust_boundary::git_token(&same)),
+            mcp_token: std::sync::Arc::new(move |address| {
+                piecrust_boundary::mcp_token(&again, address)
+            }),
             outside: Outside::real(),
             unattended: UNATTENDED,
             silence: SILENCE,

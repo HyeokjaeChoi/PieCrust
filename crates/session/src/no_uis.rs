@@ -1,5 +1,7 @@
 //! No session is served where there is no sandbox yet.
 
+use std::collections::BTreeSet;
+
 use piecrust_core::{Event, Session, Turn};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -20,7 +22,15 @@ impl Served {
         match *self {}
     }
 
-    pub(crate) fn keep(&mut self, _session: &Session) {
+    pub(crate) fn keep(&mut self, _session: &Session, _chosen: &BTreeSet<String>) {
+        match *self {}
+    }
+
+    pub(crate) fn images(&self) -> Vec<(String, usize)> {
+        match *self {}
+    }
+
+    pub(crate) fn keep_images(&self, _images: &[(String, usize)]) {
         match *self {}
     }
 

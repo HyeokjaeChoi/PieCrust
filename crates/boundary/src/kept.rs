@@ -1,5 +1,5 @@
 //! What the user does with a session that is kept: gives it a name, deletes it, looks for words
-//! in all of them.
+//! in all of them, writes its conversation into a file.
 //!
 //! # How a session is deleted
 //!
@@ -12,21 +12,23 @@
 //! Commits of the session that are already in the user's repository stay there, and so do their
 //! refs below `refs/piecrust/`.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Read};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use piecrust_core::find::{Words, excerpt};
-use piecrust_core::{Session, Text};
+use piecrust_core::{Session, Text, markdown};
 use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
 
 use crate::bring_out;
 use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
+use crate::repositories::enter;
 use crate::run_dir::{Directory, is_directory, is_session, left_by, locked};
-use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, replace, small_text};
+use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, read_policy, replace, small_text, text_of};
 use crate::{Commits, Left, Programs};
 
 /// What a deleted session is called after its id until all of it is gone.
@@ -259,6 +261,171 @@ fn take_lock(directory: &Path) -> Result<File, String> {
     Err(RUNS.to_owned())
 }
 
+/// Bytes of a file of another tool that is read.
+const MAX_PICKED: u64 = 64 << 20;
+
+/// Writes the conversation of the session as Markdown into a new file at the absolute path that
+/// the user chose, and returns where it lies. It writes over nothing.
+pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, String> {
+    let directory = places.sessions().join(id.as_str());
+    let about: index::About = small_text(&directory.join(ABOUT), MAX_VIEW)
+        .ok()
+        .and_then(|about| serde_json::from_str(&about).ok())
+        .ok_or(UNKNOWN)?;
+    let view = small_text(&directory.join(VIEW), MAX_VIEW).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            "아직 저장된 대화가 없습니다. 첫 답이 끝난 뒤에 내보낼 수 있습니다".to_owned()
+        } else {
+            format!("대화를 읽지 못했습니다: {error}")
+        }
+    })?;
+    let view: Session =
+        serde_json::from_str(&view).map_err(|_| "지난 대화를 읽지 못했습니다".to_owned())?;
+    let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
+    let entry = entries.iter().find(|entry| entry.id == *id);
+    let title = entry.map_or("", |entry| entry.title());
+    let (folder, name) = picked(places, &about.workspace, file)?;
+    let mut file = folder.join(name);
+    // So that it is never a file that some program runs or reads as its settings.
+    if file
+        .extension()
+        .is_none_or(|kind| !kind.eq_ignore_ascii_case("md"))
+    {
+        file.as_mut_os_string().push(".md");
+    }
+    let text = markdown(&view, title);
+    let problem = |error: io::Error| match error.kind() {
+        io::ErrorKind::AlreadyExists => {
+            "같은 이름의 파일이 있습니다. 덮어쓰지 않으니 다른 이름을 고르세요".to_owned()
+        }
+        _ => format!("파일을 저장하지 못했습니다: {error}"),
+    };
+    let name = file.file_name().unwrap_or_default();
+    let folder = enter(&folder).map_err(problem)?;
+    let mut new = folder.new_file(name).map_err(problem)?;
+    if let Err(error) = new.write_all(text.as_bytes()) {
+        // Unless something else has this name by now.
+        drop(folder.remove(name, &new));
+        return Err(problem(error));
+    }
+    Ok(file)
+}
+
+/// The text of a file of another tool that the user picked for a session of this workspace. It is
+/// only read.
+pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<String, String> {
+    let (folder, name) = picked(places, workspace, file)?;
+    let file = enter(&folder).and_then(|folder| folder.file(name));
+    let text = file.and_then(|file| text_of(file, MAX_PICKED));
+    text.map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => "그런 파일이 없습니다".to_owned(),
+        io::ErrorKind::InvalidData => "글이 아닌 파일입니다".to_owned(),
+        _ => format!(
+            "파일을 읽지 못했습니다. 일반 파일이고 {}MiB를 넘지 않아야 합니다: {error}",
+            MAX_PICKED >> 20
+        ),
+    })
+}
+
+/// The folder of the file that the user named, with its links resolved, and the name in it. A path
+/// that goes through the workspace, or a folder that the policy lets the sandbox write, must end in
+/// one of them, because code inside puts links there. Nothing of PieCrust's own is named. Folders
+/// are compared by what they are: one has several paths, and code inside chooses what can be asked
+/// of the workspace. The policy is read now: a folder that the user has taken out of it since the
+/// session started does not count, though the sandbox still writes there.
+fn picked<'a>(
+    places: &Places,
+    workspace: &Path,
+    file: &'a str,
+) -> Result<(PathBuf, &'a OsStr), String> {
+    let file = Path::new(file);
+    let (true, Some(folder), Some(name)) = (file.is_absolute(), file.parent(), file.file_name())
+    else {
+        return Err("파일은 /나 ~/로 시작하는 경로로 적으세요".to_owned());
+    };
+    let folder = fs::canonicalize(folder).map_err(|_| "그런 폴더가 없습니다".to_owned())?;
+    let unknown = |error| format!("이 경로가 어디로 가는지 확인하지 못했습니다: {error}");
+    for own in [places.kept(), places.running()] {
+        match fs::metadata(own) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            own => {
+                if is_in(&folder, identity(&own.map_err(unknown)?)).map_err(unknown)? {
+                    return Err("PieCrust가 쓰는 폴더는 고를 수 없습니다".to_owned());
+                }
+            }
+        }
+    }
+    let policy = read_policy(&places.policy(workspace)).map_err(|refusal| refusal.to_string())?;
+    let workspace = fs::metadata(workspace).map_err(|_| {
+        "작업 폴더를 확인할 수 없어, 이 경로가 그 밖으로 나가는지 알 수 없습니다".to_owned()
+    })?;
+    let mut roots = vec![identity(&workspace)];
+    for listed in policy.write_paths() {
+        match fs::metadata(listed.to_string()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            listed => roots.push(identity(&listed.map_err(unknown)?)),
+        }
+    }
+    let named = file.parent().unwrap_or(file);
+    let mut passed = false;
+    for root in roots {
+        if is_in(&folder, root).map_err(unknown)? {
+            return Ok((folder, name));
+        }
+        passed |= passes(named, root).map_err(unknown)?;
+    }
+    match passed {
+        true => Err("샌드박스가 쓰는 폴더 밖으로 나가는 링크가 있는 경로입니다".to_owned()),
+        false => Ok((folder, name)),
+    }
+}
+
+/// Whether the way to this folder ever stands in the other one. Step by step: a link of the user
+/// may point at one that code inside has made, and then no folder of the path as written is where
+/// it writes.
+fn passes(folder: &Path, through: (u64, u64)) -> io::Result<bool> {
+    // It has no link in it, so its parent by name is its parent.
+    let mut at = PathBuf::new();
+    let mut ahead = folder.to_path_buf();
+    for _ in 0..4096 {
+        let mut parts = ahead.components();
+        let Some(part) = parts.next() else {
+            return Ok(false);
+        };
+        let rest = parts.as_path().to_path_buf();
+        if part == Component::ParentDir {
+            at.pop();
+        } else {
+            at.push(part);
+        }
+        let there = fs::symlink_metadata(&at)?;
+        if there.is_symlink() {
+            let target = fs::read_link(&at)?;
+            at.pop();
+            ahead = target.join(rest);
+        } else if identity(&there) == through {
+            return Ok(true);
+        } else {
+            ahead = rest;
+        }
+    }
+    Err(io::Error::other("링크가 끝나지 않습니다"))
+}
+
+fn identity(file: &Metadata) -> (u64, u64) {
+    (file.dev(), file.ino())
+}
+
+/// Whether this is the folder, or below it.
+fn is_in(path: &Path, folder: (u64, u64)) -> io::Result<bool> {
+    for above in fs::canonicalize(path)?.ancestors() {
+        if identity(&fs::metadata(above)?) == folder {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The sessions with these words in their name or in what the UI last showed of them, and how
 /// many were not read to the end, because they are too large or it is later than `until`.
 ///
@@ -314,4 +481,167 @@ fn last_line(view: &Path, words: &Words) -> io::Result<Option<Text>> {
             Some(excerpt(text.as_str(), &found))
         })
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+    use crate::repositories::tests::{after_the_swap, swap_once_entered};
+
+    /// A workspace with a file, and `out`, a link to a folder outside that holds `text`.
+    struct Place(PathBuf);
+
+    impl Place {
+        fn new(name: &str) -> Self {
+            let root = fs::canonicalize(std::env::temp_dir()).unwrap();
+            let root = root.join(format!("pc-kept-{name}-{}", std::process::id()));
+            for folder in ["ws/sub", "outside", "home"] {
+                fs::create_dir_all(root.join(folder)).unwrap();
+            }
+            for file in ["ws/sub/text", "outside/text"] {
+                fs::write(root.join(file), file).unwrap();
+            }
+            symlink(root.join("outside"), root.join("ws/out")).unwrap();
+            // The user's own: into the workspace, and to the link in it.
+            symlink(root.join("ws/sub"), root.join("own")).unwrap();
+            symlink("ws/out", root.join("direct")).unwrap();
+            Self(root)
+        }
+
+        fn read(&self, file: &Path) -> Result<String, String> {
+            let places = Places::new(&self.0.join("home"));
+            read_picked(&places, &self.0.join("ws"), file.to_str().unwrap())
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let open = fs::Permissions::from_mode(0o755);
+            drop(fs::set_permissions(self.0.join("ws"), open));
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn cp07_picked_link_out_is_named_by_another_spelling() {
+        let place = Place::new("spelling");
+        let mut roots = vec![place.0.clone()];
+        if cfg!(target_os = "macos") {
+            let below = place.0.strip_prefix("/").unwrap();
+            roots.push(Path::new("/System/Volumes/Data").join(below));
+        }
+        // Code inside can do that to its workspace: it is passed through, and not listed.
+        for mode in [0o755, 0o311] {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(place.0.join("ws"), mode).unwrap();
+            for root in &roots {
+                for out in ["ws/out/text", "own/../out/text", "direct/text"] {
+                    let read = place.read(&root.join(out));
+                    assert!(read.is_err(), "{root:?} {out}: {read:?}");
+                }
+                for own in ["ws/sub/text", "own/text"] {
+                    let read = place.read(&root.join(own));
+                    assert_eq!(read.as_deref(), Ok("ws/sub/text"), "{root:?} {own}");
+                }
+                let other = place.read(&root.join("outside/text"));
+                assert_eq!(other.as_deref(), Ok("outside/text"), "{root:?}");
+            }
+        }
+        if cfg!(target_os = "macos") {
+            // By its number, which shows nothing of the way.
+            for link in ["ws/out", "outside"] {
+                let link = fs::symlink_metadata(place.0.join(link)).unwrap();
+                let named = format!("/.vol/{}/{}/text", link.dev(), link.ino());
+                let read = place.read(Path::new(&named));
+                assert!(read.is_err(), "{named}: {read:?}");
+            }
+        }
+        fs::rename(place.0.join("ws"), place.0.join("gone")).unwrap();
+        let unknown = place.read(&place.0.join("outside/text"));
+        assert!(unknown.is_err(), "no workspace to check: {unknown:?}");
+    }
+
+    #[test]
+    fn cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened() {
+        let place = Place::new("swap");
+        let ws = place.0.join("ws");
+        let places = Places::new(&place.0.join("home"));
+        let file = ws.join("sub/text");
+        let (folder, name) = picked(&places, &ws, file.to_str().unwrap()).unwrap();
+        assert_eq!((&folder, name.to_str()), (&ws.join("sub"), Some("text")));
+        fs::rename(ws.join("sub"), ws.join("away")).unwrap();
+        symlink(place.0.join("outside"), ws.join("sub")).unwrap();
+        assert!(enter(&folder).is_err(), "between the look and the opening");
+
+        fs::remove_file(ws.join("sub")).unwrap();
+        fs::rename(ws.join("away"), ws.join("sub")).unwrap();
+        swap_once_entered(&ws.join("sub"), &place.0.join("outside"));
+        let read = place.read(&file);
+        after_the_swap(&ws);
+        assert_eq!(read.as_deref(), Ok("ws/sub/text"), "after the opening");
+
+        fs::remove_file(ws.join("sub")).unwrap();
+        fs::rename(ws.join("aside"), ws.join("sub")).unwrap();
+        swap_once_entered(&ws.join("sub"), &place.0.join("outside"));
+        let made = enter(&folder).and_then(|folder| folder.new_file("new".as_ref()));
+        after_the_swap(&ws);
+        assert!(made.is_ok(), "{made:?}");
+        assert!(!place.0.join("outside/new").exists());
+        assert!(ws.join("aside/new").exists());
+    }
+
+    #[test]
+    fn cp07_picked_link_out_lies_in_a_folder_that_the_policy_opens() {
+        let place = Place::new("policy");
+        let cache = place.0.join("cache");
+        fs::create_dir_all(cache.join("sub")).unwrap();
+        fs::write(cache.join("sub/text"), "cache/sub/text").unwrap();
+        for (target, link) in [
+            ("outside", "out"),
+            ("ws/sub", "ws"),
+            ("cache/sub", "sub/own"),
+        ] {
+            symlink(place.0.join(target), cache.join(link)).unwrap();
+        }
+        symlink(cache.join("out"), place.0.join("ws/twice")).unwrap();
+        let read = |file: &str| place.read(&place.0.join(file));
+        // The user's own link, as long as nothing inside can make it.
+        assert_eq!(read("cache/out/text").as_deref(), Ok("outside/text"));
+
+        let policy = Places::new(&place.0.join("home")).policy(&place.0.join("ws"));
+        fs::create_dir_all(&policy).unwrap();
+        let listed = |paths: &str| fs::write(policy.join("policy.toml"), paths).unwrap();
+        let gone = place.0.join("gone");
+        listed(&format!(
+            "write_paths = ['{}', '{}']",
+            gone.display(),
+            cache.display()
+        ));
+        for out in ["cache/out/text", "cache/sub/../out/text", "ws/twice/text"] {
+            let read = read(out);
+            assert!(read.is_err(), "{out}: {read:?}");
+        }
+        // What the sandbox reads by itself, and what no link of it leads to.
+        assert_eq!(read("cache/sub/text").as_deref(), Ok("cache/sub/text"));
+        assert_eq!(read("cache/sub/own/text").as_deref(), Ok("cache/sub/text"));
+        assert_eq!(read("cache/ws/text").as_deref(), Ok("ws/sub/text"));
+        assert_eq!(read("outside/text").as_deref(), Ok("outside/text"));
+        listed("write_paths = ");
+        assert!(
+            read("outside/text").is_err(),
+            "nobody knows what the policy opens"
+        );
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "makes a pipe")]
+    fn cp08_picked_pipe_holds_up_the_import() {
+        let place = Place::new("pipe");
+        let pipe = place.0.join("ws/pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        assert!(place.read(&pipe).is_err());
+    }
 }

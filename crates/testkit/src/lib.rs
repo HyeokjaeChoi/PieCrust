@@ -20,6 +20,7 @@ mod allocations;
 mod anthropic;
 pub mod fixtures;
 mod github;
+mod mcp;
 #[cfg(unix)]
 #[expect(
     clippy::unwrap_used,
@@ -32,13 +33,18 @@ pub mod replay;
 #[cfg(unix)]
 mod shell;
 mod tls;
+#[cfg(unix)]
+mod voice;
 
 pub use allocations::CountingAllocator;
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};
 pub use github::{FakeGitHub, Fate, GitRequest, feed, git_backend};
+pub use mcp::FakeMcp;
 #[cfg(unix)]
 pub use place::{GITHUB, Place, SERVER};
 #[cfg(unix)]
 pub use real::RealHome;
 #[cfg(unix)]
 pub use shell::{Shell, Signal};
+#[cfg(unix)]
+pub use voice::FakeVoice;

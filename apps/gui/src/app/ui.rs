@@ -1,46 +1,22 @@
 use std::rc::Rc;
 
-use piecrust_client::{MAX_NAME, what_goes};
+use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
 
+use super::choices::{self, words};
 use super::panels::{Panel, Place, Side};
 use super::{App, Dialog, Question};
 use crate::features::approval;
-use crate::pages::{chat, sessions};
-use crate::shared::Request;
+use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
     TextEdit, TextInput, Tx, WRITE, button, col, el, field, grip, icon_button, keycaps, kit, label,
     mark, panel, paragraph, row, side_row, signed, waits_for_another,
 };
-
-pub(super) const HELP: (&str, bool) = ("/", false);
-pub(super) const NEW: (&str, bool) = ("N", false);
-pub(super) const FIND: (&str, bool) = ("F", false);
-
-/// The caps of what is pressed with the command key, and with Shift if it says so.
-fn caps((letter, shift): (&'static str, bool)) -> Vec<&'static str> {
-    let (command, shifted) = if cfg!(target_os = "macos") {
-        ("⌘", ["⇧", "⌘"])
-    } else {
-        ("Ctrl", ["Ctrl", "Shift"])
-    };
-    let mut caps = if shift {
-        shifted.to_vec()
-    } else {
-        vec![command]
-    };
-    caps.push(letter);
-    caps
-}
-
-/// A shortcut in one word, as the system writes it.
-pub(super) fn keys(key: (&'static str, bool)) -> String {
-    caps(key).join(if cfg!(target_os = "macos") { "" } else { "+" })
-}
+use crate::shared::{Change, Request};
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
-    let k = &kit(cx);
+    let k = &kit(cx, app.choices.dark());
     cx.foreground(k.c.text_base);
     cx.focus_ring(theme::RING, theme::RING, k.c.border_focus);
     let (width, _) = cx.window_size();
@@ -103,33 +79,61 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     }
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
+        Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
+        Some(Dialog::Settings) => settings_card(app, k, &mut layers),
+        Some(Dialog::Doctor) => diagnosis_card(app, k, &mut layers),
         None => {}
     }
     sessions::menu(&app.sessions, k, App::sessions_port(), &mut layers);
     approval::view(
         &app.approval,
         app.chat.workspace(),
-        cx.window_size().1,
+        cx.window_size(),
         k,
         App::approval_port(),
         &mut layers,
     );
     let band = approval::band(&app.approval, k, App::approval_port());
+    // On every page for as long as it is on.
+    let talk = app.chat.is_conversing().then(|| talking(app, k));
     el().w_full()
         .h_full()
         .fill(k.c.bg_base)
-        .on_window_focus(|app: &mut App, active, _: &mut Tx| app.approval.window_is_active(active))
+        .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .child(
             col()
                 .w_full()
                 .h_full()
                 .child(row().w_full().grow(1.0).min_h(0.0).children(columns))
-                .children(band),
+                .children(band)
+                .children(talk),
         )
         .children(layers)
+}
+
+/// Says that the conversation by voice is on, and turns it off.
+fn talking(app: &App, k: &Kit) -> El {
+    let words = if app.chat.is_reading() {
+        "● 음성 대화 · 읽는 중, Esc로 멈춥니다"
+    } else {
+        "● 음성 대화"
+    };
+    let off = button("음성 대화 끄기", k).on_press(|app: &mut App, tx: &mut Tx| {
+        app.chat.converse();
+        chat::focus(tx);
+    });
+    row()
+        .key("talk")
+        .w_full()
+        .px(S4)
+        .py(S1)
+        .gap(S2)
+        .center_y()
+        .child(label(words, theme::SMALL, k.c.info.fg).grow(1.0))
+        .child(off.build(k))
 }
 
 fn bar(inset: f32) -> El {
@@ -198,7 +202,6 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
     };
     let open = app.layout.shows(shown);
     let button = icon_button(k, shown.icon, &name)
-        .shortcut(keys(shown.key))
         .press_on_return(true)
         .pressed(open)
         .on_press(move |app: &mut App, tx: &mut Tx| app.toggle(shown, tx));
@@ -208,6 +211,10 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
         button.skin_with(move |skin| skin.fill(ground))
     } else {
         button
+    };
+    let button = match app.choices.shortcut(shown.id) {
+        Some(chord) => button.shortcut(words(chord)),
+        None => button,
     };
     let button = button.build(k);
     // Below, it would hide the next icon of the column.
@@ -249,8 +256,10 @@ fn new_session(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
+    let shortcut = app.choices.shortcut("new").map(words);
+    let help = shortcut.map_or("새 세션".into(), |keys| format!("새 세션 {keys}"));
     let new = side_row(k, "새 세션")
-        .help(format!("새 세션 {}", keys(NEW)))
+        .help(help)
         .child(mark(&WRITE, k.c.icon_base))
         .child(label("새 세션", theme::UI, k.c.text_base))
         .on_press(new_session);
@@ -281,9 +290,12 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         .key("title")
     });
     let new = icon_button(k, &WRITE, "새 세션")
-        .shortcut(keys(NEW))
         .press_on_return(true)
         .on_press(new_session);
+    let new = match app.choices.shortcut("new") {
+        Some(chord) => new.shortcut(words(chord)),
+        None => new,
+    };
     // Elsewhere the icons have a column of their own.
     let last = app.layout.narrow().then(|| app.layout.last());
     col()
@@ -312,6 +324,13 @@ fn title(app: &App) -> Option<&str> {
 
 /// What is needed now and then, and what ends something, out of the way of what is needed often.
 fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
+    let item = |name: &str, id: &str| {
+        let item = MenuItem::new(name);
+        match app.choices.shortcut(id) {
+            Some(chord) => item.shortcut(words(chord)),
+            None => item,
+        }
+    };
     let mut menu = Menu::new("more")
         .label("더 보기")
         .trigger(
@@ -322,17 +341,15 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .placement(Placement::BottomEnd)
         .min_width(theme::MENU)
         .open_state(&app.menu, |app: &mut App| &mut app.menu)
-        .item(
-            MenuItem::new("도움말과 단축키")
-                .shortcut(keys(HELP))
-                .on_select(|app: &mut App| app.dialog = Some(Dialog::Shortcuts)),
-        )
-        .item(
-            MenuItem::new("대화에서 찾기")
-                .shortcut(keys(FIND))
-                .on_select_tx(App::find),
-        )
-        .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list));
+        .item(item("도움말과 단축키", "help").on_select(|app: &mut App| {
+            app.dialog = Some(Dialog::Shortcuts);
+        }))
+        .item(item("대화에서 찾기", "find").on_select_tx(App::find))
+        .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list))
+        .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
+        .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import))
+        .item(item("설정", "settings").on_select(App::open_settings))
+        .item(item("진단", "doctor").on_select(App::diagnose));
     if app.lives() {
         menu = menu.separator().item(
             MenuItem::new("세션 끝내기…")
@@ -390,6 +407,39 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
                     k.c.text_base,
                 ))
                 .child(whole)
+                .child(buttons),
+        )
+        .build(k, layers);
+}
+
+/// Code in the sandbox wrote the page, and reaches it once it is open. So the user is told first,
+/// and Enter agrees to nothing.
+fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .child(el().grow(1.0))
+        .child(button("취소", k).on_press(close).build(k).autofocus())
+        .child(button("열기", k).on_press(App::offer).build(k));
+    let server = format!("샌드박스 안의 서버 localhost:{port}");
+    Card::alert("offer", "내 브라우저에서 열까요?")
+        .open(true)
+        .fit()
+        .body_padded(true)
+        .width(theme::DIALOG)
+        .close_button(false)
+        .on_close_tx(close)
+        .child(
+            col()
+                .w_full()
+                .gap(S4)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(S1)
+                        .child(paragraph(server, theme::BODY_STRONG, k.c.text_base))
+                        .child(paragraph(OFFER_WARNING, theme::BODY, k.c.text_base)),
+                )
                 .child(buttons),
         )
         .build(k, layers);
@@ -505,32 +555,52 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
 }
 
 fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
-    let mut rows = vec![
-        (vec!["Enter"], "보내기"),
-        (vec!["Shift", "Enter"], "줄바꿈"),
-        (vec!["/"], "맨 앞에 쓰면 명령 고르기"),
-        (vec!["Esc"], "작업 중단, 돌아가기. 쉴 때는 그대로"),
-        (vec!["Page Up"], "대화를 위로"),
-        (vec!["Page Down"], "대화를 아래로"),
-        (caps(NEW), "새 세션"),
-        (caps(FIND), "대화에서 찾기"),
-        (vec!["→"], "목록에서 세션 이름 바꾸기, 지우기"),
+    let fixed: [(&[&str], &str); 7] = [
+        (&["Enter"], "보내기"),
+        (&["Shift", "Enter"], "줄바꿈"),
+        (&["/"], "맨 앞에 쓰면 명령 고르기"),
+        (&["Esc"], "작업 중단, 돌아가기. 쉴 때는 그대로"),
+        (&["Page Up"], "대화를 위로"),
+        (&["Page Down"], "대화를 아래로"),
+        (&["→"], "목록에서 세션 이름 바꾸기, 지우기"),
     ];
+    let fixed = fixed.map(|(caps, does)| {
+        let caps = caps.iter().map(|cap| (*cap).to_owned());
+        (caps.collect::<Vec<String>>(), does)
+    });
+    let mut rows = fixed.to_vec();
     let panels = [Side::Left, Side::Right].into_iter();
     let panels = panels.flat_map(|side| app.layout.on(side));
-    rows.extend(panels.map(|panel| (caps(panel.key), panel.name)));
-    rows.push((caps(HELP), "도움말"));
+    let own = [
+        ("new", "새 세션"),
+        ("find", "대화에서 찾기"),
+        (
+            "dictate",
+            "받아쓰기 켜기, 끝내기. Enter도 끝내고 Esc는 버립니다",
+        ),
+    ];
+    let own = own
+        .into_iter()
+        .chain(panels.map(|panel| (panel.id, panel.name)));
+    // Memory is the second tab of a panel, so it has no icon to be listed by.
+    let own = own.chain([("memory", "기억"), ("settings", "설정"), ("help", "도움말")]);
+    // What has no shortcut is not listed.
+    rows.extend(
+        own.filter_map(|(id, does)| Some((choices::caps(app.choices.shortcut(id)?), does))),
+    );
     let rows = rows.into_iter().map(|(caps, does)| {
+        let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
         row()
             .w_full()
             .gap(S3)
             .center_y()
             .child(row().w(theme::KEYS).child(keycaps(&caps, k)))
-            .child(label(does, theme::UI, k.c.text_base))
+            .child(paragraph(does, theme::UI, k.c.text_base))
     });
     Card::new("shortcuts", "도움말과 단축키")
         .open(true)
         .fit()
+        .body_scrollable(true)
         .body_padded(true)
         .width(theme::DIALOG)
         .close_label("닫기")
@@ -546,5 +616,40 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
                 .pt(S2),
             ),
         )
+        .build(k, layers);
+}
+
+fn settings_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
+    let shown = app.choices.shown();
+    Card::new("settings", "설정")
+        .open(true)
+        .fit()
+        .body_scrollable(true)
+        .body_padded(true)
+        .width(theme::DIALOG)
+        .close_label("닫기")
+        // Esc ends the wait for a key before it closes the card.
+        .on_close_tx(|app: &mut App, tx: &mut Tx| match app.choices.takes_key {
+            Some(_) => app.change(Change::Capture(None), tx),
+            None => app.close_dialog(tx),
+        })
+        .child(settings::view(&shown, k, App::ask))
+        .build(k, layers);
+}
+
+fn diagnosis_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
+    Card::new("doctor", "진단")
+        .open(true)
+        .fit()
+        .body_scrollable(true)
+        .body_padded(true)
+        .width(theme::DIALOG)
+        .close_label("닫기")
+        .on_close_tx(close)
+        .child(settings::diagnosis(
+            app.choices.checks.as_deref(),
+            k,
+            App::ask,
+        ))
         .build(k, layers);
 }

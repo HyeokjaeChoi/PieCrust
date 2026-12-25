@@ -139,6 +139,58 @@ fn cp12_escape_loses_the_search_or_the_tree() {
     assert!(ui.screen().contains("연결이 끊겼습니다"), "{}", ui.screen());
 }
 
+#[test]
+fn cp12_file_behind_an_at_sign_is_not_offered_or_takes_words_along() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("이걸 봐 @");
+    assert!(ui.screen().contains("파일 이름을 읽는 중입니다"));
+    // Whoever is faster than the list does not send half of a name.
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.answer(), [Ask::Files]);
+    // The changed ones come first.
+    assert_eq!(
+        ui.picked(),
+        format!("docs/설계 노트.md{}새 파일", " ".repeat(54))
+    );
+    assert!(
+        ui.screen().contains("샌드박스 안에서 온 내용"),
+        "{}",
+        ui.screen()
+    );
+    // Up and down belong to the list.
+    ui.key(KeyCode::Down, NONE);
+    assert!(ui.picked().starts_with("src/lib.rs"), "{}", ui.screen());
+    ui.write("노");
+    assert!(ui.picked().starts_with("docs/설계"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert!(
+        ui.screen().contains("▸ 이걸 봐 \"docs/설계 노트.md\""),
+        "{}",
+        ui.screen()
+    );
+    assert!(ui.picked().is_empty());
+
+    // Escape takes nothing away and stops nothing, and the list stays closed for this name.
+    ui.events([Event::RunStarted]);
+    ui.write("@lexer");
+    ui.answer();
+    assert!(ui.picked().starts_with("src/lexer.rs"), "{}", ui.screen());
+    ui.key(KeyCode::Esc, NONE);
+    assert_eq!(ui.sent(), []);
+    ui.write(".r");
+    assert!(ui.picked().is_empty(), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    let text = "이걸 봐 \"docs/설계 노트.md\" @lexer.r";
+    assert_eq!(ui.sent(), [Command::Submit(text.into())]);
+
+    // Something that is no file is sent as it is.
+    ui.write("고마워 @없음");
+    ui.answer();
+    assert!(ui.screen().contains("그런 이름의 파일이 없습니다"));
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Submit("고마워 @없음".into())]);
+}
+
 /// The agent makes files while the user goes through them.
 #[test]
 fn cp12_new_file_moves_another_one_under_the_mark() {

@@ -15,7 +15,7 @@
 //! | [`Show`](Effect::Show) | puts the question on this UI's screen, in place of any other. The screen takes no approval yet, see there | [`Answered`](Event::Answered) |
 //! | [`Withdraw`](Effect::Withdraw) | takes the question off every screen | |
 //! | [`Record`](Effect::Record) | writes it into the journal and waits until it is on the disk: `Journal::record` in `piecrust-boundary`, which returns the event | `IntentRecorded` or `IntentFailed`, `ResultRecorded` or `ResultFailed` |
-//! | [`StartPush`](Effect::StartPush), [`StartHostCommand`](Effect::StartHostCommand) | does it, once | [`ActionFinished`](Event::ActionFinished) |
+//! | [`StartPush`](Effect::StartPush), [`StartHostCommand`](Effect::StartHostCommand), [`StartMcpCall`](Effect::StartMcpCall) | does it, once | [`ActionFinished`](Event::ActionFinished) |
 //! | [`AllowHost`](Effect::AllowHost) | [`Policy::approve_host`](crate::Policy::approve_host) in the policy that the proxy reads | |
 //! | [`Announce`](Effect::Announce) | tells every UI and whoever waits for the request; its question leaves the screens | |
 //! | [`CannotApprove`](Effect::CannotApprove) | tells this UI that the approval did not count, because nothing can be approved now. The question stays | |
@@ -65,8 +65,8 @@
 //!   another event in between. What the harness asks after that is a new question to the user.
 //! - A UI gets each question once, and once more whenever the number of unknown results on it
 //!   changes. Give every connection its own [`UiId`].
-//! - A push whose requester is gone goes on if it has started: it cannot be taken back. A host
-//!   command that runs is [ended](Effect::EndCommand).
+//! - A push or a call of an MCP tool whose requester is gone goes on if it has started: it cannot
+//!   be taken back. A host command that runs is [ended](Effect::EndCommand).
 //! - Limit how fast one session submits. A request that is submitted and left at once costs
 //!   every UI a [`Show`](Effect::Show) and an [`Announce`](Effect::Announce), as often as the
 //!   sandbox likes.
@@ -74,8 +74,8 @@
 //! # What this does not decide
 //!
 //! What a request means and whether it is well formed is decided before it is submitted, by the
-//! module that parses it: [`push`](crate::push), [`host_command`](crate::host_command) and
-//! [`domain`](crate::domain).
+//! module that parses it: [`push`](crate::push), [`host_command`](crate::host_command),
+//! [`mcp`](crate::mcp) and [`domain`](crate::domain).
 //! How long the expiry time is belongs to the caller, and so does every clock.
 //!
 //! What the sandbox alone can make this module keep is bounded: [`QUEUE_LIMIT`] requests of
@@ -93,6 +93,7 @@ use std::mem;
 
 use crate::domain::{Host, HostDenial, HostRules};
 use crate::host_command::HostCommand;
+use crate::mcp::McpCall;
 use crate::push::Push;
 use crate::recovery::Record;
 
@@ -235,7 +236,7 @@ pub enum Effect {
         ui: UiId,
         id: RequestId,
         action: Action,
-        /// How many pushes and host commands ran or may have run without a known result. This
+        /// How many pushes, host commands and MCP calls ran or may have run without a known result. This
         /// action may be one of them again, in whatever spelling. Always 0 for a host. Draw it
         /// if it is not 0, and send it back in [`Event::Answered`].
         unknown: usize,
@@ -248,6 +249,7 @@ pub enum Effect {
     Record(Record),
     StartPush(Approved<Push>),
     StartHostCommand(Approved<HostCommand>),
+    StartMcpCall(Approved<McpCall>),
     AllowHost(Approved<Host>),
     /// The request has ended. Unless it completed or is unknown, it did not start and never will.
     Announce {
@@ -361,7 +363,7 @@ impl Approvals {
         }
     }
 
-    /// The push and host commands that ran or may have run, and nobody knows how it went: from
+    /// The pushes, host commands and MCP calls that ran or may have run, and nobody knows how it went: from
     /// before the last start of the session process, and from this one. To be shown as such.
     /// None of them is carried out again unless it is asked for and approved again.
     pub fn unknown(&self) -> &BTreeMap<RequestId, Action> {
@@ -372,7 +374,9 @@ impl Approvals {
         match event {
             Event::Submitted(action) => self.submit(action),
             Event::RequesterGone(id) => match self.requests.get(&id).map(|r| &r.action) {
-                Some(Action::Push(_) | Action::HostCommand(_)) => self.stop(id, Stop::Abandoned),
+                Some(Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_)) => {
+                    self.stop(id, Stop::Abandoned)
+                }
                 // The answer about a host still serves the next connection.
                 Some(Action::OpenHost(_)) | None => vec![],
             },
@@ -563,6 +567,9 @@ impl Approvals {
                 Action::HostCommand(command) => {
                     vec![Effect::StartHostCommand(Approved::new(grant, id, command))]
                 }
+                Action::McpCall(call) => {
+                    vec![Effect::StartMcpCall(Approved::new(grant, id, call))]
+                }
                 // The list of hosts is this state itself: it is done at once, and it ends with
                 // the process. So a host has no result on the disk.
                 Action::OpenHost(host) => {
@@ -590,8 +597,8 @@ impl Approvals {
         matches!(action, Some(Action::HostCommand(_)))
     }
 
-    /// Ends a request that has not started, or has the command ended that runs. A push that runs
-    /// is on its way.
+    /// Ends a request that has not started, or has the command ended that runs. A push or an MCP
+    /// call that runs is on its way.
     fn stop(&mut self, id: RequestId, stop: Stop) -> Vec<Effect> {
         let settlement = Settlement::Stopped(stop);
         let is_command = self.is_command(id);
@@ -643,7 +650,7 @@ impl Approvals {
     fn question(&self) -> Option<(RequestId, usize)> {
         let id = self.front()?;
         let unknown = match self.requests.get(&id)?.action {
-            Action::Push(_) | Action::HostCommand(_) => self.unknown.len(),
+            Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_) => self.unknown.len(),
             Action::OpenHost(_) => 0,
         };
         Some((id, unknown))

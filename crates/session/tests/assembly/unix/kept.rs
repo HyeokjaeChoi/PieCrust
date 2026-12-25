@@ -4,7 +4,7 @@
 
 use std::fs::{self, DirBuilder};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Program, Stdio};
 use std::sync::mpsc::Receiver;
@@ -12,13 +12,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_client::{Command, Kept, KeptAnswer, Open, Update, connect};
-use piecrust_core::Turn;
+use piecrust_core::{Text, Turn};
 use piecrust_protocol::SessionId;
 use piecrust_testkit::{Block, Reply};
 
-use super::fixture::{PATIENCE, Root, Tried, bash, check, done, entries, outside, said, same};
+use super::fixture::{
+    PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
+};
 use super::served::{COMMIT, killed, signal};
-use super::ui::{Home, told};
+use super::ui::{Home, Ui, told, words};
 
 /// The next answer of the program, over a link.
 fn answer(updates: &Receiver<Update>) -> Tried<KeptAnswer> {
@@ -516,4 +518,169 @@ pub(crate) fn cp12_search_misses_a_session_or_shows_what_nobody_said() -> Tried 
     }
     let (hits, _) = hit("둘째 줄에 답이 있다");
     same("beside broken files", search("둘째 줄")?, (hits, 2))
+}
+
+/// What another tool wrote down, made up: a prompt, a call of a command, and two answers.
+const FOREIGN: &str = concat!(
+    r#"{"type":"user","message":{"role":"user","content":"make the marker"}}"#,
+    "\n",
+    r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I will"},{"type":"tool_use","id":"t1","name":"bash","input":{"command":"touch ran"}}]}}"#,
+    "\n",
+    r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"it is there"}]}}"#,
+    "\n",
+    r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"made as asked"}]}}"#,
+    "\n",
+);
+
+pub(crate) fn cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    let workspace = home.place.path("ws");
+    let name = |path: &Path| path.to_str().map(str::to_owned).ok_or("not UTF-8");
+    let import = |file: &str| {
+        home.keep(Kept::Import {
+            workspace: name(&workspace)?,
+            file: file.to_owned(),
+        })
+    };
+    let picked = home.place.path("talk.jsonl");
+    fs::write(&picked, FOREIGN).map_err(said)?;
+
+    // Files that are not taken, and nothing is made of them.
+    fs::write(home.place.path("other"), "words\n").map_err(said)?;
+    named_pipe(&home.place.path("pipe"))?;
+    symlink(&picked, workspace.join("link")).map_err(said)?;
+    home.place.private("elsewhere")?;
+    fs::write(home.place.path("elsewhere/talk.jsonl"), FOREIGN).map_err(said)?;
+    symlink(home.place.path("elsewhere"), workspace.join("out")).map_err(said)?;
+    for refused in [
+        "talk.jsonl".to_owned(),
+        name(&home.place.path("other"))?,
+        name(&home.place.path("pipe"))?,
+        name(&workspace.join("link"))?,
+        name(&workspace.join("out/talk.jsonl"))?,
+        name(&home.places.sessions().join("anything"))?,
+    ] {
+        let answer = import(&refused)?;
+        check(matches!(answer, KeptAnswer::Refused(_)), &refused, answer)?;
+    }
+    same("listed", home.listed()?, vec![])?;
+
+    let id = match import("~/talk.jsonl")? {
+        KeptAnswer::Imported(id) => id,
+        other => return Err(format!("not imported: {other:?}")),
+    };
+    let listed = vec![(id.to_string(), "make the marker".to_owned())];
+    same("listed", home.listed()?, listed)?;
+    same(
+        "the file",
+        fs::read_to_string(&picked).map_err(said)?,
+        FOREIGN.to_owned(),
+    )?;
+    let mut ui = home.open(Open::Existing(id.to_string()))?;
+    let shown = words(&ui.session);
+    check(
+        shown.contains(&"> make the marker".to_owned())
+            && shown.contains(&"made as asked".to_owned()),
+        "what is shown",
+        &shown,
+    )?;
+    ui.turn()?;
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let sent = request.body["messages"].to_string();
+    for part in [
+        "make the marker",
+        "touch ran",
+        "it is there",
+        "made as asked",
+    ] {
+        check(sent.contains(part), part, &sent)?;
+    }
+    // Only as words: no call that pi would answer or take up again.
+    check(!sent.contains("tool_use"), "a call", &sent)?;
+    check(!workspace.join("ran").exists(), "it ran", &workspace)?;
+    ui.end()
+}
+
+pub(crate) fn cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let id: SessionId = ui.id.parse().map_err(said)?;
+    let workspace = home.place.path("ws");
+    let name = |path: &Path| path.to_str().map(str::to_owned).ok_or("not UTF-8");
+    let export = |file: String| {
+        home.keep(Kept::Export {
+            id: id.clone(),
+            file,
+        })
+    };
+
+    // What code inside can put there.
+    home.place.private("elsewhere")?;
+    let victim = home.place.path("elsewhere/victim.md");
+    symlink(&victim, workspace.join("dangling.md")).map_err(said)?;
+    symlink(home.place.path("elsewhere"), workspace.join("out")).map_err(said)?;
+    fs::write(home.place.path("mine.md"), "the user's").map_err(said)?;
+    for refused in [
+        name(&workspace.join("dangling.md"))?,
+        name(&workspace.join("out/victim.md"))?,
+        name(&home.place.path("mine.md"))?,
+        name(&home.folder(&id).join("talk.md"))?,
+        "talk.md".to_owned(),
+    ] {
+        let answer = export(refused.clone())?;
+        check(matches!(answer, KeptAnswer::Refused(_)), &refused, answer)?;
+    }
+    check(!victim.exists(), "behind a link", &victim)?;
+    let mine = fs::read_to_string(home.place.path("mine.md")).map_err(said)?;
+    same("the user's file", mine, "the user's".to_owned())?;
+
+    // Never anything but a file of words.
+    for (asked, made) in [("~/talk", "talk.md"), ("~/ws/.bashrc", "ws/.bashrc.md")] {
+        let file = home.place.path(made);
+        let answer = export(asked.to_owned())?;
+        let file_name = Text::new(&name(&file)?);
+        same("saved", answer, KeptAnswer::Exported(file_name))?;
+        let text = fs::read_to_string(&file).map_err(said)?;
+        check(
+            text.contains("> go on") && text.contains("> done"),
+            "it",
+            &text,
+        )?;
+        let mode = file.metadata().map_err(said)?.permissions().mode();
+        same("mode", mode & 0o777, 0o600)?;
+    }
+    Ok(())
+}
+
+#[expect(clippy::disallowed_methods, reason = "the list counts whole seconds")]
+pub(crate) fn cp12_continue_opens_another_session_than_the_last_one() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let workspace = home.place.path("ws");
+    let started = |ui: &mut Ui| {
+        ui.turn()?;
+        ui.end()?;
+        home.wait_for_the_end(&ui.id)
+    };
+    // Nothing to go on with: a new one, and the word about it.
+    let mut first = home.open(Open::Last(workspace.clone()))?;
+    loop {
+        if let Update::Problem(sentence) = first.next()? {
+            check(sentence.as_str().contains("새로 시작"), "told", &sentence)?;
+            break;
+        }
+    }
+    started(&mut first)?;
+    // The list counts whole seconds.
+    thread::sleep(Duration::from_millis(1100));
+    let mut second = home.open(home.new_session())?;
+    started(&mut second)?;
+    let mut again = home.open(Open::Last(workspace))?;
+    same("the last one", &again.id, &second.id)?;
+    again.end()
 }

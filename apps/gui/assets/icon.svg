@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- A pie from above: the crust and its lattice, drawn as the icons of the window are, with one
+       width of line and round ends. The square and its margin are those of a macOS icon. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#1f1f21"/>
+  <g fill="none" stroke="#f0c27b" stroke-width="40" stroke-linecap="round">
+    <circle cx="512" cy="512" r="262"/>
+    <path d="M328 434 590 696 M434 328 696 590 M434 696 696 434 M328 590 590 328"/>
+  </g>
+</svg>

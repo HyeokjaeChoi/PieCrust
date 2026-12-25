@@ -1046,6 +1046,8 @@ pub(crate) fn cp06_token_in_the_settings_of_the_users_repository_is_found_inside
 /// Two submodules, a remote, another branch, an excluded pattern, and settings per worktree.
 #[cfg(target_os = "linux")]
 const REPOSITORY: &str = r#"set -e
+    # Upkeep in the background takes its lock file away while a later step copies the folder.
+    git config maintenance.auto false
     echo a > f; git add f; git commit -qm base; git remote add origin https://example.invalid/x.git
     git update-ref refs/remotes/origin/topic HEAD; echo "*.o" > .git/info/exclude
     git init -q --bare -b main "$ROOT/sub.git"; git clone -q "$ROOT/sub.git" "$ROOT/subwork"

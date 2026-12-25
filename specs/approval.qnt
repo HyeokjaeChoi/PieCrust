@@ -2,7 +2,9 @@
 ///
 /// > **소유자가 아직 승인하지 않았다.** 승인하면 이 문단을 날짜로 바꾼다.
 ///
-/// 샌드박스 안의 요청이 밖에서 수행되기까지의 규칙이다. 요청은 셋이다: push, 호스트 명령, 도메인.
+/// 샌드박스 안의 요청이 밖에서 수행되기까지의 규칙이다. 요청은 넷이다: push, 원격 MCP
+/// 서버의 도구 호출(MCP 호출), 호스트 명령, 도메인. 사용자가 설정의 `allow`에 적은 도구의 호출은
+/// 묻지 않으므로 여기 오지 않는다.
 ///
 /// 1. 요청은 새 ID를 받고 줄을 선다. ID에 저장된 내용은 바뀌지 않는다. 화면에는 가장 오래된
 ///    하나만 뜨고, 붙어 있는 UI는 모두 같은 것을 본다. 줄이 차거나 요청 하나가 64 KiB를 넘으면
@@ -18,12 +20,12 @@
 /// 3. 만료 시간은 요청이 왔을 때부터 센다. 화면에 뜨기 전에 만료될 수도 있다. 만료는 거부다.
 ///    답할 UI가 없으면 만료까지 기다린다. 승인된 뒤에는 만료되지 않는다.
 /// 4. 승인되면 먼저 의도를 디스크에 기록하고, 기록이 끝난 뒤에 한 번 수행한다.
-/// 5. 시작 전에 중단하거나, push와 호스트 명령에서 요청한 쪽이 떠나면 수행하지 않는다.
+/// 5. 시작 전에 중단하거나, push, MCP 호출, 호스트 명령에서 요청한 쪽이 떠나면 수행하지 않는다.
 ///    **돌고 있는 호스트 명령은 중단하거나 요청한 쪽이 떠나면 끝낸다.** 그렇게 끝난 명령은
 ///    실패도 "알 수 없음"도 아니다. "도중에 끝냈다"고, 먼저 온 까닭과 함께 기록하고 알린다.
 ///    끝내라는 말보다 먼저 끝난 명령의 결과는 그대로다. 다 끝났는지 확인하지 못하면 "결과 알 수
-///    없음"이다(7번). 나간 push는 되돌릴 수 없으므로 요청한 쪽이 떠나도 계속되고, 중단에는 "이미
-///    시작했다"고 답한다. 끝난 요청의 중단에는 답하지 않는다.
+///    없음"이다(7번). 나간 push와 MCP 호출은 되돌릴 수 없으므로 요청한 쪽이 떠나도 계속되고,
+///    중단에는 "이미 시작했다"고 답한다. 끝난 요청의 중단에는 답하지 않는다.
 /// 6. 도메인 질문은 연결이 아니라 host에 묶인다. 같은 host를 기다리는 연결은 질문 하나를 함께
 ///    쓰고, 연결이 끊겨도 질문은 남는다. 승인과 거부는 이 세션 프로세스가 끝날 때까지다.
 ///    만료되거나 중단된 host는 다시 물을 수 있다. 정책이 정한 host는 묻지 않는다.
@@ -31,11 +33,11 @@
 ///    "결과 알 수 없음"이다. 어느 것도 다시 하지 않는다. 기록이 실패한 뒤로는 다시 될 때까지
 ///    승인을 받지 않는다. 질문은 남고, 승인하려는 사람에게는 지금은 안 된다고 답한다. 거부와
 ///    만료는 된다. 마지막 실패보다 먼저 시킨 복구가 됐다는 보고는 세지 않는다.
-/// 8. 세션 프로세스가 죽으면 기다리던 요청은 사라진다. 의도만 있고 결과가 없는 push와 호스트
-///    명령은 "결과 알 수 없음"이고 저절로 다시 수행되지 않는다. 도메인은 닫힌다. 의도를 기록하는
+/// 8. 세션 프로세스가 죽으면 기다리던 요청은 사라진다. 의도만 있고 결과가 없는 push, MCP
+///    호출, 호스트 명령은 "결과 알 수 없음"이고 저절로 다시 수행되지 않는다. 도메인은 닫힌다. 의도를 기록하는
 ///    사이에 중단된 것은 "하지 않음"까지 기록해야 여기서 빠진다. 그 기록이 실패하면 하지 않은
 ///    것도 다음 프로세스는 "알 수 없음"이라고 한다.
-/// 9. 결과를 모르는 push나 호스트 명령이 하나라도 있으면, push와 호스트 명령의 질문마다 그 건수를
+/// 9. 결과를 모르는 push, MCP 호출, 호스트 명령이 하나라도 있으면, 이 셋의 질문마다 그 건수를
 ///    적는다. 같은 것끼리만 적지 않는 까닭은 요청하는 쪽이 철자를 바꾸면 그만이기 때문이다.
 ///
 /// 여기 없는 것: 만료 시간의 길이, 돌고 있는 명령을 끝내는 방법, 화면의 모양, 요청 내용의 해석.
@@ -66,7 +68,9 @@ module approval {
   type Host = str
   /// `process` is a fresh value for every start of the session process.
   type Id = { process: int, n: int }
-  /// `Oversized` is a push or a host command above the size limit.
+  /// `Push`는 한 번 나가면 되돌릴 수 없는 요청이다: push와 묻는 원격 MCP 호출. Rust의
+  /// `Action::McpCall`은 재생에서 `Push`로 읽는다.
+  /// `Oversized` is a push, an MCP call or a host command above the size limit.
   type Action = Push | HostCommand | OpenHost(Host) | Oversized
   type Verdict = Allowed | Denied
   type Policy = Host -> Verdict
@@ -77,7 +81,8 @@ module approval {
     | Abandoned             // the requester is gone
   /// `Cut` is a host command that was ended before it was done, and nothing of it is left.
   type Outcome = Succeeded | Failed | Cut(Stop)
-  /// What the executor says. A push whose connection broke off may have gone either way.
+  /// What the executor says. A push or an MCP call whose connection broke off may have gone
+  /// either way.
   type Report = Known(Outcome) | NotKnown
   /// How a request ended.
   type Settlement =
@@ -179,8 +184,8 @@ module approval {
     { manager: m, effects: Set(Announce({ id: id, settlement: s })) }
   pure def settle(m: Manager, id: Id, s: Settlement): Decision = m.forget(id).announce(id, s)
 
-  /// Ends a request that has not started, or has the command ended that runs. A push that runs
-  /// is on its way.
+  /// Ends a request that has not started, or has the command ended that runs. A push or an MCP
+  /// call that runs is on its way.
   pure def stop(m: Manager, id: Id, why: Stop): Decision =
     if (m.isIn(id, Pending)) m.settle(id, Stopped(why))
     else if (m.isIn(id, RecordingIntent)) m.move(id, Closing(why)).announce(id, Stopped(why))
@@ -804,7 +809,7 @@ module approval {
   invariant startsOnce = not(watch.faults.contains(StartsClosed(Started)))
   /// 3. Refused, expired, or the requester is gone.
   invariant endedNeverStarts = not(watch.faults.contains(StartsClosed(EndedEarlier)))
-  /// A push on its way goes on, and so does a question about a host.
+  /// A push or an MCP call on its way goes on, and so does a question about a host.
   invariant leavingEndsTheRequest = not(watch.faults.contains(LeavingIgnored))
   invariant nothingFromBeforeRestartStarts = not(watch.faults.contains(StartsClosed(BeforeRestart)))
   /// 4.

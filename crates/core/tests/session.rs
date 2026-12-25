@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage,
-    tokens,
+    Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Order, Question, Report,
+    Retry, Step, Usage, tokens,
 };
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Source, Text, Turn, step,
@@ -322,6 +322,133 @@ fn cp09_unanswered_dialog_holds_the_harness() {
     assert_eq!(lines(&session), ["dismissed Sure?"]);
 }
 
+fn asked(id: &str, question: &str, choices: &[&str]) -> Event {
+    Event::Asked {
+        id: id.into(),
+        question: question.into(),
+        choices: choices.iter().map(|&choice| choice.into()).collect(),
+    }
+}
+
+fn reply(id: &str, answer: Option<&str>) -> Event {
+    Event::Reply {
+        id: id.into(),
+        answer: answer.map(str::to_owned),
+    }
+}
+
+fn question(session: &Session) -> Option<&str> {
+    session.question().map(|asked| asked.id.as_str())
+}
+
+#[test]
+fn cp09_question_outlives_its_run_or_takes_two_answers() {
+    let dismissed = |id: &str| [Effect::DismissDialog { id: id.into() }];
+    // Without a run there is nothing that waits for an answer.
+    let mut idle = Session::default();
+    assert_eq!(step(&mut idle, asked("q", "Now?", &[])), dismissed("q"));
+    assert_eq!(lines(&idle), ["dismissed Now?"]);
+    assert_eq!(question(&idle), None);
+
+    // A command of an extension asks before any run, and waits for nobody.
+    let mut command = after([Event::Submit("/ask".into())]);
+    assert_eq!(step(&mut command, asked("q", "Sure?", &[])), dismissed("q"));
+
+    let mut session = after(running());
+    assert_eq!(step(&mut session, asked("q1", "Which?", &["a"])), []);
+    assert_eq!(question(&session), Some("q1"));
+    // One at a time, or an answer could go to a question that was not seen.
+    assert_eq!(step(&mut session, asked("q2", "Or?", &[])), dismissed("q2"));
+    assert_eq!(step(&mut session, reply("q2", Some("a"))), []);
+    assert_eq!(question(&session), Some("q1"));
+    let value = "a".into();
+    let answered = Effect::AnswerDialog {
+        id: "q1".into(),
+        value,
+    };
+    assert_eq!(step(&mut session, reply("q1", Some("a"))), [answered]);
+    assert_eq!(step(&mut session, reply("q1", Some("a"))), []);
+    step(&mut session, asked("q3", "Again?", &[]));
+    assert_eq!(step(&mut session, reply("q3", None)), dismissed("q3"));
+
+    for end in [Event::Abort, Event::RunSettled, Event::HarnessExited] {
+        let mut session = after(running());
+        step(&mut session, asked("q", "Which?", &[]));
+        step(&mut session, end.clone());
+        assert_eq!(question(&session), None, "{end:?}");
+        assert_eq!(step(&mut session, reply("q", Some("a"))), [], "{end:?}");
+    }
+}
+
+#[test]
+fn cp09_question_of_any_size_or_shape_is_kept() {
+    let mut session = after(running());
+    let long = "가".repeat(10_000);
+    let choices = ["1\n2\r3", &long, "\u{202e}c", "4", "5"];
+    step(&mut session, asked("q", &long, &choices));
+    let kept = session.question().unwrap();
+    assert!((1 << 10..=2 << 10).contains(&kept.text.as_str().len()));
+    let choices: Vec<_> = kept.choices.iter().map(Text::as_str).collect();
+    let [first, second, third, fourth] = choices[..] else {
+        panic!("{choices:?}");
+    };
+    // Each choice stays on its own line, and nothing turns the reading direction.
+    assert_eq!((first, fourth), ("1 2 3", "4"));
+    assert!(second.len() <= 400 && second.starts_with('가'));
+    assert!(!third.contains('\u{202e}'), "{third:?}");
+}
+
+#[test]
+fn cp08_command_of_the_user_cannot_be_stopped_or_is_never_closed() {
+    let shell = || Event::Shell("make".into());
+    let done = |failed, cancelled| Event::ShellDone {
+        output: "out".into(),
+        failed,
+        cancelled,
+    };
+    let mut session = Session::default();
+    assert!(!session.works());
+    assert_eq!(
+        step(&mut session, shell()),
+        [Effect::SendShell("make".into())]
+    );
+    assert_eq!(lines(&session), ["tool Running ! make -> "]);
+    // It is no run, and it can be stopped like one. One at a time.
+    assert!(session.works() && session.shell_runs() && !session.takes_shell());
+    assert_eq!(session.turn(), Turn::Idle);
+    assert_eq!(step(&mut session, shell()), []);
+    // A run that ends meanwhile leaves it open.
+    step(&mut session, Event::RunSettled);
+    assert!(session.shell_runs());
+    let stopped = step(&mut session, Event::Abort);
+    assert_eq!(stopped, [Effect::SendAbort, Effect::SendAbortShell]);
+    // pi may have dropped the first one, when it came before the command had started.
+    assert_eq!(
+        step(&mut session, Event::AbortConfirmed),
+        [Effect::SendAbortShell]
+    );
+    step(&mut session, done(false, true));
+    assert_eq!((session.turn(), session.works()), (Turn::Idle, false));
+    assert_eq!(lines(&session), ["tool Cut ! make -> out"]);
+
+    for (failed, state) in [(false, "Succeeded"), (true, "Failed")] {
+        let mut session = after([shell(), done(failed, false)]);
+        assert_eq!(lines(&session), [format!("tool {state} ! make -> out")]);
+        assert!(session.takes_shell(), "{state}");
+        // What comes late changes nothing.
+        step(&mut session, done(!failed, true));
+        assert_eq!(lines(&session), [format!("tool {state} ! make -> out")]);
+    }
+
+    // With the harness it goes, also for the one that starts next.
+    let exited = after([shell(), Event::HarnessExited]);
+    assert_eq!(lines(&exited), ["tool Cut ! make -> "]);
+    assert!(!exited.shell_runs());
+    let resumed = after([shell()]).resumed();
+    assert_eq!(lines(&resumed), ["tool Cut ! make -> "]);
+    assert!(!resumed.shell_runs());
+}
+
 #[test]
 fn cp09_endless_output_fills_memory() {
     const MIB: usize = 1 << 20;
@@ -594,18 +721,9 @@ fn cp16_status_stays_after_what_it_tells_of() {
 }
 
 #[test]
-fn cp16_number_of_tokens_or_price_is_misread() {
+fn cp16_number_of_tokens_is_misread() {
     let words = [0, 999, 1_000, 12_345, 999_999, 1_250_000].map(tokens);
     assert_eq!(words, ["0", "999", "1.0k", "12.3k", "999.9k", "1.2M"]);
-    let dollars = |cost| {
-        let usage = Usage {
-            cost,
-            ..Usage::default()
-        };
-        usage.dollars()
-    };
-    let costs = [0, 1_234, 9_999, 10_000, 1_234_567].map(dollars);
-    assert_eq!(costs, ["$0.0000", "$0.0012", "$0.0100", "$0.01", "$1.23"]);
     let percent = |tokens, window| Context { tokens, window }.percent();
     assert_eq!(percent(Some(50_100), 200_000), Some(25));
     assert_eq!(percent(Some(1), 0), None);
@@ -615,7 +733,6 @@ fn cp16_number_of_tokens_or_price_is_misread() {
         output: 2,
         cache_read: 3,
         cache_write: 4,
-        cost: 5_000_000,
         context: Some(Context {
             tokens: Some(50_100),
             window: 200_000,
@@ -627,7 +744,6 @@ fn cp16_number_of_tokens_or_price_is_misread() {
             "컨텍스트 25%, 200.0k 토큰 중 50.1k",
             "입력 1.0k, 출력 2",
             "캐시 읽기 3, 쓰기 4",
-            "비용 $5.00, pi가 셈한 값"
         ]
     );
     // After a compaction.
@@ -637,7 +753,7 @@ fn cp16_number_of_tokens_or_price_is_misread() {
     assert!(usage.lines()[0].contains("다음 답이 오면"));
     assert!(!usage.lines()[0].contains('%'));
     usage.context = None;
-    assert_eq!(usage.lines().len(), 3);
+    assert_eq!(usage.lines().len(), 2);
 }
 
 #[test]
@@ -678,7 +794,7 @@ fn cp09_status_from_inside_grows_without_end() {
         );
     }
     let status = session.status();
-    assert_eq!(status.notes().count(), 16);
+    assert_eq!(status.notes().count(), 32);
     let long = |(_, text): (_, &Text)| text.as_str().len();
     let longest = status.notes().map(long).max();
     assert!(longest.is_some_and(|longest| (16_000..17_000).contains(&longest)));
@@ -724,6 +840,7 @@ fn cp09_status_from_inside_grows_without_end() {
     assert!(retry.reason.as_str().len() < 17_000);
 
     let command = |name: &str| Command {
+        origin: CommandOrigin::Harness,
         name: Text::new(name),
         about: Text::new(&"a".repeat(1_000)),
     };
@@ -734,6 +851,83 @@ fn cp09_status_from_inside_grows_without_end() {
     let commands = &session.status().commands;
     assert_eq!((commands.len(), commands[0].name.as_str()), (128, "0"));
     assert!(commands[0].about.as_str().len() <= 200);
+}
+
+fn note(session: &mut Session, key: &str, text: &str) {
+    let note = Report::Note {
+        key: key.into(),
+        text: Some(text.into()),
+    };
+    assert_eq!(report(session, note), []);
+}
+
+#[test]
+fn cp19_session_plans_or_stops_planning_without_the_user() {
+    let mut session = Session::default();
+    // The word of the harness alone neither begins it nor shows a plan.
+    note(&mut session, "plan", "1. forged");
+    assert!(!session.plans() && session.proposal().is_none() && session.aim().is_none());
+    assert!(!session.takes(&Order::RefusePlan) && !session.takes(&Order::Plan(false)));
+
+    // The harness is not told. What it had put there before is gone.
+    assert_eq!(order(&mut session, Order::Plan(true)), []);
+    assert!(session.plans() && session.proposal().is_none());
+    assert_eq!(session.aim().as_deref(), Some("계획 모드"));
+    assert!(!session.takes(&Order::Plan(true)) && !session.takes(&Order::RefusePlan));
+    note(&mut session, "plan", "1. x");
+    assert_eq!(session.proposal().map(Text::as_str), Some("1. x"));
+    assert!(session.aim().unwrap().contains("기다립니다"));
+    // The stop of a job is no answer to the plan.
+    let mut stopped = session.clone();
+    step(&mut stopped, Event::Submit("/piecrust-job-stop 1".into()));
+    assert_eq!(stopped.proposal().map(Text::as_str), Some("1. x"));
+
+    // It goes on in the next process, with the plan that waits.
+    for event in running().into_iter().chain([Event::HarnessExited]) {
+        step(&mut session, event);
+    }
+    assert!(!session.takes(&Order::Plan(false)));
+    let mut session = session.resumed();
+    assert!(session.plans());
+    // The prompt of the run was an answer to the first plan.
+    assert_eq!(session.proposal(), None);
+    note(&mut session, "plan", "2. y");
+    let mut session = session.resumed();
+    assert_eq!(session.proposal().map(Text::as_str), Some("2. y"));
+
+    assert_eq!(order(&mut session, Order::RefusePlan), []);
+    assert!(session.plans() && session.proposal().is_none());
+    note(&mut session, "plan", "3. z");
+    assert_eq!(order(&mut session, Order::Plan(false)), []);
+    assert!(!session.plans() && !session.resumed().plans());
+}
+
+#[test]
+fn cp12_list_of_what_is_to_do_is_misread() {
+    let mut session = Session::default();
+    note(
+        &mut session,
+        "todo",
+        "x read\n> write a\n- test\n? odd\n가\n",
+    );
+    let steps = [
+        (Step::Done, "read"),
+        (Step::Doing, "write a"),
+        (Step::Open, "test"),
+    ];
+    assert_eq!(session.status().todo(), steps);
+    let line = "에이전트의 할 일 1/3 · 지금: write a";
+    assert_eq!(session.aim().as_deref(), Some(line));
+    order(&mut session, Order::Plan(true));
+    assert_eq!(session.aim(), Some(format!("계획 모드 · {line}")));
+    order(&mut session, Order::Plan(false));
+    note(&mut session, "todo", "x read\n- test");
+    assert_eq!(session.aim().as_deref(), Some("에이전트의 할 일 1/2"));
+    // Nothing is left, so nothing is said beside the conversation.
+    note(&mut session, "todo", "x read");
+    assert_eq!((session.aim(), session.status().todo().len()), (None, 1));
+    note(&mut session, "todo", &"- a\n".repeat(1000));
+    assert_eq!(session.status().todo().len(), 50);
 }
 
 fn any_block() -> impl Strategy<Value = Block> {

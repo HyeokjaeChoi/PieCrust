@@ -58,6 +58,11 @@ pub fn read_files(
     Err(io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED))
 }
 
+/// Fails: this system has no sandbox.
+pub fn write_files(_work: &Work<'_>, _developer_dir: &Path, _helper: &Path) -> io::Result<Running> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED))
+}
+
 /// Refuses: this system has no sandbox.
 pub fn harden_process() -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED))

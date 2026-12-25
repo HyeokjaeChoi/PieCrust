@@ -7,6 +7,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::sync_channel;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::display::quoted;
@@ -31,11 +33,59 @@ pub(crate) enum NoSecret {
     Unread(String),
 }
 
-/// The user's secret of this name, which is also the name of the file in `directory`.
+/// The user's secret of this name, which is also the name of the file in `directory`, there with
+/// `%2F` for each slash.
 pub(crate) fn secret(directory: &Path, account: &str) -> Result<SecretString, NoSecret> {
     let user = piecrust_sandbox::user_id();
     let program = Path::new("/usr/bin/secret-tool");
     lookup(program, PATIENCE, directory, user, account)
+}
+
+/// Whether there is a secret of this name, without reading it. `None` if nobody can say.
+pub(crate) fn there(directory: &Path, account: &str) -> Option<bool> {
+    let program = Path::new("/usr/bin/secret-tool");
+    look_for(program, PATIENCE, directory, account)
+}
+
+/// `secret-tool search` writes the path of an item first, between `[` and `]`, and the secret
+/// further down. One byte of it says whether there is an item, and no more of it is read.
+fn look_for(program: &Path, patience: Duration, directory: &Path, account: &str) -> Option<bool> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "libsecret's own program, instead of a client for D-Bus in this process"
+    )]
+    let spawned = Command::new(program)
+        .args(["search", "service", KEY_SERVICE, "account", account])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        // The attributes of the item.
+        .stderr(Stdio::null())
+        .spawn();
+    let in_file = || directory.join(account).is_file();
+    let Ok(mut child) = spawned else {
+        return Some(in_file());
+    };
+    let stdout = child.stdout.take();
+    let (first, heard) = sync_channel(1);
+    thread::spawn(move || {
+        let mut byte = Vec::new();
+        let read = stdout.map(|stdout| stdout.take(1).read_to_end(&mut byte));
+        drop(first.send(read.and_then(Result::ok).map(|_| byte)));
+    });
+    let heard = heard.recv_timeout(patience).ok().flatten();
+    // It has said what was asked, or nothing will come of it.
+    let found = heard.as_deref().is_some_and(|byte| byte == b"[");
+    if found || heard.is_none() {
+        drop(child.kill());
+    }
+    let status = child.wait().ok()?;
+    match heard {
+        None => None,
+        Some(_) if found => Some(true),
+        // It answered that there is none, or no service answered: then the file counts.
+        Some(byte) => Some(!(byte.is_empty() && status.success()) && in_file()),
+    }
 }
 
 /// The file counts only if nobody has answered: what the user has taken out of the Secret Service
@@ -128,7 +178,8 @@ fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString,
         Ok(file)
     };
     open(directory, O_DIRECTORY, 0o700)?;
-    let path = directory.join(account);
+    // An address of an MCP server has slashes, and no percent sign.
+    let path = directory.join(account.replace('/', "%2F"));
     let file = open(&path, 0, 0o600)?;
     let mut secret = String::new();
     file.take(MAX_SECRET + 1)
@@ -156,7 +207,7 @@ mod tests {
     use piecrust_sandbox::user_id;
     use secrecy::ExposeSecret;
 
-    use super::{NoSecret, lookup};
+    use super::{NoSecret, look_for, lookup};
     use crate::{KEY_ACCOUNT, Refusal};
 
     type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -300,6 +351,29 @@ mod tests {
         Ok(())
     }
 
+    /// Each address has a file of its own beside the key, and none is a folder.
+    #[test]
+    fn cp06_mcp_token_of_one_address_is_used_for_another() -> Tried {
+        let home = Home::new()?;
+        let nowhere = home.0.join("nowhere");
+        let read = |address: &str| {
+            let account = format!("mcp {address}");
+            let minute = Duration::from_mins(1);
+            lookup(&nowhere, minute, &home.0, user_id(), &account)
+                .map(|secret| secret.expose_secret().to_owned())
+        };
+        home.file("mcp https:%2F%2Fa.example%2Fmcp", "token", 0o600)?;
+        assert_eq!(read("https://a.example/mcp"), Ok("token".to_owned()));
+        for other in [
+            "https://a.example/",
+            "https://a.example/mcp/",
+            "https://b.example/mcp",
+        ] {
+            assert!(matches!(read(other), Err(NoSecret::NotThere(_))), "{other}");
+        }
+        Ok(())
+    }
+
     /// Whoever has no token for GitHub is told that, and whoever has one hears what is wrong.
     #[test]
     fn cp06_secret_that_nobody_could_read_counts_as_none() -> Tried {
@@ -346,6 +420,36 @@ mod tests {
         let directory = piecrust_protocol::Places::new(&home.0).kept().to_owned();
         let read = asked(&nowhere, Duration::from_mins(1), &directory);
         assert_eq!(read, Ok("the key".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn cp06_key_is_read_to_say_whether_it_is_there() -> Tried {
+        let home = Home::new()?;
+        let there = |finds: &str| -> Tried<Option<bool>> {
+            let tool = home.tool_that_finds("exit 3", finds)?;
+            Ok(look_for(
+                &tool,
+                Duration::from_secs(10),
+                &home.0,
+                KEY_ACCOUNT,
+            ))
+        };
+        // As `secret-tool search` writes an item, and then goes on for as long as it likes.
+        let item = "printf '[/org/x/1]\\nsecret = sk-ant-MARKER\\n'; exec sleep 30";
+        let began = Instant::now();
+        assert_eq!(there(item)?, Some(true));
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "it waited for the rest"
+        );
+        assert_eq!(there("exit 0")?, Some(false));
+        // No service answers: the file counts.
+        assert_eq!(there("exit 1")?, Some(false));
+        home.file(KEY_ACCOUNT, "sk-ant-MARKER\n", 0o600)?;
+        assert_eq!(there("exit 1")?, Some(true));
+        // A service that answers has the say.
+        assert_eq!(there("exit 0")?, Some(false));
         Ok(())
     }
 }

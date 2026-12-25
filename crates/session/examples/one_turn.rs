@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     // `piecrust-inside` of another package for an example.
     if matches!(
         env::args().nth(1).as_deref(),
-        Some("try" | "watch" | "read")
+        Some("try" | "watch" | "read" | "put")
     ) {
         return piecrust_sandbox::inside();
     }
@@ -78,6 +78,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         session: SessionId::new(1),
         workspace,
         state_dir: root.join("state"),
+        instructions: root.join("state/AGENTS.md"),
         journal: root.join("state/approvals"),
         run_dir: root.join("run"),
         private: Vec::new(),
@@ -87,6 +88,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         environment: piecrust_session::environment()?,
         llm_key: Box::new(|| Ok(KEY.to_owned().into())),
         git_token: std::sync::Arc::new(|| Ok(None)),
+        mcp_token: std::sync::Arc::new(|_| Ok(None)),
         outside: fake.into(),
     };
 

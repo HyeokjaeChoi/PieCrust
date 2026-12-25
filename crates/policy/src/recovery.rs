@@ -1,8 +1,8 @@
 //! The approval journal as text, and what a new session process concludes from the one that it
 //! finds.
 //!
-//! Nothing read here starts anything. A push or host command with an intent and no result ran or
-//! may have run: it is unknown, it is shown as such ([`Approvals::unknown`]), and it is never
+//! Nothing read here starts anything. A push, a host command or a call of an MCP tool with an
+//! intent and no result ran or may have run: it is unknown, it is shown as such ([`Approvals::unknown`]), and it is never
 //! carried out by itself. An open host ended with the process that opened it, so its intent says
 //! only that somebody approved it. Requests that had no answer yet are not in the journal, and
 //! are gone.
@@ -16,6 +16,7 @@
 //! <checksum> intent  <process> <number> push    <repository> <branch> <old> <new> <bytes of the pack>
 //! <checksum> intent  <process> <number> command <workspace|empty> <found path> <real path> <argument>...
 //! <checksum> intent  <process> <number> host    <host>
+//! <checksum> intent  <process> <number> mcp     <server> <address> <tool> <arguments>
 //! <checksum> result  <process> <number> <succeeded|failed|cut-aborted|cut-abandoned|aborted|abandoned>
 //! ```
 //!
@@ -43,6 +44,7 @@ use std::num::NonZeroU64;
 
 use crate::Policy;
 use crate::approval::{Action, Approvals, Conclusion, Outcome, RequestId, Stop};
+use crate::host_command::HostCommand;
 use crate::push::Push;
 
 /// What the journal is told while the session runs.
@@ -141,7 +143,7 @@ pub fn read(journal: &[u8]) -> Result<Past, Unreadable> {
     } = Intents::read(journal)?;
     let process = last_process.checked_add(1).and_then(NonZeroU64::new);
     let may_have_run = |action: &Action| match action {
-        Action::Push(_) | Action::HostCommand(_) => true,
+        Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_) => true,
         Action::OpenHost(_) => false,
     };
     Ok(Past {
@@ -155,29 +157,45 @@ pub fn read(journal: &[u8]) -> Result<Past, Unreadable> {
     })
 }
 
-/// An approved push in a journal, for showing.
+/// An approved push or host command in a journal, for showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pushed {
+pub struct Listed<T> {
     pub id: RequestId,
-    pub push: Push,
+    pub action: T,
     /// `None` while there is no result: it is still on its way, or nobody knows.
     pub conclusion: Option<Conclusion>,
 }
 
 /// Every approved push of a session, the first one first. What nobody approved was never sent,
 /// and is not in the journal.
-pub fn pushes(journal: &[u8]) -> Result<Vec<Pushed>, Unreadable> {
+pub fn pushes(journal: &[u8]) -> Result<Vec<Listed<Push>>, Unreadable> {
+    list(journal, |action| match action {
+        Action::Push(push) => Some(push),
+        Action::HostCommand(_) | Action::OpenHost(_) | Action::McpCall(_) => None,
+    })
+}
+
+/// The same for host commands.
+pub fn commands(journal: &[u8]) -> Result<Vec<Listed<HostCommand>>, Unreadable> {
+    list(journal, |action| match action {
+        Action::HostCommand(command) => Some(command),
+        Action::Push(_) | Action::OpenHost(_) | Action::McpCall(_) => None,
+    })
+}
+
+fn list<T>(
+    journal: &[u8],
+    pick: impl Fn(Action) -> Option<T>,
+) -> Result<Vec<Listed<T>>, Unreadable> {
     let intents = Intents::read(journal)?.intents.into_iter();
-    Ok(intents
-        .filter_map(|(id, (action, conclusion))| match action {
-            Action::Push(push) => Some(Pushed {
-                id,
-                push,
-                conclusion,
-            }),
-            Action::HostCommand(_) | Action::OpenHost(_) => None,
+    let listed = intents.filter_map(|(id, (action, conclusion))| {
+        Some(Listed {
+            id,
+            action: pick(action)?,
+            conclusion,
         })
-        .collect())
+    });
+    Ok(listed.collect())
 }
 
 /// The state of a new session process, from the policy file and the journal alone.

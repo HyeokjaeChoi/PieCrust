@@ -4,6 +4,7 @@
 //! state of the harness or of an extension to reach a UI, and is kept in a [`Status`] of limited
 //! size.
 
+use piecrust_policy::cost::{FAST, all_stand_ins};
 use serde::{Deserialize, Serialize};
 
 use crate::source::{Source, Sourced};
@@ -14,10 +15,16 @@ const MAX_MODELS: usize = 64;
 const MAX_NAME: usize = 200;
 const MAX_EFFORTS: usize = 7;
 const MAX_COMMANDS: usize = 128;
-/// Notes that are kept at once, bytes of a key, and bytes of a note.
-const MAX_NOTES: usize = 16;
+/// Notes that are kept at once, bytes of a key, and bytes of a note. One for each of 16 MCP
+/// servers, and room for what else the extension says.
+const MAX_NOTES: usize = 32;
 const MAX_KEY: usize = 64;
 const MAX_NOTE: usize = 16 << 10;
+/// The notes of PieCrust's own extension: the plan that it proposes, and what is to do, a line for
+/// each step that begins with `- `, or with `> ` while it is worked on, or `x ` when it is done.
+pub(crate) const PLAN: &str = "plan";
+const TODO: &str = "todo";
+const MAX_STEPS: usize = 50;
 
 /// Nothing in it before the harness has said it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,8 +87,6 @@ pub struct Usage {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
-    /// In millionths of a US dollar.
-    pub cost: u64,
     pub context: Option<Context>,
 }
 
@@ -111,17 +116,7 @@ impl Usage {
             tokens(self.cache_read),
             tokens(self.cache_write)
         );
-        let cost = format!("비용 {}, pi가 셈한 값", self.dollars());
-        context.into_iter().chain([sent, cache, cost]).collect()
-    }
-
-    /// `$1.50`, and more digits for what is less than a cent.
-    pub fn dollars(&self) -> String {
-        let digits = if self.cost < 10_000 { 4 } else { 2 };
-        // Up to here all digits are exact, and beyond it nobody counts cents.
-        #[expect(clippy::cast_precision_loss, reason = "for the eye")]
-        let dollars = self.cost as f64 / 1e6;
-        format!("${dollars:.digits$}")
+        context.into_iter().chain([sent, cache]).collect()
     }
 }
 
@@ -155,6 +150,32 @@ pub enum Compacting {
 pub struct Command {
     pub name: Text,
     pub about: Text,
+    pub origin: CommandOrigin,
+}
+
+/// Who wrote a command of the harness, as the harness says it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommandOrigin {
+    /// Came with pi or with what `PieCrust` adds to it.
+    #[default]
+    Harness,
+    /// A file of the user's own.
+    MyCommand,
+    MySkill,
+    /// A skill of the workspace that the user has confirmed.
+    FolderSkill,
+}
+
+impl CommandOrigin {
+    /// Beside the command in a menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Harness => "pi의 명령",
+            Self::MyCommand => "내 명령",
+            Self::MySkill => "내 스킬",
+            Self::FolderSkill => "이 폴더의 스킬",
+        }
+    }
 }
 
 impl Command {
@@ -164,6 +185,14 @@ impl Command {
         let breaks = |c: char| c == '/' || c.is_whitespace();
         (1..=MAX_NAME).contains(&name.len()) && !name.contains(breaks)
     }
+}
+
+/// How far a step of the list is that the model keeps of its task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Open,
+    Doing,
+    Done,
 }
 
 /// The model did not answer, and the harness asks again after a while.
@@ -221,6 +250,24 @@ pub enum Order {
     Effort(Effort),
     /// Replace the older part of what the model remembers by a summary.
     Compact,
+    /// Plan and change nothing, or no longer. The session process sees to it, and the harness is
+    /// told nothing.
+    Plan(bool),
+    /// Take away the plan that was proposed. The session goes on planning.
+    RefusePlan,
+    /// Run this model in fast mode from now on, or no longer. The session process sees to it, as
+    /// for the next two, and the harness is told nothing.
+    Fast {
+        model: String,
+        on: bool,
+    },
+    /// Let this model answer when another one refuses, or no longer.
+    Fallback {
+        model: String,
+        on: bool,
+    },
+    /// The session may cost so much, in millionths of a dollar. `None` is no limit.
+    Limit(Option<u64>),
 }
 
 /// What the harness tells only when it is asked. The answer is a [`Report`].
@@ -244,6 +291,34 @@ impl Status {
         self.notes.iter().map(|(key, text)| (key, text))
     }
 
+    /// What the model says that is to do for its task.
+    pub fn todo(&self) -> Vec<(Step, &str)> {
+        let lines = self.note(TODO).map_or("", Text::as_str).lines();
+        let step = |line: &'_ str| {
+            let step = match line.get(..2)? {
+                "- " => Step::Open,
+                "> " => Step::Doing,
+                "x " => Step::Done,
+                _ => return None,
+            };
+            Some(step)
+        };
+        let steps = lines.filter_map(|line| Some((step(line)?, line.get(2..)?)));
+        steps.take(MAX_STEPS).collect()
+    }
+
+    /// The same in one line, while something of it is left.
+    pub fn todo_line(&self) -> Option<String> {
+        let steps = self.todo();
+        let done = steps.iter().filter(|(step, _)| *step == Step::Done).count();
+        if done == steps.len() {
+            return None;
+        }
+        let doing = steps.iter().find(|(step, _)| *step == Step::Doing);
+        let doing = doing.map_or_else(String::new, |(_, text)| format!(" · 지금: {text}"));
+        Some(format!("에이전트의 할 일 {done}/{}{doing}", steps.len()))
+    }
+
     /// What it does beside answering, for the line that says what goes on.
     pub fn work(&self) -> Option<String> {
         if self.compacting.is_some() {
@@ -262,6 +337,11 @@ impl Status {
             Order::Model(id) => self.models.iter().any(|model| model.id.as_str() == id),
             Order::Effort(effort) => self.efforts.contains(effort),
             Order::Compact => self.compacting.is_none(),
+            Order::Plan(_) => true,
+            Order::RefusePlan => self.note(PLAN).is_some(),
+            Order::Fast { model, .. } => FAST.contains(&model.as_str()),
+            Order::Fallback { model, .. } => all_stand_ins().contains(model.as_str()),
+            Order::Limit(_) => true,
         }
     }
 
@@ -303,7 +383,7 @@ impl Status {
         }
     }
 
-    fn put(&mut self, key: &str, text: Option<&str>) {
+    pub(crate) fn put(&mut self, key: &str, text: Option<&str>) {
         if key.len() > MAX_KEY {
             return;
         }

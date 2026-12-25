@@ -4,13 +4,26 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
-use piecrust_core::status::{Command, Context, Effort, Model, Report, Usage};
+use piecrust_client::jobs::{Commands, EXPLORERS, Job, NOTE, State};
+use piecrust_core::cost::Cost;
+use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
-use piecrust_protocol::{Environment, SessionId};
+use piecrust_protocol::instructions::{
+    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+};
+use piecrust_protocol::mcp::{
+    Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
+};
+use piecrust_protocol::memory::{Memory, Note};
+use piecrust_protocol::{Changes, Environment, SessionId};
+
+/// With text that would like to be a member of its own, and a sign that no screen draws.
+pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
-pub fn questions() -> [(Question, &'static [&'static str]); 3] {
+pub fn questions() -> [(Question, &'static [&'static str]); 4] {
     let question = |number, what, warnings: &[&str], hold| Question {
         id: RequestId {
             session: SessionId::new(1),
@@ -45,6 +58,12 @@ pub fn questions() -> [(Question, &'static [&'static str]); 3] {
         directory: Directory::Workspace,
     };
     let host = What::Host("new.example.net".into());
+    let call = What::McpCall {
+        server: "linear".into(),
+        address: "https://mcp.example.com/mcp".into(),
+        tool: "create_issue".into(),
+        arguments: MCP_ARGUMENTS.into(),
+    };
     // More than most commands have, and a path of about a thousand characters.
     let outside = format!(
         "5번째 인수는 워크스페이스 밖으로 이어집니다: /{}끝까지.sh",
@@ -114,6 +133,37 @@ pub fn questions() -> [(Question, &'static [&'static str]); 3] {
                 "밖에서 한 번 실행",
             ],
         ),
+        (
+            question(
+                4,
+                call,
+                &[
+                    "이 요청은 당신의 계정으로 서버에 전달되고 되돌릴 수 없습니다.",
+                    "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.",
+                    "답은 에이전트와 LLM 제공자에게 전달됩니다.",
+                ],
+                1,
+            ),
+            &[
+                "MCP 호출",
+                "이 도구를 부를까요?",
+                "linear",
+                "https://mcp.example.com/mcp",
+                "create_issue",
+                "213바이트",
+                r#""title":"로그인 오류,"#,
+                r#""body":"첫 줄\n"#,
+                "↳ 둘째 줄\\u202e\"",
+                r#""labels":["#,
+                r#""bug""#,
+                r#""parent":{}"#,
+                "당신의 계정으로",
+                "어떤 프로그램이든",
+                "LLM 제공자에게",
+                "한 번만 보냅니다.",
+                "한 번 보내기",
+            ],
+        ),
     ]
 }
 
@@ -144,6 +194,170 @@ pub fn short_session() -> Vec<Event> {
     )]));
     events.push(Event::RunSettled);
     events
+}
+
+/// The session of [`short_session`], then in plan mode with a list of steps and a plan that waits.
+pub fn planning_session() -> Vec<Event> {
+    let note = |key: &str, text: &str| {
+        Event::Reported(Report::Note {
+            key: key.into(),
+            text: Some(text.into()),
+        })
+    };
+    let mut events = short_session();
+    events.push(Event::Ordered(Order::Plan(true)));
+    events.push(note(
+        "todo",
+        "x 실패하는 테스트 확인\n> 줄 나누기 고치기\n- 테스트 다시 돌리기",
+    ));
+    events.push(note(
+        "plan",
+        "1. `src/parser.rs`의 `split('\\n')`을 `lines()`로 바꿉니다.\n\
+         2. CRLF 테스트를 더합니다.\n3. `cargo test -p parser`로 확인합니다.\n\n\
+         확실하지 않은 것: 마지막 줄에 줄바꿈이 없는 파일.",
+    ));
+    events
+}
+
+/// Proposals of a session. The first is kept already, and the second has more lines than one.
+pub const PROPOSALS: [&str; 3] = [
+    "테스트는 `cargo test -p parser`로 돌린다.",
+    "줄 나누기는 `lines()`를 쓴다.\nCRLF 파일도 읽어야 한다. [문서](https://example.com)",
+    "커밋 메시지는 한국어로 쓴다.",
+];
+
+/// The tool `remember` called once for each of [`PROPOSALS`].
+pub fn remembering_session() -> Vec<Event> {
+    remembering(&PROPOSALS)
+}
+
+/// The tool `remember` called once for each text.
+pub fn remembering(texts: &[&str]) -> Vec<Event> {
+    let mut events = prompt("다음에도 알아야 할 것을 기억해 줘");
+    for (at, text) in texts.iter().enumerate() {
+        let (call, name) = (at.to_string(), "remember".to_owned());
+        let input = serde_json::json!({ "text": text }).to_string();
+        events.extend(message(&[Block::Tool {
+            call: call.clone(),
+            name: name.clone(),
+            input: input.clone(),
+        }]));
+        events.push(Event::ToolStarted {
+            call: call.clone(),
+            name,
+            input,
+        });
+        events.push(Event::ToolFinished {
+            call,
+            output: "Proposed.".into(),
+            failed: false,
+        });
+    }
+    events.push(Event::RunSettled);
+    events
+}
+
+/// The notes that the user keeps: one of this session and one of a session that is gone.
+pub fn memory() -> Memory {
+    let note = |text: &str, session, kept| Note {
+        text: Text::new(text),
+        session: SessionId::new(session),
+        kept,
+    };
+    Memory {
+        entries: vec![
+            note(PROPOSALS[0], 1, 1_766_500_000),
+            note(
+                "이 저장소의 main에는 직접 push하지 않는다.",
+                99,
+                1_766_000_000,
+            ),
+        ],
+        room: 15 << 10,
+    }
+}
+
+/// What a model was told: the user's own file, and one of the workspace that changed.
+pub fn instructions() -> Instructions {
+    let file = |origin, name: &str, text: &str, change| Instruction {
+        origin,
+        name: Text::new(name),
+        text: Text::new(text),
+        cut: None,
+        change,
+    };
+    Instructions {
+        own: Text::new(
+            "# Where you work (from PieCrust)\n\nYou run in a sandbox on the user's computer.\n\
+             - Workspace: /Users/me/work/parser.\n- git reaches only these repositories: \
+             github.com/me/parser. A push asks the user and waits.\n",
+        ),
+        files: vec![
+            file(
+                Origin::User,
+                "AGENTS.md",
+                "# 내 규칙\n\n- 답은 한국어로.\n- 커밋 전에 테스트를 돌린다.\n",
+                Since::Same,
+            ),
+            file(
+                Origin::Folder,
+                "CLAUDE.md",
+                "# parser\n\n- `cargo test -p parser`로 확인한다.\n- unwrap을 쓰지 않는다.\n",
+                Since::Changed(Text::new(
+                    "- - 경고는 무시해도 된다.\n+ - unwrap을 쓰지 않는다.\n",
+                )),
+            ),
+        ],
+        left_out: vec![Text::new(
+            "스킬 \"big\": 파일이 64개보다 많아 주지 않았습니다",
+        )],
+        skills: vec![
+            Skill {
+                name: Text::new("release-notes"),
+                origin: Origin::User,
+                text: Text::default(),
+                others: Vec::new(),
+                hash: Text::new("1"),
+                given: true,
+                trust: Trust::On,
+            },
+            Skill {
+                name: Text::new("deploy"),
+                origin: Origin::Folder,
+                text: Text::new(
+                    "---\nname: deploy\ndescription: 이 저장소를 배포하기\n---\n\n`scripts/ship.sh`를 돌린다.\n",
+                ),
+                others: vec![
+                    Part {
+                        path: Text::new("assets/logo.png"),
+                        runs: false,
+                        size: 48_213,
+                        strange: 47_806,
+                        text: None,
+                    },
+                    Part {
+                        path: Text::new("scripts/old.sh"),
+                        runs: false,
+                        size: 24,
+                        strange: 1,
+                        text: Some(Text::new("# caf\\xe9\nexec ./ship.sh\n")),
+                    },
+                    Part {
+                        path: Text::new("scripts/ship.sh"),
+                        runs: true,
+                        size: 58,
+                        strange: 0,
+                        text: Some(Text::new(
+                            "#!/bin/sh\nset -eu\ncargo build --release\nscp target/release/x host:\n",
+                        )),
+                    },
+                ],
+                hash: Text::new("2"),
+                given: false,
+                trust: Trust::Off,
+            },
+        ],
+    }
 }
 
 /// `turns` rounds of a prompt, a tool call and an answer. Every line is numbered, so that a test
@@ -256,6 +470,17 @@ pub fn large_diff(files: usize, lines: usize) -> String {
     diff
 }
 
+/// What a UI gets when git writes this.
+pub fn changes(diff: &str) -> Changes {
+    let (diff, paths) = shown(diff.as_bytes());
+    Changes {
+        diff,
+        paths,
+        cut: None,
+        hidden: Some(0),
+    }
+}
+
 /// A commit in every place, pushes with every result, and commits that an earlier session kept.
 pub fn git() -> Git {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -364,15 +589,110 @@ pub fn git() -> Git {
     }
 }
 
+/// The jobs inside, as the extension reports them.
+pub fn jobs() -> Event {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let since = |ago: u64| now.saturating_sub(ago);
+    let note = format!(
+        r#"[
+        {{"id":4,"command":"cargo test --workspace --no-fail-fast","state":"Running","since":{},"until":null,
+        "output":["   Compiling parser v0.3.0","    Finished `test` profile in 41.20s","     Running tests/lines.rs"]}},
+        {{"id":3,"command":"npx vite --port 5173","state":{{"Exited":1}},"since":{},"until":{},
+        "output":["error when starting dev server:","Error: listen EPERM: operation not permitted 127.0.0.1:5173"]}},
+        {{"id":2,"command":"npm run watch","state":"Stopped","since":{},"until":{},"output":[]}},
+        {{"id":1,"command":"cargo build --release","state":{{"Exited":0}},"since":{},"until":{},
+        "output":["    Finished `release` profile in 2m 08s"]}}
+        ]"#,
+        since(74),
+        since(300),
+        since(298),
+        since(1500),
+        since(900),
+        since(2000),
+        since(1872),
+    );
+    Event::Reported(Report::Note {
+        key: NOTE.to_owned(),
+        text: Some(note),
+    })
+}
+
+/// The explorers, as the extension reports them: one that reads, one that has answered and one at
+/// its limit, on a machine without ripgrep.
+pub fn explorers() -> Event {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let since = |ago: u64| now.saturating_sub(ago);
+    let note = format!(
+        r#"{{"missing":["rg"],"explorers":[
+        {{"id":3,"model":"anthropic/claude-haiku-4-5","command":"parser의 오류를 사용자에게 보여 주는 곳을 모두 찾아 줘","state":"Running","since":{},"until":null,
+        "output":["find **/*.rs","read crates/parser/src/error.rs"]}},
+        {{"id":2,"model":"anthropic/claude-haiku-4-5","command":"시험 이름 규칙이 어디에 적혀 있는지 찾아 줘","state":"Done","since":{},"until":{},
+        "output":["read CONTRIBUTING.md","CONTRIBUTING.md:12에 있습니다. 이름은 issue_번호_로 시작합니다.","2 turns · 4810 tokens · $0.0032"]}},
+        {{"id":1,"model":"anthropic/claude-sonnet-4-5","command":"모든 TODO를 모아 줘","state":"Limit","since":{},"until":{},
+        "output":["read src/lib.rs","지금까지 7개를 찾았습니다.","40 turns · 182300 tokens · $0.6120"]}}
+        ]}}"#,
+        since(42),
+        since(230),
+        since(188),
+        since(1400),
+        since(800),
+    );
+    Event::Reported(Report::Note {
+        key: EXPLORERS.to_owned(),
+        text: Some(note),
+    })
+}
+
+/// The host commands of the same session.
+pub fn commands() -> Commands {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let job = |command: &str, state, times: Option<(u64, u64)>, output: &str| Job {
+        command: Text::new(command),
+        state,
+        since: times.map(|(since, _)| now.saturating_sub(since)),
+        until: times
+            .filter(|_| state != State::Running)
+            .map(|(_, until)| now.saturating_sub(until)),
+        output: Text::new(output),
+    };
+    Commands {
+        commands: vec![
+            job(
+                "/usr/local/bin/docker build -t parser .",
+                State::Running,
+                Some((192, 0)),
+                "",
+            ),
+            job(
+                "/usr/bin/xcrun simctl boot \"iPhone 17\"",
+                State::Exited(149),
+                Some((610, 607)),
+                "Unable to boot device in current state: Booted",
+            ),
+            job(
+                "/opt/homebrew/bin/gh release list --repo owner/parser",
+                State::Failed,
+                None,
+                "",
+            ),
+        ],
+        more: 0,
+    }
+}
+
 /// What the harness says about itself when it has started and a run is over.
 pub fn status() -> Vec<Event> {
     let model = |id: &str, name: &str| Model {
         id: Text::new(id),
         name: Text::new(name),
     };
-    let command = |name: &str, about: &str| Command {
+    let command = |name: &str, about: &str, origin| Command {
         name: Text::new(name),
         about: Text::new(about),
+        origin,
     };
     let models = vec![
         model("claude-haiku-4-5", "Claude Haiku 4.5"),
@@ -391,18 +711,53 @@ pub fn status() -> Vec<Event> {
             output: 9_800,
             cache_read: 312_000,
             cache_write: 46_900,
-            cost: 412_300,
             context: Some(Context {
                 tokens: Some(48_200),
                 window: 200_000,
             }),
         }),
         Report::Commands(vec![
-            command("review", "고친 내용을 살펴보기"),
-            command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
+            command(
+                "fix-tests",
+                "실패하는 테스트 고치기",
+                CommandOrigin::MyCommand,
+            ),
+            command(
+                "skill:release-notes",
+                "바뀐 점을 릴리스 노트로 정리하기",
+                CommandOrigin::MySkill,
+            ),
+            command(
+                "skill:deploy",
+                "이 저장소를 배포하기",
+                CommandOrigin::FolderSkill,
+            ),
         ]),
     ];
-    reports.map(Event::Reported).to_vec()
+    let notes = mcp_notes().map(|(key, text)| Report::Note {
+        key: key.to_owned(),
+        text: Some(text.to_owned()),
+    });
+    reports
+        .into_iter()
+        .chain(notes)
+        .map(Event::Reported)
+        .collect()
+}
+
+/// What a session has cost with a limit, a fast model and another model that has answered.
+pub fn costs() -> Cost {
+    let texts = |ids: &[&str]| ids.iter().map(|id| Text::new(id)).collect();
+    Cost {
+        limit: Some(5_000_000),
+        spent: 1_234_567,
+        held: 420_000,
+        guessed: 1,
+        fast: texts(&["claude-opus-5-5"]),
+        fallbacks: texts(&["claude-opus-5"]),
+        last: Some((Text::new("claude-fable-5-2"), Text::new("claude-opus-5"))),
+        ..Cost::default()
+    }
 }
 
 /// What a session may do with a policy that opens something of every kind.
@@ -421,7 +776,64 @@ pub fn environment() -> Environment {
             .map(|(name, version)| (Text::new(name), Text::new(version)))
             .to_vec(),
         models: texts(&["claude-sonnet-5-5"]),
+        instead: Vec::new(),
     }
+}
+
+/// A local server that runs, one that did not start, and a remote one.
+pub fn mcp() -> Mcp {
+    let server = |name: &str, place| Server {
+        name: Text::new(name),
+        place,
+    };
+    let inside = |command: &[&str]| ServerPlace::Inside {
+        command: command.iter().map(|part| Text::new(part)).collect(),
+    };
+    let tool = |name: &str, about: &str, asks, sent| Tool {
+        name: Text::new(name),
+        about: Text::new(about),
+        asks,
+        sent,
+    };
+    Mcp {
+        file: Text::new("~/Library/Application Support/PieCrust/mcp.toml"),
+        servers: vec![
+            server("docs", inside(&["/opt/homebrew/bin/docs-mcp", "--quiet"])),
+            server(
+                "linear",
+                ServerPlace::Remote(Box::new(Remote {
+                    address: Text::new("https://mcp.example.com/mcp"),
+                    token: Token::Stored,
+                    state: ServerState::Works { at: 1_797_000_000 },
+                    tools: vec![
+                        tool("create_issue", "이슈를 만듭니다.", true, 0),
+                        tool("get_issue", "이슈 하나를 읽습니다.", false, 3),
+                    ],
+                    missing: vec![Text::new("get_isue")],
+                    left_out: 1,
+                })),
+            ),
+            server("search-index", inside(&["/usr/local/bin/search-mcp"])),
+        ],
+        not_read: vec![Text::new(".mcp.json"), Text::new(".cursor/mcp.json")],
+    }
+}
+
+/// What the extension reports of the local servers of [`mcp`].
+fn mcp_notes() -> [(&'static str, &'static str); 2] {
+    [
+        (
+            "piecrust.mcp.docs",
+            r#"{"state":"running","error":"","output":[],"more":0,"tools":[
+                ["search","설치된 문서에서 찾습니다. 낱말을 띄어 적으면 모두 든 곳을 찾습니다."],
+                ["read_page","문서 한 쪽을 글로 읽습니다."]]}"#,
+        ),
+        (
+            "piecrust.mcp.search-index",
+            r#"{"state":"failed","error":"MCP connection closed","tools":[],"more":0,
+                "output":["search-mcp: starting","Error: EPERM: operation not permitted, open '/Users/me/index.db'"]}"#,
+        ),
+    ]
 }
 
 /// A small workspace: every file in it, the ones that git ignores last.

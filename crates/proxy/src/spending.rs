@@ -1,0 +1,426 @@
+//! What the requests to the LLM API cost, counted out here from what the API says.
+//!
+//! `piecrust_policy::cost` decides. This holds its ledger for the requests that run beside each
+//! other, has each change written down, and tells the owner of the proxy.
+
+use std::fmt;
+use std::io;
+use std::mem::{Discriminant, discriminant, take};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
+use piecrust_policy::llm::{Checked, Upstream, shown};
+use piecrust_policy::usage::Meter;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
+
+/// Writes down what has to outlive this process. It may block, and is called on threads for that.
+pub type Keep = Arc<dyn Fn(&Kept) -> io::Result<()> + Send + Sync>;
+
+/// How long after the user has stopped the work a request may break off because of that.
+const STOPPING: Duration = Duration::from_secs(10);
+/// How long the requests may take to end once their proxy is gone.
+const LAST: Duration = Duration::from_secs(2);
+/// News of one kind until the user does something. Code inside can name any number of models, and
+/// nothing that it does may keep another kind of news from the user.
+const EACH: usize = 8;
+/// News that wait to be read: more than there can be until the user does something.
+const NEWS: usize = 8 * EACH;
+
+/// What the user should hear of once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// A request for this model was sent. Code inside can ask any.
+    Asked(String),
+    /// Another model answered than the one that was asked.
+    Instead { asked: String, by: String },
+    /// The model refused to answer, and none was asked instead: the user has chosen none, or it
+    /// may have cost more than is left.
+    Refused { model: String, chosen: bool },
+    /// The request was not sent.
+    NotSent { model: String, why: NotSent },
+    /// Too many answers were cut off. From now on each of them counts as if it had gone on.
+    InFull,
+    /// There is more of one kind than is told.
+    More,
+}
+
+impl News {
+    fn kind(&self) -> (Discriminant<Self>, Option<Discriminant<NotSent>>) {
+        let why = match self {
+            Self::NotSent { why, .. } => Some(discriminant(why)),
+            _ => None,
+        };
+        (discriminant(self), why)
+    }
+
+    /// Whether whoever was told this knows the other one too.
+    fn covers(&self, news: &Self) -> bool {
+        match news {
+            // They are about the limit and not the model, and the amounts change each time.
+            Self::NotSent { why, .. } if *why != NotSent::Unpriced => self.kind() == news.kind(),
+            _ => self == news,
+        }
+    }
+}
+
+/// How the session stands. All amounts are in millionths of a dollar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Account {
+    pub limit: Option<u64>,
+    pub spent: u64,
+    /// For requests that still run.
+    pub held: u64,
+    /// Requests to models without a price, which are not in `spent`.
+    pub uncounted: u64,
+    /// Answers whose cost is a guess.
+    pub guessed: u64,
+    pub choices: Choices,
+    /// The model that was asked last, and the one that answered.
+    pub last: Option<(String, String)>,
+    /// Since the user did something last, a request was not sent because it may have cost more than
+    /// is left of the limit.
+    pub over: bool,
+    /// A request was not sent because others that run hold what is left of the limit, and none as
+    /// dear was sent since.
+    pub busy: bool,
+    /// What was spent is not known, and nothing is sent before the user has set a limit or none.
+    pub damaged: bool,
+    /// The numbers could not be written down.
+    pub unkept: bool,
+}
+
+/// What a session spends. Every clone is the same one.
+#[derive(Clone)]
+pub struct Spending(Arc<Shared>);
+
+struct Shared {
+    now: Mutex<Now>,
+    /// Told when no request runs any more.
+    over: Condvar,
+    /// Held while a record is written, so that no older one replaces a newer one.
+    writing: Mutex<()>,
+    keep: Keep,
+    account: watch::Sender<Account>,
+    news: mpsc::Sender<News>,
+    /// [`STOPPING`], and less in a test.
+    stopping: Duration,
+}
+
+struct Now {
+    ledger: Ledger,
+    open: usize,
+    last: Option<(String, String)>,
+    unkept: bool,
+    over: bool,
+    /// What the dearest request may cost for which [`Account::busy`] is said.
+    busy: Option<u64>,
+    /// When the user stopped the work the last time.
+    stopped: Option<Instant>,
+    told: Vec<News>,
+}
+
+impl fmt::Debug for Spending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Spending")
+            .field(&*self.0.account.borrow())
+            .finish()
+    }
+}
+
+impl Spending {
+    pub fn new(ledger: Ledger, keep: Keep) -> (Self, mpsc::Receiver<News>) {
+        Self::with(ledger, keep, STOPPING)
+    }
+
+    pub(crate) fn with(
+        ledger: Ledger,
+        keep: Keep,
+        stopping: Duration,
+    ) -> (Self, mpsc::Receiver<News>) {
+        let (news, told) = mpsc::channel(NEWS);
+        let now = Now {
+            ledger,
+            open: 0,
+            last: None,
+            unkept: false,
+            over: false,
+            busy: None,
+            stopped: None,
+            told: Vec::new(),
+        };
+        let spending = Self(Arc::new(Shared {
+            account: watch::Sender::new(now.account()),
+            now: Mutex::new(now),
+            over: Condvar::new(),
+            writing: Mutex::new(()),
+            keep,
+            news,
+            stopping,
+        }));
+        (spending, told)
+    }
+
+    /// How it stands, and when that changes.
+    pub fn account(&self) -> watch::Receiver<Account> {
+        self.0.account.subscribe()
+    }
+
+    /// Does what the user decided, and writes it down aside.
+    pub fn change(&self, change: impl FnOnce(&mut Ledger)) {
+        let mut now = self.now();
+        change(&mut now.ledger);
+        now.begins_anew();
+        self.show(&now);
+        drop(now);
+        self.save_aside();
+    }
+
+    /// The user has said something, so what was told before may be told again.
+    pub fn asked_again(&self) {
+        let mut now = self.now();
+        now.begins_anew();
+        self.show(&now);
+    }
+
+    /// The user has stopped the work. What breaks off now was not cut off by code inside.
+    pub fn stopped(&self) {
+        self.now().stopped = Some(Instant::now());
+    }
+
+    /// Waits until the requests of a proxy that was dropped are settled, and writes down what they
+    /// have cost. It blocks.
+    pub fn finish(&self) {
+        let now = self.now();
+        let over = self
+            .0
+            .over
+            .wait_timeout_while(now, LAST, |now| now.open > 0);
+        drop(over);
+        self.save();
+    }
+
+    pub(crate) fn rules(&self) -> piecrust_policy::cost::Rules {
+        self.now().ledger.rules().clone()
+    }
+
+    /// Holds what the request may cost and writes that down. Only then may it be sent, so that a
+    /// process that is killed has counted too much and not too little. It blocks.
+    pub(crate) fn admit(&self, checked: Checked) -> Result<(Upstream, Open), NotSent> {
+        let model = checked.model();
+        let mut now = self.now();
+        let admitted = checked.admit(&mut now.ledger);
+        // A small request nearly always fits, and code inside can send one at any time. So one that
+        // was sent says nothing about one that was not and is dearer.
+        let waited = now.busy;
+        match &admitted {
+            Ok((_, hold)) => drop(now.busy.take_if(|needs| *needs <= hold.amount())),
+            Err(NotSent::Limit { .. }) => now.over = true,
+            Err(NotSent::Busy { needs }) => now.busy = now.busy.max(Some(*needs)),
+            Err(_) => {}
+        }
+        self.show(&now);
+        let (upstream, hold) = admitted.inspect_err(|&why| {
+            let model = model.clone();
+            self.tell(&mut now, News::NotSent { model, why });
+        })?;
+        now.open += 1;
+        self.show(&now);
+        let limited = now.ledger.kept().limit.is_some();
+        drop(now);
+        let open = Open {
+            spending: self.clone(),
+            hold: Some(hold),
+            meter: Meter::default(),
+            sent: None,
+            free: false,
+            whole: false,
+        };
+        if !self.save() && limited {
+            let why = NotSent::NotKept;
+            let mut now = self.now();
+            // Nothing was sent.
+            now.busy = now.busy.max(waited);
+            self.tell(&mut now, News::NotSent { model, why });
+            self.show(&now);
+            drop(now);
+            return Err(why);
+        }
+        Ok((upstream, open))
+    }
+
+    fn now(&self) -> MutexGuard<'_, Now> {
+        self.0.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn show(&self, now: &Now) {
+        let account = now.account();
+        self.0.account.send_if_modified(|shown| {
+            let changed = *shown != account;
+            *shown = account;
+            changed
+        });
+    }
+
+    fn tell(&self, now: &mut Now, news: News) {
+        if now.told.iter().any(|told| told.covers(&news)) {
+            return;
+        }
+        let kind = now.told.iter().filter(|told| told.kind() == news.kind());
+        if kind.count() >= EACH {
+            return self.tell(now, News::More);
+        }
+        // Without room it is told the next time.
+        if self.0.news.try_send(news.clone()).is_ok() {
+            now.told.push(news);
+        }
+    }
+
+    /// For threads that must not wait for a disk.
+    fn save_aside(&self) {
+        let spending = self.clone();
+        let save = move || {
+            spending.save();
+        };
+        match Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(save)),
+            Err(_) => save(),
+        }
+    }
+
+    /// False if it failed. It blocks.
+    fn save(&self) -> bool {
+        let writing = self.0.writing.lock();
+        let _writing = writing.unwrap_or_else(PoisonError::into_inner);
+        let now = self.now();
+        // The damaged record stays for as long as the user has not said how to go on.
+        if now.ledger.is_damaged() {
+            return true;
+        }
+        let kept = now.ledger.kept();
+        drop(now);
+        let saved = (self.0.keep)(&kept).is_ok();
+        let mut now = self.now();
+        if now.unkept == saved {
+            now.unkept = !saved;
+            self.show(&now);
+        }
+        saved
+    }
+}
+
+impl Now {
+    /// The user has done something.
+    fn begins_anew(&mut self) {
+        self.over = false;
+        self.busy = None;
+        self.told.retain(|news| matches!(news, News::Asked(_)));
+    }
+
+    fn account(&self) -> Account {
+        let kept = self.ledger.kept();
+        Account {
+            limit: kept.limit,
+            spent: self.ledger.spent(),
+            held: self.ledger.held(),
+            uncounted: kept.uncounted,
+            guessed: kept.guessed,
+            choices: kept.choices,
+            last: self.last.clone(),
+            over: self.over,
+            busy: self.busy.is_some(),
+            damaged: self.ledger.is_damaged(),
+            unkept: self.unkept,
+        }
+    }
+}
+
+/// A request that may be sent, until its answer has ended. What it cost is settled when this is
+/// dropped, however that comes.
+pub(crate) struct Open {
+    spending: Spending,
+    /// `None` once it is settled.
+    hold: Option<Hold>,
+    meter: Meter,
+    /// `None` if the API has not got it.
+    sent: Option<Instant>,
+    /// The API has refused it.
+    free: bool,
+    whole: bool,
+}
+
+impl Open {
+    pub(crate) fn instead(&self) -> impl Iterator<Item = &str> {
+        self.hold.iter().flat_map(Hold::instead)
+    }
+
+    pub(crate) fn sent(&mut self) {
+        self.sent = Some(Instant::now());
+    }
+
+    /// It costs nothing.
+    pub(crate) fn free(&mut self) {
+        self.free = true;
+    }
+
+    /// The next piece of the answer.
+    pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        self.meter.feed(bytes);
+    }
+
+    /// The answer has come to its end.
+    pub(crate) fn whole(&mut self) {
+        self.whole = true;
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        let Some(hold) = self.hold.take() else {
+            return;
+        };
+        let spending = self.spending.clone();
+        let mut now = spending.now();
+        let asked = hold.asked().to_owned();
+        let instead = hold.instead().count();
+        let mut end = End::Free;
+        if self.sent.is_some() {
+            spending.tell(&mut now, News::Asked(shown(&asked)));
+        }
+        if let Some(sent) = self.sent.filter(|_| !self.free) {
+            // One that was sent later is not what the user has stopped.
+            let by_user = now
+                .stopped
+                .is_some_and(|stopped| sent < stopped && stopped.elapsed() < spending.0.stopping);
+            if let Some(by) = self.meter.answered() {
+                let other = !same(&asked, by);
+                let (asked, by) = (shown(&asked), shown(by));
+                now.last = Some((asked.clone(), by.clone()));
+                if other {
+                    spending.tell(&mut now, News::Instead { asked, by });
+                }
+            }
+            if self.meter.refused() && instead == 0 && !stand_ins(&asked).is_empty() {
+                let chosen = &now.ledger.rules().choices.fallbacks;
+                let chosen = stand_ins(&asked).iter().any(|id| chosen.contains(id));
+                let model = shown(&asked);
+                spending.tell(&mut now, News::Refused { model, chosen });
+            }
+            end = take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
+        }
+        // If it goes back, the last cuts count for longer.
+        let clock = SystemTime::now().duration_since(UNIX_EPOCH);
+        if now.ledger.settle(hold, end, clock.unwrap_or_default()) {
+            spending.tell(&mut now, News::InFull);
+        }
+        now.open -= 1;
+        if now.open == 0 {
+            spending.0.over.notify_all();
+        }
+        spending.show(&now);
+        drop(now);
+        spending.save_aside();
+    }
+}

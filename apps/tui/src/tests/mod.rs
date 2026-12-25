@@ -2,14 +2,23 @@
 //! test fails. They look at words and places, not at colours and signs.
 
 mod approval;
+mod browser;
 mod budget;
 mod chat;
 mod connection;
+mod cost;
 mod files;
+mod guidance;
 mod input;
+mod jobs;
+mod memory;
 mod other_pages;
 mod redraw;
+mod review;
 mod sessions;
+mod settings;
+#[cfg(unix)]
+mod voice;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::{Command, Open, Update};

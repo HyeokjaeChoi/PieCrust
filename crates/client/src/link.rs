@@ -2,18 +2,22 @@
 
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc::SyncSender;
 use std::thread;
 
 use piecrust_core::{Event, Text};
 use piecrust_protocol::approval::{self, RequestId};
+use piecrust_protocol::attach::written;
+use piecrust_protocol::doctor::{Check, Health};
 use piecrust_protocol::{
     Ask, Attached, Found, Kept, KeptAnswer, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi,
 };
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
+use crate::attach::Folders;
 use crate::reach::{Connection, Reach, Reached};
 use crate::{Command, Config, Open, Update};
 
@@ -35,11 +39,11 @@ pub(crate) fn start(
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
-        let (kept_in, kept) = mpsc::channel(KEPT_WAITING);
+        let (answers_in, answers) = mpsc::channel(KEPT_WAITING);
         let mut link = Link {
             updates,
-            kept_in,
-            kept,
+            answers_in,
+            answers,
             reach: Reach::new(config),
             seat: None,
             last: None,
@@ -56,7 +60,7 @@ pub(crate) fn start(
                 commands.close();
                 let mut left = Vec::new();
                 while let Some(command) = commands.recv().await {
-                    if let Command::Submit(text) = command {
+                    if let Command::Submit(text) | Command::Steer(text) = command {
                         left.push(text);
                     }
                 }
@@ -86,9 +90,10 @@ struct Seat {
 
 struct Link {
     updates: SyncSender<Update>,
-    /// What the program has done with the sessions that are kept.
-    kept_in: mpsc::Sender<(Kept, KeptAnswer)>,
-    kept: mpsc::Receiver<(Kept, KeptAnswer)>,
+    /// What the program says when it is started for one thing: [`Update::Kept`] and
+    /// [`Update::Diagnosis`].
+    answers_in: mpsc::Sender<Update>,
+    answers: mpsc::Receiver<Update>,
     reach: Reach,
     seat: Option<Seat>,
     /// The session of the last seat, which may have ended.
@@ -126,9 +131,7 @@ impl Link {
                         self.stale = commands.len();
                     }
                 }
-                Some((kept, answer)) = self.kept.recv() => {
-                    self.tell(Update::Kept(kept, answer))?;
-                }
+                Some(answer) = self.answers.recv() => self.tell(answer)?,
                 message = message => {
                     let kept = match message {
                         Some(message) => self.message(message)?,
@@ -158,18 +161,58 @@ impl Link {
         let stale = self.stale > 0;
         self.stale = self.stale.saturating_sub(1);
         match command {
-            Command::Submit(text) if text.len() > MAX_PROMPT => {
+            Command::Submit(text) | Command::Steer(text) | Command::Attach { text, .. }
+                if text.len() > MAX_PROMPT =>
+            {
                 self.tell(Update::Returned(text))?;
                 let limit = MAX_PROMPT >> 10;
                 self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"))
             }
-            Command::Submit(text) => {
+            command @ (Command::Submit(_) | Command::Steer(_) | Command::Attach { .. }) => {
+                let (text, message) = match command {
+                    Command::Submit(text) => (text.clone(), ToSession::Submit(text)),
+                    Command::Steer(text) => (text.clone(), ToSession::Steer(text)),
+                    Command::Attach {
+                        text,
+                        steers,
+                        files,
+                    } => {
+                        let message = ToSession::Attach {
+                            text: text.clone(),
+                            steers,
+                            files,
+                        };
+                        (text, message)
+                    }
+                    _ => return Ok(()),
+                };
                 let takes = |seat: &&mut Seat| seat.next.is_some() && !seat.connection.is_behind();
                 let Some(seat) = self.seat.as_mut().filter(takes) else {
                     return self.tell(Update::Returned(text));
                 };
-                seat.sent.push(text.clone());
-                seat.connection.send(&ToSession::Submit(text));
+                seat.sent.push(text);
+                seat.connection.send(&message);
+                Ok(())
+            }
+            Command::Reply { id, answer } => {
+                if let Some(seat) = &mut self.seat {
+                    seat.connection.send(&ToSession::Reply { id, answer });
+                }
+                Ok(())
+            }
+            Command::Shell(command) => {
+                if command.len() > MAX_PROMPT {
+                    self.tell(Update::Returned(format!("!{command}")))?;
+                    let limit = MAX_PROMPT >> 10;
+                    return self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"));
+                }
+                self.ask(ToSession::Shell(command));
+                Ok(())
+            }
+            Command::Unqueue => {
+                if let Some(seat) = &mut self.seat {
+                    seat.connection.send(&ToSession::Unqueue);
+                }
                 Ok(())
             }
             Command::Abort(run) => {
@@ -234,7 +277,7 @@ impl Link {
                 Err(problem) => self.problem(&problem),
             },
             Command::Kept(kept) => {
-                let (config, answers) = (self.reach.config().clone(), self.kept_in.clone());
+                let (config, answers) = (self.reach.config().clone(), self.answers_in.clone());
                 // Not a task of this runtime, which would wait for it at the end of the link.
                 thread::spawn(move || {
                     let answer = do_with_kept(&config, &kept);
@@ -242,7 +285,15 @@ impl Link {
                         let why = format!("세션 파일을 다루지 못했습니다: {error}");
                         KeptAnswer::Refused(Text::new(&why))
                     });
-                    drop(answers.blocking_send((kept, answer)));
+                    drop(answers.blocking_send(Update::Kept(kept, answer)));
+                });
+                Ok(())
+            }
+            Command::Diagnose(folder) => {
+                let (config, answers) = (self.reach.config().clone(), self.answers_in.clone());
+                thread::spawn(move || {
+                    let checks = diagnose(&config, folder.as_ref());
+                    drop(answers.blocking_send(Update::Diagnosis(checks)));
                 });
                 Ok(())
             }
@@ -259,10 +310,28 @@ impl Link {
 
     /// Shows this session, or says why not and leaves everything as it is.
     async fn open(&mut self, open: Open) -> Result<(), Gone> {
+        let mut nothing_to_continue = false;
+        let open = match open {
+            Open::Last(folder) => match list(self.reach.config()).await {
+                Ok(entries) => match crate::last_in(&entries, &folder) {
+                    Some(entry) => Open::Existing(entry.id.to_string()),
+                    None => {
+                        nothing_to_continue = true;
+                        Open::New(folder)
+                    }
+                },
+                Err(problem) => return self.problem(&problem),
+            },
+            open => open,
+        };
         match self.reach.open(open).await {
-            Ok(reached) => self.sit(reached).await,
-            Err(problem) => self.problem(&problem),
+            Ok(reached) => self.sit(reached).await?,
+            Err(problem) => return self.problem(&problem),
         }
+        if nothing_to_continue {
+            self.problem("이 폴더에는 이어서 할 세션이 없어 새로 시작합니다")?;
+        }
+        Ok(())
     }
 
     async fn sit(&mut self, reached: Reached) -> Result<(), Gone> {
@@ -283,6 +352,14 @@ impl Link {
                 session,
                 ..
             }) => Update::Attached {
+                // Without the file the name for the screen is all there is. For most folders it is
+                // the same, and for the others `pick` says that it cannot find the folder.
+                folder: Folders::new(
+                    &self.reach.config().home,
+                    self.reach
+                        .folder(&id)
+                        .unwrap_or_else(|| workspace.as_str().into()),
+                ),
                 id: id.to_string(),
                 workspace,
                 session: Box::new(session),
@@ -303,7 +380,8 @@ impl Link {
                 seat.next = Some(first + events.len() as u64);
                 for event in &events {
                     match event {
-                        Event::Submit(text) => seat.answered(text),
+                        // With files, the list of them follows what was sent.
+                        Event::Submit(text) | Event::Steer(text) => seat.answered(written(text)),
                         Event::Abort if matches!(seat.asked, Some(ToSession::Abort(_))) => {
                             seat.asked = None;
                         }
@@ -339,6 +417,10 @@ impl Link {
             ToUi::Found { ask, found } => {
                 seat.asks.retain(|other| *other != ask);
                 self.tell(Update::Found(ask, found))?;
+                Ok(true)
+            }
+            ToUi::Servers(servers) => {
+                self.tell(Update::Servers(servers))?;
                 Ok(true)
             }
             // Without the UI: whether its user does anything makes no difference.
@@ -448,6 +530,22 @@ fn do_with_kept(config: &Config, kept: &Kept) -> io::Result<KeptAnswer> {
     Ok(serde_json::from_slice(&answer)?)
 }
 
+/// What the program finds wrong with this machine, for a session in `folder`. It runs for some
+/// seconds.
+pub fn diagnose(config: &Config, folder: &Path) -> Vec<Check> {
+    let folder = folder.as_os_str().as_encoded_bytes();
+    let checks =
+        ask_program(config, "--doctor", folder).and_then(|json| Ok(serde_json::from_slice(&json)?));
+    checks.unwrap_or_else(|error| {
+        vec![Check {
+            name: Text::new("진단"),
+            health: Health::Fail,
+            said: Text::new(&format!("진단을 실행하지 못했습니다: {error}")),
+            fix: None,
+        }]
+    })
+}
+
 /// What the program writes when it is started with this argument and reads this.
 #[expect(
     clippy::disallowed_methods,
@@ -457,6 +555,7 @@ fn ask_program(config: &Config, what: &str, told: &[u8]) -> io::Result<Vec<u8>> 
     let mut child = std::process::Command::new(&config.program)
         .arg(what)
         .env("HOME", &config.home)
+        .envs(crate::shell::path_for(&config.program).map(|path| ("PATH", path)))
         // The Ctrl+C of a terminal is for the UI, and must not cut a deletion short.
         .process_group(0)
         .stdin(Stdio::piped())

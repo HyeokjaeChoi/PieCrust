@@ -6,6 +6,8 @@ use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use piecrust_boundary::Refusal;
+
 use piecrust_protocol::Places;
 use piecrust_proxy::Fake;
 use piecrust_session::World;
@@ -29,10 +31,18 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         Err(_) => Ok(usual),
     };
     let node = read("world.node");
+    // A fake of the credential store, empty as before the first use.
+    let has_key = !home.join("world.no-key").exists();
     let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
     let silence = time("world.silence", piecrust_session::SILENCE)?;
     let github = read("world.github").ok();
     let model = read("world").map_err(said)?;
+    if arguments == ["--doctor"] {
+        let programs = piecrust_session::programs(own, Vec::new());
+        // Never the real credential store.
+        let places = Places::new(&home);
+        return piecrust_session::doctor(&places, programs, Some(has_key));
+    }
     let world = move || {
         let (address, root) = model.split_once(' ').ok_or("no world")?;
         let byte = |at| u8::from_str_radix(root.get(at..at + 2)?, 16).ok();
@@ -51,8 +61,12 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         Ok(World {
             programs,
             environment: piecrust_session::environment()?,
-            llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
+            llm_key: Box::new(move || {
+                let key = has_key.then(|| "sk-ant-MARKER".to_owned().into());
+                key.ok_or_else(|| Refusal::Key("항목이 없습니다".to_owned()))
+            }),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
+            mcp_token: std::sync::Arc::new(|_| Ok(None)),
             outside: outside.into(),
             unattended,
             silence,

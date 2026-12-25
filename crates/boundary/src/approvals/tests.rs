@@ -5,6 +5,8 @@ mod brought;
 mod commands;
 mod crash;
 mod hosts;
+mod mcp;
+mod plan;
 mod uis;
 
 use std::io::{Read, Write};
@@ -16,8 +18,9 @@ use std::process::{Command as Program, Output, Stdio};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::{fs, thread};
 
+use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_proxy::{Config, Fake, Proxy};
+use piecrust_proxy::{Config, Fake, Proxy, Spending};
 use piecrust_testkit::{FakeGitHub, Fate, GitRequest, Place, SERVER};
 use secrecy::ExposeSecret;
 use tokio::task::JoinHandle;
@@ -208,9 +211,12 @@ async fn start(
     let config = Config {
         llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
         git_token: Arc::new(|| Ok(Some(TOKEN.into()))),
+        mcp: Vec::new(),
+        mcp_token: Arc::new(|_| Ok(None)),
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,
+        spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
         outside: outside.into(),
     };
     let proxy = Proxy::start(config).await.unwrap();
@@ -220,7 +226,7 @@ async fn start(
         this_session(),
         Arc::clone(&journal),
         policy,
-        bring_out,
+        (bring_out, mpsc::channel(1).0),
         commands(directory),
         wait,
     );

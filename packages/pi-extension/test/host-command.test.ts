@@ -37,6 +37,7 @@ async function tool(
   process.env.HTTPS_PROXY = `http://piecrust:TOKEN@127.0.0.1:${(proxy.address() as AddressInfo).port}`;
   let execute: Execute | undefined;
   piecrust({
+    on: () => {},
     registerTool: (definition: { name: string; execute: Execute }) => {
       if (definition.name === "host_command") execute = definition.execute;
     },

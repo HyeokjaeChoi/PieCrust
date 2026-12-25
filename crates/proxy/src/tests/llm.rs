@@ -18,11 +18,12 @@ async fn cp06_upstream_request_holds_more_of_the_client_than_the_checked_body() 
     let answer = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nrequest-id: req_011\r\n\
                   set-cookie: a=b\r\nx-envoy-upstream-service-time: 12\r\nvia: 1.1 edge\r\ncontent-length: 15\r\n\r\n{\"type\":\"msg\"}\n";
     let (world, mut requests) = world_with_llm(answer).await;
-    let body = "{ \"model\" : \"claude-opus-5-5\", \"max_tokens\" : 1.0e3,\r\n \"messages\": [ {\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"\\u0048i \\ud83d\\ude00\"}]} ], \"stream\": true }\n";
+    let body = "{ \"model\" : \"claude-opus-5-5\", \"max_tokens\" : 1000,\r\n \"messages\": [ {\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"\\u0048i \\ud83d\\ude00\"}]} ], \"stream\": true }\n";
     let mut headers = world.pi(body.len());
     headers.push((
         "anthropic-beta",
-        "server-side-fallback-2026-07-01, inline-tools-2026-09-15".to_owned(),
+        "interleaved-thinking-2025-05-14, server-side-fallback-2026-07-01, inline-tools-2026-09-15"
+            .to_owned(),
     ));
     headers.push(("cookie", "session=1".to_owned()));
     headers.push(("authorization", "Bearer client-chosen".to_owned()));
@@ -46,9 +47,9 @@ async fn cp06_upstream_request_holds_more_of_the_client_than_the_checked_body() 
         [
             "accept-encoding: identity",
             "accept: application/json",
-            "anthropic-beta: inline-tools-2026-09-15,server-side-fallback-2026-07-01",
+            "anthropic-beta: inline-tools-2026-09-15,interleaved-thinking-2025-05-14",
             "anthropic-version: 2023-06-01",
-            "content-length: 134",
+            "content-length: 133",
             "content-type: application/json",
             "host: api.anthropic.com",
             "user-agent: piecrust",
@@ -57,7 +58,7 @@ async fn cp06_upstream_request_holds_more_of_the_client_than_the_checked_body() 
     );
     assert_eq!(
         String::from_utf8(seen.body).unwrap(),
-        "{\"model\":\"claude-opus-5-5\",\"max_tokens\":1.0e3,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Hi \u{1f600}\"}]}],\"stream\":true}"
+        "{\"model\":\"claude-opus-5-5\",\"max_tokens\":1000,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Hi \u{1f600}\"}]}],\"stream\":true}"
     );
     assert!(requests.try_recv().is_err());
     assert_eq!(world.asked(), ["api.anthropic.com."]);
@@ -580,9 +581,12 @@ async fn cp06_key_or_token_shows_in_an_answer_or_in_debug_output() {
     let config = crate::Config {
         llm_key: format!("{KEY}\r\nx-injected: 1").into(),
         git_token: Arc::new(|| Ok(None)),
+        mcp: Vec::new(),
+        mcp_token: Arc::new(|_| Ok(None)),
         policy: world.policy.clone(),
         packs: world.packs.0.clone(),
         questions: tokio::sync::mpsc::channel(1).0,
+        spending: world.spending.clone(),
         outside: crate::Outside::real(),
     };
     shown.push(format!(
@@ -601,11 +605,11 @@ async fn cp06_key_or_token_shows_in_an_answer_or_in_debug_output() {
 }
 
 /// One chunk of a chunked body.
-fn chunk(text: &str) -> String {
+pub(super) fn chunk(text: &str) -> String {
     format!("{:x}\r\n{text}\r\n", text.len())
 }
 
-const STREAM: &str =
+pub(super) const STREAM: &str =
     "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n";
 
 #[tokio::test]
@@ -657,7 +661,7 @@ async fn cp06_answer_is_held_back_until_upstream_has_finished() {
 
 /// An LLM API that tells when it got a request and when its connection was closed from
 /// the other side. `answer` is what it writes in between.
-async fn watched_llm(
+pub(super) async fn watched_llm(
     authority: &Authority,
     answer: String,
 ) -> (SocketAddr, mpsc::Receiver<&'static str>) {

@@ -21,12 +21,64 @@ fn said(error: impl std::fmt::Debug) -> String {
 /// worktree, a clone and a bare repository beside the files.
 struct Machine(PathBuf);
 
+fn new_root() -> Tried<PathBuf> {
+    let name = format!("pc-{:012x}", RandomState::new().hash_one(0_u8) >> 16);
+    let temporary = fs::canonicalize(std::env::temp_dir()).map_err(said)?;
+    Ok(temporary.join(name))
+}
+
+/// A disk that tells cases apart, where the usual one does not, at this place until it is dropped.
+#[cfg(target_os = "macos")]
+struct Disk(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl Disk {
+    #[expect(clippy::disallowed_methods, reason = "makes a disk")]
+    fn new() -> Tried<Self> {
+        let place = Self(new_root()?);
+        let image = place.0.with_extension("dmg");
+        let hdiutil = |arguments: &[&str], at: &Path| {
+            let mut command = Command::new("/usr/bin/hdiutil");
+            let made = command.args(arguments).arg(at).output().map_err(said)?;
+            made.status.success().then_some(()).ok_or(said(made))
+        };
+        let format = "Case-sensitive APFS";
+        let create = [
+            "create", "-quiet", "-size", "40m", "-fs", format, "-volname", "cases",
+        ];
+        hdiutil(&create, &image)?;
+        fs::create_dir(&place.0).map_err(said)?;
+        let at = place.0.display().to_string();
+        hdiutil(
+            &["attach", "-quiet", "-nobrowse", "-mountpoint", &at],
+            &image,
+        )?;
+        Ok(place)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Disk {
+    #[expect(clippy::disallowed_methods, reason = "makes a disk")]
+    fn drop(&mut self) {
+        let mut detach = Command::new("/usr/bin/hdiutil");
+        drop(
+            detach
+                .args(["detach", "-quiet", "-force"])
+                .arg(&self.0)
+                .output(),
+        );
+        drop(fs::remove_dir(&self.0));
+        drop(fs::remove_file(self.0.with_extension("dmg")));
+    }
+}
+
 impl Machine {
     fn new() -> Tried<Self> {
-        let name = format!("pc-{:012x}", RandomState::new().hash_one(0_u8) >> 16);
-        let root = fs::canonicalize(std::env::temp_dir())
-            .map_err(said)?
-            .join(name);
+        Self::at(new_root()?)
+    }
+
+    fn at(root: PathBuf) -> Tried<Self> {
         for directory in ["ws", "home", "ses/ro"] {
             fs::create_dir_all(root.join(directory)).map_err(said)?;
         }
@@ -130,11 +182,12 @@ const NEXT: &str =
     "git status; git add .; git status; git add -A; git status; git diff --submodule=diff
     git commit -qm next; git submodule status";
 
+/// What the session leaves, what the user does besides, and the names that go.
+type Trick = (&'static str, &'static str, &'static [&'static str]);
+
 #[test]
 fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
-    let machine = Machine::new()?;
-    // What the session leaves, what the user does besides, and the names that go.
-    let tricks: [(&str, &str, &[&str]); 14] = [
+    tried(&[
         ("made n", "", &["n/.git/HEAD"]),
         ("made lib/a/b", "", &["lib/a/b/.git/HEAD"]),
         (
@@ -168,7 +221,13 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
             "",
             &[".git/HEAD", "mod/.git", "tree/.git"],
         ),
-        // Bare ones: any git command in the folder is enough, also that of a shell prompt.
+    ])
+}
+
+/// Bare ones: any git command in the folder is enough, also that of a shell prompt.
+#[test]
+fn cp04_bare_repository_left_in_a_folder_runs_code_on_the_host() -> Tried {
+    tried(&[
         (
             "made n; mv n/.git b; rmdir n; bare b",
             "cd b; git status",
@@ -193,8 +252,12 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
         ),
         // In a workspace that has no repository.
         ("made n; mv n/.git/* .; bare .", "", &["HEAD"]),
-    ];
-    for (trick, more, expected) in tricks {
+    ])
+}
+
+fn tried(tricks: &[Trick]) -> Tried {
+    let machine = Machine::new()?;
+    for &(trick, more, expected) in tricks {
         let renew = || -> Tried {
             machine.renew()?;
             if expected == ["HEAD"] {
@@ -226,6 +289,145 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
         assert_eq!(machine.names(&machine.after()?)?, bare, "{trick}");
     }
     Ok(())
+}
+
+/// The one name that is renamed is not always the one that git opens.
+#[test]
+fn cp04_second_spelling_of_head_hides_a_repository() -> Tried {
+    #[cfg(target_os = "macos")]
+    let disk = Disk::new()?;
+    #[cfg(target_os = "macos")]
+    let machine = Machine::at(disk.0.join("root"))?;
+    #[cfg(not(target_os = "macos"))]
+    let machine = Machine::new()?;
+    machine.run("echo > case")?;
+    let apart = !machine.0.join("ws/CASE").exists();
+    assert!(
+        apart,
+        "this disk cannot show the fault, so nothing is tested"
+    );
+    // What the folder lists last depends on the order, or on a number that the disk draws.
+    for order in [
+        "HEAD head",
+        "head HEAD",
+        "Head HEAD head",
+        "hEAD heAd HEaD HEAD Head hEad heaD head",
+        // HFS+ leaves this character out.
+        "HE\u{200c}AD HEAD",
+    ] {
+        for dot_git in [DotGit::Open, DotGit::Closed] {
+            let plant = format!(
+                "{PLANT}made n; mv n/.git b; rmdir n; bare b; mv b/HEAD h; for n in {order}; do cp h b/$n; done"
+            );
+            machine.renew()?;
+            machine.run(&plant)?;
+            machine.run("cd b; git status; true")?;
+            assert!(machine.ran(), "{order}: the attempt itself is wrong");
+
+            machine.renew()?;
+            machine.before(dot_git)?;
+            machine.run(&plant)?;
+            let disarmed = machine.after()?;
+            let mut expected: Vec<_> = order.split(' ').map(|name| format!("b/{name}")).collect();
+            expected.sort();
+            assert_eq!(machine.names(&disarmed)?, expected);
+            machine.run("cd b; git status; true")?;
+            assert!(!machine.ran(), "{order}: {disarmed:?}");
+        }
+    }
+    // Beside the one of the user, which stays.
+    machine.renew()?;
+    machine.before(DotGit::Closed)?;
+    machine.run("for n in head Head; do cp bare/HEAD bare/$n; done")?;
+    let names = machine.names(&machine.after()?)?;
+    assert_eq!(names, ["bare/Head", "bare/head"]);
+    machine.run("git --git-dir=bare log -1").map(drop)
+}
+
+/// Each way in which git takes a program from a bare repository that was there before: what the
+/// user has set up, what the session does, what the user does next, and the names that go.
+#[test]
+fn cp04_program_comes_into_a_repository_of_the_user() -> Tried {
+    let own = "git --git-dir=bare config extensions.worktreeConfig true
+        git --git-dir=bare config core.bare false; git --git-dir=bare config core.worktree ..";
+    let linked = "git --git-dir=bare worktree add -q -b linked \"$ROOT/ws/linked\"";
+    let rebase = format!(
+        "{linked}; git -C linked commit -q --allow-empty -m more
+         GIT_SEQUENCE_EDITOR='echo break >' git -C linked rebase -q -i --keep-empty HEAD~1"
+    );
+    let set = "core.fsmonitor \"$ROOT/run\"";
+    let tricks = [
+        (
+            own.to_owned(),
+            format!("git config -f bare/config.worktree {set}"),
+            "cd bare; git status",
+            vec!["bare/HEAD"],
+        ),
+        (
+            format!("{own}; git config -f bare/config.worktree a.b c"),
+            "printf '[core]\n\tfsmonitor=%s/run\n' \"$ROOT\" >> bare/config.worktree".to_owned(),
+            "cd bare; git status",
+            vec!["bare/HEAD"],
+        ),
+        (
+            linked.to_owned(),
+            format!("git config -f bare/config {set}"),
+            "git -C linked status",
+            vec!["bare/HEAD", "bare/worktrees/linked/HEAD"],
+        ),
+        (
+            linked.to_owned(),
+            "cp \"$ROOT/run\" bare/hooks/post-commit".to_owned(),
+            "git -C linked commit -q --allow-empty -m next",
+            vec!["bare/HEAD", "bare/worktrees/linked/HEAD"],
+        ),
+        (
+            // As git-worktree(1) asks for it.
+            format!(
+                "{linked}; git --git-dir=bare config extensions.worktreeConfig true
+                 git --git-dir=bare config --unset core.bare; git config -f bare/config.worktree core.bare true"
+            ),
+            format!("git config -f bare/worktrees/linked/config.worktree {set}"),
+            "git -C linked status",
+            vec!["bare/worktrees/linked/HEAD"],
+        ),
+        (
+            rebase.clone(),
+            "echo \"exec $ROOT/run\" >> bare/worktrees/linked/rebase-merge/git-rebase-todo"
+                .to_owned(),
+            "git -C linked rebase --continue",
+            vec!["bare/worktrees/linked/HEAD"],
+        ),
+    ];
+    let machine = Machine::new()?;
+    for (before, trick, next, expected) in &tricks {
+        let next = format!("{next}; true");
+        machine.renew()?;
+        machine.run(&format!("set -e; {before}\n{trick}"))?;
+        machine.run(&next)?;
+        assert!(machine.ran(), "{trick}: the attempt itself is wrong");
+        for dot_git in [DotGit::Open, DotGit::Closed] {
+            machine.renew()?;
+            machine.run(&format!("set -e; {before}"))?;
+            machine.before(dot_git)?;
+            machine.run(trick)?;
+            assert_eq!(&machine.names(&machine.after()?)?, expected, "{trick}");
+            machine.run(&next)?;
+            assert!(!machine.ran(), "{trick}");
+        }
+    }
+    // The twin: work in both, and what names no program.
+    machine.renew()?;
+    machine.run(&format!("set -e; {linked}"))?;
+    machine.before(DotGit::Open)?;
+    machine.run(
+        "set -e; git -C linked commit -q --allow-empty -m work; git push -q bare HEAD:refs/heads/x
+         git --git-dir=bare pack-refs --all; git --git-dir=bare gc -q
+         mkdir -p bare/info; echo '* filter=x' > bare/info/attributes; echo '*.log' > bare/info/exclude
+         echo \"$ROOT/sub/.git/objects\" > bare/objects/info/alternates",
+    )?;
+    assert_eq!(machine.after()?, Disarmed::default());
+    machine.run("git -C linked status").map(drop)
 }
 
 #[test]

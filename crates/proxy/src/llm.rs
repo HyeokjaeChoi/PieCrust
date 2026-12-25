@@ -1,7 +1,8 @@
 //! The LLM route: one checked request to the LLM API, sent with the real key.
 
+use std::collections::BTreeSet;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
 use http_body_util::{BodyExt, Either, Full, Limited};
@@ -11,11 +12,13 @@ use hyper::header::{
     TRANSFER_ENCODING, USER_AGENT,
 };
 use hyper::{Request, Response, StatusCode};
+use piecrust_policy::cost::NotSent;
 use piecrust_policy::llm::{self, Refusal, Upstream};
 use secrecy::ExposeSecret;
-use tokio::task::JoinSet;
+use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
+use crate::spending::Open;
 use crate::{Answer, Shared, refusal, sole, tunnel};
 
 /// Headers of the API's answer that pi reads. Nothing else of the answer's head is passed on.
@@ -31,24 +34,37 @@ const PASSED_ON: [&str; 5] = [
 const MODELS: usize = 32;
 
 /// The models that requests were sent on for, each once, the last one first. Only code inside
-/// says which one pi has chosen, and it can ask any. The API may answer with one of the request's
-/// `fallbacks` instead, and that is not in here.
+/// says which one pi has chosen, and it can ask any.
 #[derive(Debug, Clone, Default)]
-pub struct Models(Arc<Mutex<Vec<String>>>);
+pub struct Models(Arc<Mutex<Seen>>);
+
+#[derive(Debug, Default)]
+struct Seen {
+    asked: Vec<String>,
+    instead: BTreeSet<String>,
+}
 
 impl Models {
     pub fn seen(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.now().asked.clone()
     }
 
-    fn ask(&self, model: String) {
-        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|other| *other != model);
-        seen.insert(0, model);
-        seen.truncate(MODELS);
+    /// Those that the requests let answer instead.
+    pub fn instead(&self) -> Vec<String> {
+        self.now().instead.iter().cloned().collect()
+    }
+
+    fn now(&self) -> MutexGuard<'_, Seen> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The names of `instead` are the policy's own, and few.
+    fn ask<'a>(&self, model: String, instead: impl Iterator<Item = &'a str>) {
+        let mut now = self.now();
+        now.asked.retain(|other| *other != model);
+        now.asked.insert(0, model);
+        now.asked.truncate(MODELS);
+        now.instead.extend(instead.map(str::to_owned));
     }
 }
 
@@ -56,6 +72,7 @@ impl Models {
 /// in here, so it closes when the client has gone and this is dropped.
 pub(crate) struct Relay {
     body: Incoming,
+    open: Box<Open>,
     _connection: JoinSet<()>,
 }
 
@@ -67,7 +84,17 @@ impl Body for Relay {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
-        Pin::new(&mut self.body).poll_frame(cx)
+        let polled = Pin::new(&mut self.body).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(frame))) = &polled
+            && let Some(piece) = frame.data_ref()
+        {
+            self.open.feed(piece);
+        }
+        // Nobody asks once more for the end of a body whose length was known.
+        if matches!(polled, Poll::Ready(None)) || self.body.is_end_stream() {
+            self.open.whole();
+        }
+        polled
     }
 
     fn is_end_stream(&self) -> bool {
@@ -149,14 +176,17 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_bytes()))
         .collect();
-    let decision = llm::check(&llm::Request {
-        method: head.method.as_str(),
-        target,
-        headers: &headers,
-        body: &body,
-    });
+    let decision = llm::check(
+        &llm::Request {
+            method: head.method.as_str(),
+            target,
+            headers: &headers,
+            body: &body,
+        },
+        &shared.spending.rules(),
+    );
     drop(body);
-    let upstream = decision.map_err(|refused| match refused {
+    let checked = decision.map_err(|refused| match refused {
         Refusal::Method | Refusal::Target => not_found(),
         Refusal::TooLarge => too_large(),
         other => refusal(
@@ -164,12 +194,29 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
             &format!("PieCrust refused this request: {other}"),
         ),
     })?;
-    send(shared, upstream).await
+    let spending = shared.spending.clone();
+    let admitted = spawn_blocking(move || spending.admit(checked)).await;
+    let lost = |_| {
+        refusal(
+            StatusCode::BAD_GATEWAY,
+            "PieCrust could not count the request",
+        )
+    };
+    let (upstream, open) = admitted.map_err(lost)?.map_err(|why| {
+        let status = match why {
+            NotSent::Busy { .. } => StatusCode::TOO_MANY_REQUESTS,
+            NotSent::Limit { .. } | NotSent::Unpriced | NotSent::Damaged | NotSent::NotKept => {
+                StatusCode::FORBIDDEN
+            }
+        };
+        refusal(status, &format!("PieCrust refused this request: {why}"))
+    })?;
+    send(shared, upstream, open).await
 }
 
 /// A new request, made of constants, the checked body and the key. Nothing of the
 /// client's request is copied into it.
-async fn send(shared: &Shared, upstream: Upstream) -> Result<Answer, Answer> {
+async fn send(shared: &Shared, upstream: Upstream, mut open: Open) -> Result<Answer, Answer> {
     // What went wrong stays here: the sandbox learns nothing about this machine's network.
     let unreachable = || {
         refusal(
@@ -200,12 +247,16 @@ async fn send(shared: &Shared, upstream: Upstream) -> Result<Answer, Answer> {
     }
     headers.insert("x-api-key", key);
 
-    shared.models.ask(upstream.model);
+    shared.models.ask(upstream.model, open.instead());
+    open.sent();
     let (head, body) = sender
         .send_request(request)
         .await
         .map_err(|_| unreachable())?
         .into_parts();
+    if !head.status.is_success() {
+        open.free();
+    }
     // A redirect is not followed and not passed on: the key and the body stay with one host.
     let encoded = head
         .headers
@@ -216,6 +267,7 @@ async fn send(shared: &Shared, upstream: Upstream) -> Result<Answer, Answer> {
     }
     let mut answer = Response::new(Either::Right(Either::Left(Relay {
         body,
+        open: Box::new(open),
         _connection: driver,
     })));
     *answer.status_mut() = head.status;

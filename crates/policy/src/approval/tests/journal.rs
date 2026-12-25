@@ -5,6 +5,7 @@ use proptest::prelude::{Just, Strategy, any};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, proptest};
 
 use super::*;
+use crate::display::quote_visibly;
 use crate::recovery::{Unreadable, read};
 
 const FIRST: RequestId = RequestId {
@@ -75,10 +76,42 @@ fn cp03_journal_of_an_earlier_build_is_read_differently() {
     }
 }
 
+/// The same for a call of an MCP tool, whose arguments have a line feed in a text.
+#[test]
+fn cp03_journal_of_an_mcp_call_is_read_differently() {
+    let fields = [
+        "linear",
+        "https://mcp.example.com/mcp",
+        "create_issue",
+        r#"{"title":"a\nb"}"#,
+    ];
+    let action = Action::McpCall(McpCall::from_fields(fields).unwrap());
+    let line = "39748a6e08c2d9f7 intent\t1\t1\tmcp\tlinear\thttps://mcp.example.com/mcp\tcreate_issue\t{\"title\":\"a\\\\nb\"}\n";
+    assert_eq!(intent(FIRST, action.clone()), line);
+    assert_eq!(unknown(&(first_start() + line)), [(FIRST, action)]);
+    // Whoever writes the journal by hand gets no other spelling of the same call through.
+    for wrong in [
+        ["Linear", "https://mcp.example.com/mcp", "a", "{}"],
+        ["linear", "https://MCP.example.com/mcp", "a", "{}"],
+        ["linear", "http://mcp.example.com/mcp", "a", "{}"],
+        ["linear", "https://mcp.example.com/mcp", "a b", "{}"],
+        ["linear", "https://mcp.example.com/mcp", "a", "{ }"],
+        ["linear", "https://mcp.example.com/mcp", "a", "[]"],
+        [
+            "linear",
+            "https://mcp.example.com/mcp",
+            "a",
+            "{\"a\":\"\u{200b}\"}",
+        ],
+    ] {
+        assert_eq!(McpCall::from_fields(wrong), None, "{wrong:?}");
+    }
+}
+
 #[test]
 fn cp03_intent_without_a_result_is_carried_out_again_after_a_restart() {
     let ran = Conclusion::Ran;
-    for action in [push("main"), command("test")] {
+    for action in [push("main"), command("test"), call("create_issue")] {
         let begun = first_start() + &intent(FIRST, action.clone());
         assert_eq!(unknown(&begun), [(FIRST, action.clone())]);
         for conclusion in [
@@ -134,7 +167,13 @@ fn cp03_push_is_listed_with_another_result_than_it_had() {
     let Action::Push(expected) = push("main") else {
         panic!("no push");
     };
-    assert!(found.iter().all(|one| one.push == expected));
+    assert!(found.iter().all(|one| one.action == expected));
+    let Action::HostCommand(expected) = command("test") else {
+        panic!("no command");
+    };
+    let found = recovery::commands(journal.as_bytes()).unwrap();
+    let listed: Vec<_> = found.iter().map(|one| (one.id, &one.action)).collect();
+    assert_eq!(listed, [(id(9), &expected)]);
     assert!(recovery::pushes(b"not a journal\nat all\n").is_err());
 }
 
@@ -312,6 +351,16 @@ fn any_action() -> impl Strategy<Value = Action> {
             Action::HostCommand(HostCommand::from_fields(&fields).unwrap())
         }),
         "[a-z]{1,8}\\.example".prop_map(|name| host(&name)),
+        ("[a-z]{1,8}(-[a-z0-9]{1,8})?", "[A-Za-z0-9_.-]{1,9}", text()).prop_map(
+            |(server, tool, text)| {
+                let mut arguments = "{\"text\":".to_owned();
+                quote_visibly(&text, &mut arguments);
+                arguments.push('}');
+                let address = format!("https://{server}.example/a");
+                let call = McpCall::from_fields([&server, &address, &tool, &arguments]);
+                Action::McpCall(call.unwrap())
+            }
+        ),
     ]
 }
 
@@ -356,7 +405,7 @@ proptest! {
         prop_assert_eq!(journal.matches('\n').count(), 2);
         let expected = match action {
             Action::OpenHost(_) => vec![],
-            Action::Push(_) | Action::HostCommand(_) => vec![(FIRST, action)],
+            Action::Push(_) | Action::HostCommand(_) | Action::McpCall(_) => vec![(FIRST, action)],
         };
         prop_assert_eq!(unknown(&journal), expected);
     }

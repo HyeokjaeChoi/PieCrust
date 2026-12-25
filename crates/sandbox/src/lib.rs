@@ -134,6 +134,8 @@ use std::io;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod folder;
 #[cfg(target_os = "macos")]
 mod inside;
 #[cfg(target_os = "linux")]
@@ -156,6 +158,8 @@ mod remove;
 mod start;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod writer;
 
 #[cfg(target_os = "macos")]
 pub use inside::inside;
@@ -165,18 +169,19 @@ pub use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
 #[cfg(target_os = "linux")]
 pub use linux::{
     Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside, read_files,
-    read_repository, refusal_without, remove, user_id,
+    read_repository, refusal_without, remove, user_id, write_files,
 };
 #[cfg(target_os = "macos")]
 pub use remove::remove;
 #[cfg(target_os = "macos")]
 pub use start::{
     Cleared, Running, check, clear, harden_process, read_files, read_repository, refusal_without,
+    write_files,
 };
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use unsupported::{
     Cleared, Running, check, clear, harden_process, inside, read_files, read_repository,
-    refusal_without, remove,
+    refusal_without, remove, write_files,
 };
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
@@ -262,6 +267,50 @@ pub struct Work<'a> {
 pub const MAX_FILE: usize = 1024 * 1024;
 /// How many entries of one folder it names.
 pub const MAX_ENTRIES: usize = 2000;
+
+/// Bytes of a file that [`write_files`] changes, and that `read whole` hands out.
+pub const MAX_CHANGED: usize = 16 << 20;
+
+/// A file as `read whole` hands it out and [`write_files`] takes it: its permission bits and its
+/// content, or `None` where there is none.
+pub type State = Option<(u32, Vec<u8>)>;
+
+/// `a` and NUL for no file. Otherwise `f`, the bits in octal, NUL, the length, NUL and the bytes.
+pub fn encode_state(state: &State) -> Vec<u8> {
+    let Some((mode, bytes)) = state else {
+        return b"a\0".to_vec();
+    };
+    let mut encoded = format!("f{mode:o}\0{}\0", bytes.len()).into_bytes();
+    encoded.extend_from_slice(bytes);
+    encoded
+}
+
+/// What [`write_files`] is told about one file: its path below the workspace and a NUL, what it
+/// has to be now, and what it is to become. The path holds no NUL, as no name on disk does.
+pub fn encode_change(path: &str, expected: &State, new: &State) -> Vec<u8> {
+    let mut encoded = [path.as_bytes(), b"\0"].concat();
+    encoded.extend(encode_state(expected));
+    encoded.extend(encode_state(new));
+    encoded
+}
+
+/// The state at the beginning of these bytes, and the rest of them.
+pub fn decode_state(bytes: &[u8]) -> Option<(State, &[u8])> {
+    let word = |bytes| -> Option<(&str, &[u8])> {
+        let bytes: &[u8] = bytes;
+        let end = bytes.iter().position(|byte| *byte == 0)?;
+        let (word, rest) = bytes.split_at_checked(end)?;
+        Some((std::str::from_utf8(word).ok()?, rest.get(1..)?))
+    };
+    let (first, rest) = word(bytes)?;
+    if first == "a" {
+        return Some((None, rest));
+    }
+    let mode = u32::from_str_radix(first.strip_prefix('f')?, 8).ok()?;
+    let (length, rest) = word(rest)?;
+    let (content, rest) = rest.split_at_checked(length.parse().ok()?)?;
+    Some((Some((mode, content.to_vec())), rest))
+}
 
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]

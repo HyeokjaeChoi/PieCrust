@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -10,14 +11,19 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
+use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::{
-    Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, Update,
+    Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
+    SessionEntry, SettingsFile, Update,
 };
+use piecrust_core::cost::Cost;
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
 use piecrust_core::{
     Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
 };
+use piecrust_protocol::SessionId;
+use piecrust_protocol::memory::{Memory, Note, Remember};
 
 use crate::fixtures;
 
@@ -78,6 +84,7 @@ pub fn attached(number: u64, workspace: &str, session: Session) -> Update {
     Update::Attached {
         id: id(number),
         workspace: Text::new(workspace),
+        folder: workspace.into(),
         session: Box::new(session),
     }
 }
@@ -119,8 +126,9 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `short`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`, `empty`,
-    /// `first` (no session was ever saved), `connecting` (none ever comes), `refused` (none starts)
+    /// `short`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs), `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
+    /// `refused` (none starts)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
     /// the other).
     pub fn new(name: &str) -> io::Result<Self> {
@@ -139,6 +147,8 @@ impl Replay {
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
             "short" => fixtures::short_session(),
+            "plan" => fixtures::planning_session(),
+            "memory" => fixtures::remembering_session(),
             "long" => fixtures::long_session(500),
             "line" => fixtures::long_line(20_000),
             "stream" => fixtures::stream_without_breaks(20_000),
@@ -149,6 +159,25 @@ impl Replay {
                 let mut events = fixtures::tools();
                 events.push(Event::Problem("모델이 요청을 받지 않았습니다 (429)".into()));
                 events.push(Event::RunSettled);
+                events
+            }
+            "jobs" => {
+                let mut events = fixtures::short_session();
+                events.push(fixtures::jobs());
+                events
+            }
+            "costs" => {
+                let mut events = fixtures::short_session();
+                events.push(Event::Costs(fixtures::costs()));
+                events
+            }
+            "damaged" => vec![Event::Costs(Cost {
+                damaged: true,
+                ..Cost::default()
+            })],
+            "explore" => {
+                let mut events = fixtures::short_session();
+                events.extend([fixtures::jobs(), fixtures::explorers()]);
                 events
             }
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
@@ -180,6 +209,7 @@ impl Replay {
                 sessions()
             },
             on_list: self.on_list,
+            memory: fixtures::memory(),
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -196,9 +226,11 @@ struct Process {
     /// What is left of the answer, last piece first.
     answer: Vec<String>,
     said: String,
-    queued: VecDeque<String>,
+    /// The flag says that it steers.
+    queued: VecDeque<(String, bool)>,
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
+    memory: Memory,
 }
 
 /// The UI has gone.
@@ -228,6 +260,21 @@ impl Process {
             self.ask(0)?;
         }
         self.serve(commands)
+    }
+
+    /// The notes change as they would, so that both UIs can be tried by hand.
+    fn remember(&mut self, asked: &Remember) {
+        let entries = &mut self.memory.entries;
+        match asked {
+            Remember::List => {}
+            Remember::Keep(text) => entries.push(Note {
+                text: Text::new(text),
+                session: SessionId::new(1),
+                kept: 1_766_500_000,
+            }),
+            Remember::Forget(text) => entries.retain(|note| note.text.as_str() != text),
+            Remember::ForgetFrom(session) => entries.retain(|note| note.session != *session),
+        }
     }
 
     fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
@@ -264,8 +311,38 @@ impl Process {
                     "say" => {
                         self.event(Event::Announced(ANNOUNCED.into()))?;
                     }
-                    _ => self.submit(text)?,
+                    _ => self.submit(text, false)?,
                 },
+                Ok(Command::Steer(text)) => self.submit(text, true)?,
+                // As the session does, with paths that no disk has.
+                Ok(Command::Attach {
+                    text,
+                    steers,
+                    files,
+                }) => {
+                    let mut prompt = format!("{text}{ATTACHED_MARK}");
+                    for (number, file) in files.iter().enumerate() {
+                        prompt.push_str(&format!("\n- /attached/{number}/{}", file.name));
+                    }
+                    self.submit(prompt, steers)?;
+                }
+                Ok(Command::Shell(command)) => {
+                    if !self.event(Event::Shell(command))?.is_empty() {
+                        self.event(Event::ShellDone {
+                            output: "replay".into(),
+                            failed: false,
+                            cancelled: false,
+                        })?;
+                    }
+                }
+                Ok(Command::Reply { id, answer }) => {
+                    self.event(Event::Reply { id, answer })?;
+                }
+                Ok(Command::Unqueue) => {
+                    self.event(Event::Unqueue)?;
+                    self.queued.clear();
+                    self.held()?;
+                }
                 Ok(Command::Abort(_)) => self.abort()?,
                 Ok(Command::Answer { id, answer, .. }) => {
                     let ending = match answer {
@@ -278,6 +355,11 @@ impl Process {
                     self.ask(next)?;
                 }
                 Ok(Command::Order(order)) => self.order(order)?,
+                Ok(Command::Ask(Ask::Memory(asked))) => {
+                    self.remember(&asked);
+                    let found = Found::Memory(Ok(self.memory.clone()));
+                    self.tell(Update::Found(Ask::Memory(asked), found))?;
+                }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
@@ -301,6 +383,8 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
+                Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
@@ -340,6 +424,11 @@ impl Process {
                     unread: 1,
                 }
             }
+            Kept::Export { file, .. } => KeptAnswer::Exported(Text::new(file)),
+            Kept::Import { .. } => match self.sessions.first() {
+                Some(entry) => KeptAnswer::Imported(entry.id.clone()),
+                None => KeptAnswer::Refused(Text::new("그런 파일이 없습니다")),
+            },
         }
     }
 
@@ -368,12 +457,32 @@ impl Process {
         self.attach(number, entry.workspace.as_str(), events)
     }
 
-    fn submit(&mut self, text: String) -> Sent {
-        if self.event(Event::Submit(text.clone()))?.is_empty() {
+    fn held(&mut self) -> Sent {
+        let steering = self.queued.iter().filter(|(_, steers)| *steers).count();
+        self.event(Event::QueueHeld {
+            steering: steering.try_into().unwrap_or(u32::MAX),
+            follow_up: (self.queued.len() - steering)
+                .try_into()
+                .unwrap_or(u32::MAX),
+        })?;
+        Ok(())
+    }
+
+    fn submit(&mut self, text: String, steers: bool) -> Sent {
+        let event = if steers {
+            Event::Steer(text.clone())
+        } else {
+            Event::Submit(text.clone())
+        };
+        if self.event(event)?.is_empty() {
             return Ok(());
         }
         if !self.answer.is_empty() {
-            self.queued.push_back(text);
+            // What steers is taken before what follows.
+            let after = self.queued.iter().filter(|(_, steers)| *steers).count();
+            let at = if steers { after } else { self.queued.len() };
+            self.queued.insert(at, (text, steers));
+            self.held()?;
             self.event(Event::PromptAnswered(PromptAnswer::Queued))?;
             return Ok(());
         }
@@ -409,7 +518,8 @@ impl Process {
                 blocks: vec![Block::Answer(said)],
                 end: MessageEnd::Complete,
             })?;
-            if let Some(next) = self.queued.pop_front() {
+            if let Some((next, _)) = self.queued.pop_front() {
+                self.held()?;
                 return self.answer_to(&next);
             }
             self.event(Event::RunSettled)?;
@@ -419,6 +529,17 @@ impl Process {
 
     /// As the harness would do it, and at once.
     fn order(&mut self, order: Order) -> Sent {
+        let mut cost = self.session.cost().clone();
+        let switch = |chosen: &mut Vec<Text>, id: &str, on: bool| {
+            chosen.retain(|other| other.as_str() != id);
+            chosen.extend(on.then(|| Text::new(id)));
+        };
+        match &order {
+            Order::Fast { model, on } => switch(&mut cost.fast, model, *on),
+            Order::Fallback { model, on } => switch(&mut cost.fallbacks, model, *on),
+            Order::Limit(limit) => (cost.limit, cost.damaged) = (*limit, false),
+            _ => {}
+        }
         for effect in self.event(Event::Ordered(order))? {
             let status = self.session.status();
             let report = match effect {
@@ -437,6 +558,9 @@ impl Process {
                 _ => continue,
             };
             self.event(Event::Reported(report))?;
+        }
+        if cost != *self.session.cost() {
+            self.event(Event::Costs(cost))?;
         }
         Ok(())
     }
@@ -463,11 +587,11 @@ impl Process {
 pub fn found(ask: &Ask) -> Found {
     match ask {
         Ask::Changes => Found::Changes(Ok(Changes {
-            diff: Text::new(&fixtures::large_diff(2, 3)),
-            cut: None,
             hidden: Some(2),
+            ..fixtures::changes(&fixtures::large_diff(2, 3))
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
+        Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),
         Ask::Files => Found::Files(Ok(fixtures::files())),
         Ask::Folders(paths) => {
             let each = |path: &FilePath| (path.clone(), Ok(fixtures::folder(path)));
@@ -475,6 +599,17 @@ pub fn found(ask: &Ask) -> Found {
         }
         Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
         Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
+        Ask::Instructions | Ask::Skill(..) => {
+            Found::Instructions(Ok(Box::new(fixtures::instructions())))
+        }
+        Ask::Commands => Found::Commands(Ok(fixtures::commands())),
+        Ask::Review(_) => Found::Review(Ok(Vec::new())),
+        Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
+        Ask::Offer(port) => Found::Offered(
+            *port,
+            Ok(format!("http://p-0000000000000000.localhost:{port}/")),
+        ),
+        Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
     }
 }
 
@@ -510,4 +645,67 @@ fn sessions() -> Vec<SessionEntry> {
         )
     };
     (1..).zip(entries).map(entry).collect()
+}
+
+/// A made-up diagnosis with something of each kind.
+pub fn checks() -> Vec<Check> {
+    let check = |name: &str, health, said: &str, fix: Option<&str>| Check {
+        name: Text::new(name),
+        health,
+        said: Text::new(said),
+        fix: fix.map(Text::new),
+    };
+    vec![
+        check("PieCrust", Health::Ok, "0.0.0 · macos aarch64", None),
+        check(
+            "git",
+            Health::Warn,
+            "git version 2.30.1",
+            Some("xcode-select --install"),
+        ),
+        check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
+        check(
+            "LLM key",
+            Health::Fail,
+            "없습니다",
+            // As long as the real words for macOS.
+            Some(
+                "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
+                 add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 두면 \
+                 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
+                 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
+                 delete-generic-password -s PieCrust -a anthropic-api-key",
+            ),
+        ),
+    ]
+}
+
+/// A home of nobody, for the file of the settings. Its folder goes with it.
+#[derive(Default)]
+pub struct Home(Folder);
+
+struct Folder(std::path::PathBuf);
+
+impl Default for Folder {
+    fn default() -> Self {
+        let random = RandomState::new().hash_one(0_u8);
+        Self(std::env::temp_dir().join(format!("piecrust-home-{random:016x}")))
+    }
+}
+
+impl Home {
+    /// The file as this UI sees it.
+    pub fn settings(&self, ui: &'static str) -> SettingsFile {
+        let config = Config {
+            program: std::path::PathBuf::new(),
+            home: self.0.0.clone(),
+        };
+        SettingsFile::new(&config, ui)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
 }
