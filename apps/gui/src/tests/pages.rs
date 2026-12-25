@@ -2,7 +2,7 @@ use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_client::{Mcp, mcp_servers};
 use piecrust_core::status::{Effort, Model, Order, Report, Retry};
-use piecrust_testkit::replay::found;
+use piecrust_testkit::replay::{checks, found};
 
 use super::*;
 use crate::shared::kit::{ElementInfo, KitEnv, theme};
@@ -1220,4 +1220,91 @@ fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
         }
     }
     assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
+}
+
+/// What is seen of a card's words outside of it.
+fn fallen(ui: &Ui, case: &str) {
+    let elements = ui.window.elements();
+    let card = elements
+        .iter()
+        .position(|element| !element.exiting && matches!(element.role, "dialog" | "alertdialog"));
+    let card = card.unwrap_or_else(|| panic!("{case}: no card"));
+    let [x, y, width, height] = elements[card].rect;
+    assert!(
+        y >= 0.0 && y + height <= ui.size.1 + 0.5,
+        "{case}: {y} {height}"
+    );
+    let inside = |mut at: usize| {
+        while let Some(parent) = elements[at].parent {
+            if parent == card {
+                return true;
+            }
+            at = parent;
+        }
+        false
+    };
+    let words = elements
+        .iter()
+        .enumerate()
+        .filter(|(at, element)| element.text.is_some() && !element.exiting && inside(*at));
+    let mut seen = 0;
+    for (_, element) in words {
+        let [left, top, wide, tall] = element.visible;
+        if wide <= 0.0 || tall <= 0.0 {
+            continue;
+        }
+        seen += 1;
+        assert!(
+            left >= x - 0.5
+                && top >= y - 0.5
+                && left + wide <= x + width + 0.5
+                && top + tall <= y + height + 0.5,
+            "{case}: {:?} at {:?}, card {:?}",
+            element.text,
+            element.visible,
+            elements[card].rect
+        );
+    }
+    assert!(seen > 0, "{case}: nothing is read");
+}
+
+#[test]
+fn cp12_gui_words_of_a_card_are_outside_of_it() {
+    let link = format!("https://example.com/{}", "a".repeat(3000));
+    for size in [SMALL, USUAL] {
+        let case = |name: &str| format!("{name} at {}", size.0);
+        let mut ui = Ui::after(size, fixtures::images_and_links(&link));
+        for name in ["도움말과 단축키", "설정"] {
+            ui.choose(name);
+            fallen(&ui, &case(name));
+            ui.press(Key::Escape);
+        }
+        ui.choose("진단");
+        fallen(&ui, &case("waits"));
+        ui.update(Update::Diagnosis(checks()));
+        fallen(&ui, &case("diagnosis"));
+        ui.press(Key::Escape);
+        ui.choose("세션 끝내기…");
+        fallen(&ui, &case("end"));
+        ui.press(Key::Escape);
+        // In a window of its own, as the long addresses would push the link out of sight.
+        let answer = Block::Answer(format!("[링크]({link})"));
+        let mut linked = Ui::after(size, fixtures::message(&[answer]));
+        linked.click("link", "링\u{2060}크");
+        fallen(&linked, &case("link"));
+        let (question, _) = fixtures::questions()[0].clone();
+        ui.update(Update::Approval(Decision::Asked(question)));
+        fallen(&ui, &case("approval"));
+        ui.update(Update::Approval(Decision::Over));
+        ui.update(Update::Sessions(sessions()));
+        if size == SMALL {
+            ui.chord(Key::Command('b'), COMMAND);
+        }
+        ui.click("button", "파서를 고쳐 줘 메뉴");
+        ui.click("menuitem", "이름 바꾸기…");
+        fallen(&ui, &case("name"));
+        ui.press(Key::Escape);
+        ui.update(Update::OtherBuild);
+        fallen(&ui, &case("restart"));
+    }
 }

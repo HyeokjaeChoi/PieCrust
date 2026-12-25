@@ -6,8 +6,8 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ButtonVariant, El, Kit, SegmentedControl, Switch, Tx, button, col, keycaps, label, meanwhile,
-    paragraph, row, unfolding, waits_for_another,
+    El, Kit, SegmentedControl, Switch, Tx, button, col, keycaps, label, meanwhile, paragraph,
+    quiet, row, unfolding, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -55,12 +55,24 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
             }
         })
         .build(k);
+    // The words at the left and the switch at the right edge, and all of the row presses it.
     let switch = |on: bool, words: &str, then: Change| {
+        let name = label(words, theme::UI, k.c.text_base).a11y_hidden();
         Switch::new(on)
             .key(words.to_owned())
             .label(words)
+            .hide_label()
             .on_toggle_tx(change(ask, then))
             .build(k)
+            .w_full()
+            .h(theme::SETTING_ROW)
+            .justify_end()
+            .child(
+                row()
+                    .pin(Some(0.0), Some(0.0), None, Some(0.0))
+                    .center_y()
+                    .child(name),
+            )
     };
     let notify = switch(
         settings.notify,
@@ -88,12 +100,10 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
             let caps: Vec<&str> = shortcut.caps.iter().map(String::as_str).collect();
             keycaps(&caps, k)
         };
+        // Without a ground: there are as many as rows.
         let act = |key: &str, words: &str, then| {
-            button(words, k)
-                .variant(ButtonVariant::Ghost)
+            quiet(k, format!("{} {words}", shortcut.name), words.to_owned())
                 .on_press(change(ask, then))
-                .build(k)
-                .label(format!("{} {words}", shortcut.name))
                 .key(key.to_owned())
         };
         let change = if takes {
@@ -104,11 +114,17 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
         let reset = shortcut
             .chosen
             .then(|| act("reset", "원래대로", Change::Key(shortcut.id, None)));
+        // The words of the last one end where the switches do.
+        let (change, reset) = match reset {
+            Some(reset) => (change, Some(reset.mr(-S2))),
+            None => (change.mr(-S2), None),
+        };
         // The next key is typed into it, so it changes at once.
         row()
             .key(shortcut.id)
             .instant_changes()
             .w_full()
+            .h(theme::SETTING_ROW)
             .gap(S2)
             .center_y()
             .child(

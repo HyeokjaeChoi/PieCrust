@@ -102,6 +102,14 @@ fn cp12_gui_click_on_a_notification_does_not_bring_its_session_to_the_front() {
     assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(3)))]);
 }
 
+/// The shortcuts are below the fold of the card.
+fn to_the_shortcuts(ui: &mut Ui) {
+    let (width, height) = ui.size;
+    let core = ui.window.core_mut();
+    core.wheel(width / 2.0, height / 2.0, -2000.0);
+    ui.settle();
+}
+
 #[test]
 fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     let home = Home::default();
@@ -111,6 +119,7 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
         ..COMMAND
     };
     ui.choose("설정");
+    to_the_shortcuts(&mut ui);
     ui.click("button", "바뀐 내용 바꾸기");
     // Copy stays copy.
     ui.chord(Key::Command('c'), COMMAND);
@@ -143,6 +152,7 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     assert_eq!(next.sent(), asked_for_the_diff());
     next.chord(Key::Command('e'), COMMAND);
     next.chord(Key::Command(','), COMMAND);
+    to_the_shortcuts(&mut next);
     next.click("button", "바뀐 내용 원래대로");
     next.press(Key::Escape);
     next.chord(Key::Command('d'), shifted);

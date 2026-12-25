@@ -6,7 +6,7 @@ use piecrust_core::Sourced;
 use super::model::Diff;
 use crate::shared::Port;
 use crate::shared::kit::glyphs::CLOSE;
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, GrowthSpec, Key,
     KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea, Tx, button, col, el, faint_button,
@@ -287,7 +287,7 @@ fn noted<S: 'static>(k: &Kit, port: Port<S, Diff>, number: usize, words: &str) -
     row()
         .key(format!("comment {number}"))
         .w_full()
-        .px(S3)
+        .px(S4)
         .py(S2)
         .gap(S2)
         .center_y()

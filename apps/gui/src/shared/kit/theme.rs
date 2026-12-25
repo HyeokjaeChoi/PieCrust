@@ -75,6 +75,8 @@ pub(crate) const FOUND_ROW: f32 = 52.0;
 pub(crate) const TOOL_ROW: f32 = 28.0;
 /// The height of a button.
 pub(crate) const BUTTON: f32 = 32.0;
+/// A row of the settings: a switch or a shortcut.
+pub(crate) const SETTING_ROW: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
 /// The highest that the question of the model and its choices get before they scroll.
