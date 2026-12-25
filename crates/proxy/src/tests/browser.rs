@@ -240,7 +240,9 @@ async fn cp24_listener_answers_without_its_password() {
     let reply = world.exchange(&bare).await;
     assert_eq!(reply.status, 403);
     assert!(!reply.body.contains(word));
-    assert!(!format!("{pages:?}").contains(secret(&pages).as_str()));
+    let printed = format!("{pages:?}");
+    let password = pages.credentials().1.expose_secret();
+    assert!(!printed.contains(password) && !printed.contains(&secret(&pages)));
 
     // Dropping it closes the door, and what came in by it.
     let mut inside = wait(&world, PORT).await;
@@ -254,6 +256,54 @@ async fn cp24_listener_answers_without_its_password() {
     assert!(closed.is_ok(), "a connection outlives the listener");
     let at = at.strip_prefix("http://").unwrap();
     assert!(TcpStream::connect(at).await.is_err());
+}
+
+/// As CP-06 says it for the session's own listener.
+#[tokio::test]
+async fn cp24_refusal_of_a_page_is_lost_in_a_reset() {
+    let world = World::new("", names(&[], host("").await)).await;
+    let pages = pages(&world);
+    let megabyte = " ".repeat(1 << 20);
+    let head = [
+        ("Proxy-Authorization", right(&pages)),
+        ("Content-Length", megabyte.len().to_string()),
+    ];
+    let at = pages.address();
+    let mut stream = TcpStream::connect(at.strip_prefix("http://").unwrap())
+        .await
+        .unwrap();
+    let sent = render("POST http://other.example/", &head, &megabyte);
+    stream.write_all(&sent).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    assert_eq!(Reply::parse(&answer).status, 403);
+}
+
+/// One request can wait for the user, who is asked about a host.
+#[tokio::test]
+async fn cp24_requests_for_the_browser_have_no_end() {
+    const LOOK: &str = r#"{"action":"look","picture":false}"#;
+    let limits = Limits {
+        commands: 1,
+        head_time: Duration::from_millis(300),
+        ..Limits::PRODUCT
+    };
+    let fake = names(&[], host("").await);
+    let mut world = World::with("", fake, limits).await;
+    // The rest never comes, and nobody waits for it.
+    let begun = " ".repeat((8 << 10) + 1);
+    let long = render("POST /browser", &world.pi(1 << 20), &begun);
+    let reply = timeout(PATIENCE, world.exchange(&long)).await;
+    let refused = r#"{"failed":true,"text":"Not done: it is too long."}"#;
+    assert_eq!(reply.expect("it waits for the rest").body, refused);
+
+    let look = render("POST /browser", &world.pi(LOOK.len()), LOOK);
+    let mut first = world.connect().await;
+    first.write_all(&look).await.unwrap();
+    let asked = timeout(PATIENCE, world.browser.recv()).await.unwrap();
+    assert_eq!(world.exchange(&look).await.status, 503);
+    asked.unwrap().tell(false, "seen", None);
+    assert_eq!(Reply::read(&mut first).await.status, 200);
 }
 
 #[tokio::test]

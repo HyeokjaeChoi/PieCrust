@@ -80,6 +80,8 @@
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
+//! // This session has no browser, and the agent is told so.
+//! let (browser, _) = tokio::sync::mpsc::channel(1);
 //! // Every change of what the session has cost is written down before a request is sent.
 //! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
 //! let proxy = Proxy::start(Config {
@@ -88,6 +90,7 @@
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
+//!     browser,
 //!     spending,
 //!     outside: Outside::real(),
 //! })

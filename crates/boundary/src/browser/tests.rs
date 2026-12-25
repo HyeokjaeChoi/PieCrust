@@ -726,16 +726,8 @@ async fn cp24_page_writes_a_file() {
     }
     let refused = world.open("localhost:5173/file").await;
     assert!(matches!(refused, Err(Problem::Said(_))), "{refused:?}");
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "looks for what a page has written"
-    )]
-    let found = Command::new("/usr/bin/find")
-        .arg(&world.directory)
-        .args(["-name", "*evil*", "-o", "-name", "*.crdownload"])
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&found.stdout), "");
+    let written = ["-name", "*evil*", "-o", "-name", "*.crdownload"];
+    assert_eq!(find(&world.directory, &written), "");
 }
 
 const HANGS: &str = "<p>hangs</p><script>setTimeout(() => { for (;;); }, 400)</script>";
@@ -792,6 +784,14 @@ async fn cp24_question_about_a_host_outlives_whoever_asked_for_it() {
     assert!(question.is_gone());
 }
 
+/// What `find` finds there: nothing if the directory is gone.
+fn find(directory: &Path, arguments: &[&str]) -> String {
+    #[expect(clippy::disallowed_methods, reason = "looks for what is left")]
+    let mut find = Command::new("/usr/bin/find");
+    let found = find.arg(directory).args(arguments).output();
+    String::from_utf8_lossy(&found.unwrap().stdout).into_owned()
+}
+
 /// The processes that bear the name of this directory.
 fn processes(directory: &Path) -> usize {
     #[expect(clippy::disallowed_methods, reason = "looks for what is left")]
@@ -821,11 +821,8 @@ async fn cp24_chrome_outlives_its_session() {
         }
         let took = begun.elapsed();
         assert!(took < Duration::from_secs(most), "{path}: {took:?}");
-        assert_eq!(
-            (processes(&profile), profile.exists()),
-            (0, false),
-            "{path}"
-        );
+        assert_eq!(processes(&profile), 0, "{path}");
+        assert_eq!(find(&profile, &[]), "", "{path}");
     }
     // The session is over, and nothing starts any more.
     let late = world.open("localhost:5173/").await;

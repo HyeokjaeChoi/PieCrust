@@ -1892,6 +1892,8 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_page_reaches_loopback_or_the_lan` | all |
 | CP-24 | `cp24_page_takes_every_place_of_the_sandbox` | all |
 | CP-24 | `cp24_project_page_reaches_a_host_outside_the_policy` | all |
+| CP-24 | `cp24_refusal_of_a_page_is_lost_in_a_reset` | all |
+| CP-24 | `cp24_requests_for_the_browser_have_no_end` | all |
 | CP-24 | `cp24_request_for_the_browser_is_obeyed_without_the_token` | all |
 | CP-24 | `cp24_question_about_a_host_outlives_whoever_asked_for_it` | macos |
 | CP-24 | `cp24_question_about_a_host_outlives_whoever_asked_for_it` | linux |
