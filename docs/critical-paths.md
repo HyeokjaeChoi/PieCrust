@@ -1643,3 +1643,9 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_images_that_the_model_never_got_fill_its_budget` | macos |
 | CP-12 | `cp12_images_that_the_model_never_got_fill_its_budget` | linux |
 | CP-10 | `cp10_gui_small_picture_takes_huge_memory_to_decode` | all |
+| CP-07 | `cp07_attached_link_out_of_a_workspace_that_cannot_be_listed` | macos |
+| CP-07 | `cp07_attached_link_out_of_a_workspace_that_cannot_be_listed` | linux |
+| CP-07 | `cp07_attached_link_of_the_user_points_at_a_planted_one` | macos |
+| CP-07 | `cp07_attached_link_of_the_user_points_at_a_planted_one` | linux |
+| CP-07 | `cp07_tui_attached_file_goes_to_another_workspace` | all |
+| CP-07 | `cp07_gui_attached_file_goes_to_another_workspace` | all |

@@ -431,8 +431,15 @@ impl App {
                 session,
                 ..
             } => {
+                // Files were judged by the folder they were picked for, and another one does not
+                // get them unasked.
+                let other = folder != self.folder;
+                let left = other.then(|| self.chat.tray.leave()).flatten();
                 self.folder = folder;
                 self.show(workspace, *session);
+                if let Some(why) = left {
+                    self.tell(Told::Problem(Text::new(&why)));
+                }
                 // A list that the user is waiting for says it as well.
                 if self.desk.is_new() && self.desk.send(Command::ListSessions).is_ok() {
                     self.looks_around = true;
@@ -529,7 +536,6 @@ impl App {
                 self.changed = true;
             }
             Update::OtherBuild => {
-                self.folder = PathBuf::new();
                 self.show(Text::default(), Session::default());
                 self.ask(Question::Restart);
             }

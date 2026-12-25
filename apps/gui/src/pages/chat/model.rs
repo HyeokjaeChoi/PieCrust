@@ -113,6 +113,15 @@ impl Chat {
     pub(crate) fn attach(&mut self, workspace: Text, folder: PathBuf, session: Session) {
         // What was said belongs to where it was said.
         self.drop_dictation();
+        // Files were judged by the folder they were picked for, and another one does not get them
+        // unasked. Without a folder there is no other one yet: a session of another build.
+        let other = !folder.as_os_str().is_empty() && folder != self.folder;
+        let left = other.then(|| self.tray.leave()).flatten();
+        let folder = if other {
+            folder
+        } else {
+            std::mem::take(&mut self.folder)
+        };
         *self = Self {
             voice: self.voice.take(),
             seat: self.seat,
@@ -132,6 +141,10 @@ impl Chat {
             ..Self::default()
         };
         self.follow();
+        if let Some(why) = left {
+            self.pictures.clear();
+            self.tell(Text::new(&why));
+        }
     }
 
     /// The window is there, and wakes when a picture is ready.
