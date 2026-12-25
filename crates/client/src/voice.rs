@@ -1,4 +1,5 @@
 //! Voice input: what was said becomes text for the input box, and nothing else.
+//! While the conversation by voice is on, the answers are also read aloud, see [`Speak`].
 //!
 //! A UI holds one [`Dictation`]. It asks [`Dictation::poll`] a few times a second while
 //! [`Dictation::is_live`], puts what comes back at the cursor, and shows [`Dictation::status`].
@@ -16,10 +17,13 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use piecrust_core::Text;
+use piecrust_core::{Session, Text};
 use piecrust_protocol::Places;
 
+mod talk;
 mod work;
+
+pub use talk::Speak;
 
 /// How long one recording may be.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -151,11 +155,16 @@ pub struct Dictation {
     held: Option<Option<Instant>>,
     /// Every thread that works has a sender, so that leaving can wait until none does.
     working: (Option<SyncSender<()>>, Receiver<()>),
+    /// The conversation by voice.
+    talk: talk::Talk,
+    /// In it, the last words ended with a key of the user, so they are to be sent.
+    by_press: bool,
 }
 
 impl Drop for Dictation {
     /// The recorder, whisper and the recording go with the UI.
     fn drop(&mut self) {
+        self.talk.stop();
         (self.live, self.working.0) = (None, None);
         // Nothing is ever sent: this returns when the last thread has ended.
         self.working.1.recv_timeout(LEAVING).ok();
@@ -164,15 +173,24 @@ impl Drop for Dictation {
 
 impl Dictation {
     pub fn new(home: &Path) -> Self {
-        Self::of(Engine::find(home), Places::new(home).running())
+        Self::of(
+            Engine::find(home),
+            Places::new(home).running(),
+            Speak::find(),
+        )
     }
 
-    /// With this engine, and `folder` for what lies on the disk while it works.
+    /// With this engine, and `folder` for what lies on the disk while it works. It reads nothing
+    /// aloud until [`Self::speaks_with`] names a program.
     pub fn with(engine: Engine, folder: &Path) -> Self {
-        Self::of(Ok(engine), folder)
+        Self::of(
+            Ok(engine),
+            folder,
+            Err("읽어 줄 프로그램이 없습니다".into()),
+        )
     }
 
-    fn of(engine: Result<Engine, String>, folder: &Path) -> Self {
+    fn of(engine: Result<Engine, String>, folder: &Path, speak: Result<Speak, String>) -> Self {
         let (works, ended) = sync_channel(0);
         Self {
             engine,
@@ -183,7 +201,61 @@ impl Dictation {
             limit: LIMIT,
             held: None,
             working: (Some(works), ended),
+            talk: talk::Talk::new(speak),
+            by_press: false,
         }
+    }
+
+    pub fn speaks_with(&mut self, speak: Speak) {
+        self.talk.speaks_with(speak);
+    }
+
+    /// Turns the conversation by voice on or off.
+    pub fn converse(&mut self, session: &Session) {
+        self.note = self.talk.toggle(session).err();
+        self.by_press = false;
+    }
+
+    pub fn is_conversing(&self) -> bool {
+        self.talk.on
+    }
+
+    /// Call it after each change of the session and a few times a second while
+    /// [`Self::is_reading`]. `waits` says whether an approval waits. Returns whether the line of
+    /// voice input changed.
+    pub fn follow(&mut self, session: &Session, waits: bool) -> bool {
+        let listening = self.is_recording();
+        let problem = self.talk.follow(session, waits, listening);
+        let changed = problem.is_some();
+        self.note = problem.or_else(|| self.note.take());
+        changed
+    }
+
+    pub fn is_reading(&self) -> bool {
+        self.talk.is_reading()
+    }
+
+    /// Stops reading at once, also the rest of the answer. Returns whether it was reading:
+    /// if not, nothing is changed.
+    pub fn hush(&mut self) -> bool {
+        // While it records nothing is heard, and Esc is for the recording.
+        !self.is_recording() && self.talk.is_reading() && self.talk.hush()
+    }
+
+    /// Another session is shown.
+    pub fn reset(&mut self, session: &Session) {
+        self.talk.reset(session);
+    }
+
+    /// Whether the words that [`Self::poll`] just gave are to be sent: in the conversation, the
+    /// user's own press ended them. Asked once.
+    pub fn sends_now(&mut self) -> bool {
+        std::mem::take(&mut self.by_press)
+    }
+
+    /// The words were to be sent and could not be.
+    pub fn kept_back(&mut self) {
+        self.note = Some("보내지 않았습니다. 글을 읽고 Enter로 보내세요".into());
     }
 
     /// Starts to listen, or ends and keeps what was said. Before anything was heard, and while
@@ -241,6 +313,7 @@ impl Dictation {
         self.note = None;
         self.no_model = false;
         self.held = None;
+        self.by_press = false;
     }
 
     /// Words have just come, and an Enter would send them unread.
@@ -357,6 +430,7 @@ impl Dictation {
                         return None;
                     }
                     self.held = Some(None);
+                    self.by_press = self.talk.on && !by_itself;
                     if by_itself {
                         self.note =
                             Some("받아쓰기가 저절로 끝났습니다. 글을 읽고 Enter로 보내세요".into());
@@ -389,6 +463,8 @@ impl Dictation {
                 return;
             }
         };
+        // It would hear itself.
+        self.talk.hush();
         let (stop, stops) = sync_channel(1);
         let (says, heard) = sync_channel(64);
         let (folder, limit) = (self.folder.clone(), self.limit);

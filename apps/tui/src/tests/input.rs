@@ -322,7 +322,7 @@ fn cp12_key_that_help_names_does_something_else() {
     }
     // Every command, and the rest further down.
     for entry in MENU {
-        assert!(first.contains(&format!("/{}  ", entry.names[0])), "{first}");
+        assert!(help.contains(&format!("/{}  ", entry.names[0])), "{help}");
     }
     for _ in 0..20 {
         ui.key(KeyCode::Down, NONE);
