@@ -14,20 +14,23 @@ mod pages;
 mod real;
 mod review;
 mod sessions;
+mod settings;
 mod untrusted;
 #[cfg(unix)]
 mod voice;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Duration;
 
 use piecrust_client::review::Review;
-use piecrust_client::{Ask, Changes, Command, Found, Open, SessionEntry, Update};
+use piecrust_client::{Ask, Changes, Command, Found, Open, SessionEntry, SettingsFile, Update};
 use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
 use piecrust_testkit::replay::{Links, attached, desk, entry, id};
 use piecrust_testkit::{CountingAllocator, fixtures};
 
-use crate::app::{App, Inbox, test_window};
+use crate::app::{App, Inbox, Outside, test_window};
 use crate::shared::kit::{
     Color, Env, Ime, Key, KeyEvent, Mods, PresentedOutcome, Runtime, clipboard, over,
 };
@@ -52,20 +55,46 @@ struct Ui {
     window: Runtime<App>,
     updates: SyncSender<Option<Update>>,
     links: Links,
+    /// What left the window: a notification, or the wish to come to the front.
+    outside: Rc<RefCell<Vec<String>>>,
+    /// What a click on a notification calls.
+    clicks: Box<dyn Fn(String)>,
 }
 
 impl Ui {
     /// Before anything came over the link.
     fn begin(size: (f32, f32), dark: bool, open: Option<Open>) -> Self {
+        Self::kept(size, dark, open, None)
+    }
+
+    /// With a file of the settings.
+    fn kept(
+        size: (f32, f32),
+        dark: bool,
+        open: Option<Open>,
+        settings: Option<SettingsFile>,
+    ) -> Self {
         let (updates, inbox) = sync_channel(100_000);
         let (inbox, _) = Inbox::of(updates.clone(), inbox);
         let (desk, links) = desk(open);
-        let window = test_window(inbox, desk).headless_runtime(size, Env::new(dark, 1.0));
+        let clicks = Box::new(inbox.clicks());
+        let outside = Rc::new(RefCell::new(Vec::new()));
+        let told = Rc::clone(&outside);
+        let tell = move |out: Outside<'_>| {
+            told.borrow_mut().push(match out {
+                Outside::Tell(notice, session) => format!("{session} {}", notice.words()),
+                Outside::Front => "front".to_owned(),
+            });
+        };
+        let window = test_window(inbox, desk, settings, Rc::new(tell))
+            .headless_runtime(size, Env::new(dark, 1.0));
         let mut ui = Self {
             size,
             window,
             updates,
             links,
+            outside,
+            clicks,
         };
         ui.settle();
         ui
@@ -113,11 +142,7 @@ impl Ui {
     fn changes(&mut self, diff: &str) {
         self.update(Update::Found(
             Ask::Changes,
-            Found::Changes(Ok(Changes {
-                diff: Text::new(diff),
-                cut: None,
-                hidden: Some(0),
-            })),
+            Found::Changes(Ok(fixtures::changes(diff))),
         ));
     }
 

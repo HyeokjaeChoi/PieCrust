@@ -169,6 +169,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "세션 끝내기",
         "대화에서 찾기",
         "받아쓰기",
+        "설정",
+        "진단",
         "도움말과 단축키",
         "/review",
         "/skill:release-notes",
@@ -602,7 +604,17 @@ fn to_attach(name: &str) -> PathBuf {
     std::fs::write(folder.join("shot.png"), PIXEL).unwrap();
     std::fs::write(folder.join("note.txt"), "a note").unwrap();
     std::fs::write(folder.join("server.pem"), "a key").unwrap();
+    std::fs::create_dir(folder.join("work")).unwrap();
     folder
+}
+
+/// Attached to a session whose workspace is there, beside the files of [`to_attach`].
+fn beside(folder: &std::path::Path) -> Ui {
+    let mut ui = Ui::new(USUAL);
+    let work = folder.join("work").display().to_string();
+    ui.update(attached(9, &work, Session::default()));
+    drop(ui.sent());
+    ui
 }
 
 #[expect(clippy::disallowed_methods, reason = "what the test prepared")]
@@ -625,7 +637,7 @@ fn attached_names(command: &Command) -> Vec<&str> {
 #[test]
 fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     let folder = to_attach("sent");
-    let mut ui = Ui::new(USUAL);
+    let mut ui = beside(&folder);
     ui.click("button", "파일 첨부");
     assert!(ui.window.file_dialog().is_some());
     drops(&mut ui, &[folder.join("shot.png"), folder.join("note.txt")]);
@@ -667,7 +679,7 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
 #[test]
 fn cp06_gui_secret_is_sent_without_a_second_yes() {
     let folder = to_attach("secret");
-    let mut ui = Ui::new(USUAL);
+    let mut ui = beside(&folder);
     drops(&mut ui, &[folder.join("server.pem")]);
     assert!(ui.shows("비밀로 보입니다"));
     ui.press(Key::Enter);
@@ -725,4 +737,73 @@ fn cp10_gui_broken_or_huge_picture_is_decoded() {
     if let Some(cut) = pictures.of(&header(1)) {
         assert!(cut.wait().is_err());
     }
+}
+
+/// An interlaced file is decoded whole, so eight small ones took 1.9 GB.
+#[test]
+fn cp10_gui_small_picture_takes_huge_memory_to_decode() {
+    let pictures = Pictures::new(std::sync::Arc::new(|| {}));
+    // 5000 x 5000 in a few bytes, with no pixels behind the header.
+    let cut = |interlaced, checksum: u32| {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        png.extend_from_slice(&[0, 0, 0x13, 0x88, 0, 0, 0x13, 0x88, 8, 6, 0, 0, interlaced]);
+        png.extend_from_slice(&checksum.to_be_bytes());
+        png.extend_from_slice(
+            b"\x00\x00\x00\x08IDAT\x78\x9c\x03\x00\x00\x00\x00\x01\x48\x06\x89\xd2",
+        );
+        png.extend_from_slice(b"\x00\x00\x00\x00IEND\xae\x42\x60\x82");
+        std::sync::Arc::<[u8]>::from(png)
+    };
+    let why = |png| {
+        let picture = pictures.of(&png).expect("small enough by its header");
+        picture.wait().expect_err("there are no pixels").to_string()
+    };
+    let whole = why(cut(1, 0x2a9f_b75d));
+    assert!(whole.contains("budget"), "decoded whole: {whole}");
+    // Not interlaced, it is read row by row, and so is as welcome as any screenshot.
+    let rows = why(cut(0, 0x5d98_87cb));
+    assert!(!rows.contains("budget"), "refused: {rows}");
+}
+
+/// What was picked for one workspace was judged by it.
+#[test]
+fn cp07_gui_attached_file_goes_to_another_workspace() {
+    let folder = to_attach("moved");
+    let work = folder.join("work").display().to_string();
+    let other = folder.join("other").display().to_string();
+    let hint = "워크스페이스가 바뀌어 첨부를 뺐습니다: note.txt";
+    let mut ui = beside(&folder);
+    drops(&mut ui, &[folder.join("note.txt")]);
+    ui.write("이거 봐");
+    // The same folder again, as after a link that was made anew, and after a session of another
+    // build, which shows none.
+    ui.update(attached(9, &work, Session::default()));
+    ui.update(Update::OtherBuild);
+    ui.update(attached(9, &work, Session::default()));
+    assert!(
+        ui.shows("note.txt · 6 B") && !ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    ui.update(attached(8, &other, Session::default()));
+    assert!(
+        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    drop(ui.sent());
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("이거 봐".into())]);
+
+    // Nothing was there to judge by what was picked before the first session.
+    let mut ui = Ui::begin(USUAL, false, Some(Open::Existing(id(9))));
+    drops(&mut ui, &[folder.join("note.txt")]);
+    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    ui.update(attached(9, &work, Session::default()));
+    assert!(
+        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    remove(folder);
 }

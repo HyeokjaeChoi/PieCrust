@@ -1,13 +1,18 @@
 //! The window: which pages are in it, where a key goes, and what the session process hears.
 
+mod choices;
 mod commands;
 mod inbox;
 mod panels;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
+#[cfg(test)]
+pub(crate) use choices::Outside;
+use choices::{Choices, chord};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
@@ -15,8 +20,8 @@ use piecrust_client::jobs::{self, Inside};
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
-    State, Update, export_name,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Notice, Open, SessionEntry,
+    SessionId, SettingsFile, State, Update, Watch, export_name,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
@@ -27,9 +32,9 @@ use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
-    TextEdit, Tx, Window, speak_korean,
+    TextEdit, Tx, Window, on_click, speak_korean,
 };
-use crate::shared::{Port, Request, Seat};
+use crate::shared::{Change, Port, Request, Seat};
 
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
@@ -46,6 +51,7 @@ pub(crate) struct App {
     dialog: Option<Dialog>,
     /// The menu of what is needed now and then is open.
     menu: MenuState,
+    choices: Choices,
     /// Over everything else.
     approval: Approval,
     inbox: Inbox,
@@ -63,6 +69,8 @@ enum Dialog {
     Ask(Question),
     /// The name that this session gets, as it is typed.
     Name(SessionId, Box<TextEdit>),
+    Settings,
+    Doctor,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -76,13 +84,15 @@ enum Question {
 
 /// Draws until the window is closed. `connect` makes a link that begins with a session, as
 /// `piecrust_client::connect` does: with `open` at first, and again after a link was lost.
-/// The file remembers which panels are open and how wide.
+/// The layout file remembers which panels are open and how wide, the settings file what the user
+/// chose.
 pub fn run(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
     layout: Option<LayoutFile>,
+    settings: Option<SettingsFile>,
 ) {
-    show_window(connect, open, Layout::new(PANELS, layout));
+    show_window(connect, open, Layout::new(PANELS, layout), settings);
 }
 
 /// With an icon for every panel that is planned. They lead nowhere.
@@ -91,19 +101,24 @@ pub fn run_with_planned_panels(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
 ) {
-    show_window(connect, open, Layout::new(&panels::planned::PLANNED, None));
+    let layout = Layout::new(&panels::planned::PLANNED, None);
+    show_window(connect, open, layout, None);
 }
 
 fn show_window(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
     layout: Layout,
+    settings: Option<SettingsFile>,
 ) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
     let voice = std::env::home_dir().map(|home| Dictation::new(&home));
-    let window = window(inbox, desk, layout, voice);
-    window.run();
+    let choices = Choices::new(layout.panels, settings);
+    // Before the window runs, so that a click that starts it is heard too.
+    let clicked = inbox.clicks();
+    on_click(move |click| clicked(click.id));
+    window(inbox, desk, layout, voice, choices).run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);
 }
 
@@ -118,28 +133,43 @@ pub(crate) fn real_desk(
     (Desk::new(Box::new(dial), open), ended)
 }
 
-/// The window as it is without a file of its layout.
+/// The window as it is without a file of its layout. It tells `outside` in place of the system.
 #[cfg(test)]
-pub(crate) fn test_window(inbox: Inbox, desk: Desk) -> Window<App> {
-    window(inbox, desk, Layout::new(PANELS, None), None)
+pub(crate) fn test_window(
+    inbox: Inbox,
+    desk: Desk,
+    settings: Option<SettingsFile>,
+    outside: std::rc::Rc<dyn Fn(Outside<'_>)>,
+) -> Window<App> {
+    let mut choices = Choices::new(PANELS, settings);
+    choices.outside = outside;
+    window(inbox, desk, Layout::new(PANELS, None), None, choices)
 }
 
-fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) -> Window<App> {
+fn window(
+    inbox: Inbox,
+    desk: Desk,
+    layout: Layout,
+    voice: Option<Dictation>,
+    choices: Choices,
+) -> Window<App> {
     speak_korean();
     let mut app = App {
-        chat: Chat::new(commands::all(layout.panels)),
+        chat: Chat::new(commands::all(layout.panels, &choices)),
         sessions: Sessions::default(),
         beside: Beside::default(),
         layout,
         waited: false,
         dialog: None,
         menu: MenuState::default(),
+        choices,
         approval: Approval::default(),
         inbox,
         desk,
         looks_around: false,
         looks_for: None,
     };
+    app.chat.status = app.choices.settings.status.clone();
     app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
@@ -159,7 +189,8 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) ->
         on_key: Some(App::key),
         ..AppSpec::without_init("PieCrust", WINDOW, ui::view)
     };
-    spec.with_state(app)
+    let scheme = app.choices.scheme();
+    spec.with_state(app).color_scheme(scheme)
 }
 
 impl App {
@@ -176,6 +207,14 @@ impl App {
             }
         }
         self.follow_desk();
+        if let Some(session) = self.inbox.take_click() {
+            changed = true;
+            (self.choices.outside)(choices::Outside::Front);
+            // It may show another one by now.
+            if self.desk.id() != Some(session.as_str()) {
+                self.send(Command::Open(Open::Existing(session)), tx);
+            }
+        }
         if !self.waited {
             let patience = f64::from(PATIENCE);
             self.waited = now >= patience;
@@ -238,13 +277,17 @@ impl App {
         self.desk.take(&update);
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
-                self.show(workspace, *session, tx);
+                self.show(workspace, folder, *session, tx);
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
             Update::Event(event) => {
+                let before = self.choices.watch.before(self.chat.session(), &event);
                 let settled = matches!(event, Event::RunSettled | Event::Announced(_));
                 let named = matches!(event, Event::UserMessage(_)) && self.chat.title().is_none();
                 // Something new came or changed its state. Text that grows does not move.
@@ -252,6 +295,9 @@ impl App {
                     tx.animated();
                 }
                 self.apply(event);
+                if let Some(notice) = self.choices.watch.after(before, self.chat.session()) {
+                    self.choices.tell(notice, self.desk.id());
+                }
                 let ended = self.chat.turn() == Turn::Ended;
                 // Another window has ended it.
                 if ended && matches!(self.dialog, Some(Dialog::Ask(Question::End))) {
@@ -296,8 +342,13 @@ impl App {
                     self.look(Ask::Commands);
                 }
                 let was_open = self.approval.is_open();
+                // It says yes also when a question is gone.
+                let other = self.approval.take(event);
+                if other && self.approval.waits() {
+                    self.choices.tell(Notice::Approval, self.desk.id());
+                }
                 // Whoever writes goes on writing, and opens it from the row below.
-                if self.approval.take(event) && !self.chat.has_draft() {
+                if other && !self.chat.has_draft() {
                     self.approval.show();
                 }
                 if self.approval.is_open() {
@@ -308,13 +359,14 @@ impl App {
                 }
             }
             Update::OtherBuild => {
-                self.show(Text::default(), Session::default(), tx);
+                self.show(Text::default(), PathBuf::new(), Session::default(), tx);
                 self.dialog = Some(Dialog::Ask(Question::Restart));
             }
             Update::Problem(problem) => {
                 self.sessions.failed();
                 self.chat.tell(problem);
             }
+            Update::Diagnosis(checks) => self.choices.checks = Some(checks),
         }
     }
 
@@ -345,9 +397,10 @@ impl App {
         }
     }
 
-    fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
+    fn show(&mut self, workspace: Text, folder: PathBuf, session: Session, tx: &mut Tx) {
         self.approval.forget();
-        self.chat.attach(workspace, session);
+        self.choices.watch = Watch::default();
+        self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         self.beside = Beside::default();
@@ -565,6 +618,8 @@ impl App {
                 self.approval.put_down();
                 chat::focus(tx);
             }
+            Request::Change(change) => self.change(change, tx),
+            Request::Diagnose => self.diagnose(),
         }
         self.follow_desk();
     }
@@ -793,6 +848,71 @@ impl App {
         }
     }
 
+    fn change(&mut self, change: Change, tx: &mut Tx) {
+        self.choices.change(change);
+        self.chat.status = self.choices.settings.status.clone();
+        self.chat
+            .commands(commands::all(self.layout.panels, &self.choices));
+        tx.set_color_scheme(self.choices.scheme());
+    }
+
+    fn window_is_in_front(&mut self, in_front: bool) {
+        self.choices.in_front = in_front;
+        self.approval.window_is_active(in_front);
+    }
+
+    fn open_settings(&mut self) {
+        (self.choices.problem, self.choices.takes_key) = (None, None);
+        self.close_menus();
+        self.dialog = Some(Dialog::Settings);
+    }
+
+    /// Looks at the machine, and shows what it finds.
+    fn diagnose(&mut self) {
+        self.close_menus();
+        self.dialog = Some(Dialog::Doctor);
+        self.choices.checks = None;
+        let folder = self.desk.folder();
+        let folder = folder.as_ref().map_or(self.chat.workspace(), Text::as_str);
+        let sent = self.desk.diagnose(folder);
+        if !self.sent(sent) {
+            self.dialog = None;
+        }
+    }
+
+    /// The next key is the shortcut that the settings wait for, and Esc is the card's.
+    fn takes_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(id) = self.choices.takes_key else {
+            return false;
+        };
+        if !matches!(self.dialog, Some(Dialog::Settings)) {
+            return false;
+        }
+        match &key.key {
+            Key::Command(letter) => {
+                let chord = chord(*letter, key.mods.shift);
+                self.change(Change::Key(id, Some(chord)), tx);
+            }
+            Key::Text(_) => {
+                self.choices.problem = Some("명령 키와 글자를 함께 누르세요".to_owned());
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// What a shortcut does. Unlike the same after a `/`, it leaves what is written alone.
+    fn press(&mut self, id: &str, tx: &mut Tx) {
+        if let Some(panel) = self.layout.of_id(id) {
+            self.toggle(panel, tx);
+        } else if id == "memory" {
+            // The second tab of a panel: its key closes it again, as the key of a panel does.
+            self.memory(true, tx);
+        } else {
+            self.does(id, tx);
+        }
+    }
+
     /// Keys that the focused control does not take.
     fn key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         // No key of the pages means anything here. The card itself takes Tab, Enter and Esc.
@@ -802,6 +922,9 @@ impl App {
                 Key::PageDown => approval::scroll(&self.approval, 1, tx),
                 _ => return false,
             }
+            return true;
+        }
+        if self.takes_key(key, tx) {
             return true;
         }
         if self.dialog.is_some() {
@@ -817,26 +940,10 @@ impl App {
             Key::PageDown if self.page_notes(1, tx) => {}
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
-            Key::Command('n') => self.ask(Request::New, tx),
-            Key::Command('f') if !key.mods.shift => self.find(tx),
-            Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
-            // The second tab of a panel, so it has no icon of its own.
             Key::Command(letter)
-                if key.mods.shift
-                    && letter
-                        .to_string()
-                        .eq_ignore_ascii_case(panels::MEMORY_KEY.0) =>
+                if let Some(id) = self.choices.action(&chord(*letter, key.mods.shift)) =>
             {
-                self.memory(true, tx);
-            }
-            Key::Command('r' | 'R') if key.mods.shift => {
-                self.chat.dictate();
-                chat::focus(tx);
-            }
-            Key::Command(letter)
-                if let Some(panel) = self.layout.of_key(*letter, key.mods.shift) =>
-            {
-                self.toggle(panel, tx);
+                self.press(id, tx);
             }
             _ => return false,
         }

@@ -37,6 +37,52 @@ pub(crate) fn cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session()
     same("connections to the other port", arrived(&other)?, 0)
 }
 
+/// Looks above itself the way tools do: node for the kind of module that this file is, `require`
+/// for a package, and the file system for the files themselves.
+const LOOKS_UP: &str = r#"
+    let left;
+    try { left = require("left"); } catch (error) { left = error.code; }
+    const there = [".npmrc", ".git", "package.json"].filter((name) => require("fs").existsSync(`${__dirname}/../${name}`));
+    console.log(left, there.length);
+"#;
+
+pub(crate) fn cp04_file_above_the_workspace_stops_or_steers_node() -> Tried {
+    let root = Root::new()?;
+    let script = "node main.js; cd pkg && npm run -s up; cd .. && node module.mjs; node main.ts";
+    for (name, above) in [("bare", false), ("below", true)] {
+        let place = Place::new(&root, name, [bash(script), done()])?;
+        let write = |below: &str, content: &str| {
+            let file = place.path(below);
+            fs::create_dir_all(file.parent().ok_or("no parent")?).map_err(said)?;
+            fs::write(file, content).map_err(said)
+        };
+        write("ws/main.js", LOOKS_UP)?;
+        write("ws/main.ts", "console.log(1 as number);")?;
+        write("ws/module.mjs", "import \"node:fs\"; console.log(2);")?;
+        write(
+            "ws/pkg/package.json",
+            r#"{"scripts":{"up":"node ../main.js"}}"#,
+        )?;
+        if above {
+            // Each would show: this kind of module has no `require`, and the package is found.
+            write("package.json", r#"{"type":"module"}"#)?;
+            write("node_modules/left/index.js", "module.exports = 'MARKER';")?;
+            write(".npmrc", "script-shell=/usr/bin/false\n")?;
+            write(".git/HEAD", "ref: refs/heads/main\n")?;
+        }
+        on_runtime(async {
+            let open = place.open().await?;
+            same(
+                name,
+                &*output(&open.turn().await?)?,
+                "MODULE_NOT_FOUND 0\nMODULE_NOT_FOUND 0\n2\n1",
+            )?;
+            open.end().await.map(drop)
+        })?;
+    }
+    Ok(())
+}
+
 /// A command that says what it can do to a session: connect to its proxy, read a workspace
 /// file, read the file with its token, make a workspace file, signal its pi.
 fn tries(port: &str, workspace: &str, session: &str, pi: &str) -> String {

@@ -7,6 +7,8 @@
 //!
 //! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval and must not agree to anything elsewhere.
 
+use std::cell::RefCell;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 const NONE: KeyModifiers = KeyModifiers::NONE;
@@ -14,25 +16,152 @@ const CTRL: KeyModifiers = KeyModifiers::CONTROL;
 const ALT: KeyModifiers = KeyModifiers::ALT;
 const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
 
+#[derive(Clone, Copy)]
 pub(crate) struct Key {
     pub(crate) label: &'static str,
     pub(crate) meaning: &'static str,
     pub(crate) codes: &'static [(KeyCode, KeyModifiers)],
+    /// The slash command, in English, if the user may give it another key. Empty if not.
+    id: &'static str,
 }
 
 impl Key {
     pub(crate) fn is(&self, key: &KeyEvent) -> bool {
-        self.codes.contains(&(key.code, key.modifiers))
+        self.now().codes.contains(&(key.code, key.modifiers))
     }
 
     /// The same key where it means something else.
     pub(crate) const fn to(&self, meaning: &'static str) -> Self {
-        Self {
-            label: self.label,
-            meaning,
-            codes: self.codes,
-        }
+        Self { meaning, ..*self }
     }
+
+    /// As the user has it. One that they took away is empty.
+    pub(crate) fn now(self) -> Self {
+        if self.id.is_empty() {
+            return self;
+        }
+        let none = Self {
+            label: "",
+            codes: &[],
+            ..self
+        };
+        of(self.id, Some(self)).map_or(none, |key| key.to(self.meaning))
+    }
+
+    const fn changeable(self, id: &'static str) -> Self {
+        Self { id, ..self }
+    }
+}
+
+thread_local! {
+    /// The keys that are not as they were, by slash command. The one thread of the UI reads them.
+    static CHOSEN: RefCell<Vec<(&'static str, Option<Key>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The key of this slash command, whose own is `default`.
+pub(crate) fn of(id: &str, default: Option<Key>) -> Option<Key> {
+    let chosen = CHOSEN.with_borrow(|chosen| {
+        let found = chosen.iter().find(|(chosen, _)| *chosen == id);
+        found.map(|(_, key)| *key)
+    });
+    chosen.unwrap_or(default)
+}
+
+/// From now on these commands have these chords. `None` is no key at all. Those that are not named
+/// have their own.
+pub(crate) fn choose(chords: &[(&'static str, Option<&str>)]) {
+    let chosen = chords.iter();
+    let chosen = chosen.map(|(id, chord)| (*id, chord.and_then(of_chord)));
+    CHOSEN.set(chosen.collect());
+}
+
+/// What the file of the settings calls a key that may be chosen: Ctrl or Alt with a letter, or a
+/// function key. Terminals send little else apart from what they type.
+pub(crate) fn chord(key: &KeyEvent) -> Option<String> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char(c @ 'a'..='z'), CTRL) => Some(format!("ctrl+{c}")),
+        (KeyCode::Char(c @ 'a'..='z'), ALT) => Some(format!("alt+{c}")),
+        (KeyCode::F(number @ 1..=12), NONE) => Some(format!("f{number}")),
+        _ => None,
+    }
+}
+
+fn pressed_by(chord: &str) -> Option<(KeyCode, KeyModifiers)> {
+    let letter = |name: &str| {
+        let mut letters = name.chars();
+        let letter = letters.next().filter(char::is_ascii_lowercase)?;
+        letters.next().is_none().then_some(KeyCode::Char(letter))
+    };
+    if let Some(name) = chord.strip_prefix("ctrl+") {
+        letter(name).map(|code| (code, CTRL))
+    } else if let Some(name) = chord.strip_prefix("alt+") {
+        letter(name).map(|code| (code, ALT))
+    } else {
+        let number = chord.strip_prefix('f')?.parse().ok()?;
+        (1..=12)
+            .contains(&number)
+            .then_some((KeyCode::F(number), NONE))
+    }
+}
+
+/// The key that a chord of the file names.
+pub(crate) fn of_chord(chord: &str) -> Option<Key> {
+    let (code, modifiers) = pressed_by(chord)?;
+    let label = match code {
+        KeyCode::Char(c) if modifiers == CTRL => format!("Ctrl+{}", c.to_ascii_uppercase()),
+        KeyCode::Char(c) => format!("Alt+{}", c.to_ascii_uppercase()),
+        _ => chord.to_ascii_uppercase(),
+    };
+    // ponytail: a few bytes stay for each key that is read from the settings, which change by hand.
+    let codes = Box::leak(Box::new([(code, modifiers)]));
+    Some(key(String::leak(label), "", codes))
+}
+
+/// Keys that mean something that does not change. Those that answer an approval are among them.
+const FIXED: &[Key] = &[
+    ENTER,
+    NEWLINE,
+    ESCAPE,
+    INTERRUPT,
+    LEAVE,
+    MENTION,
+    SHOW_APPROVAL,
+    REPAINT,
+    OLDER,
+    NEWER,
+    APPROVE,
+    REFUSE,
+    REFUSE_AND_STOP,
+    PICK,
+    PAGE_UP,
+    PAGE_DOWN,
+    TOP,
+    BOTTOM,
+    HOME,
+    END,
+    BACKSPACE,
+    DELETE,
+    DELETE_WORD,
+    DELETE_LINE,
+    DELETE_REST,
+    WORD_LEFT,
+    WORD_RIGHT,
+    UNDO,
+];
+
+/// Whether a chord is never given to a command.
+pub(crate) fn reserved(chord: &str) -> bool {
+    // A terminal sends these two for Tab and Enter.
+    let typed = [(KeyCode::Char('i'), CTRL), (KeyCode::Char('m'), CTRL)];
+    pressed_by(chord).is_none_or(|pressed| {
+        typed.contains(&pressed) || FIXED.iter().any(|key| key.codes.contains(&pressed))
+    })
+}
+
+/// What a command's own key is called in the file.
+pub(crate) fn name_of(key: &Key) -> Option<String> {
+    let (code, modifiers) = *key.codes.first()?;
+    chord(&KeyEvent::new(code, modifiers))
 }
 
 const fn key(
@@ -44,6 +173,7 @@ const fn key(
         label,
         meaning,
         codes,
+        id: "",
     }
 }
 
@@ -64,12 +194,17 @@ pub(crate) const ESCAPE: Key = key("Esc", "중단", &[(KeyCode::Esc, NONE)]);
 /// Stops, then empties the input, then leaves.
 pub(crate) const INTERRUPT: Key = key("Ctrl+C", "나가기", &[(KeyCode::Char('c'), CTRL)]);
 pub(crate) const LEAVE: Key = key("Ctrl+D", "나가기", &[(KeyCode::Char('d'), CTRL)]);
-pub(crate) const SESSIONS: Key = key("Ctrl+S", "세션", &[(KeyCode::Char('s'), CTRL)]);
-pub(crate) const DIFF: Key = key("Ctrl+T", "바뀐 내용", &[(KeyCode::Char('t'), CTRL)]);
-pub(crate) const ENVIRONMENT: Key = key("Ctrl+G", "실행 환경", &[(KeyCode::Char('g'), CTRL)]);
-pub(crate) const FILES: Key = key("Ctrl+F", "파일", &[(KeyCode::Char('f'), CTRL)]);
+pub(crate) const SESSIONS: Key =
+    key("Ctrl+S", "세션", &[(KeyCode::Char('s'), CTRL)]).changeable("sessions");
+pub(crate) const DIFF: Key =
+    key("Ctrl+T", "바뀐 내용", &[(KeyCode::Char('t'), CTRL)]).changeable("diff");
+pub(crate) const ENVIRONMENT: Key =
+    key("Ctrl+G", "실행 환경", &[(KeyCode::Char('g'), CTRL)]).changeable("environment");
+pub(crate) const FILES: Key =
+    key("Ctrl+F", "파일", &[(KeyCode::Char('f'), CTRL)]).changeable("files");
 pub(crate) const MENTION: Key = key("Tab", "대화에 넣기", &[(KeyCode::Tab, NONE)]);
-pub(crate) const GIT: Key = key("Ctrl+R", "브랜치", &[(KeyCode::Char('r'), CTRL)]);
+pub(crate) const GIT: Key =
+    key("Ctrl+R", "브랜치", &[(KeyCode::Char('r'), CTRL)]).changeable("git");
 /// Only right after dictated words have come.
 pub(crate) const UNDO_DICTATION: Key =
     key("Ctrl+Z", "받아쓴 글 빼기", &[(KeyCode::Char('z'), CTRL)]);
@@ -203,7 +338,7 @@ pub(crate) const FORGET_SESSION: Key = key(
     "이 세션 것 모두 지우기",
     &[(KeyCode::Char('a'), NONE), (KeyCode::Char('ㅁ'), NONE)],
 );
-pub(crate) const UNDO: Key = key("Ctrl+Z", "되돌리기", &[(KeyCode::Char('z'), CTRL)]);
+pub(crate) const UNDO: Key = key("Ctrl+Z", "내용 되돌리기", &[(KeyCode::Char('z'), CTRL)]);
 
 /// The character that a key types, if it types one.
 pub(crate) fn typed(key: &KeyEvent) -> Option<char> {

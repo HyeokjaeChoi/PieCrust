@@ -28,7 +28,6 @@ use crate::pages::diff::Diff;
 use crate::pages::memory;
 use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
-pub(super) use guidance::MEMORY_KEY;
 
 /// Left says which conversation, right what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -230,15 +229,6 @@ impl Layout {
 
     pub(super) fn of_id(&self, id: &str) -> Option<&'static Panel> {
         self.panels.iter().find(|panel| panel.id == id)
-    }
-
-    /// The panel with this shortcut.
-    pub(super) fn of_key(&self, letter: char, shift: bool) -> Option<&'static Panel> {
-        let mut letters = [0; 4];
-        let letter = &*letter.to_ascii_uppercase().encode_utf8(&mut letters);
-        self.panels
-            .iter()
-            .find(|panel| panel.key == (letter, shift))
     }
 
     /// The panel that the one icon of the right side opens in a narrow window.

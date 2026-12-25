@@ -12,9 +12,6 @@ use crate::pages::memory;
 use crate::shared::kit::{BOOK, Tx, col};
 use crate::shared::{Port, Request};
 
-/// What is pressed with the command key for the notes.
-pub(in crate::app) const MEMORY_KEY: (&str, bool) = ("M", true);
-
 pub(super) const PANEL: Panel = Panel {
     id: "instructions",
     side: Side::Right,

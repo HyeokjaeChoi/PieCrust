@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
@@ -258,37 +258,24 @@ impl Session {
         let mut brings = Brings::default();
         let closes = |path: &str| commit_touches_closed(path, &self.denied);
         for (added, path) in changes(from, id)? {
-            if closes(&path) {
-                brings.closed.push(path.clone());
-            } else if added && self.stands_in_the_way(&path) {
-                brings.over.push(path.clone());
+            let shown = path.display().to_string();
+            if closes(&shown) {
+                brings.closed.push(shown.clone());
+            } else if added && stands_in_the_way(&self.workspace, &path) {
+                brings.over.push(shown.clone());
             }
-            brings.files.push(path);
+            brings.files.push(shown);
         }
         // New files that git did not know. They never take the place of another one.
         let new = format!("{id}^3");
         if stash && !line(&["rev-parse", "--verify", "--quiet", &new])?.is_empty() {
             for (_, path) in changes(self.no_files(), &new)? {
-                brings.closed.extend(closes(&path).then(|| path.clone()));
-                brings.files.push(path);
+                let shown = path.display().to_string();
+                brings.closed.extend(closes(&shown).then(|| shown.clone()));
+                brings.files.push(shown);
             }
         }
         Ok(brings)
-    }
-
-    /// Whether git has to remove something in the workspace to put a file there.
-    fn stands_in_the_way(&self, path: &str) -> bool {
-        let mut place = self.workspace.clone();
-        let mut names = path.split('/').peekable();
-        while let Some(name) = names.next() {
-            place.push(name);
-            match place.symlink_metadata() {
-                Ok(found) if found.is_dir() && names.peek().is_some() => {}
-                Ok(_) => return true,
-                Err(_) => return false,
-            }
-        }
-        false
     }
 
     /// The commits of this session that are in the user's repository, the newest first, and
@@ -532,12 +519,27 @@ fn logged(raw: &[u8]) -> Vec<Logged> {
     found
 }
 
+/// Whether git has to remove something in the workspace to put a file there.
+fn stands_in_the_way(workspace: &Path, path: &Path) -> bool {
+    let mut place = workspace.to_owned();
+    let mut names = path.iter().peekable();
+    while let Some(name) = names.next() {
+        place.push(name);
+        match place.symlink_metadata() {
+            Ok(found) if found.is_dir() && names.peek().is_some() => {}
+            Ok(_) => return true,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// Reads what `git diff-tree --raw -z` writes: every path, and whether it was not there before.
-fn changed(raw: &[u8]) -> Vec<(bool, String)> {
+fn changed(raw: &[u8]) -> Vec<(bool, PathBuf)> {
     let mut found = Vec::new();
     let mut fields = raw.split(|byte| *byte == 0);
     while let (Some(field), Some(path)) = (fields.next(), fields.next()) {
-        let path = Path::new(OsStr::from_bytes(path)).display().to_string();
+        let path = PathBuf::from(OsStr::from_bytes(path));
         found.push((field.ends_with(b" A"), path));
     }
     found
@@ -644,7 +646,7 @@ mod tests {
         let expected = [(true, ".env"), (false, " A"), (false, ":x A")];
         assert_eq!(
             changed(raw),
-            expected.map(|(new, path)| (new, path.to_owned()))
+            expected.map(|(new, path)| (new, PathBuf::from(path)))
         );
         assert_eq!(changed(b""), []);
         let brings = |closed: usize, over: usize| {
@@ -663,6 +665,24 @@ mod tests {
             "{both}"
         );
         assert!(!brings(0, 5).unwrap().contains("외"));
+    }
+
+    /// A name that is no text shows with a sign in it that another name can have.
+    #[test]
+    fn cp12_file_in_the_way_is_looked_for_by_the_name_that_shows() {
+        let folder = std::env::temp_dir().join(format!("pc-in-the-way-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let changed = changed(b":000000 100644 0 1 A\0\xff\0");
+        let [(true, path)] = &changed[..] else {
+            panic!("{changed:?}");
+        };
+        std::fs::write(folder.join("\u{fffd}"), "").unwrap();
+        assert!(!stands_in_the_way(&folder, path));
+        // macOS has no such names.
+        let there = std::fs::write(folder.join(path), "").is_ok();
+        assert_eq!(stands_in_the_way(&folder, path), there);
+        assert_eq!(there, cfg!(target_os = "linux"));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

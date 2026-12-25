@@ -64,13 +64,18 @@ pub fn inside() -> ExitCode {
                 .unwrap_or(Ok(complain(USAGE)))
                 .unwrap_or(ExitCode::FAILURE)
         }
-        [mode] if *mode == "put" => writer::write().unwrap_or(ExitCode::FAILURE),
+        [mode, denied @ ..] if *mode == "put" => {
+            let denied = denied.iter().map(|path| path.to_str().map(str::to_owned));
+            let denied: Option<Vec<String>> = denied.collect();
+            let done = denied.and_then(|denied| writer::write(&denied));
+            done.unwrap_or(ExitCode::FAILURE)
+        }
         _ => complain(USAGE),
     }
 }
 
 const USAGE: &str = "usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports> | \
-                     read folders <path>... | read file <path> | read whole <path> | put | \
+                     read folders <path>... | read file <path> | read whole <path> | put <denied>... | \
                      host <lifeline> <program> <name> <argument>...";
 
 fn complain(message: &str) -> ExitCode {
