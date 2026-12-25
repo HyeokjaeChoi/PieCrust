@@ -268,11 +268,11 @@ fn run(arguments: &[&str]) -> Tried {
     let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
-        failed.extend(
-            test()
-                .err()
-                .map(|error| format!("{name} failed: {error}\n")),
-        );
+        let done = test();
+        // A log that names no test is no evidence that one has run.
+        let word = if done.is_ok() { "ok" } else { "FAILED" };
+        writeln!(io::stdout(), "test {name} ... {word}").map_err(fixture::said)?;
+        failed.extend(done.err().map(|error| format!("{name} failed: {error}\n")));
     }
     let all = failed.concat();
     if all.is_empty() { Ok(()) } else { Err(all) }
