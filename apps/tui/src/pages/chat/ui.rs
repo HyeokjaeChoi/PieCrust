@@ -39,7 +39,12 @@ pub(crate) struct About<'a> {
 impl Chat {
     pub(crate) fn hints(&self, session: &Session) -> Vec<Key> {
         if self.voice.as_ref().is_some_and(Dictation::is_recording) {
-            return vec![keys::ENTER.to("받아쓰기 끝내기"), keys::ESCAPE.to("버리기")];
+            let ends = if self.is_conversing() {
+                "보내기"
+            } else {
+                "받아쓰기 끝내기"
+            };
+            return vec![keys::ENTER.to(ends), keys::ESCAPE.to("버리기")];
         }
         if self.find.is_some() {
             return vec![
@@ -82,6 +87,8 @@ impl Chat {
             ]);
         } else if self.has_draft() {
             hints.extend([keys::ENTER, keys::NEWLINE]);
+        } else if self.is_conversing() && session.question().is_none() {
+            hints.push(keys::ENTER.to("말하기"));
         }
         hints.extend([keys::DIFF, keys::SESSIONS, keys::PICK, keys::PAGE_UP]);
         if !self.has_draft() {

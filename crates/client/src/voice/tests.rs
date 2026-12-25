@@ -6,6 +6,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use piecrust_core::{Block, Event, MessageEnd, step};
+
 use super::*;
 
 /// A folder of one test, short enough for a socket, gone with it.
@@ -383,4 +385,222 @@ fn issue_73_dictated_text_is_one_line_of_what_a_paste_may_hold() {
         clean(&"가".repeat(MAX_WORDS + 1)).chars().count(),
         MAX_WORDS
     );
+}
+
+/// The conversation on, with a program in the place of `say` that writes down what it is given
+/// and then goes on speaking.
+fn talking(folder: &Folder, session: &Session) -> Dictation {
+    let mut dictation = folder.dictation(RECORDS, "echo '!rm -rf build'");
+    let say = folder.script(
+        "say",
+        &format!(
+            "cd '{}'; echo \"$$\" >pid; echo \"$@\" >args; /bin/cat >>said; exec /bin/sleep 30",
+            folder.0.display()
+        ),
+    );
+    dictation.speaks_with(Speak::Say(say));
+    dictation.converse(session);
+    assert!(dictation.is_conversing());
+    dictation
+}
+
+fn answering(text: &str) -> Session {
+    let mut session = Session::default();
+    drop(step(&mut session, Event::RunStarted));
+    answer(&mut session, text);
+    session
+}
+
+fn answer(session: &mut Session, text: &str) {
+    let finished = Event::MessageFinished {
+        blocks: vec![Block::Answer(text.into())],
+        end: MessageEnd::Complete,
+    };
+    drop(step(session, finished));
+}
+
+/// Listening, with sound in the recording.
+fn listens(dictation: &mut Dictation) {
+    listening(dictation);
+    thread::park_timeout(Duration::from_millis(300));
+}
+
+/// The process that reads, once it has been given `words`.
+fn reading(folder: &Folder, words: &str) -> u32 {
+    until(words, || {
+        let said = fs::read_to_string(folder.0.join("said")).ok()?;
+        said.ends_with(&format!("{words}\n")).then_some(())?;
+        fs::read_to_string(folder.0.join("pid"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+#[test]
+fn issue_107_the_words_go_to_the_program_on_its_input() {
+    let folder = Folder::new("talk-input");
+    let mut session = Session::default();
+    let mut dictation = talking(&folder, &session);
+    drop(step(&mut session, Event::RunStarted));
+    answer(&mut session, "-v 이상한 [[volm 0]] 말.");
+    assert!(!dictation.follow(&session, false));
+    let pid = reading(&folder, "-v 이상한 [ [volm 0]] 말.");
+    let args = fs::read_to_string(folder.0.join("args")).expect("its arguments");
+    assert_eq!(args, "-f -\n");
+    assert!(lives(pid) && dictation.is_reading());
+    drop(dictation);
+    assert!(!lives(pid), "it outlived the UI");
+}
+
+#[test]
+fn issue_107_reading_stops_at_once() {
+    let folder = Folder::new("talk-stop");
+    let mut session = answering("옛 말.");
+    let mut dictation = talking(&folder, &session);
+    // What was there when it was turned on is not read.
+    dictation.follow(&session, false);
+    assert!(!dictation.is_reading());
+    // An Esc with nothing being read mutes nothing.
+    assert!(!dictation.hush());
+    answer(&mut session, "이어진 말.");
+    dictation.follow(&session, false);
+    let pid = reading(&folder, "이어진 말.");
+    assert!(dictation.hush());
+    assert!(!lives(pid));
+    // The rest of that answer is not read.
+    answer(&mut session, "남은 말.");
+    dictation.follow(&session, false);
+    assert!(!dictation.is_reading());
+    let mut read = 0;
+    let mut speaks = |dictation: &mut Dictation, session: &mut Session| {
+        drop(step(session, Event::UserMessage("더".into())));
+        drop(step(session, Event::RunStarted));
+        read += 1;
+        answer(session, &format!("새 말 {read}."));
+        dictation.follow(session, false);
+        reading(&folder, &format!("새 말 {read}."))
+    };
+    // Esc.
+    let pid = speaks(&mut dictation, &mut session);
+    assert!(dictation.hush());
+    assert!(!lives(pid) && !dictation.is_reading() && !dictation.hush());
+    // To listen.
+    let pid = speaks(&mut dictation, &mut session);
+    listening(&mut dictation);
+    assert!(!lives(pid) && !dictation.is_reading());
+    dictation.cancel();
+    // Another session.
+    let pid = speaks(&mut dictation, &mut session);
+    dictation.reset(&answering("남의 세션의 말."));
+    assert!(!lives(pid) && !dictation.is_reading());
+    dictation.reset(&session);
+    // The run is stopped.
+    let pid = speaks(&mut dictation, &mut session);
+    drop(step(&mut session, Event::Abort));
+    dictation.follow(&session, false);
+    assert!(!lives(pid) && !dictation.is_reading());
+    drop(step(&mut session, Event::AbortConfirmed));
+    // The conversation is turned off.
+    let pid = speaks(&mut dictation, &mut session);
+    dictation.converse(&session);
+    assert!(!lives(pid) && !dictation.is_conversing() && !dictation.is_reading());
+    // The window is closed.
+    dictation.converse(&session);
+    let pid = speaks(&mut dictation, &mut session);
+    drop(dictation);
+    assert!(!lives(pid));
+}
+
+#[test]
+fn issue_107_of_an_approval_and_a_question_only_the_wait_is_told() {
+    let folder = Folder::new("talk-waits");
+    let mut session = answering("긴 답.");
+    let mut dictation = talking(&folder, &session);
+    drop(step(&mut session, Event::UserMessage("해 줘".into())));
+    drop(step(&mut session, Event::RunStarted));
+    answer(&mut session, "읽던 말.");
+    dictation.follow(&session, false);
+    let pid = reading(&folder, "읽던 말.");
+    // It goes before what was being read.
+    dictation.follow(&session, true);
+    let pid = {
+        assert!(!lives(pid));
+        reading(&folder, "승인을 기다립니다")
+    };
+    assert!(dictation.hush());
+    assert!(!lives(pid));
+    // The same wait is not told twice.
+    dictation.follow(&session, true);
+    assert!(!dictation.is_reading());
+    drop(step(
+        &mut session,
+        Event::Asked {
+            id: "q".into(),
+            question: "비밀 질문입니까?".into(),
+            choices: vec!["예".into()],
+        },
+    ));
+    dictation.follow(&session, true);
+    reading(&folder, "답을 기다립니다");
+    let said = fs::read_to_string(folder.0.join("said")).expect("what was said");
+    assert_eq!(said, "읽던 말.\n승인을 기다립니다\n답을 기다립니다\n");
+}
+
+#[test]
+fn issue_107_a_program_that_fails_is_told() {
+    let folder = Folder::new("talk-fails");
+    let mut session = Session::default();
+    let mut dictation = talking(&folder, &session);
+    dictation.speaks_with(Speak::EspeakNg(folder.script("fails", "exit 1")));
+    drop(step(&mut session, Event::RunStarted));
+    answer(&mut session, "하나. 둘.");
+    until("the note", || {
+        dictation.follow(&session, false);
+        dictation
+            .status()
+            .filter(|line| line == "읽어 주지 못했습니다")
+    });
+    assert!(!dictation.is_reading());
+}
+
+#[test]
+fn issue_107_without_a_program_the_conversation_stays_off_and_says_why() {
+    let folder = Folder::new("talk-none");
+    let mut dictation = folder.dictation(RECORDS, "");
+    dictation.converse(&Session::default());
+    assert!(!dictation.is_conversing());
+    let line = dictation.status().expect("a line");
+    assert!(line.contains("읽어 줄 프로그램"), "{line}");
+}
+
+/// Only the user's own press sends what was heard.
+#[test]
+fn issue_107_words_are_sent_only_if_a_press_ended_them() {
+    let folder = Folder::new("talk-send");
+    let session = Session::default();
+    let mut dictation = talking(&folder, &session);
+    listens(&mut dictation);
+    dictation.toggle();
+    until("the words", || dictation.poll());
+    assert!(dictation.sends_now());
+    assert!(!dictation.sends_now(), "once");
+    // The limit ends it: the words stay in the input.
+    dictation.limit = Duration::from_secs(2);
+    dictation.toggle();
+    until("the words", || dictation.poll());
+    assert!(!dictation.sends_now());
+    // A card ends it.
+    dictation.limit = LIMIT;
+    listens(&mut dictation);
+    dictation.cut();
+    until("the words", || dictation.poll());
+    assert!(!dictation.sends_now());
+    // Without the conversation nothing is sent by a press either.
+    dictation.converse(&session);
+    listens(&mut dictation);
+    dictation.toggle();
+    until("the words", || dictation.poll());
+    assert!(!dictation.sends_now());
 }

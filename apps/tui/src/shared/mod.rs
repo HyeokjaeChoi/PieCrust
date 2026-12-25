@@ -27,6 +27,8 @@ pub(crate) enum Place {
     Doctor,
     /// Voice input, on or off.
     Dictate,
+    /// The conversation by voice, on or off.
+    Talk,
     /// The path for the export of the open session.
     Export,
     /// The path of a file of another tool.
