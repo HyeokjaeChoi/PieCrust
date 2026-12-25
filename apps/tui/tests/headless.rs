@@ -284,6 +284,38 @@ fn cp26_headless_run_believes_a_pi_that_says_too_little() -> Tried {
     Ok(())
 }
 
+/// A command that asks Fable 5.2 and does not go through pi.
+fn past_pi(before: &str, max_tokens: u32, after: &str) -> Reply {
+    let command = format!(
+        r#"value() {{ sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }}
+{before}
+curl -sSN --noproxy '*' -H "x-api-key: $(value apiKey)" -H 'anthropic-version: 2023-06-01' \
+    -H 'content-type: application/json' "$(value baseUrl)/v1/messages?beta=true" --data-binary \
+    '{{"model":"claude-fable-5-2","max_tokens":{max_tokens},"stream":true,"messages":[{{"role":"user","content":[{{"type":"text","text":"hi"}}]}}]}}' {after}"#
+    );
+    let input = serde_json::json!({ "command": command }).to_string();
+    Reply::Message(vec![Block::tool("bash", input)])
+}
+
+/// What asks past pi holds 34 cents of the 40 and never ends, so pi waits for the rest in vain.
+#[test]
+fn cp26_headless_run_that_waited_in_vain_does_not_name_the_limit() -> Tried {
+    let aside = "-o answer >/dev/null 2>&1 &\nuntil [ -s answer ]; do sleep 0.1; done";
+    let hangs = Reply::Hang(vec![Block::Text("a")]);
+    let home = RealHome::new([past_pi("", 8_192, aside), hangs])?;
+    let Some(home) = home else { return Ok(()) };
+    let (code, out, err) = run(&home, &["-p", "x", "--max-cost", "0.4", "--json"])?;
+    assert_eq!(code, 4, "{out}{err}");
+    let all = events(&out);
+    let end = all.last().unwrap();
+    assert_eq!(end["status"], "limit");
+    let said =
+        |event: &&Value| event["type"] == "notice" && event.to_string().contains("지금 도는 요청");
+    assert_eq!(all.iter().filter(said).count(), 1, "{out}");
+    assert_eq!(home.model.requests().len(), 2);
+    Ok(())
+}
+
 /// pi with this in front says once that it uses another model, when the file `forge` is there.
 const FORGES: &str = r#"import { existsSync, writeFileSync } from "node:fs";
 // pi puts another one in its place.
@@ -299,14 +331,9 @@ if (process.argv.includes("rpc")) setInterval(() => {
 
 #[test]
 fn cp26_model_that_only_pi_names_counts_as_chosen() -> Tried {
-    const ASKS: &str = r#"value() { sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }
-touch forge; until [ -e forged ]; do sleep 0.1; done; sleep 0.3
-curl -sS --noproxy '*' -H "x-api-key: $(value apiKey)" -H 'anthropic-version: 2023-06-01' \
-    -H 'content-type: application/json' "$(value baseUrl)/v1/messages?beta=true" --data-binary \
-    '{"model":"claude-fable-5-2","max_tokens":1,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}'"#;
     let asks = || {
-        let input = serde_json::json!({ "command": ASKS }).to_string();
-        Reply::Message(vec![Block::tool("bash", input)])
+        let before = "touch forge; until [ -e forged ]; do sleep 0.1; done; sleep 0.3";
+        past_pi(before, 1, "")
     };
     let home = RealHome::new([asks(), says("a"), says("b"), asks(), says("a"), says("b")])?;
     let Some(home) = home else { return Ok(()) };

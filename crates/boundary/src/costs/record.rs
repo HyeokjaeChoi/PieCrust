@@ -11,7 +11,7 @@ use piecrust_proxy::Spending;
 use serde::{Deserialize, Serialize};
 
 use super::Costs;
-use crate::start::{replace, small_text};
+use crate::start::{replace, replace_on_disk, small_text};
 
 /// It is some hundred bytes long.
 const MAX_RECORD: u64 = 16 << 10;
@@ -84,7 +84,13 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
         let Some(file) = &file else {
             return Ok(());
         };
-        replace(file, &mut &*serde_json::to_vec(&Record::of(kept))?)
+        let record = serde_json::to_vec(&Record::of(kept))?;
+        // No request leaves before this is done, so under a limit nothing that was sent is forgotten
+        // when the power fails. On a Mac it takes 6 ms, and 16 at the 99th percentile.
+        match kept.limit {
+            Some(_) => replace_on_disk(file, &mut &*record),
+            None => replace(file, &mut &*record),
+        }
     });
     let (spending, news) = Spending::new(ledger, keep);
     let costs = Costs {
@@ -220,6 +226,25 @@ mod tests {
         costs.order(&Order::Limit(Some(1)));
         assert_eq!(fs::read_to_string(&target).unwrap(), WHOLE);
         assert_eq!(opened(&file).limit, Some(1));
+    }
+
+    /// No test cuts the power. A folder that may not be read can be written to, but not synced.
+    #[test]
+    fn cp26_power_failure_takes_back_what_was_sent_under_a_limit() {
+        let file = record("power", None);
+        let folder = file.parent().unwrap();
+        let mode = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        let (_, mut costs) = costs(Some(file.clone()));
+        mode(0o300);
+        // Whoever has set no limit does not wait for the disk.
+        costs.order(&Order::Limit(None));
+        assert!(!costs.now().unkept);
+        costs.order(&Order::Limit(Some(1)));
+        assert!(costs.now().unkept);
+        mode(0o700);
+        costs.order(&Order::Limit(Some(2)));
+        assert!(!costs.now().unkept);
+        assert_eq!(opened(&file).limit, Some(2));
     }
 
     #[test]

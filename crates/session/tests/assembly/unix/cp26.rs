@@ -161,9 +161,10 @@ until [ -s answer ]; do sleep 0.1; done"#;
     ui.send(Command::Order(Order::Limit(Some(400_000))))?;
     ui.until(|session| session.cost().limit.is_some())?;
     ui.submit("go on")?;
-    ui.until(|session| told(session, &["지금 도는 요청", "비용 패널"]) > 0)?;
-    let cost = ui.session.cost();
-    check(cost.busy && !cost.over, "cost", cost)?;
+    ui.until(|session| {
+        told(session, &["지금 도는 요청", "비용 패널"]) > 0 && session.cost().busy
+    })?;
+    check(!ui.session.cost().over, "the limit", ui.session.cost())?;
     same("requests", asked(&home).len(), 2)?;
     // pi tries again by itself, and that is told only once.
     ui.until(|session| session.status().retry.is_some())?;
