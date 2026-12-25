@@ -224,6 +224,11 @@ impl Layout {
         self.window.get() < TWO_COLUMNS
     }
 
+    /// A page lies where the conversation would be drawn.
+    pub(super) fn hides_conversation(&self) -> bool {
+        self.narrow() && self.left().is_some() || self.covers()
+    }
+
     /// The panel on the left, if it is open in a window like this one.
     pub(super) fn left(&self) -> Option<&'static Panel> {
         let open = if self.narrow() {

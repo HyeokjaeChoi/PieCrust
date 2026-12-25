@@ -189,15 +189,23 @@ impl App {
             });
         }
         changed |= self.beside.follow();
-        // The card takes the keys, so a recording ends with what it has.
-        if self.approval.is_open() {
-            self.chat.stop_dictating();
+        // Behind a page nothing would say that the microphone is on.
+        if self.layout.hides_conversation() {
+            changed |= self.chat.cover_dictation();
         }
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
         }
-        self.chat.tick(now, tx) || changed
+        changed |= self.chat.tick(now, tx);
+        // The card takes the keys, so a recording ends with what it has. Words under it are
+        // not seen.
+        if self.approval.is_open() {
+            self.chat.cut_dictation();
+        } else {
+            self.chat.words_seen();
+        }
+        changed
     }
 
     /// The pages show what the desk knows.
@@ -676,7 +684,7 @@ impl App {
             Key::Command('n') => self.ask(Request::New, tx),
             Key::Command('f') if !key.mods.shift => self.find(tx),
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
-            Key::Command('r' | 'R') if key.mods.shift => {
+            Key::Command('r' | 'R') if key.mods.shift && !self.layout.hides_conversation() => {
                 self.chat.dictate();
                 chat::focus(tx);
             }

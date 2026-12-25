@@ -43,6 +43,34 @@ cat >"$app/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 plutil -lint -s "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+entitlements=$(mktemp)
+trap 'rm -f "$entitlements"' EXIT
+cat >"$entitlements" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>
+EOF
+codesign --force --options runtime --entitlements "$entitlements" --sign - "$app"
 codesign --verify --strict "$app"
+
+# The helper holds the permission for the microphone, so no other code may run inside it: the
+# hardened runtime, with that one entitlement and no more.
+signed() {
+  echo "build-voice: the helper $1" >&2
+  exit 1
+}
+# Read in whole: with a pipe, the one that stops reading early would fail the other.
+grep -q '^CodeDirectory .*(.*runtime.*)' <<<"$(codesign --display --verbose "$app" 2>&1)" ||
+  signed "has no hardened runtime"
+held=$(codesign --display --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - -) || held=none
+[ "$held" = '{"com.apple.security.device.audio-input":true}' ] || signed "has these entitlements: $held"
+# dyld ends a program that may be given a library and does not find it. This one does not look for
+# it, and says how to call it: it gets no further without arguments, so no microphone.
+code=0
+DYLD_INSERT_LIBRARIES=/nonexistent "$app/Contents/MacOS/piecrust-voice" >/dev/null 2>&1 || code=$?
+[ "$code" = 2 ] || signed "takes a library that another names (exit $code)"
 echo "build-voice: $app"

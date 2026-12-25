@@ -83,7 +83,9 @@ fn issue_73_what_was_said_becomes_one_clean_line() {
     let words = until("the words", || dictation.poll());
     assert_eq!(words, "RIFF run ␛tests");
     assert!(!dictation.is_live());
+    // The user ended it, so nothing to say. The words came later than the key, unread.
     assert_eq!(dictation.status(), None);
+    assert!(dictation.holds_enter());
     assert_eq!(folder.left(), 0, "the recording is still on the disk");
 }
 
@@ -98,26 +100,58 @@ fn issue_73_dropping_a_recording_ends_the_recorder() {
         fs::read_to_string(&pid).ok()?.trim().parse::<u32>().ok()
     });
     dictation.cancel();
-    until("its end", || {
-        #[expect(clippy::disallowed_methods, reason = "asks whether a process is there")]
-        let there = std::process::Command::new("/bin/kill")
-            .args(["-0", &pid.to_string()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("kill");
-        (!there.success()).then_some(())
-    });
+    until("its end", || (!lives(pid)).then_some(()));
     assert!(!dictation.is_live());
+}
+
+#[expect(clippy::disallowed_methods, reason = "asks whether a process is there")]
+fn lives(pid: u32) -> bool {
+    let there = std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("kill");
+    there.success()
 }
 
 #[test]
 fn issue_73_a_recording_ends_at_its_limit() {
     let folder = Folder::new("limit");
     let mut dictation = folder.dictation(RECORDS, "echo enough");
-    dictation.limit = Duration::from_millis(500);
+    dictation.limit = Duration::from_secs(2);
     dictation.toggle();
     // Nobody ends it.
     assert_eq!(until("the words", || dictation.poll()), "enough");
+    let said = dictation.status().expect("a line");
+    assert!(said.contains("저절로 끝났습니다"), "{said}");
+    // The time counts from the screen, not from the arrival.
+    assert!(dictation.holds_enter());
+    thread::park_timeout(HOLD + Duration::from_millis(100));
+    assert!(dictation.holds_enter(), "not seen yet");
+    dictation.seen();
+    assert!(dictation.holds_enter());
+    until("the end of the hold", || {
+        (!dictation.holds_enter()).then_some(())
+    });
+}
+
+#[test]
+fn issue_73_a_microphone_that_never_listens_is_given_up() {
+    let folder = Folder::new("opening");
+    let mut dictation = folder.dictation(RECORDS, "");
+    let (stop, _stops) = sync_channel(1);
+    let (_says, heard) = sync_channel(1);
+    dictation.live = Some(Live {
+        stop,
+        heard,
+        phase: Phase::Opening(Instant::now()),
+        by_itself: false,
+    });
+    dictation.limit = Duration::ZERO;
+    assert_eq!(dictation.poll(), None);
+    assert!(!dictation.is_live());
+    let said = dictation.status().expect("a line");
+    assert!(said.contains("켜지지 않습니다"), "{said}");
 }
 
 #[test]
@@ -164,6 +198,54 @@ fn issue_73_the_voice_helper_is_only_taken_from_beside_the_program() {
         fs::write(app.join("Contents/MacOS/piecrust-voice"), "").expect("its program");
         assert!(matches!(Engine::app(&program), Some(Engine::App(found)) if found == app));
     }
+}
+
+#[test]
+fn issue_73_dropping_the_dictation_waits_until_whisper_is_gone() {
+    let folder = Folder::new("exit");
+    let pid = folder.0.join("pid");
+    let whisper = format!("echo $$ > {}; exec /bin/sleep 30", pid.display());
+    let mut dictation = folder.dictation(RECORDS, &whisper);
+    listening(&mut dictation);
+    thread::park_timeout(Duration::from_millis(300));
+    dictation.toggle();
+    let pid = until("whisper", || {
+        fs::read_to_string(&pid).ok()?.trim().parse::<u32>().ok()
+    });
+    // As a UI does on its way out.
+    drop(dictation);
+    // Looked at first: the folder goes last, after whisper.
+    assert_eq!(folder.left(), 0, "the recording is still on the disk");
+    assert!(!lives(pid), "whisper goes on after the UI");
+}
+
+#[test]
+fn issue_73_a_recording_that_a_dead_ui_left_goes_with_the_next_one() {
+    let folder = Folder::new("left");
+    let made = folder.0.join("made");
+    let elsewhere = folder.0.join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("a folder");
+    fs::write(elsewhere.join("kept"), "").expect("a file");
+    for name in ["voice-999999-0", "voice-999999-1", "voice-999999-2"] {
+        fs::create_dir_all(made.join(name)).expect("a folder");
+    }
+    for name in ["voice-999999-0", "voice-999999-1"] {
+        fs::write(made.join(name).join("said.wav"), "words").expect("a recording");
+    }
+    // Its UI still lives, whatever its number says.
+    let used = fs::File::open(made.join("voice-999999-1")).expect("the folder");
+    used.lock().expect("a lock");
+    std::os::unix::fs::symlink(&elsewhere, made.join("voice-999999-3")).expect("a link");
+    let mut dictation = folder.dictation(RECORDS, "");
+    listening(&mut dictation);
+    until("the dead one gone", || {
+        (!made.join("voice-999999-0").exists()).then_some(())
+    });
+    dictation.cancel();
+    assert!(made.join("voice-999999-1/said.wav").is_file(), "in use");
+    // It may be one that is being made just now, and says nothing.
+    assert!(made.join("voice-999999-2").is_dir(), "empty");
+    assert!(elsewhere.join("kept").is_file(), "through a link");
 }
 
 #[cfg(target_os = "macos")]

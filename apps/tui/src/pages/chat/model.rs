@@ -215,10 +215,24 @@ impl Chat {
         self.voice.as_ref().is_some_and(Dictation::is_live)
     }
 
-    /// Ends a recording, whose words still come.
-    pub(crate) fn stop_dictating(&mut self) {
+    /// A card takes the keys: a recording ends, and its words still come.
+    pub(crate) fn cut_dictation(&mut self) {
         if let Some(voice) = &mut self.voice {
-            voice.stop();
+            voice.cut();
+        }
+    }
+
+    /// The page goes: a recording is thrown away.
+    pub(crate) fn cover_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cover();
+        }
+    }
+
+    /// The frame with the dictated words is on the screen.
+    pub(crate) fn words_seen(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.seen();
         }
     }
 
@@ -253,6 +267,10 @@ impl Chat {
         let Some(voice) = &mut self.voice else {
             return false;
         };
+        // Words that have just come have not been read: what would send them is dropped.
+        if voice.holds_enter() && (keys::ENTER.is(key) || keys::STEER.is(key)) {
+            return true;
+        }
         let out = keys::ESCAPE.is(key) || keys::INTERRUPT.is(key);
         if voice.is_recording() && keys::ENTER.is(key) {
             voice.stop();
@@ -264,6 +282,7 @@ impl Chat {
         } else if undoable && keys::UNDO_DICTATION.is(key) {
             if let Some((without, _)) = self.dictated.take() {
                 self.draft = without;
+                voice.taken_back();
             }
         } else {
             return false;

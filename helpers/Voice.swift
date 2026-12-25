@@ -37,8 +37,12 @@ struct Link {
                 connect(socket, $0, length)
             }
         }
-        // Not to a process of another user, and not to any program but a UI of PieCrust: whoever
-        // asks gets the words, and with them the use of the permission for the microphone.
+        // Whoever asks gets the words, and with them the use of the permission for the microphone.
+        // This keeps out other users, and code in the sandbox, which reaches no socket at all. It
+        // does not keep out a program of this user outside the sandbox: one that listens, forks
+        // and then becomes a UI of PieCrust passes, and no look at the peer can tell. Such a
+        // program can borrow this helper, `limit` at a time, with the sign of macOS for the
+        // microphone on.
         var user = uid_t()
         var group = gid_t()
         guard connected == 0, getpeereid(socket, &user, &group) == 0, user == getuid(),
