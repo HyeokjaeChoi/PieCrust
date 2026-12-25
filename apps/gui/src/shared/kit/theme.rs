@@ -3,7 +3,9 @@
 use std::ops::Deref;
 use std::rc::Rc;
 
-use rune::{Anim, Color, Curve, Easing, GrowthSpec, Shadow, Spring, SpringPair, TextStyle, edge};
+use rune::{
+    Anim, Color, Curve, Easing, GrowthSpec, HelpLook, Shadow, Spring, SpringPair, TextStyle, edge,
+};
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, IconButtonMetrics, KeybindMetrics,
     KitEnv, KitTheme, MenuMetrics, Radius, SegmentedLook, SegmentedMetrics, SwitchLook,
@@ -464,6 +466,27 @@ pub(crate) fn kit<S>(cx: &Cx<S>, dark: Option<bool>) -> Rc<Kit> {
 #[cfg(test)]
 pub(crate) fn build(env: &KitEnv) -> Kit {
     Kit::over(Rc::new(rune_kit_of(env)), env)
+}
+
+/// Our look for the tooltips that rune draws: that of a menu, with small words. Where they open
+/// and how long they wait stays rune's.
+pub(crate) fn help_look(k: &Kit) -> HelpLook {
+    let line = if k.is_increased_contrast() {
+        k.stroke.contrast
+    } else {
+        k.stroke.weak
+    };
+    let font = SMALL.lh(16.0);
+    // Every colour of the look of the system is replaced, so either scheme of it does.
+    HelpLook::system(true)
+        .fill(k.bg.floating.rest)
+        .ink(k.fg.neutral)
+        .ring(HAIR, line)
+        .radius(k.radius.sm)
+        .font(font)
+        .shadows(k.elevation.floating.clone())
+        // The keys of a shortcut are quieter words, without a cap of their own.
+        .keycaps(Color::TRANSPARENT, k.fg.muted, font, false)
 }
 
 /// rune's own tokens with our colours in them, for its controls.
