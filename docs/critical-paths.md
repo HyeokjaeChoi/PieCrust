@@ -1942,3 +1942,5 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-07 | `cp07_picked_link_out_lies_in_a_folder_that_the_policy_opens` | linux |
 | CP-07 | `cp07_attached_link_out_lies_in_a_folder_that_the_policy_opens` | macos |
 | CP-07 | `cp07_attached_link_out_lies_in_a_folder_that_the_policy_opens` | linux |
+| CP-07 | `cp07_name_that_a_file_system_takes_for_another_is_told_apart` | macos |
+| CP-07 | `cp07_name_that_a_file_system_takes_for_another_is_told_apart` | linux |

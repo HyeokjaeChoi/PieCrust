@@ -70,7 +70,9 @@ pub enum Picked {
     File(Attachment),
 }
 
-/// Where the sandbox of a session writes, and so where code inside can put links.
+/// Where the sandbox of a session writes, and so where code inside can put links. The policy is
+/// read when a UI attaches: a folder that the user has taken out of it since the session started
+/// is not among these, though the sandbox still writes there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folders {
     /// Its path as it is on the disk, and empty before a session is open.

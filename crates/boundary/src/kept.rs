@@ -331,7 +331,8 @@ pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<Stri
 /// that goes through the workspace, or a folder that the policy lets the sandbox write, must end in
 /// one of them, because code inside puts links there. Nothing of PieCrust's own is named. Folders
 /// are compared by what they are: one has several paths, and code inside chooses what can be asked
-/// of the workspace.
+/// of the workspace. The policy is read now: a folder that the user has taken out of it since the
+/// session started does not count, though the sandbox still writes there.
 fn picked<'a>(
     places: &Places,
     workspace: &Path,
