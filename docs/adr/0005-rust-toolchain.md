@@ -6,3 +6,7 @@ rune은 1.99.1을 고정했지만 1.100.1을 쓴다. macOS, Linux, Windows의 CI
 
 - upstream이 시험하는 버전과 다르다. rune을 올릴 때마다 세 OS에서 다시 확인한다.
 - `rust-toolchain.toml`도 `rustup run`도 Homebrew의 Rust가 `PATH` 앞에 있으면 고정을 보장하지 않는다. 스크립트는 고정한 toolchain의 `bin`을 `PATH` 맨 앞에 두고 버전을 확인한다.
+
+## 검사
+
+- 검사 없음: Rust 1.100.1을 쓰는 것. `cpNN_` 시험이 없다. `scripts/toolchain.sh`가 `rust-toolchain.toml`의 버전으로 도는지만 확인하고, 그 값이 1.100.1인지는 보지 않는다.
