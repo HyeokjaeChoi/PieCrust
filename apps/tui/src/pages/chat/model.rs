@@ -79,6 +79,8 @@ pub(crate) struct Chat {
     pub(super) voice: Option<Dictation>,
     /// The input before dictated words came, and the text with them.
     dictated: Option<(Draft, String)>,
+    /// The dictated words are to be sent: the conversation by voice.
+    sends: bool,
     /// The question that Enter in the input answers. Not one that came while something else was
     /// being written: that is still a message of its own.
     answers: Option<String>,
@@ -201,6 +203,55 @@ impl Chat {
         }
     }
 
+    /// Turns the conversation by voice on or off.
+    pub(crate) fn converse(&mut self, session: &Session) {
+        if let Some(voice) = &mut self.voice {
+            voice.converse(session);
+        }
+    }
+
+    pub(crate) fn is_conversing(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_conversing)
+    }
+
+    pub(crate) fn is_reading(&self) -> bool {
+        self.voice.as_ref().is_some_and(Dictation::is_reading)
+    }
+
+    /// Reads on in the answer. Returns whether the screen changes with it.
+    pub(crate) fn read_aloud(&mut self, session: &Session, waits: bool) -> bool {
+        let voice = self.voice.as_mut();
+        voice.is_some_and(|voice| voice.follow(session, waits))
+    }
+
+    /// Returns whether it was reading.
+    pub(crate) fn hush(&mut self) -> bool {
+        self.voice.as_mut().is_some_and(Dictation::hush)
+    }
+
+    /// Another session is shown.
+    pub(crate) fn reset_reading(&mut self, session: &Session) {
+        if let Some(voice) = &mut self.voice {
+            voice.reset(session);
+        }
+    }
+
+    /// What the words that were just dictated send. Nothing answers a question by voice, nothing
+    /// is sent past a card, and not from elsewhere than the input.
+    pub(crate) fn send_heard(&mut self, session: &Session, card: bool) -> Option<Reply> {
+        if !std::mem::take(&mut self.sends) {
+            return None;
+        }
+        let elsewhere = self.picked.is_some() || self.find.is_some();
+        if card || elsewhere || session.question().is_some() {
+            if let Some(voice) = &mut self.voice {
+                voice.kept_back();
+            }
+            return None;
+        }
+        Some(self.submit(session, false))
+    }
+
     /// Only on the user's own wish: macOS fetches its speech model.
     fn get_voice_model(&mut self) -> Reply {
         let Some(voice) = self.voice.as_mut().filter(|voice| voice.offers_install()) else {
@@ -252,7 +303,14 @@ impl Chat {
         let words = voice.poll();
         let changed = words.is_some() || voice.status() != before;
         if let Some(words) = words {
-            // At the cursor and not sent.
+            if voice.sends_now() {
+                // Only what was said alone, and never a command.
+                self.sends = self.draft.text().is_empty() && !words.starts_with(['/', '!']);
+                if !self.sends {
+                    voice.kept_back();
+                }
+            }
+            // At the cursor. What sends it comes after.
             let without = self.draft.clone();
             self.mention(&words);
             self.dictated = Some((without, self.draft.text().to_owned()));
@@ -532,6 +590,11 @@ impl Chat {
     fn submit(&mut self, session: &Session, steers: bool) -> Reply {
         let files = !self.tray.files().is_empty();
         if self.draft.text().trim().is_empty() && !files {
+            // In the conversation by voice, Enter in the empty input is the press that listens.
+            if self.is_conversing() && session.question().is_none() {
+                self.dictate();
+                return Reply::Redraw;
+            }
             return Reply::Nothing;
         }
         // Not in the list of commands: the line of voice input names it when it is of use.
