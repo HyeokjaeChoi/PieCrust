@@ -16,3 +16,9 @@
 - 완전한 검사는 명세에만, 정한 범위 안에서만 적용된다. Rust는 재생한 순서와 property test, mutation test로 확인한다.
 - Quint는 실행할 때 도구를 내려받고 digest를 확인하지 않는다. 우리 스크립트가 SHA-256으로 고정해 먼저 받는다.
 - 명세를 쓴 맥락과 다른 에이전트가 `piecrust-policy`의 상태기계를 쓴다. 시험용 Rust 코드는 옮겨 쓰지 않는다.
+
+## 검사
+
+- Rust `step`이 커밋한 순서에서 명세와 같다: `cp02_step_differs_from_the_specification_on_a_recorded_run`
+- 검사 없음: TLC로 모든 상태를 보는 것, 임의 순서 1,000개. `cpNN_` 시험이 아니라 CI의 `spec` job과 `model-deep.yml`이 `scripts/spec-check.sh`, `scripts/spec-traces.mjs`로 한다.
+- 검사 없음: 명세를 쓴 에이전트와 코드를 쓴 에이전트가 다른 것. 기록으로만 남는다.

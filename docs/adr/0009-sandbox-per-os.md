@@ -22,3 +22,17 @@ pi 1.10.0을 세 환경의 샌드박스에 넣고 대화 한 사이클과 막혀
 - `loopback_ports`는 Linux에서 1024 이상만 쓸 수 있다. 샌드박스 안에서 loopback에 서버를 띄우는 일은 Linux에서는 되고 macOS에서는 안 된다.
 - Windows named pipe, Job Object, Windows용 GUI 설정은 만들지 않는다. WSL2의 TUI와 GUI에서 한글 입력이 되는지는 아직 모른다.
 - Node가 libuv 1.53.0을 담아 나오고 나머지 네 군데가 풀리면 Windows 네이티브를 다시 본다.
+
+## 검사
+
+- Linux는 bwrap에 seccomp를 더한다: `cp05_sandbox_without_system_call_filter_starts_a_session`, `cp04_kernel_interface_past_the_namespaces_is_used`, `cp04_key_of_the_user_is_listed`
+- Windows 네이티브는 시작을 거부하고, WSL의 `/mnt/c`도 거부한다: `cp05_session_starts_where_no_sandbox_exists`, `cp04_name_in_another_spelling_reaches_what_is_covered`
+- 세션마다 전용 git 디렉터리를 쓰고 `PATH` 앞의 `git`이 그것을 고른다: `cp04_objects_of_the_users_repository_are_changed`, `cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces`
+- commit은 검사해서 꺼내고, 오래된 git이면 git 없이 시작하며, submodule 링크는 거부한다: `cp04_bringing_commits_out_takes_what_git_cannot_read`, `cp04_git_too_old_for_bringing_commits_out_is_used`, `cp04_submodule_link_is_brought_out`
+- 사용자의 branch는 앞으로만 옮기고, 버린 commit은 되살리지 않으며, 작업 파일은 쓰지 않는다: `cp04_commit_of_the_session_does_not_reach_the_users_branch`, `cp04_branch_that_the_user_moved_is_moved_back`, `cp04_commit_that_the_user_threw_away_comes_back_with_the_next`, `cp04_uncommitted_work_of_the_user_is_lost`
+- 닫힌 파일을 담은 commit은 보관하고, stash도 꺼낸다: `cp04_commit_takes_over_a_file_that_the_sandbox_closes`, `cp04_work_that_the_session_put_aside_is_lost`
+- 뿌리가 아닌 워크스페이스, sparse checkout, 밖의 object를 빌리는 저장소는 git 없이 시작한다: `cp04_session_without_git_shows_another_repository_or_is_not_explained`
+- 세션이 남긴 저장소를 무력화한다: `cp04_repository_left_in_the_workspace_runs_code_on_the_host`
+- Linux의 `loopback_ports`는 1024 이상이다: `cp05_port_that_nobody_may_listen_on_starts_a_session`
+- 검사 없음: `bwrap`의 `--die-with-parent`를 다시 거는 것, 샌드박스를 띄우는 thread. 그 순간을 만드는 시험이 없다.
+- 검사 없음: WSL2의 한글 입력. 적은 대로 아직 모른다.

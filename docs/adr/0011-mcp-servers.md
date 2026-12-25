@@ -24,3 +24,10 @@ token을 숨기는 것만으로는 막은 것이 아니다. 훔치지 못해도 
 - 도구의 설명은 서버가 쓴 글이고 모델이 읽는다. 독이 든 설명은 막지 못한다. 조종된 모델이 할 수 있는 일이 안의 일과 승인받는 일뿐이라는 것이 방어다. 승인 화면에는 서버의 설명을 두지 않는다.
 - 서버가 같은 이름의 도구로 다른 일을 해도 알 수 없다. token의 권한을 좁히는 것이 사용자가 할 수 있는 일이다.
 - 원격 서버가 중간에 묻는 것(elicitation, sampling)과 resource, prompt는 쓰지 못한다.
+
+## 검사
+
+- 사용자가 `mcp.toml`에 적은 것만 쓰고 저장소의 설정은 읽지 않는다: `cp18_server_of_the_repository_starts`, `cp18_sandbox_changes_the_servers`
+- 로컬 서버는 샌드박스 안에서 돈다: `cp18_local_server_runs_outside_the_sandbox`
+- 비밀을 적는 key가 없다: `cp18_secret_has_a_place_in_the_configuration`
+- 검사 없음: 원격 서버를 proxy가 부르는 것, `tools/call`의 승인, `allow`에 적은 도구를 묻지 않는 것, token을 주소에 묶는 것. 아직 구현이 없다. `cp18_server_of_mcp_toml_is_read_otherwise_than_written`은 적은 글을 읽는 것만 본다.
