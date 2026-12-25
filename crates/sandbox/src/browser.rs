@@ -85,8 +85,7 @@ impl Browser {
         let _killed_then = end.recv_timeout(LAST_WORDS);
         // Before it is waited for: until then nobody else gets its number.
         let group = i32::try_from(self.chrome.id()).map_err(io::Error::other)?;
-        let _alone = os::signal(-group, libc::SIGKILL);
-        self.chrome.kill()?;
+        let _all_gone = os::signal(-group, libc::SIGKILL);
         self.chrome.wait()?;
         // A process that still lives would write into the directory that is taken away next.
         let until = Instant::now() + LAST_WORDS;
