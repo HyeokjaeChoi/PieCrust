@@ -38,7 +38,7 @@ impl Page {
 }
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.by_keys());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -73,11 +73,10 @@ pub(crate) fn view<S: 'static>(
         .role("group")
         .label("도는 서버")
         .focusable(true)
+        .no_focus_ring()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        // The ring around it stays clear of the words about the source.
-        .mt(S1)
         .px(S4)
         .py(S4)
         .gap(S5)
@@ -87,7 +86,18 @@ pub(crate) fn view<S: 'static>(
         .children(list.iter().map(|server| one(server, k, port)))
         .children(servers.hint().map(note))
         .children(full);
-    panel(top, k, port.ask, None).children(why).child(body)
+    // Around the body itself, its scroll and edge fade would cut the ring.
+    let framed = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // Clear of the words about the source.
+        .mt(S1)
+        // As round as the sheet that clips it.
+        .radius(k.radius.lg)
+        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
+        .child(body);
+    panel(top, k, port.ask, None).children(why).child(framed)
 }
 
 fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {

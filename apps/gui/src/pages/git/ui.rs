@@ -16,7 +16,7 @@ pub(crate) const NAME: &str = "브랜치";
 const BODY: &str = "git body";
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.focus_visible());
+    tx.focus(BODY, tx.by_keys());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -50,20 +50,29 @@ pub(crate) fn view<S: 'static>(
         Some(Err(why)) => note(why.as_str()),
         Some(Ok(_)) => parts(page, k, port),
     };
-    page_of_panel.child(
-        col()
-            .key(BODY)
-            .role("group")
-            .label("저장소의 상태")
-            .focusable(true)
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .pb(S4)
-            .scroll(ScrollSpec::default())
-            .scroll_edge_fade(theme::FADE)
-            .child(body),
-    )
+    let body = col()
+        .key(BODY)
+        .role("group")
+        .label("저장소의 상태")
+        .focusable(true)
+        .no_focus_ring()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .pb(S4)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .child(body);
+    // Around the body itself, its scroll and edge fade would cut the ring.
+    let framed = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // As round as the sheet that clips it.
+        .radius(k.radius.lg)
+        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
+        .child(body);
+    page_of_panel.child(framed)
 }
 
 /// A button that only writes into the input.

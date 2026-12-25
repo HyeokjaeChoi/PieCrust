@@ -26,7 +26,7 @@ pub(crate) struct Page {
 }
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.by_keys());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -54,6 +54,7 @@ pub(crate) fn view<S: 'static>(
         .role("group")
         .label("비용의 내용")
         .focusable(true)
+        .no_focus_ring()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -67,7 +68,16 @@ pub(crate) fn view<S: 'static>(
         .child(limit(page, cost, k, port))
         .children(groups)
         .child(paragraph(Cost::note(), theme::NOTE, k.fg.muted));
-    panel(top, k, port.ask, None).child(body)
+    // Around the body itself, its scroll and edge fade would cut the ring.
+    let framed = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // As round as the sheet that clips it.
+        .radius(k.radius.lg)
+        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
+        .child(body);
+    panel(top, k, port.ask, None).child(framed)
 }
 
 fn section(title: &'static str, k: &Kit) -> El {

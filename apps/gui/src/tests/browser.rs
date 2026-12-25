@@ -3,6 +3,7 @@
 use piecrust_client::{MAX_SERVERS, OFFER_WARNING, Server, approval};
 
 use super::*;
+use crate::shared::kit::{KitEnv, theme};
 
 const ADDRESS: &str = "http://p-0123456789abcdef.localhost:5100/";
 const OPEN_IT: &str = "내 브라우저에서 열기";
@@ -255,5 +256,102 @@ fn cp10_gui_page_of_servers_disguises_itself() {
         assert!(ui.names("button").iter().all(|name| name != "열기"));
         assert_eq!(ui.opened(), Vec::<String>::new());
         assert_eq!(ui.sent(), []);
+    }
+}
+
+/// The outlines in the colour of the ring: where each is drawn, and what of the window it may draw
+/// in. Lines beside quotes are as wide.
+fn rings(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
+    let accent = theme::build(&KitEnv::new(false)).fg.accent;
+    // An instance holds its colour as the screen takes it.
+    let linear = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let ring = |border: [f32; 4]| {
+        let [r, g, b, a] = border;
+        let off = [
+            accent.r - linear(r),
+            accent.g - linear(g),
+            accent.b - linear(b),
+        ];
+        a > 0.99 && off.iter().all(|off| off.abs() < 0.01)
+    };
+    let instances = ui.window.instances.iter();
+    let rings = instances.filter(|i| i.fill == [0.0; 4] && ring(i.border));
+    rings.map(|i| (i.rect, i.clip)).collect()
+}
+
+/// These pages give all of their body the keyboard, and it scrolls.
+#[test]
+fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
+    // A panel covers the conversation here, so that it gets the keyboard, and the rail is there.
+    const COVERS: (f32, f32) = (900.0, 400.0);
+    let pages = [
+        ("브라우저", 'u', "도는 서버", "localhost:3000"),
+        ("비용", 'e', "비용의 내용", "지금까지"),
+        ("브랜치", 'b', "저장소의 상태", "이 세션의 commit"),
+    ];
+    let filled = || {
+        let mut ui = Ui::after(COVERS, [Event::Costs(fixtures::costs())]);
+        ui.servers((3000..3032).map(|port| server(port, true, None)));
+        ui
+    };
+    // Only the page of the branch waits for an answer.
+    let answer = |ui: &mut Ui| {
+        let git = Found::Git(Ok(Box::new(fixtures::git())));
+        ui.update(Update::Found(Ask::Git, git));
+    };
+    for (name, letter, body, first) in pages {
+        let has_the_keyboard = |ui: &Ui| {
+            let mut elements = ui.window.elements().into_iter();
+            let focused = elements.find(|element| element.focused).unwrap();
+            assert_eq!(focused.accessible_name.as_deref(), Some(body), "{name}");
+        };
+        let at = |ui: &Ui| {
+            let elements = ui.window.elements().into_iter();
+            let mut found = elements.filter(|element| {
+                let text = element.text.as_deref().unwrap_or_default();
+                text.replace(['\u{2066}', '\u{2069}'], "").contains(first)
+            });
+            found.next().map_or(f32::MIN, |element| element.rect[1])
+        };
+
+        let mut ui = filled();
+        let mods = Mods {
+            shift: true,
+            ..COMMAND
+        };
+        ui.chord(Key::Command(letter), mods);
+        answer(&mut ui);
+        has_the_keyboard(&ui);
+        let [left, top, wide, tall] = ui.region(name);
+        let drawn = rings(&ui);
+        let [([x, y, width, height], [x0, y0, x1, y1])] = drawn[..] else {
+            panic!("{name}: {drawn:?}");
+        };
+        assert!(
+            x >= left && y >= top && x + width <= left + wide && y + height <= top + tall,
+            "{name}: {drawn:?} in {:?}",
+            ui.region(name)
+        );
+        assert!(
+            x >= x0 && y >= y0 && x + width <= x1 && y + height <= y1,
+            "{name}: {drawn:?}"
+        );
+
+        let mut ui = filled();
+        // The icon also says what waits there.
+        let icon = ui.names("button").into_iter().find(|n| n.starts_with(name));
+        ui.click("button", &icon.unwrap());
+        answer(&mut ui);
+        has_the_keyboard(&ui);
+        assert_eq!(rings(&ui), [], "{name}");
+        let before = at(&ui);
+        ui.press(Key::Down);
+        assert!(at(&ui) < before, "{name}");
     }
 }
