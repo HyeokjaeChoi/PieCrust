@@ -760,6 +760,10 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_list_of_changed_files_names_another_file` | all |
 | CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | macos |
 | CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | linux |
+| CP-12 | `cp12_gui_hunk_and_its_buttons_are_apart` | macos |
+| CP-12 | `cp12_gui_hunk_and_its_buttons_are_apart` | linux |
+| CP-12 | `cp12_gui_diff_has_colours_or_faces_that_are_not_ours` | macos |
+| CP-12 | `cp12_gui_diff_has_colours_or_faces_that_are_not_ours` | linux |
 | CP-12 | `cp12_gui_diff_hides_that_something_is_missing` | all |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | linux |

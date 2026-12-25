@@ -8,10 +8,10 @@ use crate::shared::Port;
 use crate::shared::kit::glyphs::CLOSE;
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, GrowthSpec, Key,
-    KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea, Tx, button, col, disclosure, el,
-    faint_button, icon_button, label, lines_field, meanwhile, paragraph, path, row, side_row, tag,
-    unfolding,
+    COLUMNS, Color, DiffLabel, DiffLook, DiffMode, DiffRowKind, DiffRowMeta, DiffView, El,
+    FileStatus, GrowthSpec, Key, KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea, TextStyle,
+    Tx, button, col, disclosure, el, faint_button, icon_button, interface_words, label,
+    lines_field, meanwhile, paragraph, path, row, side_row, tag, unfolding,
 };
 use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO};
 use crate::shared::panel::{Summary, Top, panel};
@@ -103,7 +103,7 @@ pub(crate) fn view<S: 'static>(
         .look(look(k))
         // The list marks it.
         .on_visible_file(|_, _| ())
-        .build(state, k)
+        .build(state, &interface_words(k))
         .label("바뀐 줄");
     page.children(notes(diff, k, port)).child(
         row()
@@ -178,9 +178,18 @@ fn look(k: &Kit) -> DiffLook {
         .removed_number(k.fg.muted)
         .gap(k.bg.default.rest)
         .faint(k.fg.subtle)
+        // No coloured bar at the side, which would bend round the corner of the sheet. The
+        // ground of the numbers shows through, and the tint and the sign say what changed.
+        .added_bar(Color::TRANSPARENT)
+        .removed_bar(Color::TRANSPARENT)
+        .selected(k.bg.neutral_weak.hover, k.bg.neutral_weak.pressed)
+        .accent(k.bg.accent_solid.rest, k.fg.on_accent)
+        // Named here, as the face that rune takes for its words is another one.
+        .code_font(code(k))
 }
 
-/// Puts `+` and `−` before the changed lines. rune only colours them.
+/// Puts `+` and `−` before the changed lines, which rune only colours, and a head above each
+/// hunk.
 fn signed<S: 'static>(
     view: DiffView<S>,
     k: &Rc<Kit>,
@@ -191,6 +200,14 @@ fn signed<S: 'static>(
     let measure = rows(port).look(look(&k));
     view.decorate_row(move |state, line: DiffRowMeta, drawn| {
         let diff = (port.get)(state);
+        match line.kind {
+            // The head stands for rune's row of what is left out before a hunk.
+            DiffRowKind::Gap(hunk) => {
+                return hunk_head(diff, &k, port, line.file, hunk).unwrap_or(drawn);
+            }
+            DiffRowKind::Line => {}
+            _ => return drawn,
+        }
         let numbers = measure.annotation_gutter_w(&diff.state, line.file);
         let halves =
             diff.state.mode() == DiffMode::Split && diff.state.single_column(line.file).is_none();
@@ -202,9 +219,31 @@ fn signed<S: 'static>(
         };
         let removed = diff.is_changed(line.file, Side::Old, line.old_line);
         let added = diff.is_changed(line.file, Side::New, line.new_line);
-        drawn
+        let drawn = drawn
             .children(removed.then(|| sign("−", 0.0)))
-            .children(added.then(|| sign("+", right)))
+            .children(added.then(|| sign("+", right)));
+        let head = begins(diff, &line).and_then(|hunk| hunk_head(diff, &k, port, line.file, hunk));
+        match head {
+            Some(head) => col().w_full().child(head).child(drawn),
+            None => drawn,
+        }
+    })
+}
+
+/// The hunk that begins on this row when nothing is left out before it, so that no other row
+/// of rune is above it: it starts at the first line, or where the one before ends.
+fn begins(diff: &Diff, row: &DiffRowMeta) -> Option<usize> {
+    let above = row.index.checked_sub(1);
+    let above = above.and_then(|at| diff.state.row_meta(at));
+    if above.is_some_and(|above| matches!(above.kind, DiffRowKind::Gap(_))) {
+        return None;
+    }
+    let hunks = &diff.state.files().get(row.file)?.hunks;
+    hunks.iter().position(|hunk| {
+        hunk.lines.first().is_some_and(|first| {
+            first.old.is_some() && first.old == row.old_line
+                || first.new.is_some() && first.new == row.new_line
+        })
     })
 }
 
@@ -296,6 +335,15 @@ fn head<S: 'static>(
     panel(top, k, port.ask, buttons)
 }
 
+/// The face of the code: the one that rune takes by itself.
+fn code(k: &Kit) -> TextStyle {
+    TextStyle {
+        size: k.text_size(theme::CODE.size),
+        line_height: k.text_size(theme::CODE.line_height),
+        ..k.ty.mono
+    }
+}
+
 /// The key of the field for a comment.
 const FIELD: &str = "comment";
 
@@ -365,26 +413,31 @@ fn discard_button<S: 'static>(
         .build(k)
 }
 
-/// What is below a line: a comment, the field for one, or what a hunk offers.
+/// What is below a line: a comment or the field for one.
 fn annotation<S: 'static>(diff: &Diff, id: &str, k: &Rc<Kit>, port: Port<S, Diff>) -> El {
     let mut words = id.split(' ');
     let kind = words.next();
-    let mut number = || words.next().and_then(|word| word.parse::<usize>().ok());
-    match (kind, number(), number()) {
-        (Some("c"), Some(at), _) => {
+    let number = words.next().and_then(|word| word.parse::<usize>().ok());
+    match (kind, number) {
+        (Some("c"), Some(at)) => {
             let comment = diff.review.comments.0.get(at);
             comment.map_or_else(el, |comment| noted(k, port, at, &comment.note))
         }
-        (Some("w"), ..) => writing(diff, k, port),
-        (Some("h"), Some(file), Some(hunk)) => hunk_bar(diff, k, port, file, hunk),
+        (Some("w"), _) => writing(diff, k, port),
         _ => el(),
     }
 }
 
-fn hunk_bar<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>, file: usize, hunk: usize) -> El {
-    let Some(changed) = diff.review.files.get(file) else {
-        return el();
-    };
+/// Which hunk follows, where it is, and what can be done with it.
+fn hunk_head<S: 'static>(
+    diff: &Diff,
+    k: &Kit,
+    port: Port<S, Diff>,
+    file: usize,
+    hunk: usize,
+) -> Option<El> {
+    let changed = diff.review.files.get(file)?;
+    let part = diff.state.files().get(file)?.hunks.get(hunk)?;
     let seen = diff.review.seen.has(changed, hunk);
     let name = if seen {
         "봤음 표시 지우기"
@@ -402,26 +455,57 @@ fn hunk_bar<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>, file: usize, 
     } else {
         mark
     };
-    let words = format!(
+    let which = format!(
         "묶음 {}/{}{}",
         hunk + 1,
         changed.hunks.len(),
         if seen { " · 봤음" } else { "" }
     );
-    row()
+    let left = diff.state.hidden(file, hunk).filter(|&lines| lines > 0);
+    let mut all = vec![which.clone()];
+    all.extend(left.map(|lines| format!("바뀌지 않은 {lines}줄 뒤")));
+    all.push(part.header());
+    let all = all.join(", ");
+    // What git wrote after the second `@@`, which names the function. It is cut where the line
+    // ends: all of it is in the tooltip.
+    let place = if !part.section.is_empty() {
+        tag(part.section.as_str(), theme::CODE, k.fg.subtle)
+            .truncate()
+            .min_w(0.0)
+            .shrink()
+    } else if let Some(lines) = left {
+        tag(
+            format!("앞의 {lines}줄은 그대로"),
+            theme::SMALL,
+            k.fg.subtle,
+        )
+    } else {
+        el()
+    };
+    let bin = discard_button(k, port, file, Some(hunk), "이 묶음 버리기");
+    // The ring lies against the button: with a gap it would leave the head and be cut.
+    let ring = |button: El| button.focus_ring(theme::RING, 0.0, k.fg.accent);
+    let buttons = row().gap(S1).child(ring(mark.build(k))).child(ring(bin));
+    let head = row()
         .key(format!("hunk {file} {hunk}"))
+        .role("group")
+        .label(all.clone())
+        .help(all)
         .w_full()
+        .h(theme::HUNK_HEAD)
         .px(S4)
         .gap(S2)
         .center_y()
-        .child(label(words, theme::SMALL, k.fg.muted).grow(1.0))
-        .child(row().gap(S1).child(mark.build(k)).child(discard_button(
-            k,
-            port,
-            file,
-            Some(hunk),
-            "이 묶음 버리기",
-        )))
+        .fill(k.bg.default.rest)
+        .child(tag(which, theme::SMALL, k.fg.muted))
+        .child(row().grow(1.0).min_w(0.0).child(place))
+        .child(buttons);
+    // The head of the file has a line of its own.
+    Some(if hunk == 0 {
+        head
+    } else {
+        head.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted)
+    })
 }
 
 fn writing<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> El {

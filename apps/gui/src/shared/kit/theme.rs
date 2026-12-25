@@ -139,6 +139,8 @@ pub(crate) const COMMANDS: (f32, f32) = (400.0, 280.0);
 pub(crate) const BEHIND: f32 = 120.0;
 /// Where the sign of a changed line is, from the end of the numbers and from the top.
 pub(crate) const DIFF_SIGN: (f32, f32) = (2.0, 0.0);
+/// The head above a hunk: its buttons and the room for their ring.
+pub(crate) const HUNK_HEAD: f32 = 36.0;
 /// A guess for rows that were never drawn.
 pub(crate) const MESSAGE_GUESS: f32 = 96.0;
 
