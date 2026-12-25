@@ -5,6 +5,7 @@ mod inbox;
 mod panels;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
@@ -238,9 +239,12 @@ impl App {
         self.desk.take(&update);
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
-                self.show(workspace, *session, tx);
+                self.show(workspace, folder, *session, tx);
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
@@ -308,7 +312,7 @@ impl App {
                 }
             }
             Update::OtherBuild => {
-                self.show(Text::default(), Session::default(), tx);
+                self.show(Text::default(), PathBuf::new(), Session::default(), tx);
                 self.dialog = Some(Dialog::Ask(Question::Restart));
             }
             Update::Problem(problem) => {
@@ -345,9 +349,9 @@ impl App {
         }
     }
 
-    fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
+    fn show(&mut self, workspace: Text, folder: PathBuf, session: Session, tx: &mut Tx) {
         self.approval.forget();
-        self.chat.attach(workspace, session);
+        self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         self.beside = Beside::default();
@@ -818,6 +822,15 @@ impl App {
             Key::Command('n') => self.ask(Request::New, tx),
             Key::Command('f') if !key.mods.shift => self.find(tx),
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
+            // The second tab of a panel, so it has no icon of its own.
+            Key::Command(letter)
+                if key.mods.shift
+                    && letter
+                        .to_string()
+                        .eq_ignore_ascii_case(panels::MEMORY_KEY.0) =>
+            {
+                self.memory(true, tx);
+            }
             Key::Command('r' | 'R') if key.mods.shift => {
                 self.chat.dictate();
                 chat::focus(tx);

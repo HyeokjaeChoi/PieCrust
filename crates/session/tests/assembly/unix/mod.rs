@@ -21,6 +21,7 @@ mod host_command;
 mod jobs;
 mod kept;
 mod mcp;
+mod memory;
 mod program;
 mod push;
 mod question;
@@ -45,7 +46,9 @@ macro_rules! tests {
 tests! {
     attach:
         cp04_attached_file_can_be_changed_or_does_not_reach_the_model
-        cp12_images_pile_up_until_the_model_takes_no_request;
+        cp12_images_pile_up_until_the_model_takes_no_request
+        cp12_images_that_the_model_never_got_fill_its_budget
+        cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name;
     approvals:
         cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
         cp01_yes_to_one_session_sends_the_push_of_another
@@ -59,9 +62,11 @@ tests! {
         cp04_commit_on_another_branch_or_on_none_is_lost
         cp04_branch_that_the_user_moved_is_moved_back
         cp04_commit_that_the_user_threw_away_comes_back_with_the_next
+        cp04_commit_that_the_user_threw_away_comes_back_when_the_session_goes_back_or_dies
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
         cp04_commit_takes_over_a_file_that_the_sandbox_closes
+        cp04_stash_or_dead_session_takes_over_a_file_that_the_sandbox_closes
         cp04_file_in_place_of_a_folder_takes_a_closed_file_away
         cp04_tree_with_a_name_that_git_refuses_is_brought_out
         cp04_commit_of_the_user_at_the_same_moment_is_taken_back
@@ -69,11 +74,16 @@ tests! {
         cp04_git_too_old_for_bringing_commits_out_is_used
         cp04_name_of_a_branch_speaks_for_piecrust
         cp04_submodule_link_is_brought_out
+        cp04_submodule_link_that_was_there_keeps_commits_back_or_git_makes_one
         cp04_bringing_commits_out_runs_code_on_the_host
+        cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere
+        cp04_bringing_commits_out_hangs_on_what_the_session_left
+        cp04_bringing_commits_out_takes_what_git_cannot_read
         cp04_users_settings_that_name_a_program_run_it_while_commits_come_out
         cp04_garbage_collection_on_the_host_breaks_the_session
         cp04_commits_go_to_a_repository_that_took_the_place_of_the_users
         cp04_commits_are_lost_when_the_session_process_dies
+        cp04_commits_are_lost_when_the_session_process_dies_on_the_way_in
         cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told
         cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start
         cp04_session_whose_files_go_late_is_taken_for_one_with_commits
@@ -89,7 +99,10 @@ tests! {
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
     review:
-        cp04_diff_discard_through_a_session_changes_something_else;
+        cp04_diff_discard_through_a_session_changes_something_else
+        cp04_diff_discard_changes_a_file_that_no_diff_names
+        cp04_diff_discard_of_a_hunk_changes_lines_of_another_file
+        cp04_diff_discard_of_a_new_file_takes_its_look_alike;
     cp15:
         cp15_environment_differs_from_the_session_or_names_a_secret;
     files:
@@ -118,6 +131,7 @@ tests! {
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
         cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
+        cp04_file_above_the_workspace_stops_or_steers_node
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
     cp05:
@@ -249,6 +263,12 @@ tests! {
         cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
+    memory:
+        cp17_proposal_reaches_the_next_session_without_the_user
+        cp17_forgotten_text_comes_back
+        cp17_memory_of_another_workspace_is_loaded
+        cp17_notes_that_cannot_be_read_are_missing_without_a_word
+        cp17_memory_file_is_reached_from_inside;
     mcp:
         cp08_local_server_outlives_its_session
         cp12_panel_of_the_servers_shows_another_state_than_theirs

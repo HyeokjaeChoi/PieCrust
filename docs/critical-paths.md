@@ -26,6 +26,7 @@
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
+| CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글의 끝이 화면에 온 적 없는 누름은 받지 않는다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청과 열린 저장소를 읽는 git 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령은 묻지도 시작하지도 않고, 원격 MCP 서버 호출처럼 뒤에 생기는 것도 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
@@ -65,6 +66,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 지침과 계획이 더한 것은 CP-19와, 모델이 받은 지침이 화면에 보이는 것과 같고 워크스페이스 밖이나 닫힌 파일이 섞이지 않는 것(CP-12, CP-04)이다. CP-19는 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
+M7의 기억이 더한 것은 CP-17이다([ADR 0010](adr/0010-memory-only-by-the-user.md)). 소유자가 아직 승인하지 않은 새 불변식이다. 무엇을 저장할 수 있는지는 `policy`와 `boundary`가, 무엇이 제안이고 언제 누름이 듣는지는 `client`와 두 화면이, 제안이 다음 세션의 LLM 요청에 실리는지는 진짜 세션 프로세스와 pi가 본다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 
 | CP | 테스트 | OS |
@@ -167,14 +169,21 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_directory_whose_commits_nobody_asked_for_is_removed` | macos |
 | CP-04 | `cp04_directory_whose_commits_nobody_asked_for_is_removed` | linux |
 | CP-04 | `cp04_bringing_commits_out_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere` | macos |
+| CP-04 | `cp04_bringing_commits_out_hangs_on_what_the_session_left` | macos |
+| CP-04 | `cp04_bringing_commits_out_takes_what_git_cannot_read` | macos |
 | CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | macos |
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | macos |
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` | macos |
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` | linux |
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_with_the_next` | macos |
+| CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_when_the_session_goes_back_or_dies` | macos |
 | CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_with_the_next` | linux |
+| CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_when_the_session_goes_back_or_dies` | linux |
 | CP-04 | `cp04_commits_are_lost_when_the_session_process_dies` | macos |
+| CP-04 | `cp04_commits_are_lost_when_the_session_process_dies_on_the_way_in` | macos |
 | CP-04 | `cp04_commits_are_lost_when_the_session_process_dies` | linux |
+| CP-04 | `cp04_commits_are_lost_when_the_session_process_dies_on_the_way_in` | linux |
 | CP-04 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` | macos |
 | CP-04 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` | linux |
 | CP-04 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` | macos |
@@ -184,7 +193,9 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
 | CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | linux |
 | CP-04 | `cp04_commit_takes_over_a_file_that_the_sandbox_closes` | macos |
+| CP-04 | `cp04_stash_or_dead_session_takes_over_a_file_that_the_sandbox_closes` | macos |
 | CP-04 | `cp04_commit_takes_over_a_file_that_the_sandbox_closes` | linux |
+| CP-04 | `cp04_stash_or_dead_session_takes_over_a_file_that_the_sandbox_closes` | linux |
 | CP-04 | `cp04_file_in_place_of_a_folder_takes_a_closed_file_away` | macos |
 | CP-04 | `cp04_file_in_place_of_a_folder_takes_a_closed_file_away` | linux |
 | CP-04 | `cp04_tree_with_a_name_that_git_refuses_is_brought_out` | macos |
@@ -234,7 +245,9 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_diff_runs_a_program_of_a_setting` | linux |
 | CP-04 | `cp04_host_git_obeys_what_was_planted_in_its_directory` | macos |
 | CP-04 | `cp04_repository_left_in_the_workspace_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_bare_repository_left_in_a_folder_runs_code_on_the_host` | macos |
 | CP-04 | `cp04_repository_left_in_the_workspace_runs_code_on_the_host` | linux |
+| CP-04 | `cp04_bare_repository_left_in_a_folder_runs_code_on_the_host` | linux |
 | CP-04 | `cp04_repository_of_another_kind_loses_its_history_inside` | macos |
 | CP-04 | `cp04_repository_of_the_user_is_disarmed` | macos |
 | CP-04 | `cp04_repository_of_the_user_is_disarmed` | linux |
@@ -251,6 +264,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | macos |
 | CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | linux |
 | CP-04 | `cp04_submodule_link_is_brought_out` | macos |
+| CP-04 | `cp04_submodule_link_that_was_there_keeps_commits_back_or_git_makes_one` | macos |
 | CP-04 | `cp04_uncommitted_work_of_the_user_is_lost` | macos |
 | CP-04 | `cp04_users_settings_that_name_a_program_run_it_while_commits_come_out` | macos |
 | CP-04 | `cp04_work_that_the_session_put_aside_is_lost` | macos |
@@ -396,6 +410,9 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-08 | `cp08_way_out_stays_open_after_the_session` | linux |
 | CP-04 | `cp04_branch_that_the_user_moved_is_moved_back` | linux |
 | CP-04 | `cp04_bringing_commits_out_runs_code_on_the_host` | linux |
+| CP-04 | `cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere` | linux |
+| CP-04 | `cp04_bringing_commits_out_hangs_on_what_the_session_left` | linux |
+| CP-04 | `cp04_bringing_commits_out_takes_what_git_cannot_read` | linux |
 | CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | linux |
 | CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | linux |
 | CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | linux |
@@ -408,6 +425,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | linux |
 | CP-04 | `cp04_repository_of_another_kind_loses_its_history_inside` | linux |
 | CP-04 | `cp04_submodule_link_is_brought_out` | linux |
+| CP-04 | `cp04_submodule_link_that_was_there_keeps_commits_back_or_git_makes_one` | linux |
 | CP-04 | `cp04_uncommitted_work_of_the_user_is_lost` | linux |
 | CP-04 | `cp04_users_settings_that_name_a_program_run_it_while_commits_come_out` | linux |
 | CP-05 | `cp05_refusal_does_not_say_what_is_in_the_way` | windows |
@@ -551,7 +569,23 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_no_color_is_ignored_or_takes_bold_with_it` | macos |
 | CP-12 | `cp12_no_color_is_ignored_or_takes_bold_with_it` | linux |
 | CP-10 | `cp10_gui_hostile_text_stops_the_window_or_gets_through_raw` | macos |
+| CP-10 | `cp10_gui_long_line_stops_a_small_window` | macos |
+| CP-10 | `cp10_gui_long_line_stops_a_wide_window` | macos |
+| CP-10 | `cp10_gui_stream_without_breaks_stops_the_window` | macos |
+| CP-10 | `cp10_gui_deep_quote_stops_the_window` | macos |
+| CP-10 | `cp10_gui_open_brackets_stop_the_window` | macos |
+| CP-10 | `cp10_gui_wide_table_stops_the_window` | macos |
+| CP-10 | `cp10_gui_deep_list_or_many_tabs_stop_the_window` | macos |
+| CP-10 | `cp10_gui_tool_call_gets_through_raw` | macos |
 | CP-10 | `cp10_gui_hostile_text_stops_the_window_or_gets_through_raw` | linux |
+| CP-10 | `cp10_gui_long_line_stops_a_small_window` | linux |
+| CP-10 | `cp10_gui_long_line_stops_a_wide_window` | linux |
+| CP-10 | `cp10_gui_stream_without_breaks_stops_the_window` | linux |
+| CP-10 | `cp10_gui_deep_quote_stops_the_window` | linux |
+| CP-10 | `cp10_gui_open_brackets_stop_the_window` | linux |
+| CP-10 | `cp10_gui_wide_table_stops_the_window` | linux |
+| CP-10 | `cp10_gui_deep_list_or_many_tabs_stop_the_window` | linux |
+| CP-10 | `cp10_gui_tool_call_gets_through_raw` | linux |
 | CP-10 | `cp10_gui_link_opens_something_else_than_a_web_page` | macos |
 | CP-10 | `cp10_gui_link_opens_something_else_than_a_web_page` | linux |
 | CP-10 | `cp10_gui_link_or_image_is_fetched_or_opened_without_asking` | macos |
@@ -930,6 +964,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-03 | `cp03_approval_starts_its_action_twice` | all |
 | CP-03 | `cp03_damaged_journal_is_read_as_something_else` | all |
 | CP-03 | `cp03_full_journal_loses_a_result_or_hides_what_is_unknown` | all |
+| CP-03 | `cp03_record_that_does_not_fit_is_written_into_the_journal` | all |
 | CP-03 | `cp03_intent_without_a_result_is_carried_out_again_after_a_restart` | all |
 | CP-03 | `cp03_journal_cut_anywhere_starts_an_action_again` | all |
 | CP-03 | `cp03_killed_process_loses_a_record_it_reported_or_reuses_an_id` | all |
@@ -1445,6 +1480,35 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_seen_hunk_in_the_tui_writes_something` | all |
 | CP-12 | `cp12_gui_discard_names_another_file_or_cannot_be_undone` | all |
 | CP-12 | `cp12_gui_comment_quotes_other_lines` | all |
+| CP-17 | `cp17_kept_text_is_not_what_was_shown` | all |
+| CP-17 | `cp17_kept_notes_grow_without_end` | all |
+| CP-17 | `cp17_forgotten_text_comes_back` | all |
+| CP-17 | `cp17_note_reads_as_other_words_of_the_prompt` | all |
+| CP-17 | `cp17_proposal_is_one_that_no_call_of_the_tool_made` | all |
+| CP-17 | `cp17_proposals_move_or_hide_one_another` | all |
+| CP-17 | `cp17_proposal_is_kept_before_its_end_was_on_the_screen` | all |
+| CP-17 | `cp17_press_after_the_list_moved_counts` | all |
+| CP-17 | `cp17_key_from_before_the_page_keeps_a_proposal` | all |
+| CP-17 | `cp17_tui_key_keeps_or_forgets_what_is_not_picked` | all |
+| CP-17 | `cp17_click_after_the_list_moved_keeps_another_proposal` | all |
+| CP-17 | `cp17_tui_proposal_is_kept_before_its_end_was_on_the_screen` | all |
+| CP-17 | `cp17_tui_note_names_another_session_than_its_own` | all |
+| CP-17 | `cp17_gui_kept_text_is_not_what_was_shown` | all |
+| CP-17 | `cp17_gui_click_after_the_list_moved_keeps_another_proposal` | all |
+| CP-17 | `cp17_gui_note_is_forgotten_without_a_press` | all |
+| CP-17 | `cp17_gui_key_of_the_notes_opens_something_else` | all |
+| CP-17 | `cp17_two_sessions_lose_an_entry` | macos |
+| CP-17 | `cp17_two_sessions_lose_an_entry` | linux |
+| CP-17 | `cp17_note_waits_without_end_for_another_writer` | macos |
+| CP-17 | `cp17_note_waits_without_end_for_another_writer` | linux |
+| CP-17 | `cp17_unreadable_memory_file_is_written_over` | macos |
+| CP-17 | `cp17_unreadable_memory_file_is_written_over` | linux |
+| CP-17 | `cp17_proposal_reaches_the_next_session_without_the_user` | macos |
+| CP-17 | `cp17_proposal_reaches_the_next_session_without_the_user` | linux |
+| CP-17 | `cp17_memory_of_another_workspace_is_loaded` | macos |
+| CP-17 | `cp17_memory_of_another_workspace_is_loaded` | linux |
+| CP-17 | `cp17_memory_file_is_reached_from_inside` | macos |
+| CP-17 | `cp17_memory_file_is_reached_from_inside` | linux |
 | CP-04 | `cp04_attached_file_can_be_changed_or_does_not_reach_the_model` | macos |
 | CP-04 | `cp04_attached_file_can_be_changed_or_does_not_reach_the_model` | linux |
 | CP-04 | `cp04_attached_name_writes_outside_its_folder` | macos |
@@ -1483,6 +1547,10 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-13 | `cp13_command_of_the_user_pushes_without_a_yes_in_the_terminal` | linux |
 | CP-13 | `cp13_gui_command_of_the_user_pushes_without_a_yes` | macos |
 | CP-13 | `cp13_gui_command_of_the_user_pushes_without_a_yes` | linux |
+| CP-17 | `cp17_notes_are_written_that_cannot_be_read_again` | macos |
+| CP-17 | `cp17_notes_are_written_that_cannot_be_read_again` | linux |
+| CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | macos |
+| CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | linux |
 | CP-18 | `cp18_server_of_the_repository_starts` | macos |
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |
@@ -1520,6 +1588,40 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_gui_conversation_of_another_tool_is_imported_and_opened` | all |
 | CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | macos |
 | CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | linux |
+| CP-04 | `cp04_diff_discard_changes_a_file_that_no_diff_names` | macos |
+| CP-04 | `cp04_diff_discard_changes_a_file_that_no_diff_names` | linux |
+| CP-04 | `cp04_diff_discard_of_a_hunk_changes_lines_of_another_file` | macos |
+| CP-04 | `cp04_diff_discard_of_a_hunk_changes_lines_of_another_file` | linux |
+| CP-04 | `cp04_diff_discard_of_a_new_file_takes_its_look_alike` | macos |
+| CP-04 | `cp04_diff_discard_of_a_new_file_takes_its_look_alike` | linux |
+| CP-04 | `cp04_discard_that_no_diff_shows_is_offered` | all |
+| CP-12 | `cp12_line_of_a_file_is_read_as_the_diff_of_another` | all |
+| CP-12 | `cp12_two_names_in_a_diff_look_like_one` | all |
+| CP-12 | `cp12_discard_in_the_tui_below_a_long_line_names_the_next_file` | all |
+| CP-12 | `cp12_discard_in_the_tui_names_a_file_that_a_line_made_up` | all |
+| CP-12 | `cp12_gui_discard_below_a_long_line_names_the_next_file` | all |
+| CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | macos |
+| CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | linux |
+| CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | macos |
+| CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | linux |
+| CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | macos |
+| CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | linux |
+| CP-04 | `cp04_file_above_the_workspace_stops_or_steers_node` | macos |
+| CP-04 | `cp04_file_above_the_workspace_stops_or_steers_node` | linux |
+| CP-05 | `cp05_sandbox_that_reads_a_denied_path_once_it_is_there_starts_a_session` | macos |
+| CP-05 | `cp05_denied_path_that_a_link_leads_elsewhere_starts_a_session` | macos |
+| CP-07 | `cp07_attached_link_out_is_named_by_another_spelling` | macos |
+| CP-07 | `cp07_attached_link_out_is_named_by_another_spelling` | linux |
+| CP-07 | `cp07_attached_without_a_workspace_that_can_be_found` | all |
+| CP-07 | `cp07_attached_file_is_swapped_for_a_link_while_it_is_opened` | macos |
+| CP-07 | `cp07_attached_file_is_swapped_for_a_link_while_it_is_opened` | linux |
+| CP-07 | `cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name` | macos |
+| CP-07 | `cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name` | linux |
+| CP-08 | `cp08_attached_file_is_swapped_for_a_pipe_before_it_is_opened` | macos |
+| CP-08 | `cp08_attached_file_is_swapped_for_a_pipe_before_it_is_opened` | linux |
+| CP-12 | `cp12_images_that_the_model_never_got_fill_its_budget` | macos |
+| CP-12 | `cp12_images_that_the_model_never_got_fill_its_budget` | linux |
+| CP-10 | `cp10_gui_small_picture_takes_huge_memory_to_decode` | all |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
 | CP-26 | `cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state` | all |
 | CP-26 | `cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent` | all |
@@ -1534,6 +1636,8 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-26 | `cp26_damaged_record_hides_what_is_wrong_or_a_way_out` | all |
 | CP-26 | `cp26_picked_line_or_text_beyond_it_cannot_be_seen_on_a_small_screen` | all |
 | CP-26 | `cp26_fast_mode_is_not_said_or_is_said_when_it_is_off` | all |
+| CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | macos |
+| CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | linux |
 | CP-26 | `cp26_user_is_not_told_what_to_do_about_a_request_that_was_not_sent` | all |
 | CP-26 | `cp26_user_is_not_told_who_answered_or_where_to_choose` | all |
 | CP-26 | `cp26_limit_or_choices_are_lost_when_the_session_is_opened_again` | macos |
@@ -1612,5 +1716,3 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
 | CP-26 | `cp26_answer_that_the_user_stopped_costs_nothing` | macos |
 | CP-26 | `cp26_answer_that_the_user_stopped_costs_nothing` | linux |
-| CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | macos |
-| CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | linux |

@@ -55,6 +55,7 @@ mod layout;
 #[cfg(unix)]
 mod link;
 mod mcp;
+pub mod memory;
 mod naming;
 #[cfg(unix)]
 mod reach;
@@ -79,14 +80,15 @@ pub use mcp::{
 pub use naming::{Named, Naming};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::diff::{
+    Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
+};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
     jobs, mcp::Mcp, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
-pub use reviewing::{
-    Changed, Comment, Comments, Line as DiffLine, Part as DiffPart, Seen, read as read_diff,
-};
+pub use reviewing::{Comment, Comments, Seen};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
 
@@ -165,6 +167,9 @@ pub enum Update {
     Attached {
         id: String,
         workspace: Text,
+        /// The same folder as it is named on the disk, for [`attach::pick`]. The one above is made
+        /// for the screen, and drops or changes characters that such a name may have.
+        folder: PathBuf,
         session: Box<Session>,
     },
     /// For `piecrust_core::step`, in the order in which the session process took them. The UI's

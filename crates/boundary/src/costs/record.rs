@@ -95,6 +95,7 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::Path;
 
+    use piecrust_core::Text;
     use piecrust_core::cost::Cost;
     use piecrust_core::status::Order;
 

@@ -3,6 +3,7 @@
 //!
 //! The prices are those of the documentation, written here once more by hand. Each name says what
 //! is broken when the test fails.
+#![expect(clippy::expect_used, reason = "a test may panic")]
 
 mod choices;
 mod ledger;

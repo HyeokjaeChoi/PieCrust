@@ -1,10 +1,19 @@
-use piecrust_client::Ask;
+//! The panel of what the model is told beside the conversation: the instruction files, and on its
+//! second tab the notes that the user keeps.
+
+use piecrust_client::memory::{DELETED_SESSION, Remember};
+use piecrust_client::{Ask, SessionId};
 
 use super::{Panel, Side};
 use crate::app::App;
 use crate::pages::guidance;
 pub(super) use crate::pages::guidance::Page;
-use crate::shared::kit::{BOOK, col};
+use crate::pages::memory;
+use crate::shared::kit::{BOOK, Tx, col};
+use crate::shared::{Port, Request};
+
+/// What is pressed with the command key for the notes.
+pub(in crate::app) const MEMORY_KEY: (&str, bool) = ("M", true);
 
 pub(super) const PANEL: Panel = Panel {
     id: "instructions",
@@ -16,11 +25,33 @@ pub(super) const PANEL: Panel = Panel {
     sign: None,
     read: |app| {
         app.look(Ask::Instructions);
+        if app.beside.memory.shown {
+            app.look(Ask::Memory(Remember::List));
+        }
     },
     focus: guidance::focus,
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
-        let page = guidance::view(&app.beside.guidance, k, App::ask, covers);
+        let port: Port<App, memory::Page> = Port {
+            get: |app| &app.beside.memory,
+            get_mut: |app| &mut app.beside.memory,
+            ask: App::ask,
+        };
+        let shown = app.beside.memory.shown;
+        let notes = shown.then(|| {
+            let title = |id: &SessionId| {
+                let title = app.sessions.title(id.as_str());
+                let title = title.map(|title| match title {
+                    "" => "제목 없는 세션",
+                    title => title,
+                });
+                let listed = app.sessions.listed();
+                listed.then(|| title.unwrap_or(DELETED_SESSION).to_owned())
+            };
+            memory::view(&app.beside.memory, app.chat.session(), title, k, port)
+        });
+        let tabs = memory::tabs(shown, k, port);
+        let page = guidance::view(&app.beside.guidance, k, App::ask, covers, tabs, notes);
         col()
             .key("instructions")
             .min_h(0.0)
@@ -28,3 +59,30 @@ pub(super) const PANEL: Panel = Panel {
             .child(page)
     },
 };
+
+impl App {
+    /// Opens the panel on the notes. With `toggles`, it closes if they are in sight already.
+    pub(in crate::app) fn memory(&mut self, toggles: bool, tx: &mut Tx) {
+        let shows = self.layout.shows(&PANEL);
+        if toggles && shows && self.beside.memory.shown {
+            self.toggle(&PANEL, tx);
+            return;
+        }
+        self.beside.memory.shown = true;
+        if shows {
+            (PANEL.read)(self);
+            (PANEL.focus)(tx);
+        } else {
+            self.toggle(&PANEL, tx);
+        }
+        self.ask(Request::List, tx);
+    }
+
+    /// Runs with every turn of the window: the buttons of the notes wait after the list moved.
+    pub(super) fn tick_memory(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let visible = self.layout.shows(&PANEL) && self.beside.memory.shown;
+        let visible = visible && !self.approval.is_open();
+        let session = self.chat.session();
+        self.beside.memory.tick(now, visible, session, tx)
+    }
+}

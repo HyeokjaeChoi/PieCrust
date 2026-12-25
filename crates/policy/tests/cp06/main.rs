@@ -21,6 +21,7 @@ const HEADERS: &[(&str, &[u8])] = &[
 ];
 
 /// The decision for a user who has set no limit and chosen nothing. `cp26` has the others.
+#[expect(clippy::expect_used, reason = "a test may panic")]
 fn check(request: &Request<'_>) -> Result<Upstream, Refusal> {
     let mut ledger = Ledger::default();
     let checked = piecrust_policy::llm::check(request, ledger.rules())?;

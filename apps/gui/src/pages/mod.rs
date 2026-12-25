@@ -7,5 +7,6 @@ pub(crate) mod git;
 pub(crate) mod guidance;
 pub(crate) mod jobs;
 pub(crate) mod mcp;
+pub(crate) mod memory;
 pub(crate) mod sessions;
 pub(crate) mod todo;

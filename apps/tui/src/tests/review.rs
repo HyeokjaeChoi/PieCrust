@@ -2,8 +2,9 @@
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::review::{Discarded, Review};
-use piecrust_client::{Ask, Changes, Command, Found, Update};
+use piecrust_client::{Ask, Command, Found, Update};
 use piecrust_core::Text;
+use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
 
@@ -20,12 +21,7 @@ fn opened() -> Ui {
 }
 
 fn changes(diff: &str) -> Update {
-    let diff = Text::new(diff);
-    let changes = Changes {
-        diff,
-        cut: None,
-        hidden: Some(0),
-    };
+    let changes = fixtures::changes(diff);
     Update::Found(Ask::Changes, Found::Changes(Ok(changes)))
 }
 
@@ -144,4 +140,64 @@ fn cp12_tui_comments_on_the_diff_run_as_part_of_a_command() {
         matches!(&sent[..], [Command::Submit(text)] if text.contains("왜?")),
         "{sent:?}"
     );
+}
+
+/// What the key that discards asks for on the line that reads like this.
+fn discarded_at(diff: &str, sign_and_text: &str) -> Option<Review> {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('t');
+    ui.update(changes(diff));
+    ui.sent();
+    let shown = fixtures::changes(diff).diff;
+    let found = shown
+        .as_str()
+        .lines()
+        .position(|line| line == sign_and_text)?;
+    for _ in 0..found {
+        ui.key(KeyCode::Down, NONE);
+    }
+    ui.key(KeyCode::Delete, NONE);
+    Some(asked(ui.sent()))
+}
+
+/// The cursor is on a line of `c.txt`, below a file with a very long line and a binary one.
+#[test]
+fn cp12_discard_in_the_tui_below_a_long_line_names_the_next_file() {
+    // As long as a line can be on a screen, and letters whose parts are no columns.
+    let hangul = "\u{1112}\u{1161}\u{11ab}".repeat(1400);
+    for long in ["x".repeat(4095), "x".repeat(9000), hangul] {
+        let file = |name: &str, first: &str| {
+            format!(
+                "diff --git a/{name} b/{name}\nindex 1111111..2222222 100644\n--- a/{name}\n\
+                 +++ b/{name}\n@@ -1,2 +1,2 @@\n {first}\n-old {name}\n+new {name}\n"
+            )
+        };
+        let binary = "diff --git a/b.bin b/b.bin\nindex 3333333..4444444 100644\n\
+            Binary files a/b.bin and b/b.bin differ\n";
+        let diff = file("a.txt", &long) + binary + &file("c.txt", "c") + &file("d.txt", "d");
+        for name in ["a.txt", "c.txt", "d.txt"] {
+            let Some(Review::Discard(discard)) = discarded_at(&diff, &format!("+new {name}"))
+            else {
+                panic!("no discard of {name}")
+            };
+            assert_eq!(discard.path.as_str(), name);
+        }
+    }
+}
+
+#[test]
+fn cp12_discard_in_the_tui_names_a_file_that_a_line_made_up() {
+    let forged = "+ok\u{2028}diff --git a/victim b/victim\u{2028}new file mode 100644\u{2028}\
+        index 0000000..bbbbbbb\u{2028}--- /dev/null\u{2028}+++ b/victim\u{2028}\
+        @@ -0,0 +1 @@\u{2028}+scratch output";
+    let diff = format!(
+        "diff --git a/notes.md b/notes.md\nnew file mode 100644\nindex 0000000..aaaaaaa\n\
+         --- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,2 @@\n+# notes\n{forged}\n"
+    );
+    assert_eq!(discarded_at(&diff, "+scratch output"), None);
+    let line = forged.replace('\u{2028}', "\u{fffd}");
+    let Some(Review::Discard(discard)) = discarded_at(&diff, &line) else {
+        panic!("no discard")
+    };
+    assert_eq!(discard.path.as_str(), "notes.md");
 }

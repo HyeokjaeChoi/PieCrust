@@ -74,7 +74,7 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
-    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, NotBrought,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, NotBrought, Notes,
     Outside, Programs, Settle, Started, Surroundings, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
@@ -179,6 +179,7 @@ pub struct Handle {
     surroundings: Surroundings,
     files: Files,
     instructions: Arc<Instructions>,
+    notes: Notes,
     attachments: Attachments,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
@@ -346,6 +347,8 @@ struct Loop {
     images: Vec<Image>,
     /// Every image that the model still has, also from earlier runs of the session.
     sent: Vec<attached::Sent>,
+    /// Those of them whose message pi has not reported yet.
+    unseen: Vec<String>,
     logged: usize,
 }
 
@@ -376,6 +379,7 @@ fn begin(
     let about_git = without_git.or(large_files).filter(|line| !known(line));
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
+    let no_memory = started.no_memory.clone().filter(|line| !known(line));
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -405,6 +409,7 @@ fn begin(
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
         commands: commands_in,
@@ -428,6 +433,7 @@ fn begin(
         logged: 0,
         images: Vec::new(),
         sent: Vec::new(),
+        unseen: Vec::new(),
     };
     if let Some(served) = &running.served {
         running.sent = served.images();
@@ -435,7 +441,8 @@ fn begin(
     running.show_costs();
     let damaged = running.session.borrow().cost().problem().map(str::to_owned);
     let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
-    running.explain_all(about_git.into_iter().chain(changed).chain(earlier));
+    let at_start = about_git.into_iter().chain(changed).chain(no_memory);
+    running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
     (handle, ended)
@@ -718,6 +725,11 @@ impl Loop {
                     }
                     let (told, answered) = if takes {
                         if !images.is_empty() {
+                            // A command of pi may write the message anew, without the list.
+                            if !text.starts_with('/') {
+                                let paths = images.iter().map(|(path, _)| path.clone());
+                                self.unseen.extend(paths);
+                            }
                             let sizes = images.iter();
                             let sizes = sizes.map(|(path, image)| (path.clone(), image.data.len()));
                             self.sent.extend(sizes);
@@ -837,6 +849,7 @@ impl Loop {
         if let Some(served) = &mut self.served {
             events = served.send(events);
         }
+        attached::seen(&mut self.unseen, &events);
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
@@ -875,6 +888,16 @@ impl Loop {
             && !self.used.contains(model.id.as_str())
         {
             self.used.insert(model.id.as_str().to_owned());
+        }
+        let session = self.session.borrow();
+        let rests = session.turn() == Turn::Idle && session.queue().waiting().next().is_none();
+        drop(session);
+        // What no message has named by now was refused or taken back: the model never got it, and
+        // it must not count against what the model can still take.
+        if rests && !self.unseen.is_empty() {
+            self.sent.retain(|(path, _)| !self.unseen.contains(path));
+            self.unseen.clear();
+            self.keep_sent();
         }
         if compacted && !self.sent.is_empty() {
             let session = self.session.borrow();

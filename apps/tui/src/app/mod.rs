@@ -6,7 +6,7 @@ mod help;
 pub(crate) mod menu;
 mod terminal;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
@@ -74,6 +74,8 @@ pub(crate) struct App {
     /// Over the page, whichever it is.
     approval: Approval,
     workspace: Text,
+    /// The same as it is named on the disk, for the files that are attached. Empty before.
+    folder: PathBuf,
     session: Session,
     desk: Desk,
     told: Option<Told>,
@@ -114,6 +116,7 @@ impl App {
             ask: Ask::new(Question::End),
             approval: Approval::new(Instant::now()),
             workspace: Text::default(),
+            folder: PathBuf::new(),
             session: Session::default(),
             desk,
             told: None,
@@ -248,6 +251,9 @@ impl App {
     pub(crate) fn tick(&mut self, now: Instant) {
         let before = self.seconds();
         self.now = now;
+        if let Some(over) = self.over() {
+            over.tick(now);
+        }
         self.changed |= self.page == Page::Chat && self.seconds() != before;
         if self.moves_at().is_some_and(|at| now >= at) {
             (self.moved, self.changed) = (now, true);
@@ -294,8 +300,12 @@ impl App {
         self.approval.leave(self.desk.is_opening());
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
+                self.folder = folder;
                 self.show(workspace, *session);
                 // A list that the user is waiting for says it as well.
                 if self.desk.is_new() && self.desk.send(Command::ListSessions).is_ok() {
@@ -380,6 +390,7 @@ impl App {
                 self.changed = true;
             }
             Update::OtherBuild => {
+                self.folder = PathBuf::new();
                 self.show(Text::default(), Session::default());
                 self.ask(Question::Restart);
             }
@@ -484,6 +495,9 @@ impl App {
             self.tell(Told::Hint(
                 "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. Ctrl+S로 볼 수 있습니다",
             ));
+        }
+        if let Some(over) = self.over() {
+            over.listed(&entries);
         }
         self.sessions
             .arrived(entries, SystemTime::now(), self.desk.id());
@@ -728,7 +742,7 @@ impl App {
             (Some(rest), Some(home)) => home.join(rest),
             _ => PathBuf::from(path),
         };
-        match pick(&path, Path::new(self.workspace.as_str())) {
+        match pick(&path, &self.folder) {
             Ok(Picked::Mention(file)) => {
                 self.chat.clear_draft();
                 self.chat.mention(&file);
@@ -753,6 +767,15 @@ impl App {
                 let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
                 self.over = Some((entry, kept.map_or_else(overlay, |(_, over)| over)));
                 self.page = Page::Over;
+                let now = self.now;
+                let lists = self.over().is_some_and(|over| {
+                    over.tick(now);
+                    over.lists()
+                });
+                // Nobody to ask: the page shows what it has without the names.
+                if lists {
+                    self.desk.send(Command::ListSessions).ok();
+                }
                 self.look();
                 self.changed = true;
             }

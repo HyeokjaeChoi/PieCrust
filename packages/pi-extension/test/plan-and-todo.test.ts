@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { onlyReads, plan } from "../src/features/plan/index.ts";
+import { remember } from "../src/features/remember/index.ts";
 import { todo } from "../src/features/todo/index.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
@@ -88,6 +89,8 @@ test("plan mode lets the model change something, or holds it back when it is off
     }
     // The jobs that run go on, and the model may look at them.
     assert(!blocks("job_output") && !blocks("job_list"));
+    // A proposal changes nothing.
+    assert(!blocks("remember"));
     // And it may ask the user what the plan depends on.
     assert(!blocks("ask_user"));
     assert(blocks("bash", { command: "rm x" }) && !blocks("bash", { command: "ls" }) && !blocks("read"));
@@ -129,4 +132,10 @@ test("the list of steps is lost with the process or is shown as another one", as
   assert.deepEqual(next.shown, pi.shown);
   await next.call({ steps: [] });
   assert.equal(next.shown.get("todo"), undefined);
+});
+
+test("a note that is too long to keep is proposed", async () => {
+  const pi = load(remember);
+  await pi.call({ text: "a".repeat(1024) });
+  await assert.rejects(async () => pi.call({ text: "가".repeat(342) }), /longer/);
 });
