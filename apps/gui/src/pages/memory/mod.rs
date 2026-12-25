@@ -285,7 +285,8 @@ fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, 
         .gap(S1)
         .child(exact(&entry.text, k))
         .child(below)
-        .child(row().w_full().child(from))
+        // Its words begin where those above it do, and its ground reaches beyond them.
+        .child(row().w_full().child(from.mx(-S2)))
 }
 
 fn offered<S: 'static>(

@@ -324,7 +324,7 @@ fn named(ui: &Ui, role: &str, words: &str) -> ElementInfo {
     found.unwrap_or_else(|| panic!("no {role} {words}"))
 }
 
-fn press_at(ui: &mut Ui, [x, y, width, height]: [f32; 4]) {
+pub(super) fn press_at(ui: &mut Ui, [x, y, width, height]: [f32; 4]) {
     let (x, y) = (x + width / 2.0, y + height / 2.0);
     ui.window.pointer_move(x, y);
     ui.window.pointer_down(x, y);

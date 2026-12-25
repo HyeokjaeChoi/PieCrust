@@ -248,7 +248,14 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
         .on_close(move |state: &mut S, tx| {
             get_mut(state).close_find();
             focus(tx);
-        })
+        });
+    // rune writes that nothing was found in the colour of a failure. Words of our own are muted.
+    let bar = if find.count == 0 && !find.field.text.is_empty() {
+        bar.status_text("없습니다")
+    } else {
+        bar
+    };
+    let bar = bar
         .build(k)
         .fill(k.bg.default.rest)
         // The bar is the box of its field, which rune draws without one.
