@@ -449,10 +449,25 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             excludes: excludes.into_iter().chain(of_host).collect(),
         }
     });
-    if let (Some(points), Some(directory)) = (&points, record.as_deref().and_then(Path::parent)) {
-        let (points, directory) = (points.clone(), directory.to_owned());
+    let mut remembered = false;
+    if let (Some(points), Some(kept)) = (&points, record.as_deref().and_then(Path::parent)) {
+        let (points, order) = (points.clone(), kept.to_owned());
+        if order.join(points::RESTORE).exists() {
+            // Before the files come back: a repository among them was made inside, and is not the
+            // user's. From here on the directory stays if the start is refused, and the next one
+            // disarms what has come back.
+            let known = (inputs.workspace.clone(), inputs.git_dir.clone());
+            let session_dir = inputs.session_dir.clone();
+            let known = move || remember(&known.0, Some(&known.1), HERE.1, &session_dir);
+            let known = spawn_blocking(known).await;
+            known
+                .unwrap_or_else(|_| Err("도중에 끊겼습니다".to_owned()))
+                .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
+            directory.used = true;
+            remembered = true;
+        }
         // Not as long as the other parts: it may change thousands of files.
-        let restoring = spawn_blocking(move || points.restore(&directory));
+        let restoring = spawn_blocking(move || points.restore(&order));
         let restored = restoring.await.map_err(|error| error.to_string());
         // What was to be done is still written down, so the next start says it again.
         restored.flatten().map_err(Refusal::Harness)?;
@@ -635,6 +650,9 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         let (cleared, known) = thread::scope(|scope| {
             // In a large workspace this takes longer than the probe.
             let look = scope.spawn(|| {
+                if remembered {
+                    return Ok(());
+                }
                 let common = Some(&*inputs.git_dir);
                 remember(&inputs.workspace, common, HERE.1, &inputs.session_dir)
             });
