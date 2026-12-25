@@ -167,11 +167,14 @@ BrowserContext 둘에 저마다 proxy를 주고(`proxyBypassList: "<-loopback>"`
 | `file:`, `chrome:`으로 가는 링크 | Chrome이 막는다. **우리가 부르는 `Page.navigate`는 `file:///etc/hosts`를 연다.** 우리가 걸러야 한다 |
 | 자체 서명 인증서 | 경고 화면을 눌러 지나갈 수 있다. 프로필의 `ssl.error_override_allowed=false`면 지나갈 수 없다 |
 | 모르는 scheme | 페이지가 그대로 있고 사건이 온다 |
+| `mailto:`, 누른 뒤 | **사용자의 메일 프로그램이 뜬다**(CI의 macOS). 누르지 않으면 `webcal:`은 "a user gesture is required"로 막힌다 |
 | `alert`, `confirm` | 사건이 오고 우리가 답할 때까지 기다린다 |
 | `window.open` | 누른 뒤에만 된다. 새 탭을 멈춘 채 닫으면 요청이 0이다. 순서는 `Target.closeTarget` 다음에 바로 `Runtime.runIfWaitingForDebugger` |
 | 끝나지 않는 스크립트 | 다른 탭은 답한다. `Runtime.terminateExecution`이 2 ms에 멈춘다 |
 | `<select>`, 날짜와 색 고르기 | **그림에 나오지 않는다.** `<select>`는 `appearance: base-select`를 넣으면 나오고 눌린다. 엄한 CSP에서도 된다 |
 
+- 다른 프로그램의 주소를 막는 길. 해가 없는 `webcal`, `geo`, `magnet`, `tel`, `shortcuts`, `vscode`, `web+x`로 보았다. 프로필의 `custom_handlers`와 `registerProtocolHandler`는 쓰이지 않는다. 프로필의 `policy.url_blocklist`와 `url_allowlist`는 조직이 관리하지 않는 Chrome에서도 듣는다: 탭, frame, 새 창에서 모두 막히고, 우리가 부르는 `Page.navigate`의 `file:///etc/hosts`와 `view-source:`도 `net::ERR_BLOCKED_BY_ADMINISTRATOR`다. `about:blank`, `srcdoc`, `blob:`, `data:` frame, worker, `javascript:`는 그대로 된다. `chrome://version`은 열린다.
+- 그렇게 막힌 이동은 페이지를 오류 화면으로 바꾼다. 따로 된 world의 `navigation.addEventListener('navigate', …)`가 `preventDefault()`하면 주소, 링크, 양식, 새 창, frame, 타이머 가운데 어느 길로도 페이지가 남는다.
 - `sandbox-exec` 안에서는 모두 허용하는 profile로도 Chrome이 "sandbox initialization failed"로 끝난다. `--no-sandbox`로만 뜬다.
 - 접근성 트리(`Accessibility.getFullAXTree`)로 만든 글은 작은 양식 페이지에서 27줄, 674바이트다. 비밀번호 칸은 점으로 온다. 번호로 누르면 페이지가 진짜 클릭(`isTrusted`)으로 본다.
 - `Overlay.setInspectMode`로 요소를 고르면 테두리가 그림에 보이고 페이지는 그 클릭을 모른다.

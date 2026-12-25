@@ -217,7 +217,7 @@ mod tests {
         ]);
         let field = json!({ "value": { "value": "kim" }, "properties": states });
         let field = with(node("4", "textbox", "Name", &["9"]), field);
-        let hidden = node("5", "generic", "", &["10", "11"]);
+        let hidden = node("5", "generic", "hidden", &["10", "11"]);
         let hidden = with(hidden, json!({ "ignored": true }));
         let icon = json!([{ "name": "focusable", "value": { "value": true } }]);
         let icon = with(node("6", "button", "", &[]), json!({ "properties": icon }));

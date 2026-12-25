@@ -42,6 +42,12 @@ const WEBRTC: &str = "new Promise((done) => {
   peer.createDataChannel(''); peer.createOffer().then((offer) => peer.setLocalDescription(offer));
   setTimeout(() => done('no end'), LIMIT); })";
 
+/// Keeps a page where Chrome would show an error in its place, because it wants to go to an address
+/// that belongs to another program. In a world of its own no page can take the listener away.
+const STAY: &str = "navigation.addEventListener('navigate', (event) => {
+  const to = event.destination.url;
+  if (!/^(https?|about|blob|data):/.test(to)) { event.preventDefault(); piecrustStays(to); } });";
+
 /// Why something did not work. The words are for the agent, which tells the user.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Problem {
@@ -152,7 +158,10 @@ impl Chrome {
             context: String::new(),
             tab: Tab::default(),
         };
-        chrome.set_up().await?;
+        match chrome.set_up().await {
+            Err(Problem::Gone) => return Err(said("the browser ended as soon as it had started")),
+            other => other?,
+        }
         chrome.check().await?;
         Ok(chrome)
     }
@@ -205,16 +214,21 @@ impl Chrome {
         for domain in ["Page", "Runtime", "Log", "Inspector", "WebAuthn"] {
             self.tab(&format!("{domain}.enable"), json!({})).await?;
         }
+        let tell = json!({ "name": "piecrustStays", "executionContextName": "piecrust" });
+        self.tab("Runtime.addBinding", tell).await?;
+        let stay = json!({ "source": STAY, "worldName": "piecrust" });
+        self.tab("Page.addScriptToEvaluateOnNewDocument", stay)
+            .await?;
         self.tab("Runtime.runIfWaitingForDebugger", json!({}))
             .await?;
         Ok(())
     }
 
-    /// Looks at the two ways around the proxy that a version of Chrome may leave open: loopback,
-    /// which it does not take for a proxy's business by itself, and WebRTC, which has a way of its
-    /// own. Chrome drops a switch that it does not know without a word.
+    /// Looks at the ways around the proxy that a version of Chrome may leave open: loopback, which
+    /// it does not take for a proxy's business by itself, WebRTC, which has a way of its own, and
+    /// what is no request at all. Chrome drops a switch that it does not know without a word.
     async fn check(&mut self) -> Result<(), Problem> {
-        let goes_around = || said("this Chrome does not keep to PieCrust's network limits");
+        let goes_around = || said("this Chrome does not keep to PieCrust's limits");
         let (address, word) = self.pages.probe();
         let word = word.to_owned();
         let shown = match self.go(&address).await {
@@ -226,6 +240,15 @@ impl Chrome {
         };
         if shown != word {
             return Err(goes_around());
+        }
+        // Neither does it when it opens what the profile forbids, a file or a program: the lists of
+        // whoever manages this computer take the place of ours. No program has the second address.
+        for address in ["file:///", "piecrust-check:"] {
+            let to = json!({ "url": address });
+            let refused = text(&self.tab("Page.navigate", to).await?, "/errorText");
+            if refused != "net::ERR_BLOCKED_BY_ADMINISTRATOR" {
+                return Err(goes_around());
+            }
         }
         let trap = || -> std::io::Result<UdpSocket> {
             let trap = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -454,6 +477,10 @@ impl Chrome {
             // too, and no load.
             Some("Page.frameStoppedLoading") if of("/frameId") == self.tab.target => {
                 self.tab.loaded = true;
+            }
+            Some("Runtime.bindingCalled") => {
+                let line = format!("another program, which was not started: {}", of("/payload"));
+                self.tab.said.add(&line);
             }
             Some("Page.windowOpen") => {
                 let line = format!("a new window, which was not opened: {}", of("/url"));

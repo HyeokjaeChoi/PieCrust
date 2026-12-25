@@ -14,9 +14,11 @@ use piecrust_sandbox::Browser;
 const DATA: &str = "data";
 /// A page with a bad certificate cannot be passed, also not with a click. The second says the
 /// same as a switch does: Chrome drops switches that it does not know without a word, and this
-/// one has changed its name before.
+/// one has changed its name before. The third keeps every tab from files, and from addresses that
+/// start a program of the user: a click on `mailto:` opened their letters.
 const PREFERENCES: &str = r#"{"ssl":{"error_override_allowed":false},
-"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}"#;
+"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"},
+"policy":{"url_blocklist":["*"],"url_allowlist":["http://*","https://*","data:*"]}}"#;
 /// Chrome's other processes may write for a moment after it has ended.
 const PATIENCE: Duration = Duration::from_secs(10);
 

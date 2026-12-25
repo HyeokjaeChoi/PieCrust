@@ -103,7 +103,7 @@ impl World {
         };
         let proxy = Proxy::start(config).await.unwrap();
         let seen = Arc::default();
-        serve(&proxy, pages, &seen);
+        serve(&proxy, PORT, pages, &seen);
         let maker = Maker {
             seat: Seat::new(&directory.join("session")),
             servers: Servers {
@@ -211,7 +211,7 @@ impl Drop for World {
 
 /// A server in the sandbox, as `serve.cjs` makes one: connections that wait, here for one client
 /// with one request each.
-fn serve(proxy: &Proxy, pages: Vec<Page>, seen: &Arc<Mutex<Vec<String>>>) {
+fn serve(proxy: &Proxy, port: u16, pages: Vec<Page>, seen: &Arc<Mutex<Vec<String>>>) {
     let (at, token) = (proxy.port(), proxy.token().expose_secret().to_owned());
     let pages = Arc::new(pages);
     for _ in 0..8 {
@@ -220,7 +220,7 @@ fn serve(proxy: &Proxy, pages: Vec<Page>, seen: &Arc<Mutex<Vec<String>>>) {
             let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, at))?;
             write!(
                 &stream,
-                "GET /serve/{PORT} HTTP/1.1\r\nHost: 127.0.0.1:{at}\r\nx-api-key: {token}\r\n\
+                "GET /serve/{port} HTTP/1.1\r\nHost: 127.0.0.1:{at}\r\nx-api-key: {token}\r\n\
                  x-piecrust-owner: {:032}\r\nConnection: Upgrade\r\nUpgrade: piecrust-serve\r\n\r\n",
                 1
             )?;
@@ -418,17 +418,17 @@ async fn cp24_chrome_that_ignores_a_switch_is_used() {
     let old = write("old", old);
     let too_old = "the browser is too old: Chrome/158.9.9. It has to be 159 or newer";
     assert_eq!(world.start(&old, &[]).await.map(drop), Err(said(too_old)));
-    let around = || {
-        Err(said(
-            "this Chrome does not keep to PieCrust's network limits",
-        ))
-    };
+    let around = || Err(said("this Chrome does not keep to PieCrust's limits"));
     let preferences =
         "sed -i.old s/disable_non_proxied_udp/default/ \"${1#*=}/Default/Preferences\"";
+    let files = "sed -i.old s/url_blocklist/x/ \"${1#*=}/Default/Preferences\"";
+    let programs = "sed -i.old 's|\"[*]\"|\"file://*\"|' \"${1#*=}/Default/Preferences\"";
     for (name, before, without, orders, expected) in [
         ("nothing", "env > \"$0.env\"", "--nothing", "", Ok(())),
         ("webrtc", preferences, "--webrtc-ip*", "", around()),
         ("loopback", "", "--nothing", "s/<-loopback>/a/g", around()),
+        ("files", files, "--nothing", "", around()),
+        ("programs", programs, "--nothing", "", around()),
     ] {
         let script = format!(
             "{before}\nfor a; do shift; case $a in {without}) ;; \
@@ -638,6 +638,12 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
         ("/file", to("file:///etc/hosts")),
         ("/chrome", to("chrome://version")),
         ("/program", to("vscode://open")),
+        (
+            "/script",
+            html(
+                "<p>x</p><script>location = \"javascript:void(document.querySelector('p').textContent = 'kept')\"</script>",
+            ),
+        ),
         ("/inside", to("/there")),
         (
             "/back",
@@ -672,7 +678,11 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
         ),
         ("/file", ""),
         ("/chrome", ""),
-        ("/program", ""),
+        (
+            "/program",
+            "another program, which was not started: vscode://open\n",
+        ),
+        ("/script", ""),
     ] {
         let text = world.show(path).await;
         assert!(text.contains("text \"kept\""), "{path}: {text}");
@@ -701,6 +711,24 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
     assert!(asked.iter().all(|name| name == "github.com."), "{asked:?}");
     assert_eq!(world.github.requests().len(), 0);
     assert!(world.questions.try_recv().is_err(), "a page asks");
+}
+
+/// The agent opens the page right after it has started the server.
+#[tokio::test]
+async fn cp24_server_that_has_just_begun_is_not_found() {
+    let mut world = World::new("late", "", &[]).await;
+    let (request, nobody) = (Request::Open("localhost:5174/".to_owned()), Arc::default());
+    let later = async {
+        let _a_moment = timeout(Duration::from_millis(300), pending::<()>()).await;
+        serve(&world.proxy, 5174, vec![("/", html("<p>there"))], &nobody);
+    };
+    let (answer, ()) = tokio::join!(world.maker.answer(&mut world.chrome, &request), later);
+    let (text, _) = answer.unwrap();
+    assert!(text.contains("\ntext \"there\"\n"), "{text}");
+
+    let nobody = world.open("localhost:5175/").await;
+    let none = "no server runs on port 5175 of the sandbox. Servers run on 5173, 5174";
+    assert_eq!(nobody, Err(said(none)));
 }
 
 #[tokio::test]
@@ -735,8 +763,9 @@ async fn cp24_new_window_sends_a_request() {
 /// `news:` over without a question, and asks in a window that nobody sees about the others.
 #[tokio::test]
 async fn cp24_page_starts_a_program_of_the_user() {
-    let page = "<a id=a>x</a><script>location = 'mailto:a@b.example'</script>";
-    let mut world = World::new("programs", "", &[("/", "here"), ("/away", page)]).await;
+    let away = "<script>location = 'mailto:a@b.example'</script>";
+    let pages = [("/", "<a id=a>x</a>"), ("/away", away)];
+    let mut world = World::new("programs", "", &pages).await;
     world.show("/").await;
     #[cfg(target_os = "linux")]
     let opened = handler(&beside(&world.directory.join("session")));
@@ -746,34 +775,44 @@ async fn cp24_page_starts_a_program_of_the_user() {
     ];
     let running = || programs.map(|program| processes(Path::new(program)));
     let before = running();
-    world.show("/away").await;
-    let chrome = world.chrome.as_mut().unwrap();
-    for to in [
-        "mailto:a@b.example",
-        "news:a.b",
-        "snews:a.b",
-        "x-apple.systempreferences:",
-        "tel:1",
-    ] {
-        for script in [
-            format!("location = '{to}'"),
-            format!("a.href = '{to}'; a.click()"),
+    // With what keeps the page, and with what keeps the program alone.
+    for stays in [true, false] {
+        if !stays {
+            let ours = serde_json::json!({ "identifier": "1" });
+            let chrome = world.chrome.as_mut().unwrap();
+            let ours = chrome.tab("Page.removeScriptToEvaluateOnNewDocument", ours);
+            ours.await.unwrap();
+        }
+        let text = world.show("/away").await;
+        let kept = text.contains("address: http://localhost:5173/away\n");
+        assert_eq!(kept, stays, "{text}");
+        for to in [
+            "mailto:a@b.example",
+            "news:a.b",
+            "snews:a.b",
+            "x-apple.systempreferences:",
+            "tel:1",
         ] {
-            // As if the user had clicked.
-            let how = serde_json::json!({ "expression": script, "userGesture": true });
-            chrome.tab("Runtime.evaluate", how).await.unwrap();
-            chrome.settle().await.unwrap();
+            for script in [
+                format!("location = '{to}'"),
+                format!("a.href = '{to}'; a.click()"),
+            ] {
+                world.show("/").await;
+                // As if the user had clicked.
+                let how = serde_json::json!({ "expression": script, "userGesture": true });
+                let chrome = world.chrome.as_mut().unwrap();
+                chrome.tab("Runtime.evaluate", how).await.unwrap();
+                chrome.settle().await.unwrap();
+                let text = world.look().await;
+                let kept = text.contains("address: http://localhost:5173/\n");
+                assert_eq!(kept, stays, "{to}: {text}");
+            }
         }
     }
     let _while_one_starts = timeout(Duration::from_secs(3), pending::<()>()).await;
     assert_eq!(running(), before);
     #[cfg(target_os = "linux")]
     assert!(!opened.exists());
-    let text = world.look().await;
-    assert!(
-        text.contains("address: http://localhost:5173/away\n"),
-        "{text}"
-    );
 }
 
 /// Gives whoever has this home a program for letters, and says which file it makes.
