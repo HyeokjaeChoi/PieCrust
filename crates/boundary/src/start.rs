@@ -1,7 +1,9 @@
 //! The start and the end of a session.
 
 use std::fs::{self, DirBuilder, OpenOptions};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpListener};
 use std::num::NonZeroU16;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -40,7 +42,7 @@ use crate::repository::make as make_directory;
 use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 #[cfg(target_os = "linux")]
-use crate::secret::{NoSecret, secret};
+use crate::secret::{NoSecret, secret, there};
 use crate::versions::versions;
 use crate::{
     Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
@@ -202,6 +204,32 @@ impl Drop for Ending {
 /// before the runtime and any other thread.
 pub fn harden() -> Result<(), Refusal> {
     piecrust_sandbox::harden_process().map_err(|error| Refusal::Process(error.to_string()))
+}
+
+/// Whether the user has put the LLM key into the Keychain, `None` if nobody can say. Only the
+/// attributes of the item are asked for: the key is not read, and nothing is asked of the user.
+#[cfg(target_os = "macos")]
+pub fn has_llm_key(_kept: &Path) -> Option<bool> {
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+    /// `errSecItemNotFound`.
+    const NOT_FOUND: i32 = -25_300;
+    let found = ItemSearchOptions::new()
+        .class(ItemClass::generic_password())
+        .service(KEY_SERVICE)
+        .account(KEY_ACCOUNT)
+        .load_attributes(true)
+        .search();
+    match found {
+        Ok(found) => Some(!found.is_empty()),
+        Err(error) => (error.code() == NOT_FOUND).then_some(false),
+    }
+}
+
+/// Whether the user has put the LLM key where [`llm_key`] looks for it, `None` if nobody can say.
+/// The key is not read.
+#[cfg(target_os = "linux")]
+pub fn has_llm_key(kept: &Path) -> Option<bool> {
+    there(kept, KEY_ACCOUNT)
 }
 
 /// The user's key for the LLM API, from the Keychain (ADR 0007). The system may ask the user
@@ -630,6 +658,44 @@ struct Prepared {
     own: Option<PathBuf>,
     directory: Directory,
     servers: Servers,
+}
+
+/// What a start does up to the probe, with an empty workspace, no policy and no proxy. Leaves
+/// nothing behind. `kept` and `run_dir` are those of a session.
+pub(crate) fn probe(kept: &Path, run_dir: &Path, programs: Programs) -> Result<(), Refusal> {
+    let name = format!("piecrust-doctor-{:016x}", RandomState::new().hash_one(0_u8));
+    let base = std::env::temp_dir().join(name);
+    let cleared = probe_in(&base, kept, run_dir, programs);
+    drop(fs::remove_dir_all(&base));
+    cleared
+}
+
+fn probe_in(base: &Path, kept: &Path, run_dir: &Path, programs: Programs) -> Result<(), Refusal> {
+    let [workspace, journal] = ["workspace", "journal"].map(|part| base.join(part));
+    own_directory(&workspace)?;
+    own_directory(&journal)?;
+    let own = Own {
+        private: kept.exists().then(|| kept.to_owned()).into_iter().collect(),
+        journal: journal.join("doctor"),
+    };
+    let state = base.join("state");
+    // What dead sessions have left stays for the next start of a session.
+    let (prepared, _left) = prepare(&workspace, &state, run_dir, &own, programs)?;
+    let Prepared {
+        policy,
+        mut inputs,
+        directory: _unused,
+        ..
+    } = prepared;
+    #[cfg(target_os = "linux")]
+    make_directory(&inputs.git_dir)
+        .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
+    let unheard = |error: io::Error| Refusal::Proxy(error.to_string());
+    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unheard)?;
+    let port = proxy.local_addr().map_err(unheard)?.port();
+    inputs.proxy_port = NonZeroU16::new(port).unwrap_or(NonZeroU16::MIN);
+    let cleared = piecrust_sandbox::clear(&inputs, &policy);
+    cleared.map(drop).map_err(Refusal::Sandbox)
 }
 
 /// What nothing inside may reach, beside the directories that every session has.
@@ -1095,6 +1161,13 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         return Err(io::Error::other(format!("more than {limit} bytes")));
     }
     Ok(text)
+}
+
+/// Whether there is a policy file, which a start would accept, beside the MCP servers.
+pub(crate) fn own_policy(state_dir: &Path) -> Result<bool, Refusal> {
+    read_policy(state_dir)?;
+    read_servers(state_dir)?;
+    Ok(state_dir.join(POLICY_FILE).exists())
 }
 
 /// The MCP servers of this session. No file is none.

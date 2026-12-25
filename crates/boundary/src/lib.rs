@@ -79,6 +79,8 @@ mod author;
 pub mod bring_out;
 mod commits;
 mod costs;
+#[cfg(unix)]
+pub mod doctor;
 mod environment;
 #[cfg(unix)]
 mod files;
@@ -140,7 +142,7 @@ use serde::{Deserialize, Serialize};
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, llm_key, start};
+pub use start::{Started, git_token, harden, has_llm_key, llm_key, start};
 #[cfg(not(unix))]
 pub use unsupported::{
     Attachments, Commits, Files, Notes, Started, git_token, harden, llm_key, start,

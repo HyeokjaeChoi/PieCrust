@@ -5,7 +5,7 @@ pub(crate) mod panel;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;
-use piecrust_client::{Ask, Command, SessionId, State, slash};
+use piecrust_client::{Ask, Command, SessionId, State, StatusPart, Theme, slash};
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,8 +60,10 @@ impl slash::Own for Own {
 /// What a page wants from the app.
 pub(crate) enum Request {
     Send(Command),
-    /// One of its own commands, by its English name.
+    /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
+    /// The same, but the input has something else.
+    Open(&'static str),
     /// Stop the run, if one goes on.
     Stop,
     /// End one job inside, by its number.
@@ -99,4 +101,20 @@ pub(crate) enum Request {
     RefuseAndStop,
     /// Leave the question unanswered for now.
     PutDown,
+    Change(Change),
+    /// Looks at the machine, and shows what it finds.
+    Diagnose,
+}
+
+/// What the card of the settings asks for.
+#[derive(Clone)]
+pub(crate) enum Change {
+    Theme(Theme),
+    Notify(bool),
+    /// Whether the status line shows this part.
+    Status(StatusPart, bool),
+    /// The next shortcut is for this action, or for none.
+    Capture(Option<&'static str>),
+    /// Another shortcut for this action, or its own again.
+    Key(&'static str, Option<String>),
 }

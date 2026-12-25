@@ -24,6 +24,7 @@
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
+//!         Update::Diagnosis(checks) => { /* show them */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
 //!         Update::Problem(sentence) => eprintln!("{}", sentence.as_str()),
 //!     }
@@ -57,11 +58,14 @@ mod link;
 mod mcp;
 pub mod memory;
 mod naming;
+mod notice;
 #[cfg(unix)]
 mod reach;
 mod reviewing;
+mod settings;
 #[cfg(unix)]
 mod shell;
+mod shortcuts;
 pub mod slash;
 mod tree;
 pub mod voice;
@@ -69,26 +73,32 @@ pub mod voice;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, here, usage};
+pub use asked::{Asked, asked, doctor, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::{export_name, last_in, what_goes};
 pub use layout::LayoutFile;
+#[cfg(unix)]
+pub use link::diagnose;
 pub use mcp::{
     COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
 };
 pub use naming::{Named, Naming};
+pub use notice::{Before, Notice, Watch};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::diff::{
     Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
 };
+pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
     jobs, mcp::Mcp, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 pub use reviewing::{Comment, Comments, Seen};
+pub use settings::{Settings, SettingsFile, StatusPart, Theme};
+pub use shortcuts::{Action, bound, rebind};
 use tokio::sync::mpsc;
 pub use tree::{Opened, Row, RowEntry, Tree};
 
@@ -189,6 +199,8 @@ pub enum Update {
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.
     Kept(Kept, KeptAnswer),
+    /// The answer to [`Command::Diagnose`].
+    Diagnosis(Vec<Check>),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
     /// ends that process with everything that runs in it, and continues in a new one.
     OtherBuild,
@@ -251,6 +263,9 @@ pub enum Command {
     Kept(Kept),
     /// Leaves this session and shows another one. If that fails, this one stays.
     Open(Open),
+    /// Looks what would stop a session in this folder, without a key being read.
+    /// [`Update::Diagnosis`] answers, and the link goes on meanwhile.
+    Diagnose(String),
 }
 
 /// For any thread: `try_send` never waits. A command that does not fit, or comes after the link has
@@ -291,6 +306,12 @@ pub fn connect_beside_this_program(open: Option<Open>) -> Link {
 
 #[cfg(unix)]
 use link::start;
+
+/// Refuses: this system has no sandbox, and so nothing to look at.
+#[cfg(not(unix))]
+pub fn diagnose(_: &Config, _: &std::path::Path) -> Vec<Check> {
+    Vec::new()
+}
 
 /// Refuses: this system has no sandbox, and so no session process.
 #[cfg(not(unix))]

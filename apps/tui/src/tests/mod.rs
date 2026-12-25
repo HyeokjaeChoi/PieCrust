@@ -15,6 +15,7 @@ mod other_pages;
 mod redraw;
 mod review;
 mod sessions;
+mod settings;
 #[cfg(unix)]
 mod voice;
 
