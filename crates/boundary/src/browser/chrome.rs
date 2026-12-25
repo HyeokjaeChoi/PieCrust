@@ -110,7 +110,8 @@ pub(super) fn switches(proxy: &str) -> Vec<String> {
         "--disable-speech-api",
         "--deny-permission-prompts",
         "--disable-breakpad",
-        "--disable-features=MediaRouter,DialMediaRouteProvider",
+        // The last one starts a program once Chrome is gone, which brings its folder back.
+        "--disable-features=MediaRouter,DialMediaRouteProvider,MacAppCodeSignClone",
         // Not `--force-webrtc-ip-handling-policy`, which does nothing.
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         // The proxy resolves names. Without the exception Chrome does not find the proxy.

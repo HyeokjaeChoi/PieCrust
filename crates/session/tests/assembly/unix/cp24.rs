@@ -49,10 +49,13 @@ async fn up(root: &Root) -> Tried<File> {
 fn browsers(directory: &Path) -> Tried<Vec<(String, bool)>> {
     let all = outside("/bin/ps", &["-axww", "-o", "pid=,command="], Path::new("/"))?;
     let directory = directory.to_str().ok_or("not UTF-8")?;
+    // On macOS one of them has it without this beginning.
+    let directory = directory.strip_prefix("/private").unwrap_or(directory);
     let ours = all.lines().filter(|line| line.contains(directory));
     let one = |line: &str| {
         let (pid, command) = line.trim().split_once(' ')?;
-        Some((pid.to_owned(), !command.contains(" --type=")))
+        let helper = [" --type=", "crashpad"].map(|mark| command.contains(mark));
+        Some((pid.to_owned(), helper == [false; 2]))
     };
     Ok(ours.filter_map(one).collect())
 }

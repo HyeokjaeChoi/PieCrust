@@ -102,7 +102,7 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 - 찾는 자리는 상수다. macOS는 `/Applications`와 `~/Applications`의 `Google Chrome`, `Chromium`, `Microsoft Edge`, `Brave Browser`. Linux는 `/usr/bin`의 `google-chrome-stable`, `chromium`, `chromium-browser`, `microsoft-edge-stable`, `brave-browser`. 호스트 명령과 같은 규칙으로, 샌드박스가 쓸 수 있는 곳에 있으면 쓰지 않는다.
 - `sandbox::Browser::start(program, arguments, home)`이 띄운다. `/bin/sh -c 'exec "$@" 3<&0 4>&1 5>&2 </dev/null >/dev/null 2>&1' sh <program> …`이므로 새 `unsafe`가 없다. 5번에는 아무도 쓰지 않는다. 닫히면 Chrome이 끝난 것이다. 환경은 비우고 `HOME`, `CFFIXED_USER_HOME`, `TMPDIR`(셋 다 프로필 안), `PATH`(시스템의 것), `LANG`만 준다.
 - 프로필은 `~/.piecrust/<세션>.browser/`, 0700. 세션 폴더 옆이라 샌드박스가 읽지도 쓰지도 못한다. 끝날 때 지우고, 죽은 세션의 것은 지금의 청소가 세션 폴더와 함께 지운다. 시작하기 전에 `Default/Preferences`에 `{"ssl":{"error_override_allowed":false},"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}`를 쓴다. 둘째 것은 아래의 switch와 같은 일이다. switch의 이름이 이미 한 번 바뀌었고 Chrome은 모르는 switch를 말없이 버리므로 둘 다 둔다.
-- 끝낼 때는 pipe를 닫는다. 0.3초 안에 스스로 끝나고 남기는 것이 없다. 3초 뒤에도 있으면(멈춘 페이지) `SIGKILL`. **`disposeOnDetach`를 켠 context에 탭이 있으면 159는 pipe가 닫혀도 끝나지 않는다.** 그래서 켜지 않는다. `SIGTERM`은 쓰지 않는다: 사용자의 임시 폴더에 `com.google.Chrome.*` 폴더가 남는다. 세션 프로세스가 `kill -9`로 죽어도 pipe가 닫힌다.
+- 끝낼 때는 pipe를 닫는다. 0.3초 안에 스스로 끝나고 남기는 것이 없다. 3초 뒤에도 있으면(멈춘 페이지) `SIGKILL`. **`disposeOnDetach`를 켠 context에 탭이 있으면 159는 pipe가 닫혀도 끝나지 않는다.** 그래서 켜지 않는다. `SIGTERM`은 쓰지 않는다: 사용자의 임시 폴더에 `com.google.Chrome.*` 폴더가 남는다. macOS의 `MacAppCodeSignClone`은 끈다: 다 끝난 뒤에 청소 프로그램을 따로 띄우고, 그것이 지운 프로필 폴더를 다시 만든다. 세션 프로세스가 `kill -9`로 죽어도 pipe가 닫힌다.
 
 ```
 --headless=new --remote-debugging-pipe --user-data-dir=<프로필> --no-startup-window
@@ -111,7 +111,7 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 --disable-background-networking --disable-sync --metrics-recording-only
 --use-mock-keychain --password-store=basic
 --mute-audio --disable-speech-api --deny-permission-prompts --disable-breakpad
---disable-features=MediaRouter,DialMediaRouteProvider
+--disable-features=MediaRouter,DialMediaRouteProvider,MacAppCodeSignClone
 --webrtc-ip-handling-policy=disable_non_proxied_udp
 --host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1
 --proxy-server=http://127.0.0.1:<프로젝트 listener> --proxy-bypass-list=<-loopback>

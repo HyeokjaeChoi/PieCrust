@@ -119,7 +119,9 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 | `SIGKILL`(2번) | 38, 44 ms | **남는다** |
 
 - **`Target.createBrowserContext`에 `disposeOnDetach: true`를 주고 그 안에 탭을 열면, pipe가 닫혀도 Chrome이 끝나지 않는다.** 8초 뒤에도 돌았고, 닫기 전에 `Browser.close`를 보내도 같았다. 주지 않으면 context와 탭이 있어도 0.08~0.29초에 끝난다. 위의 표와 처음의 여덟 번은 context 없이 잰 것이다.
-- 프로세스 일곱이 모두 시작한 process group에 남는다(12번 가운데 12번). 부하가 있을 때 한 번, 브라우저 프로세스가 끝난 뒤에 지운 프로필 폴더가 다시 생겼다. 스무 번 되풀이해도 다시 보지는 못했다. 남은 프로세스가 썼다고 보고, 폴더를 지우기 전에 group 전체를 끝내고 기다린다.
+- 프로세스 일곱이 모두 시작한 process group에 남는다(12번 가운데 12번). 폴더를 지우기 전에 group 전체를 끝내고 기다린다. 밖에 있는 것은 `chrome_crashpad_handler` 하나이고, Chrome과 함께 사라졌다(30번 가운데 30번).
+- **macOS에서는 Chrome이 끝난 뒤에 지운 프로필 폴더가 다시 생긴다.** 백 번 가운데 세 번이고, 1.5초를 더 기다려 보면 열세 번 가운데 다섯 번이다. Chrome은 끝나면서 자기 group 밖에 `--type=code-sign-clone-cleanup`을 띄우고, 0.1~1초 뒤에 뜬 그것이 `HOME`에 `Library/Application Support/Google/Chrome`을 만든다. 기능 `MacAppCodeSignClone`을 끄면 뜨지 않는다. 다시 생긴 것은 끄고 나서 아흔일곱 번 가운데 0번이다. 끄면 `SIGKILL` 뒤에 임시 폴더 옆(`X/com.google.Chrome.code_sign_clone`)에 남던 앱의 복제본도 없다.
+- 끝나는 데 걸리는 시간은 기계가 얼마나 바쁜지에 달렸다. 부하 30 안팎에서 0.14~1.97초였고, 3초를 넘어 죽인 적도 있다.
 - 멈춘 페이지(끝나지 않는 스크립트)는 `Page.navigate`에도 답하지 않는다. 그 탭으로는 다른 주소를 열 수 없다.
 - `Page.resetNavigationHistory`는 지금 페이지를 남긴다. 그래서 다음 페이지가 `history.back()`으로 그 페이지에 간다.
 - Chrome은 IPv6이 되는지 보려고 `[2001:4860:4860::8888]:443`에 UDP socket을 잇는다. 보내는 것은 없다(`--log-net-log`의 `UDP_BYTES_SENT`가 0).
