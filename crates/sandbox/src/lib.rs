@@ -134,6 +134,8 @@ use std::io;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod folder;
 #[cfg(target_os = "macos")]
 mod inside;
 #[cfg(target_os = "linux")]

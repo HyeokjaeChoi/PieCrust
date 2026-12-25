@@ -24,3 +24,15 @@ token을 숨기는 것만으로는 막은 것이 아니다. 훔치지 못해도 
 - 도구의 설명은 서버가 쓴 글이고 모델이 읽는다. 독이 든 설명은 막지 못한다. 조종된 모델이 할 수 있는 일이 안의 일과 승인받는 일뿐이라는 것이 방어다. 승인 화면에는 서버의 설명을 두지 않는다.
 - 서버가 같은 이름의 도구로 다른 일을 해도 알 수 없다. token의 권한을 좁히는 것이 사용자가 할 수 있는 일이다.
 - 원격 서버가 중간에 묻는 것(elicitation, sampling)과 resource, prompt는 쓰지 못한다.
+
+## 검사
+
+- 사용자가 `mcp.toml`에 적은 것만 쓰고 저장소의 설정은 읽지 않는다: `cp18_server_of_the_repository_starts`, `cp18_sandbox_changes_the_servers`
+- 로컬 서버는 샌드박스 안에서 돈다: `cp18_local_server_runs_outside_the_sandbox`
+- 비밀을 적는 key가 없다: `cp18_secret_has_a_place_in_the_configuration`
+- 원격 서버는 proxy가 밖에서 부르고, 받은 요청을 넘기지 않고 새로 만든다: `cp20_something_else_reaches_the_server`, `cp20_something_else_is_in_a_message_to_the_server`
+- `tools/call`은 서버, 주소, 도구, 인수를 보인 승인 뒤에 한 번만 보내고, 실패해도 다시 보내지 않는다: `cp02_mcp_call_without_an_approval`, `cp03_mcp_call_is_sent_twice`, `cp03_lost_mcp_session_sends_the_call_again`
+- `allow`에 적은 도구는 묻지 않고, 대화에 한 줄을 남긴 뒤에 보낸다: `cp20_allowed_mcp_call_goes_out_untold`
+- token은 서버의 주소에 묶이고 안에 들어가지 않는다: `cp06_mcp_token_of_one_address_is_used_for_another`, `cp06_mcp_token_goes_to_another_address`, `cp06_mcp_token_is_seen_inside`
+- resource, prompt 같은 다른 method는 받지 않는다: `cp20_other_method_is_passed_on`
+- 검사 없음: 승인 화면에 `항상 허용`이 없는 것, 독이 든 도구 설명과 같은 이름으로 다른 일을 하는 서버. 없는 단추를 지키는 시험은 없고, 뒤의 둘은 막지 못한다고 적은 한계다.

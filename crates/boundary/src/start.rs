@@ -1,6 +1,6 @@
 //! The start and the end of a session.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
@@ -155,6 +155,8 @@ pub struct Started {
     pub uses_lfs: bool,
     /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
     pub no_memory: Option<String>,
+    /// The model that the session begins with, as this side knows it and not as pi says it.
+    pub model: String,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
@@ -572,10 +574,11 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     if let Some(servers) = mcp.config(&proxy.llm_base_url(), proxy.token().expose_secret()) {
         settings_file("agent/mcp.json", &servers).map_err(settings)?;
     }
+    let model = choice.model.unwrap_or_else(|| MODEL.to_owned());
     // Defaults and not arguments, so that pi goes on with what the conversation has.
     let mut defaults = json!({
         "defaultProvider": "anthropic",
-        "defaultModel": choice.model.as_deref().unwrap_or(MODEL),
+        "defaultModel": model,
     });
     if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
@@ -736,6 +739,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         inside,
         uses_lfs,
         no_memory,
+        model,
         notes,
         earlier: Vec::new(),
     })
@@ -1186,12 +1190,31 @@ pub(crate) fn holds(above: &Path, below: &Path) -> io::Result<bool> {
 /// Puts a file of PieCrust's own in place at once: whoever reads it finds the old content or the
 /// new. Only one may do so at a time: the holder of the lock that guards the file.
 pub(crate) fn replace(path: &Path, content: &mut impl Read) -> io::Result<()> {
+    put(path, content, |_| Ok(()))
+}
+
+/// As [`replace`], and after it a power failure takes nothing back, as [`File::sync_all`] promises:
+/// on macOS with `F_FULLFSYNC`.
+pub(crate) fn replace_on_disk(path: &Path, content: &mut impl Read) -> io::Result<()> {
+    put(path, content, File::sync_all)?;
+    // The new name is in the folder.
+    path.parent()
+        .map_or(Ok(()), |folder| File::open(folder)?.sync_all())
+}
+
+fn put(
+    path: &Path,
+    content: &mut impl Read,
+    sync: impl Fn(&File) -> io::Result<()>,
+) -> io::Result<()> {
     let new = path.with_extension("new");
     match fs::remove_file(&new) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    io::copy(content, &mut private_file(&new)?)?;
+    let mut file = private_file(&new)?;
+    io::copy(content, &mut file)?;
+    sync(&file)?;
     fs::rename(new, path)
 }
 
@@ -1268,6 +1291,11 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         .read(true)
         .custom_flags(O_NONBLOCK | O_NOFOLLOW)
         .open(path)?;
+    text_of(file, limit)
+}
+
+/// The same of a file that is open. It must not wait for a pipe.
+pub(crate) fn text_of(file: fs::File, limit: u64) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("일반 파일이 아닙니다"));
     }
@@ -1299,7 +1327,7 @@ fn read_servers(state_dir: &Path) -> Result<mcp::Servers, Refusal> {
 
 /// The policy of this session: the file as it is now, compared with the disk as it is now.
 /// No file is the empty policy.
-fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
+pub(crate) fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
     let file = state_dir.join(POLICY_FILE);
     let text = match small_text(&file, MAX_POLICY_FILE) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),

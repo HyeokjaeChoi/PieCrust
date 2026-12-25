@@ -113,7 +113,7 @@ impl Desk {
                 if self.id.as_ref() != Some(id) {
                     self.new = matches!(self.opening, Some(Open::New(_)));
                 }
-                self.folder = Some(folder.clone());
+                self.folder = Some(folder.workspace.clone());
                 self.id = Some(id.clone());
                 self.again = Some(Open::Existing(id.clone()));
                 self.arrived(State::Attached);

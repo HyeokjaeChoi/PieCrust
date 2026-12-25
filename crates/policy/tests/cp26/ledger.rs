@@ -123,10 +123,11 @@ fn cp26_requests_beside_each_other_pass_the_limit_together() {
             Err(why) => break why,
         }
         assert!(holds.len() < 1_000, "they cost nothing");
+        assert_eq!(holds.iter().map(Hold::amount).sum::<u64>(), held(&ledger));
         assert!(ledger.kept().spent <= DOLLAR);
     };
     // One after the other could still be sent, so whoever asks may ask again.
-    assert_eq!(why, Not::Sent(NotSent::Busy));
+    assert!(matches!(why, Not::Sent(NotSent::Busy { needs: 1.. })));
     assert!(holds.len() > 1, "no request can run beside another one");
     for hold in holds {
         ledger.settle(hold, End::Free, NOW);
@@ -269,6 +270,11 @@ fn cp26_model_without_a_price_runs_under_a_limit() {
     }
     let kept = ledger.kept();
     assert_eq!((kept.spent, kept.uncounted), (0, 2));
+    // One that runs when the process is killed was sent too.
+    let (_, hold) = send(&mut ledger, &asks).expect("not sent");
+    assert_eq!(ledger.kept().uncounted, 3);
+    ledger.settle(hold, End::Free, NOW);
+    assert_eq!(ledger.kept().uncounted, 2);
 }
 
 #[test]
@@ -280,13 +286,16 @@ fn cp26_other_models_are_waited_for_when_only_the_first_can_be_paid() {
         let instead = body(&sent)["fallbacks"].as_array().map(Vec::len);
         instead.unwrap_or_default()
     };
-    // Each of them may read all of it and answer too.
+    // Each of them may read all of it and what those before it have written, and answer too.
     let input = most(&asks);
-    let other = (input * 3).div_ceil(2);
     let first = input * 5 + 8_192 * 20;
-    let second = (other * 25).div_ceil(4) + 8_192 * 25;
-    assert_eq!(fallbacks(first + 2 * second), 2);
-    assert_eq!(fallbacks(first + 2 * second - 1), 1);
+    let other = |answers: u64| {
+        let reads = (input * 3).div_ceil(2) + answers * 8_192 * 3 / 2;
+        (reads * 25).div_ceil(4) + 8_192 * 25
+    };
+    let (second, third) = (other(1), other(2));
+    assert_eq!(fallbacks(first + second + third), 2);
+    assert_eq!(fallbacks(first + second + third - 1), 1);
     assert_eq!(fallbacks(first + second), 1);
     assert_eq!(fallbacks(first + second - 1), 0);
     assert_eq!(fallbacks(first), 0);
@@ -360,9 +369,16 @@ fn cp26_answer_that_the_user_stopped_costs_nothing_or_all() {
 
 #[test]
 fn cp26_answers_that_code_inside_cuts_off_run_on_unnoticed() {
+    // Also when each of them is of another process of the session.
+    cut_off(|_| ());
+    cut_off(|ledger| *ledger = Ledger::new(ledger.kept()));
+}
+
+fn cut_off(goes_on: impl Fn(&mut Ledger)) {
     let mut ledger = limited(100 * DOLLAR);
     let hour = Duration::from_secs(60 * 60);
     let mut cost = |now, by_user| {
+        goes_on(&mut ledger);
         let (cost, held) = cost_of(&mut ledger, |_| cut(Duration::ZERO, by_user), now);
         assert!(cost == held || cost < held / 10, "{cost} of {held}");
         cost == held
@@ -430,7 +446,7 @@ fn cp26_pi_asks_again_though_only_the_user_can_help() {
     let (needs, left) = (500, 429);
     for (why, waits) in [
         (NotSent::Limit { needs, left }, false),
-        (NotSent::Busy, true),
+        (NotSent::Busy { needs }, true),
         (NotSent::Unpriced, false),
         (NotSent::Damaged, false),
         (NotSent::NotKept, false),
@@ -440,6 +456,48 @@ fn cp26_pi_asks_again_though_only_the_user_can_help() {
         let gives_up = text.contains("out of budget");
         assert_eq!((asks_again, gives_up), (waits, !waits), "{text}");
         assert!(!text.contains(|c: char| c.is_ascii_digit()), "{text}");
+    }
+}
+
+/// What the model gets that is asked after so many others, if each of them has written this much
+/// before it refused. It may count half as many tokens more for the same text.
+fn read(used: Tokens, after: u64) -> Tokens {
+    let write = used.write + after * used.output;
+    Tokens {
+        write: if after == 0 { write } else { write * 3 / 2 },
+        ..used
+    }
+}
+
+/// A model may refuse in the middle of its answer. Then it is paid for, and the next model reads
+/// it.
+#[test]
+fn cp26_model_that_answers_instead_reads_for_free_what_the_first_one_wrote() {
+    let instead = ["claude-fable-5-1", "claude-opus-5", "claude-opus-4-8"];
+    let asks = request(FABLE, 128_000, &["a"]);
+    for limit in [DOLLAR, 5 * DOLLAR, 20 * DOLLAR] {
+        let mut ledger = choosing(Some(limit), &[], &instead);
+        let mut running = Vec::new();
+        while let Ok((sent, hold)) = send(&mut ledger, &asks) {
+            running.push((serde_json::from_slice::<Value>(&sent.body).unwrap(), hold));
+            assert!(running.len() < 1_000, "they cost nothing");
+        }
+        assert!(running.len() > 1 || limit == DOLLAR, "{}", running.len());
+        for (sent, hold) in running {
+            let used = Tokens {
+                write: 500,
+                output: sent["max_tokens"].as_u64().unwrap(),
+                ..Tokens::default()
+            };
+            let chain: Vec<_> = std::iter::once(hold.asked())
+                .chain(hold.instead())
+                .collect();
+            let attempts = chain.into_iter().zip(0..);
+            let attempts = attempts.map(|(name, at)| (name.to_owned(), read(used, at)));
+            let end = End::Counted(attempts.collect());
+            ledger.settle(hold, end, NOW);
+        }
+        assert!(ledger.spent() <= limit, "{} of {limit}", ledger.spent());
     }
 }
 
@@ -557,7 +615,8 @@ fn cp26_some_order_of_requests_and_answers_passes_the_limit() {
                     .concat();
                     let names = names.iter().take(models + 1);
                     let names = names.map(|name| name.as_str().unwrap().to_owned());
-                    let attempts: Vec<_> = names.map(|name| (name, used)).collect();
+                    let attempts = names.zip(0..).map(|(name, at)| (name, read(used, at)));
+                    let attempts: Vec<_> = attempts.collect();
                     let end = match cut {
                         None => End::Counted(attempts),
                         Some((seconds, begun)) => End::Cut {
