@@ -8,7 +8,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use piecrust_boundary::{Ended, Refusal, SessionId, Start, UserEnvironment};
 use piecrust_core::{Item, Session, Turn};
@@ -79,6 +80,28 @@ pub(crate) fn processes() -> Tried<String> {
         "axeww"
     };
     outside("/bin/ps", &[all, "-o", "command"], Path::new("/"))
+}
+
+/// Looks again until `free`, but not beyond `end`: what has been killed may still be closing.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing says when a process has let go"
+)]
+pub(crate) fn until_free(end: Instant, what: &str, mut free: impl FnMut() -> Tried<bool>) -> Tried {
+    while !free()? {
+        if Instant::now() >= end {
+            // Without their environments.
+            let all = processes()?;
+            let names = all.lines().map(|line| {
+                let words = line.split_whitespace();
+                let words = words.take_while(|word| !word.contains('=')).take(3);
+                words.collect::<Vec<_>>().join(" ")
+            });
+            return Err(format!("{what}; running: {:#?}", names.collect::<Vec<_>>()));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
 }
 
 /// False where the caller is itself sandboxed, so that no sandbox can be started: the tests

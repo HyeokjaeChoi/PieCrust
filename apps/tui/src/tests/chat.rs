@@ -16,9 +16,9 @@ fn answer(text: &str) -> Block {
 }
 
 pub(super) fn session_after(events: impl IntoIterator<Item = Event>) -> Session {
-    let mut session = Session::default();
+    let (mut session, mut answers) = (Session::default(), 0);
     for event in events {
-        step(&mut session, event);
+        step(&mut session, fixtures::numbered(&mut answers, event));
     }
     session
 }
@@ -389,9 +389,10 @@ fn cp10_escape_hidden_in_json_reaches_the_screen() {
 fn cp12_waiting_prompt_or_refusal_goes_unnoticed() {
     let mut ui = Ui::after(80, 24, [Event::Submit("첫 질문".into())]);
     assert!(ui.screen().contains("시작하는 중"));
-    ui.events([Event::PromptAnswered(PromptAnswer::Refused(
-        "모델이 없음".into(),
-    ))]);
+    ui.events([Event::PromptAnswered(
+        0,
+        PromptAnswer::Refused("모델이 없음".into()),
+    )]);
     assert!(ui.screen().contains("모델이 없음"));
     assert!(!ui.screen().contains("시작하는 중"));
 }
