@@ -74,7 +74,7 @@ use std::time::Duration;
 use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
     Attachments, Brought, Ended, Files, GitToken, Left, LlmKey, NotBrought, Notes, Outside,
-    Programs, Settle, Started, Surroundings, UserEnvironment, WithoutGit,
+    Programs, Settle, Started, Surroundings, Terminal, UserEnvironment, WithoutGit,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
@@ -178,6 +178,7 @@ pub struct Handle {
     instructions: Arc<Instructions>,
     notes: Notes,
     attachments: Attachments,
+    terminal: Terminal,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -405,6 +406,7 @@ fn begin(
         notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
+        terminal: started.terminal(),
         commands: commands_in,
         session: seen,
     };

@@ -43,6 +43,8 @@ const ANSWER_TIME: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub struct Cleared {
     running: Running,
+    /// The program does not get the three pipes.
+    on_terminal: bool,
     environment: Vec<(&'static str, String)>,
     _permit: Permit,
 }
@@ -73,14 +75,28 @@ pub fn check(inputs: &Inputs, policy: &Policy) -> Result<(), Refusal> {
 /// Decides whether a session may start, from what is on disk and from a probe inside a fresh
 /// sandbox. Leaves nothing behind in the workspace.
 pub fn clear(inputs: &Inputs, policy: &Policy) -> Result<Cleared, Refusal> {
-    cleared(inputs, policy, None)
+    cleared(inputs, policy, None, None)
+}
+
+/// The same for the shell of a terminal: `device` is its end of a terminal that the caller has
+/// opened, and becomes its stdin, stdout, stderr and controlling terminal. It gets no pipes. Read
+/// the other end until it has ended.
+///
+/// The program has the rules of [`clear`]. It has the terminals of its own sandbox and this one,
+/// and cannot type into it.
+pub fn clear_for_terminal(
+    inputs: &Inputs,
+    policy: &Policy,
+    device: OwnedFd,
+) -> Result<Cleared, Refusal> {
+    cleared(inputs, policy, None, Some(device))
 }
 
 /// For the tests that take one rule group away: says why the sandbox without it is refused, or
 /// `None` if it would have been accepted. Never starts anything but the probe.
 #[doc(hidden)]
 pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Option<Refusal> {
-    cleared(inputs, policy, Some(group)).err()
+    cleared(inputs, policy, Some(group), None).err()
 }
 
 /// Open descriptors the session process may need at once: the proxy and the relay serve many
@@ -313,6 +329,7 @@ fn cleared(
     inputs: &Inputs,
     policy: &Policy,
     without: Option<RuleGroup>,
+    terminal: Option<OwnedFd>,
 ) -> Result<Cleared, Refusal> {
     // Where everything lies is judged before a sandbox starts, because `piecrust-inside` is one
     // of the programs that may lie wrong.
@@ -370,7 +387,13 @@ fn cleared(
     ports.extend(policy.loopback_ports().iter().map(|port| port.get()));
     ports.sort_unstable();
     ports.dedup();
-    let relay = Relay::start(Path::new(session_dir).join("run"), &ports).map_err(no_sandbox)?;
+    // Beside the one of pi, which it would take away.
+    let way_out = if terminal.is_some() {
+        "run-terminal"
+    } else {
+        "run"
+    };
+    let relay = Relay::start(Path::new(session_dir).join(way_out), &ports).map_err(no_sandbox)?;
 
     let places = Places {
         workspace: Path::new(workspace),
@@ -416,7 +439,8 @@ fn cleared(
     let mut words = vec![OsStr::new("try"), OsStr::new(&tag)];
     words.extend(attempts.iter().map(OsString::as_os_str));
     let probe = inside::order(OsStr::new(helper), &words, &[]).map_err(no_sandbox)?;
-    let mut running = start(&options, &ports, helper, None).map_err(no_sandbox)?;
+    let on_terminal = terminal.is_some();
+    let mut running = start(&options, &ports, helper, None, terminal).map_err(no_sandbox)?;
     running.relay = Some(relay);
     let report = match running.report(probe) {
         Ok(report) => report,
@@ -454,6 +478,7 @@ fn cleared(
             ("SHELL", "/bin/bash".to_owned()),
         ],
         running,
+        on_terminal,
         _permit: permit,
     })
 }
@@ -683,7 +708,7 @@ pub(super) fn launch(
     environment: &[(&str, &str)],
 ) -> io::Result<Running> {
     let order = inside::order(program, arguments, environment)?;
-    let mut running = start(options, ports, helper, Some(READER_MEMORY))?;
+    let mut running = start(options, ports, helper, Some(READER_MEMORY), None)?;
     running.tell(&0_u32.to_ne_bytes())?;
     running.tell(&order)?;
     Ok(running)
@@ -695,6 +720,7 @@ fn start(
     ports: &[u16],
     helper: &str,
     memory: Option<u64>,
+    terminal: Option<OwnedFd>,
 ) -> io::Result<Running> {
     let (lifeline, theirs) = UnixStream::pair()?;
     lifeline.set_read_timeout(Some(ANSWER_TIME))?;
@@ -716,11 +742,13 @@ fn start(
         .args(["--info-fd", &informing.as_raw_fd().to_string()])
         .args(["--args", &words.as_raw_fd().to_string(), "--", helper])
         .args(["watch", &theirs.as_raw_fd().to_string(), &ports.join(",")])
+        .args(terminal.iter().map(|device| device.as_raw_fd().to_string()))
         .env_clear()
         .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    descriptors.extend(terminal.iter().map(AsRawFd::as_raw_fd));
     os::hand_over(&mut command, descriptors);
     os::limit_program(&mut command, WATCHER, memory);
 
@@ -736,7 +764,7 @@ fn start(
                 Ok((child, handle))
             });
             // These are for `bwrap` alone.
-            drop((theirs, words, filter, informing));
+            drop((theirs, words, filter, informing, terminal));
             match child {
                 Ok((mut child, handle)) => {
                     let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -766,7 +794,8 @@ fn start(
 impl Cleared {
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
-    /// `LANG`, `SHELL` and the pairs given here.
+    /// `LANG`, `SHELL` and the pairs given here. After [`clear_for_terminal`] it gets the terminal
+    /// in place of the pipes.
     pub fn spawn(
         self,
         program: &Path,
@@ -791,6 +820,9 @@ impl Cleared {
         let arguments: Vec<&OsStr> = arguments.iter().map(OsStr::new).collect();
         let order = inside::order(program.as_os_str(), &arguments, &variables)?;
         let mut running = self.running;
+        if self.on_terminal {
+            (running.stdin, running.stdout, running.stderr) = (None, None, None);
+        }
         running.tell(&order)?;
         Ok(running)
     }

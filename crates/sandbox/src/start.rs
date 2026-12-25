@@ -5,6 +5,7 @@ use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Output, Stdio};
@@ -34,6 +35,8 @@ pub struct Cleared {
     arguments: Vec<String>,
     environment: Vec<(&'static str, String)>,
     workspace: String,
+    /// What the program gets in place of the three pipes.
+    terminal: Option<OwnedFd>,
     _permit: Permit,
 }
 
@@ -60,14 +63,28 @@ pub fn check(inputs: &Inputs, policy: &Policy) -> Result<(), Refusal> {
 /// Decides whether a session may start, from what is on disk and from a probe inside a fresh
 /// sandbox. Leaves nothing behind in the workspace.
 pub fn clear(inputs: &Inputs, policy: &Policy) -> Result<Cleared, Refusal> {
-    cleared(inputs, policy, None)
+    cleared(inputs, policy, None, None)
+}
+
+/// The same for the shell of a terminal: `device` is its end of a terminal that the caller has
+/// opened, and becomes its stdin, stdout, stderr and controlling terminal. It gets no pipes. Read
+/// the other end until it has ended, or it never does.
+///
+/// The program has the rules of [`clear`] and may set up that one device. It can open none by
+/// name, so `/dev/tty` stays closed on macOS.
+pub fn clear_for_terminal(
+    inputs: &Inputs,
+    policy: &Policy,
+    device: OwnedFd,
+) -> Result<Cleared, Refusal> {
+    cleared(inputs, policy, None, Some(device))
 }
 
 /// For the tests that take one rule group away: says why the sandbox without it is refused, or
 /// `None` if it would have been accepted. Never starts anything but the probe.
 #[doc(hidden)]
 pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Option<Refusal> {
-    cleared(inputs, policy, Some(group)).err()
+    cleared(inputs, policy, Some(group), None).err()
 }
 
 /// Open descriptors the session process may need at once. The proxy alone needs up to 448,
@@ -267,6 +284,7 @@ fn cleared(
     inputs: &Inputs,
     policy: &Policy,
     without: Option<RuleGroup>,
+    terminal: Option<OwnedFd>,
 ) -> Result<Cleared, Refusal> {
     // Where everything lies is judged before the probe runs, because the probe is one of the
     // programs that may lie wrong. It also tries to open each of them for writing. Where that
@@ -299,6 +317,11 @@ fn cleared(
         })
         .collect();
 
+    let device = terminal.as_ref().map(|device| {
+        let name = rustix::termios::ttyname(device, Vec::new()).map_err(io::Error::from)?;
+        name.into_string().map_err(io::Error::other)
+    });
+    let device = device.transpose().map_err(no_sandbox)?;
     let places = Places {
         workspace,
         git_dir,
@@ -310,6 +333,7 @@ fn cleared(
         developer_dir,
         helper,
         proxy_port: inputs.proxy_port,
+        terminal: device.as_deref(),
     };
     let mut arguments = profile::arguments(&places, policy, without);
     arguments.push(helper.clone());
@@ -446,6 +470,7 @@ fn cleared(
             ("SHELL", "/bin/bash".to_owned()),
         ],
         workspace: workspace.clone(),
+        terminal,
         _permit: permit,
     })
 }
@@ -533,7 +558,8 @@ fn first_bytes(pipe: Option<impl Read>, limit: u64) -> io::Result<Vec<u8>> {
 impl Cleared {
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
-    /// `DEVELOPER_DIR`, `LANG`, `SHELL`, and the pairs given here. Ours win.
+    /// `DEVELOPER_DIR`, `LANG`, `SHELL`, and the pairs given here. Ours win. After
+    /// [`clear_for_terminal`] it gets the terminal in place of the pipes.
     pub fn spawn(
         self,
         program: &Path,
@@ -556,12 +582,12 @@ impl Cleared {
             .args(arguments)
             .envs(environment.iter().copied())
             .envs(self.environment.iter().map(|(name, value)| (name, value)));
-        watched(command)
+        watched(command, self.terminal)
     }
 }
 
-/// Starts the watcher with the program that it watches.
-fn watched(mut command: Command) -> io::Result<Running> {
+/// Starts the watcher with the program that it watches, on three pipes or on a terminal.
+fn watched(mut command: Command, terminal: Option<OwnedFd>) -> io::Result<Running> {
     let (lifeline, theirs) = UnixStream::pair()?;
     lifeline.set_read_timeout(Some(ANSWER_PATIENCE))?;
     // `detach` copies their end onto descriptor 3; an end that is 3 already would keep its
@@ -571,10 +597,11 @@ fn watched(mut command: Command) -> io::Result<Running> {
     } else {
         theirs
     };
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let [stdin, stdout, stderr] = match terminal {
+        Some(device) => [device.try_clone()?, device.try_clone()?, device].map(Stdio::from),
+        None => [(); 3].map(|()| Stdio::piped()),
+    };
+    command.stdin(stdin).stdout(stdout).stderr(stderr);
     os::detach(&mut command, &theirs);
     let mut watcher = command.spawn()?;
     Ok(Running {
@@ -664,7 +691,7 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
             ("GIT_NO_REPLACE_OBJECTS", "1"),
             ("GIT_OPTIONAL_LOCKS", "0"),
         ]);
-    watched(command)
+    watched(command, None)
 }
 
 /// Reads folders or one file of a workspace, in a sandbox that holds [`Work`] and nothing else. `arguments` and what it writes are described in `reader.rs`.
@@ -678,7 +705,7 @@ pub fn read_files(
     let (mut command, _, helper) =
         only_reading(None, Some(work), &[], developer_dir, helper, false)?;
     command.arg(helper).arg("read").args(arguments);
-    watched(command)
+    watched(command, None)
 }
 
 /// Changes one file of a workspace, in a sandbox that holds [`Work`] and nothing else, and where
@@ -689,7 +716,7 @@ pub fn write_files(work: &Work<'_>, developer_dir: &Path, helper: &Path) -> io::
     let (mut command, _, helper) =
         only_reading(None, Some(work), &[], developer_dir, helper, true)?;
     command.arg(helper).arg("put");
-    watched(command)
+    watched(command, None)
 }
 
 /// Waits until the watcher is gone, and reaps it.

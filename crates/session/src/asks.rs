@@ -59,6 +59,10 @@ impl Handle {
                 let (notes, asked) = (self.notes.clone(), asked.clone());
                 Found::Memory(beside(move || notes.answer(&asked)).await)
             }
+            Ask::Terminal(asked) => {
+                let shown = self.terminal.answer(asked).await;
+                Found::Terminal(shown.map(Box::new).map_err(|why| Text::new(&why)))
+            }
             // Read when the session began, so there is nothing to wait for.
             Ask::Instructions => Found::Instructions(Ok(Box::new((*self.instructions).clone()))),
             Ask::File(path) => {

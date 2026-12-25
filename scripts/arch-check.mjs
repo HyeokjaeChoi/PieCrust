@@ -57,8 +57,9 @@ const CRATES = {
       'serde_json',
       'tokio',
       'security-framework',
+      'vt100',
     ],
-    dev: ['piecrust-proxy', 'piecrust-testkit'],
+    dev: ['piecrust-proxy', 'piecrust-testkit', 'proptest'],
   },
   'piecrust-session': {
     deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'serde_json', 'tokio'],

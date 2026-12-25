@@ -574,6 +574,7 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
+        Ask::Terminal(_) => Found::Terminal(Err(Text::new("replay에는 터미널이 없습니다"))),
     }
 }
 

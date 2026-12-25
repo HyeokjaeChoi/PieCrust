@@ -105,6 +105,21 @@ impl Notes {
 }
 
 /// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Terminal(Infallible);
+
+#[cfg(not(unix))]
+impl Terminal {
+    pub async fn answer(
+        &self,
+        _ask: &piecrust_protocol::terminal::TerminalAsk,
+    ) -> Result<piecrust_protocol::terminal::Screen, String> {
+        match self.0 {}
+    }
+}
+
+/// Never made on this system.
 #[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
@@ -176,6 +191,10 @@ impl Started {
     }
 
     pub fn notes(&self) -> Notes {
+        match self.never {}
+    }
+
+    pub fn terminal(&self) -> crate::Terminal {
         match self.never {}
     }
 

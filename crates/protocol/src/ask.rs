@@ -16,6 +16,7 @@ use crate::jobs::Commands;
 use crate::mcp::Mcp;
 use crate::memory::{Memory, Remember};
 use crate::review::{Discarded, Review};
+use crate::terminal::{Screen, TerminalAsk};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -41,6 +42,7 @@ pub enum Ask {
     /// Shows the notes that the user keeps, or changes them.
     Memory(Remember),
     Mcp,
+    Terminal(TerminalAsk),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -60,6 +62,7 @@ pub enum Found {
     /// All of them after what was asked, or why it did not happen.
     Memory(Result<Memory, Text>),
     Mcp(Result<Box<Mcp>, Text>),
+    Terminal(Result<Box<Screen>, Text>),
 }
 
 impl Found {
@@ -79,6 +82,7 @@ impl Found {
             Ask::Review(_) => Self::Review(Err(why)),
             Ask::Memory(_) => Self::Memory(Err(why)),
             Ask::Mcp => Self::Mcp(Err(why)),
+            Ask::Terminal(_) => Self::Terminal(Err(why)),
         }
     }
 }

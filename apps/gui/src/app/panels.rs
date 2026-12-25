@@ -118,6 +118,7 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.0 = Some(found),
+            Found::Terminal(_) => {}
         }
     }
 }

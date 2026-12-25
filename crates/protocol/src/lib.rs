@@ -65,6 +65,7 @@ pub mod mcp;
 pub mod memory;
 mod places;
 pub mod review;
+pub mod terminal;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};

@@ -1,9 +1,11 @@
 //! The calls that macOS and Linux have in common.
 
 use std::io;
+use std::mem::MaybeUninit;
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::ptr;
 use std::time::Duration;
 
 use libc::c_int;
@@ -36,6 +38,38 @@ pub(crate) fn readable(
         return Ok([false; 2]);
     }
     Ok(asked.map(|one| one.revents != 0))
+}
+
+pub(crate) fn signal_mask(
+    fill: unsafe extern "C" fn(*mut libc::sigset_t) -> c_int,
+) -> io::Result<()> {
+    let mut signals = MaybeUninit::uninit();
+    // SAFETY: `fill` is `sigfillset` or `sigemptyset`, and each writes a whole set.
+    done(unsafe { fill(signals.as_mut_ptr()) })?;
+    // SAFETY: the set is written above, and nobody asks for the earlier one.
+    done(unsafe { libc::sigprocmask(libc::SIG_SETMASK, signals.as_ptr(), ptr::null_mut()) })
+}
+
+/// Blocks every signal for this thread and all that it starts from now on.
+///
+/// The keys of a terminal send theirs to the watcher too while no other process group has taken
+/// it: before a shell is ready, and after it has ended.
+///
+/// The kernel of Linux drops what code inside sends to the first process, but not while the main
+/// thread has the signal blocked and another thread has not. libc blocks all for a moment whenever
+/// it starts a thread or a program, and a signal in that moment ends the process.
+pub(crate) fn block_signals() -> io::Result<()> {
+    signal_mask(libc::sigfillset)
+}
+
+/// Lets the child get signals as usual, even if the watcher blocked them.
+#[cfg(target_os = "macos")]
+pub(crate) fn unblock_signals(command: &mut Command) {
+    let enter = || signal_mask(libc::sigemptyset);
+    // SAFETY: the closure runs in the forked child before exec. It calls only sigemptyset and
+    // sigprocmask, async-signal-safe functions that take no lock, and `last_os_error` reads
+    // errno without allocating.
+    unsafe { command.pre_exec(enter) };
 }
 
 /// Makes the child lead a new session, without a controlling terminal.

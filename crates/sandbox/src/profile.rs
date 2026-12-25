@@ -25,6 +25,8 @@ pub(crate) struct Places<'a> {
     pub(crate) developer_dir: &'a str,
     pub(crate) helper: &'a str,
     pub(crate) proxy_port: NonZeroU16,
+    /// The device of the terminal that the program gets, if it gets one.
+    pub(crate) terminal: Option<&'a str>,
 }
 
 /// The arguments for `sandbox-exec`, up to the program to run.
@@ -44,6 +46,10 @@ pub(crate) fn arguments(
         format!("-DHELPER={}", places.helper),
         format!("-DPROXY=localhost:{}", places.proxy_port),
     ];
+    if let Some(device) = places.terminal {
+        parameters.push(format!("-DTTY={device}"));
+        text.push_str(TERMINAL);
+    }
     for group in RuleGroup::ALL {
         if without == Some(group) {
             continue;
@@ -217,6 +223,11 @@ const HEAD: &str = "(version 3)\n(deny default)\n";
 /// Not for [`for_reading`]: git skips a file that its configuration includes if it is not there,
 /// and has to fail when the sandbox closes one.
 const UNSEEN: &str = "(deny file-read* file-test-existence (with errno ENOENT))\n";
+
+/// The one rule that the shell of a terminal has beside those of pi: without it neither the size
+/// nor single keys work. The shell gets the device as a descriptor that is open already. It must
+/// not open one by name: the next terminal that the user opens anywhere can have the same name.
+const TERMINAL: &str = "(allow file-ioctl (literal (param \"TTY\")))\n";
 
 /// S3, plus the silent refusal of signals that leave the sandbox.
 const PROCESS: &str = r###"; --- processes: anything may run, only inside this sandbox instance ---

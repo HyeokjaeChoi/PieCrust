@@ -68,7 +68,9 @@ pub(crate) trait Overlay {
         false
     }
 
-    fn paste(&mut self, _pasted: &str) {}
+    fn paste(&mut self, _pasted: &str) -> Reply {
+        Reply::Nothing
+    }
 
     /// The settings as they are now, when it opens and after each [`Reply::Change`].
     fn configure(&mut self, _shown: Shown) {}
@@ -82,6 +84,26 @@ pub(crate) trait Overlay {
 
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
+
+    /// [`arrived`](Self::arrived), for a page that needs the question. Returns whether the page
+    /// changed, so that an answer without news draws no frame.
+    fn answered(&mut self, _ask: &Ask, found: Found) -> bool {
+        self.arrived(found);
+        true
+    }
+
+    /// What it has to ask after a key, an answer or a frame. The app takes it then.
+    fn wants(&mut self) -> Vec<Ask> {
+        Vec::new()
+    }
+
+    /// The session came anew, or the link to it was lost: what was asked before gets no answer.
+    fn anew(&mut self) {}
+
+    /// Whether every key is for it, also those that mean the same everywhere else.
+    fn takes_all(&self) -> bool {
+        false
+    }
 
     /// The proposals of notes that the user has put away in this session, when it opens.
     fn given(&mut self, _put_away: &BTreeSet<String>) {}

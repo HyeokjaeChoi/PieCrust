@@ -5,7 +5,8 @@ use piecrust_client::{Action, Command};
 
 use crate::app::help;
 use crate::pages::{
-    diff, doctor, environment, files, git, guidance, jobs, mcp, memory, model, settings, todo,
+    diff, doctor, environment, files, git, guidance, jobs, mcp, memory, model, settings, terminal,
+    todo,
 };
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
@@ -20,6 +21,8 @@ pub(crate) const MENU: &[Entry] = &[
     files::ENTRY,
     git::ENTRY,
     jobs::ENTRY,
+    terminal::ENTRY,
+    terminal::CLOSE,
     todo::ENTRY,
     todo::PLAN,
     guidance::ENTRY,

@@ -847,11 +847,13 @@ dependencies = [
  "piecrust-proxy",
  "piecrust-sandbox",
  "piecrust-testkit",
+ "proptest",
  "secrecy",
  "security-framework",
  "serde",
  "serde_json",
  "tokio",
+ "vt100",
 ]
 
 [[package]]

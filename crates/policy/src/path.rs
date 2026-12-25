@@ -404,7 +404,7 @@ fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
 }
 
 /// The path lists of one policy. All paths in it share one flavor.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct PathRules {
     pub(crate) flavor: PathFlavor,
     /// Includes the writable paths.

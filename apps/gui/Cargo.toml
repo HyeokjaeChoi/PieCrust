@@ -20,6 +20,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b
   "accessibility", # NSAccessibility and AT-SPI
   "metal-backend", # needed on macOS, ignored elsewhere
   "layer-effects", # without it nothing fades or turns, and rune does not say so
+  "terminal-grid", # without it a grid paints nothing
   "gif", "jpeg", "png", "webp", # small pictures of the images that the user attaches, and of no others
   "native-file-dialog", # the dialog of the system for attaching files
   "x11",           # Wayland needs no feature

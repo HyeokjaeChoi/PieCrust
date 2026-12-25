@@ -106,6 +106,8 @@ mod secret;
 mod shim;
 #[cfg(unix)]
 mod start;
+#[cfg(unix)]
+mod terminal;
 #[cfg(not(unix))]
 mod unsupported;
 #[cfg(unix)]
@@ -141,9 +143,11 @@ pub use versions::node_version;
 
 #[cfg(unix)]
 pub use start::{Started, git_token, harden, has_llm_key, llm_key, start};
+#[cfg(unix)]
+pub use terminal::Terminal;
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Notes, Started, git_token, harden, llm_key, start,
+    Attachments, Commits, Files, Notes, Started, Terminal, git_token, harden, llm_key, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].

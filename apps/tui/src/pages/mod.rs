@@ -11,4 +11,5 @@ pub(crate) mod memory;
 pub(crate) mod model;
 pub(crate) mod sessions;
 pub(crate) mod settings;
+pub(crate) mod terminal;
 pub(crate) mod todo;
