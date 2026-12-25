@@ -4,6 +4,8 @@
 //! the page opens, what is picked stays picked by its text, and a key counts only for what is on
 //! the screen and has not just moved there.
 
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crossterm::event::KeyEvent;
@@ -20,14 +22,14 @@ use crate::shared::scroll::Scroll;
 use crate::shared::text::{indent, paint, row, wrap};
 use crate::shared::{Reply, keys, theme};
 
+const UNREAD: &str = "끝까지 읽어야 저장할 수 있습니다. PgDn으로 넘기세요";
+
 pub(crate) const ENTRY: Entry = Entry {
     names: ["기억", "memory"],
     key: None,
     about: "다음 세션에도 알려 줄 것",
     does: Does::Open(|| Box::<Page>::default()),
 };
-
-const UNREAD: &str = "끝까지 읽어야 저장할 수 있습니다. PgDn으로 넘기세요";
 
 /// What is picked, by its text, so that a list that changed does not move the mark to another.
 #[derive(Clone, PartialEq, Eq)]
@@ -45,9 +47,13 @@ struct Page {
     forgot: bool,
     /// The titles of the sessions, once they are here.
     titles: Option<Vec<(SessionId, String)>>,
+    /// The proposals that the user has put away in this session.
+    put_away: BTreeSet<String>,
     /// What can be picked, as last drawn.
     drawn: Vec<Pick>,
     picked: Option<Pick>,
+    /// The first and the last row of what is picked, as last drawn.
+    span: Option<(usize, usize)>,
     /// The mark has moved, so the next frame goes to it.
     follows: bool,
     scroll: Scroll,
@@ -88,11 +94,6 @@ fn note(lines: &mut Vec<Line>, of: &Pick, text: &Text, below: String) {
     });
 }
 
-/// Whether this row of `text` holds its end.
-fn ends(text: &str, row: &str) -> bool {
-    row.as_bytes().as_ptr_range().end == text.as_bytes().as_ptr_range().end
-}
-
 impl Page {
     fn memory(&self) -> Option<&Memory> {
         self.found.as_ref().and_then(|found| found.as_ref().ok())
@@ -107,10 +108,7 @@ impl Page {
     fn lines(&self, proposals: &Proposals) -> Vec<Line> {
         let quiet = |words: &str| line(words, theme::QUIET);
         let plain = |words: &str| line(words, theme::PLAIN);
-        let mut lines = vec![
-            line("저장한 기억", theme::STRONG),
-            quiet(Memory::SOURCE.label()),
-        ];
+        let mut lines = vec![line("저장한 기억", theme::STRONG), quiet(memory::KEPT_ARE)];
         match &self.found {
             None => lines.push(quiet("기억을 읽는 중입니다")),
             Some(Err(why)) => lines.push(plain(why.as_str())),
@@ -146,11 +144,7 @@ impl Page {
             lines.push(plain("에이전트가 제안한 것이 없습니다"));
         }
         if proposals.more > 0 {
-            let more = format!(
-                "{}개가 더 있습니다. 앞의 것을 저장하면 보입니다",
-                proposals.more
-            );
-            lines.push(quiet(&more));
+            lines.push(quiet(&memory::waiting(proposals.more)));
         }
         lines
     }
@@ -175,7 +169,26 @@ impl Page {
         (!kept.into_iter().any(|entry| entry.text == *text)).then_some(text)
     }
 
+    /// Puts the picked proposal out of the way, and goes on to what follows it.
+    fn put_away(&mut self, text: Text) -> Reply {
+        let pick = Pick::Proposed(text.clone());
+        let at = self.drawn.iter().position(|other| *other == pick);
+        let next = at.and_then(|at| {
+            self.drawn
+                .get(at + 1)
+                .or_else(|| self.drawn.get(at.checked_sub(1)?))
+        });
+        (self.picked, self.follows, self.span) = (next.cloned(), true, None);
+        self.put_away.insert(text.as_str().to_owned());
+        Reply::PutAway(text.as_str().to_owned())
+    }
+
     fn step(&mut self, up: bool) -> Reply {
+        // What is taller than the screen is read row by row before the mark goes on. The wheel
+        // sends arrows too.
+        if self.span.is_some_and(|span| self.scroll.toward(up, span)) {
+            return Reply::Redraw;
+        }
         let at = self
             .drawn
             .iter()
@@ -188,7 +201,7 @@ impl Page {
         let next = self.drawn.get(next).cloned();
         let moved = next.is_some() && next != self.picked;
         if moved {
-            (self.picked, self.follows) = (next, true);
+            (self.picked, self.follows, self.span) = (next, true, None);
         }
         Reply::redraw_if(moved)
     }
@@ -223,6 +236,10 @@ impl Overlay for Page {
         }
     }
 
+    fn given(&mut self, put_away: &BTreeSet<String>) {
+        self.put_away.clone_from(put_away);
+    }
+
     fn lists(&self) -> bool {
         true
     }
@@ -255,6 +272,9 @@ impl Overlay for Page {
         if self.picked_new().is_some() {
             hints.push(keys::KEEP_NOTE);
         }
+        if matches!(self.picked, Some(Pick::Proposed(_))) {
+            hints.push(keys::DISCARD.to("치우기"));
+        }
         if self.picked_kept().is_some() {
             hints.push(keys::DISCARD.to("지우기"));
             hints.push(keys::FORGET_SESSION);
@@ -282,6 +302,15 @@ impl Overlay for Page {
                 _ => Reply::Nothing,
             };
         }
+        if keys::DISCARD.is(key)
+            && let Some(Pick::Proposed(text)) = self.picked.clone()
+        {
+            return if self.steady.still(self.now) {
+                self.put_away(text)
+            } else {
+                Reply::Nothing
+            };
+        }
         let one = keys::DISCARD.is(key);
         if one || keys::FORGET_SESSION.is(key) {
             let Some((text, session)) = self.picked_kept() else {
@@ -303,7 +332,8 @@ impl Overlay for Page {
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
         // Read anew each time, so that it is never older than the session.
         let nothing = Memory::default();
-        let proposals = memory::proposals(session, self.memory().unwrap_or(&nothing));
+        let memory = self.memory().unwrap_or(&nothing);
+        let proposals = memory::proposals(session, memory, &self.put_away);
         let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
         self.steady
             .look(self.now, found.unwrap_or(&nothing), &proposals);
@@ -339,29 +369,42 @@ impl Overlay for Page {
         }
 
         let quote = usize::from(theme::INDENT);
-        let mut rows = Vec::new();
+        let mut rows: Vec<(&Line, &str, Range<usize>)> = Vec::new();
         for line in &lines {
             let before = usize::from(line.of.is_some()) * quote + usize::from(line.quoted) * quote;
             let width = width.saturating_sub(before);
+            let first = rows.len();
             wrap(&line.words, 0, width, |start, end| {
-                rows.push((line, line.words.get(start..end).unwrap_or_default()));
+                let words = line.words.get(start..end).unwrap_or_default();
+                rows.push((line, words, start..end));
             });
+            // Each row stands for the text up to where the next one starts, so that what no row
+            // draws, such as the line break, leaves no gap in what was read.
+            let mut until = line.words.len();
+            for (_, _, part) in rows.iter_mut().skip(first).rev() {
+                part.end = until;
+                until = part.start;
+            }
+            if let Some((_, _, part)) = rows.get_mut(first) {
+                part.start = 0;
+            }
         }
         // A row stays empty, as in the other lists.
         let top = above + 1;
         self.scroll
             .fit(rows.len(), usize::from(area.height).saturating_sub(top));
-        if std::mem::take(&mut self.follows) {
-            let is = |(line, _): &(&Line, &str)| line.of == self.picked;
-            if let (Some(head), Some(tail)) = (rows.iter().position(is), rows.iter().rposition(is))
-            {
-                self.scroll.show(tail);
-                self.scroll.show(head);
-            }
+        let is = |(line, ..): &(&Line, &str, Range<usize>)| line.of == self.picked;
+        self.span = rows.iter().position(is).zip(rows.iter().rposition(is));
+        self.span.take_if(|_| self.picked.is_none());
+        if std::mem::take(&mut self.follows)
+            && let Some((head, tail)) = self.span
+        {
+            self.scroll.show(tail);
+            self.scroll.show(head);
         }
         let buffer = frame.buffer_mut();
         let mut marked = false;
-        for (at, (line, words)) in self.scroll.shown(&rows) {
+        for (at, (line, words, part)) in self.scroll.shown(&rows) {
             let mut place = row(area, at + top);
             let picked = line.of.is_some() && line.of == self.picked;
             if picked && !marked {
@@ -376,12 +419,12 @@ impl Overlay for Page {
                 place = indent(place, theme::INDENT);
             }
             paint(buffer, place, words, line.style);
-            // A proposal is read once the last row of its text was on the screen.
+            // A proposal is read once every row of its text was on the screen, from its first.
             if let Some(Pick::Proposed(text)) = &line.of
                 && line.quoted
-                && ends(&line.words, words)
             {
-                self.steady.seen(text.as_str());
+                let whole = [line.words.len(), 0];
+                self.steady.seen(text.as_str(), part.clone(), whole);
             }
         }
     }
