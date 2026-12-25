@@ -6,6 +6,7 @@
 //! keeps the writing end: whoever is left goes on to read, and stays a reader.
 
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::thread;
@@ -78,7 +79,8 @@ fn waiting(ui: &mut Ui, explorers: usize) -> Tried {
     reason = "nothing says when a process leaves"
 )]
 fn gone(pipe: PathBuf, mark: &str) -> Tried {
-    let end = Instant::now() + PATIENCE;
+    let start = Instant::now();
+    let end = start + PATIENCE;
     while processes()?.contains(mark) {
         check(
             Instant::now() < end,
@@ -90,7 +92,7 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
     // Without it a reader that is left would hear the end of the pipe and leave it.
     let mut kept = Vec::new();
     let what = format!("something inside still reads {}", pipe.display());
-    until_free(end, &what, || {
+    let free = until_free(end, &what, || {
         let opened = OpenOptions::new()
             .write(true)
             .custom_flags(O_NONBLOCK)
@@ -104,7 +106,10 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
             Err(error) if error.raw_os_error() == Some(6) => Ok(true),
             Err(error) => Err(said(error)),
         }
-    })
+    });
+    let took = start.elapsed().as_millis();
+    writeln!(std::io::stderr(), "PIPE_FREE_MS {took} {}", pipe.display()).map_err(said)?;
+    free
 }
 
 fn pipes(place: &Place, names: &[&str]) -> Tried {
