@@ -5,6 +5,7 @@ use piecrust_client::{Hit, Kept, KeptAnswer, SessionId};
 use piecrust_testkit::fixtures::{call, message, prompt};
 
 use super::*;
+use crate::shared::kit::theme;
 use crate::shared::kit::{
     DialogAnswer, ElementInfo, FileDialogKind, FileDialogOptions, SaveFileChoice,
 };
@@ -375,4 +376,54 @@ fn cp12_gui_conversation_of_another_tool_is_imported_and_opened() {
         ui.update(Update::Kept(kept, refused));
         assert!(ui.shows("대화를 찾지 못했습니다"));
     }
+}
+
+/// The form of the sign and the words of the name tell it too.
+#[test]
+fn cp12_gui_state_of_a_session_is_told_by_colour_only() {
+    let mut ui = Ui::new(WIDE);
+    ui.update(attached(1, "~/work", Session::default()));
+    let mut all = list();
+    all[1].running = true;
+    all[1].approvals = 2;
+    ui.update(Update::Sessions(all));
+    // The signs of one row: its size and its words.
+    let signs = |ui: &Ui, state: &str| {
+        let elements = ui.window.elements();
+        let row = elements.iter().find(|element| {
+            let name = element.accessible_name.as_deref();
+            element.role == "button" && name.is_some_and(|name| name.contains(state))
+        });
+        let under = format!("{}/", row.expect(state).path);
+        let inside = elements
+            .into_iter()
+            .filter(|element| element.path.starts_with(&under));
+        inside
+            .map(|element| (element.rect[2], element.rect[3], element.text))
+            .collect::<Vec<_>>()
+    };
+    let dot = |(width, height, text): &(f32, f32, Option<String>)| {
+        (*width, *height) == (theme::LIVE, theme::LIVE) && text.is_none()
+    };
+    let pill = |(width, height, text): &(f32, f32, Option<String>)| {
+        *width >= theme::PILL && *height == theme::PILL && text.is_none()
+    };
+    let count = |(_, _, text): &(f32, f32, Option<String>)| text.as_deref() == Some("2");
+
+    let running = signs(&ui, "질문 1, 지금 열린 세션, 실행 중");
+    let waiting = signs(&ui, "질문 2, 승인 대기 2");
+    let ended = signs(&ui, "질문 3, 끝남");
+    assert!(
+        running.iter().any(dot) && !running.iter().any(pill),
+        "{running:?}"
+    );
+    assert!(
+        waiting.iter().any(pill) && waiting.iter().any(count),
+        "{waiting:?}"
+    );
+    assert!(!waiting.iter().any(dot), "{waiting:?}");
+    assert!(
+        !ended.iter().any(dot) && !ended.iter().any(pill),
+        "{ended:?}"
+    );
 }

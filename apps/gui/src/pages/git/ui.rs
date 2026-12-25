@@ -27,7 +27,7 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         // Its first lines say it.
         source: None,
         covers,
@@ -42,7 +42,7 @@ pub(crate) fn view<S: 'static>(
     let asks = asks.map(|(sign, name, prompt)| writes(k, port, sign, name, prompt));
     let page_of_panel = panel(top, k, port.ask, asks);
     let note = |words: &str| {
-        let words = paragraph(words, theme::NOTE, k.c.text_muted);
+        let words = paragraph(words, theme::NOTE, k.fg.muted);
         col().w_full().px(S4).py(S2).child(words)
     };
     let body = match &page.found {
@@ -108,11 +108,11 @@ fn part<S: 'static>(
     port: Port<S, Page>,
 ) -> Option<El> {
     let now = page.now;
-    let muted = |words: &str| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
+    let muted = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     // Each part ends with `S2`, so that two things are twice that apart.
     let apart = |content: El| col().w_full().py(S2).child(content);
     let title = |words: &str, note: Option<&str>, alone: bool| {
-        let title = tag(words, theme::UI_STRONG, k.c.text_base);
+        let title = tag(words, theme::UI_STRONG, k.fg.neutral);
         col()
             .w_full()
             .gap(S1)
@@ -126,7 +126,7 @@ fn part<S: 'static>(
         Part::Standing => {
             let mut lines = git.standing().into_iter();
             let first = lines.next().unwrap_or_default();
-            let source = |of: Source| tag(of.label(), theme::SMALL, k.c.text_faint);
+            let source = |of: Source| tag(of.label(), theme::SMALL, k.fg.subtle);
             // What the line before some of them means, too.
             let sources = row()
                 .w_full()
@@ -139,14 +139,14 @@ fn part<S: 'static>(
                 .w_full()
                 .gap(S1)
                 .pb(S2)
-                .child(paragraph(first, theme::BODY_STRONG, k.c.text_base))
+                .child(paragraph(first, theme::BODY_STRONG, k.fg.neutral))
                 .children(lines.map(|line| muted(&line)))
                 .child(sources)
         }
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
             let words = format!("새 commit을 아직 저장소로 옮기지 못했습니다: {why}");
-            apart(paragraph(words, theme::SMALL_NOTE, k.c.warning.fg))
+            apart(paragraph(words, theme::NOTE, k.fg.warning))
         }
         Part::Commits => {
             let none = git.commits.is_empty();
@@ -173,22 +173,22 @@ fn quoted(k: &Kit, content: El) -> El {
     col()
         .gap(theme::HAIR)
         .pl(S2)
-        .border_sides([0.0, 0.0, 0.0, theme::QUOTE], k.c.border_strong)
+        .border_sides([0.0, 0.0, 0.0, theme::QUOTE], k.stroke.contrast)
         .child(content)
 }
 
 fn wrote(wrote: &Wrote, now: u64, k: &Kit) -> El {
-    let subject = paragraph(wrote.subject.as_str(), theme::BODY, k.c.text_base);
+    let subject = paragraph(wrote.subject.as_str(), theme::BODY, k.fg.neutral);
     let rest = format!("{} · {}", wrote.age(now), wrote.changed());
     quoted(k, subject)
         .w_full()
-        .child(paragraph(rest, theme::SMALL_NOTE, k.c.text_muted))
+        .child(paragraph(rest, theme::NOTE, k.fg.muted))
 }
 
 fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
     let color = match commit.place {
-        Place::Branch | Place::Session => k.c.text_muted,
-        Place::Kept(_) | Place::Loose => k.c.warning.fg,
+        Place::Branch | Place::Session => k.fg.muted,
+        Place::Kept(_) | Place::Loose => k.fg.warning,
     };
     let because = match &commit.place {
         Place::Kept(Some(because)) => Some(format!("보관한 까닭: {}", because.as_str())),
@@ -199,21 +199,21 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
         .py(S2)
         .gap(S1)
         .child(wrote(&commit.wrote, now, k))
-        .child(paragraph(commit.to_string(), theme::SMALL_NOTE, color))
-        .children(because.map(|because| paragraph(because, theme::SMALL_NOTE, k.c.text_muted)))
+        .child(paragraph(commit.to_string(), theme::NOTE, color))
+        .children(because.map(|because| paragraph(because, theme::NOTE, k.fg.muted)))
 }
 
 fn push(push: &Push, k: &Kit) -> El {
     let color = match push.ended {
-        Pushed::Running | Pushed::Done | Pushed::NotSent => k.c.text_base,
-        Pushed::Refused | Pushed::Unknown => k.c.warning.fg,
+        Pushed::Running | Pushed::Done | Pushed::NotSent => k.fg.neutral,
+        Pushed::Refused | Pushed::Unknown => k.fg.warning,
     };
-    paragraph(push.to_string(), theme::SMALL_NOTE, color)
+    paragraph(push.to_string(), theme::NOTE, color)
 }
 
 fn kept<S: 'static>(kept: &Kept, page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let command = |command: String, name: &str| {
-        let words = paragraph(command.clone(), theme::CODE, k.c.text_base);
+        let words = paragraph(command.clone(), theme::CODE, k.fg.neutral);
         let copy = copy_button(k, name, page.copied.what() == Some(&command))
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -237,11 +237,7 @@ fn kept<S: 'static>(kept: &Kept, page: &Page, k: &Kit, port: Port<S, Page>) -> E
         .py(S2)
         .gap(S1)
         .child(wrote(&kept.wrote, page.now, k))
-        .child(paragraph(
-            kept.to_string(),
-            theme::SMALL_NOTE,
-            k.c.text_muted,
-        ))
-        .children(warning.map(|warning| paragraph(warning, theme::SMALL_NOTE, k.c.warning.fg)))
+        .child(paragraph(kept.to_string(), theme::NOTE, k.fg.muted))
+        .children(warning.map(|warning| paragraph(warning, theme::NOTE, k.fg.warning)))
         .child(boxed(k, commands).pr(S1))
 }

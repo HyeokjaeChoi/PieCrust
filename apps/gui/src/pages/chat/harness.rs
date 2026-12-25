@@ -45,7 +45,7 @@ pub(super) fn buttons<S: 'static>(
             .label(name)
             // Both this and what holds it give way, so that a long name is cut inside them.
             .trigger(
-                quiet(k, format!("{name}, {words}"), words)
+                quiet(k, k.around(), format!("{name}, {words}"), words)
                     .shrink()
                     .min_w(0.0),
             )
@@ -115,7 +115,7 @@ pub(super) fn buttons<S: 'static>(
             let words = words.join(" · ");
             let source = Status::SOURCE.label().to_owned();
             let lines = usage.lines().into_iter().chain([source]);
-            let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
+            let lines = lines.map(|line| tag(line, theme::SMALL, k.fg.muted));
             let compact = MenuItem::new("대화 압축")
                 .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
                 .aria_disabled(!chat.session.takes(&Order::Compact));

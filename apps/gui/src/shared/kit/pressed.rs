@@ -2,9 +2,9 @@
 //! Their methods have the names and signatures of `rune_kit`, with what pages use of them.
 
 use rune::{El, Icon, IntoPressHandler};
-use rune_kit::{ButtonSkin, ButtonVariant, ControlSize, IconButtonVariant, Kit};
+use rune_kit::{ButtonSkin, ButtonVariant, ControlSize, IconButtonVariant};
 
-use super::theme;
+use super::theme::{self, Kit};
 
 macro_rules! pressed {
     ($name:ident, $variant:ty) => {
@@ -71,7 +71,7 @@ macro_rules! pressed {
                 if still {
                     button
                 } else {
-                    button.press_scale(theme::PRESS_SCALE)
+                    button.press_scale(theme::pressed_scale(0.0, theme::BUTTON))
                 }
             }
         }

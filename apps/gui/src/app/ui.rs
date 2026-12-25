@@ -9,17 +9,16 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
-    TextEdit, TextInput, Tx, WRITE, button, choosing_button, col, dialog_pops, el, field, grip,
-    icon_button, keycaps, kit, label, mark, panel, paragraph, row, side_row, signed,
-    waits_for_another,
+    Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, TextEdit, TextInput,
+    Tx, WRITE, button, choosing_button, col, danger, dialog_pops, el, field, grip, icon_button,
+    keycaps, kit, label, mark, panel, paragraph, primary, row, side_row, signed, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = &kit(cx, app.choices.dark());
-    cx.foreground(k.c.text_base);
-    cx.focus_ring(theme::RING, theme::RING, k.c.border_focus);
+    cx.foreground(k.fg.neutral);
+    cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
     let (width, _) = cx.window_size();
     let layout = &app.layout;
     layout.window.set(width);
@@ -53,7 +52,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             covers: true,
         };
         let list = (list.view)(app, k, place).w_full();
-        columns.push(waits_for_another(list).fill(k.c.bg_deep));
+        columns.push(waits_for_another(list).fill(k.bg.basement.rest));
     } else {
         let side = layout.width_of(Side::Left);
         if !narrow {
@@ -66,7 +65,15 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 inset: first,
                 covers: true,
             };
-            columns.push(page((over.view)(app, k, place)));
+            columns.push(page(if narrow {
+                (over.view)(app, k, place)
+            } else {
+                let place = Place {
+                    width: place.width - gap(k),
+                    ..place
+                };
+                sheet(k, (over.view)(app, k, place))
+            }));
         } else {
             let alone = beside.is_none();
             columns.push(page(conversation(app, k, first, alone, &mut layers)));
@@ -98,9 +105,11 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         &mut layers,
     );
     let band = approval::band(&app.approval, k, App::approval_port());
+    // The ground of the window, which is a frame around the work in one look.
+    let window = if k.crust { k.bg.basement } else { k.bg.default };
     el().w_full()
         .h_full()
-        .fill(k.c.bg_base)
+        .fill(window.rest)
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .child(
             col()
@@ -122,6 +131,28 @@ fn bar(inset: f32) -> El {
         .window_drag()
 }
 
+/// What a sheet loses of the width of its column to the frame.
+fn gap(k: &Kit) -> f32 {
+    if k.crust { S2 } else { 0.0 }
+}
+
+/// What lies on the ground of the window: a sheet with the frame around it, where the look has
+/// one.
+fn sheet(k: &Kit, content: El) -> El {
+    if !k.crust {
+        return content;
+    }
+    let sheet = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(k.radius.lg)
+        .clip_rounded(k.radius.lg)
+        .fill(k.bg.default.rest)
+        .child(content);
+    col().h_full().pl(S2).py(S2).child(sheet)
+}
+
 /// A side of the conversation with the panel that is open there, and the edge that resizes it.
 fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
     let layout = &app.layout;
@@ -131,23 +162,31 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
     };
     let width = layout.width_of(side);
     let content = shown.map(|shown| {
-        // The page and the column of the sessions have grounds of their own. Two pages need a line.
-        let line = if side == Side::Right {
+        // The page and the column of the sessions have grounds of their own, and so has a sheet on
+        // the frame. Two pages need a line.
+        let line = if side == Side::Right && !k.crust {
             theme::HAIR
         } else {
             0.0
         };
+        let around = if side == Side::Right { gap(k) } else { 0.0 };
         let place = Place {
-            width: width - line,
+            width: width - line - around,
             inset,
             covers: false,
+        };
+        let view = (shown.view)(app, k, place).w(place.width);
+        let view = if side == Side::Right {
+            sheet(k, view)
+        } else {
+            view
         };
         let name = format!("{} 너비", shown.name);
         let range = layout.range(shown);
         let content = row()
             .h_full()
-            .child(el().w(line).h_full().fill(k.c.border_weak))
-            .child((shown.view)(app, k, place).w(place.width))
+            .child(el().w(line).h_full().fill(k.stroke.muted))
+            .child(view)
             .child(grip(
                 k,
                 name,
@@ -164,8 +203,8 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
         (shown.id, content)
     });
     let (key, from, ground) = match side {
-        Side::Left => ("left", -theme::PANEL_FROM, k.c.bg_deep),
-        Side::Right => ("right", theme::PANEL_FROM, k.c.bg_base),
+        Side::Left => ("left", -theme::PANEL_FROM, k.bg.basement.rest),
+        Side::Right => ("right", theme::PANEL_FROM, k.around().rest),
     };
     panel(key, width, from, ground, content)
 }
@@ -214,7 +253,7 @@ fn rail(app: &App, k: &Kit) -> El {
         .h_full()
         .w(theme::RAIL)
         // The sheet of a panel passes under it.
-        .fill(k.c.bg_base)
+        .fill(k.bg.basement.rest)
         .paint_order(2)
         .px((theme::RAIL - theme::BUTTON) / 2.0)
         .pt((theme::BAR - theme::BUTTON) / 2.0)
@@ -234,10 +273,14 @@ fn new_session(app: &mut App, tx: &mut Tx) {
 pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
     let shortcut = app.choices.shortcut("new").map(words);
     let help = shortcut.map_or("새 세션".into(), |keys| format!("새 세션 {keys}"));
-    let new = side_row(k, "새 세션")
+    // That of a row of the column.
+    let width = place.width - 2.0 * S2;
+    let content =
+        row()
+            .child(mark(&WRITE, k.fg.muted))
+            .child(label("새 세션", theme::LABEL, k.fg.neutral));
+    let new = side_row(k, k.bg.basement, "새 세션", width, content)
         .help(help)
-        .child(mark(&WRITE, k.c.icon_base))
-        .child(label("새 세션", theme::LABEL, k.c.text_base))
         .on_press(new_session);
     col()
         .key("sidebar")
@@ -248,6 +291,7 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
         .child(sessions::view(
             &app.sessions,
             app.waited,
+            width,
             k,
             App::sessions_port(),
         ))
@@ -259,7 +303,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         label(
             title(app).unwrap_or("새 대화"),
             theme::UI_STRONG,
-            k.c.text_base,
+            k.fg.neutral,
         )
         .role("heading")
         .level(1)
@@ -274,27 +318,28 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     };
     // Elsewhere the icons have a column of their own.
     let last = app.layout.narrow().then(|| app.layout.last());
+    let head = bar(inset)
+        .children(alone.then(|| openers(app, k)).into_iter().flatten())
+        .children(alone.then(|| new.build(k)))
+        .children(title.map(|title| title.pl(S1)))
+        .child(el().grow(1.0))
+        // A title or an icon that comes with the sidebar is there at once, as the page is.
+        .instant_changes()
+        // A column of icons beside it has its own space.
+        .pr(if app.layout.narrow() { S2 } else { 0.0 })
+        .child(more(app, k, layers))
+        .children(last.map(|last| opener(app, k, last)));
+    let around = chat::Around {
+        head,
+        narrow: app.layout.narrow(),
+        row: app.layout.row(),
+    };
+    let view = chat::view(&app.chat, app.waited, around, k, App::chat_port(), layers);
     col()
         .key("conversation")
         .w_full()
         .min_h(0.0)
-        .child(
-            bar(inset)
-                .children(alone.then(|| openers(app, k)).into_iter().flatten())
-                .children(alone.then(|| new.build(k)))
-                .children(title.map(|title| title.pl(S1)))
-                .child(el().grow(1.0))
-                // A title or an icon that comes with the sidebar is there at once, as the page is.
-                .instant_changes()
-                // A column of icons beside it has its own space.
-                .pr(if app.layout.narrow() { S2 } else { 0.0 })
-                .child(more(app, k, layers))
-                .children(last.map(|last| opener(app, k, last))),
-        )
-        .child({
-            let row = app.layout.row();
-            chat::view(&app.chat, app.waited, row, k, App::chat_port(), layers).grow(1.0)
-        })
+        .child(view.grow(1.0))
 }
 
 /// The name that the list has for it, or what was asked first.
@@ -355,7 +400,7 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .child(el().grow(1.0))
         .child(button("취소", k).on_press(close).build(k).autofocus())
         .child(
-            button("브라우저에서 열기", k)
+            primary("브라우저에서 열기", k)
                 .on_press(move |app: &mut App, tx: &mut Tx| {
                     close(app, tx);
                     if tx.open_url(&target).is_err() {
@@ -364,13 +409,13 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
                 })
                 .build(k),
         );
-    let whole = paragraph(address, theme::CODE, k.c.text_base)
+    let whole = paragraph(address, theme::CODE, k.fg.neutral)
         .key("address")
         .w_full()
         .px(S3)
         .py(S2)
         .radius(k.radius.md)
-        .fill(k.alpha(k.c.text_base, theme::BUTTON_INK));
+        .fill(k.bg.neutral_weak.rest);
     Card::alert("link", "이 주소를 열까요?")
         .open(true)
         .fit()
@@ -386,7 +431,7 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
                 .child(paragraph(
                     "모델이 쓴 링크입니다. 주소를 확인하세요.",
                     theme::BODY,
-                    k.c.text_base,
+                    k.fg.neutral,
                 ))
                 .child(whole)
                 .child(buttons),
@@ -424,7 +469,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
         Question::Delete(id, _) => app.sessions.title(id.as_str()),
         Question::End | Question::Restart => None,
     };
-    let which = which.map(|title| label(title, theme::BODY_STRONG, k.c.text_base));
+    let which = which.map(|title| label(title, theme::BODY_STRONG, k.fg.neutral));
     let answered = question.clone();
     let buttons = row()
         .w_full()
@@ -432,8 +477,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
         .child(el().grow(1.0))
         .child(button(no, k).on_press(close).build(k).autofocus())
         .child(
-            button(yes, k)
-                .variant(ButtonVariant::Danger)
+            danger(yes, k)
                 .on_press(move |app: &mut App, tx: &mut Tx| app.answer(answered.clone(), tx))
                 .build(k),
         );
@@ -452,7 +496,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
                 .child(col().w_full().gap(S1).children(which).child(paragraph(
                     about,
                     theme::BODY,
-                    k.c.text_base,
+                    k.fg.neutral,
                 )))
                 .child(buttons),
         )
@@ -476,7 +520,7 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
         .gap(S2)
         .child(el().grow(1.0))
         .child(button("그대로 두기", k).on_press(close).build(k))
-        .child(button("이름 저장", k).on_press(App::rename).build(k));
+        .child(primary("이름 저장", k).on_press(App::rename).build(k));
     Card::new("name", "세션 이름 바꾸기")
         .open(true)
         .fit()
@@ -497,7 +541,7 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
                         .child(paragraph(
                             "비워 두면 첫 메시지가 이름이 됩니다.",
                             theme::NOTE,
-                            k.c.text_muted,
+                            k.fg.muted,
                         )),
                 )
                 .child(buttons),
@@ -546,7 +590,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
             .gap(S3)
             .center_y()
             .child(row().w(theme::KEYS).child(keycaps(&caps, k)))
-            .child(paragraph(does, theme::UI, k.c.text_base))
+            .child(paragraph(does, theme::UI, k.fg.neutral))
     });
     Card::new("shortcuts", "도움말과 단축키")
         .open(true)
@@ -562,7 +606,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
                     "작업 중에 창을 닫으면 작업은 끝까지 돕니다. 쉴 때 닫으면 에이전트가 띄운 \
                      서버도 끝납니다.",
                     theme::NOTE,
-                    k.c.text_muted,
+                    k.fg.muted,
                 )
                 .pt(S2),
             ),
@@ -572,19 +616,20 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
 
 fn settings_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
     let shown = app.choices.shown();
+    let wide = app.layout.window.get() >= theme::SETTINGS + 2.0 * theme::S5;
     Card::new("settings", "설정")
         .open(true)
         .fit()
         .body_scrollable(true)
         .body_padded(true)
-        .width(theme::DIALOG)
+        .width(theme::SETTINGS)
         .close_label("닫기")
         // Esc ends the wait for a key before it closes the card.
         .on_close_tx(|app: &mut App, tx: &mut Tx| match app.choices.takes_key {
             Some(_) => app.change(Change::Capture(None), tx),
             None => app.close_dialog(tx),
         })
-        .child(settings::view(&shown, k, App::ask))
+        .child(settings::view(&shown, wide, k, App::ask))
         .build(k, layers);
 }
 

@@ -1,11 +1,12 @@
 //! Every colour, size, space and time of the app. Pages name them and write no numbers.
 
+use std::ops::Deref;
 use std::rc::Rc;
 
-use rune::{Anim, Color, Curve, Easing, GrowthSpec, Spring, SpringPair, TextStyle, edge};
+use rune::{Anim, Color, Curve, Easing, GrowthSpec, Shadow, Spring, SpringPair, TextStyle, edge};
 use rune_kit::{
-    ButtonMetrics, BySize, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit, KitEnv, KitTheme,
-    MenuMetrics, Radius, TextAreaMetrics,
+    ButtonMetrics, BySize, DialogMetrics, IconButtonMetrics, KeybindMetrics, KitEnv, KitTheme,
+    MenuMetrics, Radius, SegmentedLook, SegmentedMetrics, SwitchLook, TextAreaMetrics,
 };
 
 use super::Cx;
@@ -37,6 +38,10 @@ pub(crate) const TREE_INSET: f32 = 96.0;
 /// With as many files or fewer the list is not worth its room.
 pub(crate) const FEW_FILES: usize = 8;
 pub(crate) const DIALOG: f32 = 440.0;
+/// The card of the settings, and the column of the titles of its parts.
+pub(crate) const SETTINGS: f32 = 640.0;
+pub(crate) const SETTING_TITLE: f32 = 144.0;
+pub(crate) const SEGMENTED: f32 = 28.0;
 pub(crate) const APPROVAL: f32 = 600.0;
 /// The space around the card of an approval, and the least width of its buttons.
 pub(crate) const APPROVAL_MARGIN: f32 = 24.0;
@@ -47,8 +52,6 @@ pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 pub(crate) const FIELD: f32 = 112.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 128.0;
-/// The widest a message of the user gets. The empty side says whose it is.
-pub(crate) const PROMPT: f32 = 600.0;
 /// How far the button of the input reaches into the space around the text, so that a single line
 /// is as high as the button.
 pub(crate) const BUTTON_REACH: f32 = 4.0;
@@ -102,18 +105,18 @@ pub(crate) const FADE: f32 = 16.0;
 /// The least and the most of a line that the name of a tool takes. The short names are the common
 /// ones, and what they work on starts at one edge.
 pub(crate) const TOOL_NAME: (f32, f32) = (40.0, 200.0);
-/// How much ink is in the ground of the open session. More would leave its faint words unreadable.
-pub(crate) const OPEN: f32 = 0.08;
-/// How much ink is in a button.
-pub(crate) const BUTTON_INK: f32 = 0.06;
-/// The input, and a message of the user.
-pub(crate) const INPUT_ROUND: f32 = 20.0;
 /// The side of the small picture of an attached image.
 pub(crate) const THUMBNAIL: f32 = 24.0;
 pub(crate) const THUMBNAIL_ROUND: f32 = 6.0;
-pub(crate) const PROMPT_ROUND: f32 = 16.0;
-/// The shadow under what lies over the text, as offset, blur and strength.
-pub(crate) const FLOATS: (f32, f32, f32) = (2.0, 8.0, 0.08);
+/// The shadows of what floats, as offset, blur and strength on a light and on a dark page: a
+/// round button, a menu and a dialog.
+const ROUND_SHADOW: (f32, f32, f32, f32) = (1.0, 4.0, 0.08, 0.5);
+const MENU_SHADOW: (f32, f32, f32, f32) = (2.0, 10.0, 0.10, 0.68);
+const DIALOG_SHADOW: (f32, f32, f32, f32) = (4.0, 16.0, 0.12, 0.80);
+const SCRIM: f32 = 0.45;
+/// A pill that counts what waits.
+pub(crate) const PILL: f32 = 18.0;
+pub(crate) const LIVE: f32 = 8.0;
 /// More steps of work than this fold into one line once the answer goes on.
 pub(crate) const FEW_STEPS: usize = 2;
 /// How much of the free height is below the input while there is no conversation, to 1 above it.
@@ -166,14 +169,17 @@ pub(crate) const COPIED: f64 = 1.6;
 pub(crate) const SWAP: SpringPair = SpringPair::new(Spring::new(0.18, 0.0), Spring::new(0.12, 0.0));
 /// How small a sign starts and ends when another takes its place.
 pub(crate) const SWAP_SCALE: f32 = 0.5;
-/// How small what is pressed gets, and how fast it goes down and comes back up.
-pub(crate) const PRESS_SCALE: f32 = 0.96;
+/// How small what is pressed gets: each edge of it moves about a point, however large it is. The
+/// width is 0 where it is not known.
+pub(crate) fn pressed_scale(width: f32, height: f32) -> f32 {
+    let basis = height.max(width / 4.0).max(24.0);
+    (basis - 2.0) / basis
+}
+
+/// How fast what is pressed goes down and comes back up.
 pub(crate) const PRESS: SpringPair = SpringPair::new(Spring::new(0.1, 0.0), Spring::new(0.2, 0.0));
 /// The ground under the pointer comes at once and goes this fast.
-const HOVER_OUT: Spring = Spring::new(0.12, 0.0);
-/// How much ink is in the ground of a row that is pressed. rune's own is less than the ground
-/// under the pointer on a dark page.
-pub(crate) const PRESSED: f32 = 0.12;
+const HOVER_OUT: Spring = Spring::new(0.15, 0.0);
 /// Seconds before a note says that something is on its way.
 pub(crate) const PATIENCE: f32 = 0.4;
 
@@ -188,14 +194,14 @@ const REGULAR: f32 = 400.0;
 const MEDIUM: f32 = 500.0;
 const STRONG: f32 = 600.0;
 
-pub(crate) const TITLE: TextStyle = TextStyle::new(22.0, STRONG).lh(32.0).tracking(-0.22);
+pub(crate) const TITLE: TextStyle = TextStyle::new(26.0, STRONG).lh(34.0).tracking(-0.52);
 pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
 /// A host, a path or an argument that is agreed to.
 pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0).mono();
 /// The title of a dialog or of a panel.
-pub(crate) const PANEL_TITLE: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0);
-pub(crate) const BODY: TextStyle = TextStyle::new(15.0, REGULAR).lh(24.0);
-pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(15.0, STRONG).lh(24.0);
+pub(crate) const PANEL_TITLE: TextStyle = TextStyle::new(18.0, STRONG).lh(26.0).tracking(-0.18);
+pub(crate) const BODY: TextStyle = TextStyle::new(16.0, REGULAR).lh(26.0);
+pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(16.0, STRONG).lh(26.0);
 /// One line of a list, or a field.
 pub(crate) const UI: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 /// Sentences in panels and dialogs.
@@ -204,59 +210,307 @@ pub(crate) const NOTE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0);
 pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, MEDIUM).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
 /// A fact in one line, in the smallest text there is. Its digits are all as wide.
-pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, MEDIUM).lh(18.0).features("'tnum' 1");
+pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).features("'tnum' 1");
 pub(crate) const SMALL_STRONG: TextStyle =
     TextStyle::new(12.0, STRONG).lh(18.0).features("'tnum' 1");
-/// A small sentence, which wraps.
-pub(crate) const SMALL_NOTE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
 /// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
 
+/// The colours of a ground, at rest and under the pointer. All are opaque.
+#[derive(Clone, Copy)]
+pub(crate) struct Ground {
+    pub rest: Color,
+    pub hover: Color,
+    pub pressed: Color,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Bg {
+    pub basement: Ground,
+    pub default: Ground,
+    pub floating: Ground,
+    pub neutral_weak: Ground,
+    pub accent_solid: Ground,
+    pub critical_solid: Ground,
+    pub accent_weak: Color,
+    pub critical_weak: Color,
+    /// Only the approval of a host, to keep the kinds of an approval apart.
+    pub informative_weak: Color,
+    pub warning_weak: Color,
+    pub warning_solid: Color,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Fg {
+    pub neutral: Color,
+    pub muted: Color,
+    pub subtle: Color,
+    pub accent: Color,
+    pub on_accent: Color,
+    pub on_warning: Color,
+    pub link: Color,
+    pub critical: Color,
+    pub informative: Color,
+    pub warning: Color,
+    pub positive: Color,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Stroke {
+    /// A line between two areas.
+    pub muted: Color,
+    /// The outline of something that floats.
+    pub weak: Color,
+    /// The outline of a control.
+    pub contrast: Color,
+}
+
+/// rune's tokens, and the colours that the app names by what they are for.
+pub(crate) struct Kit {
+    kit: Rc<rune_kit::Kit>,
+    pub fg: Fg,
+    pub bg: Bg,
+    pub stroke: Stroke,
+    /// The ground of the window is a frame around the work.
+    pub crust: bool,
+}
+
+impl Deref for Kit {
+    type Target = Rc<rune_kit::Kit>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.kit
+    }
+}
+
+impl Kit {
+    /// The ground of what lies around the work: that of the window where it is a frame, or else
+    /// that of the page.
+    pub(crate) fn around(&self) -> Ground {
+        if self.crust {
+            self.bg.basement
+        } else {
+            self.bg.default
+        }
+    }
+}
+
+/// Each role on a light and on a dark page.
+const LOOK: &str = "crust 0
+bg_basement ECEEF2 0A0B0E
+bg_basement_hover E3E5E9 18191C
+bg_basement_pressed DADCE0 202224
+bg_default FFFFFF 151619
+bg_default_hover F0F2F6 202224
+bg_default_pressed E7EAED 292A2D
+bg_floating FFFFFF 212326
+bg_floating_hover EEF0F4 2D2F32
+bg_floating_pressed E4E6EA 36383B
+bg_neutral_weak ECEEF2 232427
+bg_neutral_weak_hover E2E5E8 2C2E31
+bg_neutral_weak_pressed D9DBDF 35373A
+fg_neutral 1A1C1F EAEBED
+fg_muted 54575C B2B4B8
+fg_subtle 5A5D62 A0A2A6
+fg_disabled ACAEB1 5C5E61
+stroke_muted E1E3E7 26282A
+stroke_weak D2D4D8 35373A
+stroke_contrast 85888D 737478
+fg_critical B81F14 FF8A7D
+fg_warning 7A5A12 DDB04A
+fg_positive 006B56 46C99C
+fg_link 0F59C2 83BCF9
+fg_informative 0F59C2 83BCF9
+bg_informative_weak EFF6FF 202742
+bg_critical_weak FDF0F0 322323
+bg_critical_solid CA1D13 C93A2D
+bg_critical_solid_hover B3180F D2463A
+bg_critical_solid_pressed 921708 B33024
+bg_warning_weak FFF4D1 302819
+bg_warning_solid F2B705 E0A91E
+fg_on_warning 2A1F00 2A1F00
+bg_positive_weak EDFAF6 202926
+shadow 000000 000000
+bg_accent_solid 1A1C20 F3F4F5
+bg_accent_solid_hover 2A3038 FFFFFF
+bg_accent_solid_pressed 454C59 DCDEE3
+bg_accent_weak DCDEE3 393D46
+fg_accent 1A1C20 F3F4F5
+fg_on_accent FFFFFF 16171B
+";
+
+/// The two values of a role, in the look of the file that `LOOK` names if it has the role.
+/// TODO: only to choose a look, and gone with the choice.
+fn role(name: &str) -> Option<(&'static str, &'static str)> {
+    let find = |look: &'static str| {
+        look.lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            (words.next()? == name).then_some(())?;
+            let light = words.next()?;
+            Some((light, words.next().unwrap_or(light)))
+        })
+    };
+    #[cfg(feature = "tooling")]
+    {
+        static CHOSEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let chosen = CHOSEN.get_or_init(|| {
+            let file = std::env::var_os("LOOK").unwrap_or_default();
+            std::fs::read_to_string(file).unwrap_or_default()
+        });
+        if let Some(values) = find(chosen) {
+            return Some(values);
+        }
+    }
+    find(LOOK)
+}
+
+fn color(name: &str, dark: bool) -> Color {
+    let values = role(name).map(|(light, night)| if dark { night } else { light });
+    let value = values.and_then(|hex| u32::from_str_radix(hex, 16).ok());
+    Color::srgb(value.unwrap_or_default())
+}
+
+impl Kit {
+    fn over(kit: Rc<rune_kit::Kit>, env: &KitEnv) -> Self {
+        let dark = env.dark;
+        let one = |name: &str| color(name, dark);
+        let ground = |name: &str| Ground {
+            rest: one(name),
+            hover: one(&format!("{name}_hover")),
+            pressed: one(&format!("{name}_pressed")),
+        };
+        let bg = Bg {
+            basement: ground("bg_basement"),
+            default: ground("bg_default"),
+            floating: ground("bg_floating"),
+            neutral_weak: ground("bg_neutral_weak"),
+            accent_solid: ground("bg_accent_solid"),
+            critical_solid: ground("bg_critical_solid"),
+            accent_weak: one("bg_accent_weak"),
+            critical_weak: one("bg_critical_weak"),
+            informative_weak: one("bg_informative_weak"),
+            warning_weak: one("bg_warning_weak"),
+            warning_solid: one("bg_warning_solid"),
+        };
+        let mut fg = Fg {
+            neutral: one("fg_neutral"),
+            muted: one("fg_muted"),
+            subtle: one("fg_subtle"),
+            accent: one("fg_accent"),
+            on_accent: one("fg_on_accent"),
+            on_warning: one("fg_on_warning"),
+            link: one("fg_link"),
+            critical: one("fg_critical"),
+            informative: one("fg_informative"),
+            warning: one("fg_warning"),
+            positive: one("fg_positive"),
+        };
+        let mut stroke = Stroke {
+            muted: one("stroke_muted"),
+            weak: one("stroke_weak"),
+            contrast: one("stroke_contrast"),
+        };
+        // With increased contrast rune already goes further than these.
+        if env.increased_contrast {
+            fg.muted = kit.c.text_muted;
+            fg.subtle = kit.c.text_faint;
+            fg.link = kit.c.text_accent;
+            stroke.contrast = kit.c.border_strong;
+        }
+        Self {
+            crust: role("crust").is_some_and(|(on, _)| on == "1"),
+            kit,
+            fg,
+            bg,
+            stroke,
+        }
+    }
+}
+
 /// The tokens for the appearance that the user chose, or else the one that the system asks for.
 pub(crate) fn kit<S>(cx: &Cx<S>, dark: Option<bool>) -> Rc<Kit> {
     thread_local! {
-        static THEME: KitTheme = KitTheme::new(build);
+        static THEME: KitTheme = KitTheme::new(rune_kit_of);
     }
     let mut env = KitEnv::of(cx);
     // Not every system repaints a window in the scheme that it was told to have.
     env.dark = dark.unwrap_or(env.dark);
-    THEME.with(|theme| theme.kit(&env))
+    let kit = THEME.with(|theme| theme.kit(&env));
+    Rc::new(Kit::over(kit, &env))
 }
 
+#[cfg(test)]
 pub(crate) fn build(env: &KitEnv) -> Kit {
-    let mut k = Kit::clone(&KitTheme::neutral().kit(env));
-    // Greys without a tint. rune's are blue, which next to white looks cold. The column of the
-    // sessions is one step off the page and has no line, and what lies on a page is another step.
-    let (page, side, layer) = if env.dark {
-        (0x001C_1C1C, 0x0015_1515, 0x0027_2727)
-    } else {
-        (0x00FF_FFFF, 0x00F6_F6F5, 0x00F2_F2F1)
-    };
-    k.c.bg_base = Color::srgb(page);
-    k.c.bg_deep = Color::srgb(side);
-    k.c.layer_01 = Color::srgb(layer);
-    // The row that the keyboard is on has to be seen in a menu too, which is lighter than the page.
-    k.c.hover = k.alpha(k.c.text_base, 0.08);
-    // rune's own values stay under 4.5:1 as text and under 3:1 as the edge of a control. With
-    // increased contrast rune already goes further than these.
-    if !env.increased_contrast {
-        let (muted, faint, edge, link) = if env.dark {
-            (0x00AC_ADAC, 0x009C_9D9C, 0x006E_6F6E, 0x004A_97F8)
-        } else {
-            (0x0052_5352, 0x005E_5F5E, 0x008E_8F8E, 0x0016_64C0)
-        };
-        k.c.text_muted = Color::srgb(muted);
-        k.c.text_faint = Color::srgb(faint);
-        k.c.icon_base = Color::srgb(muted);
-        k.c.icon_muted = Color::srgb(faint);
-        k.c.border_strong = Color::srgb(edge);
-        k.c.text_accent = Color::srgb(link);
-        k.roles.link = Some(Color::srgb(link));
+    Kit::over(Rc::new(rune_kit_of(env)), env)
+}
+
+/// rune's own tokens with our colours in them, for its controls.
+fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
+    let mut k = rune_kit::Kit::clone(&KitTheme::neutral().kit(env));
+    let roles = Kit::over(Rc::new(k.clone()), env);
+    let (fg, bg, stroke) = (roles.fg, roles.bg, roles.stroke);
+    let disabled = color("fg_disabled", env.dark);
+    k.c.bg_base = bg.default.rest;
+    k.c.bg_deep = bg.basement.rest;
+    k.c.layer_01 = bg.neutral_weak.rest;
+    // The track of a switch that is off.
+    k.c.layer_04 = stroke.contrast;
+    k.c.surface_raised = bg.floating.rest;
+    // The row that the keyboard is on has to be seen in a menu too.
+    k.c.hover = bg.floating.hover;
+    k.c.pressed = bg.floating.pressed;
+    k.c.text_base = fg.neutral;
+    k.c.text_muted = fg.muted;
+    k.c.text_faint = fg.subtle;
+    k.c.icon_base = fg.muted;
+    k.c.icon_muted = fg.subtle;
+    k.c.icon_faint = disabled;
+    k.c.border_weak = stroke.muted;
+    k.c.border_base = stroke.weak;
+    k.c.border_strong = stroke.contrast;
+    k.c.border_focus = fg.accent;
+    k.c.bg_accent = bg.accent_solid.rest;
+    k.c.bg_contrast = bg.accent_solid.rest;
+    k.c.bg_icon_button_contrast = bg.accent_solid.rest;
+    k.c.text_contrast = fg.on_accent;
+    k.c.icon_contrast = fg.on_accent;
+    k.c.icon_accent = fg.accent;
+    k.c.text_accent = fg.link;
+    k.roles.link = Some(fg.link);
+    k.c.knob_on = fg.on_accent;
+    k.c.knob = Color::WHITE;
+    for (state, ink, ground) in [
+        (&mut k.c.danger, fg.critical, bg.critical_weak),
+        (&mut k.c.warning, fg.warning, bg.warning_weak),
+        (
+            &mut k.c.success,
+            fg.positive,
+            color("bg_positive_weak", env.dark),
+        ),
+    ] {
+        state.fg = ink;
+        state.icon = ink;
+        state.bg = ground;
     }
-    // The track of a switch that is off. rune's is white, which cannot be seen on a white card.
-    k.c.layer_04 = Color::srgb(if env.dark { 0x0073_7473 } else { 0x008E_8F8E });
+    let shadow = |(y, blur, light, night): (f32, f32, f32, f32)| {
+        let strength = if env.dark { night } else { light };
+        vec![Shadow {
+            x: 0.0,
+            y,
+            blur,
+            spread: 0.0,
+            color: color("shadow", env.dark).alpha(strength),
+            inset: false,
+        }]
+    };
+    // A round button over the text.
+    k.elevation.raised = shadow(ROUND_SHADOW);
+    k.elevation.md = shadow(MENU_SHADOW);
+    k.elevation.floating = shadow(MENU_SHADOW);
+    k.elevation.overlay = shadow(DIALOG_SHADOW);
+    k.c.scrim = color("shadow", env.dark).alpha(SCRIM);
     k.ty.ui = UI;
     // For every control, those of rune_kit too.
     k.motion = k
@@ -275,22 +529,22 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.ty.text_xsmall = SMALL;
     k.ty.text_xsmall_medium = SMALL_STRONG;
     k.ty.mono = CODE;
-    // Soft, but nothing with words is a pill: a line and what is in a menu `sm` or `md`, a button
-    // `lg`, what floats `xl`.
+    // A control is 8, and what holds controls is 8 and its padding, at most 20.
     k.radius = Radius {
         xs: 4.0,
         sm: 6.0,
         md: 8.0,
-        lg: 10.0,
-        xl: 16.0,
+        lg: 12.0,
+        xl: 20.0,
     };
     k.metrics.button = Some(BySize {
         extra_large: ButtonMetrics {
-            radius: k.radius.lg,
+            radius: k.radius.md,
             ..ButtonMetrics::kit(&k).extra_large
         },
         large: ButtonMetrics {
             height: BUTTON,
+            radius: k.radius.md,
             ..ButtonMetrics::kit(&k).large
         },
         ..ButtonMetrics::kit(&k)
@@ -298,39 +552,58 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.metrics.icon_button = Some(BySize {
         large: IconButtonMetrics {
             size: BUTTON,
+            radius: k.radius.md,
             ..IconButtonMetrics::kit(&k).large
         },
         extra_large: IconButtonMetrics {
             size: BUTTON,
-            radius: BUTTON / 2.0,
+            radius: k.radius.md,
             icon: ICON,
         },
         ..IconButtonMetrics::kit(&k)
     });
-    // What floats has a shadow. On a dark page that can hardly be seen, so there it is lighter too.
-    let raised = if env.dark { layer } else { page };
-    k.c.surface_raised = Color::srgb(raised);
     k.metrics.menu = Some(MenuMetrics {
-        fill: Some(Color::srgb(raised)),
+        fill: Some(bg.floating.rest),
+        border_width: HAIR,
+        border_color: Some(stroke.weak),
         padding: S1,
         ..MenuMetrics::kit(&k)
     });
     k.metrics.dialog = Some(DialogMetrics {
         radius: k.radius.xl,
-        fill: Some(Color::srgb(raised)),
+        fill: Some(bg.floating.rest),
+        border_width: HAIR,
+        border_color: Some(stroke.weak),
         title: Some(PANEL_TITLE),
         ..DialogMetrics::kit(&k)
     });
     k.metrics.keybind = Some(KeybindMetrics {
         height: SMALL.line_height,
         padding_x: 6.0,
+        radius: k.radius.xs,
+        border_width: HAIR,
+        border_color: stroke.weak,
         label: SMALL,
-        fill: Some(k.alpha(k.c.text_base, BUTTON_INK)),
+        fill: Some(Color::TRANSPARENT),
+        text_color: Some(fg.muted),
         ..KeybindMetrics::kit(&k)
     });
     k.metrics.text_area = Some(TextAreaMetrics {
         style: BODY,
         padding: S4,
+    });
+    k.metrics.segmented = Some(SegmentedMetrics {
+        height: SEGMENTED,
+        inset: 2.0,
+        ..SegmentedMetrics::kit(&k)
+    });
+    k.metrics.switch_look = Some(SwitchLook::flat(&k));
+    k.metrics.segmented_look = Some(SegmentedLook {
+        track_fill: bg.neutral_weak.rest,
+        indicator_fill: bg.accent_solid.rest,
+        active_ink: fg.on_accent,
+        inactive_ink: fg.muted,
+        ..SegmentedLook::flat(&k)
     });
     k
 }

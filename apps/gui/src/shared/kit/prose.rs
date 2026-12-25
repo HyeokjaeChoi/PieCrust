@@ -4,8 +4,10 @@ use std::ops::Range;
 
 use rune::{El, Tx};
 use rune_kit::markdown::{Highlight, InputEdit, InputTransform};
-use rune_kit::{Kit, Markdown, MissingImage};
+use rune_kit::{Markdown, MarkdownStyle, MissingImage};
 use rune_markdown::{Event, Options, Parser, Tag, TagEnd};
+
+use super::theme::{self, Kit};
 
 /// rune breaks a line between any two Hangul syllables and has no `word-break: keep-all`. A word
 /// joiner between the letters of a word keeps it whole. [`copies_words`] takes them out again.
@@ -27,8 +29,13 @@ pub(crate) fn prose<S: 'static>(
         let mark = Highlight::new().current_match(is_here);
         (range, if is_here { mark.key(here) } else { mark })
     });
+    let style = MarkdownStyle::from_kit(k)
+        .body_font(theme::BODY)
+        .inline_code_bg(k.bg.neutral_weak.rest)
+        .link_underline(k.fg.link);
     Markdown::new(source)
         .key(key)
+        .style(style)
         // The ranges of `found` and of the parser stay those of the source.
         .input_transform(InputTransform::new(keep_words))
         .highlights(found)

@@ -8,8 +8,8 @@ use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, STOP, ScrollSpec, Tx, boxed, col, icon_button, listed, meanwhile, paragraph, row, tag,
-    waits_for_another,
+    El, Kit, STOP, ScrollSpec, Tx, boxed, col, failed, icon_button, listed, live, meanwhile,
+    paragraph, row, tag, waits_for_another,
 };
 use crate::shared::panel::{Top, panel};
 use crate::shared::{Port, Request};
@@ -76,7 +76,7 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         // Each section says its own.
         source: None,
         covers,
@@ -107,7 +107,7 @@ pub(crate) fn view<S: 'static>(
 }
 
 fn section(title: &'static str, source: Source, k: &Kit) -> El {
-    let title_line = tag(title, theme::UI_STRONG, k.c.text_base)
+    let title_line = tag(title, theme::UI_STRONG, k.fg.neutral)
         .role("heading")
         .level(2);
     col()
@@ -118,8 +118,8 @@ fn section(title: &'static str, source: Source, k: &Kit) -> El {
         .gap(S2)
         .child(col().w_full().gap(S1).child(title_line).child(paragraph(
             source.words(),
-            theme::SMALL_NOTE,
-            k.c.text_muted,
+            theme::NOTE,
+            k.fg.muted,
         )))
 }
 
@@ -129,10 +129,10 @@ fn jobs_inside<S: 'static>(
     k: &Kit,
     port: Port<S, Page>,
 ) -> El {
-    let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
-    let small = |words: &str| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let small = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let content = match inside {
-        Err(why) => vec![paragraph(why, theme::NOTE, k.c.warning.fg)],
+        Err(why) => vec![paragraph(why, theme::NOTE, k.fg.warning)],
         Ok(Inside(jobs)) if jobs.is_empty() => vec![note("안에서 돌린 작업이 없습니다")],
         Ok(Inside(jobs)) => {
             let each = |(id, job): &(u32, Job)| {
@@ -159,11 +159,11 @@ fn host_commands<S: 'static>(
     k: &Kit,
     port: Port<S, Page>,
 ) -> El {
-    let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
-    let small = |words: String| paragraph(words, theme::SMALL_NOTE, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let small = |words: String| paragraph(words, theme::NOTE, k.fg.muted);
     let content = match found {
         None => vec![meanwhile(note("호스트 명령을 읽는 중입니다"))],
-        Some(Err(why)) => vec![paragraph(why.as_str(), theme::NOTE, k.c.warning.fg)],
+        Some(Err(why)) => vec![paragraph(why.as_str(), theme::NOTE, k.fg.warning)],
         Some(Ok(found)) => {
             let found = found.now(session);
             let each = |(at, job): (usize, &Job)| {
@@ -221,13 +221,13 @@ fn stop_button<S: 'static>(
 /// The command, how it goes and the end of what it wrote.
 fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
     let color = if job.failed() {
-        k.c.danger.fg
+        k.fg.critical
     } else if job.runs() {
-        k.c.info.fg
+        k.fg.accent
     } else {
-        k.c.text_muted
+        k.fg.muted
     };
-    let command = paragraph(job.command.as_str(), theme::CODE, k.c.text_base).grow(1.0);
+    let command = paragraph(job.command.as_str(), theme::CODE, k.fg.neutral).grow(1.0);
     // The button is higher than a line, and reaches out of it so that all rows are spaced alike.
     let reach = (theme::BUTTON - theme::CODE.line_height) / 2.0;
     let head = row()
@@ -241,11 +241,19 @@ fn shown(job: &Job, now: u64, stop: Option<El>, k: &Kit) -> El {
     let end = lines.get(lines.len().saturating_sub(theme::JOB_LINES)..);
     let end = end.unwrap_or_default().join("\n");
     let output = (!end.is_empty()).then(|| {
-        let words = paragraph(end, theme::CODE, k.c.text_muted);
+        let words = paragraph(end, theme::CODE, k.fg.muted);
         boxed(k, col().child(words)).mt(S1)
     });
     // A running time counts on in the same words. Another state is new ones.
-    let standing = paragraph(job.standing(now), theme::SMALL_NOTE, color);
+    let words = paragraph(job.standing(now), theme::NOTE, color);
+    let sign = if job.failed() {
+        Some(failed(k))
+    } else {
+        job.runs()
+            .then(|| live(k).mt((theme::NOTE.line_height - theme::LIVE) / 2.0))
+    };
+    let standing = row().w_full().gap(S2).items_start().children(sign);
+    let standing = standing.child(words.grow(1.0));
     let standing = waits_for_another(standing).key(format!("{:?}", job.state));
     col()
         .role("group")

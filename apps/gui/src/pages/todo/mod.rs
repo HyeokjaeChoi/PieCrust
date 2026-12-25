@@ -31,7 +31,7 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         // Each section says it itself.
         source: None,
         covers,
@@ -64,7 +64,7 @@ fn section(title: &'static str, k: &Kit) -> El {
         .w_full()
         .gap(S2)
         .child(
-            tag(title, theme::UI_STRONG, k.c.text_base)
+            tag(title, theme::UI_STRONG, k.fg.neutral)
                 .role("heading")
                 .level(2),
         )
@@ -95,15 +95,15 @@ fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx
         "꺼짐"
     };
     section("계획 모드", k)
-        .child(paragraph(now, theme::NOTE, k.c.text_base))
+        .child(paragraph(now, theme::NOTE, k.fg.neutral))
         .child(row().child(does(words, k, ask, move || {
             Request::Send(Command::Order(Order::Plan(!plans)))
         })))
         .child(paragraph(
             "push, 새 host, 호스트 명령은 PieCrust가 막습니다. 파일을 바꾸지 않는 것은 에이전트 안의 \
              확장이 지키는 것이라 보장이 아닙니다.",
-            theme::SMALL_NOTE,
-            k.c.text_muted,
+            theme::NOTE,
+            k.fg.muted,
         ))
 }
 
@@ -128,11 +128,7 @@ fn proposal<S: 'static>(
             Request::Send(Command::Order(Order::RefusePlan))
         }));
     let proposal = section("에이전트가 제안한 계획", k)
-        .child(paragraph(
-            Source::Inside.words(),
-            theme::SMALL_NOTE,
-            k.c.text_muted,
-        ))
+        .child(paragraph(Source::Inside.words(), theme::NOTE, k.fg.muted))
         .child(markdown(&plan, k, ask))
         .child(buttons);
     // It is gone at once, as the steps below it move up over its place.
@@ -154,14 +150,14 @@ fn markdown<S: 'static>(plan: &str, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
 fn steps(session: &Session, k: &Kit) -> El {
     let steps = session.status().todo();
     let none = steps.is_empty();
-    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::NOTE, k.c.text_muted));
+    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::NOTE, k.fg.muted));
     // The first step comes where this was.
     let none = none.map(waits_for_another);
     let line = |(at, (step, words)): (usize, (Step, &str))| {
         let (state, color, sign, ink) = match step {
-            Step::Done => ("완료", k.c.text_muted, &STEP_DONE, k.c.icon_muted),
-            Step::Doing => ("지금", k.c.text_base, &STEP_NOW, k.c.text_accent),
-            Step::Open => ("남음", k.c.text_base, &STEP_OPEN, k.c.icon_muted),
+            Step::Done => ("완료", k.fg.muted, &STEP_DONE, k.fg.subtle),
+            Step::Doing => ("지금", k.fg.neutral, &STEP_NOW, k.fg.accent),
+            Step::Open => ("남음", k.fg.neutral, &STEP_OPEN, k.fg.subtle),
         };
         // At the first line of the words.
         let sign = el()
@@ -181,11 +177,7 @@ fn steps(session: &Session, k: &Kit) -> El {
         listed(line)
     };
     section("에이전트의 할 일", k)
-        .child(paragraph(
-            Source::Inside.words(),
-            theme::SMALL_NOTE,
-            k.c.text_muted,
-        ))
+        .child(paragraph(Source::Inside.words(), theme::NOTE, k.fg.muted))
         .children(none)
         .children(steps.into_iter().enumerate().map(line))
 }

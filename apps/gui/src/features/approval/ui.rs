@@ -4,8 +4,8 @@ use piecrust_client::{Field, Line, Part, Yes};
 use super::Approval;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, StateColors, Tx, WARNING, answer, boxed,
-    button, col, el, mark, paragraph, row, tag,
+    Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, Tx, WARNING, answer, boxed, button,
+    col, el, mark, paragraph, row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -27,12 +27,12 @@ impl Approval {
     }
 }
 
-/// How far an action reaches. The words say it too.
-fn colors<'k>(what: &What, k: &'k Kit) -> &'k StateColors {
+/// How far an action reaches, as the ground and the ink of its card. The words say it too.
+fn colors(what: &What, k: &Kit) -> (Color, Color) {
     match what {
-        What::Push { .. } => &k.c.warning,
-        What::Host { .. } => &k.c.info,
-        What::Command { .. } => &k.c.danger,
+        What::Push { .. } => (k.bg.warning_weak, k.fg.warning),
+        What::Host { .. } => (k.bg.informative_weak, k.fg.informative),
+        What::Command { .. } => (k.bg.critical_weak, k.fg.critical),
     }
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn band<S: 'static>(
     port: Port<S, Approval>,
 ) -> Option<El> {
     let card = approval.asking.card("").filter(|_| !approval.open)?;
-    let state = colors(&approval.asking.question()?.what, k);
+    let (ground, ink) = colors(&approval.asking.question()?.what, k);
     let words = format!("PieCrust 승인 대기 · {} · {}", card.kind, card.until);
     Some(
         row()
@@ -53,10 +53,10 @@ pub(crate) fn band<S: 'static>(
             .py(S2)
             .gap(S3)
             .center_y()
-            .fill(state.bg)
-            .child(mark(&SHIELD, state.fg))
+            .fill(ground)
+            .child(mark(&SHIELD, ink))
             .child(
-                paragraph(words, theme::UI_STRONG, k.c.text_base)
+                paragraph(words, theme::UI_STRONG, k.fg.neutral)
                     .live_region(LiveRegion::Assertive)
                     .grow(1.0),
             )
@@ -84,12 +84,12 @@ pub(crate) fn view<S: 'static>(
     if !approval.open {
         return;
     }
-    let state = colors(&asked.what, k);
+    let (ground, ink) = colors(&asked.what, k);
     let title = format!("PieCrust 승인 · {}", card.kind);
     let ask = |request: fn() -> Request| {
         move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx)
     };
-    let words = |words: &str| paragraph(words, theme::BODY, k.c.text_base).w_full();
+    let words = |words: &str| paragraph(words, theme::BODY, k.fg.neutral).w_full();
     let list = |lines: &[String]| {
         col()
             .w_full()
@@ -101,11 +101,11 @@ pub(crate) fn view<S: 'static>(
             row()
                 .w_full()
                 .gap(S2)
-                .child(mark(&WARNING, state.fg).mt(S1))
+                .child(mark(&WARNING, ink).mt(S1))
                 .child(words(line))
         };
         (!lines.is_empty())
-            .then(|| boxed(k, col().gap(S2).children(lines.iter().map(line))).fill(state.bg))
+            .then(|| boxed(k, col().gap(S2).children(lines.iter().map(line))).fill(ground))
     };
     let fields = col()
         .gap(S2)
@@ -118,10 +118,10 @@ pub(crate) fn view<S: 'static>(
         .py(S2)
         .gap(S2)
         .center_y()
-        .fill(state.bg)
+        .fill(ground)
         .corners([k.radius.xl, k.radius.xl, 0.0, 0.0])
-        .child(mark(&SHIELD, state.fg))
-        .child(paragraph(&title, theme::UI_STRONG, k.c.text_base).grow(1.0))
+        .child(mark(&SHIELD, ink))
+        .child(paragraph(&title, theme::UI_STRONG, k.fg.neutral).grow(1.0))
         .child(
             button("내리기", k)
                 .help("답하지 않고 내려 둡니다. Esc")
@@ -151,18 +151,18 @@ pub(crate) fn view<S: 'static>(
                         .w_full()
                         .gap(S1)
                         .child(
-                            paragraph(&card.asks, theme::APPROVAL_TITLE, k.c.text_base)
+                            paragraph(&card.asks, theme::APPROVAL_TITLE, k.fg.neutral)
                                 .w_full()
                                 .role("heading"),
                         )
                         .child(paragraph(
                             format!("{}.", card.until),
                             theme::NOTE,
-                            k.c.text_muted,
+                            k.fg.muted,
                         )),
                 )
                 .children(stands_out(&card.first))
-                .child(boxed(k, fields).fill(k.alpha(k.c.text_base, theme::BUTTON_INK)))
+                .child(boxed(k, fields))
                 .children(stands_out(&card.warnings))
                 .child(list(&card.last)),
         );
@@ -188,8 +188,8 @@ pub(crate) fn view<S: 'static>(
         .pt(S3)
         .pb(S5)
         .gap(S3)
-        .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.c.border_weak)
-        .child(paragraph(note, theme::NOTE, k.c.text_muted))
+        .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted)
+        .child(paragraph(note, theme::NOTE, k.fg.muted))
         .child(
             row()
                 .w_full()
@@ -224,7 +224,7 @@ fn field(field: &Field, k: &Kit) -> El {
         .label(field.name.clone())
         .w_full()
         .gap(S3)
-        .child(paragraph(field.name.clone(), theme::NOTE, k.c.text_muted).w(theme::FIELD))
+        .child(paragraph(field.name.clone(), theme::NOTE, k.fg.muted).w(theme::FIELD))
         .child(
             col()
                 .grow(1.0)
@@ -237,18 +237,13 @@ fn field(field: &Field, k: &Kit) -> El {
 /// Nothing of a value is cut. What is not of the value stands on another ground.
 fn line(line: &Line, k: &Kit) -> El {
     let parts = line.parts.iter().map(|part| match part {
-        Part::Value(text) => paragraph(text.as_str(), theme::APPROVAL_VALUE, k.c.text_base),
-        Part::Ours(text) => tag(text.as_str(), theme::APPROVAL_VALUE, k.c.text_muted)
+        Part::Value(text) => paragraph(text.as_str(), theme::APPROVAL_VALUE, k.fg.neutral),
+        Part::Ours(text) => tag(text.as_str(), theme::APPROVAL_VALUE, k.fg.muted)
             .radius(k.radius.xs)
-            .fill(k.c.pressed),
+            .fill(k.bg.neutral_weak.pressed),
     });
-    let note = (!line.note.is_empty()).then(|| {
-        paragraph(
-            format!("({})", line.note),
-            theme::SMALL_NOTE,
-            k.c.text_muted,
-        )
-    });
+    let note = (!line.note.is_empty())
+        .then(|| paragraph(format!("({})", line.note), theme::NOTE, k.fg.muted));
     col()
         .w_full()
         .child(row().w_full().children(parts))

@@ -29,11 +29,11 @@ pub(crate) fn view<S: 'static>(
     let known = matches!(page.0, Some(Ok(_)));
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         source: known.then_some(Environment::SOURCE),
         covers,
     };
-    let note = |words: &str| paragraph(words, theme::NOTE, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let content = match &page.0 {
         None => vec![meanwhile(note("실행 환경을 읽는 중입니다"))],
         Some(Err(why)) => vec![note(why.as_str())],
@@ -60,9 +60,9 @@ pub(crate) fn view<S: 'static>(
 }
 
 fn section(part: &Section, k: &Kit) -> El {
-    let line = |line: &String| paragraph(line, theme::NOTE, k.c.text_base);
+    let line = |line: &String| paragraph(line, theme::NOTE, k.fg.neutral);
     let none = part.lines.is_empty();
-    let none = none.then(|| paragraph("없음", theme::NOTE, k.c.text_muted));
+    let none = none.then(|| paragraph("없음", theme::NOTE, k.fg.muted));
     col()
         .key(part.title)
         .role("group")
@@ -70,11 +70,11 @@ fn section(part: &Section, k: &Kit) -> El {
         .w_full()
         .gap(S2)
         .child(
-            tag(part.title, theme::UI_STRONG, k.c.text_base)
+            tag(part.title, theme::UI_STRONG, k.fg.neutral)
                 .role("heading")
                 .level(2),
         )
         .children(part.lines.iter().map(line))
         .children(none)
-        .child(paragraph(part.note, theme::SMALL_NOTE, k.c.text_muted))
+        .child(paragraph(part.note, theme::NOTE, k.fg.muted))
 }

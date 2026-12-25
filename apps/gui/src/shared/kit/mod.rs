@@ -21,17 +21,18 @@ pub(crate) use icons::{
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
-    Copied, Sign, answer, arrives, boxed, button, chevron, choosing_button, copy_button,
-    dialog_pops, disclosure, dot, faint_button, field, floating, grip, icon_button, keycaps, label,
-    lines, lines_field, listed, mark, meanwhile, panel, paragraph, path, popping, pressable, quiet,
-    side_row, signed, starts, swapping, tag, turning, turns, unfolding, waits_for_another,
+    Copied, Sign, answer, arrives, boxed, button, chevron, choosing_button, copy_button, danger,
+    dialog_pops, disclosure, dot, failed, faint_button, field, floating, gives, grip, icon_button,
+    keycaps, label, lines, lines_field, listed, live, mark, meanwhile, panel, paragraph, path,
+    popping, pressable, primary, quiet, raised, search_field, side_row, signed, starts, still,
+    swapping, tag, turning, unfolding, waits, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::{copies_words, prose};
 pub(crate) use rune::ColorScheme;
 pub(crate) use rune_kit::Switch;
 pub(crate) use rune_notify::{Notification, bring_to_front, on_click, post};
-pub(crate) use theme::kit;
+pub(crate) use theme::{Kit, kit};
 pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
@@ -45,8 +46,8 @@ pub(crate) use rune_kit::diff::{
     FileStatus, LineKind, LineRange, LineRef, PreparedDiff, Side, parse,
 };
 pub(crate) use rune_kit::{
-    ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
-    PopupList, SegmentedControl, StateColors, TextArea, TextInput, context_menu, glyphs,
+    Dialog, FindBar, Menu, MenuItem, MenuState, Placement, PopupItem, PopupList, SegmentedControl,
+    TextArea, TextInput, context_menu, glyphs,
 };
 
 #[cfg(test)]

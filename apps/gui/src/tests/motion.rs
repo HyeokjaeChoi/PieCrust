@@ -268,10 +268,10 @@ fn cp12_gui_state_of_a_tool_changes_without_being_seen() {
     let states = |ui: &Ui| {
         let all = ui.window.elements().into_iter();
         let states = all.filter(|element| {
-            let text = element.text.as_deref().unwrap_or_default();
-            ["실행 중", "실패"].contains(&text)
+            let key = element.key.as_deref().unwrap_or_default();
+            ["실행 중", "실패"].contains(&key)
         });
-        let states = states.map(|element| (element.text.unwrap_or_default(), element.opacity));
+        let states = states.map(|element| (element.key.unwrap_or_default(), element.opacity));
         states.collect::<Vec<_>>()
     };
     assert_eq!(states(&ui), [("실행 중".to_owned(), 1.0)]);

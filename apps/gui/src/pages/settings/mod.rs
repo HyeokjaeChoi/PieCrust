@@ -7,7 +7,7 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, Kit, SegmentedControl, Switch, Tx, button, col, keycaps, label, meanwhile, paragraph,
-    quiet, row, unfolding, waits_for_another,
+    quiet, row, still, unfolding, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -36,15 +36,32 @@ fn change<S: 'static>(ask: Ask<S>, change: Change) -> impl Fn(&mut S, &mut Tx) +
     move |state, tx| ask(state, Request::Change(change.clone()), tx)
 }
 
-fn part(k: &Kit, title: &str, content: impl IntoIterator<Item = El>) -> El {
-    let title = label(title, theme::UI_STRONG, k.c.text_base)
-        .role("heading")
-        .level(2);
+/// The title at the left of its controls, level with the first line of them, which is `line`
+/// high. Above them where the card has no room for both.
+fn part(
+    k: &Kit,
+    wide: bool,
+    (title, line): (&str, f32),
+    content: impl IntoIterator<Item = El>,
+) -> El {
+    let title = label(title, theme::UI, k.fg.muted).role("heading").level(2);
     let rows = col().w_full().gap(S1).children(content);
-    col().w_full().gap(S2).child(title).child(rows)
+    if !wide {
+        return col().w_full().gap(S2).child(title).child(rows);
+    }
+    let title = row()
+        .w(theme::SETTING_TITLE)
+        .h(line)
+        .center_y()
+        .child(title);
+    row()
+        .w_full()
+        .items_start()
+        .child(title)
+        .child(rows.grow(1.0).shrink().min_w(0.0))
 }
 
-pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> El {
+pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: Ask<S>) -> El {
     let settings = shown.settings;
     let theme = Theme::ALL.iter().position(|theme| *theme == settings.theme);
     let themes = SegmentedControl::new(&Theme::ALL.map(Theme::words), theme)
@@ -54,10 +71,10 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
                 ask(state, Request::Change(Change::Theme(*theme)), tx);
             }
         })
-        .build(k);
+        .build(&still(k));
     // The words at the left and the switch at the right edge, and all of the row presses it.
     let switch = |on: bool, words: &str, then: Change| {
-        let name = label(words, theme::UI, k.c.text_base).a11y_hidden();
+        let name = label(words, theme::UI, k.fg.neutral).a11y_hidden();
         Switch::new(on)
             .key(words.to_owned())
             .label(words)
@@ -83,7 +100,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
         "승인과 질문을 기다릴 때, 작업이 끝나거나 실패했을 때 알립니다. 알림에는 대화와 명령이 \
          담기지 않습니다.",
         theme::NOTE,
-        k.c.text_muted,
+        k.fg.muted,
     );
     let status = StatusPart::ALL.map(|part| {
         let shows = settings.status.contains(&part);
@@ -93,16 +110,17 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
         let takes = shown.takes_key == Some(shortcut.id);
         // What comes and goes in a row keeps who it is.
         let keys = if takes {
-            label("새 키를 누르세요", theme::UI, k.c.text_base)
+            label("새 키를 누르세요", theme::UI, k.fg.neutral)
         } else if shortcut.caps.is_empty() {
-            label("없음", theme::UI, k.c.text_muted)
+            label("없음", theme::UI, k.fg.muted)
         } else {
             let caps: Vec<&str> = shortcut.caps.iter().map(String::as_str).collect();
             keycaps(&caps, k)
         };
         // Without a ground: there are as many as rows.
         let act = |key: &str, words: &str, then| {
-            quiet(k, format!("{} {words}", shortcut.name), words.to_owned())
+            let name = format!("{} {words}", shortcut.name);
+            quiet(k, k.bg.floating, name, words.to_owned())
                 .on_press(change(ask, then))
                 .key(key.to_owned())
         };
@@ -128,7 +146,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
             .gap(S2)
             .center_y()
             .child(
-                label(shortcut.name, theme::UI, k.c.text_base)
+                label(shortcut.name, theme::UI, k.fg.neutral)
                     .grow(1.0)
                     .key("name"),
             )
@@ -137,7 +155,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
             .children(reset)
     });
     let problem = shown.problem.map(|words| {
-        paragraph(words, theme::NOTE, k.c.danger.fg)
+        paragraph(words, theme::NOTE, k.fg.critical)
             .role("alert")
             .pb(S2)
     });
@@ -152,13 +170,14 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
     col()
         .w_full()
         .gap(theme::SECTION)
-        .child(part(k, "화면", [themes]))
-        .child(part(k, "알림", [notify, told]))
-        .child(part(k, "상태 줄", status))
-        .child(part(k, "단축키", [shortcuts]))
+        .child(part(k, wide, ("화면", theme::SEGMENTED), [themes]))
+        .child(part(k, wide, ("알림", theme::SETTING_ROW), [notify, told]))
+        .child(part(k, wide, ("상태 줄", theme::SETTING_ROW), status))
+        .child(part(k, wide, ("단축키", theme::SETTING_ROW), [shortcuts]))
         .child(part(
             k,
-            "진단",
+            wide,
+            ("진단", theme::BUTTON),
             [row().w_full().child(diagnose).child(row().grow(1.0))],
         ))
 }
@@ -167,29 +186,29 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> E
 pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: Ask<S>) -> El {
     let Some(checks) = checks else {
         let waits = "확인하는 중입니다. 몇 초 걸립니다.";
-        let waits = paragraph(waits, theme::NOTE, k.c.text_muted).role("status");
+        let waits = paragraph(waits, theme::NOTE, k.fg.muted).role("status");
         return meanwhile(waits.key("waits"));
     };
     let found = checks.iter().map(|check| {
         let color = match check.health {
-            Health::Ok => k.c.text_muted,
-            Health::Warn => k.c.text_base,
-            Health::Fail => k.c.danger.fg,
+            Health::Ok => k.fg.muted,
+            Health::Warn => k.fg.neutral,
+            Health::Fail => k.fg.critical,
         };
         let name = format!("[{}] {}", check.health.words(), check.name.as_str());
         let fix = check.fix.as_ref().map(|fix| {
-            paragraph(fix.as_str(), theme::CODE, k.c.text_base)
+            paragraph(fix.as_str(), theme::CODE, k.fg.neutral)
                 .w_full()
                 .px(S3)
                 .py(S2)
                 .radius(k.radius.md)
-                .fill(k.alpha(k.c.text_base, theme::BUTTON_INK))
+                .fill(k.bg.neutral_weak.rest)
         });
         col()
             .w_full()
             .gap(S1)
             .child(paragraph(name, theme::UI_STRONG, color))
-            .child(paragraph(check.said.as_str(), theme::NOTE, k.c.text_base))
+            .child(paragraph(check.said.as_str(), theme::NOTE, k.fg.neutral))
             .children(fix)
     });
     let again = button("다시 확인", k)

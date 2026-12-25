@@ -8,8 +8,8 @@ use super::model::{Line, Sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, FocusGroupAxis, GrowthSpec, InputMode, Key, Kit, LiveRegion, MORE, MenuItem, PointerPress,
-    ScrollSpec, TextInput, Tx, button, col, context_menu, el, field, icon_button, label, paragraph,
-    path, row, side_row, tag,
+    ScrollSpec, TextInput, Tx, button, col, context_menu, el, icon_button, label, live, paragraph,
+    path, row, search_field, side_row, tag, waits,
 };
 use crate::shared::{Port, Request};
 
@@ -85,7 +85,7 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
     }
     let note = sessions.note.as_ref().map(Text::as_str);
     let note = note.map(|note| {
-        paragraph(note, theme::SMALL_NOTE, k.c.text_muted)
+        paragraph(note, theme::NOTE, k.fg.muted)
             .key("note")
             .px(S2)
             .pt(S2)
@@ -94,7 +94,7 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
         .w_full()
         .px(S2)
         .pt(S1)
-        .child(field(input, k).key(FIELD))
+        .child(search_field(input, k, FIELD))
         .child(
             col()
                 .role("status")
@@ -143,6 +143,8 @@ pub(crate) fn menu<S: 'static>(
 pub(crate) fn view<S: 'static>(
     sessions: &Sessions,
     waited: bool,
+    // That of a row of the list.
+    width: f32,
     k: &Rc<Kit>,
     port: Port<S, Sessions>,
 ) -> El {
@@ -158,11 +160,17 @@ pub(crate) fn view<S: 'static>(
                 .filter(|entries| !entries.is_empty())
                 .map(|_| search(sessions, k, port)),
         )
-        .child(list(sessions, waited, k, port))
+        .child(list(sessions, waited, width, k, port))
 }
 
 /// `waited` is whether the start already took longer than anyone overlooks.
-fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S, Sessions>) -> El {
+fn list<S: 'static>(
+    sessions: &Sessions,
+    waited: bool,
+    width: f32,
+    k: &Rc<Kit>,
+    port: Port<S, Sessions>,
+) -> El {
     let page = col()
         .key(LIST)
         .role("navigation")
@@ -170,18 +178,16 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
         .w_full()
         .grow(1.0)
         .min_h(0.0);
-    let note = |words: &str, color| paragraph(words, theme::SMALL_NOTE, color);
+    let note = |words: &str, color| paragraph(words, theme::NOTE, color);
     let note = match &sessions.entries {
-        None if waited && sessions.waits => {
-            Some(note("세션 목록을 불러오는 중입니다", k.c.text_muted))
-        }
+        None if waited && sessions.waits => Some(note("세션 목록을 불러오는 중입니다", k.fg.muted)),
         None if waited => Some(
             col()
                 .gap(S3)
                 .items_start()
                 .child(note(
                     "세션 목록이 아직 없습니다. 다시 읽기를 눌러 보세요.",
-                    k.c.text_muted,
+                    k.fg.muted,
                 ))
                 .child(
                     button("다시 읽기", k)
@@ -195,10 +201,10 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
         Some(entries) if entries.is_empty() => Some(
             col()
                 .gap(S1)
-                .child(note("저장된 세션이 없습니다", k.c.text_base))
+                .child(note("저장된 세션이 없습니다", k.fg.neutral))
                 .child(note(
                     "메시지를 보내면 그 대화가 여기에 남습니다.",
-                    k.c.text_muted,
+                    k.fg.muted,
                 )),
         ),
         Some(_) => None,
@@ -231,7 +237,7 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
                     Some(Line::Workspace(first)) => sessions
                         .entry(*first)
                         .map_or_else(el, |entry| workspace(k, sessions, entry)),
-                    Some(Line::Entry(at)) => entry(k, sessions, *at, port),
+                    Some(Line::Entry(at)) => entry(k, sessions, *at, width, port),
                     None => el(),
                 }
             },
@@ -244,7 +250,7 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
 
 fn workspace(k: &Kit, sessions: &Sessions, entry: &SessionEntry) -> El {
     let whole = entry.workspace.as_str();
-    let name = path(sessions.workspace_name(whole), theme::SMALL, k.c.text_faint);
+    let name = path(sessions.workspace_name(whole), theme::SMALL, k.fg.subtle);
     row()
         .w_full()
         .px(S2)
@@ -253,7 +259,13 @@ fn workspace(k: &Kit, sessions: &Sessions, entry: &SessionEntry) -> El {
         .child(name.help(whole).label(whole).role("heading").level(2))
 }
 
-fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sessions>) -> El {
+fn entry<S: 'static>(
+    k: &Kit,
+    sessions: &Sessions,
+    at: usize,
+    width: f32,
+    port: Port<S, Sessions>,
+) -> El {
     let Some(entry) = sessions.entry(at) else {
         return el();
     };
@@ -285,10 +297,15 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
         name = format!("{name}, {part}");
     }
     // What goes on matters more than when. Below a list of past times "ago" says nothing.
-    let (aside, color) = match (entry.running, entry.approvals) {
-        (false, _) => (age.trim_end_matches(" 전"), k.c.text_faint),
-        (true, 0) => (&*state, k.c.info.fg),
-        (true, _) => (&*state, k.c.warning.fg),
+    let aside = match (entry.running, entry.approvals) {
+        (false, _) => tag(age.trim_end_matches(" 전"), theme::SMALL, k.fg.subtle),
+        (true, 0) => live(k).help(state.clone()),
+        (true, waiting) => waits(k, waiting as usize).help(state.clone()),
+    };
+    let ink = if open || entry.running {
+        k.fg.neutral
+    } else {
+        k.fg.muted
     };
     let found = |text: El| match words {
         Some(words) => text.highlight_texts(|text| {
@@ -309,19 +326,21 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
         .w_full()
         .gap(S2)
         .center_y()
-        .child(found(label(title, theme::UI, k.c.text_base)).grow(1.0))
-        .child(tag(aside, theme::SMALL, color).group_opacity(rest, hovered));
-    let second = line.map(|line| found(label(line, theme::SMALL, k.c.text_muted)));
+        .child(found(label(title, theme::UI, ink)).grow(1.0))
+        .child(aside.group_opacity(rest, hovered));
+    let second = line.map(|line| found(label(line, theme::SMALL, k.fg.muted)));
     let height = if second.is_some() {
         theme::FOUND_ROW
     } else {
         theme::SIDE_ROW
     };
     let (id, of_menu, of_key) = (entry.id.clone(), entry.id.clone(), entry.id.clone());
-    let line = side_row(k, name)
+    // The chosen one lets the page through.
+    let ground = if open { k.bg.default } else { k.bg.basement };
+    let words = row().child(col().grow(1.0).min_w(0.0).child(first).children(second));
+    let line = side_row(k, ground, name, width, words)
         .key(row_key(&entry.id))
         .h(height)
-        .child(col().grow(1.0).min_w(0.0).child(first).children(second))
         .on_press(move |state: &mut S, tx: &mut Tx| {
             let open = Open::Existing(id.as_str().to_owned());
             (port.ask)(state, Request::Send(Command::Open(open)), tx);
@@ -338,8 +357,8 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
             opens
         });
     let line = match (open, has_menu) {
-        (true, _) => line.fill(k.alpha(k.c.text_base, theme::OPEN)),
-        (false, true) => line.fill(k.c.hover),
+        (true, _) => line.fill(ground.rest),
+        (false, true) => line.fill(ground.hover),
         (false, false) => line,
     };
     let id = entry.id.clone();

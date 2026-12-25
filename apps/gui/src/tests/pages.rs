@@ -166,7 +166,30 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
         ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
+    ui.click("button", "안 보이는 것 1개");
     assert!(ui.shows("새 파일이나 폴더: 1개"));
+}
+
+#[test]
+fn cp13_gui_what_the_diff_leaves_out_is_not_said() {
+    use piecrust_core::Sourced;
+
+    let mut ui = Ui::new(WIDE);
+    ui.click("button", "바뀐 내용");
+    ui.update(Update::Found(
+        Ask::Changes,
+        Found::Changes(Ok(Changes {
+            hidden: Some(2),
+            ..fixtures::changes(&fixtures::large_diff(1, 3))
+        })),
+    ));
+    // Whose words these are, and how much the session hid, are in sight while the rest is not.
+    assert!(ui.shows(Changes::SOURCE.words()) && ui.shows("안 보이는 것 2개"));
+    assert!(!ui.shows(Changes::LEFT_OUT) && !ui.shows(".gitignore"));
+    ui.click("button", "안 보이는 것 2개");
+    assert!(ui.shows(Changes::LEFT_OUT) && ui.shows("새 파일이나 폴더: 2개"));
+    ui.click("button", "안 보이는 것 2개");
+    assert!(!ui.shows(Changes::LEFT_OUT) && ui.shows(Changes::SOURCE.words()));
 }
 
 #[test]
@@ -181,7 +204,9 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
             ..fixtures::changes(&fixtures::large_diff(1, 3))
         })),
     ));
-    assert!(ui.shows("너무 깁니다. 여기까지만") && ui.shows(Changes::LEFT_OUT));
+    assert!(ui.shows("너무 깁니다. 여기까지만"));
+    ui.click("button", "안 보이는 것");
+    assert!(ui.shows(Changes::LEFT_OUT));
     assert!(ui.shows("다 확인하지 못했습니다"));
     // There is none, and that does not look like a workspace without a change.
     ui.update(Update::Found(
@@ -966,8 +991,31 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         });
         let open = ground(&ui, &open.unwrap().path);
         let k = theme::build(&KitEnv::new(dark));
-        for color in [k.c.text_faint, k.c.text_accent] {
+        for color in [k.fg.subtle, k.fg.link] {
             assert!(contrast(color, open) >= 4.5, "dark {dark}");
+        }
+        // Any words may come to lie on any of these.
+        let grounds = [
+            k.bg.basement,
+            k.bg.default,
+            k.bg.floating,
+            k.bg.neutral_weak,
+        ];
+        for (nth, ground) in grounds.into_iter().enumerate() {
+            let [rest, hover, pressed] = [ground.rest, ground.hover, ground.pressed];
+            for ink in [k.fg.neutral, k.fg.muted, k.fg.subtle] {
+                for ground in [rest, hover, pressed] {
+                    assert!(contrast(ink, ground) >= 4.5, "dark {dark}, ground {nth}");
+                }
+            }
+            for ink in [k.fg.critical, k.fg.warning, k.fg.positive, k.fg.link] {
+                for ground in [rest, hover] {
+                    assert!(contrast(ink, ground) >= 4.5, "dark {dark}, ground {nth}");
+                }
+            }
+        }
+        for ground in [k.bg.default.rest, k.bg.floating.rest] {
+            assert!(contrast(k.stroke.contrast, ground) >= 3.0, "dark {dark}");
         }
         // The menu takes the names from what is under it.
         ui.click("button", "더 보기");
@@ -989,13 +1037,93 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
     }
 }
 
+/// What is wide gets smaller by a distance, not by a share of itself, and a row keeps its ground.
+#[test]
+fn cp12_gui_press_moves_the_ground_of_a_row_or_too_far() {
+    // How far an end of it moves, in points.
+    for (width, height) in [
+        (0.0, theme::BUTTON),
+        (0.0, theme::QUIET),
+        (256.0, theme::SIDE_ROW),
+        (theme::FILES, theme::SIDE_ROW),
+        (theme::MEASURE, theme::TOOL_ROW),
+        (theme::MEASURE, theme::SIDE_ROW),
+    ] {
+        let end = width.max(height) * (1.0 - theme::pressed_scale(width, height)) / 2.0;
+        assert!((0.5..=4.01).contains(&end), "{width} x {height}: {end}");
+    }
+
+    for reduced in [false, true] {
+        let mut ui = Ui::after(WIDE, fixtures::short_session());
+        ui.window.set_system_reduced_motion(reduced);
+        ui.settle();
+        for name in ["새 세션", "작업 3단계, 실패 1"] {
+            let row = |ui: &Ui| {
+                let found = ui.window.find_all_by_role("button", name);
+                found.into_iter().next().unwrap()
+            };
+            let inside = |ui: &Ui| {
+                let under = format!("{}/", row(ui).path);
+                let mut elements = ui.window.elements();
+                elements.retain(|element| element.path.starts_with(&under));
+                elements
+            };
+            let rest = row(&ui);
+            let [x, y, width, height] = rest.rect;
+            ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+            ui.window.pointer_down(x + width / 2.0, y + height / 2.0);
+            ui.seconds(1);
+            let held = row(&ui);
+            assert!(held.press > 0.0, "{name} is not pressed");
+            assert_eq!((held.rect, held.scale), (rest.rect, rest.scale), "{name}");
+            assert_ne!(held.effective_fill, rest.effective_fill, "{name}");
+            let smaller = inside(&ui).iter().any(|element| element.scale < 1.0);
+            assert_eq!(smaller, !reduced, "{name}, reduced motion {reduced}");
+            // Off it, so that nothing happens.
+            ui.window.pointer_move(0.0, 0.0);
+            ui.window.pointer_up(0.0, 0.0);
+            ui.settle();
+        }
+    }
+}
+
 /// Everything below, from the window up. Its tints are translucent.
 pub(super) fn ground(ui: &Ui, path: &str) -> Color {
-    let mut below = ui.window.elements();
-    below.retain(|other| path == other.path || path.starts_with(&format!("{}/", other.path)));
-    below.sort_by_key(|other| other.path.len());
-    let fills = below.into_iter().map(|other| other.fill);
-    fills.reduce(|below, top| over(top, below)).unwrap()
+    let elements = ui.window.elements();
+    let Some(pos) = elements.iter().position(|other| other.path == path) else {
+        panic!("no element at {path}");
+    };
+    let target = &elements[pos];
+    let (cx, cy) = (
+        target.rect[0] + target.rect[2] / 2.0,
+        target.rect[1] + target.rect[3] / 2.0,
+    );
+    let covers = |other: &ElementInfo| {
+        let [x, y, w, h] = other.visible;
+        w > 0.0 && h > 0.0 && cx >= x && cx <= x + w && cy >= y && cy <= y + h
+    };
+    let mut below = Vec::new();
+    for other in &elements[..=pos] {
+        if path == other.path || path.starts_with(&format!("{}/", other.path)) {
+            below.push((other.path.len(), other.fill));
+            continue;
+        }
+        // A sibling painted before it (such as a segmented indicator) can sit underneath it too.
+        let parent = other.path.rsplit_once('/').map(|(parent, _)| parent);
+        let sibling = parent.is_some_and(|parent| path.starts_with(&format!("{parent}/")));
+        if sibling && !other.exiting && other.opacity > 0.0 && covers(other) {
+            let mut fill = other.fill;
+            fill.a *= other.opacity;
+            let depth = parent.map_or(0, str::len) + 1;
+            below.push((depth, fill));
+        }
+    }
+    below.sort_by_key(|(depth, _)| *depth);
+    below
+        .into_iter()
+        .map(|(_, fill)| fill)
+        .reduce(|below, top| over(top, below))
+        .unwrap()
 }
 
 /// The words that are hard to read on what is under them.
