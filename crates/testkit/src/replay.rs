@@ -629,12 +629,63 @@ const SHORT_DIFF: &str = "diff --git a/src/parser.rs b/src/parser.rs\n\
     @@ -1,3 +1,3 @@\n fn lines(text: &str) {\n-    text.split('\\n')\n+    text.lines()\n }\n\
     @@ -9,2 +9,3 @@\n #[test]\n fn windows() {\n+    assert_eq!(count(\"a\\r\\n\"), 1);\n";
 
+/// What the panel of the changes shows.
+const SAMPLE_DIFF: &str = concat!(
+    "diff --git a/src/parser.rs b/src/parser.rs\n",
+    "index 1111111..2222222 100644\n",
+    "--- a/src/parser.rs\n",
+    "+++ b/src/parser.rs\n",
+    "@@ -3,9 +3,10 @@ use crate::{Error, Record};\n",
+    " /// 입력을 줄 단위로 나눠 읽는다.\n",
+    " pub fn parse(text: &str) -> Result<Vec<Record>, Error> {\n",
+    "     let mut records = Vec::new();\n",
+    "-    for (number, line) in text.split('\\n').enumerate() {\n",
+    "+    // lines()는 \"\\r\\n\"도 한 줄의 끝으로 본다.\n",
+    "+    for (number, line) in text.lines().enumerate() {\n",
+    "         if line.is_empty() {\n",
+    "             continue;\n",
+    "         }\n",
+    "         records.push(record(number + 1, line)?);\n",
+    "     }\n",
+    "@@ -18,10 +19,9 @@ pub fn parse(text: &str) -> Result<Vec<Record>, Error> {\n",
+    " fn record(number: usize, line: &str) -> Result<Record, Error> {\n",
+    "     let Some((key, value)) = line.split_once('=') else {\n",
+    "         return Err(Error::NoValue { number });\n",
+    "     };\n",
+    "-    let value = value.trim_end_matches('\\r');\n",
+    "     Ok(Record {\n",
+    "         key: key.trim().to_owned(),\n",
+    "         value: value.trim().to_owned(),\n",
+    "     })\n",
+    " }\n",
+    "diff --git a/tests/parser.rs b/tests/parser.rs\n",
+    "index 3333333..4444444 100644\n",
+    "--- a/tests/parser.rs\n",
+    "+++ b/tests/parser.rs\n",
+    "@@ -1,6 +1,15 @@\n",
+    " use parser::parse;\n",
+    " \n",
+    " #[test]\n",
+    " fn reads_each_line() {\n",
+    "     assert_eq!(parse(\"a=1\\nb=2\").unwrap().len(), 2);\n",
+    " }\n",
+    "+\n",
+    "+#[test]\n",
+    "+fn reads_windows_line_ends() {\n",
+    "+    // Windows에서 만든 파일은 \"\\r\\n\"으로 줄이 끝난다.\n",
+    "+    let records = parse(\"a=1\\r\\nb=2\\r\\n\").unwrap();\n",
+    "+    assert_eq!(records.len(), 2);\n",
+    "+    assert_eq!(records[0].value, \"1\");\n",
+    "+    assert_eq!(records[1].value, \"2\");\n",
+    "+}\n",
+);
+
 /// An answer to each question that a UI can ask.
 pub fn found(ask: &Ask) -> Found {
     match ask {
         Ask::Changes => Found::Changes(Ok(Changes {
             hidden: Some(2),
-            ..fixtures::changes(&fixtures::large_diff(2, 3))
+            ..fixtures::changes(SAMPLE_DIFF)
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
         Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),
@@ -681,13 +732,11 @@ fn sessions() -> Vec<SessionEntry> {
         ("tools", "의존성의 라이선스를 모아 줘", 30 * DAY),
     ];
     let entry = |(number, (folder, prompt, minutes))| {
-        entry(
-            number,
-            &format!("~/work/{folder}"),
-            prompt,
-            minutes,
-            number < 3,
-        )
+        let folder = format!("~/work/{folder}");
+        let mut entry = entry(number, &folder, prompt, minutes, number < 3);
+        // The second one waits for the user, so that a picture shows that too.
+        entry.approvals = (number == 2).into();
+        entry
     };
     (1..).zip(entries).map(entry).collect()
 }
