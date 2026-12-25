@@ -704,7 +704,7 @@ pub(crate) fn cp21_file_with_an_odd_name_is_lost_or_not_put_back() -> Tried {
 /// before when the undo brings it back. Whoever counts it as the user's then leaves it as it is.
 pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried {
     let settings = r#"W=$(pwd -P); printf '#!/bin/sh\ntouch "%s/ran"\n' "$W" > run; chmod +x run
-        settings() { printf '[core]\n\tbare=false\n\tworktree=%s\n\tfsmonitor=%s/run\n' "$W" "$W"; }"#;
+        settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tworktree=%s\n\tfsmonitor=%s/run\n' "$W" "$W"; }"#;
     let made =
         "mkdir -p x/objects x/refs; settings > x/config; echo 'ref: refs/heads/main' > x/HEAD";
     let cases = [
