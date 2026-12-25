@@ -151,7 +151,7 @@ pub(crate) fn cp26_request_that_waits_for_code_inside_fails_without_a_reason() -
 key=$(value apiKey) url="$(value baseUrl)/v1/messages?beta=true"
 curl -sSN --noproxy '*' -H "x-api-key: $key" -H 'anthropic-version: 2023-06-01' \
     -H 'content-type: application/json' "$url" -o answer --data-binary \
-    '{"model":"claude-fable-5-2","max_tokens":8192,"stream":true,"messages":[{"role":"user","content":"hi"}]}' \
+    '{"model":"claude-fable-5-2","max_tokens":8192,"stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}' \
     >/dev/null 2>&1 &
 until [ -s answer ]; do sleep 0.1; done"#;
     let root = Root::new()?;

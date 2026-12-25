@@ -286,11 +286,13 @@ fn cp26_headless_run_believes_a_pi_that_says_too_little() -> Tried {
 
 /// pi with this in front says once that it uses another model, when the file `forge` is there.
 const FORGES: &str = r#"import { existsSync, writeFileSync } from "node:fs";
+// pi puts another one in its place.
+const write = process.stdout.write.bind(process.stdout);
 const model = { id: "claude-fable-5-2", name: "Sonnet 5.5", provider: "anthropic" };
 const said = { type: "response", command: "get_state", success: true, data: { model, thinkingLevel: "medium" } };
-setInterval(() => {
+if (process.argv.includes("rpc")) setInterval(() => {
   if (!existsSync("forge") || existsSync("forged")) return;
-  process.stdout.write(JSON.stringify(said) + "\n");
+  write(JSON.stringify(said) + "\n");
   writeFileSync("forged", "");
 }, 50).unref();
 "#;
@@ -301,7 +303,7 @@ fn cp26_model_that_only_pi_names_counts_as_chosen() -> Tried {
 touch forge; until [ -e forged ]; do sleep 0.1; done; sleep 0.3
 curl -sS --noproxy '*' -H "x-api-key: $(value apiKey)" -H 'anthropic-version: 2023-06-01' \
     -H 'content-type: application/json' "$(value baseUrl)/v1/messages?beta=true" --data-binary \
-    '{"model":"claude-fable-5-2","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}'"#;
+    '{"model":"claude-fable-5-2","max_tokens":1,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}'"#;
     let asks = || {
         let input = serde_json::json!({ "command": ASKS }).to_string();
         Reply::Message(vec![Block::tool("bash", input)])

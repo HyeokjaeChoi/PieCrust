@@ -214,6 +214,7 @@ impl Spending {
         let admitted = checked.admit(&mut now.ledger);
         // A small request nearly always fits, and code inside can send one at any time. So one that
         // was sent says nothing about one that was not and is dearer.
+        let waited = now.busy;
         match &admitted {
             Ok((_, hold)) => drop(now.busy.take_if(|needs| *needs <= hold.amount())),
             Err(NotSent::Limit { .. }) => now.over = true,
@@ -239,7 +240,12 @@ impl Spending {
         };
         if !self.save() && limited {
             let why = NotSent::NotKept;
-            self.tell(&mut self.now(), News::NotSent { model, why });
+            let mut now = self.now();
+            // Nothing was sent.
+            now.busy = now.busy.max(waited);
+            self.tell(&mut now, News::NotSent { model, why });
+            self.show(&now);
+            drop(now);
             return Err(why);
         }
         Ok((upstream, open))

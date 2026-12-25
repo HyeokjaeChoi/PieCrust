@@ -547,7 +547,11 @@ impl Ledger {
             mark: ask.parts.last().map(|part| part.mark),
         };
         let Some(limit) = self.limit else {
-            hold.amount = hold.most(ask.max_tokens).unwrap_or_default();
+            // What has no price is counted at once, for the same reason as the rest is held.
+            match hold.most(ask.max_tokens) {
+                Some(amount) => hold.amount = amount,
+                None => self.uncounted = self.uncounted.saturating_add(1),
+            }
             self.held = self.held.saturating_add(hold.amount);
             return Ok(hold);
         };
@@ -583,10 +587,13 @@ impl Ledger {
         Ok(hold)
     }
 
-    /// `now` is of a clock that is the same for every process of the session. True if the answer was cut off and counts in full,
-    /// because there were too many like that.
+    /// `now` is of a clock that is the same for every process of the session. True if the answer was
+    /// cut off and counts in full, because there were too many like that.
     pub fn settle(&mut self, hold: Hold, end: End, now: Duration) -> bool {
         self.held = self.held.saturating_sub(hold.amount);
+        if hold.most(hold.max_tokens).is_none() {
+            self.uncounted = self.uncounted.saturating_sub(1);
+        }
         let known = match &end {
             End::Free | End::Unsaid => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),

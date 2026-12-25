@@ -269,6 +269,11 @@ fn cp26_model_without_a_price_runs_under_a_limit() {
     }
     let kept = ledger.kept();
     assert_eq!((kept.spent, kept.uncounted), (0, 2));
+    // One that runs when the process is killed was sent too.
+    let (_, hold) = send(&mut ledger, &asks).expect("not sent");
+    assert_eq!(ledger.kept().uncounted, 3);
+    ledger.settle(hold, End::Free, NOW);
+    assert_eq!(ledger.kept().uncounted, 2);
 }
 
 #[test]

@@ -25,7 +25,8 @@ use crate::spending::Open;
 use crate::{Account, News, Spending};
 
 const HAIKU: &str = "claude-haiku-5-5";
-const MODELS: [&str; 3] = [OPUS, FABLE, HAIKU];
+/// The last one has no price.
+const MODELS: [&str; 4] = [OPUS, FABLE, HAIKU, "claude-opus-9"];
 /// Those that the user can choose to answer instead.
 const INSTEAD: [&str; 2] = ["claude-opus-5", "claude-opus-4-8"];
 /// How many of one kind the user hears until they do something.
@@ -264,6 +265,14 @@ impl Model {
         Self::open(self.process()).map(|request| request.held).sum()
     }
 
+    /// Those without a price. While one runs it counts too, or it is lost when the process is killed.
+    fn uncounted(&self) -> u64 {
+        let ended = self.events.iter();
+        let ended = ended.filter(|event| matches!(event, Event::Ended { cost: None, .. }));
+        let open = Self::open(&self.events).filter(|request| request.most().is_none());
+        (ended.count() + open.count()) as u64
+    }
+
     /// What ran when a process was killed counts as if it had cost all.
     fn spent(&self) -> u64 {
         let ended = self.events.iter().filter_map(|event| match event {
@@ -292,9 +301,10 @@ impl Model {
     }
 
     fn account(&self) -> Account {
-        let count = |of: &dyn Fn(&Event) -> bool| {
-            self.events.iter().filter(|event| of(event)).count() as u64
-        };
+        let guessed = self.events.iter().filter(|event| match event {
+            Event::Ended { guess, .. } => *guess != Guess::No,
+            _ => false,
+        });
         let last = self.process().iter().rev().find_map(|event| match event {
             Event::Ended {
                 id, by: Some(by), ..
@@ -305,11 +315,8 @@ impl Model {
             limit: self.limit(),
             spent: self.spent(),
             held: self.held(),
-            uncounted: count(&|event| matches!(event, Event::Ended { cost: None, .. })),
-            guessed: count(&|event| match event {
-                Event::Ended { guess, .. } => *guess != Guess::No,
-                _ => false,
-            }),
+            uncounted: self.uncounted(),
+            guessed: guessed.count() as u64,
             choices: Choices::of(self.fast(), self.instead()),
             last: last.map(|(asked, by)| (asked.to_owned(), by.clone())),
             over: self.over(),
@@ -410,16 +417,15 @@ impl Model {
         if let Some(why) = refused {
             return Err(self.refuse(model, why));
         }
+        if self.full && self.limit().is_some() {
+            self.unkept = true;
+            return Err(self.refuse(model, NotSent::NotKept));
+        }
         request.held = request.most().unwrap_or_default();
         let id = request.id;
         self.requests += 1;
         self.events.push(Event::Sent(request));
         self.write();
-        if self.unkept && self.limit().is_some() {
-            let why = self.refuse(model, NotSent::NotKept);
-            self.end(id, Some(0), Guess::No, None);
-            return Err(why);
-        }
         Ok(id)
     }
 
@@ -705,6 +711,12 @@ impl<'a> Both<'a> {
             Act::Restart => {
                 let running = !self.running.is_empty();
                 self.reached.count("killed while a request runs", running);
+                let without = self.running.iter().any(|(id, ..)| {
+                    let request = self.model.request(*id);
+                    request.most().is_none()
+                });
+                let what = "killed while a request without a price runs";
+                self.reached.count(what, without);
                 let (spending, news, records) = begin(self.records.last());
                 records.full.store(self.model.full, Ordering::Relaxed);
                 // What still runs writes only to the old records.
@@ -791,6 +803,9 @@ impl<'a> Both<'a> {
         let after = many && matches!(why, NotSent::Limit { .. });
         let what = "refused by the limit after more than 32 names";
         self.reached.count(what, after);
+        let waits = why == NotSent::NotKept && now.busy;
+        self.reached
+            .count("not kept while another one has to wait", waits);
         // The user hears why nothing comes, whatever else code inside does.
         let mut heard = self.heard.iter();
         let told = heard.any(|news| match news {
@@ -898,12 +913,12 @@ fn acts() -> impl Strategy<Value = Vec<Act>> {
         4 => prop::option::of(0_usize..3).prop_map(|by| How::Cut { by }),
     ];
     let end = (any::<usize>(), how).prop_map(|(which, how)| Act::End { which, how });
-    let limit = prop::option::weighted(0.8, 0..DOLLAR / 2);
+    let limit = || prop::option::weighted(0.8, 0..DOLLAR / 2).prop_map(Act::Limit);
     let act = prop_oneof![
         8 => ask,
         1 => invent,
         6 => end,
-        2 => limit.prop_map(Act::Limit),
+        2 => limit(),
         1 => (prop::sample::select(&MODELS[..2]), any::<bool>())
             .prop_map(|(model, on)| Act::Fast(model, on)),
         1 => (prop::sample::select(&INSTEAD[..]), any::<bool>())
@@ -913,7 +928,9 @@ fn acts() -> impl Strategy<Value = Vec<Act>> {
         1 => any::<bool>().prop_map(Act::Disk),
         1 => Just(Act::Restart),
     ];
-    prop::collection::vec(act, 1..50)
+    // Without a limit nothing is refused, so most begin with one.
+    let rest = prop::collection::vec(act, 1..60);
+    (limit(), rest).prop_map(|(limit, rest)| once(limit).chain(rest).collect())
 }
 
 #[test]
@@ -937,6 +954,6 @@ fn cp26_some_order_of_events_makes_the_costs_or_the_news_wrong() {
     TestRunner::new(config).run(&acts(), run).unwrap();
     let reached = reached.0.into_inner();
     // Every kind of news, but not that of the damaged record, and what is counted beside.
-    assert_eq!(reached.len(), 9 + 4, "{reached:?}");
+    assert_eq!(reached.len(), 9 + 6, "{reached:?}");
     assert!(reached.values().all(|times| *times > 0), "{reached:?}");
 }
