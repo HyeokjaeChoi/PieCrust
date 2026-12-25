@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_boundary::Ended;
 use piecrust_client::Open;
@@ -17,8 +17,8 @@ use piecrust_core::{Item, Session, Turn};
 use piecrust_protocol::SessionId;
 
 use super::fixture::{
-    NO_GIT, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, named_pipe,
-    on_runtime, output, outside, patiently, said, same,
+    NO_GIT, PATIENCE, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen,
+    named_pipe, on_runtime, output, outside, patiently, said, same, until_free,
 };
 use super::ui::{Home, UI_PROCESS, words};
 
@@ -329,7 +329,10 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         if cfg!(target_os = "linux") {
             // The watcher is out of reach there, and the kernel ends all when it ends.
             same("ended", open.over().await?, Ended::Exited(137))?;
-            same("alive", held(place.path("ws/alive"))?, false)?;
+            let end = Instant::now() + PATIENCE;
+            until_free(end, "a process still holds the pipe", || {
+                held(place.path("ws/alive")).map(|held| !held)
+            })?;
             same("ports", &*place.ports()?, "")?;
             return same("session directories", place.session_directories()?, vec![]);
         }
