@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::approval::{Answer, Event};
-use piecrust_client::terminal::{INVERSE, Run, Screen, TerminalAsk, WARNING};
+use piecrust_client::terminal::{INVERSE, MAX_COLUMNS, Run, Screen, TerminalAsk, WARNING};
 use piecrust_client::{Ask, Command, Found, Update};
 use piecrust_core::{Session, Text};
 use piecrust_testkit::fixtures;
@@ -138,6 +138,33 @@ fn cp23_terminal_draws_outside_its_place() {
         assert_eq!(ui.cursor(), calm.cursor(), "{cursor:?}");
         assert!(!ui.rows()[22].contains('z'), "{}", ui.screen());
     }
+
+    // A window may have more columns than a grid.
+    let beside = |rows: Vec<Vec<Run>>| -> Vec<Cell> {
+        let mut ui = Ui::after(MAX_COLUMNS + 10, 24, fixtures::prompt("일"));
+        open(&mut ui);
+        let asked = TerminalAsk::Open {
+            rows: 21,
+            columns: MAX_COLUMNS,
+        };
+        let columns = MAX_COLUMNS;
+        let shown = Screen {
+            columns,
+            rows,
+            ..screen(1, &[])
+        };
+        ui.update(answered(asked, Ok(shown)));
+        shows(&ui, WARNING);
+        let buffer = ui.terminal.backend().buffer();
+        let right = (0..24).flat_map(|y| (columns + 2..columns + 10).map(move |x| (x, y)));
+        right.map(|at| buffer[at].clone()).collect()
+    };
+    let past = Run {
+        paper: 1,
+        ..wide("가")
+    };
+    let row = vec![run(&"a".repeat(199)), past.clone(), past];
+    assert_eq!(beside(full(row)), beside(vec![]));
 
     // Each run at its own column, and each sign in its own cells, whatever it is counted as.
     let painted = Run {

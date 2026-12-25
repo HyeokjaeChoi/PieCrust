@@ -52,6 +52,8 @@ pub(crate) struct App {
     /// Of the open session.
     servers: Servers,
     layout: Layout,
+    /// How high what lies below the page and the panels is.
+    foot: f32,
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
     dialog: Option<Dialog>,
@@ -185,6 +187,7 @@ fn window(
         beside: Beside::default(),
         servers: Servers::default(),
         layout,
+        foot: 0.0,
         waited: false,
         dialog: None,
         menu: MenuState::default(),
@@ -954,13 +957,7 @@ impl App {
     /// What the icon of a panel does, and its shortcut.
     fn toggle(&mut self, panel: &'static Panel, tx: &mut Tx) {
         let open = !self.layout.shows(panel);
-        // Only the sheet of the panel moves. The page is laid out once.
-        tx.motion(Spring::NONE);
-        // For less motion rune fades what would move. The shell is not to be seen through.
-        if panel.side == Side::Bottom && self.layout.still.get() {
-            tx.instant();
-        }
-        self.layout.show(panel, open);
+        self.slide(panel, open, tx);
         self.layout.save();
         if open {
             (panel.read)(self);
@@ -972,6 +969,21 @@ impl App {
         } else {
             chat::focus(tx);
         }
+    }
+
+    fn slide(&mut self, panel: &'static Panel, open: bool, tx: &mut Tx) {
+        // Only the sheet of the panel moves. The page is laid out once.
+        tx.motion(Spring::NONE);
+        // For less motion rune fades what would move. The shell is not to be seen through.
+        if panel.side == Side::Bottom && self.layout.still.get() {
+            tx.instant();
+        }
+        self.layout.show(panel, open);
+    }
+
+    /// How much of the height of the window is neither for the conversation nor for a sheet.
+    fn taken(&self) -> f32 {
+        self.chat.around() + self.foot
     }
 
     /// Leaves the page that hides the conversation, if one does.

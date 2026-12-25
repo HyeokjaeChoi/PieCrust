@@ -2076,6 +2076,7 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-12 | `cp12_gui_copied_rows_of_the_terminal_are_not_what_is_shown` | all |
 | CP-12 | `cp12_gui_sentence_of_the_terminal_is_cut_or_takes_the_room_of_the_shell` | all |
 | CP-12 | `cp12_gui_terminal_ends_a_shell_unasked` | all |
+| CP-12 | `cp12_gui_terminal_leaves_nothing_of_the_conversation` | all |
 | CP-12 | `cp12_gui_terminal_opens_a_shell_unasked` | all |
 | CP-13 | `cp13_gui_sheet_of_the_terminal_covers_an_approval` | all |
 | CP-23 | `cp23_gui_colour_of_the_terminal_is_hard_to_read_or_one_of_an_approval` | all |

@@ -61,6 +61,8 @@ pub(crate) struct Chat {
     shown: BTreeSet<ItemId>,
     /// The end of the conversation is out of sight.
     pub(super) behind: bool,
+    /// Where the conversation and the input lie in the window, as `[x, y, width, height]`.
+    pub(super) laid: [[f32; 4]; 2],
     pub(super) draft: TextEdit,
     pub(super) find: Option<Find>,
     /// Said under the input until the next key or answer.
@@ -139,6 +141,8 @@ impl Chat {
             tray: std::mem::take(&mut self.tray),
             pictures: std::mem::take(&mut self.pictures),
             decoder: self.decoder.clone(),
+            // Told again only of what moves.
+            laid: self.laid,
             ..Self::default()
         };
         self.follow();
@@ -811,6 +815,12 @@ impl Chat {
         self.pictures.clear();
         self.draft.clear();
         self.note = None;
+    }
+
+    /// How much height the page takes beside the conversation itself, also where it has less.
+    pub(crate) fn around(&self) -> f32 {
+        let [[.., conversation], [_, input, _, height]] = self.laid;
+        input + height - conversation
     }
 
     pub(crate) fn say(&mut self, note: &'static str) {

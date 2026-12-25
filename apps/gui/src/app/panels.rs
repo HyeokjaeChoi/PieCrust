@@ -30,7 +30,7 @@ use piecrust_client::{Ask, Found, LayoutFile};
 use super::App;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
-use crate::shared::kit::theme::{ABOVE_SHEET, MEASURE, PAGE, RAIL, S5, TWO_COLUMNS, WINDOW};
+use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TALK, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Ime, Kit, Sign, Tx};
 
 /// Left says which conversation, right what belongs to it, and the bottom is a sheet below both.
@@ -87,8 +87,8 @@ pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
     let copied = app.beside.git.copied.tick(now);
     let moved = app.tick_memory(now, tx);
-    terminal::tick(app);
-    app.beside.jobs.tick(now, runs, tx) || copied || moved
+    let went = terminal::tick(app, tx);
+    app.beside.jobs.tick(now, runs, tx) || copied || moved || went
 }
 
 /// Words of the input method that no field took.
@@ -181,6 +181,8 @@ pub(super) struct Layout {
     pub window: Cell<f32>,
     /// And how high.
     pub height: Cell<f32>,
+    /// How much of it is neither for the conversation nor for the sheet at the bottom.
+    pub taken: Cell<f32>,
     /// Whether the system asks for less motion.
     pub still: Cell<bool>,
     /// Remembers all of this for the next window.
@@ -209,6 +211,7 @@ impl Layout {
             widths: BTreeMap::new(),
             window: Cell::new(WINDOW.0),
             height: Cell::new(WINDOW.1),
+            taken: Cell::new(0.0),
             still: Cell::new(false),
             file,
         };
@@ -366,9 +369,19 @@ impl Layout {
         let room = match panel.side {
             Side::Left => self.window.get() - RAIL - PAGE,
             Side::Right => self.window.get() - RAIL - PAGE - self.width_of(Side::Left),
-            Side::Bottom => self.height.get() - ABOVE_SHEET,
+            Side::Bottom => self.below(),
         };
         (least, room.clamp(least, most))
+    }
+
+    /// How high a sheet at the bottom can be.
+    fn below(&self) -> f32 {
+        self.height.get() - self.taken.get() - TALK
+    }
+
+    /// Whether the window is high enough for the sheet of this panel.
+    pub(super) fn fits(&self, panel: &Panel) -> bool {
+        panel.width.0 <= self.below()
     }
 
     /// Nothing if the panel is closed. At the bottom it is a height.
@@ -499,11 +512,11 @@ mod tests {
         layout.show(terminal, true);
         for wish in [None, Some(0.0), Some(9999.0), Some(f32::NAN)] {
             layout.resize(terminal, wish);
-            for height in 520..2400 {
-                let height = height as f32;
-                layout.height.set(height);
-                let above = height - layout.width_of(Side::Bottom);
-                assert!(above >= ABOVE_SHEET, "{wish:?} {height}");
+            for (height, taken) in (300..2400).flat_map(|high| [(high, 170), (high, 400)]) {
+                layout.height.set(height as f32);
+                layout.taken.set(taken as f32);
+                let talk = (height - taken) as f32 - layout.width_of(Side::Bottom);
+                assert_eq!(talk >= TALK, layout.fits(terminal), "{wish:?} {height}");
             }
         }
     }

@@ -70,7 +70,7 @@ fn called(ui: &Ui, name: &str) -> Option<ElementInfo> {
     })
 }
 
-fn keyed(ui: &Ui, key: &str) -> Option<ElementInfo> {
+pub(super) fn keyed(ui: &Ui, key: &str) -> Option<ElementInfo> {
     element(ui, |element| element.key.as_deref() == Some(key))
 }
 

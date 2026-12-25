@@ -10,7 +10,7 @@
 - **셸의 프로그램은 신호를 보통대로 받는다.** 세션을 script가 `&`로 띄우면 `Ctrl+C`를 무시하는 것이 물려 내려온다. 감시자는 자기 신호를 막고, 시작하는 프로그램의 것은 되돌린다. pi에도 같다.
 - **터미널은 세션보다 오래 살지 않는다.** 세션이 끝날 때 pi 다음으로 끝내고, 그 뒤에 폴더를 지운다. 닫을 때는 여기서 한 commit을 꺼낸다.
 
-- **GUI에서는 아래에서 올라오는 시트다.** 셸의 출력은 80칸이 넘는 줄이 많고, 기본 크기의 창에서 오른쪽 패널로 두면 대화 옆에 80칸이 들어가지 않는다. 시트를 닫아도 셸은 돌고, `끝내기`는 보이지 않는 백그라운드 작업도 끝내므로 언제나 먼저 묻는다.
+- **GUI에서는 아래에서 올라오는 시트다.** 셸의 출력은 80칸이 넘는 줄이 많고, 기본 크기의 창에서 오른쪽 패널로 두면 대화 옆에 80칸이 들어가지 않는다. 시트는 대화의 세 줄과 입력란, 승인의 줄이 남기는 높이만 쓴다. 머리와 셸의 세 줄도 들어가지 않으면 열지 않거나 닫고, 까닭을 입력란 아래에 말한다. 시트를 닫아도 셸은 돌고, `끝내기`는 보이지 않는 백그라운드 작업도 끝내므로 언제나 먼저 묻는다.
 
 ## Considered Options
 
@@ -39,6 +39,7 @@
 - 키는 순서대로 한 번만 들어가고, 붙여 넣은 글은 키를 누르지 못한다: `cp23_key_is_typed_twice_or_out_of_order`, `cp23_key_is_lost_or_sent_twice_by_the_ui`, `cp23_paste_presses_a_key_or_is_cut`
 - 셸에 친 키는 승인의 답이 되지 않고, 시트는 승인을 가리지 않는다: `cp13_key_for_the_terminal_answers_an_approval`, `cp13_gui_sheet_of_the_terminal_covers_an_approval`
 - 셸은 묻지 않고 뜨거나 끝나지 않는다: `cp12_gui_terminal_opens_a_shell_unasked`, `cp12_gui_terminal_ends_a_shell_unasked`
+- 낮은 창에서도 대화가 세 줄은 보인다: `cp12_gui_terminal_leaves_nothing_of_the_conversation`
 - 조합하는 한글은 한 번만 들어간다: `cp12_gui_composed_hangul_is_typed_twice_or_lost`
 - 크기, 단일 키, job control이 되고 신호가 감시자를 끝내지 않는다: `cp23_shell_of_a_terminal_cannot_use_it`, `cp23_key_ends_the_watcher`, `cp23_key_does_nothing_because_a_script_started_the_session`
 - 세션과 함께 끝나고, 닫을 때 commit을 꺼내며, push는 묻는다: `cp08_terminal_outlives_its_session`, `cp04_commit_of_the_terminal_is_lost_when_it_closes`, `cp01_push_from_the_terminal_is_sent_without_a_yes`

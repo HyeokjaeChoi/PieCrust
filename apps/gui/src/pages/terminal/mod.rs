@@ -35,7 +35,7 @@ pub(crate) struct Page {
     /// What the input method composes and has not given yet.
     composing: String,
     /// The keys go to the shell.
-    focused: bool,
+    pub(crate) focused: bool,
     /// The question whether the shell is to end is asked.
     ending: bool,
     /// The rows and columns that fit in its place, as last laid out.

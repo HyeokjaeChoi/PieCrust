@@ -23,8 +23,9 @@ pub(crate) const PAGE: f32 = 400.0;
 pub(crate) const BAR: f32 = 48.0;
 /// The column of icons at the right edge.
 pub(crate) const RAIL: f32 = 48.0;
-/// The least that the sheet at the bottom leaves to what is above it.
-pub(crate) const ABOVE_SHEET: f32 = 240.0;
+/// The least that the sheet at the bottom leaves of the conversation: three lines, and the room
+/// under the last one.
+pub(crate) const TALK: f32 = 3.0 * 26.0 + S5;
 /// The row at the top of the terminal, lower than a bar: the shell gets the rest.
 pub(crate) const SHEET_BAR: f32 = 36.0;
 /// The sentence in that row wraps rather than get narrower than this, and then what is beside it

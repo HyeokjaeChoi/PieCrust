@@ -5,7 +5,8 @@ use piecrust_client::approval::{Answer, Ending, Event as Approval};
 use piecrust_client::terminal::{INVERSE, Run, Screen, TerminalAsk, WARNING};
 use piecrust_core::Sourced as _;
 
-use super::pages::{conversation, sheets};
+use super::motion::keyed;
+use super::pages::{conversation, named, sheets};
 use super::*;
 use crate::shared::kit::theme::{self, CELL};
 use crate::shared::kit::{
@@ -657,6 +658,85 @@ fn cp13_gui_sheet_of_the_terminal_covers_an_approval() {
         answer: Answer::Deny,
     };
     assert!(ui.sent().contains(&no));
+}
+
+/// The sheet gives way to what else needs the height, down to its head and three rows. A window
+/// that has less left shows none and says why.
+#[test]
+fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
+    let is_open = |ui: &Ui| !ui.names("terminal").is_empty();
+    let has_room = |ui: &Ui| {
+        let talk = keyed(ui, "transcript").unwrap().rect[3];
+        let rows = ui.grid().rect[3] / CELL.1;
+        assert!(talk >= theme::TALK && rows >= 3.0, "{talk} {rows}");
+    };
+    let write = |ui: &mut Ui, lines: usize| {
+        ui.window.click_by_role("textbox", "메시지");
+        ui.write("한 줄");
+        let shift = Mods {
+            shift: true,
+            ..Mods::NONE
+        };
+        for _ in 1..lines {
+            ui.chord(Key::Enter, shift);
+        }
+    };
+    // An approval that was put down has a row of its own at the bottom. With words in the input it
+    // comes like that.
+    let put_down = |ui: &mut Ui| {
+        let [(push, _), ..] = fixtures::questions();
+        ui.asks(&push);
+        ui.seconds(3);
+        if ui.is_asking() {
+            ui.click("button", "내리기");
+        }
+        assert!(!ui.names("button").contains(&"내리기".into()) && ui.shows("승인 보기"));
+    };
+    let gives_way = |ui: &Ui, field: &str| {
+        let low = "터미널을 열 자리가 없습니다. 창을 높이세요";
+        assert!(!is_open(ui) && ui.shows(low), "{:?}", ui.texts());
+        assert!(named(ui, "textbox", field).focused);
+    };
+
+    // As high as it goes.
+    let mut ui = Ui::after(SMALL, fixtures::long_session(3));
+    ui.terminal();
+    drag(&mut ui, -1000.0);
+    ui.settle();
+    has_room(&ui);
+    let before = ui.grid().rect[3];
+    put_down(&mut ui);
+    has_room(&ui);
+    assert!(ui.grid().rect[3] < before);
+    write(&mut ui, 4);
+    has_room(&ui);
+    // The keyboard stays where it is.
+    ui.chord(Key::Command('f'), COMMAND);
+    gives_way(&ui, "대화에서 찾기");
+
+    // It does not open either, not even for one frame.
+    let mut ui = Ui::after(SMALL, fixtures::long_session(3));
+    put_down(&mut ui);
+    write(&mut ui, 6);
+    ui.window.key(KeyEvent {
+        key: Key::Command('t'),
+        mods: SHIFTED,
+    });
+    for _ in 0..3 {
+        ui.frame(PresentedOutcome::Presented(None));
+        assert_eq!(sheets(&ui), []);
+    }
+    ui.settle();
+    gives_way(&ui, "메시지");
+    assert_eq!(ui.sent(), []);
+
+    // But not in a sheet that is gone.
+    let mut ui = Ui::after(SMALL, fixtures::long_session(3));
+    write(&mut ui, 5);
+    ui.terminal();
+    has_room(&ui);
+    put_down(&mut ui);
+    gives_way(&ui, "메시지");
 }
 
 /// Each sign that the font lacks is a piece of its own, and an empty row has none.

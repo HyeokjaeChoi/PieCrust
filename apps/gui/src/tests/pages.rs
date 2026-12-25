@@ -315,7 +315,7 @@ fn four_hunks() -> String {
 }
 
 /// The first element of this role whose name has these words.
-fn named(ui: &Ui, role: &str, words: &str) -> ElementInfo {
+pub(super) fn named(ui: &Ui, role: &str, words: &str) -> ElementInfo {
     let mut elements = ui.window.elements().into_iter();
     let found = elements.find(|element| {
         let name = element.accessible_name.as_ref().or(element.label.as_ref());

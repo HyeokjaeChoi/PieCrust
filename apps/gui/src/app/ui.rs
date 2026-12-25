@@ -24,6 +24,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let layout = &app.layout;
     layout.window.set(width);
     layout.height.set(height);
+    layout.taken.set(app.taken());
     layout.still.set(cx.system_reduced_motion());
     let narrow = layout.narrow();
     cx.titlebar_height(theme::BAR);
@@ -135,8 +136,17 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .w_full()
                 .h_full()
                 .child(row().w_full().grow(1.0).min_h(0.0).children(columns))
-                .children(band)
-                .children(talk),
+                .child(
+                    col()
+                        .key("foot")
+                        .w_full()
+                        .on_layout_tx(|app: &mut App, [.., height], tx| {
+                            app.foot = height;
+                            tx.request_poll();
+                        })
+                        .children(band)
+                        .children(talk),
+                ),
         )
         .children(layers)
 }

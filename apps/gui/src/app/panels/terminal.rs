@@ -1,9 +1,10 @@
 use super::{Panel, Side};
 use crate::app::App;
-use crate::pages::terminal;
 pub(super) use crate::pages::terminal::Page;
+use crate::pages::{chat, terminal};
 use crate::shared::Port;
-use crate::shared::kit::{Ime, TERMINAL, col};
+use crate::shared::kit::theme::{CELL, S2, SHEET_BAR};
+use crate::shared::kit::{Ime, TERMINAL, Tx, col};
 
 pub(super) const PANEL: Panel = Panel {
     id: "terminal",
@@ -11,7 +12,8 @@ pub(super) const PANEL: Panel = Panel {
     name: terminal::NAME,
     icon: &TERMINAL,
     key: ("T", true),
-    width: (160.0, 300.0, 1200.0),
+    // At least its head, which may take two rows, and three rows of the shell.
+    width: (2.0 * SHEET_BAR + 3.0 * CELL.1 + 2.0 * S2, 300.0, 1200.0),
     sign: None,
     // It asks once it knows how much of it fits, with a turn of the window.
     read: |_| {},
@@ -34,12 +36,24 @@ fn covered(app: &App) -> bool {
     app.approval.is_open() || app.dialog.is_some()
 }
 
-/// Sends what the terminal asks for, and tells it whether it is in sight.
-pub(super) fn tick(app: &mut App) {
+/// Sends what the terminal asks for, and tells it whether it is in sight. Returns whether the
+/// sheet went because the conversation needs its room. One that has just opened goes before it is
+/// drawn.
+pub(super) fn tick(app: &mut App, tx: &mut Tx) -> bool {
+    app.layout.taken.set(app.taken());
+    let goes = app.layout.shows(&PANEL) && !app.layout.fits(&PANEL);
+    if goes {
+        app.slide(&PANEL, false, tx);
+        if app.beside.terminal.focused {
+            chat::focus(tx);
+        }
+        app.chat.say("터미널을 열 자리가 없습니다. 창을 높이세요");
+    }
     let in_sight = app.layout.shows(&PANEL);
     for ask in app.beside.terminal.asks(in_sight) {
         app.look(ask);
     }
+    goes
 }
 
 /// What the input method composes, unless it is not for the shell.
