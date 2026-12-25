@@ -252,7 +252,7 @@ impl Talk {
                 session,
                 ..
             } => {
-                (self.id, self.workspace, self.session) = (id, folder, *session);
+                (self.id, self.workspace, self.session) = (id, folder.workspace, *session);
                 // What still waits comes again.
                 self.asking = Asking::default();
                 if let Some(opening) = &mut self.opening {
