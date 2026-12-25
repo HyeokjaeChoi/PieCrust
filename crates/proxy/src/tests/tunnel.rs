@@ -138,7 +138,7 @@ fn tool_base64(text: &str) -> String {
 }
 
 /// What a tool sends once it has `HTTPS_PROXY`: the part between `//` and `@`, encoded.
-fn credential(world: &World) -> String {
+pub(super) fn credential(world: &World) -> String {
     let url = world.proxy.https_proxy().expose_secret().to_owned();
     let rest = url.strip_prefix("http://").unwrap();
     let (userinfo, address) = rest.split_once('@').unwrap();

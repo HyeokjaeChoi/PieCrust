@@ -3,7 +3,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use piecrust_client::jobs::{Commands, Inside, Job, NO_PORTS, NOT_ALL, STOPS_WITH_THE_RUN};
+use piecrust_client::could_not_listen;
+use piecrust_client::jobs::{
+    Commands, Inside, Job, NOT_ALL, ONLY_NODE_SERVERS, STOPS_WITH_THE_RUN,
+};
 use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
@@ -127,12 +130,16 @@ fn jobs_inside<S: 'static>(
                     let request = move || Request::StopJob(id);
                     stop_button(job, "작업 멈추기", request, k, port)
                 });
-                shown(job, now, stop, k).key(format!("inside {id}"))
+                // Why its server did not come up, in our words.
+                let hint = could_not_listen(job.output.as_str()).map(small);
+                shown(job, now, stop, k)
+                    .children(hint)
+                    .key(format!("inside {id}"))
             };
             jobs.iter().map(each).collect()
         }
     };
-    let ports = cfg!(target_os = "macos").then(|| small(NO_PORTS));
+    let ports = cfg!(target_os = "macos").then(|| small(ONLY_NODE_SERVERS));
     section("안에서 돌린 작업", Inside::SOURCE, k)
         .children(content)
         .child(col().w_full().gap(S1).child(small(NOT_ALL)).children(ports))

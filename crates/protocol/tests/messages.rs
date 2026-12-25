@@ -19,6 +19,7 @@ use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
+use piecrust_protocol::servers::Server;
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -518,6 +519,29 @@ fn files() -> Vec<ToUi> {
     answers
 }
 
+fn served() -> Vec<ToUi> {
+    let address = "http://p-00ff.localhost:50000/";
+    let server = |port, running, address: Option<&str>| Server {
+        port,
+        running,
+        address: address.map(str::to_owned),
+    };
+    let withdraw = Ask::Withdraw(5173);
+    vec![
+        ToUi::Servers(vec![
+            server(3000, true, None),
+            server(5173, false, Some(address)),
+        ]),
+        found(
+            Ask::Offer(5173),
+            Found::Offered(5173, Ok(address.to_owned())),
+        ),
+        failed(Ask::Offer(5173)),
+        found(withdraw.clone(), Found::Withdrawn(5173, Ok(()))),
+        failed(withdraw),
+    ]
+}
+
 fn found(ask: Ask, found: Found) -> ToUi {
     ToUi::Found { ask, found }
 }
@@ -731,6 +755,8 @@ fn cp11_message_changes_without_a_new_version() {
         },
         ToSession::Shell("ls 가".into()),
         ToSession::Ask(Ask::Mcp),
+        ToSession::Ask(Ask::Offer(5173)),
+        ToSession::Ask(Ask::Withdraw(5173)),
     ];
     let changes = |cut, hidden| {
         let changes = Changes {
@@ -794,6 +820,7 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(asked));
     to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
     to_ui.push(failed(Ask::Mcp));
+    to_ui.extend(served());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -805,6 +832,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
             ToSession::Ask(Ask::Review(_) | Ask::Memory(_)) => {}
+            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -812,12 +840,13 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
-            ToUi::Approval(_) | ToUi::Ping => {}
+            ToUi::Approval(_) | ToUi::Servers(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
                 Found::Review(_) | Found::Memory(_) => {}
+                Found::Offered(..) | Found::Withdrawn(..) => {}
             },
         }
     }

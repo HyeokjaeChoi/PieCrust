@@ -11,6 +11,7 @@ mod cp09;
 mod cp11;
 mod cp15;
 mod cp16;
+mod cp25;
 mod doctor;
 mod files;
 mod fixture;
@@ -121,6 +122,12 @@ tests! {
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
+    cp25:
+        cp25_server_in_a_session_is_not_found_or_outlives_it
+        cp25_server_of_a_job_is_not_found
+        cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another
+        #[cfg(target_os = "linux")] cp25_server_at_another_address_or_in_another_language_is_not_found
+        #[cfg(target_os = "macos")] cp25_file_for_node_stops_pi_or_a_program;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
@@ -329,11 +336,11 @@ fn run(arguments: &[&str]) -> Tried {
     }
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
-        failed.extend(
-            test()
-                .err()
-                .map(|error| format!("{name} failed: {error}\n")),
-        );
+        let done = test();
+        // A log that names no test is no evidence that one has run.
+        let word = if done.is_ok() { "ok" } else { "FAILED" };
+        writeln!(io::stdout(), "test {name} ... {word}").map_err(fixture::said)?;
+        failed.extend(done.err().map(|error| format!("{name} failed: {error}\n")));
     }
     let all = failed.concat();
     if all.is_empty() { Ok(()) } else { Err(all) }

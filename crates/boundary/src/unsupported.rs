@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use crate::approvals::Approvals;
 use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit};
 #[cfg(unix)]
-use crate::{Commits, Files, Notes};
+use crate::{Commits, Files, Notes, Servers};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
@@ -105,6 +105,22 @@ impl Notes {
 }
 
 /// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Servers(Infallible);
+
+#[cfg(not(unix))]
+impl Servers {
+    pub fn offer(&self, _port: u16) -> Result<String, String> {
+        match self.0 {}
+    }
+
+    pub fn withdraw(&self, _port: u16) {
+        match self.0 {}
+    }
+}
+
+/// Never made on this system.
 #[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
@@ -176,6 +192,10 @@ impl Started {
     }
 
     pub fn notes(&self) -> Notes {
+        match self.never {}
+    }
+
+    pub fn servers(&self) -> Servers {
         match self.never {}
     }
 

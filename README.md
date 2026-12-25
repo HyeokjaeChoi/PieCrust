@@ -146,6 +146,18 @@ open target/bundle/PieCrust.app
 - **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. Linux에서는 Gradle daemon처럼 스스로 떨어져 나간 서버까지 끝나고, macOS에서는 그런 것은 남는다. Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
 - **출력은 모델이 읽고 LLM 제공자에게 간다.** 비밀을 찍는 명령은 승인하지 않는다.
 
+## 안의 서버
+
+에이전트가 샌드박스 안에서 띄운 개발 서버는 두 화면의 브라우저 목록에 나온다(GUI ⇧⌘U, TUI `/브라우저`). 사용자가 골라 확인하면 자기 브라우저로 열린다.
+
+- **연 페이지에는 샌드박스의 제한이 없다.** 에이전트가 쓴 페이지가 인터넷과 이 컴퓨터의 다른 서비스에 닿을 수 있고, 열려 있는 동안 안의 코드도 그 페이지를 거쳐 밖에 닿을 수 있다. 다 보면 페이지를 닫고 `그만 내주기`를 누른다. 세션이 끝나면 주소도 닫힌다.
+- **macOS에서는 Node로 도는 서버만 된다.** 안에서는 아무도 port를 듣지 못하므로, Node에 끼운 파일이 대신 이어 준다. Python, Go, Ruby, Bun, Deno와 esbuild의 `--serve`, workerd는 뜨지 않는다. Linux와 WSL2에서는 모두 된다.
+- **macOS에서 Next.js의 Turbopack은 PostCSS 설정(Tailwind)이 있으면 뜨지 않는다.** `next dev --webpack`과 `next build --webpack`을 쓴다. `next.config`의 `experimental.turbopackPluginRuntimeStrategy: 'forceWorkerThreads'`로도 개발 서버가 뜨지만, Next.js는 이 설정에서 Node가 알려진 결함으로 죽을 수 있다고 경고한다.
+- **macOS의 안에서 Node가 아닌 프로그램은 `http://127.0.0.1:5173`이 아니라 `http://localhost:5173`으로 부른다.** Go로 만든 client는 `localhost`를 부를 때 proxy를 쓰지 않아서 둘 다 안 된다.
+- **macOS에서 `NODE_OPTIONS`를 덮어쓰는 script의 서버는 뜨지 않는다.** 있던 값을 남기고 더한다(`NODE_OPTIONS="$NODE_OPTIONS --inspect"`).
+- 서버는 32개까지 보인다. macOS에서 일꾼이 8개를 넘는 `cluster`는 아홉째부터 `ENOBUFS`로 실패하고, `req.socket.localPort`는 부른 port가 아니다. 안에서 `https`로 띄운 서버는 목록에는 나와도 열리지 않는다.
+- **webpack-dev-server는 연 페이지를 저절로 고치지 않는다.** 그 페이지가 주소에 보이는 port가 아니라 서버 자신의 port를 부르기 때문이다. 새로 고치면 바뀐 것이 보인다. 저절로 바뀌게 하려면 설정의 `devServer`에 `client: { webSocketURL: 'auto://0.0.0.0:0/ws' }`를 더한다. vite, Next.js, astro는 그대로 된다.
+
 ## 저장소 설정 (소유자)
 
 `main`의 규칙은 [`.github/ruleset-main.json`](.github/ruleset-main.json)에 있다. `ci-required`가 PR에서 한 번 성공한 뒤에 적용한다.

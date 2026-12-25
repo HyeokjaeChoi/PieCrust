@@ -29,6 +29,7 @@
 | CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글 전체가 화면에 온 적 없는 누름은 받지 않는다. 저장한 글은 system prompt에서 제 줄을 벗어나지 못한다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청과 열린 저장소를 읽는 git 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령은 묻지도 시작하지도 않고, 원격 MCP 서버 호출처럼 뒤에 생기는 것도 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -67,6 +68,7 @@ M7의 지침과 계획이 더한 것은 CP-19와, 모델이 받은 지침이 화
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
 M7의 기억이 더한 것은 CP-17이다([ADR 0010](adr/0010-memory-only-by-the-user.md)). 소유자가 아직 승인하지 않은 새 불변식이다. 무엇을 저장할 수 있는지는 `policy`와 `boundary`가, 무엇이 제안이고 언제 누름이 듣는지는 `client`와 두 화면이, 제안이 다음 세션의 LLM 요청에 실리는지는 진짜 세션 프로세스와 pi가 본다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
+M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -1655,3 +1657,38 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-07 | `cp07_tui_attached_file_goes_to_another_workspace` | all |
 | CP-07 | `cp07_gui_attached_file_goes_to_another_workspace` | all |
 | CP-12 | `cp12_gui_keys_of_the_help_are_drawn_past_its_card` | all |
+| CP-25 | `cp25_name_in_the_table_reaches_the_real_loopback` | all |
+| CP-25 | `cp25_policy_port_is_reached_by_another_listener_or_name` | all |
+| CP-25 | `cp25_port_is_registered_without_the_token` | all |
+| CP-25 | `cp25_client_gets_the_server_of_another_program_or_none` | all |
+| CP-25 | `cp25_server_that_dies_or_speaks_too_early_stays_in_the_table` | all |
+| CP-25 | `cp25_server_learns_the_password_of_the_proxy_or_gets_a_second_request` | all |
+| CP-25 | `cp25_offered_address_answers_another_host` | all |
+| CP-25 | `cp25_offer_outlives_its_withdrawal_or_uses_its_name_again` | all |
+| CP-25 | `cp25_offer_gets_a_port_that_is_taken` | all |
+| CP-25 | `cp25_table_grows_without_end` | all |
+| CP-25 | `cp25_socket_that_does_not_listen_is_taken_for_a_server` | linux |
+| CP-25 | `cp25_server_in_a_session_is_not_found_or_outlives_it` | macos |
+| CP-25 | `cp25_server_in_a_session_is_not_found_or_outlives_it` | linux |
+| CP-25 | `cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another` | macos |
+| CP-25 | `cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another` | linux |
+| CP-25 | `cp25_server_at_another_address_or_in_another_language_is_not_found` | linux |
+| CP-25 | `cp25_file_for_node_stops_pi_or_a_program` | macos |
+| CP-25 | `cp25_list_of_servers_floods_a_ui` | macos |
+| CP-25 | `cp25_list_of_servers_floods_a_ui` | linux |
+| CP-25 | `cp25_server_of_another_session_is_still_listed` | all |
+| CP-25 | `cp25_server_is_offered_without_the_users_word` | all |
+| CP-25 | `cp25_gui_server_is_offered_without_the_users_word` | all |
+| CP-10 | `cp10_page_of_servers_disguises_itself` | all |
+| CP-10 | `cp10_gui_page_of_servers_disguises_itself` | all |
+| CP-10 | `cp10_address_that_is_not_of_the_web_starts_a_program` | all |
+| CP-12 | `cp12_offered_server_cannot_be_found_or_withdrawn` | all |
+| CP-12 | `cp12_gui_offered_server_cannot_be_found_or_withdrawn` | all |
+| CP-12 | `cp12_gui_reason_of_a_failure_is_out_of_sight` | all |
+| CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
+| CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | macos |
+| CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | linux |
+| CP-12 | `cp12_job_that_could_not_listen_says_nothing_of_it` | all |
+| CP-12 | `cp12_gui_job_that_could_not_listen_says_nothing_of_it` | all |
+| CP-25 | `cp25_server_of_a_job_is_not_found` | macos |
+| CP-25 | `cp25_server_of_a_job_is_not_found` | linux |

@@ -39,9 +39,9 @@ waiting for it: a long build or test, or a watcher. Use this and not "&" in bash
 are told which jobs have ended.
 - A job ends with the session, and when the user stops the run that started it. When its shell \
 ends, everything that it left in the background is ended too.`;
-const NO_PORTS = `
-- Nothing in this sandbox can listen on a port, so a server, like vite or next dev, fails here. \
-Ask the user to start it in a terminal of their own.`;
+const NODE_SERVERS_ONLY = `
+- Of servers only those on Node can listen here, on localhost, such as vite or next dev. Those in \
+Python or Go, esbuild --serve and workerd cannot on this system.`;
 
 const ID = { type: "integer", description: "The number that job_start gave." } as const;
 
@@ -281,7 +281,7 @@ export function jobs(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "job_start",
     label: "Start job",
-    description: START + (process.platform === "darwin" ? NO_PORTS : ""),
+    description: START + (process.platform === "darwin" ? NODE_SERVERS_ONLY : ""),
     parameters: {
       type: "object",
       properties: { command: { type: "string", minLength: 1 } },

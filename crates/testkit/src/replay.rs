@@ -574,6 +574,11 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
+        Ask::Offer(port) => Found::Offered(
+            *port,
+            Ok(format!("http://p-0000000000000000.localhost:{port}/")),
+        ),
+        Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
     }
 }
 

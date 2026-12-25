@@ -351,7 +351,7 @@ fn cp04_descriptor_of_the_session_process_is_inherited() -> Tried {
 const HARDENED_SESSION: &str = "PIECRUST_TEST_HARDENED_SESSION";
 /// The limits on descriptors, and what can be read from three that nobody handed over.
 const DESCRIPTORS: &str = "echo \"$(ulimit -Sn) of $(ulimit -Hn) \
-     [$(cat <&9)] [$(cat <&900)] [$(cat <&2000)]\" 2>/dev/null";
+     [$(cat <&9)] [$(cat <&900)] [$(cat <&3000)]\" 2>/dev/null";
 
 /// The other half of `hardened_session`: this process hardens itself and tells what a program
 /// inside and one beside it see, and what it has itself.
@@ -376,7 +376,7 @@ fn be_the_hardened_session_process(machine: &str) -> Tried {
         .map_err(said)?;
     let beside = String::from_utf8(beside.stdout).map_err(said)?;
     let mut own = String::new();
-    for inherited in ["9", "900", "2000"] {
+    for inherited in ["9", "900", "3000"] {
         own += &fs::read_to_string(Path::new("/dev/fd").join(inherited)).map_err(said)?;
     }
     writeln!(
@@ -403,12 +403,12 @@ fn hardened_session(test: &str) -> Tried<Option<[String; 3]>> {
     };
     // The process that the shell becomes has the harness's threads, so it can harden itself only
     // if no loader variable is left to remove. It gets no variable of the runner's at all.
-    // Descriptor 900 is above the limit that the program inside gets, and 2000 above the one that
+    // Descriptor 900 is above the limit that the program inside gets, and 3000 above the one that
     // the session process gives itself.
     let session = Command::new("/bin/sh")
         .args([
             "-c",
-            r#"ulimit -Sn 4096 && ulimit -Hn 4096 && exec 9<"$0" 900<"$0" 2000<"$0" &&
+            r#"ulimit -Sn 4096 && ulimit -Hn 4096 && exec 9<"$0" 900<"$0" 3000<"$0" &&
                 ulimit -Sn 256 && exec "$@""#,
         ])
         .arg(machine.root.join("home/.ssh/key"))
@@ -444,7 +444,7 @@ fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
     };
     assert!(inside.starts_with("256 of 4096"), "{inside}");
     // The twin beside it: the session process did raise its own limit.
-    assert!(beside.starts_with("1024 of 4096"), "{beside}");
+    assert!(beside.starts_with("2048 of 4096"), "{beside}");
     Ok(())
 }
 
@@ -456,7 +456,7 @@ fn cp04_descriptor_without_a_mark_is_inherited() -> Tried {
         return Ok(());
     };
     assert_eq!(inside, "256 of 4096 [] [] []");
-    assert_eq!(beside, "1024 of 4096 [] [] []");
+    assert_eq!(beside, "2048 of 4096 [] [] []");
     // The twin: the session process has them.
     assert_eq!(itself, format!("{SECRET}{SECRET}{SECRET}"));
     Ok(())

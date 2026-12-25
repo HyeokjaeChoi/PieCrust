@@ -230,3 +230,31 @@ fn cp12_stop_of_a_job_is_told_as_a_finished_run() {
     assert_eq!(ui.app.take_news(), None);
     assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
 }
+
+#[test]
+fn cp12_job_that_could_not_listen_says_nothing_of_it() {
+    let job = |id: u32, output: &str| {
+        format!(
+            r#"{{"id":{id},"command":"next dev","state":{{"Exited":1}},"since":1,"until":2,"output":["{output}"]}}"#
+        )
+    };
+    let told = |jobs: String| {
+        Event::Reported(Report::Note {
+            key: jobs::NOTE.to_owned(),
+            text: Some(format!("[{jobs}]")),
+        })
+    };
+    // Narrow, where a cut line would lose what to do.
+    let mut ui = Ui::new(40, 40);
+    ui.events([told(job(1, "Error: Operation not permitted"))]);
+    open(&mut ui);
+    ui.update(commands(Commands::default()));
+    assert!(!ui.screen().contains("--webpack"), "{}", ui.screen());
+    ui.events([told(job(2, "binding to a port: Operation not permitted"))]);
+    assert_eq!(
+        ui.screen().matches("--webpack").count(),
+        1,
+        "{}",
+        ui.screen()
+    );
+}

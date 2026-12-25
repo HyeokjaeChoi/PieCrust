@@ -103,6 +103,8 @@ mod run_dir;
 #[cfg(target_os = "linux")]
 mod secret;
 #[cfg(unix)]
+mod servers;
+#[cfg(unix)]
 mod shim;
 #[cfg(unix)]
 mod start;
@@ -136,6 +138,7 @@ pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+pub use servers::Servers;
 #[cfg(unix)]
 pub use versions::node_version;
 
@@ -143,7 +146,7 @@ pub use versions::node_version;
 pub use start::{Started, git_token, harden, has_llm_key, llm_key, start};
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Notes, Started, git_token, harden, llm_key, start,
+    Attachments, Commits, Files, Notes, Servers, Started, git_token, harden, llm_key, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].

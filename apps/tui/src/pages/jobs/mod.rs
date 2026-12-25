@@ -8,6 +8,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::KeyEvent;
+use piecrust_client::could_not_listen;
 use piecrust_client::jobs::{self, Commands, Inside, Job};
 use piecrust_client::{Ask, Found};
 use piecrust_core::{Session, Source, Sourced, Text};
@@ -125,6 +126,15 @@ fn brief(lines: &mut Vec<Line>, id: Id, job: &Job, now: u64) {
     }));
 }
 
+/// Why the server of a job did not come up, in our words. It is wrapped, never cut.
+fn hint(id: Id, job: &Job) -> Option<Line> {
+    could_not_listen(job.output.as_str()).map(|words| Line {
+        of: Some(id),
+        steps: 3,
+        ..line(words, theme::QUIET)
+    })
+}
+
 /// The host commands with what each is picked by.
 fn host(commands: &Commands) -> impl Iterator<Item = (Id, &Job)> {
     let all = commands.more + commands.commands.len();
@@ -150,12 +160,13 @@ impl Page {
             Ok(Inside(jobs)) => {
                 for (id, job) in jobs {
                     brief(&mut lines, Id::Inside(*id), job, now);
+                    lines.extend(hint(Id::Inside(*id), job));
                 }
             }
         }
         lines.push(line(jobs::NOT_ALL, theme::QUIET));
         if cfg!(target_os = "macos") {
-            lines.push(line(jobs::NO_PORTS, theme::QUIET));
+            lines.push(line(jobs::ONLY_NODE_SERVERS, theme::QUIET));
         }
 
         lines.push(line("", theme::PLAIN));
@@ -214,6 +225,9 @@ impl Page {
         lines.push(standing(id, job, now));
         let written = job.output.as_str().trim_end();
         lines.extend((!written.is_empty()).then(|| output(id, written)));
+        if let Id::Inside(_) = id {
+            lines.extend(hint(id, job));
+        }
         lines
     }
 

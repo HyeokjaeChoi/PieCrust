@@ -54,6 +54,8 @@ pub(crate) enum Reply {
     Run(&'static Entry),
     /// Text for the clipboard.
     Copy(String),
+    /// An address for the user's own browser. **Only a key of the user may lead here.**
+    Open(String),
     /// Something to say to the user until the next key.
     Say(&'static str),
     /// Puts the words for a file into the message that is being written, and goes there.

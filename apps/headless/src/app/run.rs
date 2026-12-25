@@ -229,7 +229,11 @@ impl Run {
                 }
                 _ => self.say("problem", sentence.as_str()),
             },
-            Update::Approval(_) | Update::Found(..) | Update::Kept(..) | Update::Diagnosis(_) => {}
+            Update::Approval(_)
+            | Update::Found(..)
+            | Update::Servers(_)
+            | Update::Kept(..)
+            | Update::Diagnosis(_) => {}
         }
     }
 

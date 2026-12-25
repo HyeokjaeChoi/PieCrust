@@ -80,6 +80,8 @@ pub(crate) enum Request {
     Export(SessionId),
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
+    /// The user wants the server on this port of the sandbox in their own browser.
+    Browse(u16),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.
     Look(Ask),
     /// Puts the words for a file into the message that is being written, and goes there.

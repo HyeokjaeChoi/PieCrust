@@ -60,7 +60,7 @@ fn cp14_gui_job_from_inside_is_shown_as_a_host_command() {
     assert!(at(Inside::SOURCE.words()) < host && host < at(Commands::SOURCE.words()));
     assert!(host < at(fixtures::commands().commands[0].command.as_str()));
     assert!(ui.shows(jobs::NOT_ALL) && ui.shows(jobs::STOPS_WITH_THE_RUN));
-    assert_eq!(ui.shows(jobs::NO_PORTS), cfg!(target_os = "macos"));
+    assert_eq!(ui.shows(jobs::ONLY_NODE_SERVERS), cfg!(target_os = "macos"));
     // Its button stops a job inside, never the run.
     ui.click("button", "작업 멈추기: 승인한 호스트 명령: docker push");
     assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
@@ -196,4 +196,33 @@ fn cp12_gui_icon_of_the_jobs_counts_something_else() {
     }
     ui.update(attached(2, "~/work/site", session));
     assert!(ui.sent().contains(&Command::Ask(Ask::Commands)));
+}
+
+#[test]
+fn cp12_gui_job_that_could_not_listen_says_nothing_of_it() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    let job = |id: u32, output: &str| {
+        format!(
+            r#"{{"id":{id},"command":"next dev","state":{{"Exited":1}},"since":0,"until":1,"output":["{output}"]}}"#
+        )
+    };
+    let told = |jobs: String| {
+        Event::Reported(Report::Note {
+            key: jobs::NOTE.into(),
+            text: Some(format!("[{jobs}]")),
+        })
+    };
+    let said = |ui: &mut Ui| {
+        ui.texts()
+            .iter()
+            .filter(|text| text.contains("--webpack"))
+            .count()
+    };
+    ui.events([told(job(1, "Error: Operation not permitted"))]);
+    assert_eq!(said(&mut ui), 0);
+    // As `next dev` writes it, in an address. Only the job that says so has the sentence.
+    let report = "body=binding%20to%20a%20port%0AOperation%20not%20permitted";
+    ui.events([told(format!("{},{}", job(2, report), job(1, "failed")))]);
+    assert_eq!(said(&mut ui), 1);
 }

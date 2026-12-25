@@ -183,3 +183,15 @@ test("the word to the user is never cut on its way", () => {
     }
   }
 });
+
+test("job_start says of servers what holds on this system", () => {
+  let said = "";
+  jobs({
+    registerTool: ({ name, description }: { name: string; description: string }) => {
+      if (name === "job_start") said = description;
+    },
+    on: () => undefined,
+  } as unknown as ExtensionAPI);
+  assert.equal(said.includes("only those on Node can listen"), process.platform === "darwin", said);
+  assert.doesNotMatch(said, /Nothing in this sandbox can listen/);
+});

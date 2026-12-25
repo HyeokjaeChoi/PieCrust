@@ -157,6 +157,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "할 일",
         "지침과 기억",
         "MCP 서버",
+        "브라우저",
         "실행 환경",
         "모델",
         "대화 압축",
@@ -206,7 +207,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
     ui.write("/");
-    for _ in 0..8 {
+    for _ in 0..9 {
         ui.press(Key::Down);
     }
     ui.press(Key::Enter);

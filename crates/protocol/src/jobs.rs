@@ -17,8 +17,8 @@ pub const NOTE: &str = "jobs";
 pub const NOT_ALL: &str =
     "여기에 없는 프로세스도 안에서 돌 수 있습니다. 세션을 끝내면 안의 것은 모두 끝납니다.";
 /// Where a user looks for a server.
-pub const NO_PORTS: &str = "macOS에서는 샌드박스 안에서 포트를 열 수 없어 개발 서버가 돌지 않습니다. \
-    개발 서버는 직접 터미널에서 실행하세요.";
+pub const ONLY_NODE_SERVERS: &str = "macOS의 샌드박스 안에서는 Node로 도는 개발 서버만 뜹니다. \
+    뜬 서버는 브라우저 목록에서 열 수 있습니다.";
 /// How a host command that runs is stopped.
 pub const STOPS_WITH_THE_RUN: &str = "호스트 명령은 지금 작업을 중단하면 함께 끝납니다.";
 /// The line in the app when [`Inside::ended_since`] says so. Nothing from inside is in it.
