@@ -113,11 +113,8 @@ impl Tool {
 fn short(about: &str) -> String {
     let shown = DisplayText::new(about);
     let shown = shown.as_str();
-    let mut end = shown.len().min(MAX_ABOUT);
-    while !shown.is_char_boundary(end) {
-        end -= 1;
-    }
-    shown.get(..end).unwrap_or_default().to_owned()
+    let kept = shown.get(..shown.floor_char_boundary(MAX_ABOUT));
+    kept.unwrap_or_default().to_owned()
 }
 
 /// Of an object, and with nothing that has to go into a header.

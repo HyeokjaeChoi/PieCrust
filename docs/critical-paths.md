@@ -1647,6 +1647,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-06 | `cp06_mcp_token_is_sent_after_the_end_of_the_proxy` | all |
 | CP-11 | `cp11_long_number_in_an_mcp_argument_leaves_its_line_without_a_sign` | all |
 | CP-11 | `cp11_gui_wraps_a_line_of_an_mcp_argument` | all |
+| CP-11 | `cp11_part_of_a_letter_is_taken_for_one_of_its_own` | all |
 | CP-06 | `cp06_key_is_read_to_say_whether_it_is_there` | linux |
 | CP-06 | `cp06_doctor_says_more_of_the_key_than_whether_it_is_there` | macos |
 | CP-06 | `cp06_doctor_says_more_of_the_key_than_whether_it_is_there` | linux |
