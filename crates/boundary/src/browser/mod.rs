@@ -107,8 +107,8 @@ async fn run(maker: Maker, mut requests: mpsc::Receiver<PageRequest>) {
             Ok((text, picture)) => request.tell(false, &text, picture.as_deref()),
             Err(Problem::Said(why)) => request.tell(true, &format!("Not done: {why}."), None),
             Err(Problem::Gone) => {
-                chrome = None;
-                let gone = "The browser has stopped, and its page is gone. Open it again.";
+                let gone = "The browser or its page did not answer any more. It is closed now, \
+                            and browser_open starts a new one.";
                 request.tell(true, gone, None);
             }
         }
@@ -124,8 +124,21 @@ async fn listen(chrome: &mut Option<Chrome>) {
 }
 
 impl Maker {
-    /// What the page shows, for the model, and a picture in base64.
+    /// What the page shows, for the model, and a picture in base64. Lets go of a Chrome that is
+    /// of no more use.
     async fn answer(
+        &self,
+        chrome: &mut Option<Chrome>,
+        request: &Request,
+    ) -> Result<(String, Option<String>), Problem> {
+        let done = self.show(chrome, request).await;
+        if done == Err(Problem::Gone) {
+            *chrome = None;
+        }
+        done
+    }
+
+    async fn show(
         &self,
         chrome: &mut Option<Chrome>,
         request: &Request,

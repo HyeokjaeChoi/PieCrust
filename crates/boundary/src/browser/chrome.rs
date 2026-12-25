@@ -19,7 +19,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::cdp::{Gone, Pipe};
-use super::page::{Lines, cut, elements};
+use super::page::{Lines, cut, elements, frames_of};
 use super::seat::Seat;
 
 /// The first version that was measured. In others a switch may mean nothing.
@@ -45,7 +45,8 @@ const WEBRTC: &str = "new Promise((done) => {
 /// Why something did not work. The words are for the agent, which tells the user.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Problem {
-    /// Chrome is to be let go.
+    /// Chrome is to be let go: it has ended, or it does not answer. A page that hangs keeps the
+    /// tab from going anywhere else.
     Gone,
     Said(String),
 }
@@ -81,7 +82,6 @@ struct Tab {
     used: bool,
     loaded: bool,
     troubles: Lines,
-    blocked: Lines,
     said: Lines,
 }
 
@@ -209,8 +209,13 @@ impl Chrome {
         let goes_around = || said("this Chrome does not keep to PieCrust's network limits");
         let (address, word) = self.pages.probe();
         let word = word.to_owned();
-        self.go(&address).await?;
-        let shown = self.evaluate("document.body.innerText").await?;
+        let shown = match self.go(&address).await {
+            Err(Problem::Said(_)) => String::new(),
+            went => {
+                went?;
+                self.evaluate("document.body.innerText").await?
+            }
+        };
         if shown != word {
             return Err(goes_around());
         }
@@ -276,8 +281,7 @@ impl Chrome {
                 return Ok(message.get_mut("result").map_or(Value::Null, Value::take));
             }
         };
-        let late = |_| said("the page does not answer");
-        timeout(PATIENCE, answer).await.map_err(late)?
+        timeout(PATIENCE, answer).await.map_err(|_| Problem::Gone)?
     }
 
     /// Waits for something else and hears Chrome meanwhile.
@@ -344,7 +348,7 @@ impl Chrome {
         }
         let which = json!({ "targetId": self.tab.target });
         let info = self.browser("Target.getTargetInfo", which).await?;
-        let tree = self.tab("Accessibility.getFullAXTree", json!({})).await?;
+        let frames = self.tab("Page.getFrameTree", json!({})).await?;
         let title = text(&info, "/targetInfo/title");
         let mut page = format!(
             "address: {}\ntitle: {}\n",
@@ -354,14 +358,31 @@ impl Chrome {
         if !self.tab.loaded {
             page.push_str("The page is still loading.\n");
         }
-        page.push('\n');
-        page.push_str(&elements(&tree));
+        // Frames of another site are not among them.
+        for (nth, (frame, at)) in frames_of(&frames).into_iter().enumerate() {
+            let which = json!({ "frameId": frame });
+            // It may be gone by now.
+            let tree = match self.tab("Accessibility.getFullAXTree", which).await {
+                Err(Problem::Said(_)) if nth > 0 => continue,
+                tree => tree?,
+            };
+            page.push('\n');
+            if nth > 0 {
+                page.extend(["frame: ", &cut(&at, 2048), "\n"]);
+            }
+            elements(&tree, &mut page);
+        }
         page.push('\n');
         let tab = &mut self.tab;
         tab.said.take("What the page asked for:", &mut page);
         tab.troubles.take("Errors since the last look:", &mut page);
-        let blocked = "Hosts that the policy does not open. browser_open asks the user for one:";
-        tab.blocked.take(blocked, &mut page);
+        let undecided = self.pages.undecided();
+        if !undecided.is_empty() {
+            page.push_str("Hosts that are not open. browser_open asks the user for one:\n");
+            undecided
+                .iter()
+                .for_each(|host| page.extend(["- ", host, "\n"]));
+        }
         if !picture {
             return Ok((page, None));
         }
@@ -453,15 +474,8 @@ impl Chrome {
                 self.tab.troubles.add(&format!("console.error: {line}"));
             }
             Some("Log.entryAdded") if of("/entry/level") == "error" => {
-                let (line, at) = (of("/entry/text"), of("/entry/url"));
-                if line.contains("ERR_TUNNEL_CONNECTION_FAILED")
-                    && let Ok(blocked) = address(&at.replacen("wss://", "https://", 1))
-                    && let Place::Outside(host) = blocked.place()
-                {
-                    self.tab.blocked.add(&host.to_string());
-                } else {
-                    self.tab.troubles.add(&format!("{line} {at}"));
-                }
+                let line = format!("{} {}", of("/entry/text"), of("/entry/url"));
+                self.tab.troubles.add(&line);
             }
             _ => {}
         }

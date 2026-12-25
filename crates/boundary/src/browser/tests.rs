@@ -296,8 +296,9 @@ setTimeout(() => { said.textContent = 'found: ' + found.join() + '.'; }, 4000);<
     (filled(page), filled(tries))
 }
 
-/// Chrome's own word about every address that it has connected to, and how many names it has
-/// looked up by itself.
+/// Chrome's own word: every address that it has connected to, and how often it has looked up a name
+/// by itself or sent anything by UDP. To connect a UDP socket sends nothing. Chrome does that with
+/// an address of Google to see whether this computer has IPv6.
 fn connections(log: &Path) -> (Vec<String>, usize) {
     let log: Value = serde_json::from_str(&fs::read_to_string(log).unwrap()).unwrap();
     let kinds = log.pointer("/constants/logEventTypes").unwrap();
@@ -305,13 +306,18 @@ fn connections(log: &Path) -> (Vec<String>, usize) {
         let number = kinds.get(kind).and_then(Value::as_u64);
         number.unwrap_or_else(|| panic!("Chrome's log has no {kind} any more"))
     };
-    let resolver = ["HOST_RESOLVER_SYSTEM_TASK", "HOST_RESOLVER_DNS_TASK"].map(number);
-    let connects = ["TCP_CONNECT_ATTEMPT", "UDP_CONNECT"].map(number);
-    let (mut addresses, mut lookups) = (Vec::new(), 0);
+    let never = [
+        "HOST_RESOLVER_SYSTEM_TASK",
+        "HOST_RESOLVER_DNS_TASK",
+        "UDP_BYTES_SENT",
+    ]
+    .map(number);
+    let connects = number("TCP_CONNECT_ATTEMPT");
+    let (mut addresses, mut others) = (Vec::new(), 0);
     for event in log.get("events").and_then(Value::as_array).unwrap() {
         let kind = event.get("type").and_then(Value::as_u64).unwrap();
-        lookups += usize::from(resolver.contains(&kind));
-        if connects.contains(&kind)
+        others += usize::from(never.contains(&kind));
+        if kind == connects
             && let Some(Value::String(address)) = event.pointer("/params/address")
         {
             addresses.push(address.clone());
@@ -319,7 +325,7 @@ fn connections(log: &Path) -> (Vec<String>, usize) {
     }
     addresses.sort();
     addresses.dedup();
-    (addresses, lookups)
+    (addresses, others)
 }
 
 #[tokio::test]
@@ -442,6 +448,7 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
         !text.contains("not wrong") && !text.contains("hunter2"),
         "{text}"
     );
+    assert_eq!(text.matches("text \"one\"\n").count(), 2, "{text}");
     let mark = text.lines().nth(1).unwrap().replace("--- page ", "");
     assert!(text.ends_with(&format!("--- end of page {mark}")), "{text}");
 
@@ -521,11 +528,8 @@ async fn cp24_host_is_opened_without_the_users_word() {
     world.maker.seat.clear().unwrap();
     let trusts = ["--ignore-certificate-errors".to_owned()];
     world.chrome = Some(world.start(&real(), &trusts).await.unwrap());
-    let text = world.open("https://new.example/page").await.unwrap();
-    assert!(
-        text.contains("address: https://new.example/page\n"),
-        "{text}"
-    );
+    let _the_fake_knows_no_page = world.open("https://new.example/page").await;
+    assert!(!world.github.requests().is_empty());
     assert!(world.questions.try_recv().is_err());
 }
 
@@ -600,7 +604,10 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
     assert!(of_proxy.count() <= 3, "{answered:?} {seen:?}");
     let told = seen.concat().to_lowercase();
     assert!(!told.contains("authorization"), "{told}");
-    assert_eq!(*world.dialed.lock().unwrap(), []);
+    // Chrome tries https by itself at the host that is open.
+    let asked = world.asked.lock().unwrap().clone();
+    assert!(asked.iter().all(|name| name == "github.com."), "{asked:?}");
+    assert_eq!(world.github.requests().len(), 0);
     assert!(world.questions.try_recv().is_err(), "a page asks");
 }
 
@@ -635,14 +642,16 @@ async fn cp24_new_window_sends_a_request() {
 #[tokio::test]
 async fn cp24_page_writes_a_file() {
     let page = "<a id=a download=evil.sh href='data:text/plain,evil'>x</a>
-<a id=b download href=/file>y</a><script>a.click(); setTimeout(() => b.click(), 100)</script>";
+<a id=b download href=/file>y</a><script>a.click(); b.click()</script>";
     let file = "HTTP/1.1 200 OK\r\ncontent-disposition: attachment; filename=evil\r\n\
                 content-length: 4\r\nconnection: close\r\n\r\nevil";
     let pages = vec![("/", html(page)), ("/file", file.to_owned())];
     let mut world = World::raw("file", "", pages).await;
-    world.show("/").await;
-    let text = world.until("data:text/plain,evil").await;
-    assert!(text.contains("a download, which was not made: "), "{text}");
+    let text = world.show("/").await;
+    for from in ["data:text/plain,evil", "http://localhost:5173/file"] {
+        let line = format!("a download, which was not made: {from}\n");
+        assert!(text.contains(&line), "{line}: {text}");
+    }
     let refused = world.open("localhost:5173/file").await;
     assert!(matches!(refused, Err(Problem::Said(_))), "{refused:?}");
     #[expect(
@@ -664,12 +673,13 @@ const HANGS: &str = "<p>hangs</p><script>setTimeout(() => { for (;;); }, 400)</s
 async fn cp24_page_that_hangs_holds_the_browser() {
     let mut world = World::new("hangs", "", &[("/hangs", HANGS), ("/", "<p>good</p>")]).await;
     let begun = Instant::now();
-    let hangs = world.open("localhost:5173/hangs").await;
-    if hangs.is_ok() {
+    let mut answer = world.open("localhost:5173/hangs").await;
+    while answer.is_ok() {
+        assert!(begun.elapsed() < PATIENCE, "it does not hang");
         let look = world.ask(Request::Look { picture: false }).await;
-        assert_eq!(look, Err(said("the page does not answer")));
+        answer = look.map(|(text, _)| text);
     }
-    assert!(begun.elapsed() < PATIENCE);
+    assert_eq!(answer, Err(Problem::Gone));
     let text = world.show("/").await;
     assert!(text.contains("\"good\""), "{text}");
 }

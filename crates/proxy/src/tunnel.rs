@@ -115,7 +115,7 @@ impl HostQuestion {
     }
 }
 
-fn decide(shared: &Shared, authority: &str) -> Result<Host, Denial> {
+pub(crate) fn decide(shared: &Shared, authority: &str) -> Result<Host, Denial> {
     match shared.policy.lock() {
         Ok(policy) => target(&policy, authority),
         // A thread died while it held the policy. Nothing is known, so nothing is open.

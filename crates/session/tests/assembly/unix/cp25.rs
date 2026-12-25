@@ -16,7 +16,7 @@ use super::fixture::{
 use super::ui::{Home, Ui};
 
 /// A server on this port that says so and tells what it was asked.
-fn serve(port: u16) -> String {
+pub(crate) fn serve(port: u16) -> String {
     format!(
         r#"cat > server.cjs <<'END'
 require("node:http").createServer((asked, answer) => {{
