@@ -8,7 +8,9 @@ use piecrust_core::status::Status;
 
 use crate::shared::Port;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, boxed, col, meanwhile, paragraph, row, tag};
+use crate::shared::kit::{
+    El, Kit, ScrollSpec, Tx, boxed, col, meanwhile, paragraph, row, tag, waits_for_another,
+};
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "MCP 서버";
@@ -82,7 +84,9 @@ fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {
     if servers.is_empty() {
         content.push(paragraph(NO_SERVERS, theme::NOTE, k.c.text_muted));
     }
-    content.extend(servers.iter().map(|server| one(server, k)));
+    let each = servers.iter().map(|server| one(server, k));
+    // A server is a thing of several lines.
+    content.extend((!servers.is_empty()).then(|| col().w_full().gap(S4).children(each)));
     content.push(quiet(SCHEMA_NOTE.to_owned()));
     content
 }
@@ -122,7 +126,8 @@ fn one(server: &McpServer, k: &Kit) -> El {
         .w_full()
         .gap(S1)
         .child(head)
-        .child(paragraph(state, theme::SMALL_NOTE, color))
+        // Another state is new words, as that of a job is.
+        .child(waits_for_another(paragraph(state.as_str(), theme::SMALL_NOTE, color)).key(state))
         .child(paragraph(server.how.as_str(), theme::CODE, k.c.text_muted))
         .children(trouble)
         .children(advice)
