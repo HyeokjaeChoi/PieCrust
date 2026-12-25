@@ -423,6 +423,7 @@ fn lay_value(rows: &mut Vec<Row>, line: &Line, from: u16, columns: u16) {
             ..Row::default()
         });
     };
+    let goes_on = width(&line.goes_on);
     for part in &line.parts {
         let (text, style) = match part {
             Part::Value(text) => (text, theme::STRONG),
@@ -434,7 +435,10 @@ fn lay_value(rows: &mut Vec<Row>, line: &Line, from: u16, columns: u16) {
             if used + columns > most {
                 spans.push((std::mem::take(&mut run), style));
                 next(&mut spans);
-                used = 0;
+                used = goes_on;
+                if goes_on > 0 {
+                    spans.push((line.goes_on.clone(), theme::QUIET));
+                }
             }
             run += grapheme;
             used += columns;

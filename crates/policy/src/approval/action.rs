@@ -1,21 +1,24 @@
 //! What can be asked for.
 //!
-//! The modules that parse a push and a host command make their types. The state machine never
+//! The modules that parse a push, a host command and a call of a tool make their types. The state machine never
 //! looks inside. It only adds up the size of the fields, and writes them to the journal.
 
 use std::time::Duration;
 
 use crate::domain::Host;
 use crate::host_command::HostCommand;
+use crate::mcp::McpCall;
 use crate::push::Push;
 
-/// The three kinds of thing that leave the sandbox.
+/// The four kinds of thing that leave the sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Push(Push),
     HostCommand(HostCommand),
     /// Open this host for the rest of the session.
     OpenHost(Host),
+    /// Call a tool of a remote MCP server. It moves like a push: what was sent stays sent.
+    McpCall(McpCall),
 }
 
 impl Action {
@@ -24,7 +27,7 @@ impl Action {
     /// to read.
     pub fn hold(&self) -> Duration {
         match self {
-            Self::Push(_) | Self::OpenHost(_) => Duration::from_secs(1),
+            Self::Push(_) | Self::OpenHost(_) | Self::McpCall(_) => Duration::from_secs(1),
             Self::HostCommand(_) => Duration::from_secs(2),
         }
     }
@@ -54,6 +57,11 @@ impl Action {
                 fields
             }
             Self::OpenHost(host) => of(&["host", &host.to_string()]),
+            Self::McpCall(call) => {
+                let mut fields: Vec<String> = of(&["mcp"]);
+                fields.extend(call.fields());
+                fields
+            }
         }
     }
 
@@ -66,6 +74,9 @@ impl Action {
             }
             ["command", ref fields @ ..] => Self::HostCommand(HostCommand::from_fields(fields)?),
             ["host", host] => Self::OpenHost(Host::parse(host).ok()?),
+            ["mcp", server, address, tool, arguments] => {
+                Self::McpCall(McpCall::from_fields([server, address, tool, arguments])?)
+            }
             _ => return None,
         })
     }

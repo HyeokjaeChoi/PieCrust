@@ -29,7 +29,7 @@ const APPROVE: fn(RequestId) -> Event = |id| yes(TUI, id);
 const FAIL: fn(RequestId) -> Event = |id| finished(id, Outcome::Failed);
 const BROKEN: &str = "repair";
 
-/// A push and a host command, apart from the one that runs.
+/// A push, an MCP call and a host command, apart from the one that runs.
 #[rustfmt::skip]
 const RUN_ONCE: &[Row] = &[
     ("pending", &[],
@@ -74,7 +74,10 @@ const HOST: &[Row] = &[
 
 fn said(effects: &[Effect]) -> String {
     let words = effects.iter().map(|effect| match effect {
-        Effect::StartPush(_) | Effect::StartHostCommand(_) | Effect::AllowHost(_) => "START".into(),
+        Effect::StartPush(_)
+        | Effect::StartHostCommand(_)
+        | Effect::StartMcpCall(_)
+        | Effect::AllowHost(_) => "START".into(),
         Effect::Withdraw(_) => "approved".into(),
         // Always together with `Withdraw`.
         Effect::Record(Record::Intent { .. }) => String::new(),
@@ -106,6 +109,8 @@ fn each_cell(mut check: impl FnMut(&str, Approvals, RequestId, Event, &str)) {
     let kinds = [
         (push("main"), RUN_ONCE),
         (push("main"), PUSH_RUNS),
+        (call("create_issue"), RUN_ONCE),
+        (call("create_issue"), PUSH_RUNS),
         (command("test"), RUN_ONCE),
         (command("test"), COMMAND_RUNS),
         (host("new.example"), HOST),
@@ -133,7 +138,7 @@ fn cp02_action_starts_without_an_approval() {
         assert_eq!(said(&effects), *expected, "{cell}");
         started += u32::from(starts(&effects));
     });
-    assert_eq!(started, 3, "one cell for each kind of action");
+    assert_eq!(started, 4, "one cell for each kind of action");
 }
 
 /// Where the table says nothing, nothing changes either. Nor does it when an abort is too late or

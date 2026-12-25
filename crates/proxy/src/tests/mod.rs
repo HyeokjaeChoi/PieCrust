@@ -11,6 +11,7 @@ mod hostile;
 #[cfg(unix)]
 mod listener;
 mod llm;
+mod mcp;
 mod push;
 mod serve;
 mod spending;
@@ -27,6 +28,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
 use piecrust_policy::cost::{Kept, Ledger};
 use piecrust_policy::domain::Host;
+use piecrust_policy::mcp::{Address, Name, Remote};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::recovery::{read, recover};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
@@ -40,7 +42,9 @@ use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
-use crate::{Config, Fake, GitToken, Keep, Limits, News, Proxy, Question, Spending, provider};
+use crate::{
+    Config, Fake, GitToken, Keep, Limits, McpToken, News, Proxy, Question, Spending, provider,
+};
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
 const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
@@ -50,11 +54,19 @@ const TARGET: &str = "POST /v1/messages?beta=true";
 
 /// What a user's yes to this host gives. No other way leads to an `Approved`.
 fn approved(name: &str) -> Approved<Host> {
+    let effect = approve(Action::OpenHost(Host::parse(name).unwrap()));
+    let Effect::AllowHost(approved) = effect else {
+        panic!("not approved: {effect:?}");
+    };
+    approved
+}
+
+/// What the owner of the proxy has to do after a user's yes to this action.
+fn approve(action: Action) -> Effect {
     let policy = Policy::parse("", PathFlavor::Linux, |_| None).unwrap();
     let mut approvals = recover(read(b"").unwrap(), &policy);
     let ui = UiId(1);
     step(&mut approvals, Event::UiAttached(ui)).for_each(drop);
-    let action = Action::OpenHost(Host::parse(name).unwrap());
     let shown = step(&mut approvals, Event::Submitted(action)).last();
     let Some(Effect::Show { id, unknown, .. }) = shown else {
         panic!("no question: {shown:?}");
@@ -68,10 +80,7 @@ fn approved(name: &str) -> Approved<Host> {
     };
     step(&mut approvals, answered).for_each(drop);
     let effect = step(&mut approvals, Event::IntentRecorded(id)).next();
-    let Some(Effect::AllowHost(approved)) = effect else {
-        panic!("not approved: {effect:?}");
-    };
-    approved
+    effect.unwrap()
 }
 
 /// A certificate authority that lives for one test.
@@ -208,6 +217,18 @@ impl World {
         git_token: GitToken,
         questions: mpsc::Sender<Question>,
     ) -> Self {
+        let mcp = (Vec::new(), Arc::new(|_: &Address| Ok(None)) as McpToken);
+        Self::with_mcp(policy, fake, limits, git_token, questions, mcp).await
+    }
+
+    async fn with_mcp(
+        policy: &str,
+        fake: Fake,
+        limits: Limits,
+        git_token: GitToken,
+        questions: mpsc::Sender<Question>,
+        (mcp, mcp_token): (Vec<(Name, Remote)>, McpToken),
+    ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
         let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
@@ -218,6 +239,8 @@ impl World {
         let config = Config {
             llm_key: KEY.into(),
             git_token,
+            mcp,
+            mcp_token,
             policy: policy.clone(),
             packs: packs.clone(),
             questions,
