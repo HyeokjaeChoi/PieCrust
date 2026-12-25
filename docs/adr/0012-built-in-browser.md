@@ -36,3 +36,10 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - 움직이는 페이지를 보는 동안 rune과 Chrome이 저마다 코어 하나의 60~80%를 쓴다. 가만히 있는 페이지는 쓰지 않는다. 메모리는 230~310 MB쯤이다.
 - 사용자의 브라우저로 연 페이지에는 이 제한이 하나도 없다. 인터넷과 사용자의 로컬 서비스에 닿는다. 패널이 나오기 전에는 이것이 서버를 보는 유일한 길이다.
 - 웹 탭의 로그인은 세션이 끝나면 사라진다. MCP 로그인은 여기가 아니라 사용자의 브라우저에서 한다.
+
+## 검사
+
+- 안의 서버는 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다: `cp25_name_in_the_table_reaches_the_real_loopback`, `cp25_server_in_a_session_is_not_found_or_outlives_it`
+- 예외는 정책의 `loopback_ports`다: `cp25_policy_port_is_reached_by_another_listener_or_name`, `cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another`
+- 사용자의 브라우저로는 사용자가 확인해야 연다: `cp25_server_is_offered_without_the_users_word`, `cp25_gui_server_is_offered_without_the_users_word`
+- 검사 없음: 화면 없는 Chrome, 브라우저 패널, 프로필, 두 종류의 탭, 에이전트의 브라우저 도구. 아직 구현이 없다.
