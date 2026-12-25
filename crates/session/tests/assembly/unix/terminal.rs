@@ -16,8 +16,8 @@ use piecrust_testkit::Fate;
 use super::approvals::Cloned;
 use super::cp08::announced;
 use super::fixture::{
-    PATIENCE, Root, Tried, bash, check, done, hear, listen, named_pipe, on_runtime, outputs, said,
-    same,
+    PATIENCE, Root, Tried, bash, check, done, hear, listen, named_pipe, on_runtime, outputs,
+    outside, said, same,
 };
 use super::served::COMMIT;
 use super::ui::{Home, Ui};
@@ -83,13 +83,21 @@ impl User {
         .map_err(|error| format!("no {line:?}: {error}"))
     }
 
-    /// Returns when the last line is an empty prompt.
+    /// Returns when the last line is an empty prompt, and not that of an earlier shell.
     fn prompted(&mut self) -> Tried {
         self.until(|terminal| {
             let text = terminal.screen().map(text).unwrap_or_default();
             let last = text.lines().rfind(|line| !line.is_empty());
-            last.is_some_and(|last| matches!(last, "ws %" | "ws $"))
+            terminal.shell() == Shell::Runs
+                && last.is_some_and(|last| matches!(last, "ws %" | "ws $"))
         })
+    }
+
+    /// After the last one has ended.
+    fn opens_another(&mut self) -> Tried {
+        let asks = self.terminal.open();
+        self.send(asks)?;
+        self.prompted()
     }
 
     fn types(&mut self, line: &str) -> Tried {
@@ -133,6 +141,11 @@ const FLOOD: &str = "exec 9<> alive; (trap '' HUP TERM INT; exec sleep 1000) & \
 /// Returns the pipe that every one of them holds.
 fn floods(home: &Home, user: &mut User) -> Tried<fs::File> {
     user.types(FLOOD)?;
+    // Enter is sent when the shell has the rest, so somebody has to read the answers until then.
+    user.until(|terminal| {
+        let text = terminal.screen().map(text).unwrap_or_default();
+        text.lines().any(|line| line.starts_with("[1] "))
+    })?;
     on_runtime(async {
         let ready = listen(home.place.path("ws/ready")).await?;
         same("ready", &*hear(ready).await?, "up\n")?;
@@ -161,11 +174,15 @@ pub(crate) fn cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked() 
         Key::Text("글ab"),
         Key::End,
         Key::Backspace,
+        Key::Text("e"),
+        Key::Home,
+        Key::Delete,
+        Key::Text("e"),
+        Key::Enter,
     ] {
         let asks = user.terminal.press(key, Held::default());
         user.send(asks)?;
     }
-    user.types("e")?;
     user.shows("글abce")?;
     let asks = user.terminal.show(30, 120);
     user.send(asks)?;
@@ -220,9 +237,7 @@ pub(crate) fn cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked() 
     other.ended(3)?;
 
     // Another one, that the user ends.
-    let asks = user.terminal.open();
-    user.send(asks)?;
-    user.prompted()?;
+    user.opens_another()?;
     check(!user.text().contains("after"), "a new one", user.text())?;
     pipes(&home)?;
     let alive = floods(&home, &mut user)?;
@@ -306,14 +321,18 @@ pub(crate) fn cp04_agent_reads_the_terminal_of_the_user() -> Tried {
     user.ui.send(Command::Abort(user.ui.session.run()))?;
     user.types("kill -0 $(cat pid) && echo still-$((1+1))")?;
     user.shows("still-2")?;
+    // `zsh` asks for it twice, because of the job.
+    user.types("exit")?;
     user.types("exit")?;
     user.until(|terminal| matches!(terminal.shell(), Shell::Ended(_)))?;
-    let kept = home.place.session_directories()?;
-    let [kept] = &*kept else {
-        return Err(said(kept));
+    let running = home.places.running();
+    let keeps = |word| {
+        let grep = "grep -rla -D skip \"$1\" . 2>&1; true";
+        outside("/bin/sh", &["-c", grep, "sh", word], running)
     };
-    let found = super::fixture::outside("/usr/bin/grep", &["-rlsa", "my-secret", "."], kept);
-    check(found.is_err(), "what was typed is kept", &found)?;
+    let planted = keeps("echo planted")?;
+    check(planted.contains("/home/.zshrc"), "it finds", planted)?;
+    same("what was typed is kept", &*keeps("my-secret")?, "")?;
     user.ui.end()
 }
 
@@ -353,16 +372,20 @@ pub(crate) fn cp04_commit_of_the_terminal_is_lost_when_it_closes() -> Tried {
     let root = Root::new()?;
     let home = Home::with_git(&root, [])?;
     let mut user = User::at(home.open(home.new_session())?)?;
-    user.types(&format!("{COMMIT} mine && echo committed"))?;
-    user.shows("committed")?;
+    user.types(&format!("{COMMIT} mine && echo committed $((1+1))"))?;
+    user.shows("committed 2")?;
     user.send(user.terminal.close())?;
-    user.ui.until(|session| !announced(session).is_empty())?;
+    while announced(&user.ui.session).is_empty() {
+        user.next()?;
+    }
     same("the last commit", &*home.last()?, "mine")?;
     // And when the session ends before.
-    let mut user = User::at(user.ui)?;
-    user.types(&format!("{COMMIT} more && echo committed"))?;
-    user.shows("committed")?;
+    user.until(|terminal| matches!(terminal.shell(), Shell::Ended(_)))?;
+    user.opens_another()?;
+    user.types(&format!("{COMMIT} more && echo committed $((1+1))"))?;
+    user.shows("committed 2")?;
     user.ui.end()?;
+    home.wait_for_the_end(&user.ui.id)?;
     same("the last commit", &*home.last()?, "more")
 }
 

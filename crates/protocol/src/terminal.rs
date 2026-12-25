@@ -8,7 +8,7 @@ use piecrust_core::{Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
 /// Never covered by what the terminal shows.
-pub const WARNING: &str = "샌드박스 안의 터미널 · 비밀번호나 키를 적지 마세요";
+pub const WARNING: &str = "샌드박스 안의 출력입니다. 비밀번호나 키를 적지 마세요.";
 pub const MAX_ROWS: u16 = 60;
 pub const MAX_COLUMNS: u16 = 200;
 /// Lines that have left the screen and can be got back.

@@ -10,6 +10,7 @@
 //! ended: on macOS a process that has written cannot die before somebody has read it.
 
 use std::fmt;
+use std::fs;
 use std::num::NonZeroU16;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -31,12 +32,18 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use vt100::{Cell, Color, Parser};
 
-/// The shell of the user, and how it reads no settings. Those inside are where the agent writes,
-/// and could take down what the user types.
+/// The shell of the user, and how it reads no settings but ours. Those inside are where the agent
+/// writes, and could take down what the user types.
 #[cfg(target_os = "macos")]
-const SHELL: (&str, &[&str]) = ("/bin/zsh", &["-f", "-i"]);
+const SHELL: (&str, &[&str]) = ("/bin/zsh", &["-d", "-i"]);
 #[cfg(not(target_os = "macos"))]
 const SHELL: (&str, &[&str]) = ("/bin/bash", &["--noprofile", "--norc", "-i"]);
+/// Keys that `zsh` alone does not know: Home, End, Delete, and from word to word. Without the last
+/// line it complains, for every job in the background, that it may not lower its priority.
+const ZSHRC: &str = r"bindkey '\e[H' beginning-of-line '\e[F' end-of-line '\e[3~' delete-char
+bindkey '\e[1;5D' backward-word '\e[1;5C' forward-word '\e[1;3D' backward-word '\e[1;3C' forward-word
+unsetopt bg_nice
+";
 /// Beside the way out. A UI draws what this kind of terminal can do.
 const SETTINGS: [(&str, &str); 4] = [
     ("TERM", "xterm"),
@@ -137,10 +144,15 @@ pub(crate) fn shell(
         let (outer, device) = Device::open(rows, columns).map_err(|error| error.to_string())?;
         let cleared = piecrust_sandbox::clear_for_terminal(&inputs, &policy, device);
         let cleared = cleared.map_err(|refusal| refusal.to_string())?;
+        // Nothing inside writes there.
+        let ours = inputs.session_dir.join("ro");
+        fs::write(ours.join(".zshrc"), ZSHRC).map_err(|error| error.to_string())?;
+        let ours = ours.to_str().ok_or("세션 폴더의 이름이 UTF-8이 아닙니다")?;
         let way_out = way_out
             .iter()
             .map(|(name, value)| (*name, value.expose_secret()));
-        let environment: Vec<_> = way_out.chain(SETTINGS).collect();
+        let environment = way_out.chain(SETTINGS);
+        let environment: Vec<_> = environment.chain([("ZDOTDIR", ours)]).collect();
         let running = cleared.spawn(Path::new(SHELL.0), SHELL.1, &environment);
         Ok((outer, running.map_err(|error| error.to_string())?))
     })
