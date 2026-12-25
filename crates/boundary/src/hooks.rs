@@ -1,0 +1,267 @@
+//! The user's own hooks: `hooks/hooks.json` in `PieCrust`'s folder, with the scripts beside it
+//! (ADR 0018). The extension runs them inside. It gets copies in `ro`, which the sandbox closes for
+//! writing, of what the user is shown.
+//!
+//! Hooks that a repository brings are never read, only named: whoever wrote the repository would
+//! run commands, and the agent could change them for the next session.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use piecrust_core::{FilePath, Text};
+use piecrust_policy::hooks::{self, Hook, When};
+use piecrust_protocol::plugins::{self, Manage, Plugin, Plugins, Turned, Whose};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::files::Files;
+use crate::skills::{Part, copy, mine, own_files};
+use crate::start::{private_file, small_text};
+
+/// The user's own folder, below the folder of what stays, and the list in it.
+const OWN: &str = "hooks";
+const LIST: &str = "hooks.json";
+/// What the user has turned off, in the folder of what stays.
+const RECORD: &str = "plugins.json";
+const MAX_RECORD: u64 = 64 << 10;
+/// Below the session directory: the copy, what the extension runs, and what of that is off.
+const COPY: &str = "ro/own";
+const GIVEN: &str = "ro/hooks.json";
+const OFF: &str = "ro/hooks.off";
+const DATA: &str = "tmp/plugins/own";
+/// Where other tools look for hooks in a workspace. Those that hold other settings as well count
+/// only if they name hooks.
+const OTHERS: &[(&str, bool)] = &[
+    (".claude/settings.json", true),
+    (".claude/settings.local.json", true),
+    (".codex/hooks.json", false),
+    (".cursor/hooks.json", false),
+    (".gemini/settings.json", true),
+    (".github/hooks", false),
+];
+const MAX_SETTINGS: u64 = 256 << 10;
+const LOOK_TIME: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    /// The user's own hooks are off.
+    #[serde(default)]
+    mine_off: bool,
+}
+
+/// The hooks of a session, and what the user turns on and off.
+#[derive(Debug, Clone)]
+pub struct Hooks {
+    /// The folder of what stays.
+    kept: PathBuf,
+    session_dir: PathBuf,
+    /// As they were when the session began.
+    shown: Plugins,
+    /// The user had turned them off before it began.
+    was_off: bool,
+    /// What marks a word of the session process to the extension, if hooks run in this session.
+    secret: Option<String>,
+}
+
+/// Reads them and writes what the extension runs. `kept` is the folder of what stays, `writable`
+/// what the sandbox may write: no hook comes from there.
+pub(crate) fn gather(files: &Files, kept: &Path, writable: &[PathBuf]) -> io::Result<Hooks> {
+    let mut hooks = Hooks {
+        kept: kept.to_owned(),
+        session_dir: files.session_dir.clone(),
+        shown: Plugins {
+            each: Vec::new(),
+            of_the_folder: of_the_folder(files),
+        },
+        was_off: false,
+        secret: None,
+    };
+    let folder = kept.join(OWN);
+    if !folder.join(LIST).exists() {
+        return Ok(hooks);
+    }
+    let mut unused = Vec::new();
+    let read = mine(&folder, writable).and_then(|real| own_files(&real, &mut unused));
+    let read = read.and_then(|parts| Ok((understood(&parts)?, parts)));
+    let mut unused: Vec<Text> = unused.iter().map(|note| Text::new(note)).collect();
+    let mut found = Vec::new();
+    let mut turned = Turned::Off;
+    match read {
+        Err(why) => unused.push(Text::new(&why)),
+        Ok((list, parts)) => {
+            unused.extend(list.unused.iter().map(|one| Text::new(&one.to_string())));
+            found = list.hooks;
+            // A record that cannot be read may say that they are off.
+            match record(kept) {
+                Ok(record) if !record.mine_off => {
+                    turned = Turned::On;
+                    if let Some(why) = copy(&files.session_dir.join(COPY).join(OWN), &parts)? {
+                        unused.push(Text::new(&why));
+                        turned = Turned::Off;
+                    }
+                }
+                Ok(_) => hooks.was_off = true,
+                Err(why) => unused.push(Text::new(&why)),
+            }
+        }
+    }
+    if turned == Turned::On && !found.is_empty() {
+        let secret = secret()?;
+        let given = json!({
+            "secret": secret,
+            "hooks": found.iter().zip(0_u32..).map(|(hook, number)| given(files, hook, number)).collect::<Vec<_>>(),
+        });
+        let mut file = private_file(&files.session_dir.join(GIVEN))?;
+        io::Write::write_all(&mut file, given.to_string().as_bytes())?;
+        hooks.secret = Some(secret);
+    }
+    hooks.shown.each.push(Plugin {
+        whose: Whose::Mine,
+        turned,
+        hooks: found
+            .iter()
+            .zip(0..)
+            .map(|(hook, number)| shown(hook, number))
+            .collect(),
+        unused,
+    });
+    Ok(hooks)
+}
+
+fn understood(parts: &[Part]) -> Result<hooks::Hooks, String> {
+    let list = parts.iter().find(|part| part.path == LIST);
+    let list = list.ok_or_else(|| format!("{LIST}이 일반 파일이 아닙니다"))?;
+    let text = std::str::from_utf8(&list.bytes).map_err(|_| hooks::NotHooks.to_string())?;
+    hooks::parse(text).map_err(|not| not.to_string())
+}
+
+/// As `features/hooks` reads it.
+fn given(files: &Files, hook: &Hook, number: u32) -> serde_json::Value {
+    json!({
+        "number": number,
+        "source": "",
+        "when": hook.when.name(),
+        "matcher": hook.matcher,
+        "command": hook.command,
+        "args": hook.args,
+        "seconds": hook.seconds,
+        "blocks": hook.blocks_on_failure,
+        "root": files.session_dir.join(COPY),
+        "data": files.session_dir.join(DATA),
+    })
+}
+
+fn shown(hook: &Hook, number: u32) -> plugins::Hook {
+    plugins::Hook {
+        number,
+        when: match hook.when {
+            When::SessionStart => plugins::When::SessionStart,
+            When::UserPromptSubmit => plugins::When::UserPromptSubmit,
+            When::PreToolUse => plugins::When::PreToolUse,
+            When::PostToolUse => plugins::When::PostToolUse,
+            When::Stop => plugins::When::Stop,
+        },
+        matcher: hook.matcher.as_deref().map(Text::new),
+        command: Text::new(&hook.shown()),
+        seconds: hook.seconds,
+        blocks_on_failure: hook.blocks_on_failure,
+    }
+}
+
+/// Nobody who types can guess it. The code inside can read it, and can stop hooks anyway.
+fn secret() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    let random = SystemRandom::new().fill(&mut bytes);
+    random.map_err(|_| io::Error::other("no random numbers"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Without a record the user's own are on.
+fn record(kept: &Path) -> Result<Record, String> {
+    let file = kept.join(RECORD);
+    let problem = |why: &str| format!("{}을 읽을 수 없어 껐습니다: {why}", file.display());
+    match small_text(&file, MAX_RECORD) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
+        Err(error) => Err(problem(&error.to_string())),
+        Ok(text) => serde_json::from_str(&text).map_err(|error| problem(&error.to_string())),
+    }
+}
+
+/// Names what other tools would run here. It is read like the file panel reads, so a link leads
+/// nowhere.
+fn of_the_folder(files: &Files) -> Vec<Text> {
+    let there =
+        |(path, _): &&(&str, bool)| fs::symlink_metadata(files.workspace.join(path)).is_ok();
+    let there: Vec<_> = OTHERS.iter().filter(there).collect();
+    let until = Instant::now() + LOOK_TIME;
+    let names = |path: &str| {
+        let Some(path) = FilePath::new(path) else {
+            return true;
+        };
+        // Of one that cannot be read nobody knows, so it is named.
+        let read = files.states(&[path], MAX_SETTINGS, until);
+        match read.ok().and_then(|mut states| states.pop()) {
+            Some(Ok(Some((_, bytes)))) => String::from_utf8_lossy(&bytes).contains("\"hooks\""),
+            _ => true,
+        }
+    };
+    let named = there
+        .iter()
+        .filter(|(path, settings)| !settings || names(path));
+    named.map(|(path, _)| Text::new(path)).collect()
+}
+
+impl Hooks {
+    /// For the words of the session process to the extension. `None` if no hook runs here.
+    pub fn secret(&self) -> Option<&str> {
+        self.secret.as_deref()
+    }
+
+    /// Does what was asked, and returns how it then is. `Err` is a sentence for the user.
+    pub fn answer(&self, asked: &Manage) -> Result<Plugins, String> {
+        if let Manage::Turn(whose, on) = asked {
+            if *whose != Whose::Mine {
+                return Err("그런 플러그인이 없습니다".to_owned());
+            }
+            self.turn(!on)
+                .map_err(|error| format!("저장하지 못했습니다: {error}"))?;
+        }
+        let mut shown = self.shown.clone();
+        let off = record(&self.kept)?.mine_off;
+        for plugin in &mut shown.each {
+            if off {
+                plugin.turned = Turned::Off;
+            } else if self.was_off {
+                plugin.turned = Turned::Next;
+            }
+        }
+        Ok(shown)
+    }
+
+    fn turn(&self, off: bool) -> io::Result<()> {
+        // First here: hooks that go on although they are off are worse than the other way round.
+        if self.secret.is_some() {
+            replace(
+                &self.session_dir.join(OFF),
+                if off { b"[\"\"]" } else { b"[]" },
+            )?;
+        }
+        let record = serde_json::to_vec(&Record { mine_off: off })?;
+        replace(&self.kept.join(RECORD), &record)
+    }
+}
+
+/// The whole file at once.
+fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
+    let new = file.with_extension("new");
+    match fs::remove_file(&new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    io::Write::write_all(&mut private_file(&new)?, content)?;
+    fs::rename(new, file)
+}

@@ -32,6 +32,7 @@ use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
+use crate::hooks::{self, Hooks};
 use crate::host_command::Commands;
 use crate::index::COSTS;
 use crate::instructions;
@@ -116,6 +117,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/explore/index.ts",
         include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
     ),
+    (
+        "features/hooks/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/hooks/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// There while the session only plans. The extension looks for it, and nothing inside can make or
@@ -162,6 +167,7 @@ pub struct Started {
     files: Files,
     instructions: Instructions,
     notes: Notes,
+    hooks: Hooks,
     attachments: Attachments,
     servers: Servers,
     spending: Spending,
@@ -585,7 +591,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let problem = |error| directory_problem(session_dir, error);
     let writable = surroundings.writable().map_err(Refusal::Harness)?;
     let of_notes = inputs.state_dir.clone();
-    let (instructions, prompt, skill_arguments, no_memory) = part(move || {
+    let (instructions, prompt, skill_arguments, no_memory, hooks) = part(move || {
         let (mut instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
@@ -598,10 +604,11 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         let notes = memory::prompt(&of_notes);
         prompt.push_str(notes.as_deref().unwrap_or_default());
         let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
-        Ok(found.map(|found| {
+        let hooks = hooks::gather(&of_files, &kept_folder, &writable);
+        Ok(found.and_then(|found| {
             instructions.skills = found.skills;
             instructions.left_out.extend(found.left_out);
-            (instructions, prompt, found.arguments, notes.err())
+            Ok((instructions, prompt, found.arguments, notes.err(), hooks?))
         }))
     })
     .await?
@@ -718,6 +725,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         no_memory,
         model,
         notes,
+        hooks,
         earlier: Vec::new(),
     })
 }
@@ -1049,6 +1057,11 @@ impl Started {
     /// The notes that the user keeps for the workspace.
     pub fn notes(&self) -> Notes {
         self.notes.clone()
+    }
+
+    /// The hooks that run in the sandbox.
+    pub fn hooks(&self) -> Hooks {
+        self.hooks.clone()
     }
 
     /// The servers that run in the sandbox.

@@ -84,6 +84,8 @@ pub mod doctor;
 mod environment;
 #[cfg(unix)]
 mod files;
+#[cfg(unix)]
+mod hooks;
 pub mod host_command;
 #[cfg(unix)]
 pub mod index;
@@ -131,6 +133,8 @@ pub use costs::{CostNews, Costs, not_chosen};
 pub use environment::Surroundings;
 #[cfg(unix)]
 pub use files::Files;
+#[cfg(unix)]
+pub use hooks::Hooks;
 pub use host_command::UserEnvironment;
 pub use mcp::MCP_FILE;
 #[cfg(unix)]
@@ -151,8 +155,8 @@ pub use versions::node_version;
 pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Notes, Servers, Started, git_token, harden, llm_key, mcp_token,
-    start,
+    Attachments, Commits, Files, Hooks, Notes, Servers, Started, git_token, harden, llm_key,
+    mcp_token, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].
