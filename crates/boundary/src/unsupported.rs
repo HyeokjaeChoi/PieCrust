@@ -18,7 +18,7 @@ use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use tokio::sync::mpsc;
 
-use crate::approvals::Approvals;
+use crate::approvals::{Approvals, Unasked};
 use crate::{
     Brought, Costs, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit,
 };

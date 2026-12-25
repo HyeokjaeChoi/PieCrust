@@ -35,7 +35,7 @@ use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
 use crate::index::COSTS;
 use crate::instructions;
-use crate::mcp::{MCP_FILE, Mcp};
+use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
@@ -293,12 +293,6 @@ pub fn git_token(_kept: &Path) -> Result<Option<SecretString>, String> {
         "Allow it there, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} from the Keychain"
     );
     in_keychain(GIT_ACCOUNT).map_err(|problem| unread_token(&advice, &problem))
-}
-
-/// The name of a token in the credential store. It has the whole address, so a token goes nowhere
-/// else after the user has changed the address in their configuration.
-pub(crate) fn mcp_account(address: &Address) -> String {
-    format!("mcp {address}")
 }
 
 /// The user's token for the MCP server at this address, or `None` if there is none. Only the
