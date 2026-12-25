@@ -245,40 +245,53 @@ pub(crate) fn unfolding(content: Option<El>) -> El {
         .children(content.map(|content| content.key("unfolded")))
 }
 
-/// A column that comes and goes at one side of the window. It takes its width at once, so that
-/// the page beside it is laid out once, and only the sheet in it moves: it slides in over the free
-/// room, and out over the page.
+/// Where in the window a panel is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Edge {
+    Left,
+    Right,
+    Bottom,
+}
+
+/// A column that comes and goes at one side of the window, or a sheet at its bottom. It takes its
+/// size at once, so that the page beside it is laid out once, and only the sheet in it moves: it
+/// slides in over the free room, and out over the page.
 ///
-/// `content` is the panel there by its id. Another one takes its place at once, and comes the
-/// last `from` points from that side.
+/// `size` is its width, at the bottom its height. `content` is the panel there by its id. Another
+/// one takes its place at once, and comes the last few points from that side.
 pub(crate) fn panel(
     key: &'static str,
-    width: f32,
-    from: f32,
+    size: f32,
+    at: Edge,
     ground: rune::Color,
     content: Option<(&'static str, El)>,
 ) -> El {
     let shown = content.is_some();
-    let leading = from < 0.0;
+    let below = at == Edge::Bottom;
+    // Which way it goes out of the window.
+    let (x, y) = match at {
+        Edge::Left => (-1.0, 0.0),
+        Edge::Right => (1.0, 0.0),
+        Edge::Bottom => (0.0, 1.0),
+    };
+    let sized = move |part: El| if below { part.h(size) } else { part.w(size) };
+    let outermost = |part: El| match at {
+        Edge::Left => part.pin(Some(0.0), Some(0.0), None, Some(0.0)),
+        Edge::Right => part.pin(None, Some(0.0), Some(0.0), Some(0.0)),
+        Edge::Bottom => part.pin(Some(0.0), None, Some(0.0), Some(0.0)),
+    };
     let sheet = content.map(|(id, content)| {
-        let comes = Transition::offset(from, 0.0).combined(Transition::opacity());
-        let content = content
-            .w(width)
+        let comes = Transition::offset(x * theme::PANEL_FROM, y * theme::PANEL_FROM)
+            .combined(Transition::opacity());
+        let content = sized(content)
             .key(id)
             .transition(comes)
             .transition_motion(theme::SWAP.enter, Spring::NONE);
-        let sheet = if leading {
-            col().pin(Some(0.0), Some(0.0), None, Some(0.0))
-        } else {
-            col().pin(None, Some(0.0), Some(0.0), Some(0.0))
-        };
-        let way = if leading { -width } else { width };
-        sheet
+        sized(outermost(col()))
             .key("sheet")
-            .w(width)
             .fill(ground)
             // rune fades what leaves. This one is to stay opaque until it is out.
-            .transition(Transition::offset(way, 0.0).fade_last(0.001))
+            .transition(Transition::offset(x * size, y * size).fade_last(0.001))
             .transition_motion(theme::PANEL_IN, theme::PANEL_OUT)
             .child(
                 col()
@@ -289,21 +302,20 @@ pub(crate) fn panel(
                     .child(content),
             )
     });
-    // It stays at the outer edge of the window while the column has no width.
-    let edge = if leading {
-        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+    // It stays at the outer edge of the window while the column has no size.
+    let edge = outermost(el());
+    let edge = if below { edge.h(0.0) } else { edge.w(0.0) };
+    let size = if shown { size } else { 0.0 };
+    let column = col().key(key).min_h(0.0).frame_motion(Anim::INSTANT);
+    let column = if below {
+        column.w_full().h(size)
     } else {
-        el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+        column.h_full().w(size)
     };
-    col()
-        .key(key)
-        .h_full()
-        .min_h(0.0)
-        .w(if shown { width } else { 0.0 })
-        .frame_motion(Anim::INSTANT)
+    column
         // The page comes after the left one in the window and would paint over its sheet.
-        .paint_order(i16::from(leading))
-        .child(edge.key("edge").w(0.0).children(sheet))
+        .paint_order(i16::from(at == Edge::Left))
+        .child(edge.key("edge").children(sheet))
 }
 
 /// An icon by itself is as strong as the words beside others, not as a title.
@@ -465,43 +477,57 @@ pub(crate) fn signed(k: &Kit, name: &str, button: El, sign: Option<&Sign>) -> El
 }
 
 /// The edge of a panel, which the pointer moves, and the arrow keys once it has the keyboard. Two
-/// clicks bring back the width from the beginning. `leading` is a panel at the left of its edge.
-/// `set` gets the width, or none for that first one, and whether the user is done.
+/// clicks bring back the size from the beginning. `at` is where its panel is. `set` gets the width,
+/// at the bottom the height, or none for that first one, and whether the user is done.
 pub(crate) fn grip<S: 'static>(
     k: &Kit,
     name: String,
-    width: f32,
+    size: f32,
     (least, most): (f32, f32),
-    leading: bool,
+    at: Edge,
     set: impl Fn(&mut S, Option<f32>, bool) + Clone + 'static,
 ) -> El {
-    let sign = if leading { 1.0 } else { -1.0 };
+    // Which way makes it larger, and the keys that move the edge back and forth.
+    let (sign, cursor, back, forth) = match at {
+        Edge::Left => (1.0, Cursor::ResizeColumn, Key::Left, Key::Right),
+        Edge::Right => (-1.0, Cursor::ResizeColumn, Key::Left, Key::Right),
+        Edge::Bottom => (-1.0, Cursor::ResizeRow, Key::Up, Key::Down),
+    };
     let (by_step, by_key) = (set.clone(), set.clone());
-    let step = move |steps: f32| Some((width + steps * theme::GRIP_STEP).clamp(least, most));
-    let edge = if leading {
-        el().pin(None, Some(0.0), Some(0.0), Some(0.0))
-    } else {
-        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+    let step = move |steps: f32| Some((size + steps * theme::GRIP_STEP).clamp(least, most));
+    let edge = match at {
+        Edge::Left => el()
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
+            .w(theme::GRIP),
+        Edge::Right => el()
+            .pin(Some(0.0), Some(0.0), None, Some(0.0))
+            .w(theme::GRIP),
+        Edge::Bottom => el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h(theme::GRIP),
     };
     edge.key("grip")
         .role("separator")
         .label(name)
-        .range_value(width.into(), least.into(), most.into())
+        .range_value(size.into(), least.into(), most.into())
         .range_step(theme::GRIP_STEP.into())
-        .w(theme::GRIP)
-        .cursor(Cursor::ResizeColumn)
+        .cursor(cursor)
         .focusable(true)
         .focus_ring(theme::RING, -theme::RING, k.fg.accent)
         .on_drag(move |state: &mut S, drag, tx| match drag.phase {
             Phase::Down => {
-                drag.data = width;
+                drag.data = size;
                 if drag.clicks == 2 {
                     set(state, None, true);
                 }
             }
             Phase::Up if drag.cancelled() => set(state, Some(drag.data), true),
-            Phase::Move | Phase::Up if drag.clicks < 2 && drag.dx != 0.0 => {
-                let to = (drag.data + sign * drag.dx).clamp(least, most);
+            Phase::Move | Phase::Up if drag.clicks < 2 => {
+                let moved = if at == Edge::Bottom { drag.dy } else { drag.dx };
+                if moved == 0.0 {
+                    return;
+                }
+                let to = (drag.data + sign * moved).clamp(least, most);
                 set(state, Some(to), drag.phase == Phase::Up);
                 // The edge stays under the pointer.
                 tx.instant();
@@ -510,10 +536,12 @@ pub(crate) fn grip<S: 'static>(
         })
         .on_step(move |state: &mut S, steps, _| by_step(state, step(steps as f32), true))
         .on_key(move |state: &mut S, key, _| {
-            let steps = match key.key {
-                Key::Left => -sign,
-                Key::Right => sign,
-                _ => return false,
+            let steps = if key.key == back {
+                -sign
+            } else if key.key == forth {
+                sign
+            } else {
+                return false;
             };
             by_key(state, step(steps), true);
             true

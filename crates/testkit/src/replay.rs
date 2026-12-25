@@ -25,6 +25,7 @@ use piecrust_core::{
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::terminal::{Screen, TerminalAsk};
 
 use crate::fixtures;
 
@@ -135,8 +136,8 @@ impl Replay {
     /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
     /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
-    /// `build` (it runs in a process of another build) or `approval` (it asks one question after
-    /// the other).
+    /// `build` (it runs in a process of another build), `approval` (it asks one question after
+    /// the other), `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -206,10 +207,25 @@ impl Replay {
                 events.extend([fixtures::jobs(), fixtures::explorers()]);
                 events
             }
+            "terminal" | "terminal-ended" => fixtures::short_session(),
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
+    }
+
+    fn shell(&self) -> Option<Screen> {
+        let mut screen = fixtures::terminal();
+        match self.name.as_str() {
+            // The card of `approval` also lies over a sheet with a shell.
+            "terminal" | "approval" => {}
+            "terminal-ended" => {
+                screen.ended = Some(0);
+                screen.cursor = None;
+            }
+            _ => return None,
+        }
+        Some(screen)
     }
 
     /// In place of `piecrust_client::connect`.
@@ -243,6 +259,8 @@ impl Replay {
             memory: fixtures::memory(),
             short_diff: self.name == "review",
             waits: self.name == "waits",
+            shell: self.shell(),
+            rows: 0,
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -269,6 +287,9 @@ struct Process {
     /// Two hunks that are both in sight.
     short_diff: bool,
     waits: bool,
+    shell: Option<Screen>,
+    /// The rows that the UI has room for.
+    rows: u16,
 }
 
 /// The UI has gone.
@@ -408,6 +429,9 @@ impl Process {
                     let found = Found::Changes(Ok(fixtures::changes(SHORT_DIFF)));
                     self.tell(Update::Found(Ask::Changes, found))?;
                 }
+                Ok(Command::Ask(Ask::Terminal(asked))) if self.shell.is_some() => {
+                    self.terminal(asked)?;
+                }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
@@ -438,6 +462,35 @@ impl Process {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
+    }
+
+    /// Nothing runs in the shell of a picture, so a look that waits for something new is never
+    /// answered.
+    fn terminal(&mut self, asked: TerminalAsk) -> Sent {
+        let Some(shell) = &mut self.shell else {
+            return Ok(());
+        };
+        match &asked {
+            TerminalAsk::Look { seen: 1.., .. } => return Ok(()),
+            TerminalAsk::Look { .. } => {}
+            TerminalAsk::Open { rows, .. } | TerminalAsk::Size { rows, .. } => self.rows = *rows,
+            TerminalAsk::Type { at, keys } => shell.typed = at + keys.len() as u64,
+            TerminalAsk::Close => {
+                shell.version += 1;
+                shell.ended = Some(0);
+                shell.cursor = None;
+            }
+        }
+        // As a shell scrolls: its last lines.
+        let mut screen = shell.clone();
+        let cut = screen.rows.len().saturating_sub(self.rows.into());
+        screen.rows.drain(..cut);
+        let cut = u16::try_from(cut).unwrap_or_default();
+        screen.cursor = screen
+            .cursor
+            .and_then(|(row, column)| Some((row.checked_sub(cut)?, column)));
+        let found = Found::Terminal(Ok(Box::new(screen)));
+        self.tell(Update::Found(Ask::Terminal(asked), found))
     }
 
     /// The third session has commits that are nowhere else, and the fourth has them uncounted.

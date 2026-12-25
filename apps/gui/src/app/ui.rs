@@ -3,7 +3,7 @@ use std::rc::Rc;
 use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
 
 use super::choices::{self, words};
-use super::panels::{Panel, Place, Side};
+use super::panels::{self, Panel, Place, Side};
 use super::{App, Dialog, Question};
 use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
@@ -20,9 +20,11 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = &kit(cx, app.choices.dark());
     cx.foreground(k.fg.neutral);
     cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
-    let (width, _) = cx.window_size();
+    let (width, height) = cx.window_size();
     let layout = &app.layout;
     layout.window.set(width);
+    layout.height.set(height);
+    layout.still.set(cx.system_reduced_motion());
     let narrow = layout.narrow();
     cx.titlebar_height(theme::BAR);
     // macOS draws the buttons of the window over the bar.
@@ -57,8 +59,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     } else {
         let side = layout.width_of(Side::Left);
         if !narrow {
-            columns.push(docked(app, k, Side::Left, inset));
+            columns.push(docked(app, k, Side::Left, inset, 0.0));
         }
+        let mut above = Vec::new();
         if let Some(over) = layout.right().filter(|_| layout.covers()) {
             icons |= layout.on(Side::Right).count() > 1;
             let place = Place {
@@ -66,20 +69,31 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 inset: first,
                 covers: true,
             };
-            columns.push(page(if narrow {
+            above.push(page(if narrow {
                 (over.view)(app, k, place)
             } else {
                 let place = Place {
                     width: place.width - gap(k),
                     ..place
                 };
-                sheet(k, (over.view)(app, k, place))
+                sheet(k, (over.view)(app, k, place), false)
             }));
         } else {
             let alone = beside.is_none();
-            columns.push(page(conversation(app, k, first, alone, &mut layers)));
-            columns.push(docked(app, k, Side::Right, S4));
+            above.push(page(conversation(app, k, first, alone, &mut layers)));
+            above.push(docked(app, k, Side::Right, S4, 0.0));
         }
+        // The sheet at the bottom lies below the conversation and what is beside it.
+        let across = width - side - if icons { theme::RAIL } else { 0.0 };
+        columns.push(
+            col()
+                .key("middle")
+                .h_full()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(row().w_full().grow(1.0).min_h(0.0).children(above))
+                .child(docked(app, k, Side::Bottom, S4, across)),
+        );
     }
     if icons {
         columns.push(rail(app, k));
@@ -115,6 +129,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .fill(window.rest)
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
+        .on_paste(|app: &mut App, pasted, _: &mut Tx| panels::paste(app, pasted))
         .child(
             col()
                 .w_full()
@@ -172,7 +187,7 @@ fn gap(k: &Kit) -> f32 {
 
 /// What lies on the ground of the window: a sheet with the frame around it, where the look has
 /// one.
-fn sheet(k: &Kit, content: El) -> El {
+fn sheet(k: &Kit, content: El, below: bool) -> El {
     if !k.crust {
         return content;
     }
@@ -182,63 +197,75 @@ fn sheet(k: &Kit, content: El) -> El {
         .min_h(0.0)
         .radius(k.radius.lg)
         .clip_rounded(k.radius.lg);
-    col().h_full().pl(S2).py(S2).child(sheet)
+    let around = if below {
+        col().w_full().grow(1.0).min_h(0.0).pb(S2)
+    } else {
+        col().h_full().pl(S2).py(S2)
+    };
+    around.child(sheet)
 }
 
 /// A side of the conversation with the panel that is open there, and the edge that resizes it.
-fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
+/// `across` is how wide the sheet at the bottom is.
+fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
     let layout = &app.layout;
     let shown = match side {
         Side::Left => layout.left(),
         Side::Right => layout.right(),
+        Side::Bottom => layout.bottom(),
     };
-    let width = layout.width_of(side);
+    // At the bottom this is a height.
+    let size = layout.width_of(side);
+    let below = side == Side::Bottom;
     let content = shown.map(|shown| {
         // The page and the column of the sessions have grounds of their own, and so has a sheet on
         // the frame. Two pages need a line.
-        let line = if side == Side::Right && !k.crust {
+        let line = if side != Side::Left && !k.crust {
             theme::HAIR
         } else {
             0.0
         };
-        let around = if side == Side::Right { gap(k) } else { 0.0 };
+        let around = if side == Side::Left { 0.0 } else { gap(k) };
         let place = Place {
-            width: width - line - around,
+            width: if below { across } else { size - line - around },
             inset,
             covers: false,
         };
-        let view = (shown.view)(app, k, place).w(place.width);
-        let view = if side == Side::Right {
-            sheet(k, view)
-        } else {
-            view
+        let view = (shown.view)(app, k, place);
+        let view = match side {
+            Side::Left => view.w(place.width),
+            Side::Right => sheet(k, view.w(place.width), false),
+            Side::Bottom => sheet(k, view, true),
         };
-        let name = format!("{} 너비", shown.name);
+        let rule = el().fill(k.stroke.muted);
+        let (content, rule, what) = if below {
+            (col().w_full(), rule.w_full().h(line), "높이")
+        } else {
+            (row().h_full(), rule.w(line).h_full(), "너비")
+        };
+        let name = format!("{} {what}", shown.name);
         let range = layout.range(shown);
-        let content = row()
-            .h_full()
-            .child(el().w(line).h_full().fill(k.stroke.muted))
-            .child(view)
-            .child(grip(
-                k,
-                name,
-                width,
-                range,
-                side == Side::Left,
-                move |app: &mut App, width, done| {
-                    app.layout.resize(shown, width);
-                    if done {
-                        app.layout.save();
-                    }
-                },
-            ));
+        let content = content.child(rule).child(view).child(grip(
+            k,
+            name,
+            size,
+            range,
+            side,
+            move |app: &mut App, size, done| {
+                app.layout.resize(shown, size);
+                if done {
+                    app.layout.save();
+                }
+            },
+        ));
         (shown.id, content)
     });
-    let (key, from, ground) = match side {
-        Side::Left => ("left", -theme::PANEL_FROM, k.bg.basement.rest),
-        Side::Right => ("right", theme::PANEL_FROM, k.around().rest),
+    let (key, ground) = match side {
+        Side::Left => ("left", k.bg.basement.rest),
+        Side::Right => ("right", k.around().rest),
+        Side::Bottom => ("bottom", k.around().rest),
     };
-    panel(key, width, from, ground, content)
+    panel(key, size, side, ground, content)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
@@ -252,6 +279,7 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
     let group = match shown.side {
         Side::Left => "chosen at the left",
         Side::Right => "chosen at the right",
+        Side::Bottom => "chosen at the bottom",
     };
     let button = choosing_button(k, shown.icon, &name, group, open)
         .press_on_return(true)
@@ -264,7 +292,7 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
     // Below, it would hide the next icon of the column.
     let button = match shown.side {
         Side::Left => button,
-        Side::Right => button.help_side(HelpSide::Left),
+        Side::Right | Side::Bottom => button.help_side(HelpSide::Left),
     };
     signed(k, shown.id, button, sign.as_ref()).key(format!("icon of {}", shown.id))
 }
@@ -288,12 +316,19 @@ fn rail(app: &App, k: &Kit) -> El {
         .fill(k.bg.basement.rest)
         .paint_order(2)
         .px((theme::RAIL - theme::BUTTON) / 2.0)
-        .pt((theme::BAR - theme::BUTTON) / 2.0)
+        .py((theme::BAR - theme::BUTTON) / 2.0)
         .gap(S1)
         .window_drag()
         .children(
             app.layout
                 .on(Side::Right)
+                .map(|panel| opener(app, k, panel)),
+        )
+        // The icon of what lies at the bottom is down there, apart from the others.
+        .child(el().grow(1.0))
+        .children(
+            app.layout
+                .on(Side::Bottom)
                 .map(|panel| opener(app, k, panel)),
         )
 }
@@ -354,6 +389,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     };
     // Elsewhere the icons have a column of their own.
     let last = app.layout.narrow().then(|| app.layout.last());
+    // With no such column in sight, the open sheet shows here how to close it.
+    let below = app.layout.bottom().filter(|_| app.layout.narrow());
     let head = bar(inset)
         .children(alone.then(|| openers(app, k)).into_iter().flatten())
         .children(alone.then(|| new.build(k)));
@@ -384,7 +421,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         // A column of icons beside it has its own space.
         .pr(if app.layout.narrow() { S2 } else { 0.0 })
         .child(more(app, k, layers))
-        .children(last.map(|last| opener(app, k, last)));
+        .children(last.map(|last| opener(app, k, last)))
+        .children(below.map(|panel| opener(app, k, panel)));
     let around = chat::Around {
         head,
         narrow: app.layout.narrow(),
@@ -653,7 +691,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
         (caps.collect::<Vec<String>>(), does)
     });
     let mut rows = fixed.to_vec();
-    let panels = [Side::Left, Side::Right].into_iter();
+    let panels = [Side::Left, Side::Right, Side::Bottom].into_iter();
     let panels = panels.flat_map(|side| app.layout.on(side));
     let own = [
         ("new", "새 세션"),

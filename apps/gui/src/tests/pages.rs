@@ -1241,7 +1241,7 @@ pub(super) fn contrast(a: Color, b: Color) -> f32 {
 }
 
 /// What is seen of the conversation and of the composer: each text and where it is.
-fn conversation(ui: &Ui) -> Vec<(String, [i32; 4])> {
+pub(super) fn conversation(ui: &Ui) -> Vec<(String, [i32; 4])> {
     let elements = ui.window.elements();
     let by_key = |key: &str| {
         let found = elements
@@ -1321,7 +1321,7 @@ fn below(ui: &Ui) -> Vec<(String, [i32; 4], i32, bool)> {
 
 /// The left edges of the sheets of both sides, also of one that is leaving, and how opaque each
 /// is in hundredths.
-fn sheets(ui: &Ui) -> Vec<(i32, i32)> {
+pub(super) fn sheets(ui: &Ui) -> Vec<(i32, i32)> {
     let elements = ui.window.elements().into_iter();
     let sheets = elements.filter(|element| element.key.as_deref() == Some("sheet"));
     sheets
