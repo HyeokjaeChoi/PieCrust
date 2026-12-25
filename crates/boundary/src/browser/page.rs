@@ -105,10 +105,8 @@ pub(super) fn elements(tree: &Value, text: &mut String) {
         .filter_map(|node| Some((named(node)?, node)))
         .collect();
     let first = nodes.and_then(|nodes| named(nodes.first()?));
-    let mut next: Vec<(String, Rc<Said>)> = first
-        .into_iter()
-        .map(|id| (id, Rc::default()))
-        .collect();
+    let mut next: Vec<(String, Rc<Said>)> =
+        first.into_iter().map(|id| (id, Rc::default())).collect();
     while let Some((id, around)) = next.pop() {
         // Each once, also if they are said to be in each other.
         let Some(node) = all.remove(&id) else {

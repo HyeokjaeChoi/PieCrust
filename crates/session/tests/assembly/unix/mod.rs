@@ -10,6 +10,7 @@ mod cp09;
 mod cp11;
 mod cp15;
 mod cp16;
+mod cp24;
 mod cp25;
 mod files;
 mod fixture;
@@ -88,6 +89,9 @@ tests! {
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
+    cp24:
+        cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays
+        cp24_browser_outlives_a_killed_session_process;
     cp25:
         cp25_server_in_a_session_is_not_found_or_outlives_it
         cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another
@@ -256,6 +260,9 @@ fn run(arguments: &[&str]) -> Tried {
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
     }
+    if let [cp24::SESSION_PROCESS, root] = *arguments {
+        return cp24::be_the_session_process(root.as_ref());
+    }
     if let [git::DOOMED, root, script] = *arguments {
         return git::be_doomed(root.as_ref(), script);
     }
@@ -266,8 +273,17 @@ fn run(arguments: &[&str]) -> Tried {
         return Ok(());
     }
     let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
+    // As `cargo test` does it: for a machine that lacks what a test needs.
+    let skipped = |name: &str| {
+        let mut pairs = arguments.windows(2);
+        pairs.any(|pair| matches!(pair, ["--skip", part] if name.contains(part)))
+    };
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
+        if skipped(name) {
+            writeln!(io::stdout(), "test {name} ... skipped").map_err(fixture::said)?;
+            continue;
+        }
         let done = test();
         // A log that names no test is no evidence that one has run.
         let word = if done.is_ok() { "ok" } else { "FAILED" };

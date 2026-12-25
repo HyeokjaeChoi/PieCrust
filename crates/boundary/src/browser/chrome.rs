@@ -172,8 +172,8 @@ impl Chrome {
             "filter": [{ "type": "page" }],
         });
         self.browser("Target.setAutoAttach", new_tabs).await?;
+        // Without `disposeOnDetach`: with it, 159 runs on for ever when its pipes close.
         let context = json!({
-            "disposeOnDetach": true,
             "proxyServer": self.pages.address(), "proxyBypassList": "<-loopback>",
         });
         let made = self.browser("Target.createBrowserContext", context).await?;

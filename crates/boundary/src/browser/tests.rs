@@ -697,7 +697,8 @@ async fn cp24_chrome_outlives_its_session() {
         let of_this = |line: &&str| line.contains(profile.to_str().unwrap());
         list.lines().filter(of_this).count()
     };
-    for (path, over) in [("/", false), ("/hangs", true)] {
+    // By itself it has gone in less than a second, and it is killed after three.
+    for (path, over, most) in [("/", false, 3), ("/hangs", true, 10)] {
         world.show(path).await;
         assert!(processes() > 0);
         let mode = fs::metadata(&profile).unwrap().permissions().mode();
@@ -709,7 +710,7 @@ async fn cp24_chrome_outlives_its_session() {
             false => world.maker.seat.clear().unwrap(),
         }
         let took = begun.elapsed();
-        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert!(took < Duration::from_secs(most), "{path}: {took:?}");
         assert_eq!((processes(), profile.exists()), (0, false), "{path}");
     }
     // The session is over, and nothing starts any more.
