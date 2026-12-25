@@ -177,6 +177,8 @@ fn cp16_model_or_cost_cannot_be_seen_or_chosen() {
         .usage
         .clone()
         .unwrap();
+    assert!(screen.starts_with("모델 "), "{screen}");
+    assert!(!screen.contains('$'), "{screen}");
     for shown in used.lines() {
         assert!(screen.contains(&shown), "{shown}:\n{screen}");
     }

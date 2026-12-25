@@ -40,6 +40,20 @@ impl FakeVoice {
         Self(folder)
     }
 
+    /// Keeps `say` alive until stopped, so tests of stopping reading never race with fast frames.
+    #[expect(
+        clippy::expect_used,
+        reason = "a fake that cannot be made fails the test"
+    )]
+    pub fn hold_reading(&self) {
+        let path = self.0.join("say");
+        let body = format!(
+            "#!/bin/sh\n/bin/cat >>'{}'; exec /bin/sleep 30\n",
+            self.0.join("said").display()
+        );
+        fs::write(&path, body).expect("a script");
+    }
+
     pub fn dictation(&self) -> Dictation {
         let engine = Engine::Whisper {
             recorder: self.0.join("recorder"),

@@ -847,6 +847,7 @@ dependencies = [
  "piecrust-proxy",
  "piecrust-sandbox",
  "piecrust-testkit",
+ "ring",
  "secrecy",
  "security-framework",
  "serde",

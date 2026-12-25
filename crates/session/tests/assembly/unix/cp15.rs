@@ -96,6 +96,7 @@ pub(crate) fn cp15_environment_differs_from_the_session_or_names_a_secret() -> T
     let same_as_before = Environment {
         approved: Vec::new(),
         models: Vec::new(),
+        instead: Vec::new(),
         ..second.clone()
     };
     same("the rest", &same_as_before, &first)?;

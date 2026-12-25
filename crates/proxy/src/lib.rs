@@ -4,6 +4,8 @@
 //! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
 //!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
 //!   LLM API as a new request with the real key, and the answer is passed on as it arrives.
+//!   What the answer costs is counted on the way ([`Spending`]), and a request that may cost more
+//!   than the user allows is not sent.
 //! - **`CONNECT`**: a tunnel to port 443 of a host that the policy opens. The name is
 //!   resolved here, every address must be public, and the connection goes to an address
 //!   that was checked. A host that nobody has decided about is a [`Question`] first. The LLM host is never tunnelled. A tunnel carries TLS and nothing
@@ -17,7 +19,13 @@
 //!   `piecrust_policy::host_command` understands is a [`Question`]. Nothing runs here: the owner
 //!   finds the program, asks, runs it and tells the [`Requester`].
 //!
-//! Every request needs the session token and must be free of `Origin`. A request to
+//! Beside them is the table of the servers in the sandbox (`serve.rs`): `GET /serve/<port>`
+//! enters one, and requests to this proxy for `http://localhost:<port>` or with
+//! `CONNECT localhost:<port>` lead to it. [`Servers::offer`] shows one to the user's own browser,
+//! on a listener of its own.
+//!
+//! Every request needs the session token and must be free of `Origin`, but for those to a server
+//! in the sandbox, which may care about it. A request to
 //! any route but `CONNECT` must name this listener in `Host`. Code in the sandbox knows the token; the
 //! token keeps out everything else on this machine. The real key never leaves this
 //! process except inside TLS to the LLM API, and the git token except inside TLS to GitHub.
@@ -65,16 +73,20 @@
 //! # -> std::io::Result<()> {
 //! use std::sync::{Arc, Mutex};
 //!
-//! use piecrust_proxy::{Config, Outside, Proxy};
+//! use piecrust_policy::cost::Ledger;
+//! use piecrust_proxy::{Config, Outside, Proxy, Spending};
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
+//! // Every change of what the session has cost is written down before a request is sent.
+//! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
+//!     spending,
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -121,6 +133,8 @@ mod git;
 mod host_command;
 mod llm;
 mod outside;
+mod serve;
+mod spending;
 #[cfg(test)]
 #[expect(clippy::indexing_slicing, reason = "a test may panic")]
 mod tests;
@@ -162,6 +176,8 @@ pub use crate::llm::Models;
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+pub use crate::serve::{Server, Servers};
+pub use crate::spending::{Account, Keep, News, Spending};
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
@@ -186,6 +202,8 @@ pub struct Config {
     /// Where the proxy asks. Once the other end is dropped, everything that would be asked
     /// about is refused.
     pub questions: mpsc::Sender<Question>,
+    /// What the user pays for, and what that has cost.
+    pub spending: Spending,
     pub outside: Outside,
 }
 
@@ -207,6 +225,7 @@ pub struct Proxy {
     git_config: SecretString,
     stalled: watch::Receiver<bool>,
     models: llm::Models,
+    offers: Arc<serve::Offers>,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
     _accepting: JoinSet<()>,
@@ -242,6 +261,16 @@ struct Limits {
     question_pause: Duration,
     /// Host commands at once, waiting and running.
     commands: usize,
+    /// Ports of servers in the sandbox, connections that wait for a client of one port, and
+    /// clients with a server, wherever they come from. Servers wait and clients come from the
+    /// sandbox too, so none of them shares a place with the tunnels or the LLM API.
+    served: usize,
+    waiting: usize,
+    joined: usize,
+    /// How long a port without a waiting connection is kept for the server that had it.
+    kept: Duration,
+    /// Connections to all offered servers together that have not named one yet.
+    strangers: usize,
     /// From one sign of life to the next while a host command waits or runs.
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
@@ -264,7 +293,9 @@ impl Limits {
     /// A connection takes one descriptor, and one more to the outside once it has a place:
     /// 128 + 2 * (128 + 32 + 16) = 480. A push has its pack too, and its connection to GitHub
     /// may outlive its client: 2 * 2 more. A host command has its connection and three for the
-    /// program: 8 * 4 more. macOS gives a process 256 for everything, so its
+    /// program: 8 * 4 more. Servers in the sandbox wait with 32 * 8, their clients have two each,
+    /// 2 * 128, and an offered one has three for its listener: 32 * 3, and 32 strangers. That is
+    /// 1,156 in all. macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
     const PRODUCT: Self = Self {
@@ -280,6 +311,11 @@ impl Limits {
         push_time: Duration::from_secs(600),
         question_pause: Duration::from_secs(5),
         commands: 8,
+        served: 32,
+        waiting: 8,
+        joined: 128,
+        kept: Duration::from_secs(1),
+        strangers: 32,
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
         bodies_kib: 64 << 10,
@@ -310,12 +346,17 @@ struct Shared {
     git: Arc<Semaphore>,
     pushes: Arc<Semaphore>,
     commands: Arc<Semaphore>,
+    table: Arc<serve::Table>,
+    waiting: Arc<Semaphore>,
+    joined: Arc<Semaphore>,
+    strangers: Arc<Semaphore>,
     /// When the next push or host command may be asked about.
     next_question: Mutex<Instant>,
     /// What GitHub listed in this session.
     advertised: Mutex<Advertised>,
     packs: PathBuf,
     questions: mpsc::Sender<Question>,
+    spending: Spending,
 }
 
 /// What a connection holds while its one request is answered.
@@ -324,8 +365,23 @@ struct Connection {
     place: OwnedSemaphorePermit,
     /// Whether it has shown the token.
     known: bool,
-    /// What it carries once it has its answer.
-    tunnel: Option<Tunnel>,
+    /// What it is for once it has its answer.
+    next: Option<Next>,
+}
+
+enum Next {
+    Tunnel(Tunnel),
+    Wait(serve::Waiting),
+    Join(serve::Joined),
+}
+
+/// Which listener a connection has come to.
+#[derive(Clone)]
+enum Door {
+    /// The session's, the only one that the sandbox reaches.
+    Session,
+    /// One for the user's own browser, with one server behind it.
+    Offered(Arc<serve::Offered>),
 }
 
 /// An answer to the client: made here, the LLM API's passed on, or git's.
@@ -343,23 +399,11 @@ impl Proxy {
         if HeaderValue::from_str(config.llm_key.expose_secret()).is_err() {
             return Err(unfit("the LLM key is not a header value"));
         }
-        let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
-        let incoming = listener.try_clone()?;
-        // On Windows a copy does not take this over, and would block the whole thread.
-        incoming.set_nonblocking(true)?;
-        let incoming = TcpListener::from_std(incoming)?;
-        let spare = listener.try_clone()?;
-
-        let provider = provider();
-        let mut random = [0u8; 32];
-        let filled = provider.secure_random.fill(&mut random);
-        filled.map_err(|_| io::Error::other("the system gave no random bytes"))?;
-        let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let (listeners, port) = listen()?;
+        let token = random::<32>()?;
 
         let tls =
-            ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions();
+            ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions();
         let mut tls = tls
             .map_err(io::Error::other)?
             .with_root_certificates(config.outside.roots()?)
@@ -389,21 +433,28 @@ impl Proxy {
             git: Arc::new(Semaphore::new(limits.git)),
             pushes: Arc::new(Semaphore::new(limits.pushes)),
             commands: Arc::new(Semaphore::new(limits.commands)),
+            table: Arc::new(serve::Table::new(limits)),
+            waiting: Arc::new(Semaphore::new(limits.served * limits.waiting)),
+            joined: Arc::new(Semaphore::new(limits.joined)),
+            strangers: Arc::new(Semaphore::new(limits.strangers)),
             next_question: Mutex::new(Instant::now()),
             advertised: Mutex::default(),
             packs: config.packs,
             questions: config.questions,
+            spending: config.spending,
         });
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
-        accepting.spawn(accept(listener, incoming, spare, tell, shared));
+        let offers = Arc::new(serve::Offers::new(Arc::clone(&shared), tell.clone()));
+        accepting.spawn(accept(listeners, tell, shared, Door::Session));
         Ok(Self {
             port,
             token: token.into(),
             git_config,
             stalled,
             models,
+            offers,
             _accepting: accepting,
         })
     }
@@ -436,6 +487,11 @@ impl Proxy {
         self.models.clone()
     }
 
+    /// The servers in the sandbox.
+    pub fn servers(&self) -> Servers {
+        Servers::new(&self.offers)
+    }
+
     /// The base URL of the LLM API as pi must see it.
     pub fn llm_base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
@@ -459,16 +515,42 @@ impl Proxy {
     }
 }
 
+/// A listener and two copies of it.
+type Listeners = (net::TcpListener, TcpListener, net::TcpListener);
+
+/// Listens on a loopback port that the system picks.
+fn listen() -> io::Result<(Listeners, u16)> {
+    let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let incoming = listener.try_clone()?;
+    // On Windows a copy does not take this over, and would block the whole thread.
+    incoming.set_nonblocking(true)?;
+    let incoming = TcpListener::from_std(incoming)?;
+    let spare = listener.try_clone()?;
+    Ok(((listener, incoming, spare), port))
+}
+
+/// This many bytes that nobody can guess, in hexadecimal.
+fn random<const BYTES: usize>() -> io::Result<String> {
+    let mut random = [0u8; BYTES];
+    let filled = provider().secure_random.fill(&mut random);
+    filled.map_err(|_| io::Error::other("the system gave no random bytes"))?;
+    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 /// Accepts connections for as long as the proxy lives. Without `listener` another program
 /// could take the port, and would be sent the token. `incoming` and `spare` are copies of it.
 async fn accept(
-    listener: net::TcpListener,
-    incoming: TcpListener,
-    spare: net::TcpListener,
+    (listener, incoming, spare): Listeners,
     stalled: watch::Sender<bool>,
     shared: Arc<Shared>,
+    door: Door,
 ) {
-    let places = Arc::new(Semaphore::new(shared.limits.pending));
+    let places = match door {
+        Door::Session => Arc::new(Semaphore::new(shared.limits.pending)),
+        Door::Offered(_) => Arc::clone(&shared.strangers),
+    };
     let mut connections = JoinSet::new();
     let mut spare = Some(spare);
     loop {
@@ -487,7 +569,7 @@ async fn accept(
                 }
             }
         };
-        drop(connections.spawn(serve(shared.clone(), stream, place)));
+        drop(connections.spawn(serve(shared.clone(), stream, place, door.clone())));
     }
 }
 
@@ -536,13 +618,13 @@ async fn shortage(
 }
 
 /// One connection, one request. A second request on the same connection is never read.
-async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePermit) {
+async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePermit, door: Door) {
     let state = Mutex::new(Connection {
         place,
         known: false,
-        tunnel: None,
+        next: None,
     });
-    let service = service_fn(|request| Box::pin(answer(&shared, &state, request)));
+    let service = service_fn(|request| Box::pin(answer(&shared, &state, &door, request)));
     let mut connection = http1::Builder::new()
         .keep_alive(false)
         .max_buf_size(shared.limits.head_bytes)
@@ -560,10 +642,13 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePerm
     let Ok(state) = state.into_inner() else {
         return;
     };
-    if let Some(tunnel) = state.tunnel {
-        tunnel.carry(&shared, client, &read_buf).await;
-    } else if state.known {
-        leave(&shared.limits, client).await;
+    match state.next {
+        Some(Next::Tunnel(tunnel)) => tunnel.carry(&shared, client, &read_buf).await,
+        // It gives the place back as soon as the connection is somebody else's.
+        Some(Next::Wait(waiting)) => return waiting.carry(client, &read_buf, state.place).await,
+        Some(Next::Join(joined)) => joined.carry(client, &read_buf).await,
+        None if state.known => leave(&shared.limits, client).await,
+        None => {}
     }
     drop(state.place);
 }
@@ -582,11 +667,14 @@ async fn leave(limits: &Limits, mut client: TcpStream) {
 async fn answer(
     shared: &Arc<Shared>,
     connection: &Mutex<Connection>,
+    door: &Door,
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
-    Ok(route(shared, connection, request)
-        .await
-        .unwrap_or_else(|refused| refused))
+    let answer = match door {
+        Door::Session => route(shared, connection, request).await,
+        Door::Offered(offered) => serve::from_outside(shared, connection, request, offered).await,
+    };
+    Ok(answer.unwrap_or_else(|refused| refused))
 }
 
 async fn route(
@@ -594,6 +682,9 @@ async fn route(
     connection: &Mutex<Connection>,
     request: Request<Incoming>,
 ) -> Result<Answer, Answer> {
+    if let Some(port) = serve::target(shared, &request) {
+        return serve::from_inside(shared, connection, request, port).await;
+    }
     // A browser adds `Origin` to what a page makes it send. Nothing in the sandbox does.
     if request.headers().contains_key(ORIGIN) {
         return Err(refusal(
@@ -628,18 +719,11 @@ async fn route(
         if hosts.next().is_some() || host.is_some_and(|host| !repeats(host)) {
             return Err(other_host());
         }
-        let given = sole(request.headers(), PROXY_AUTHORIZATION.as_str());
-        if !given
-            .is_some_and(|given| same(given, shared.proxy_authorization.expose_secret().as_bytes()))
-        {
-            // curl and git send the token only after this answer asks for it.
-            let message = "PieCrust needs the session token as Proxy-Authorization";
-            return Err(refusal(StatusCode::PROXY_AUTHENTICATION_REQUIRED, message));
-        }
+        shows_proxy_token(shared, request.headers())?;
         admit(shared, connection, &shared.tunnels).await?;
         let opened = tunnel::connect(shared, &authority).await?;
         // The tunnel runs on this connection once hyper has written the answer.
-        connection.lock().map_err(|_| busy())?.tunnel = Some(opened);
+        connection.lock().map_err(|_| busy())?.next = Some(Next::Tunnel(opened));
         return Ok(Response::new(Either::Left(Full::default())));
     }
 
@@ -674,8 +758,23 @@ async fn route(
         admit(shared, connection, &shared.commands).await?;
         return host_command::ask(shared, request).await;
     }
+    if request.uri().path().starts_with(serve::PREFIX) {
+        return serve::wait(shared, connection, &request).await;
+    }
     admit(shared, connection, &shared.requests).await?;
     llm::forward(shared, request).await
+}
+
+/// Whether a request to a proxy has the session token.
+fn shows_proxy_token(shared: &Shared, headers: &HeaderMap) -> Result<(), Answer> {
+    let given = sole(headers, PROXY_AUTHORIZATION.as_str());
+    let expected = shared.proxy_authorization.expose_secret().as_bytes();
+    if given.is_some_and(|given| same(given, expected)) {
+        return Ok(());
+    }
+    // curl and git send the token only after this answer asks for it.
+    let message = "PieCrust needs the session token as Proxy-Authorization";
+    Err(refusal(StatusCode::PROXY_AUTHENTICATION_REQUIRED, message))
 }
 
 /// Moves a connection that has shown the token to one of `places`.
@@ -763,6 +862,7 @@ fn refusal(status: StatusCode, message: &str) -> Answer {
         StatusCode::FORBIDDEN => "permission_error",
         StatusCode::NOT_FOUND => "not_found_error",
         StatusCode::PAYLOAD_TOO_LARGE => "request_too_large",
+        StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
         _ => "api_error",
     };
     // A name from the request is in some messages. `policy::llm` cuts it down to letters,

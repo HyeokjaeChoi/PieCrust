@@ -4,12 +4,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
-use piecrust_client::jobs::{Commands, Job, NOTE, State};
-use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
+use piecrust_client::jobs::{Commands, EXPLORERS, Job, NOTE, State};
+use piecrust_core::cost::Cost;
+use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
-use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::instructions::{
+    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+};
 use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
 };
@@ -265,7 +268,55 @@ pub fn instructions() -> Instructions {
                 )),
             ),
         ],
-        left_out: Vec::new(),
+        left_out: vec![Text::new(
+            "스킬 \"big\": 파일이 64개보다 많아 주지 않았습니다",
+        )],
+        skills: vec![
+            Skill {
+                name: Text::new("release-notes"),
+                origin: Origin::User,
+                text: Text::default(),
+                others: Vec::new(),
+                hash: Text::new("1"),
+                given: true,
+                trust: Trust::On,
+            },
+            Skill {
+                name: Text::new("deploy"),
+                origin: Origin::Folder,
+                text: Text::new(
+                    "---\nname: deploy\ndescription: 이 저장소를 배포하기\n---\n\n`scripts/ship.sh`를 돌린다.\n",
+                ),
+                others: vec![
+                    Part {
+                        path: Text::new("assets/logo.png"),
+                        runs: false,
+                        size: 48_213,
+                        strange: 47_806,
+                        text: None,
+                    },
+                    Part {
+                        path: Text::new("scripts/old.sh"),
+                        runs: false,
+                        size: 24,
+                        strange: 1,
+                        text: Some(Text::new("# caf\\xe9\nexec ./ship.sh\n")),
+                    },
+                    Part {
+                        path: Text::new("scripts/ship.sh"),
+                        runs: true,
+                        size: 58,
+                        strange: 0,
+                        text: Some(Text::new(
+                            "#!/bin/sh\nset -eu\ncargo build --release\nscp target/release/x host:\n",
+                        )),
+                    },
+                ],
+                hash: Text::new("2"),
+                given: false,
+                trust: Trust::Off,
+            },
+        ],
     }
 }
 
@@ -527,6 +578,33 @@ pub fn jobs() -> Event {
     })
 }
 
+/// The explorers, as the extension reports them: one that reads, one that has answered and one at
+/// its limit, on a machine without ripgrep.
+pub fn explorers() -> Event {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let since = |ago: u64| now.saturating_sub(ago);
+    let note = format!(
+        r#"{{"missing":["rg"],"explorers":[
+        {{"id":3,"model":"anthropic/claude-haiku-4-5","command":"parser의 오류를 사용자에게 보여 주는 곳을 모두 찾아 줘","state":"Running","since":{},"until":null,
+        "output":["find **/*.rs","read crates/parser/src/error.rs"]}},
+        {{"id":2,"model":"anthropic/claude-haiku-4-5","command":"시험 이름 규칙이 어디에 적혀 있는지 찾아 줘","state":"Done","since":{},"until":{},
+        "output":["read CONTRIBUTING.md","CONTRIBUTING.md:12에 있습니다. 이름은 issue_번호_로 시작합니다.","2 turns · 4810 tokens · $0.0032"]}},
+        {{"id":1,"model":"anthropic/claude-sonnet-4-5","command":"모든 TODO를 모아 줘","state":"Limit","since":{},"until":{},
+        "output":["read src/lib.rs","지금까지 7개를 찾았습니다.","40 turns · 182300 tokens · $0.6120"]}}
+        ]}}"#,
+        since(42),
+        since(230),
+        since(188),
+        since(1400),
+        since(800),
+    );
+    Event::Reported(Report::Note {
+        key: EXPLORERS.to_owned(),
+        text: Some(note),
+    })
+}
+
 /// The host commands of the same session.
 pub fn commands() -> Commands {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -571,9 +649,10 @@ pub fn status() -> Vec<Event> {
         id: Text::new(id),
         name: Text::new(name),
     };
-    let command = |name: &str, about: &str| Command {
+    let command = |name: &str, about: &str, origin| Command {
         name: Text::new(name),
         about: Text::new(about),
+        origin,
     };
     let models = vec![
         model("claude-haiku-4-5", "Claude Haiku 4.5"),
@@ -592,15 +671,27 @@ pub fn status() -> Vec<Event> {
             output: 9_800,
             cache_read: 312_000,
             cache_write: 46_900,
-            cost: 412_300,
             context: Some(Context {
                 tokens: Some(48_200),
                 window: 200_000,
             }),
         }),
         Report::Commands(vec![
-            command("review", "고친 내용을 살펴보기"),
-            command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
+            command(
+                "fix-tests",
+                "실패하는 테스트 고치기",
+                CommandOrigin::MyCommand,
+            ),
+            command(
+                "skill:release-notes",
+                "바뀐 점을 릴리스 노트로 정리하기",
+                CommandOrigin::MySkill,
+            ),
+            command(
+                "skill:deploy",
+                "이 저장소를 배포하기",
+                CommandOrigin::FolderSkill,
+            ),
         ]),
     ];
     let notes = mcp_notes().map(|(key, text)| Report::Note {
@@ -612,6 +703,21 @@ pub fn status() -> Vec<Event> {
         .chain(notes)
         .map(Event::Reported)
         .collect()
+}
+
+/// What a session has cost with a limit, a fast model and another model that has answered.
+pub fn costs() -> Cost {
+    let texts = |ids: &[&str]| ids.iter().map(|id| Text::new(id)).collect();
+    Cost {
+        limit: Some(5_000_000),
+        spent: 1_234_567,
+        held: 420_000,
+        guessed: 1,
+        fast: texts(&["claude-opus-5-5"]),
+        fallbacks: texts(&["claude-opus-5"]),
+        last: Some((Text::new("claude-fable-5-2"), Text::new("claude-opus-5"))),
+        ..Cost::default()
+    }
 }
 
 /// What a session may do with a policy that opens something of every kind.
@@ -630,6 +736,7 @@ pub fn environment() -> Environment {
             .map(|(name, version)| (Text::new(name), Text::new(version)))
             .to_vec(),
         models: texts(&["claude-sonnet-5-5"]),
+        instead: Vec::new(),
     }
 }
 

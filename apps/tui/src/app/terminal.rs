@@ -26,7 +26,7 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Desk, Link, Notice, Open, SettingsFile, State, Update};
+use piecrust_client::{Desk, Link, Notice, Open, SettingsFile, State, Update, open_address};
 use ratatui::backend::CrosstermBackend;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 
@@ -185,6 +185,12 @@ pub(crate) fn drive(
                 }
                 Message::Stop(code) => status = Some(code),
             }
+        }
+        // Here and nowhere else.
+        if let Some(address) = app.take_to_open()
+            && let Err(why) = open_address(&address)
+        {
+            app.could_not_open(&why);
         }
         if writing || !app.needs_frame() || status.is_some() || app.is_done() {
             continue;

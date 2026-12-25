@@ -56,6 +56,8 @@ pub(crate) enum Reply {
     Run(&'static Entry),
     /// Text for the clipboard.
     Copy(String),
+    /// An address for the user's own browser. **Only a key of the user may lead here.**
+    Open(String),
     /// Something to say to the user until the next key.
     Say(&'static str),
     /// Puts the words for a file into the message that is being written, and goes there.
@@ -78,6 +80,8 @@ pub(crate) enum Reply {
     Stop,
     /// Ends one job inside. What is written in the input stays there.
     StopJob(u32),
+    /// The same for an explorer.
+    StopExplorer(u32),
     Change(Change),
     /// Looks at the machine again.
     Diagnose,

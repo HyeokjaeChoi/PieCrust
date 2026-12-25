@@ -17,8 +17,9 @@ use std::process::{Command as Program, Output, Stdio};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::{fs, thread};
 
+use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_proxy::{Config, Fake, Proxy};
+use piecrust_proxy::{Config, Fake, Proxy, Spending};
 use piecrust_testkit::{FakeGitHub, Fate, GitRequest, Place, SERVER};
 use secrecy::ExposeSecret;
 use tokio::task::JoinHandle;
@@ -212,6 +213,7 @@ async fn start(
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,
+        spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
         outside: outside.into(),
     };
     let proxy = Proxy::start(config).await.unwrap();

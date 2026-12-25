@@ -250,6 +250,35 @@ fn issue_73_a_recording_that_a_dead_ui_left_goes_with_the_next_one() {
     assert!(elsewhere.join("kept").is_file(), "through a link");
 }
 
+#[test]
+fn issue_73_only_folders_that_a_recording_made_are_swept() {
+    let folder = Folder::new("others");
+    let made = folder.0.join("made");
+    // A user may keep the model for whisper here.
+    let others = [
+        "voice-models",
+        "voice-",
+        "voice-1-",
+        "voice-1-2-3",
+        "voice-1-2x",
+    ];
+    for name in others.into_iter().chain(["voice-999999-0"]) {
+        fs::create_dir_all(made.join(name)).expect("a folder");
+        fs::write(made.join(name).join("ggml.bin"), "kept").expect("a file");
+    }
+    let mut dictation = folder.dictation(RECORDS, "");
+    listening(&mut dictation);
+    until("the dead one gone", || {
+        (!made.join("voice-999999-0").exists()).then_some(())
+    });
+    dictation.cancel();
+    drop(dictation);
+    for name in others {
+        let kept = fs::read_to_string(made.join(name).join("ggml.bin"));
+        assert_eq!(kept.ok().as_deref(), Some("kept"), "{name}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod helper_app {
     use std::io::{BufRead, BufReader, Read, Write};

@@ -16,7 +16,7 @@ use piecrust_client::attach::{Picked, pick};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open,
+    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Servers,
     SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, bound, rebind,
     review::Review,
 };
@@ -114,6 +114,12 @@ pub(crate) struct App {
     changed: bool,
     /// For the clipboard, with the next frame.
     copied: Option<String>,
+    /// Of the open session.
+    servers: Servers,
+    /// The port that the user said yes to, until the answer comes.
+    offering: Option<u16>,
+    /// For the user's own browser. The loop opens it: the app alone opens nothing.
+    to_open: Option<String>,
     done: bool,
 }
 
@@ -150,6 +156,9 @@ impl App {
             repaint: false,
             changed: true,
             copied: None,
+            servers: Servers::default(),
+            offering: None,
+            to_open: None,
             done: false,
         };
         if app.link() == State::Choosing {
@@ -245,9 +254,8 @@ impl App {
 
     /// What the status line shows of the session.
     fn status_words(&self) -> String {
-        let status = self.session.status();
         let parts = self.settings.status.iter();
-        let words: Vec<String> = parts.filter_map(|part| part.of(status)).collect();
+        let words: Vec<String> = parts.filter_map(|part| part.of(&self.session)).collect();
         words.join(" · ")
     }
 
@@ -336,6 +344,26 @@ impl App {
 
     pub(crate) fn take_copied(&mut self) -> Option<String> {
         self.copied.take()
+    }
+
+    pub(crate) fn take_to_open(&mut self) -> Option<String> {
+        self.to_open.take()
+    }
+
+    pub(crate) fn could_not_open(&mut self, why: &str) {
+        self.tell(Told::Problem(Text::new(why)));
+    }
+
+    /// Nothing that was asked for opens any more.
+    fn forget_offer(&mut self) {
+        (self.offering, self.to_open) = (None, None);
+    }
+
+    fn show_servers(&mut self) {
+        if let (Page::Over, Some((_, over))) = (self.page, &mut self.over) {
+            over.servers(&self.servers);
+            self.changed = true;
+        }
     }
 
     pub(crate) fn take_repaint(&mut self) -> bool {
@@ -444,6 +472,13 @@ impl App {
 
     pub(crate) fn update(&mut self, update: Update) {
         self.desk.take(&update);
+        let hint = self.servers.hint();
+        self.servers.take(&update);
+        let exited = matches!(update, Update::Event(Event::HarnessExited));
+        let servers = exited || matches!(update, Update::Servers(_)) || hint != self.servers.hint();
+        if exited {
+            self.forget_offer();
+        }
         self.approval.leave(self.desk.is_opening());
         match update {
             Update::Attached {
@@ -467,19 +502,29 @@ impl App {
                 }
             }
             Update::Found(ask, found) => {
+                // Only the answer to the user's own yes opens anything.
+                if let Found::Offered(port, offered) = &found
+                    && self.offering.take_if(|asked| asked == port).is_some()
+                    && let Ok(address) = offered
+                {
+                    self.to_open = Some(address.clone());
+                }
                 self.found(found);
                 // The workspace is another one now.
                 if matches!(ask, Asked::Review(Review::Discard(_) | Review::Undo(_))) {
                     self.look_for(Asked::Changes);
                 }
             }
+            // `servers` has them.
+            Update::Servers(_) => {}
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
                 if matches!(event, Event::RunSettled | Event::Announced(_)) {
                     self.look();
                 }
-                let reported = matches!(event, Event::Reported(_));
+                // What an open page may show, beside the conversation.
+                let reported = matches!(event, Event::Reported(_) | Event::Costs(_));
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
@@ -565,6 +610,9 @@ impl App {
                 self.tell(Told::Problem(problem));
             }
         }
+        if servers {
+            self.show_servers();
+        }
         self.read_aloud();
     }
 
@@ -581,6 +629,8 @@ impl App {
         self.busy_since = None;
         self.looks_around = false;
         self.watch = Watch::default();
+        self.forget_offer();
+        self.show_servers();
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
@@ -944,7 +994,9 @@ impl App {
                     self.kept = Some(last);
                 }
                 let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
-                self.over = Some((entry, kept.map_or_else(overlay, |(_, over)| over)));
+                let mut over = kept.map_or_else(overlay, |(_, over)| over);
+                over.servers(&self.servers);
+                self.over = Some((entry, over));
                 self.page = Page::Over;
                 let now = self.now;
                 if let Some((_, over)) = &mut self.over {
@@ -1058,6 +1110,9 @@ impl App {
                 self.sent(sent);
             }
             Reply::Send(Command::Ask(ask)) => {
+                if let Asked::Offer(port) = ask {
+                    self.offering = Some(port);
+                }
                 self.look_for(ask);
                 self.changed = true;
             }
@@ -1118,6 +1173,10 @@ impl App {
                 self.changed = true;
             }
             Reply::Attach(path) => self.attach(&path),
+            Reply::Open(address) => {
+                self.to_open = Some(address);
+                self.changed = true;
+            }
             Reply::Mention(file) => {
                 self.page = Page::Chat;
                 self.chat.mention(&file);
@@ -1165,6 +1224,9 @@ impl App {
             // Not as `Send`, which empties the input after a prompt.
             Reply::StopJob(id) => {
                 self.send(Command::Submit(jobs::stop(id)));
+            }
+            Reply::StopExplorer(id) => {
+                self.send(Command::Submit(jobs::stop_explorer(id)));
             }
         }
     }
@@ -1407,9 +1469,22 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                // Unless the page has a use for Esc just now.
-                if !hints.iter().any(|hint| hint.label == keys::ESCAPE.label) {
+                // A page may use it for something else first.
+                if !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
                     hints.push(keys::ESCAPE.to("돌아가기"));
+                }
+                // The way back always shows: where not all fit, others go, from the end.
+                let columns = |hint: &keys::Key| {
+                    let hint = hint.now();
+                    width(hint.label) + 1 + width(hint.meaning) + usize::from(theme::HINT_GAP)
+                };
+                let room = usize::from(area.width + theme::HINT_GAP);
+                while hints.iter().map(columns).sum::<usize>() > room {
+                    let other = |hint: &keys::Key| hint.label != keys::ESCAPE.label;
+                    let Some(last) = hints.iter().rposition(other) else {
+                        break;
+                    };
+                    hints.remove(last);
                 }
                 hints
             }

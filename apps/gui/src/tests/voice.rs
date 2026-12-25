@@ -122,8 +122,24 @@ fn issue_73_gui_enter_right_after_the_words_sends_nothing() {
     ui.press(Key::Enter);
     ui.until("the words", |ui| ui.window.state.draft().contains("rm"));
     // Nobody has read them yet.
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
     ui.press(Key::Enter);
     ui.chord(Key::Enter, COMMAND);
+    ui.chord(
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..COMMAND
+        },
+    );
+    assert_eq!(ui.sent(), []);
+    // A break of the line is no send.
+    assert!(!ui.window.state.draft().contains('\n'));
+    ui.chord(Key::Enter, shift);
+    assert!(ui.window.state.draft().contains('\n'));
     assert_eq!(ui.sent(), []);
     ui.pass(Duration::from_millis(1100));
     ui.press(Key::Enter);
@@ -293,6 +309,7 @@ fn issue_107_gui_words_that_no_press_ended_are_not_sent() {
 #[test]
 fn issue_107_gui_escape_stops_the_reading_before_it_stops_the_run() {
     let voice = FakeVoice::new("gui-read", "");
+    voice.hold_reading();
     let mut ui = Ui::new(USUAL);
     ui.window.state.listens(Some(voice.dictation()));
     ui.converse();

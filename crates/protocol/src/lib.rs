@@ -65,6 +65,7 @@ pub mod mcp;
 pub mod memory;
 mod places;
 pub mod review;
+pub mod servers;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
@@ -77,7 +78,7 @@ pub use ask::{Ask, Changes, Found};
 pub use environment::{Environment, Section};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME};
-pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
+pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};
 
 /// Raise it with every change to a message.
 pub const PROTOCOL: u32 = 5;
@@ -171,6 +172,9 @@ pub enum ToUi {
         ask: Ask,
         found: Found,
     },
+    /// All servers of the sandbox, whenever something about them has changed. There is none before
+    /// the first of these.
+    Servers(Vec<servers::Server>),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
     /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by

@@ -3,6 +3,7 @@
 
 use piecrust_client::Notice;
 use piecrust_client::approval::Event as Decision;
+use piecrust_core::status::{Effort, Model, Report};
 use piecrust_testkit::replay::{Home, checks};
 
 use super::pages::{contrast, faint, ground};
@@ -155,8 +156,10 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     let home = Home::default();
     let mut ui = Ui::of(&home);
     ui.events(fixtures::status());
-    const BOTH: &str = "토큰과 비용, 컨텍스트 24%";
-    assert!(ui.names("button").iter().any(|name| name == BOTH));
+    ui.events([Event::Costs(fixtures::costs())]);
+    let buttons = ui.names("button");
+    assert!(buttons.iter().any(|name| name == "토큰, 컨텍스트 24%"));
+    assert!(!buttons.iter().any(|name| name.contains("$1.23")));
     assert!(!ui.is_dark());
     ui.choose("설정");
     ui.click("radio", "다크");
@@ -167,9 +170,16 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     ui.press(Key::Escape);
     let buttons = ui.names("button");
     let has = |start: &str| buttons.iter().any(|name| name.starts_with(start));
-    assert!(has("토큰과 비용, $0.41"), "{buttons:#?}");
+    assert!(has("비용, 약 $1.23") && !has("토큰, "), "{buttons:#?}");
     assert!(!has("모델, "), "{buttons:#?}");
     assert!(has("추론 강도, "), "{buttons:#?}");
+    // The rest of the costs is one click away, and nothing that is written is lost.
+    ui.write("아직");
+    ui.click("button", "비용, 약 $1.23");
+    assert!(ui.shows("한도 $5.00, 남은 금액 $3.35") && ui.shows("아직"));
+    ui.press(Key::Escape);
+    ui.click("textbox", "메시지");
+    ui.chord(Key::Command('a'), COMMAND);
     // Its command still opens the menu of the models.
     ui.write("/모델");
     ui.press(Key::Enter);
@@ -178,6 +188,17 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
         offered.iter().any(|name| name == "Claude Opus 5.5"),
         "{offered:?}"
     );
+    // Twice the price is no matter of taste.
+    ui.press(Key::Escape);
+    ui.events([Event::Reported(Report::Uses {
+        model: Some(Model {
+            id: Text::new("claude-opus-5-5"),
+            name: Text::new("Claude Opus 5.5"),
+        }),
+        effort: Effort::Medium,
+    })]);
+    let fast = "모델, Claude Opus 5.5 · 빠른 모드".to_owned();
+    assert!(ui.names("button").contains(&fast));
     // The next window of this user, on a light system.
     assert!(Ui::of(&home).is_dark());
 }
@@ -226,4 +247,28 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     ui.choose("설정");
     ui.click("button", "진단 열기");
     assert_eq!(ui.sent(), asks);
+}
+
+#[test]
+fn cp12_gui_keys_of_the_help_are_drawn_past_its_card() {
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.choose("도움말과 단축키");
+        let elements = ui.window.elements();
+        let card = elements.iter().find(|element| element.role == "dialog");
+        let [_, top, _, height] = card.unwrap().rect;
+        let last = elements.iter().find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace('\u{2060}', "")
+                .starts_with("작업 중에 창을 닫으면")
+        });
+        let [_, y, _, h] = last.unwrap().visible;
+        assert!(h <= 0.0 || y >= top && y + h <= top + height, "{size:?}");
+        // What is out of sight can be scrolled to.
+        assert!(
+            elements
+                .iter()
+                .any(|element| element.scroll_axes[1] && element.path.contains("shortcuts"))
+        );
+    }
 }
