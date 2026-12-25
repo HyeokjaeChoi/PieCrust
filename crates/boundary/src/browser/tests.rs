@@ -462,7 +462,8 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
 <label>Name <input value=kim></label><label>Word <input type=password value=hunter2></label>
 <input type=checkbox aria-label=Agree checked><a href=/other>Next</a><p id=late></p><p id=key></p>
 <script>
-  console.log('not wrong'); console.error('broken', 7, { a: 1 }); alert('stop'); confirm('sure?');
+  console.log('not wrong'); console.error('broken', 7, { a: 1 }); alert('stop');
+  if (confirm('sure?')) console.error('not wrong either');
   fetch('/missing'); fetch('https://not-open.example/').catch(() => {});
   new WebSocket('wss://not-open-either.example/').onerror = () => {};
     PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
@@ -519,6 +520,9 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
     }
     let picture = picture.expect("no picture");
     assert!(picture.starts_with("/9j/"), "it is no JPEG");
+    // What Chrome still says of a tab that is closed is not about this one.
+    let crash = serde_json::json!({ "sessionId": "a", "method": "Inspector.targetCrashed" });
+    assert_eq!(world.chrome.as_mut().unwrap().hear(&crash), Ok(()));
     // Another place in the same page is there at once.
     let begun = Instant::now();
     let text = world.show("/a?b=1#late").await;
