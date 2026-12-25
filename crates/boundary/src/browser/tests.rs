@@ -519,6 +519,14 @@ async fn cp24_page_is_shown_wrong_to_the_agent() {
     }
     let picture = picture.expect("no picture");
     assert!(picture.starts_with("/9j/"), "it is no JPEG");
+    // Another place in the same page is there at once.
+    let begun = Instant::now();
+    let text = world.show("/a?b=1#late").await;
+    assert!(
+        text.contains("address: http://localhost:5173/a?b=1#late\n"),
+        "{text}"
+    );
+    assert!(begun.elapsed() < chrome::PATIENCE, "it waits to load");
     let text = world.show("/other").await;
     for expected in [
         "\ntext \"other\"\n",
@@ -710,6 +718,87 @@ async fn cp24_new_window_sends_a_request() {
     }
     let seen = world.seen().concat();
     assert!(!seen.contains("/by-"), "{seen}");
+}
+
+/// Where this fails, the page has opened a program of whoever runs it. Chrome hands `mailto:` and
+/// `news:` over without a question, and asks in a window that nobody sees about the others.
+#[tokio::test]
+async fn cp24_page_starts_a_program_of_the_user() {
+    let page = "<a id=a>x</a><script>location = 'mailto:a@b.example'</script>";
+    let mut world = World::new("programs", "", &[("/", "here"), ("/away", page)]).await;
+    world.show("/").await;
+    #[cfg(target_os = "linux")]
+    let opened = handler(&beside(&world.directory.join("session")));
+    let programs = [
+        "/Mail.app/Contents/MacOS/",
+        "/System Settings.app/Contents/MacOS/",
+    ];
+    let running = || programs.map(|program| processes(Path::new(program)));
+    let before = running();
+    world.show("/away").await;
+    let chrome = world.chrome.as_mut().unwrap();
+    for to in [
+        "mailto:a@b.example",
+        "news:a.b",
+        "snews:a.b",
+        "x-apple.systempreferences:",
+        "tel:1",
+    ] {
+        for script in [
+            format!("location = '{to}'"),
+            format!("a.href = '{to}'; a.click()"),
+        ] {
+            // As if the user had clicked.
+            let how = serde_json::json!({ "expression": script, "userGesture": true });
+            chrome.tab("Runtime.evaluate", how).await.unwrap();
+            chrome.settle().await.unwrap();
+        }
+    }
+    let _while_one_starts = timeout(Duration::from_secs(3), pending::<()>()).await;
+    assert_eq!(running(), before);
+    #[cfg(target_os = "linux")]
+    assert!(!opened.exists());
+    let text = world.look().await;
+    assert!(
+        text.contains("address: http://localhost:5173/away\n"),
+        "{text}"
+    );
+}
+
+/// Gives whoever has this home a program for letters, and says which file it makes.
+#[cfg(target_os = "linux")]
+fn handler(home: &Path) -> PathBuf {
+    let opened = home.join("opened");
+    let (programs, config) = (home.join(".local/share/applications"), home.join(".config"));
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Letters\nExec=/usr/bin/touch {}\n\
+         MimeType=x-scheme-handler/mailto;\n",
+        opened.display()
+    );
+    let chosen = "[Default Applications]\nx-scheme-handler/mailto=letters.desktop\n";
+    for (directory, name, text) in [
+        (&programs, "letters.desktop", entry.as_str()),
+        (&config, "mimeapps.list", chosen),
+    ] {
+        fs::create_dir_all(directory).unwrap();
+        fs::write(directory.join(name), text).unwrap();
+    }
+    // As Chrome would do it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "sees that the program would start"
+    )]
+    let mut open = Command::new("/usr/bin/xdg-open");
+    let open = open.arg("mailto:a@b.example").env_clear();
+    open.env("HOME", home).env("PATH", "/usr/bin:/bin");
+    let _status = open.status().unwrap();
+    let until = Instant::now() + PATIENCE;
+    while !opened.exists() {
+        assert!(Instant::now() < until, "the program does not start");
+        thread::yield_now();
+    }
+    fs::remove_file(&opened).unwrap();
+    opened
 }
 
 #[tokio::test]

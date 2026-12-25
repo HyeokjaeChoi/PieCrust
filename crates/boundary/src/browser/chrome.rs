@@ -25,7 +25,7 @@ use super::seat::Seat;
 /// The first version that was measured. In others a switch may mean nothing.
 const OLDEST: u32 = 159;
 /// How long Chrome may take for an answer, and a page to load.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(super) const PATIENCE: Duration = Duration::from_secs(10);
 /// What a page does right after it has loaded is a part of it.
 const SETTLE: Duration = Duration::from_millis(300);
 /// Until WebRTC has to say that it has found no way out. It says so at once.

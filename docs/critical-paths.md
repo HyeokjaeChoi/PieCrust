@@ -1881,6 +1881,8 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_page_writes_a_file` | linux |
 | CP-24 | `cp24_process_of_the_browser_writes_after_its_end` | macos |
 | CP-24 | `cp24_process_of_the_browser_writes_after_its_end` | linux |
+| CP-24 | `cp24_page_starts_a_program_of_the_user` | macos |
+| CP-24 | `cp24_page_starts_a_program_of_the_user` | linux |
 | CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | macos |
 | CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | linux |
 | CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
