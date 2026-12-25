@@ -505,6 +505,33 @@ fn cp12_gui_approval_moves_under_the_pointer() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A press that slips off one answer must not land on another one, and none may lie on another.
+#[test]
+fn cp13_gui_answers_lie_on_or_close_to_one_another() {
+    for question in questions() {
+        for size in [USUAL, SMALL] {
+            let mut ui = Ui::new(size);
+            ui.asks(&question);
+            let names = ["거부하고 작업 중단", REFUSE, question_yes(&question)];
+            let [stop, refuse, yes] = names.map(|name| ui.rect(name));
+            for (one, other) in [(stop, refuse), (refuse, yes), (stop, yes)] {
+                let apart = |at: usize| {
+                    (other[at] - one[at] - one[at + 2]).max(one[at] - other[at] - other[at + 2])
+                };
+                let apart = apart(0).max(apart(1));
+                assert!(
+                    apart >= S2 - 0.01,
+                    "{size:?} {}: {one:?} {other:?}",
+                    names[2]
+                );
+            }
+            // None is narrower than its words.
+            let small = [stop, refuse, yes].iter().any(|rect| rect[2] < 80.0);
+            assert!(!small, "{size:?}: {stop:?} {refuse:?} {yes:?}");
+        }
+    }
+}
+
 /// The panel was there and nothing of it was seen: its column stayed at the width it had.
 #[test]
 fn cp12_gui_panel_has_no_width_while_an_approval_waits() {

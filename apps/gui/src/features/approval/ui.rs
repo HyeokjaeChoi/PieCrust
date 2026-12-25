@@ -5,7 +5,7 @@ use super::Approval;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, Tx, WARNING, answer, boxed, button,
-    col, el, mark, paragraph, row, tag,
+    col, mark, paragraph, row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -191,12 +191,20 @@ pub(crate) fn view<S: 'static>(
         .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted)
         .child(paragraph(note, theme::NOTE, k.fg.muted))
         .child(
+            // Without room beside each other, the two answers go below what also ends the work.
             row()
                 .w_full()
+                .flex_wrap()
+                .gap(S2)
                 .child(stop.build(k))
-                .child(el().grow(1.0))
-                .child(refuse.build(k).min_w(theme::ANSWER).autofocus())
-                .child(approve.build(k).min_w(theme::ANSWER).ml(S2)),
+                .child(
+                    row()
+                        .grow(1.0)
+                        .justify_end()
+                        .gap(S2)
+                        .child(refuse.build(k).min_w(theme::ANSWER).autofocus())
+                        .child(approve.build(k).min_w(theme::ANSWER)),
+                ),
         );
     Dialog::alert("approval", title)
         .open(true)

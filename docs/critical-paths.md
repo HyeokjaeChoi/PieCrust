@@ -719,6 +719,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-13 | `cp13_gui_question_that_no_display_showed_can_be_approved` | linux |
 | CP-13 | `cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question` | macos |
 | CP-13 | `cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question` | linux |
+| CP-13 | `cp13_gui_answers_lie_on_or_close_to_one_another` | macos |
+| CP-13 | `cp13_gui_answers_lie_on_or_close_to_one_another` | linux |
 | CP-11 | `cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone` | macos |
 | CP-11 | `cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone` | linux |
 | CP-13 | `cp13_waiting_approval_is_not_announced_or_its_title_says_what_it_is` | macos |
