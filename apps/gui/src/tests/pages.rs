@@ -256,6 +256,28 @@ fn cp12_gui_changed_file_cannot_be_picked_from_the_list() {
     let ([x, _, w, _], [lines, ..]) = (of("navigation", "바뀐 파일"), of("list", "바뀐 줄"));
     assert!((w - 200.0).abs() < 0.5 && (x + w - lines).abs() < 0.5);
 
+    // Files of 40 hunks each, whose heads are higher than rune takes them for: the one that is
+    // picked still goes to the top, with the head of its first hunk right under its own.
+    let hunked: String = (0..9).map(|file| hunked(file, 40)).collect();
+    ui.changes(&hunked);
+    for file in [2, 8, 6] {
+        ui.click("button", &format!("src/file{file}.rs"));
+        let elements = ui.window.elements();
+        let top = |role: &str, words: &str| {
+            let found = elements.iter().find(|element| {
+                let name = element.accessible_name.as_deref().unwrap_or_default();
+                element.role == role && name.contains(words)
+            });
+            found.unwrap_or_else(|| panic!("no {role} {words}")).rect[1]
+        };
+        let line = top("listitem", &format!("그대로: {file}.0"));
+        let below = line - top("group", "바뀐 줄");
+        assert!(
+            (below - theme::BAR - theme::HUNK_HEAD).abs() < 1.0,
+            "file {file}: {below}"
+        );
+    }
+
     // The same count of other files.
     ui.changes(&fixtures::large_diff(9, 30).replace("src/file", "src/other"));
     assert!(files(&ui).is_empty(), "{:#?}", files(&ui));
@@ -264,6 +286,241 @@ fn cp12_gui_changed_file_cannot_be_picked_from_the_list() {
     ui.open_all();
     ui.changes(&fixtures::large_diff(9, 3));
     assert!(!ui.names("navigation").contains(&"바뀐 파일".into()));
+}
+
+/// One file with this many hunks, each with lines left out before it.
+fn hunked(file: usize, hunks: usize) -> String {
+    let mut diff = format!(
+        "diff --git a/src/file{file}.rs b/src/file{file}.rs\nindex 1111111..2222222 100644\n\
+         --- a/src/file{file}.rs\n+++ b/src/file{file}.rs\n"
+    );
+    for hunk in 0..hunks {
+        let (old, new) = (10 * hunk + 5, 11 * hunk + 5);
+        diff += &format!("@@ -{old},1 +{new},2 @@\n {file}.{hunk}\n+더한 줄\n");
+    }
+    diff
+}
+
+/// One hunk begins at line 1, the next one touches it, and lines are left out before the two
+/// others, the last of which has a long name of a function. A file without lines follows.
+fn four_hunks() -> String {
+    format!(
+        "diff --git a/a.rs b/a.rs\nindex 1111111..2222222 100644\n--- a/a.rs\n+++ b/a.rs\n\
+         @@ -1,2 +1,2 @@\n one\n-two\n+TWO\n@@ -3,2 +3,2 @@\n three\n-four\n+FOUR\n\
+         @@ -12,1 +12,1 @@\n-twelve\n+TWELVE\n@@ -20,1 +20,2 @@ {}\n twenty\n+more\n\
+         diff --git a/p.png b/p.png\nindex 1111111..2222222 100644\n\
+         Binary files a/p.png and b/p.png differ\n",
+        "pub fn long_name ".repeat(30)
+    )
+}
+
+/// The first element of this role whose name has these words.
+fn named(ui: &Ui, role: &str, words: &str) -> ElementInfo {
+    let mut elements = ui.window.elements().into_iter();
+    let found = elements.find(|element| {
+        let name = element.accessible_name.as_ref().or(element.label.as_ref());
+        element.role == role && name.is_some_and(|name| name.contains(words))
+    });
+    found.unwrap_or_else(|| panic!("no {role} {words}"))
+}
+
+fn press_at(ui: &mut Ui, [x, y, width, height]: [f32; 4]) {
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    ui.window.pointer_move(x, y);
+    ui.window.pointer_down(x, y);
+    ui.window.pointer_up(x, y);
+    ui.settle();
+}
+
+#[test]
+fn cp12_gui_hunk_and_its_buttons_are_apart() {
+    let firsts = [
+        "1번째 줄, 그대로: one",
+        "3번째 줄, 그대로: three",
+        "12번째 줄, 삭제: twelve",
+        "20번째 줄, 그대로: twenty",
+    ];
+    // Two columns need the room that the panel has where it covers the conversation.
+    for (size, two_columns) in [(WIDE, false), (USUAL, true)] {
+        let mut ui = Ui::new(size);
+        ui.click("button", "바뀐 내용");
+        ui.changes(&four_hunks());
+        if two_columns {
+            ui.click("button", "두 열로 보기");
+        }
+        drop(ui.sent());
+        let heads = |ui: &Ui| -> Vec<ElementInfo> {
+            let elements = ui.window.elements().into_iter();
+            let heads = elements.filter(|element| {
+                let name = element.accessible_name.as_deref().unwrap_or_default();
+                element.role == "group" && name.starts_with("묶음 ")
+            });
+            heads.collect()
+        };
+        let found = heads(&ui);
+        let names: Vec<&str> = found
+            .iter()
+            .map(|head| head.accessible_name.as_deref().unwrap())
+            .collect();
+        // All of it, once for each hunk.
+        assert_eq!(
+            names[..3],
+            [
+                "묶음 1/4, @@ -1,2 +1,2 @@",
+                "묶음 2/4, @@ -3,2 +3,2 @@",
+                "묶음 3/4, 바뀌지 않은 7줄 뒤, @@ -12 +12 @@",
+            ]
+        );
+        let last = "묶음 4/4, 바뀌지 않은 7줄 뒤, @@ -20 +20,2 @@ pub fn long_name ";
+        assert!(names.len() == 4 && names[3].starts_with(last), "{names:#?}");
+        assert!(ui.shows("앞의 7줄은 그대로"));
+        let list = named(&ui, "group", "바뀐 줄").rect;
+        let buttons = |name: &str| -> Vec<[f32; 4]> {
+            let elements = ui.window.elements().into_iter();
+            let named = elements.filter(|element| element.label.as_deref() == Some(name));
+            named.map(|element| element.rect).collect()
+        };
+        let (marks, bins) = (buttons("봤음으로 표시"), buttons("이 묶음 버리기"));
+        assert_eq!((marks.len(), bins.len()), (4, 4));
+        for (nth, head) in found.iter().enumerate() {
+            let [x, y, width, height] = head.rect;
+            assert_eq!((x, width, height), (list[0], list[2], theme::HUNK_HEAD));
+            // Directly above its first line, and its buttons within it.
+            let line = named(&ui, "listitem", firsts[nth]).rect;
+            assert!((line[1] - y - height).abs() < 0.5, "{nth}: {line:?}");
+            for [_, top, _, tall] in [marks[nth], bins[nth]] {
+                assert!(top >= y && top + tall <= y + height, "{nth}: {top}");
+            }
+        }
+        // The long name is cut before the buttons.
+        let mut texts = ui.window.elements().into_iter();
+        let section = texts.find(|element| {
+            let text = element.text.as_deref();
+            text.is_some_and(|text| text.starts_with("pub fn"))
+        });
+        let [x, _, width, _] = section.unwrap().rect;
+        assert!(x + width <= marks[3][0], "{x} {width}");
+
+        // With the keyboard: the mark, the bin, then those of the next hunk. The ring of a button
+        // lies within its head.
+        let focused = |ui: &mut Ui| -> ElementInfo {
+            ui.press(Key::Tab);
+            let mut elements = ui.window.elements().into_iter();
+            elements.find(|element| element.focus_visible).unwrap()
+        };
+        let before = outlines(&ui);
+        let mut order = Vec::new();
+        for _ in 0..30 {
+            let element = focused(&mut ui);
+            let name = element.accessible_name.clone().unwrap_or_default();
+            if name == "이 묶음 버리기" && order.len() == 1 {
+                let rings: Vec<_> = outlines(&ui)
+                    .into_iter()
+                    .filter(|outline| !before.contains(outline))
+                    .collect();
+                assert!(!rings.is_empty());
+                for ([_, top, _, tall], _) in rings {
+                    let [_, y, _, height] = found[0].rect;
+                    assert!(top >= y && top + tall <= y + height, "ring: {top} {tall}");
+                }
+            }
+            if name == "봤음으로 표시" || name == "이 묶음 버리기" {
+                order.push((name, element.rect[1]));
+            }
+            if order.len() == 4 {
+                break;
+            }
+        }
+        let at = |nth: usize, button: [f32; 4]| (nth, button[1]);
+        let expected = [
+            at(0, marks[0]),
+            at(1, bins[0]),
+            at(0, marks[1]),
+            at(1, bins[1]),
+        ];
+        for ((name, top), (nth, y)) in order.iter().zip(expected) {
+            assert_eq!(
+                (name.as_str(), *top),
+                (["봤음으로 표시", "이 묶음 버리기"][nth], y)
+            );
+        }
+        assert_eq!(order.len(), 4);
+
+        // The buttons of a head act on the hunk below it.
+        press_at(&mut ui, marks[1]);
+        assert_eq!(
+            heads(&ui)[1].accessible_name.as_deref(),
+            Some("묶음 2/4 · 봤음, @@ -3,2 +3,2 @@")
+        );
+        press_at(&mut ui, bins[2]);
+        match <[Command; 1]>::try_from(ui.sent()) {
+            Ok([Command::Ask(Ask::Review(Review::Discard(discard)))]) => {
+                assert_eq!(discard.hunk.map(|hunk| hunk.old), Some((12, 1)));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn cp12_gui_diff_has_colours_or_faces_that_are_not_ours() {
+    for dark in [false, true] {
+        let k = theme::build(&KitEnv::new(dark));
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.click("button", "바뀐 내용");
+        ui.changes(&four_hunks());
+        let same = |a: Color, b: Color| {
+            [a.r - b.r, a.g - b.g, a.b - b.b]
+                .iter()
+                .all(|part| part.abs() < 0.002)
+        };
+        let fill = |ui: &Ui, words: &str| ground(ui, &named(ui, "listitem", words).path);
+        let page = fill(&ui, "그대로: one");
+        for words in ["삭제: two", "추가: TWO"] {
+            // The tint says it too.
+            let ratio = contrast(fill(&ui, words), page);
+            assert!(ratio > 1.05, "{words}, dark {dark}: {ratio}");
+            // No bar of another colour at the side.
+            let line = named(&ui, "listitem", words).rect;
+            let elements = ui.window.elements();
+            let cell = |left: f32, width: Option<f32>| {
+                let mut cells = elements.iter().filter(|element| {
+                    let [x, y, w, _] = element.rect;
+                    (x, y) == (left, line[1]) && width.is_none_or(|width| w == width)
+                });
+                ground(&ui, &cells.next().unwrap().path)
+            };
+            let bar = cell(line[0], Some(3.0));
+            let number = cell(line[0] + 3.0, None);
+            assert!(
+                same(bar, number),
+                "{words}, dark {dark}: {bar:?} {number:?}"
+            );
+        }
+        // The button for a comment is the accent of the window.
+        let plus = named(&ui, "button", "이 줄에 의견 쓰기");
+        assert!(
+            same(ground(&ui, &plus.path), k.bg.accent_solid.rest),
+            "{dark}"
+        );
+        // The words that rune writes itself are in the face of the window: Korean is wider in
+        // that of the code.
+        let elements = ui.window.elements();
+        let note = elements
+            .iter()
+            .find(|element| element.text.as_deref() == Some("이진 파일이라 보이지 않습니다"));
+        let [width, _] = note.unwrap().text_size.unwrap();
+        // 13 Hangul letters and 3 spaces are 29 columns of the code.
+        assert!(width < 0.9 * 29.0 * 0.528 * 12.0, "{width}");
+        // A line that is selected has a grey of the window, which is warm, not a blue.
+        let [x, y, _, height] = named(&ui, "listitem", "그대로: one").rect;
+        press_at(&mut ui, [x + 3.0, y, 16.0, height]);
+        let chosen = fill(&ui, "그대로: one");
+        assert!(
+            contrast(chosen, page) > 1.05 && chosen.b <= chosen.r,
+            "dark {dark}: {chosen:?}"
+        );
+    }
 }
 
 #[test]
@@ -1616,6 +1873,57 @@ fn shade([r, g, b, a]: [f32; 4]) -> Color {
 
 /// The composer has no dark outline at rest. Its surface, its words and its buttons set it off,
 /// and the outline comes with the keyboard or with increased contrast.
+#[test]
+fn cp12_gui_composer_looks_focused_while_another_field_or_a_button_is() {
+    let mut ui = Ui::new(WIDE);
+    ui.update(Update::Sessions(sessions()));
+    // The edge that says that the keyboard is in the composer: a line around its frame.
+    let edged = |ui: &Ui| {
+        let editor = named(ui, "textbox", "메시지").path;
+        let path = editor.strip_suffix("/scroll/input").unwrap().to_owned();
+        let mut elements = ui.window.elements().into_iter();
+        let [x, y, width, height] = elements.find(|element| element.path == path).unwrap().rect;
+        let around = [x, y, width, height];
+        outlines(ui).iter().any(|(rect, _)| {
+            let apart = rect.iter().zip(around).map(|(a, b)| (a - b).abs());
+            apart.fold(0.0, f32::max) < 3.0
+        })
+    };
+    // Tabs until the keyboard is on this.
+    let reach = |ui: &mut Ui, role: &str, name: &str| {
+        for _ in 0..40 {
+            ui.press(Key::Tab);
+            let on_it = |element: &ElementInfo| {
+                let named = element.accessible_name.as_ref().or(element.label.as_ref());
+                element.focus_visible && element.role == role && named.is_some_and(|n| n == name)
+            };
+            if ui.window.elements().iter().any(on_it) {
+                return;
+            }
+        }
+        panic!("no way to {name}");
+    };
+    ui.write("말");
+    reach(&mut ui, "textbox", "메시지");
+    assert!(edged(&ui), "the composer has the keyboard");
+    reach(&mut ui, "button", "보내기");
+    assert!(!edged(&ui), "a button in it has the keyboard");
+
+    ui.click("button", "파서를 고쳐 줘 메뉴");
+    ui.click("menuitem", "이름 바꾸기…");
+    reach(&mut ui, "textbox", "세션 이름");
+    assert!(!edged(&ui), "the name of a session has the keyboard");
+    ui.press(Key::Escape);
+
+    let mods = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    ui.chord(Key::Command('f'), mods);
+    reach(&mut ui, "textbox", "파일 이름 찾기");
+    assert!(!edged(&ui), "the search of the files has the keyboard");
+}
+
 #[test]
 fn cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed() {
     let composer = |ui: &Ui| {

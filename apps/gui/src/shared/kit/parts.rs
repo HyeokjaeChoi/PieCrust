@@ -143,6 +143,14 @@ pub(crate) fn card(k: &Kit, content: El) -> El {
     content.fill(k.bg.floating.rest).border(theme::HAIR, edge)
 }
 
+/// rune writes its own words in a diff, such as the note on a binary file, in the face of the
+/// code, where Korean is wide. The code itself has its face by the look of the diff.
+pub(crate) fn interface_words(k: &Kit) -> rune_kit::Kit {
+    let mut words = rune_kit::Kit::clone(k);
+    words.ty.mono = words.ty.small;
+    words
+}
+
 /// A field for one line: the ground of the page, with an edge that it is found by. Its ring is
 /// inside, where no scrolling body cuts it.
 pub(crate) fn field(input: TextInput, k: &Kit) -> El {

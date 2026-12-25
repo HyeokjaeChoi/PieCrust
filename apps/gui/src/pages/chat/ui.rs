@@ -771,6 +771,7 @@ fn composer<S: 'static>(
         })
         .trailing(
             row()
+                .key("actions")
                 .gap(S1)
                 .children(microphone(chat, k, port))
                 // By name, so that one that goes is not taken for the one beside it and left
@@ -789,8 +790,11 @@ fn composer<S: 'static>(
         .fill(ground)
         .radius(k.radius.xl)
         .key(PROMPT)
-        // Where the keyboard came to it, the dark edge says so, over the weak one.
-        .focus_ring_for("input", theme::HAIR, -theme::HAIR, k.stroke.contrast);
+        // Where the keyboard came to the field, the dark edge says so, over the weak one. A
+        // button in it has its own ring. (A ring for the key "input" would also light up for
+        // every other field: the last part of the path of each is "input".)
+        .focus_visible_within_ring(theme::HAIR, -theme::HAIR, k.stroke.contrast)
+        .focus_within_ring_except("actions");
     // What comes above the input opens, so that the conversation does not jump. What a session
     // brings along is there: its place is new with it.
     let opens = |name: &str, content: Option<El>| {
