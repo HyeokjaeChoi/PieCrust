@@ -85,6 +85,8 @@ fn cp17_key_from_before_the_page_keeps_a_proposal() {
         "저장 전",
         "비밀은",
         "안에서 온 내용",
+        // The list was read outside, the words of the notes are the agent's.
+        "글은 에이전트가 쓴 것",
         "남은 공간 15.0 KiB",
     ] {
         assert!(screen.contains(line), "{line}:\n{screen}");
@@ -105,12 +107,11 @@ fn cp17_tui_key_keeps_or_forgets_what_is_not_picked() {
     let from = asked(Remember::ForgetFrom(SessionId::new(1)));
     assert_eq!(page.key(KeyCode::Char('ㅁ')), [from]);
 
-    // The third is the proposal that is kept already, the fourth is not kept yet.
+    // The third is the proposal that is kept already, the fourth is not kept yet. A proposal is
+    // only put away here, so nothing is sent for it.
     page.down(2);
     assert_eq!(page.key(KeyCode::Char('s')), []);
-    assert_eq!(page.key(KeyCode::Delete), []);
     page.down(1);
-    assert_eq!(page.key(KeyCode::Delete), []);
     let keep = asked(Remember::Keep(fixtures::PROPOSALS[1].into()));
     assert_eq!(page.key(KeyCode::Char('ㄴ')), [keep]);
 }
@@ -150,25 +151,66 @@ fn cp17_click_after_the_list_moved_keeps_another_proposal() {
 }
 
 #[test]
-fn cp17_tui_proposal_is_kept_before_its_end_was_on_the_screen() {
-    let long = format!("{}끝줄", "줄\n".repeat(40));
-    let mut page = Page::open(20, &[&long]);
-    page.down(3);
-    page.wait();
-    assert_eq!(page.key(KeyCode::Char('s')), []);
-    assert!(
-        page.ui.screen().contains("끝까지 읽어야"),
-        "{}",
-        page.ui.screen()
-    );
-    for _ in 0..5 {
+fn cp17_tui_proposal_is_kept_before_all_of_it_was_on_the_screen() {
+    let lines: Vec<String> = (0..40).map(|at| format!("{at}번 줄")).collect();
+    let long = lines.join("\n");
+    let mut page = Page::open(16, &["짧은 첫 제안", &long, "짧은 끝 제안"]);
+    let unread = |page: &mut Page| {
+        page.wait();
+        assert_eq!(page.key(KeyCode::Char('s')), [], "{}", page.ui.screen());
+        let screen = page.ui.screen();
+        assert!(screen.contains("끝까지 읽어야"), "{screen}");
+    };
+    // On to the next one, which draws the end of the long one, and back to its head.
+    page.down(5);
+    page.ui.key(KeyCode::Up, NONE);
+    assert!(page.ui.screen().contains("0번 줄"), "{}", page.ui.screen());
+    unread(&mut page);
+    for _ in 0..8 {
         page.ui.key(KeyCode::PageDown, NONE);
     }
-    assert!(page.ui.screen().contains("끝줄"), "{}", page.ui.screen());
     page.wait();
-    assert_eq!(
-        page.key(KeyCode::Char('s')),
-        [asked(Remember::Keep(long.clone()))]
+    let keep = asked(Remember::Keep(long.clone()));
+    assert_eq!(page.key(KeyCode::Char('s')), [keep]);
+    // A short one that fits can be kept at once.
+    let mut page = Page::open(60, &["짧은 첫 제안"]);
+    page.down(3);
+    page.wait();
+    let keep = asked(Remember::Keep("짧은 첫 제안".into()));
+    assert_eq!(page.key(KeyCode::Char('s')), [keep]);
+}
+
+/// What the agent proposes first cannot hide what comes later for good.
+#[test]
+fn cp17_tui_proposals_put_away_block_the_later_ones() {
+    let many: Vec<String> = (0..22).map(|at| format!("제안 {at}번")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let mut page = Page::open(80, &many);
+    let screen = page.ui.screen();
+    assert!(
+        screen.contains("2개가 더 있습니다. 앞의 것을 저장하거나 치우면 보입니다"),
+        "{screen}"
+    );
+    page.down(3);
+    page.wait();
+    assert_eq!(page.key(KeyCode::Delete), []);
+    let screen = page.ui.screen();
+    assert!(!screen.contains("제안 0번"), "{screen}");
+    assert!(
+        screen.contains("제안 20번") && screen.contains("1개가 더"),
+        "{screen}"
+    );
+    // It stays put away when the page is opened again.
+    page.ui.key(KeyCode::Esc, NONE);
+    page.ui.command("/기억");
+    page.ui.update(Update::Found(
+        Ask::Memory(Remember::List),
+        replay::found(&Ask::Memory(Remember::List)),
+    ));
+    let screen = page.ui.screen();
+    assert!(
+        !screen.contains("제안 0번") && screen.contains("제안 20번"),
+        "{screen}"
     );
 }
 
