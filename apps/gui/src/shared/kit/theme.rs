@@ -30,8 +30,9 @@ pub(crate) const GRIP_STEP: f32 = 16.0;
 pub(crate) const MEASURE: f32 = 720.0;
 /// The widest the ground of a message of the user gets, where it is as wide as its words.
 pub(crate) const PROMPT: f32 = MEASURE * 0.8;
-/// Room for two columns of code.
-pub(crate) const SPLIT_DIFF: f32 = 800.0;
+/// Room for two columns of code. A page over a window of the usual size has this much, with the
+/// frame before it.
+pub(crate) const SPLIT_DIFF: f32 = 800.0 - S2;
 /// The list of changed files, and the least width of the lines beside it.
 pub(crate) const FILES: f32 = 200.0;
 pub(crate) const DIFF: f32 = 400.0;

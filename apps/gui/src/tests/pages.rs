@@ -333,12 +333,34 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
 /// A section reads as one block: air above its name, and little below it.
 #[test]
 fn cp12_gui_sections_of_a_panel_run_into_each_other() {
-    for (name, key, ask) in [
-        ("할 일", 'l', None),
-        ("작업", 'j', Some(Ask::Commands)),
-        ("실행 환경", 'g', Some(Ask::Environment)),
-        ("브랜치", 'b', Some(Ask::Git)),
-        ("지침과 기억", 'i', Some(Ask::Instructions)),
+    // Each panel with the first and the last of its sections and how many there are, so that
+    // none passes for want of a section.
+    for (name, key, ask, sections) in [
+        ("할 일", 'l', None, ("계획 모드", "에이전트의 할 일", 3)),
+        (
+            "작업",
+            'j',
+            Some(Ask::Commands),
+            ("안에서 돌린 작업", "승인한 호스트 명령", 3),
+        ),
+        (
+            "실행 환경",
+            'g',
+            Some(Ask::Environment),
+            ("샌드박스", "요청에 쓴 모델", 9),
+        ),
+        (
+            "브랜치",
+            'b',
+            Some(Ask::Git),
+            ("이 세션의 commit", "따로 보관한 commit", 3),
+        ),
+        (
+            "지침과 기억",
+            'i',
+            Some(Ask::Instructions),
+            ("AGENTS.md · 내 전역", "PieCrust가 덧붙인 설명", 5),
+        ),
     ] {
         // High enough to build all of it.
         let mut ui = Ui::after((WIDE.0, 3000.0), fixtures::planning_session());
@@ -360,10 +382,23 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             .filter(|element| element.rect[0] >= left && element.rect[0] < left + width)
             .collect();
         // Only the sections (level 2), not the panel's name (1) or a file inside a skill (3).
-        let headings = words
+        let headings: Vec<&ElementInfo> = words
             .iter()
-            .filter(|element| element.role == "heading" && element.level == Some(2));
-        for (at, heading) in headings.enumerate() {
+            .filter(|element| element.role == "heading" && element.level == Some(2))
+            .collect();
+        let text = |at: Option<&&ElementInfo>| at.and_then(|heading| heading.text.clone());
+        let seen = (
+            text(headings.first()),
+            text(headings.last()),
+            headings.len(),
+        );
+        let (first, last, count) = sections;
+        assert_eq!(
+            seen,
+            (Some(first.into()), Some(last.into()), count),
+            "{name}"
+        );
+        for (at, heading) in headings.into_iter().enumerate() {
             let [_, y, _, height] = heading.rect;
             let above = words.iter().map(|other| other.rect[1] + other.rect[3]);
             let above = above.filter(|end| *end <= y + 0.5).fold(0.0, f32::max);
@@ -1016,8 +1051,21 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
                 }
             }
         }
-        for ground in [k.bg.default.rest, k.bg.floating.rest] {
-            assert!(contrast(k.stroke.contrast, ground) >= 3.0, "dark {dark}");
+        // A button with a ground of its own, under the pointer and pressed too.
+        for (ink, ground) in [
+            (k.fg.on_accent, k.bg.accent_solid),
+            (Color::WHITE, k.bg.critical_solid),
+        ] {
+            for ground in [ground.rest, ground.hover, ground.pressed] {
+                assert!(contrast(ink, ground) >= 4.5, "dark {dark}");
+            }
+        }
+        // Where a control with an outline may lie.
+        for ground in [k.bg.basement, k.bg.default, k.bg.floating] {
+            assert!(
+                contrast(k.stroke.contrast, ground.rest) >= 3.0,
+                "dark {dark}"
+            );
         }
         // The menu takes the names from what is under it.
         ui.click("button", "더 보기");
@@ -1052,7 +1100,9 @@ fn cp12_gui_press_moves_the_ground_of_a_row_or_too_far() {
         (theme::MEASURE, theme::SIDE_ROW),
     ] {
         let end = width.max(height) * (1.0 - theme::pressed_scale(width, height)) / 2.0;
-        assert!((0.5..=4.01).contains(&end), "{width} x {height}: {end}");
+        // A button, whose edge is what is seen to move, moves about a point.
+        let most = if width == 0.0 { 1.5 } else { 4.01 };
+        assert!((0.5..=most).contains(&end), "{width} x {height}: {end}");
     }
 
     for reduced in [false, true] {
@@ -1292,10 +1342,11 @@ fn cp12_gui_conversation_moves_while_a_panel_opens() {
                 let case = format!("{what}, {reading}, {}", size.0);
                 let before = conversation(&ui);
                 ui.window.click_by_role("button", name);
+                // Below the input nothing waits for a second frame.
+                let under = below(&ui);
                 ui.window.frame(FRAME);
                 let first = conversation(&ui);
                 let bar = above(&ui);
-                let under = below(&ui);
                 // The placeholder is not among the elements: rune does not tell it.
                 for part in ["추론", "샌드박스 안"] {
                     let there = under.iter().any(|(name, ..)| name.contains(part));
@@ -1342,7 +1393,15 @@ fn cp12_gui_conversation_moves_while_a_panel_opens() {
                 }
                 // Scrolled up, what is at the top of the view keeps its place there, and at the
                 // end it stays at the end.
-                let kept = if scrolled {
+                // Where the column gets another width, its words wrap anew, and what was third may
+                // be elsewhere.
+                let width = |seen: &[(String, [i32; 4])]| {
+                    let answer = seen.iter().find(|(words, _)| words.starts_with('답'));
+                    answer.map(|(_, rect)| rect[2])
+                };
+                let kept = if scrolled && width(&before) != width(&first) {
+                    true
+                } else if scrolled {
                     let (words, rect) = &before[2];
                     let now = first.iter().find(|(now, _)| now == words);
                     now.is_some_and(|(_, now)| (now[1] - rect[1]).abs() <= 1)

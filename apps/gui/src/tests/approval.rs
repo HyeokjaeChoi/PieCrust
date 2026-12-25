@@ -5,7 +5,7 @@ use piecrust_core::status::Report;
 use piecrust_testkit::fixtures;
 
 use super::*;
-use crate::shared::kit::theme::S5;
+use crate::shared::kit::theme::{S2, S5};
 
 const REFUSE: &str = "거부";
 const WHOLE: &str = "내리기";
@@ -530,7 +530,12 @@ fn cp12_gui_panel_has_no_width_while_an_approval_waits() {
         let column = elements.find(|element| element.key.as_deref() == Some("right"));
         let width = column.unwrap().rect[2];
         let [left, _, panel, _] = ui.region("바뀐 내용");
-        assert!(width > 0.0 && panel > width - 2.0, "by key: {by_key}");
+        // The panel is a sheet, and its column has the frame before it too.
+        let frame = width - panel;
+        assert!(
+            width > 0.0 && (frame - S2).abs() < 2.0,
+            "by key: {by_key}: {frame}"
+        );
         assert!(left + panel <= WIDE.0, "by key: {by_key}: {left}");
         assert!(ui.shows("src/file0.rs"), "by key: {by_key}");
     }
