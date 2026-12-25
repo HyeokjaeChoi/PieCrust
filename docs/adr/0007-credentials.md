@@ -1,6 +1,6 @@
 # LLM 키와 git token은 OS 자격 증명 저장소에서 세션 프로세스만 읽는다
 
-LLM 키와 git token을 macOS Keychain, Windows Credential Manager, Linux Secret Service에 두고 세션 프로세스가 시작할 때 읽는다. 샌드박스에서는 이 저장소들에 닿을 수 없고, macOS에서는 실제로 막히는 것을 확인했다([기록](../evidence/m0-s3-pi-macos-sandbox.md)). 하네스에는 세션마다 새로 만든 token만 주고, 진짜 자격 증명은 프록시가 밖으로 보내는 요청에만 붙인다.
+LLM 키와 git token을 macOS Keychain, Windows Credential Manager, Linux Secret Service에 두고 세션 프로세스만 읽는다. LLM 키는 세션이 시작할 때, git token은 첫 fetch나 push 때 읽는다. 샌드박스에서는 이 저장소들에 닿을 수 없고, macOS에서는 실제로 막히는 것을 확인했다([기록](../evidence/m0-s3-pi-macos-sandbox.md)). 하네스에는 세션마다 새로 만든 token만 주고, 진짜 자격 증명은 프록시가 밖으로 보내는 요청에만 붙인다.
 
 ## Considered Options
 
