@@ -13,7 +13,7 @@ use crate::domain::Host;
 use crate::llm::{Json, parse, quote};
 
 /// Most bytes of an answer that are read during a sign-in.
-pub const MAX_ANSWER: usize = 64 << 10;
+pub const MAX_ANSWER: usize = 65_536;
 /// Longest entry in the credential store.
 pub const MAX_ENTRY: usize = 16 << 10;
 /// Longest header with a challenge.

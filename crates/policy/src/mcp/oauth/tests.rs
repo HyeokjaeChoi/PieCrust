@@ -105,6 +105,9 @@ fn cp22_challenge_is_read_otherwise_than_written() {
     ] {
         assert_eq!(read(value), Challenge::default(), "{value}");
     }
+    let long = |length| format!("{:length$}", "Bearer scope=a");
+    assert_eq!(read(&long(8192)), of(None, Some("a"), false));
+    assert_eq!(read(&long(8193)), Challenge::default());
 }
 
 #[test]
@@ -121,6 +124,8 @@ fn cp22_document_is_looked_for_at_another_host() {
         "https://mcp.example/.well-known/oauth-protected-resource/a/mcp",
         "https://mcp.example/.well-known/oauth-protected-resource",
     ];
+    let long = |length| Url::parse(&format!("{:a<length$}", "https://mcp.example/"));
+    assert!(long(2048).is_some() && long(2049).is_none());
     let ours = "https://mcp.example/a/mcp";
     assert_eq!(places(ours, None), known);
     assert_eq!(places("https://mcp.example", None), known[1..]);
