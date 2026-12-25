@@ -450,7 +450,11 @@ impl Chrome {
                 return Err(Gone);
             }
             Some("Inspector.targetCrashed") => return Err(Gone),
-            Some("Page.loadEventFired") => self.tab.loaded = true,
+            // Frames in it load and go on their own. Another place in the same page is such an end
+            // too, and no load.
+            Some("Page.frameStoppedLoading") if of("/frameId") == self.tab.target => {
+                self.tab.loaded = true;
+            }
             Some("Page.windowOpen") => {
                 let line = format!("a new window, which was not opened: {}", of("/url"));
                 self.tab.said.add(&line);
