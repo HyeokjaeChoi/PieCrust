@@ -201,6 +201,7 @@ impl Run {
                 id,
                 workspace,
                 session,
+                ..
             } => self.attached(id, &workspace, *session),
             Update::Event(event) => {
                 self.observe(&event);
@@ -228,7 +229,7 @@ impl Run {
                 }
                 _ => self.say("problem", sentence.as_str()),
             },
-            Update::Approval(_) | Update::Found(..) | Update::Kept(..) => {}
+            Update::Approval(_) | Update::Found(..) | Update::Kept(..) | Update::Diagnosis(_) => {}
         }
     }
 

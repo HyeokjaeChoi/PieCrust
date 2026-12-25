@@ -251,11 +251,18 @@ fn cp12_tui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     let mut ui = Ui::new(80, 40);
     open(&mut ui);
     ui.update(commands(Commands::default()));
-    assert!(ui.screen().contains("띄운 탐색자가 없습니다"), "{}", ui.screen());
+    assert!(
+        ui.screen().contains("띄운 탐색자가 없습니다"),
+        "{}",
+        ui.screen()
+    );
     assert!(ui.screen().contains(jobs::EXPLORERS_ARE), "{}", ui.screen());
     ui.events([explored(
         r#""rg""#,
-        &[(2, "find the names", "Running", "read src/lib.rs"), (1, "count", "Done", "seven")],
+        &[
+            (2, "find the names", "Running", "read src/lib.rs"),
+            (1, "count", "Done", "seven"),
+        ],
     )]);
     let screen = ui.screen();
     for words in [
@@ -272,7 +279,10 @@ fn cp12_tui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
     let screen = ui.screen();
-    assert!(screen.contains(r#""anthropic/small" · 끝남"#) && screen.contains("seven"), "{screen}");
+    assert!(
+        screen.contains(r#""anthropic/small" · 끝남"#) && screen.contains("seven"),
+        "{screen}"
+    );
     assert!(!screen.contains("find the names"), "{screen}");
 }
 
@@ -287,7 +297,10 @@ fn cp10_tui_task_of_an_explorer_speaks_for_piecrust() {
     let rows = ui.rows();
     let row = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap();
     assert!(rows[row(r#""x\n"#)].starts_with("  ▌ "), "{}", ui.screen());
-    let host: Vec<&String> = rows.iter().filter(|row| *row == "  승인한 호스트 명령").collect();
+    let host: Vec<&String> = rows
+        .iter()
+        .filter(|row| *row == "  승인한 호스트 명령")
+        .collect();
     assert_eq!(host.len(), 1, "{}", ui.screen());
     ui.key(KeyCode::Enter, NONE);
     for row in ui.rows().iter().filter(|row| row.contains("호스트 명령")) {
@@ -316,8 +329,15 @@ fn cp08_tui_stop_of_an_explorer_hits_another_one_or_a_job() {
     ui.update(Update::Returned(jobs::stop_explorer(2)));
     assert!(ui.screen().contains(jobs::NOT_STOPPED), "{}", ui.screen());
     // What has ended cannot be stopped.
-    ui.events([explored("", &[(2, "two", "Stopped", ""), (1, "one", "Running", "")])]);
+    ui.events([explored(
+        "",
+        &[(2, "two", "Stopped", ""), (1, "one", "Running", "")],
+    )]);
     ui.write("x");
     assert_eq!(ui.sent(), []);
-    assert!(!ui.screen().contains("piecrust-job-stop"), "{}", ui.screen());
+    assert!(
+        !ui.screen().contains("piecrust-job-stop"),
+        "{}",
+        ui.screen()
+    );
 }

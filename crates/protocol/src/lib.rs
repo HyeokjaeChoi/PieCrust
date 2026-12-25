@@ -52,6 +52,8 @@
 pub mod approval;
 mod ask;
 pub mod attach;
+pub mod diff;
+pub mod doctor;
 mod environment;
 pub mod files;
 mod frame;
@@ -60,6 +62,7 @@ pub mod instructions;
 pub mod jobs;
 mod kept;
 pub mod mcp;
+pub mod memory;
 mod places;
 pub mod review;
 

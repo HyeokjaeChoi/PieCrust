@@ -78,6 +78,8 @@ mod author;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+#[cfg(unix)]
+pub mod doctor;
 mod environment;
 #[cfg(unix)]
 mod files;
@@ -90,6 +92,8 @@ pub mod journal;
 #[cfg(unix)]
 pub mod kept;
 mod mcp;
+#[cfg(unix)]
+mod memory;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
@@ -123,6 +127,8 @@ pub use environment::Surroundings;
 pub use files::Files;
 pub use host_command::UserEnvironment;
 pub use mcp::MCP_FILE;
+#[cfg(unix)]
+pub use memory::Notes;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
@@ -134,9 +140,11 @@ use serde::{Deserialize, Serialize};
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, llm_key, start};
+pub use start::{Started, git_token, harden, has_llm_key, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::{Attachments, Commits, Files, Started, git_token, harden, llm_key, start};
+pub use unsupported::{
+    Attachments, Commits, Files, Notes, Started, git_token, harden, llm_key, start,
+};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";

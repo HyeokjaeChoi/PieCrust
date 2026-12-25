@@ -15,7 +15,8 @@ pub const NOTE: &str = "jobs";
 /// The name of the note about the explorers, which are a second model inside.
 pub const EXPLORERS: &str = "explore";
 /// Over the explorers. They run with the rights of the agent, so this promises nothing.
-pub const EXPLORERS_ARE: &str = "읽기만 하도록 꾸민 탐색자입니다. 샌드박스와 권한은 에이전트와 같습니다.";
+pub const EXPLORERS_ARE: &str =
+    "읽기만 하도록 꾸민 탐색자입니다. 샌드박스와 권한은 에이전트와 같습니다.";
 
 /// Under the jobs inside, because the list says less than everything.
 pub const NOT_ALL: &str =
@@ -241,7 +242,11 @@ impl Explorers {
         };
         Ok(Self {
             missing: note.missing,
-            each: note.explorers.into_iter().map(each).collect::<Result<_, _>>()?,
+            each: note
+                .explorers
+                .into_iter()
+                .map(each)
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -252,7 +257,9 @@ impl Explorers {
             (false, false) => None,
             (true, false) => Some("ripgrep(rg)이 없어 탐색자는 파일 내용을 검색하지 못합니다"),
             (false, true) => Some("fd가 없어 탐색자는 파일 이름을 검색하지 못합니다"),
-            (true, true) => Some("ripgrep(rg)과 fd가 없어 탐색자는 검색 없이 파일을 읽고 폴더만 봅니다"),
+            (true, true) => {
+                Some("ripgrep(rg)과 fd가 없어 탐색자는 검색 없이 파일을 읽고 폴더만 봅니다")
+            }
         }
     }
 

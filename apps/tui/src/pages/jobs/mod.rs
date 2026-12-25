@@ -179,7 +179,13 @@ impl Page {
                     lines.push(line("띄운 탐색자가 없습니다", theme::PLAIN));
                 }
                 for (id, one) in &explorers.each {
-                    brief(&mut lines, Id::Explorer(*id), &one.job, Some(&one.model), now);
+                    brief(
+                        &mut lines,
+                        Id::Explorer(*id),
+                        &one.job,
+                        Some(&one.model),
+                        now,
+                    );
                 }
             }
         }
@@ -355,7 +361,9 @@ impl Overlay for Page {
         let jobs = jobs.map(|(number, job)| (Id::Inside(*number), job));
         let explorers = inside.1.iter().flat_map(|explorers| &explorers.each);
         let explorers = explorers.map(|(number, one)| (Id::Explorer(*number), &one.job));
-        let all = jobs.chain(explorers).chain(commands.into_iter().flat_map(host));
+        let all = jobs
+            .chain(explorers)
+            .chain(commands.into_iter().flat_map(host));
         self.drawn = all.map(|(id, job)| (id, job.runs())).collect();
         if !self.drawn.iter().any(|(id, _)| Some(*id) == self.picked) {
             self.picked = self.drawn.first().map(|(id, _)| *id);

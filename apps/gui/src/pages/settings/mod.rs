@@ -1,0 +1,177 @@
+//! What the user chooses, and the diagnosis. The app puts each on a card.
+
+use std::rc::Rc;
+
+use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
+
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::{
+    ButtonVariant, El, Kit, SegmentedControl, Switch, Tx, button, col, keycaps, label, paragraph,
+    row,
+};
+use crate::shared::{Change, Request};
+
+/// What the card of the settings shows.
+pub(crate) struct Shown<'a> {
+    pub(crate) settings: &'a Settings,
+    pub(crate) shortcuts: Vec<Shortcut>,
+    /// The action that the next shortcut is for.
+    pub(crate) takes_key: Option<&'static str>,
+    /// Why the last change was not made.
+    pub(crate) problem: Option<&'a str>,
+}
+
+pub(crate) struct Shortcut {
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    /// The caps of its keys, none if it has no shortcut.
+    pub(crate) caps: Vec<String>,
+    /// The user chose it.
+    pub(crate) chosen: bool,
+}
+
+type Ask<S> = fn(&mut S, Request, &mut Tx);
+
+fn change<S: 'static>(ask: Ask<S>, change: Change) -> impl Fn(&mut S, &mut Tx) + 'static {
+    move |state, tx| ask(state, Request::Change(change.clone()), tx)
+}
+
+fn part(k: &Kit, title: &str, content: impl IntoIterator<Item = El>) -> El {
+    let title = label(title, theme::UI_STRONG, k.c.text_base)
+        .role("heading")
+        .level(2);
+    col().w_full().gap(S2).child(title).children(content)
+}
+
+pub(crate) fn view<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> El {
+    let settings = shown.settings;
+    let theme = Theme::ALL.iter().position(|theme| *theme == settings.theme);
+    let themes = SegmentedControl::new(&Theme::ALL.map(Theme::words), theme)
+        .label("테마")
+        .on_pick(move |state: &mut S, at, tx| {
+            if let Some(theme) = Theme::ALL.get(at) {
+                ask(state, Request::Change(Change::Theme(*theme)), tx);
+            }
+        })
+        .build(k);
+    let switch = |on: bool, words: &str, then: Change| {
+        Switch::new(on)
+            .key(words.to_owned())
+            .label(words)
+            .on_toggle_tx(change(ask, then))
+            .build(k)
+    };
+    let notify = switch(
+        settings.notify,
+        "창이 앞에 없을 때 알림",
+        Change::Notify(!settings.notify),
+    );
+    let told = paragraph(
+        "승인과 질문을 기다릴 때, 작업이 끝나거나 실패했을 때 알립니다. 알림에는 대화와 명령이 \
+         담기지 않습니다.",
+        theme::UI,
+        k.c.text_muted,
+    );
+    let status = StatusPart::ALL.map(|part| {
+        let shows = settings.status.contains(&part);
+        switch(shows, part.words(), Change::Status(part, !shows))
+    });
+    let shortcuts = shown.shortcuts.iter().map(|shortcut| {
+        let takes = shown.takes_key == Some(shortcut.id);
+        // What comes and goes in a row keeps who it is.
+        let keys = if takes {
+            label("새 키를 누르세요", theme::UI, k.c.text_base)
+        } else if shortcut.caps.is_empty() {
+            label("없음", theme::UI, k.c.text_muted)
+        } else {
+            let caps: Vec<&str> = shortcut.caps.iter().map(String::as_str).collect();
+            keycaps(&caps, k)
+        };
+        let act = |key: &str, words: &str, then| {
+            button(words, k)
+                .variant(ButtonVariant::Ghost)
+                .on_press(change(ask, then))
+                .build(k)
+                .label(format!("{} {words}", shortcut.name))
+                .key(key.to_owned())
+        };
+        let change = if takes {
+            act("change", "그만두기", Change::Capture(None))
+        } else {
+            act("change", "바꾸기", Change::Capture(Some(shortcut.id)))
+        };
+        let reset = shortcut
+            .chosen
+            .then(|| act("reset", "원래대로", Change::Key(shortcut.id, None)));
+        row()
+            .key(shortcut.id)
+            .w_full()
+            .gap(S2)
+            .center_y()
+            .child(
+                label(shortcut.name, theme::UI, k.c.text_base)
+                    .grow(1.0)
+                    .key("name"),
+            )
+            .child(keys.key("keys"))
+            .child(change)
+            .children(reset)
+    });
+    let problem = shown.problem.map(|words| {
+        paragraph(words, theme::UI, k.c.danger.fg)
+            .role("alert")
+            .key("problem")
+    });
+    let diagnose = button("진단 열기", k)
+        .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
+        .build(k);
+    col()
+        .w_full()
+        .gap(S4)
+        .child(part(k, "화면", [themes]))
+        .child(part(k, "알림", [notify, told]))
+        .child(part(k, "상태 줄", status))
+        .child(part(k, "단축키", problem.into_iter().chain(shortcuts)))
+        .child(part(
+            k,
+            "진단",
+            [row().w_full().child(diagnose).child(row().grow(1.0))],
+        ))
+}
+
+/// Nothing while the answer is on its way.
+pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: Ask<S>) -> El {
+    let page = col().w_full().gap(S3);
+    let Some(checks) = checks else {
+        let waits = "확인하는 중입니다. 몇 초 걸립니다.";
+        return page.child(paragraph(waits, theme::UI, k.c.text_muted).role("status"));
+    };
+    let found = checks.iter().map(|check| {
+        let color = match check.health {
+            Health::Ok => k.c.text_muted,
+            Health::Warn => k.c.text_base,
+            Health::Fail => k.c.danger.fg,
+        };
+        let name = format!("[{}] {}", check.health.words(), check.name.as_str());
+        let fix = check.fix.as_ref().map(|fix| {
+            paragraph(fix.as_str(), theme::CODE, k.c.text_base)
+                .w_full()
+                .px(S3)
+                .py(S2)
+                .radius(k.radius.md)
+                .fill(k.alpha(k.c.text_base, theme::BUTTON_INK))
+        });
+        col()
+            .w_full()
+            .gap(S1)
+            .child(paragraph(name, theme::UI_STRONG, color))
+            .child(paragraph(check.said.as_str(), theme::UI, k.c.text_base))
+            .children(fix)
+    });
+    let again = button("다시 확인", k)
+        .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
+        .build(k)
+        .autofocus();
+    page.children(found)
+        .child(row().w_full().child(row().grow(1.0)).child(again))
+}

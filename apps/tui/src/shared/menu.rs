@@ -1,7 +1,9 @@
 //! What a slash command and a key open or do, and what an overlay is.
 
+use std::time::Instant;
+
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Command, Found, slash};
+use piecrust_client::{Ask, Check, Command, Found, SessionEntry, Settings, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -34,6 +36,15 @@ pub(crate) enum Does {
     Send(fn() -> Command),
 }
 
+/// What the page of the settings shows.
+pub(crate) struct Shown {
+    pub(crate) settings: Settings,
+    /// The slash commands that may have another key, each with the one it has, empty if none.
+    pub(crate) keys: Vec<(&'static Entry, &'static str)>,
+    /// Why the last change was not made.
+    pub(crate) problem: Option<String>,
+}
+
 /// A page over the conversation. It is made anew each time that it opens. The app draws its
 /// header and its hints, and Esc or its own key closes it unless it used that key itself. An
 /// approval covers it.
@@ -58,8 +69,29 @@ pub(crate) trait Overlay {
 
     fn paste(&mut self, _pasted: &str) {}
 
+    /// The settings as they are now, when it opens and after each [`Reply::Change`].
+    fn configure(&mut self, _shown: Shown) {}
+
+    /// Whether it shows what [`diagnosed`](Self::diagnosed) brings. The app asks for it then.
+    fn diagnoses(&self) -> bool {
+        false
+    }
+
+    fn diagnosed(&mut self, _checks: Vec<Check>) {}
+
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
+
+    /// Whether it names sessions, so that the list is asked for when it opens.
+    fn lists(&self) -> bool {
+        false
+    }
+
+    /// The list that was asked for.
+    fn listed(&mut self, _sessions: &[SessionEntry]) {}
+
+    /// The time, before each key and frame. For a page where a key counts only after a while.
+    fn tick(&mut self, _now: Instant) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the
     /// session, and if its sections say it themselves.

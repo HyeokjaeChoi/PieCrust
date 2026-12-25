@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use piecrust_core::Text;
 use piecrust_policy::path::commit_touches_closed;
 use piecrust_protocol::Changes;
+use piecrust_protocol::diff::shown;
 use piecrust_sandbox::{Ended, Running, Work};
 
 use super::{Commits, RECORD, Session, Staging, problem};
@@ -96,7 +97,12 @@ impl Commits {
     /// What the sandbox closes is left out, and so are the files of submodules:
     /// [`Changes::LEFT_OUT`] says so.
     pub fn changes(&self, patience: Duration) -> Result<Changes, String> {
-        self.looking(patience)?.changes()
+        let session = self.looking(patience)?;
+        let look = session.begin_look()?;
+        let mut changes = session.changes(&look)?;
+        // Last, so that nothing in there takes the time of the diff.
+        changes.hidden = session.hidden(&look);
+        Ok(changes)
     }
 
     /// Every file of the workspace, for [`Files`](crate::Files). It blocks like
@@ -181,11 +187,11 @@ impl Session {
         })
     }
 
-    fn changes(&self) -> Result<Changes, String> {
-        let look = self.begin_look()?;
+    /// Without counting what is hidden.
+    pub(super) fn changes(&self, look: &Staging) -> Result<Changes, String> {
         let list = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
-        let (names, names_cut) = self.look_at_open(&look, true, &list, NAMES_LIMIT)?;
-        self.add(&look, &names)?;
+        let (names, names_cut) = self.look_at_open(look, true, &list, NAMES_LIMIT)?;
+        self.add(look, &names)?;
 
         let start = self.since();
         let diff = [
@@ -196,10 +202,9 @@ impl Session {
             // It reads longer files whole, to say only that they are different.
             "-c",
             "core.bigFileThreshold=16m",
-            // Enough of an object's name to tell a discard what was shown.
-            "-c",
-            "core.abbrev=20",
             "diff",
+            // Tells a discard what was shown.
+            "--full-index",
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
@@ -207,9 +212,9 @@ impl Session {
             start,
             "--",
         ];
-        let (diff, cut) = self.look_at_open(&look, false, &diff, DIFF_LIMIT)?;
+        let (diff, cut) = self.look_at_open(look, false, &diff, DIFF_LIMIT)?;
         let cut = cut.or(names_cut);
-        let diff = Text::new(&String::from_utf8_lossy(&diff));
+        let (diff, paths) = shown(&diff);
         if let (Some(why), "") = (&cut, diff.as_str()) {
             return Err(why.clone());
         }
@@ -217,9 +222,9 @@ impl Session {
         let cut = cut.or(long);
         Ok(Changes {
             diff,
+            paths,
             cut: cut.map(|why| Text::new(&format!("{why}. 여기까지만 보입니다"))),
-            // Last, so that nothing in there takes the time of the diff.
-            hidden: self.hidden(&look),
+            hidden: None,
         })
     }
 

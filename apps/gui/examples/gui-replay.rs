@@ -36,6 +36,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         piecrust_gui::run_with_planned_panels(connect, Some(open));
         return Ok(());
     }
-    piecrust_gui::run(connect, Some(open), None);
+    piecrust_gui::run(connect, Some(open), None, None);
     Ok(())
 }

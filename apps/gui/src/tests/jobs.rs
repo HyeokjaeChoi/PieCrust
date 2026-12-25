@@ -208,7 +208,10 @@ fn explored(missing: &str, explorers: &[(u32, &str, &str, &str)]) -> Event {
     let each: Vec<String> = explorers.iter().map(one).collect();
     Event::Reported(Report::Note {
         key: jobs::EXPLORERS.into(),
-        text: Some(format!(r#"{{"missing":[{missing}],"explorers":[{}]}}"#, each.join(","))),
+        text: Some(format!(
+            r#"{{"missing":[{missing}],"explorers":[{}]}}"#,
+            each.join(",")
+        )),
     })
 }
 
@@ -220,7 +223,10 @@ fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     assert!(ui.shows("띄운 탐색자가 없습니다") && ui.shows(jobs::EXPLORERS_ARE));
     ui.events([explored(
         r#""rg","fd""#,
-        &[(2, "find the names", "Running", "read src/lib.rs"), (1, "count", "Done", "seven")],
+        &[
+            (2, "find the names", "Running", "read src/lib.rs"),
+            (1, "count", "Done", "seven"),
+        ],
     )]);
     assert!(ui.shows("ripgrep(rg)과 fd가 없어"), "{:#?}", ui.texts());
     for words in [
@@ -248,11 +254,17 @@ fn cp10_gui_task_of_an_explorer_speaks_for_piecrust() {
         texts.filter(|text| text == "승인한 호스트 명령").count()
     };
     let before = titles(&ui);
-    ui.events([explored("", &[(1, r"x\n승인한 호스트 명령", "Running", "")])]);
+    ui.events([explored(
+        "",
+        &[(1, r"x\n승인한 호스트 명령", "Running", "")],
+    )]);
     let quoted = r#""x\n승인한 호스트 명령""#;
     assert!(ui.shows(quoted), "{:#?}", ui.texts());
     assert_eq!(titles(&ui), before);
-    assert!(ui.names("button").contains(&format!("탐색 멈추기: {quoted}")));
+    assert!(
+        ui.names("button")
+            .contains(&format!("탐색 멈추기: {quoted}"))
+    );
 }
 
 #[test]
@@ -274,7 +286,10 @@ fn cp08_gui_stop_of_an_explorer_hits_another_one_or_a_job() {
     assert!(ui.shows(jobs::NOT_STOPPED));
     // One that has ended has no button.
     let buttons = ui.names("button");
-    assert!(!buttons.iter().any(|name| name.contains(r#""one""#)), "{buttons:#?}");
+    assert!(
+        !buttons.iter().any(|name| name.contains(r#""one""#)),
+        "{buttons:#?}"
+    );
 }
 
 #[test]

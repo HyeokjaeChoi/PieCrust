@@ -2,7 +2,7 @@
 //! and the images among them go to the model as images.
 
 use piecrust_boundary::Attachments;
-use piecrust_core::Item;
+use piecrust_core::{Event, Item};
 use piecrust_pi::Image;
 use piecrust_protocol::attach::{
     ATTACHED_MARK, MAX_ATTACHED, MAX_ATTACHED_BYTES, Upload, image_type, listed,
@@ -25,6 +25,15 @@ pub(crate) fn full(sent: &[Sent], new: &[(String, Image)]) -> bool {
     let new_ones = new.iter().map(|(_, image)| image.data.len());
     let all = sent.iter().map(|(_, size)| *size).chain(new_ones);
     !new.is_empty() && all.sum::<usize>() > MOST_IMAGES
+}
+
+/// Takes away the images that pi now reports a message with.
+pub(crate) fn seen(unseen: &mut Vec<String>, events: &[Event]) {
+    for event in events {
+        if let Event::UserMessage(text) = event {
+            unseen.retain(|path| !listed(text).any(|listed| listed == path));
+        }
+    }
 }
 
 /// Takes away the images that went with the messages which pi has summarized. It counts four

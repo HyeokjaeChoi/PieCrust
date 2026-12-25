@@ -211,7 +211,10 @@ fn cp09_explorer_is_shown_with_another_state_than_the_extension_wrote() {
         (1, State::NotStarted, "시작하지 못함 · 0초", true),
     ];
     for ((id, state, standing, failed), (at, one)) in expected.into_iter().zip(&explorers.each) {
-        assert_eq!((*at, shown(one)), (id, (state, standing.to_owned(), failed)));
+        assert_eq!(
+            (*at, shown(one)),
+            (id, (state, standing.to_owned(), failed))
+        );
     }
     assert_eq!((explorers.each.len(), explorers.running()), (6, 1));
     assert_eq!(explorers.each[1].1.job.output.as_str(), "read a\nfound");

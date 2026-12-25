@@ -17,6 +17,7 @@ use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, W
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
+use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
@@ -440,8 +441,14 @@ fn cp15_ui_hides_something_that_is_open() {
     assert_ne!(note(Some("n")), note(None));
     // New files that the session has hidden are said, and also that nobody could count them.
     let hiding = |hidden| {
-        let (diff, cut) = (Text::new(""), None);
-        Changes { diff, cut, hidden }.hiding()
+        let (diff, paths, cut) = (Text::new(""), Vec::new(), None);
+        let changes = Changes {
+            diff,
+            paths,
+            cut,
+            hidden,
+        };
+        changes.hiding()
     };
     assert_eq!(hiding(Some(0)), None);
     assert!(hiding(Some(2)).unwrap().contains("2개"));
@@ -665,6 +672,17 @@ fn instructions() -> Instructions {
     }
 }
 
+fn memory() -> Memory {
+    Memory {
+        entries: vec![Note {
+            text: Text::new("가\n나"),
+            session: id(),
+            kept: 2,
+        }],
+        room: 3,
+    }
+}
+
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
 const VERSION: u32 = 5;
 const TO_SESSION: &str = include_str!("../messages/v5-to-session.jsonl");
@@ -698,6 +716,10 @@ fn cp11_message_changes_without_a_new_version() {
             Some(hunk()),
         ))))),
         ToSession::Ask(Ask::Review(Review::Undo(3))),
+        ToSession::Ask(Ask::Memory(Remember::List)),
+        ToSession::Ask(Ask::Memory(Remember::Keep("가\n나".into()))),
+        ToSession::Ask(Ask::Memory(Remember::Forget("가".into()))),
+        ToSession::Ask(Ask::Memory(Remember::ForgetFrom(id()))),
         ToSession::Steer("가".into()),
         ToSession::Unqueue,
         ToSession::Attach {
@@ -713,8 +735,12 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Mcp),
     ];
     let changes = |cut, hidden| {
-        let diff = Text::new("+가\n");
-        let changes = Changes { diff, cut, hidden };
+        let changes = Changes {
+            diff: Text::new("+가\n"),
+            paths: vec![Some(path("d/가")), None],
+            cut,
+            hidden,
+        };
         found(Ask::Changes, Found::Changes(Ok(changes)))
     };
     let mut to_ui = vec![
@@ -765,6 +791,9 @@ fn cp11_message_changes_without_a_new_version() {
     let asked = Ask::Review(Review::Discarded);
     to_ui.push(found(asked.clone(), Found::Review(Ok(vec![discarded]))));
     to_ui.push(failed(asked));
+    let asked = Ask::Memory(Remember::List);
+    to_ui.push(found(asked.clone(), Found::Memory(Ok(memory()))));
+    to_ui.push(failed(asked));
     to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
     to_ui.push(failed(Ask::Mcp));
     for kind in &to_session {
@@ -777,7 +806,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
-            ToSession::Ask(Ask::Review(_)) => {}
+            ToSession::Ask(Ask::Review(_) | Ask::Memory(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -790,7 +819,7 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
-                Found::Review(_) => {}
+                Found::Review(_) | Found::Memory(_) => {}
             },
         }
     }

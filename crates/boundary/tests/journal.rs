@@ -393,12 +393,10 @@ fn command(number: u64, argument: String) -> Record {
     }
 }
 
-/// What was approved can always be said to be done, and what is unknown is told to the last.
-/// The first record is larger than any that the state machine lets through. It is the quick way
-/// to the limit.
+/// What does not fit is refused before any of it is on the disk.
 #[test]
-fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
-    let dir = empty("full");
+fn cp03_record_that_does_not_fit_is_written_into_the_journal() {
+    let dir = empty("too-large");
     let path = dir.join("journal");
     let length = || fs::metadata(&path).unwrap().len();
     let (mut journal, _) = open(&dir);
@@ -410,6 +408,20 @@ fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
     }
     assert_eq!(length(), START[0].len() as u64, "it wrote what cannot fit");
     // Nothing was written, so nothing is broken.
+    assert!(takes(&mut journal, &intent(1, 1, "main")));
+    assert!(takes(&mut journal, &result(1, 1)));
+}
+
+/// What was approved can always be said to be done, and what is unknown is told to the last.
+/// The first record is larger than any that the state machine lets through. It is the quick way
+/// to the limit.
+#[test]
+fn cp03_full_journal_loses_a_result_or_hides_what_is_unknown() {
+    let dir = empty("full");
+    let path = dir.join("journal");
+    let length = || fs::metadata(&path).unwrap().len();
+    let (mut journal, _) = open(&dir);
+    let max = usize::try_from(MAX_LEN).unwrap();
     assert!(takes(&mut journal, &intent(1, 1, "main")));
     assert!(takes(&mut journal, &result(1, 1)));
 

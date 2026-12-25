@@ -59,6 +59,10 @@ fn reading(session: &Session) -> usize {
 }
 
 /// Returns once so many explorers have a tool that runs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing says that a pipe is being opened"
+)]
 fn waiting(ui: &mut Ui, explorers: usize) -> Tried {
     ui.until(|session| reading(session) == explorers)?;
     // From the word that it reads to the opening of the pipe.
@@ -68,10 +72,18 @@ fn waiting(ui: &mut Ui, explorers: usize) -> Tried {
 
 /// Until no process is left that was given the task with this mark, and then none reads the pipe.
 /// The first is our watcher. Pi gives itself another name, so only the second sees it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing says when a process leaves"
+)]
 fn gone(pipe: PathBuf, mark: &str) -> Tried {
     let end = Instant::now() + PATIENCE;
     while processes()?.contains(mark) {
-        check(Instant::now() < end, "a process of the explorer is left", mark)?;
+        check(
+            Instant::now() < end,
+            "a process of the explorer is left",
+            mark,
+        )?;
         thread::sleep(Duration::from_millis(20));
     }
     let opened = OpenOptions::new()
@@ -112,13 +124,21 @@ pub(crate) fn cp19_explorer_gets_a_tool_that_changes_a_file_or_asks() -> Tried {
         let [there, explored] = &outputs[..] else {
             return Err(format!("not two tools: {outputs:#?}"));
         };
-        check(explored.contains("it is in src/lib.rs"), "the answer", explored)?;
+        check(
+            explored.contains("it is in src/lib.rs"),
+            "the answer",
+            explored,
+        )?;
         let (explorer, _) = requests(&place);
         let [asked] = &explorer[..] else {
             return Err(format!("not one explorer's request: {explorer:#?}"));
         };
         // What the sandbox itself finds on its PATH.
-        let has = |name: &str| there.lines().any(|line| line.ends_with(&format!("/{name}")));
+        let has = |name: &str| {
+            there
+                .lines()
+                .any(|line| line.ends_with(&format!("/{name}")))
+        };
         let mut expected = vec!["read", "ls"];
         expected.extend(has("rg").then_some("grep"));
         expected.extend((has("fd") || has("fdfind")).then_some("find"));
@@ -146,7 +166,11 @@ pub(crate) fn cp19_explorer_gets_a_tool_that_changes_a_file_or_asks() -> Tried {
             return Err(format!("not one explorer: {:#?}", explorers.each));
         };
         same("how it went", one.job.state, State::Done)?;
-        check(one.model.as_str().starts_with("\"anthropic/"), "model", &one.model)?;
+        check(
+            one.model.as_str().starts_with("\"anthropic/"),
+            "model",
+            &one.model,
+        )?;
         open.end().await.map(drop)
     })
 }
@@ -169,7 +193,11 @@ pub(crate) fn cp16_cost_of_explorers_is_left_out() -> Tried {
     let mut ui = home.open(home.new_session())?;
     ui.submit("go on")?;
     waiting(&mut ui, 1)?;
-    check(processes()?.contains(&mark), "no explorer to be seen", &mark)?;
+    check(
+        processes()?.contains(&mark),
+        "no explorer to be seen",
+        &mark,
+    )?;
     ui.send(Command::Submit(jobs::stop_explorer(1)))?;
     ui.until_turn(Turn::Idle)?;
     gone(place.path("ws/held"), &mark)?;
@@ -205,7 +233,11 @@ pub(crate) fn cp08_explorer_outlives_a_stop_of_the_user_or_of_its_run() -> Tried
     let mut ui = home.open(home.new_session())?;
     ui.submit("go on")?;
     waiting(&mut ui, 2)?;
-    check(processes()?.contains(&mark), "no explorer to be seen", &mark)?;
+    check(
+        processes()?.contains(&mark),
+        "no explorer to be seen",
+        &mark,
+    )?;
     ui.send(Command::Abort(ui.session.run()))?;
     ui.until_turn(Turn::Idle)?;
     gone(place.path("ws/one"), &mark)?;
@@ -233,7 +265,11 @@ pub(crate) fn cp08_explorer_outlives_its_session() -> Tried {
     let mut ui = home.open(home.new_session())?;
     ui.submit("go on")?;
     waiting(&mut ui, 1)?;
-    check(processes()?.contains(&ended), "no explorer to be seen", &ended)?;
+    check(
+        processes()?.contains(&ended),
+        "no explorer to be seen",
+        &ended,
+    )?;
     ui.end()?;
     gone(place.path("ws/one"), &ended)?;
 
@@ -242,7 +278,11 @@ pub(crate) fn cp08_explorer_outlives_its_session() -> Tried {
     let mut ui: Ui = home.open(piecrust_client::Open::Existing(id.to_string()))?;
     ui.submit("go on")?;
     waiting(&mut ui, 1)?;
-    check(processes()?.contains(&killed), "no explorer to be seen", &killed)?;
+    check(
+        processes()?.contains(&killed),
+        "no explorer to be seen",
+        &killed,
+    )?;
     process.kill().map_err(said)?; // SIGKILL
     process.wait().map_err(said)?;
     gone(place.path("ws/two"), &killed)?;

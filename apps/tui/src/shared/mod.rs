@@ -9,7 +9,7 @@ pub(crate) mod text;
 pub(crate) mod theme;
 
 use menu::Entry;
-use piecrust_client::Command;
+use piecrust_client::{Command, StatusPart, Theme};
 
 /// Where only the app can go.
 #[derive(Clone, Copy)]
@@ -23,12 +23,24 @@ pub(crate) enum Place {
     Find,
     /// Plan mode on, or off again.
     Plan,
+    /// The page of the diagnosis.
+    Doctor,
     /// Voice input, on or off.
     Dictate,
     /// The path for the export of the open session.
     Export,
     /// The path of a file of another tool.
     Import,
+}
+
+/// What the page of the settings asks for.
+pub(crate) enum Change {
+    Theme(Theme),
+    Notify(bool),
+    /// Whether the status line shows this part.
+    Status(StatusPart, bool),
+    /// Another key for a slash command, by its English name, or its own again.
+    Key(&'static str, Option<String>),
 }
 
 /// What a page asks of the app after a key.
@@ -64,6 +76,9 @@ pub(crate) enum Reply {
     StopJob(u32),
     /// The same for an explorer.
     StopExplorer(u32),
+    Change(Change),
+    /// Looks at the machine again.
+    Diagnose,
 }
 
 impl Reply {

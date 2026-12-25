@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc::SyncSender;
 use std::thread;
@@ -9,6 +10,7 @@ use std::thread;
 use piecrust_core::{Event, Text};
 use piecrust_protocol::approval::{self, RequestId};
 use piecrust_protocol::attach::written;
+use piecrust_protocol::doctor::{Check, Health};
 use piecrust_protocol::{
     Ask, Attached, Found, Kept, KeptAnswer, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi,
 };
@@ -36,11 +38,11 @@ pub(crate) fn start(
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
-        let (kept_in, kept) = mpsc::channel(KEPT_WAITING);
+        let (answers_in, answers) = mpsc::channel(KEPT_WAITING);
         let mut link = Link {
             updates,
-            kept_in,
-            kept,
+            answers_in,
+            answers,
             reach: Reach::new(config),
             seat: None,
             last: None,
@@ -87,9 +89,10 @@ struct Seat {
 
 struct Link {
     updates: SyncSender<Update>,
-    /// What the program has done with the sessions that are kept.
-    kept_in: mpsc::Sender<(Kept, KeptAnswer)>,
-    kept: mpsc::Receiver<(Kept, KeptAnswer)>,
+    /// What the program says when it is started for one thing: [`Update::Kept`] and
+    /// [`Update::Diagnosis`].
+    answers_in: mpsc::Sender<Update>,
+    answers: mpsc::Receiver<Update>,
     reach: Reach,
     seat: Option<Seat>,
     /// The session of the last seat, which may have ended.
@@ -127,9 +130,7 @@ impl Link {
                         self.stale = commands.len();
                     }
                 }
-                Some((kept, answer)) = self.kept.recv() => {
-                    self.tell(Update::Kept(kept, answer))?;
-                }
+                Some(answer) = self.answers.recv() => self.tell(answer)?,
                 message = message => {
                     let kept = match message {
                         Some(message) => self.message(message)?,
@@ -275,7 +276,7 @@ impl Link {
                 Err(problem) => self.problem(&problem),
             },
             Command::Kept(kept) => {
-                let (config, answers) = (self.reach.config().clone(), self.kept_in.clone());
+                let (config, answers) = (self.reach.config().clone(), self.answers_in.clone());
                 // Not a task of this runtime, which would wait for it at the end of the link.
                 thread::spawn(move || {
                     let answer = do_with_kept(&config, &kept);
@@ -283,7 +284,15 @@ impl Link {
                         let why = format!("세션 파일을 다루지 못했습니다: {error}");
                         KeptAnswer::Refused(Text::new(&why))
                     });
-                    drop(answers.blocking_send((kept, answer)));
+                    drop(answers.blocking_send(Update::Kept(kept, answer)));
+                });
+                Ok(())
+            }
+            Command::Diagnose(folder) => {
+                let (config, answers) = (self.reach.config().clone(), self.answers_in.clone());
+                thread::spawn(move || {
+                    let checks = diagnose(&config, folder.as_ref());
+                    drop(answers.blocking_send(Update::Diagnosis(checks)));
                 });
                 Ok(())
             }
@@ -342,6 +351,12 @@ impl Link {
                 session,
                 ..
             }) => Update::Attached {
+                // Without the file the name for the screen is all there is. For most folders it is
+                // the same, and for the others `pick` says that it cannot find the folder.
+                folder: self
+                    .reach
+                    .folder(&id)
+                    .unwrap_or_else(|| workspace.as_str().into()),
                 id: id.to_string(),
                 workspace,
                 session: Box::new(session),
@@ -506,6 +521,22 @@ async fn list(config: &Config) -> Result<Vec<SessionEntry>, String> {
 fn do_with_kept(config: &Config, kept: &Kept) -> io::Result<KeptAnswer> {
     let answer = ask_program(config, "--kept", &serde_json::to_vec(kept)?)?;
     Ok(serde_json::from_slice(&answer)?)
+}
+
+/// What the program finds wrong with this machine, for a session in `folder`. It runs for some
+/// seconds.
+pub fn diagnose(config: &Config, folder: &Path) -> Vec<Check> {
+    let folder = folder.as_os_str().as_encoded_bytes();
+    let checks =
+        ask_program(config, "--doctor", folder).and_then(|json| Ok(serde_json::from_slice(&json)?));
+    checks.unwrap_or_else(|error| {
+        vec![Check {
+            name: Text::new("진단"),
+            health: Health::Fail,
+            said: Text::new(&format!("진단을 실행하지 못했습니다: {error}")),
+            fix: None,
+        }]
+    })
 }
 
 /// What the program writes when it is started with this argument and reads this.
