@@ -123,6 +123,7 @@ fn cp26_requests_beside_each_other_pass_the_limit_together() {
             Err(why) => break why,
         }
         assert!(holds.len() < 1_000, "they cost nothing");
+        assert_eq!(holds.iter().map(Hold::amount).sum::<u64>(), held(&ledger));
         assert!(ledger.kept().spent <= DOLLAR);
     };
     // One after the other could still be sent, so whoever asks may ask again.
@@ -479,6 +480,7 @@ fn cp26_model_that_answers_instead_reads_for_free_what_the_first_one_wrote() {
         let mut running = Vec::new();
         while let Ok((sent, hold)) = send(&mut ledger, &asks) {
             running.push((serde_json::from_slice::<Value>(&sent.body).unwrap(), hold));
+            assert!(running.len() < 1_000, "they cost nothing");
         }
         assert!(running.len() > 1 || limit == DOLLAR, "{}", running.len());
         for (sent, hold) in running {
