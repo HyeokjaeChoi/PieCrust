@@ -10,6 +10,7 @@ fn tokens(input: u64, write: u64, read: u64, output: u64) -> Tokens {
         write,
         read,
         output,
+        searches: 0,
     }
 }
 

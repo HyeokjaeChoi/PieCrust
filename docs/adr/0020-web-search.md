@@ -1,6 +1,6 @@
 # 웹 검색은 사용자가 켠 세션에서만, 검색어 하나를 실은 따로 만든 요청으로 한다
 
-소유자가 2026-12-26에 웹 검색을 넣기로 했다. [M7 설계 8절](../design-m7.md)이 적어 둔 방법을 따르고, 여기서는 정한 것과 [ADR 0019](0019-model-makers.md)로 달라진 것을 적는다. 둘이 다르면 이 문서가 맞다. 코드는 아직 없다.
+소유자가 2026-12-26에 웹 검색을 넣기로 했다. [M7 설계 8절](../design-m7.md)이 적어 둔 방법을 따르고, 여기서는 정한 것과 [ADR 0019](0019-model-makers.md)로 달라진 것을 적는다. 둘이 다르면 이 문서가 맞다. 지금 있는 것은 [만드는 순서](#만드는-순서)의 1이다. 스위치를 켜는 화면이 아직 없어서 검색은 언제나 거부된다.
 
 **검색만 하고 가져오기는 하지 않는다.** 안의 도구 `web_search`는 검색어 하나만 proxy에 준다. 세션 프로세스가 검사하고, 목록에 남기고, 검색만 하는 작은 LLM 요청을 새로 만들어 보낸다. 돌려주는 것은 제목, 주소, 인용한 글이다. 페이지는 지금처럼 도메인 승인을 받아 연다. 본 대화의 요청에 서버 도구를 넣는 것은 어느 제공사에서도 계속 거부한다.
 
@@ -32,7 +32,11 @@
 
 ## 지키는 것
 
-`policy::search`가 정한다: 본문은 `{"query"}` 하나, 1~300자 한 줄, 화면에서 달라지는 문자는 거부, 한 번에 하나, 1분에 10번, 세션에 100번. 비용은 검색 한 번의 값과 작은 요청의 최악을 한도에서 먼저 잡고 보낸다([ADR 0015](0015-cost-limit.md)). 답은 정한 자리의 글만 꺼내고, 글과 주소를 신뢰하지 않는 글로 그린다.
+`policy::search`가 정한다: 본문은 `{"query"}` 하나, 1~300자 한 줄, 화면에서 달라지는 문자는 거부, 한 번에 하나, 1분에 10번, 세션에 100번. 글자는 NFC로 바꾼 뒤에 세고, 센 것과 적은 것과 보낸 것이 같은 글이다. 답은 정한 자리의 글만 꺼내고, 글과 주소를 신뢰하지 않는 글로 그린다.
+
+보내는 차례는 이렇다. 켜져 있나, 수가 남았나, 값을 잡았나([ADR 0015](0015-cost-limit.md)), API에 닿았나, 목록을 디스크에 적었나, 아직 켜져 있나, 그리고 보낸다. 목록은 세션의 폴더에 있어 다시 연 세션도 이어 세고, 읽지 못하면 그 세션에서는 검색하지 않는다.
+
+잡아 두는 값은 $0.033이다. 검색 $0.01에, 모델이 읽는 100,000 token과 쓰는 20,480 token을 더한 것이다. 서버 도구가 든 요청은 모델을 여러 번 부를 수 있어 `max_tokens`보다 많이 쓰고, 몇 번까지인지와 결과가 얼마나 긴지는 문서에 없다. 문서의 예는 모두 6,039 token이다. 실제 값은 `usage`로 센다. 보낸 뒤에 답을 읽지 못하면 잡은 값을 모두 쓴 것으로 센다. **빈틈:** 결과가 그보다 길면 그 검색 하나는 잡은 값보다 비쌀 수 있다. Haiku 5.5는 100,000 token을 넘는 요청의 값이 다섯 배다. 넘은 값도 세므로 그다음 요청부터는 한도가 막는다.
 
 **막지 못하는 것.** 검색어에 담긴 비밀. 도메인 승인이 지키던 것 가운데 이것 하나를 연다. 받는 쪽이 공격자의 서버가 아니라 정해진 회사라는 것, 길이와 횟수, 남는 목록이 양을 줄이고 드러낼 뿐이다. 비밀처럼 생긴 글을 찾아 막는 검사는 넣지 않는다. 바꿔 적으면 지나가고, 막아 준다고 믿게 한다.
 
@@ -62,8 +66,8 @@
 
 | PR | 파일 | 시험 (모두 새것) | 심을 오류 | 함께 할 수 있나 |
 |---|---|---|---|---|
-| **1. 규칙과 길** (M). Anthropic | `policy/src/search.rs`, `proxy/src/search.rs`, `proxy/src/spending.rs`, `testkit/src/anthropic.rs` | `cp27_search_is_sent_before_the_user_turns_it_on`, `cp27_more_than_the_words_of_a_search_leaves`, `cp27_searches_go_on_past_their_number`, `cp27_answer_brings_more_than_text_and_addresses`, `cp26_cost_of_a_search_is_left_out` | 스위치를 보지 않기. 거부한 검색을 횟수에서 빼지 않고 보내기. 검색 값을 빼고 token만 세기 | ADR 0019의 1과 `spending.rs`에서 만난다. 이것을 먼저 합친다 |
-| **2. 스위치, 목록, 도구** (M) | `pi-extension/src/features/search/`, `core`, `protocol`(번호 올림), `boundary/src/environment.rs`, 두 UI의 실행 환경 패널, headless | `cp27_search_is_missing_in_the_list_of_the_user`, `cp27_code_inside_turns_the_search_on`, `cp27_next_session_searches_by_itself`, `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | 목록에 적기 전에 보내기. 회사의 이름을 상수로 쓰기. 스위치를 설정에 저장하기 | 1 뒤. `PROTOCOL`은 ADR 0019의 2와 차례를 맞춘다 |
+| **1. 규칙과 길** (M). Anthropic. **만들었다** | `policy/src/{search,cost}.rs`, `proxy/src/{search,llm,spending}.rs`, `boundary/src/searches.rs` | `cp27_search_is_sent_before_the_user_turns_it_on`, `cp27_more_than_the_words_of_a_search_leaves`, `cp27_searches_go_on_past_their_number`, `cp27_answer_brings_more_than_text_and_addresses`, `cp26_cost_of_a_search_is_left_out`, 아래의 나머지 | 스위치를 보지 않기. 거부한 검색을 횟수에서 빼지 않고 보내기. 검색 값을 빼고 token만 세기 | ADR 0019의 1과 `spending.rs`에서 만난다. 이것을 먼저 합친다 |
+| **2. 스위치, 목록, 도구** (M) | `testkit/src/anthropic.rs`, `pi-extension/src/features/search/`, `core`, `protocol`(번호 올림), `boundary/src/environment.rs`, 두 UI의 실행 환경 패널, headless | `cp27_search_is_missing_in_the_list_of_the_user`, `cp27_code_inside_turns_the_search_on`, `cp27_next_session_searches_by_itself`, `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | 목록에 적기 전에 보내기. 회사의 이름을 상수로 쓰기. 스위치를 설정에 저장하기 | 1 뒤. `PROTOCOL`은 ADR 0019의 2와 차례를 맞춘다 |
 | **3. OpenAI** (S) | `policy/src/search.rs`, `proxy/src/search.rs` | `cp27_search_opens_pages_live`, `cp27_change_of_maker_moves_the_search_unasked` | `external_web_access`를 빼기 | 2와 ADR 0019의 4 뒤 |
 | **4. Brave** (S) | `policy/src/search.rs`, `proxy/src/search.rs`, 키 화면 | `cp27_key_of_the_search_goes_to_another_host` | host를 바꾸기 | 필요하다고 할 때 |
 
@@ -71,5 +75,11 @@
 
 ## 검사
 
-- 검사 없음: 이 문서의 모든 결정. 아직 구현이 없다. 만들 시험은 위 표에 있다.
+- 켠 동안에만 나간다: `cp27_search_is_sent_before_the_user_turns_it_on`, `cp27_search_leaves_after_the_user_has_turned_it_off`, `cp27_search_is_on_in_a_session_that_goes_on_or_after_it_was_turned_off`.
+- 안에서 정하는 것은 검색어뿐이다: `cp27_more_than_the_words_of_a_search_leaves`, `cp27_any_words_change_the_request_or_leave_unseen`, `cp27_request_of_a_search_holds_something_of_the_sandbox`, `cp27_longer_text_leaves_in_another_form`, `cp27_words_that_do_not_show_leave`.
+- 보내기 전에 목록에 적고, 다시 열어도 있다: `cp27_search_leaves_before_it_is_in_the_list`, `cp27_other_words_than_the_sent_ones_are_not_listed`, `cp27_next_process_of_a_session_forgets_what_was_searched_or_searches_by_itself`, `cp27_damaged_list_is_taken_for_an_empty_one`.
+- 횟수와 비용: `cp27_searches_go_on_past_their_number`, `cp27_two_searches_run_at_the_same_time`, `cp26_cost_of_a_search_is_left_out`, `cp26_search_that_may_pass_the_limit_is_sent`, `cp26_failed_search_costs_too_little_or_too_much`.
+- 답: `cp27_answer_brings_more_than_text_and_addresses`, `cp27_page_draws_on_the_screen_or_fills_the_conversation`, `cp27_failed_search_is_told_as_an_answer`.
+- 본 대화의 요청에 든 서버 도구는 그대로 거부한다: `cp06_type_that_pi_never_sent_is_forwarded`.
+- 검사 없음: 스위치, 목록과 표시의 화면, 안의 도구, 계획 모드, OpenAI. 아직 구현이 없다. 만들 시험은 위 표에 있다.
 - 검사 없음: 검색하는 회사가 문서대로 하는지. `tool_choice`로 검색을 반드시 시킬 수 있는지, 가장 싼 모델이 검색어를 그대로 쓰는지는 유료 요청으로만 안다.

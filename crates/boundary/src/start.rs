@@ -33,7 +33,7 @@ use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
-use crate::index::COSTS;
+use crate::index::{COSTS, SEARCHES};
 use crate::instructions;
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
@@ -42,6 +42,7 @@ use crate::repositories::{DotGit, remember};
 use crate::repository::make as make_directory;
 use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
+use crate::searches::search;
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret, there};
 use crate::skills;
@@ -374,6 +375,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let kept = record.as_deref().and_then(Path::parent);
     let copies = kept.map(|session| session.join("discarded"));
     let cost_record = kept.map(|session| session.join(COSTS));
+    let search_record = kept.map(|session| session.join(SEARCHES));
     let own_id = session.clone();
 
     let own = Own {
@@ -497,7 +499,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         .collect();
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
-    let (spending, costs) = part(move || Ok(costs(cost_record))).await?;
+    let ((spending, costs), search) =
+        part(move || Ok((costs(cost_record), search(search_record)))).await?;
     let proxy = loop {
         let config = Config {
             llm_key: llm_key.clone(),
@@ -508,6 +511,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),
             spending: spending.clone(),
+            search: search.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)

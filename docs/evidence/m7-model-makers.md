@@ -11,7 +11,7 @@
 | Anthropic | 있음 | `api.anthropic.com` `/v1/messages` | 내장, Anthropic Messages |
 | OpenAI | 있음 | `api.openai.com` `/v1/responses` | 내장, Responses |
 | Google | 있음 | `generativelanguage.googleapis.com` `/v1beta/models/{id}:streamGenerateContent` | 내장, 자기 프로토콜 |
-| xAI | 있음 | `api.grok.com` `/v1/responses`. pi에 적힌 `api.x.ai`는 읽은 문서에 없다 [xai-quick] | 내장, Responses |
+| xAI | 있음 | `api.grok.com` `/v1/responses`. pi에 적힌 `api.x.ai`는 예전 이름이고 아직 된다 [xai-quick] [xai-sdk] | 내장, Responses |
 | Meta | 있음 | `api.meta.ai` `/v1/responses` | 내장, Responses |
 | DeepSeek | 있음 | `api.deepseek.com` `/chat/completions` | 내장, Chat |
 | Moonshot (Kimi) | 있음 | `api.moonshot.ai` `/v1/chat/completions` | 내장, Chat |
@@ -50,6 +50,25 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | `thinkingmachines/inkling-2-small` | 아니오 | `fireworks` 0.30/1.00 들 11곳 |
 
 위에 적은 자리는 모두 도구 호출을 받는다고 표시돼 있다. Ling의 가장 새 모델(3.3)은 목록에 없었다.
+
+### 키가 가는 host를 두 곳에서 확인
+
+키는 한 번 잘못 보내면 돌려받지 못한다. 그래서 host마다 그 회사가 낸 **서로 다른 두 곳**에서 같은 이름을 찾았다. 하나는 문서, 하나는 SDK나 자기 저장소의 코드다. 둘째가 없으면 표에 넣지 않는다.
+
+| host | 문서 | 둘째 |
+|---|---|---|
+| `api.anthropic.com` | [ant-websearch] | SDK `anthropic-sdk-python`의 `_client.py` |
+| `api.openai.com` | [openai-create] | 저장소 `openai/openai-openapi`의 `openapi.yaml` |
+| `generativelanguage.googleapis.com` | [google-generate] | SDK `googleapis/python-genai`의 `_api_client.py` |
+| `api.grok.com` | [xai-quick]. 예전 문서 주소 `docs.x.ai`가 여기로 넘긴다 | SDK `xai-org/xai-sdk-ts` 0.2.17(2026-12-18)의 `constants.ts`. 기본 주소를 `api.x.ai`에서 바꿨고 예전 것도 된다고 적었다. `xai-sdk-python` 1.21.0의 기본은 아직 `api.x.ai`다 |
+| `api.minimax.io` | [minimax-anthropic] | 저장소 `MiniMax-AI/Mini-Agent`의 README |
+| `api.mistral.ai` | [mistral-chat] | SDK `mistralai/client-python`의 `sdkconfiguration.py` |
+| `api.z.ai` | [zai-chat] | Z.ai가 PyPI에 낸 `zai-sdk` 0.2.3의 설명 |
+| `api.stepfun.ai` | [step-chat] | 저장소 `stepfun-ai/Step-3.5-Flash`의 README |
+| `api.xiaomimimo.com` | [xiaomi-think] | 저장소 `XiaomiMiMo/MiMo-Code`의 `docs/compose/spec/xiaomi-auth-provider-split.md` |
+| `api.subq.ai` | [subq-chat] | 회사의 첫 화면 `subq.ai` |
+| `openrouter.ai` | [or-routing] | SDK `OpenRouterTeam/typescript-sdk`의 `config.ts` |
+| `api.meta.ai`, `api.deepseek.com`, `api.moonshot.ai`, `api.upstage.ai`, `dashscope-intl.aliyuncs.com` | 있음 | **아직 찾지 못했다.** 그 줄을 더하는 PR이 먼저 찾는다 |
 
 ## 2. 값과 세는 법
 
@@ -144,7 +163,7 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 - Anthropic: [ant-websearch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [ant-pricing](https://platform.claude.com/docs/en/about-claude/pricing), [ant-subproc](https://trust.anthropic.com/subprocessors)
 - OpenAI: [openai-pricing](https://developers.openai.com/api/docs/pricing.md), [openai-create](https://developers.openai.com/api/reference/resources/responses/methods/create.md), [openai-reasoning](https://developers.openai.com/api/docs/guides/reasoning.md), [openai-websearch](https://developers.openai.com/api/docs/guides/tools-web-search.md), [openai-yourdata](https://developers.openai.com/api/docs/guides/your-data.md)
 - Google: [google-generate](https://aistudio.google.com/api-reference/generate-content/generate-content.md), [google-signatures](https://aistudio.google.com/docs/thought-signatures.md?generate-content=true), [google-openai](https://aistudio.google.com/docs/openai.md), [google-thinking](https://ai.google.dev/gemini-api/docs/thinking.md.txt), [google-interactions](https://ai.google.dev/gemini-api/docs/interactions.md.txt), [google-pricing](https://aistudio.google.com/docs/pricing.md), [google-terms](https://aistudio.google.com/docs/terms.md)
-- xAI: [xai-quick](https://docs.grok.com/developers/quickstart.md), [xai-regions](https://docs.grok.com/developers/advanced-api-usage/regions.md), [xai-pricing](https://docs.grok.com/developers/pricing.md), [xai-security](https://docs.grok.com/developers/faq/security.md)
+- xAI: [xai-quick](https://docs.grok.com/developers/quickstart.md), [xai-regions](https://docs.grok.com/developers/advanced-api-usage/regions.md), [xai-pricing](https://docs.grok.com/developers/pricing.md), [xai-security](https://docs.grok.com/developers/faq/security.md), [xai-sdk](https://github.com/xai-org/xai-sdk-ts/blob/main/CHANGELOG.md)
 - Meta: [meta-resp](https://dev.meta.ai/docs/protocols/responses.md), [meta-models](https://dev.meta.ai/docs/models.md), [meta-pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), [meta-tos](https://dev.meta.ai/legal/terms-of-service), [meta-geo](https://dev.meta.ai/legal/geographic-use-policy)
 - DeepSeek: [deepseek-pricing](https://api-docs.deepseek.com/quick_start/pricing/), [deepseek-thinking](https://api-docs.deepseek.com/guides/thinking_mode/), [deepseek-chat](https://api-docs.deepseek.com/api/create-chat-completion), [deepseek-privacy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html)
 - Moonshot: [kimi-overview](https://platform.kimi.ai/docs/api/overview.md), [kimi-chat](https://platform.kimi.ai/docs/api/chat.md), [kimi-pricing](https://platform.kimi.ai/docs/pricing/chat.md)
