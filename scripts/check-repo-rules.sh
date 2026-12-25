@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Rules that rustc, clippy and cargo-deny cannot express. Needs no Rust toolchain.
+#   check-repo-rules.sh         checks the files
+#   check-repo-rules.sh tests   checks the test names in `cargo nextest list` output on stdin
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+failed=0
+fail() {
+  echo "repo rule: $1" >&2
+  failed=1
+}
+# grep that finds nothing is fine; grep that breaks stops the script.
+find_lines() { grep "$@" || [ $? -eq 1 ]; }
+files() { git ls-files -co --exclude-standard "$@"; }
+
+if [ "${1:-}" = tests ]; then
+  case "$(uname -s)" in
+    Darwin) os=macos ;;
+    Linux) os=linux ;;
+    *) os=windows ;;
+  esac
+  found=$(tr -d '\r' | sed -E 's/.*(::| )//')
+  required=$(sed -nE 's/^\| CP-[0-9]{2} \| `([a-z0-9_]+)` \| (all|'$os') \|$/\1/p' docs/critical-paths.md)
+  [ -n "$required" ] || fail "docs/critical-paths.md requires no test on $os"
+  # A row that does not parse would drop its test without a word.
+  bad=$(find_lines -E '^\| CP-[0-9]+ \| *`' docs/critical-paths.md |
+    find_lines -vE '^\| CP-[0-9]{2} \| `[a-z0-9_]+` \| (all|macos|linux|windows) \|$')
+  [ -z "$bad" ] || fail "unreadable row in docs/critical-paths.md: $bad"
+  for name in $required; do
+    grep -qx "$name" <<<"$found" || fail "required test is missing: $name"
+  done
+  bad=$(find_lines -vE '^(cp[0-9]{2}|issue_[0-9]+|budget)_' <<<"$found")
+  [ -z "$bad" ] || fail "test names must start with cpNN_, issue_N_ or budget_: $(tr '\n' ' ' <<<"$bad")"
+  exit $failed
+fi
+
+# ban <perl regex> <message>: no Rust file may match. An attribute may span lines.
+ban() {
+  local hits
+  hits=$(files -z '*.rs' | BANNED=$1 xargs -0 perl -0777 -ne '
+    while (/$ENV{BANNED}/gm) { print " $ARGV:", 1 + (substr($_, 0, $-[0]) =~ tr/\n//) }')
+  [ -z "$hits" ] || fail "$2:$hits"
+}
+attribute='#!?\s*\[[^\]]*'
+groups='warnings|unused|future_incompatible|let_underscore|nonstandard_style|clippy::(?:all|cargo|complexity|correctness|nursery|pedantic|perf|restriction|style|suspicious|allow_attributes\w*)'
+
+[ -n "$(files '*.rs')" ] || fail "found no Rust files to check"
+ban "$attribute"'\ballow\s*\(' "use #[expect(lint, reason = \"...\")], not allow"
+ban "$attribute"'\b(?:expect|warn)\s*\([^\]]*\b(?:'"$groups"')\s*[,)]' "name one lint, not a group"
+ban '\bcfg(?:_attr)?\s*!?\s*\([^\]]*\bclippy\b(?!::)' "do not hide code from clippy"
+ban '^(?!#!\[forbid\(unsafe_code\)\]$).*\bunsafe_code\b' "the unsafe_code lint may only be forbidden"
+ban '#\s*\[\s*(?:cfg_attr\s*\([^\]]*\b)?ignore\b' "do not skip tests"
+ban '\bmutants::' "name mutation exceptions in .cargo/mutants.toml"
+
+for root in $(files 'crates/*/src/lib.rs' 'crates/*/src/main.rs'); do
+  grep -qx '#!\[forbid(unsafe_code)\]' "$root" || fail "$root lacks #![forbid(unsafe_code)]"
+done
+
+# A crate's own clippy.toml replaces the root file, so it must repeat every root entry.
+entries=$(grep '^  { path = ' clippy.toml) || fail "clippy.toml has no entries"
+[ -f crates/policy/clippy.toml ] || fail "crates/policy/clippy.toml is missing"
+for config in $(files '*clippy.toml'); do
+  case "$config" in
+    clippy.toml) ;;
+    *.clippy.toml) fail "$config: name it clippy.toml" ;;
+    *)
+      missing=$(find_lines -vxFf "$config" <<<"$entries")
+      [ -z "$missing" ] || fail "$config lacks these root entries:
+$missing"
+      ;;
+  esac
+done
+
+# Any other setting could narrow the mutation run. The ceiling only goes down.
+ceiling=0
+exceptions=$(find_lines -vE '^(#.*|test_tool = "nextest"|additional_cargo_args = \["--locked"\]|exclude_re = \[|\])$' .cargo/mutants.toml)
+bad=$(find_lines -vE "^  '[^']+', # .+" <<<"$exceptions")
+[ -z "$bad" ] || fail "unexpected line in .cargo/mutants.toml: $bad"
+[ -z "$exceptions" ] || [ "$(wc -l <<<"$exceptions")" -le "$ceiling" ] || fail "more than $ceiling mutation exceptions"
+
+# git ignores a hook that is not executable.
+for script in .githooks/pre-commit .githooks/pre-push scripts/gate.sh; do
+  case "$(git ls-files -s "$script")" in
+    100755*) ;;
+    *) fail "$script is not committed as executable" ;;
+  esac
+done
+
+# A CI job that ci-required does not wait for can fail unnoticed.
+ci=.github/workflows/ci.yml
+jobs=$(sed -n '/^jobs:/,$s/^  \([a-z-]*\):$/\1/p' "$ci" | grep -vx ci-required | sort)
+needs=$(sed -n '/^  ci-required:/,$s/^    needs: \[\(.*\)\]$/\1/p' "$ci" | tr -d ' ' | tr ',' '\n' | sort)
+[ -n "$jobs" ] && [ "$jobs" = "$needs" ] || fail "ci-required in $ci must need every other job"
+
+exit $failed

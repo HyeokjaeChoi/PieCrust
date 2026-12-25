@@ -1,0 +1,29 @@
+// Reads `cargo metadata --no-deps` on stdin and fails on any crate or dependency not listed here.
+import { readFileSync } from 'node:fs';
+
+// deps: what the crate may use. dev: what only its tests may use.
+const CRATES = {
+  'piecrust-policy': { deps: ['toml', 'unicode-normalization'], dev: ['proptest'] },
+};
+const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
+
+const errors = [];
+const { packages } = JSON.parse(readFileSync(0, 'utf8'));
+const members = new Set(packages.map((p) => p.name));
+for (const name of Object.keys(CRATES)) {
+  if (!members.has(name)) errors.push(`${name}: listed here but not in the workspace`);
+}
+for (const { name, dependencies } of packages) {
+  const allowed = CRATES[name];
+  if (!allowed) {
+    errors.push(`${name}: not listed in scripts/arch-check.mjs`);
+    continue;
+  }
+  for (const d of dependencies) {
+    const listed = d.kind === 'dev' ? [...allowed.deps, ...allowed.dev] : allowed.deps;
+    if (!listed.includes(d.name)) errors.push(`${name} -> ${d.name} (${d.kind ?? 'normal'}): not allowed`);
+    if (!members.has(d.name) && d.source !== CRATES_IO) errors.push(`${name} -> ${d.name}: not from crates.io`);
+  }
+}
+for (const e of errors) console.error(`arch-check: ${e}`);
+process.exit(errors.length ? 1 : 0);

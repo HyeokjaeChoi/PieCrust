@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  # No branch filter: a PR stacked on another branch needs CI too.
+  pull_request:
+  # Fills the cache that PRs read.
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # The runner has 14 GB of disk.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.changed.outputs.kind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # A PR is checked out as its merge into the base, so HEAD^1 is the base.
+      - id: changed
+        run: |
+          kind=$(scripts/changed.sh HEAD^1)
+          echo "changed: $kind"
+          echo "kind=$kind" >>"$GITHUB_OUTPUT"
+
+  repo-rules:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: zizmor@1.33.1,shellcheck@0.12.0
+          fallback: none
+      - name: Install actionlint
+        run: |
+          curl -fsSLo actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz" | sha256sum -c
+          tar -xzf actionlint.tgz -C "$RUNNER_TEMP" actionlint
+          rm actionlint.tgz
+      - run: scripts/gate.sh rules
+      # actionlint runs shellcheck on every `run` block. SC2016 flags quoted jq and printf text.
+      - run: '"$RUNNER_TEMP/actionlint"'
+        env:
+          SHELLCHECK_OPTS: -e SC2016
+      - run: zizmor .github
+      - name: Flag changed gate files
+        if: github.event_name == 'pull_request'
+        run: |
+          # Read the list from both sides, so that a PR cannot take a file off it unseen.
+          list() { git show "$1:AGENTS.md" | sed -n '/^```gate-files$/,/^```$/p' | sed '1d;$d'; }
+          { list HEAD^1; list HEAD; } | sort -u >"$RUNNER_TEMP/gate-files"
+          test -s "$RUNNER_TEMP/gate-files"
+          mapfile -t specs <"$RUNNER_TEMP/gate-files"
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD -- "${specs[@]}")
+          if [ -n "$changed" ]; then
+            echo "::warning title=Gate files changed::Only the owner merges this PR."
+            printf '## 게이트 파일이 바뀌었다\n\n소유자만 병합한다.\n\n```text\n%s\n```\n' "$changed" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      # Read from the API, so that a re-run sees a corrected body.
+      - name: Require an issue in the PR body
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'renovate[bot]'
+        run: |
+          body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          grep -qiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[1-9]' <<<"$body" || {
+            echo "::error::The PR body must contain 'Closes #N'."
+            exit 1
+          }
+
+  rust:
+    needs: changes
+    if: needs.changes.outputs.kind != 'docs'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target/gate
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-nextest@0.9.154
+          fallback: none
+      - run: scripts/gate.sh full
+
+  deps:
+    needs: changes
+    if: needs.changes.outputs.kind != 'docs'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-deny@0.22.3,osv-scanner@2.7.1
+          fallback: none
+      - run: cargo deny --locked check bans licenses sources
+      # Exits non-zero when it finds no package in the lockfile.
+      - run: osv-scanner scan source --lockfile Cargo.lock
+
+  mutation-critical:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-nextest@0.9.154,cargo-mutants@27.1.0
+          fallback: none
+      - run: scripts/mutation-critical.sh HEAD^1
+
+  # The only required check. It must need every other job; check-repo-rules.sh compares the lists.
+  ci-required:
+    if: always()
+    needs: [changes, repo-rules, rust, deps, mutation-critical]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          # A job may be skipped only when `changes` succeeded and found nothing but documents.
+          jq -e '
+            (.changes.result == "success" and .changes.outputs.kind == "docs") as $docs
+            | all(to_entries[];
+                .value.result == "success"
+                or ($docs and .value.result == "skipped" and (.key == "rust" or .key == "deps")))
+          ' <<<"$NEEDS"
