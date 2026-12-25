@@ -56,8 +56,19 @@ fn host(name: &str) -> Action {
     Action::OpenHost(Host::parse(name).unwrap())
 }
 
-fn three_kinds() -> [Action; 3] {
-    [push("main"), command("test"), host("new.example")]
+fn call(tool: &str) -> Action {
+    let address = "https://mcp.example.com/mcp";
+    let fields = ["linear", address, tool, r#"{"title":"a"}"#];
+    Action::McpCall(McpCall::from_fields(fields).unwrap())
+}
+
+fn four_kinds() -> [Action; 4] {
+    [
+        push("main"),
+        command("test"),
+        host("new.example"),
+        call("create_issue"),
+    ]
 }
 
 fn answered(ui: UiId, id: RequestId, unknown: usize, answer: Answer) -> Event {
@@ -118,6 +129,7 @@ fn carried_out(effect: Effect) -> Option<(RequestId, Action)> {
     }
     match effect {
         Effect::StartPush(approved) => used(approved, Action::Push),
+        Effect::StartMcpCall(approved) => used(approved, Action::McpCall),
         Effect::StartHostCommand(approved) => used(approved, Action::HostCommand),
         Effect::AllowHost(approved) => used(approved, Action::OpenHost),
         Effect::Respond(_)
@@ -137,7 +149,10 @@ fn starts(effects: &[Effect]) -> bool {
     effects.iter().any(|effect| {
         matches!(
             effect,
-            Effect::StartPush(_) | Effect::StartHostCommand(_) | Effect::AllowHost(_)
+            Effect::StartPush(_)
+                | Effect::StartHostCommand(_)
+                | Effect::StartMcpCall(_)
+                | Effect::AllowHost(_)
         )
     })
 }
@@ -186,6 +201,7 @@ fn cp01_approval_starts_another_action_than_the_one_stored() {
         (run("empty", &["a"]), run("workspace", &["a"])),
         (host("a.example"), host("b.example")),
         (push("main"), command("main")),
+        (call("create_issue"), call("get_issue")),
     ] {
         let (mut state, one) = asked(first.clone());
         let two = ask(&mut state, second.clone());
@@ -201,7 +217,7 @@ fn cp01_approval_starts_another_action_than_the_one_stored() {
 
 #[test]
 fn cp01_question_shows_another_action_than_the_one_stored() {
-    for action in three_kinds() {
+    for action in four_kinds() {
         let mut state = start("");
         assert_eq!(step(&mut state, Event::UiAttached(TUI)), vec![]);
         let id = RequestId {
@@ -271,7 +287,7 @@ fn cp01_approval_counts_for_more_than_its_screen_said() {
 
 #[test]
 fn cp02_expired_refused_or_abandoned_request_starts() {
-    for action in three_kinds() {
+    for action in four_kinds() {
         let by_the_requester = matches!(action, Action::OpenHost(_)).then_some("host");
         for end in [
             Event::TimerFired as fn(RequestId) -> Event,
@@ -296,7 +312,7 @@ fn cp02_expired_refused_or_abandoned_request_starts() {
 /// The requester left between the approval and the disk. The person's yes no longer counts.
 #[test]
 fn cp02_requester_left_after_the_approval_and_the_action_starts() {
-    for action in [push("main"), command("test")] {
+    for action in [push("main"), command("test"), call("create_issue")] {
         let (mut state, id) = asked(action);
         assert_ne!(step(&mut state, yes(TUI, id)), vec![]);
         let abandoned = Settlement::Stopped(Stop::Abandoned);
@@ -315,7 +331,7 @@ fn cp02_requester_left_after_the_approval_and_the_action_starts() {
 
 #[test]
 fn cp02_request_without_a_ui_is_approved_or_dropped_before_expiry() {
-    for action in three_kinds() {
+    for action in four_kinds() {
         let mut state = start("");
         let id = ask(&mut state, action.clone());
         assert_eq!(step(&mut state, yes(TUI, id)), vec![], "nobody is attached");
@@ -335,7 +351,7 @@ fn cp02_request_without_a_ui_is_approved_or_dropped_before_expiry() {
 
 #[test]
 fn cp02_action_starts_before_its_intent_is_on_disk() {
-    for action in three_kinds() {
+    for action in four_kinds() {
         let (mut state, id) = asked(action.clone());
         assert_eq!(
             step(&mut state, yes(TUI, id)),
@@ -358,7 +374,7 @@ fn cp02_action_starts_before_its_intent_is_on_disk() {
 
 #[test]
 fn cp02_failed_journal_write_starts_an_action() {
-    for action in three_kinds() {
+    for action in four_kinds() {
         let (mut state, id) = asked(action.clone());
         assert_ne!(step(&mut state, yes(TUI, id)), vec![]);
         assert_eq!(
@@ -471,7 +487,7 @@ fn cp02_submission_beyond_the_queue_limit_is_stored() {
         ask(&mut state, push("main"));
     }
     let full = || vec![Effect::Respond(Reply::QueueFull)];
-    for action in three_kinds() {
+    for action in four_kinds() {
         assert_eq!(step(&mut state, Event::Submitted(action)), full());
     }
     // One that is approved no longer waits for an answer, and one more fits.
@@ -501,7 +517,7 @@ fn cp02_requests_that_ended_fill_the_memory() {
 
 #[test]
 fn cp03_approval_starts_its_action_twice() {
-    for action in three_kinds() {
+    for action in four_kinds() {
         let (mut state, id) = running(action);
         for event in [
             Event::IntentRecorded(id),
@@ -535,6 +551,8 @@ fn cp03_unknown_result_is_not_shown_when_the_action_is_asked_again() {
         (push("main"), push("dev"), 1),
         (command("a"), command("a "), 1),
         (command("a"), push("main"), 1),
+        (call("a"), push("main"), 1),
+        (push("main"), call("a"), 1),
         // The list of hosts is empty again. A host that is opened twice is open.
         (command("a"), host("new.example"), 0),
         (host("new.example"), host("new.example"), 0),
@@ -568,7 +586,7 @@ fn cp03_unknown_result_is_not_shown_when_the_action_is_asked_again() {
 /// The connection broke off after the push was sent, or the command was killed.
 #[test]
 fn cp03_result_the_executor_cannot_tell_is_forgotten() {
-    for action in [push("main"), command("test")] {
+    for action in [push("main"), command("test"), call("create_issue")] {
         let (mut state, first) = running(action.clone());
         assert_eq!(
             step(&mut state, finished(first, None)),
@@ -643,7 +661,7 @@ fn cp07_connections_to_one_host_are_asked_about_twice() {
 #[test]
 fn cp08_action_starts_after_its_abort_was_confirmed() {
     let aborted = Settlement::Stopped(Stop::Aborted);
-    for action in three_kinds() {
+    for action in four_kinds() {
         let (mut state, id) = asked(action.clone());
         let abort = || Event::AbortRequested(id);
         assert_eq!(step(&mut state, abort()), vec![announce(id, aborted)]);
@@ -665,12 +683,12 @@ fn cp08_action_starts_after_its_abort_was_confirmed() {
 
 #[test]
 fn cp08_abort_of_a_running_action_is_confirmed() {
-    for action in [push("main"), command("test")] {
+    for action in [push("main"), command("test"), call("create_issue")] {
         let end = |id, why| vec![Effect::EndCommand { id, why }];
-        let is_push = matches!(action, Action::Push(_));
+        let is_sent = matches!(action, Action::Push(_) | Action::McpCall(_));
         let (mut state, id) = running(action);
         let too_late = vec![Effect::AbortTooLate(id)];
-        let (aborted, left) = if is_push {
+        let (aborted, left) = if is_sent {
             (vec![Effect::AbortTooLate(id)], vec![])
         } else {
             (end(id, Stop::Aborted), end(id, Stop::Abandoned))
@@ -692,7 +710,7 @@ fn cp08_abort_of_a_running_action_is_confirmed() {
 
 #[test]
 fn cp11_second_answer_changes_the_outcome() {
-    for action in three_kinds() {
+    for action in four_kinds() {
         let two_uis = || {
             let (mut state, id) = asked(action.clone());
             assert_ne!(step(&mut state, Event::UiAttached(GUI)), vec![]);
@@ -814,6 +832,6 @@ fn cp13_question_does_not_say_that_nobody_answered_the_one_before() {
 /// The times that were agreed. Whoever shortens one has to say so here.
 #[test]
 fn cp13_question_takes_an_approval_too_early() {
-    let hold = three_kinds().map(|action| action.hold().as_millis());
-    assert_eq!(hold, [1000, 2000, 1000]);
+    let hold = four_kinds().map(|action| action.hold().as_millis());
+    assert_eq!(hold, [1000, 2000, 1000, 1000]);
 }

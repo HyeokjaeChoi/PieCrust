@@ -140,7 +140,7 @@ pub use memory::Notes;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
-pub use piecrust_proxy::{GitToken, Outside};
+pub use piecrust_proxy::{GitToken, McpToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -150,13 +150,13 @@ pub use servers::Servers;
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, has_llm_key, llm_key, start};
+pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
 #[cfg(unix)]
 pub use terminal::Terminal;
 #[cfg(not(unix))]
 pub use unsupported::{
     Attachments, Commits, Files, Notes, Servers, Started, Terminal, git_token, harden, llm_key,
-    start,
+    mcp_token, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].
@@ -201,6 +201,9 @@ pub struct Start {
     /// Reads the user's token for GitHub, like [`git_token`]. Only the proxy calls it, for the
     /// first fetch or push. If it gives none, git reaches no repository, and says why.
     pub git_token: GitToken,
+    /// Reads the user's token for the MCP server at an address, like [`mcp_token`]. Only the proxy
+    /// calls it, once for each server.
+    pub mcp_token: McpToken,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,
 }

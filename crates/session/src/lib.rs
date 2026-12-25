@@ -72,11 +72,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use piecrust_boundary::approvals::Approvals;
+use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
-    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, NotBrought, Notes,
-    Outside, Programs, Servers, Settle, Started, Surroundings, Terminal, UserEnvironment,
-    WithoutGit, not_chosen,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, McpToken,
+    NotBrought, Notes, Outside, Programs, Servers, Settle, Started, Surroundings, Terminal,
+    UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
@@ -131,6 +131,7 @@ pub struct World {
     pub environment: UserEnvironment,
     pub llm_key: LlmKey,
     pub git_token: GitToken,
+    pub mcp_token: McpToken,
     pub outside: Outside,
     /// How long a run goes on without any UI. [`UNATTENDED`].
     pub unattended: Duration,
@@ -320,6 +321,7 @@ const OVER: &str = "이 세션에서는 더 승인할 수 없습니다. 계속�
 enum Next {
     Command(Option<Command>),
     Commits(Commits),
+    Unasked(Unasked),
     Costs(CostNews),
     News(Option<Vec<String>>),
     Records(Option<Records>),
@@ -344,6 +346,8 @@ struct Loop {
     bringing: Option<JoinHandle<Commits>>,
     /// What came of the same before a push.
     before_push: mpsc::Receiver<Commits>,
+    /// The MCP calls that go out without a question, once their line is in the conversation.
+    unasked: mpsc::Receiver<Unasked>,
     /// Why that failed the last time. Said once, not after every turn.
     not_brought: Option<NotBrought>,
     /// Go with the prompt that the next step sends.
@@ -426,6 +430,7 @@ fn begin(
         used: BTreeSet::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
+        unasked: std::mem::replace(&mut started.unasked, mpsc::channel(1).1),
         served: served(handle.clone()),
         session,
         commands,
@@ -611,6 +616,7 @@ impl Loop {
                 records,
                 bringing,
                 before_push,
+                unasked,
                 costs,
                 ..
             } = self;
@@ -641,6 +647,7 @@ impl Loop {
                             records = records.recv() => Next::Records(records),
                             commits = finished(bringing) => Next::Commits(commits),
                             Some(commits) = before_push.recv() => Next::Commits(commits),
+                            Some(call) = unasked.recv() => Next::Unasked(call),
                             news = told(costs) => Next::Costs(news),
                             lines = news.next() => Next::News(lines),
                         }
@@ -661,6 +668,12 @@ impl Loop {
                 Next::Records(None) => return Reason::HarnessGone,
                 Next::Commits(commits) => {
                     self.tell(commits);
+                    continue;
+                }
+                Next::Unasked(Unasked { line, kept }) => {
+                    self.explain(line);
+                    // Whoever waits for it may be gone.
+                    kept.send(()).ok();
                     continue;
                 }
                 Next::Costs(news) => {
@@ -722,6 +735,9 @@ impl Loop {
                     if takes && attached::full(&self.sent, &images) {
                         takes = false;
                         self.explain_all([attached::FULL.to_owned()]);
+                    }
+                    if takes {
+                        self.approvals.prompted().await;
                     }
                     if let Some(costs) = self.costs.as_ref().filter(|_| takes) {
                         costs.asked_again();

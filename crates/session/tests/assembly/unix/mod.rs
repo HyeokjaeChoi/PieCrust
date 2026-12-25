@@ -24,6 +24,7 @@ mod host_command;
 mod jobs;
 mod kept;
 mod mcp;
+mod mcp_remote;
 mod memory;
 mod program;
 mod push;
@@ -311,6 +312,10 @@ tests! {
         cp04_commit_of_the_terminal_is_lost_when_it_closes
         cp08_terminal_outlives_its_session
         cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked;
+    mcp_remote:
+        cp06_mcp_token_is_seen_inside
+        cp07_mcp_server_at_a_denied_host_is_reached
+        cp08_mcp_call_waits_on_after_an_abort;
 }
 
 pub(crate) fn main() -> ExitCode {
