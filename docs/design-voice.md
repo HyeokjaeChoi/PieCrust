@@ -104,7 +104,7 @@ Linux, WSL2: `parec`(16 kHz raw)의 출력을 메모리에 모으고, 끝나면 
 | 받아쓰던 것이 디스크와 프로세스에 남는다 | UI는 나가기 전에 녹음 프로그램과 whisper가 끝나는 것을 잠시 기다린다. UI가 죽었으면 다음에 받아쓰기를 시작할 때 그 `voice-*` 폴더를 지운다. 쓰는 중인 폴더는 잠겨 있어 건드리지 않는다. 죽은 UI가 띄운 whisper는 하던 일을 마치고 끝난다 |
 | 글에 제어 문자나 방향 문자가 섞인다 | 붙여넣기와 같은 정리를 거치고 줄바꿈은 빈칸으로 바꾼다 |
 | 샌드박스 밖의 다른 프로그램이 헬퍼를 띄워, 이미 허용한 마이크를 빌려 쓴다 | 막는 것은 다른 사용자와 샌드박스 안의 코드까지다. 샌드박스 밖에서 도는 같은 사용자의 프로그램은 헬퍼를 빌려 한 번에 60초까지 받아쓴 글을 얻을 수 있고, 그동안 macOS의 마이크 표시가 뜬다. 헬퍼는 상대의 이름과 폴더를 보지만, 듣고 나서 `piecrust`가 되는 프로그램은 이것으로 가를 수 없다 |
-| 다른 프로그램의 코드가 헬퍼 안에서 돌며 마이크를 쓴다 | 헬퍼는 hardened runtime과 `com.apple.security.device.audio-input` 하나로 서명한다. `DYLD_INSERT_LIBRARIES`는 무시된다. `scripts/build-voice.sh`가 서명과 무시되는 것을 확인한다 |
+| 다른 프로그램의 코드가 헬퍼 안에서 돌며 마이크를 쓴다 | 헬퍼는 hardened runtime과 `com.apple.security.device.audio-input` 하나로 서명한다. `DYLD_INSERT_LIBRARIES`는 무시된다. 이 막음은 System Integrity Protection이 켜져 있을 때(Mac의 기본값)만 선다. 꺼진 Mac에서는 막지 못한다. `scripts/build-voice.sh`가 서명을 확인하고, SIP가 켜진 곳에서는 무시되는 것도 확인한다. 꺼진 곳에서는 확인하지 않았다고 알린다 |
 
 ### 3.4 시험
 

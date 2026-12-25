@@ -69,8 +69,15 @@ grep -q '^CodeDirectory .*(.*runtime.*)' <<<"$(codesign --display --verbose "$ap
 held=$(codesign --display --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - -) || held=none
 [ "$held" = '{"com.apple.security.device.audio-input":true}' ] || signed "has these entitlements: $held"
 # dyld ends a program that may be given a library and does not find it. This one does not look for
-# it, and says how to call it: it gets no further without arguments, so no microphone.
-code=0
-DYLD_INSERT_LIBRARIES=/nonexistent "$app/Contents/MacOS/piecrust-voice" >/dev/null 2>&1 || code=$?
-[ "$code" = 2 ] || signed "takes a library that another names (exit $code)"
+# it, and says how to call it: it gets no further without arguments, so no microphone. macOS holds a
+# program to this only with System Integrity Protection on, which is off on GitHub's runners.
+sip=$(csrutil status 2>&1) || sip="csrutil: $sip"
+if grep -q 'status: enabled\.' <<<"$sip"; then
+  code=0
+  DYLD_INSERT_LIBRARIES=/nonexistent "$app/Contents/MacOS/piecrust-voice" >/dev/null 2>&1 || code=$?
+  [ "$code" = 2 ] || signed "takes a library that another names (exit $code)"
+else
+  echo "build-voice: not tried whether the helper ignores a library that another names," \
+    "because macOS does not enforce it here: $sip" >&2
+fi
 echo "build-voice: $app"
