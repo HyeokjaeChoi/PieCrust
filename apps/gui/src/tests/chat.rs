@@ -699,7 +699,7 @@ fn cp12_gui_pasted_image_or_file_is_lost() {
     let mut ui = Ui::new(USUAL);
     let clipboard = clipboard::memory();
     ui.window.use_clipboard(&clipboard);
-    let paste = |ui: &mut Ui| ui.chord(Key::Text("v".into()), COMMAND);
+    let paste = |ui: &mut Ui| ui.chord(Key::Command('v'), COMMAND);
     let image = ClipboardImage::from_png(png).unwrap();
     clipboard.set_content(ClipboardContent::default().with_image(image));
     paste(&mut ui);

@@ -321,7 +321,7 @@ fn cp12_gui_notice_makes_the_conversation_jump() {
                 let image = ClipboardImage::from_png(super::chat::PIXEL.to_vec()).unwrap();
                 clipboard.set_content(ClipboardContent::default().with_image(image));
                 let paste = KeyEvent {
-                    key: Key::Text("v".into()),
+                    key: Key::Command('v'),
                     mods: COMMAND,
                 };
                 ui.window.key(paste);

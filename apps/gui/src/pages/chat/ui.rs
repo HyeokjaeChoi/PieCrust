@@ -653,7 +653,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
                 return true;
             }
             // The field would paste the words only, and an image or a file not at all.
-            if matches!(&key.key, Key::Text(letter) if letter == "v") && key.mods.cmd {
+            if key.edit_command() == Some('v') {
                 tx.read_clipboard(move |state: &mut S, content, _| {
                     (port.get_mut)(state).pasted(content);
                 });
