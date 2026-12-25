@@ -1397,18 +1397,12 @@ fn cp12_gui_conversation_moves_while_a_panel_opens() {
                 }
                 // Scrolled up, what is at the top of the view keeps its place there, and at the
                 // end it stays at the end.
-                // Where the column gets another width, its words wrap anew, and what was third may
-                // be elsewhere.
-                let width = |seen: &[(String, [i32; 4])]| {
-                    let answer = seen.iter().find(|(words, _)| words.starts_with('답'));
-                    answer.map(|(_, rect)| rect[2])
-                };
-                let kept = if scrolled && width(&before) != width(&first) {
-                    true
-                } else if scrolled {
+                // Also where the column gets another width and its words wrap anew. The first two
+                // of what is seen are the list and the input, and the third its first row.
+                let kept = if scrolled {
                     let (words, rect) = &before[2];
-                    let now = first.iter().find(|(now, _)| now == words);
-                    now.is_some_and(|(_, now)| (now[1] - rect[1]).abs() <= 1)
+                    let (now, is) = &first[2];
+                    now == words && (is[1] - rect[1]).abs() <= 1
                 } else {
                     let end = |seen: &[(String, [i32; 4])]| {
                         let [_, y, _, height] = seen.last().unwrap().1;
@@ -1417,8 +1411,13 @@ fn cp12_gui_conversation_moves_while_a_panel_opens() {
                     (end(&before) - end(&first)).abs() <= 1
                 };
                 if !kept {
+                    let top = |seen: &[(String, [i32; 4])]| {
+                        seen.iter().skip(2).take(3).cloned().collect::<Vec<_>>()
+                    };
                     wrong.push(format!(
-                        "{case}: not where it was: {before:?} then {first:?}"
+                        "{case}: not where it was: {:?} then {:?}",
+                        top(&before),
+                        top(&first)
                     ));
                 }
             }

@@ -596,6 +596,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed` | linux |
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | macos |
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | linux |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | macos |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | linux |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | macos |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | linux |
 | CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | macos |
@@ -622,12 +624,18 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_open_session_looks_like_the_others` | linux |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | macos |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
+| CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | macos |
+| CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | linux |
 | CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | macos |
 | CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | linux |
 | CP-12 | `cp12_gui_reader_finds_no_way_back_to_the_newest_text` | macos |
 | CP-12 | `cp12_gui_reader_finds_no_way_back_to_the_newest_text` | linux |
+| CP-12 | `cp12_gui_sections_of_a_panel_run_into_each_other` | macos |
+| CP-12 | `cp12_gui_sections_of_a_panel_run_into_each_other` | linux |
 | CP-12 | `cp12_gui_session_cannot_be_found_or_another_one_opens` | macos |
 | CP-12 | `cp12_gui_session_cannot_be_found_or_another_one_opens` | linux |
+| CP-12 | `cp12_gui_state_of_a_session_is_told_by_colour_only` | macos |
+| CP-12 | `cp12_gui_state_of_a_session_is_told_by_colour_only` | linux |
 | CP-12 | `cp12_gui_state_of_the_work_goes_unnoticed` | macos |
 | CP-12 | `cp12_gui_state_of_the_work_goes_unnoticed` | linux |
 | CP-12 | `cp12_gui_tool_line_does_not_say_what_the_tool_does` | macos |
@@ -715,6 +723,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-13 | `cp13_gui_enter_or_a_shortcut_approves` | linux |
 | CP-13 | `cp13_gui_question_takes_the_keyboard_from_somebody_who_writes` | macos |
 | CP-13 | `cp13_gui_question_takes_the_keyboard_from_somebody_who_writes` | linux |
+| CP-13 | `cp13_gui_what_the_diff_leaves_out_is_not_said` | macos |
+| CP-13 | `cp13_gui_what_the_diff_leaves_out_is_not_said` | linux |
 | CP-13 | `cp13_gui_window_that_was_behind_counts_the_time` | macos |
 | CP-13 | `cp13_gui_window_that_was_behind_counts_the_time` | linux |
 | CP-13 | `cp13_gui_question_that_no_display_showed_can_be_approved` | macos |
