@@ -25,5 +25,6 @@ LLM 키와 git token을 macOS Keychain, Windows Credential Manager, Linux Secret
 - git token은 git 요청이 올 때 읽고, 화면과 파일에 남지 않는다: `cp06_git_token_is_read_too_early_or_again`, `cp06_git_token_is_in_a_question_or_a_file_or_reaches_git`
 - Linux에서는 `secret-tool`이 답하지 않을 때만 파일을 읽고, 파일은 사용자만 읽을 수 있어야 한다: `cp06_key_file_counts_although_the_secret_service_answers`, `cp06_key_file_that_others_can_get_at_is_used`, `cp06_secret_that_nobody_could_read_counts_as_none`
 - 검사 없음: macOS Keychain에서 실제로 읽는 것. 시험은 Keychain을 쓰지 않는다.
-- 검사 없음: MCP token과 OAuth token. 아직 구현이 없다.
+- MCP token은 서버의 주소에 묶이고 샌드박스에 없다: `cp06_mcp_token_of_one_address_is_used_for_another`, `cp06_mcp_token_goes_to_another_address`, `cp06_mcp_token_is_seen_inside`
+- 검사 없음: OAuth token. 아직 구현이 없다.
 - 검사 없음: 사용자가 fine-grained token을 만드는 것. 사람의 절차다.

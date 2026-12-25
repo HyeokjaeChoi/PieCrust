@@ -34,5 +34,5 @@
 - fetch는 그 저장소가 알려 준 object만 요구한다: `cp06_object_that_this_repository_did_not_list_is_fetched`
 - Encrypted ClientHello를 거부하고, 443에도 TLS만 지나간다: `cp07_hello_with_an_encrypted_hello_passes`, `cp07_first_message_that_is_not_a_client_hello_passes`
 - Docker socket과 시뮬레이터 서비스를 열지 않고, loopback port는 정책에 적은 것만 연다: `cp04_service_of_the_host_is_reached`, `cp04_port_beside_a_listed_loopback_port_is_reached`
-- 검사 없음: 원격 MCP 도구 호출의 승인. 아직 구현이 없다(ADR 0011).
+- 원격 MCP 도구 호출은 네 번째 승인이고, `allow`에 적은 도구만 묻지 않는다(ADR 0011): `cp02_mcp_call_without_an_approval`, `cp02_mcp_call_that_nobody_approved_goes_out`, `cp20_allowed_mcp_call_goes_out_untold`
 - 검사 없음: 강제 push를 구별하지 못하는 것, domain fronting. 막지 못한다고 적은 한계다.
