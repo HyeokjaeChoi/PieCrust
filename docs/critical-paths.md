@@ -1655,3 +1655,4 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-07 | `cp07_attached_link_of_the_user_points_at_a_planted_one` | linux |
 | CP-07 | `cp07_tui_attached_file_goes_to_another_workspace` | all |
 | CP-07 | `cp07_gui_attached_file_goes_to_another_workspace` | all |
+| CP-12 | `cp12_gui_keys_of_the_help_are_drawn_past_its_card` | all |

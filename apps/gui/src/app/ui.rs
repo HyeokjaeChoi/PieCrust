@@ -541,6 +541,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
     Card::new("shortcuts", "도움말과 단축키")
         .open(true)
         .fit()
+        .body_scrollable(true)
         .body_padded(true)
         .width(theme::DIALOG)
         .close_label("닫기")
