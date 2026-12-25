@@ -106,7 +106,7 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 | 시작 | 1초 |
 
 - 배율 2의 그림은 시작할 때 `--force-device-scale-factor=2`를 줘야 온다. CDP의 배율만으로는 1배다.
-- `/bin/sh -c 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'`로 띄우면 부모는 stdin과 stdout만 주면 된다. pid는 Chrome 자신이다. **부모가 `kill -9`로 죽으면 Chrome의 프로세스 12개가 모두 0.2초 안에 끝난다**(8번). 멈춘 스크립트가 있어도 같다.
+- `/bin/sh -c 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'`로 띄우면 부모는 stdin과 stdout만 주면 된다. pid는 Chrome 자신이다. **부모가 `kill -9`로 죽으면 Chrome의 프로세스 12개가 모두 0.2초 안에 끝난다**(8번. 기본 context의 탭). 아래의 `disposeOnDetach`가 있으면 끝나지 않는다.
 - 한글: `Input.imeSetComposition`과 `Input.insertText`로 `한글`이 들어간다. 페이지는 진짜 입력기와 같은 사건을 본다.
 - `nativeVirtualKeyCode`를 보내면 처리되지 않은 화살표와 Backspace 뒤에 그림이 멈췄다. 보내지 않으면 멈추지 않는다.
 
@@ -118,6 +118,11 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 | `SIGTERM`(2번) | 38, 39 ms | **남는다** |
 | `SIGKILL`(2번) | 38, 44 ms | **남는다** |
 
+- **`Target.createBrowserContext`에 `disposeOnDetach: true`를 주고 그 안에 탭을 열면, pipe가 닫혀도 Chrome이 끝나지 않는다.** 8초 뒤에도 돌았고, 닫기 전에 `Browser.close`를 보내도 같았다. 주지 않으면 context와 탭이 있어도 0.08~0.29초에 끝난다. 위의 표와 처음의 여덟 번은 context 없이 잰 것이다.
+- 프로세스 일곱이 모두 시작한 process group에 남는다(12번 가운데 12번). 부하가 있을 때 한 번, 브라우저 프로세스가 끝난 뒤에 지운 프로필 폴더가 다시 생겼다. 스무 번 되풀이해도 다시 보지는 못했다. 남은 프로세스가 썼다고 보고, 폴더를 지우기 전에 group 전체를 끝내고 기다린다.
+- 멈춘 페이지(끝나지 않는 스크립트)는 `Page.navigate`에도 답하지 않는다. 그 탭으로는 다른 주소를 열 수 없다.
+- `Page.resetNavigationHistory`는 지금 페이지를 남긴다. 그래서 다음 페이지가 `history.back()`으로 그 페이지에 간다.
+- Chrome은 IPv6이 되는지 보려고 `[2001:4860:4860::8888]:443`에 UDP socket을 잇는다. 보내는 것은 없다(`--log-net-log`의 `UDP_BYTES_SENT`가 0).
 - **Chrome 159는 모든 TLS의 첫 메시지에 Encrypted ClientHello처럼 보이는 것을 넣는다.** 세션의 listener는 첫 메시지를 읽어 host의 이름을 확인하므로 그런 연결을 거절한다. switch로는 끌 수 없고 `Local State`의 `{"ssl":{"ech_enabled":false}}`로 꺼진다. 페이지의 listener는 첫 메시지를 읽지 않으므로 끄지 않아도 된다.
 
 ## 4. rune 패널

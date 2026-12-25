@@ -803,30 +803,6 @@ fn processes(directory: &Path) -> usize {
     list.lines().filter(of_this).count()
 }
 
-/// Chrome's own seldom do this, for a moment after it has ended.
-#[test]
-fn cp24_process_of_the_browser_writes_after_its_end() {
-    let place = place("helpers");
-    let program = place.join("program");
-    let helper = "while :; do mkdir -p \"$HOME/data/late\"; done";
-    let program_text = format!("#!/bin/sh\n({helper}) 3<&- 4>&- 5>&- &\nread -r _ <&3\n");
-    fs::write(&program, program_text).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    let profile = beside(&place.join("session"));
-    let seat = Seat::new(&place.join("session"));
-    let pipes = seat.start(&program, &[]).unwrap();
-    let until = Instant::now() + PATIENCE;
-    while !profile.join("data/late").exists() {
-        assert!(Instant::now() < until);
-        std::thread::yield_now();
-    }
-    drop(pipes);
-    let cleared = seat.clear();
-    assert_eq!(processes(&profile), 0);
-    cleared.unwrap();
-    assert!(!profile.exists());
-}
-
 #[tokio::test]
 async fn cp24_chrome_outlives_its_session() {
     let mut world = World::new("outlives", "", &[("/", "here"), ("/hangs", HANGS)]).await;
@@ -858,18 +834,47 @@ async fn cp24_chrome_outlives_its_session() {
     assert!(!profile.exists());
 }
 
-#[test]
-fn cp24_browser_that_the_sandbox_can_change_is_started() {
-    let home = place("programs");
-    let folders = ["writable", "good"].map(|name| home.join(name));
-    for folder in &folders {
-        let program = folder.join(PROGRAMS[1]);
-        fs::create_dir_all(program.parent().unwrap()).unwrap();
-        fs::write(&program, "\x7fELF").unwrap();
+/// WSL2 has no Chrome in CI, and leaves out what is not in here.
+mod without_chrome {
+    use super::*;
+
+    /// Chrome's own seldom do this, for a moment after it has ended.
+    #[test]
+    fn cp24_process_of_the_browser_writes_after_its_end() {
+        let place = place("helpers");
+        let program = place.join("program");
+        let helper = "while :; do mkdir -p \"$HOME/data/late\"; done";
+        let program_text = format!("#!/bin/sh\n({helper}) 3<&- 4>&- 5>&- &\nread -r _ <&3\n");
+        fs::write(&program, program_text).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let profile = beside(&place.join("session"));
+        let seat = Seat::new(&place.join("session"));
+        let pipes = seat.start(&program, &[]).unwrap();
+        let until = Instant::now() + PATIENCE;
+        while !profile.join("data/late").exists() {
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        drop(pipes);
+        let cleared = seat.clear();
+        assert_eq!(processes(&profile), 0);
+        cleared.unwrap();
+        assert!(!profile.exists());
     }
-    let writable = folders[0].to_str().unwrap();
-    let reach = Reach::new(&read(""), writable, &[]).unwrap();
-    let good = folders[1].join(PROGRAMS[1]);
-    assert_eq!(program(&reach, &folders), Some(good));
-    assert_eq!(program(&reach, &folders[..1]), None);
+
+    #[test]
+    fn cp24_browser_that_the_sandbox_can_change_is_started() {
+        let home = place("programs");
+        let folders = ["writable", "good"].map(|name| home.join(name));
+        for folder in &folders {
+            let program = folder.join(PROGRAMS[1]);
+            fs::create_dir_all(program.parent().unwrap()).unwrap();
+            fs::write(&program, "\x7fELF").unwrap();
+        }
+        let writable = folders[0].to_str().unwrap();
+        let reach = Reach::new(&read(""), writable, &[]).unwrap();
+        let good = folders[1].join(PROGRAMS[1]);
+        assert_eq!(program(&reach, &folders), Some(good));
+        assert_eq!(program(&reach, &folders[..1]), None);
+    }
 }

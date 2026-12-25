@@ -343,7 +343,9 @@ jobs:
           export PATH="/opt/node/bin:$PATH"
           COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile --prod </dev/null
           # One at a time: a test that stops everything it has started may not meet another.
-          CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -p piecrust-boundary -p piecrust-session -- --test-threads=1 </dev/null
+          # There is no Chrome here, and these need one. The other jobs run them.
+          CI=1 cargo test --locked --no-fail-fast -p piecrust-sandbox -p piecrust-boundary -p piecrust-session -- --test-threads=1 \
+            --skip browser::tests::cp24_ --skip cp24_page_of_a_server_inside --skip cp24_browser_outlives_a_killed </dev/null
           EOF
       # The rest of their tests see nothing of WSL. The step above has built the other programs.
       # WSLg shows the window to a user of Windows, and nothing is installed for it above.

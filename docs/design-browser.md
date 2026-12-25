@@ -375,13 +375,13 @@ CP-25는 [critical-paths.md](critical-paths.md)에 있다.
 ## 12. 확인하지 않은 것
 
 - 조직 정책 `AutoSelectCertificateForUrls`, `AuthServerAllowlist`가 있는 컴퓨터. 거기서는 프로젝트 탭이 사용자의 인증서와 Kerberos를 쓸 수 있을 것이다.
-- 새 context가 `webrtc.ip_handling_policy`를 물려받는지. 시작할 때의 확인이 본다.
-- Linux와 WSL2의 Chrome. Ubuntu가 user namespace를 막은 컴퓨터, snap으로 깐 Chromium에서는 뜨지 않을 수 있다. 그때는 까닭을 보이고 서버 목록만 쓴다.
+- WSL2의 Chrome. CI의 WSL2에는 Chrome이 없다. Ubuntu에서도 snap으로 깐 Chromium은 보지 않았고, user namespace를 막은 컴퓨터에서 AppArmor profile이 없는 Chrome은 뜨지 않을 것이다. 그때는 까닭을 보이고 서버 목록만 쓴다.
+- 진짜 누름이 있어야 되는 것: 앱의 scheme(`shortcuts://`), 파일 고르기, 인쇄, 클립보드 쓰기. 2에는 누름이 없다. 3과 4 가운데 먼저 나오는 것 전에 본다.
+- macOS의 Keychain. `--use-mock-keychain`을 주지만, 듣는지를 표식으로 보지는 않았다.
 - Edge와 Brave. 시작할 때의 확인을 통과하면 쓴다.
 - 세션 프로세스와 socket을 거친 지연. 시험은 43 ms였다. 3은 화면까지 중앙값 60 ms를 넘지 않아야 끝난다.
 - 진짜 한글 입력기로 친 것. 사람이 해 봐야 한다.
 
 ## 13. 파일
 
-- 2. 새로: `policy/src/browser.rs`, `proxy/src/browser.rs`, `protocol/src/browser.rs`, `boundary/src/browser/{mod,cdp,gate,page}.rs`, `features/browser/index.ts`. 고침: `sandbox/src/process_tree.rs`, `boundary/src/run_dir.rs`(`<세션>.browser`), `proxy`의 `Question`, `.github/workflows/ci.yml`(진짜 Chrome의 시험. 게이트 파일이라 소유자가 병합한다).
 - 3. 새로: GUI의 `features/browser/`. 고침: `apps/gui/Cargo.toml`(`rune-jpeg`. 게이트 파일이라 소유자가 병합한다).

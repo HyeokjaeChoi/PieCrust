@@ -29,6 +29,7 @@
 | CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글 전체가 화면에 온 적 없는 누름은 받지 않는다. 저장한 글은 system prompt에서 제 줄을 벗어나지 못한다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청과 열린 저장소를 읽는 git 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령은 묻지도 시작하지도 않고, 원격 MCP 서버 호출처럼 뒤에 생기는 것도 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-24 **(새로 더함, 소유자 승인 전)** | 에이전트가 브라우저로 연 페이지는 이 세션의 샌드박스 안에서 도는 서버와 정책이 연 host에만 닿고, 승인을 일으키지 못한다. 새 host는 에이전트가 주소를 열 때만 묻는다. 페이지는 사용자의 loopback, 로컬 네트워크, 파일, 로그인에 닿지 못한다. 네트워크 제한을 따르지 않는 Chrome은 쓰지 않는다. 모델이 받는 페이지의 글은 언제나 자료라고 적힌 울타리 안에 있다. Chrome은 사용자의 프로필을 쓰지 않고, 샌드박스가 바꿀 수 있는 프로그램이 아니며, 세션이 끝나면 프로세스와 프로필이 없다 | 에이전트가 쓴 페이지가 사용자의 다른 서비스나 로그인에 닿는다. 안의 코드가 페이지를 거쳐 정책 밖으로 데이터를 보낸다 | 진짜 Chrome과 진짜 proxy로, 설 수 있는 덫을 모두 놓고 나가려는 페이지를 연다. 진짜 pi와 샌드박스로 한 바퀴를 돌고, 도중에 세션 프로세스를 죽인다 | 주소와 울타리는 property. `policy::browser`의 놓친 mutant 0 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 
@@ -70,6 +71,7 @@ M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이�
 M7의 기억이 더한 것은 CP-17이다([ADR 0010](adr/0010-memory-only-by-the-user.md)). 소유자가 아직 승인하지 않은 새 불변식이다. 무엇을 저장할 수 있는지는 `policy`와 `boundary`가, 무엇이 제안이고 언제 누름이 듣는지는 `client`와 두 화면이, 제안이 다음 세션의 LLM 요청에 실리는지는 진짜 세션 프로세스와 pi가 본다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
+M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`와 `cp24_page_of_a_server_inside_…`, `cp24_browser_outlives_a_killed_…`는 이 컴퓨터의 진짜 Chrome을 띄운다. Chrome이 스위치를 지키는지는 Chrome만 답할 수 있으므로, 없으면 건너뛰지 않고 실패한다. 부르는 곳은 모두 loopback의 가짜다. CI의 macOS와 Ubuntu에는 Chrome이 있다. **WSL2 job에는 없어서 이 시험들만 이름으로 뺀다.** 그래서 WSL2에서 진짜 Chrome은 확인하지 않았다. 확인하지 않은 나머지는 [설계](design-browser.md#12-확인하지-않은-것)에 있다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -1855,3 +1857,47 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | macos |
+| CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | linux |
+| CP-24 | `cp24_browser_that_the_sandbox_can_change_is_started` | macos |
+| CP-24 | `cp24_browser_that_the_sandbox_can_change_is_started` | linux |
+| CP-24 | `cp24_message_of_chrome_has_no_end` | macos |
+| CP-24 | `cp24_message_of_chrome_has_no_end` | linux |
+| CP-24 | `cp24_page_makes_up_lines_or_has_no_end` | macos |
+| CP-24 | `cp24_page_makes_up_lines_or_has_no_end` | linux |
+| CP-24 | `cp24_chrome_outlives_its_session` | macos |
+| CP-24 | `cp24_chrome_outlives_its_session` | linux |
+| CP-24 | `cp24_chrome_that_ignores_a_switch_is_used` | macos |
+| CP-24 | `cp24_chrome_that_ignores_a_switch_is_used` | linux |
+| CP-24 | `cp24_chrome_goes_around_the_listener` | macos |
+| CP-24 | `cp24_chrome_goes_around_the_listener` | linux |
+| CP-24 | `cp24_host_is_opened_without_the_users_word` | macos |
+| CP-24 | `cp24_host_is_opened_without_the_users_word` | linux |
+| CP-24 | `cp24_page_is_shown_wrong_to_the_agent` | macos |
+| CP-24 | `cp24_page_is_shown_wrong_to_the_agent` | linux |
+| CP-24 | `cp24_new_window_sends_a_request` | macos |
+| CP-24 | `cp24_new_window_sends_a_request` | linux |
+| CP-24 | `cp24_page_writes_a_file` | macos |
+| CP-24 | `cp24_page_writes_a_file` | linux |
+| CP-24 | `cp24_process_of_the_browser_writes_after_its_end` | macos |
+| CP-24 | `cp24_process_of_the_browser_writes_after_its_end` | linux |
+| CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | macos |
+| CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | linux |
+| CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
+| CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |
+| CP-24 | `cp24_page_text_ends_its_own_fence` | all |
+| CP-24 | `cp24_request_with_more_or_less_than_one_action_is_obeyed` | all |
+| CP-24 | `cp24_tool_and_policy_speak_differently` | all |
+| CP-24 | `cp24_listener_answers_without_its_password` | all |
+| CP-24 | `cp24_page_reaches_loopback_or_the_lan` | all |
+| CP-24 | `cp24_page_takes_every_place_of_the_sandbox` | all |
+| CP-24 | `cp24_project_page_reaches_a_host_outside_the_policy` | all |
+| CP-24 | `cp24_request_for_the_browser_is_obeyed_without_the_token` | all |
+| CP-24 | `cp24_question_about_a_host_outlives_whoever_asked_for_it` | macos |
+| CP-24 | `cp24_question_about_a_host_outlives_whoever_asked_for_it` | linux |
+| CP-24 | `cp24_browser_outlives_a_killed_session_process` | macos |
+| CP-24 | `cp24_browser_outlives_a_killed_session_process` | linux |
+| CP-24 | `cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays` | macos |
+| CP-24 | `cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays` | linux |
+| CP-24 | `cp24_page_that_hangs_holds_the_browser` | macos |
+| CP-24 | `cp24_page_that_hangs_holds_the_browser` | linux |
