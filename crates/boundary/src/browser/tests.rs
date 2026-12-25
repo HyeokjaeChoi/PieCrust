@@ -169,6 +169,22 @@ impl World {
         }
     }
 
+    /// Runs this in the page as if the user had clicked.
+    async fn click(&mut self, script: &str) {
+        let how = serde_json::json!({ "expression": script, "userGesture": true });
+        let chrome = self.chrome.as_mut().unwrap();
+        chrome.tab("Runtime.evaluate", how).await.unwrap();
+        chrome.settle().await.unwrap();
+    }
+
+    /// Takes away what keeps a page that goes to a program, so that the profile stands alone.
+    async fn let_pages_go(&mut self) {
+        let ours = serde_json::json!({ "identifier": "1" });
+        let chrome = self.chrome.as_mut().unwrap();
+        let ours = chrome.tab("Page.removeScriptToEvaluateOnNewDocument", ours);
+        ours.await.unwrap();
+    }
+
     /// Starts this program with these switches in the place of the one that is found.
     async fn start(&mut self, program: &Path, more: &[String]) -> Result<Chrome, Problem> {
         let way_out = Arc::new(self.maker.servers.pages().unwrap());
@@ -286,6 +302,12 @@ fn traps() -> (u16, Arc<AtomicUsize>) {
 }
 
 /// The browser that is used here.
+fn script(program: PathBuf, text: &str) -> PathBuf {
+    fs::write(&program, format!("#!/bin/sh\n{text}\n")).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
 fn real() -> PathBuf {
     let reach = Reach::new(&read(""), "/nowhere", &[]).unwrap();
     program(&reach, &folders(Path::new("/nowhere"))).expect("these tests need a Chrome")
@@ -414,12 +436,7 @@ async fn cp24_chrome_that_ignores_a_switch_is_used() {
     }
     let mut world = World::new("ignores", "", &[("/", "here")]).await;
     let directory = world.directory.clone();
-    let write = |name: &str, script: &str| {
-        let program = directory.join(name);
-        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        program
-    };
+    let write = |name: &str, text: &str| script(directory.join(name), text);
     let old =
         r#"printf '{"id":1,"result":{"product":"Chrome/158.9.9"}}\0' >&4; cat <&3 >/dev/null"#;
     let old = write("old", old);
@@ -782,16 +799,13 @@ async fn cp24_new_window_sends_a_request() {
     let page = "<a id=a target=_blank href=/by-link>x</a>";
     let mut world = World::new("window", "", &[("/", page)]).await;
     world.show("/").await;
-    let chrome = world.chrome.as_mut().unwrap();
     for script in [
         "window.open('/by-script', '_blank', 'width=100')",
         "a.click()",
         "window.open('about:blank').location = '/by-blank'",
     ] {
-        // As if the user had clicked. Chrome keeps the others back by itself.
-        let how = serde_json::json!({ "expression": script, "userGesture": true });
-        chrome.tab("Runtime.evaluate", how).await.unwrap();
-        chrome.settle().await.unwrap();
+        // Chrome keeps the others back by itself.
+        world.click(script).await;
     }
     let text = world.look().await;
     for expected in [
@@ -814,6 +828,36 @@ async fn cp24_page_starts_a_program_of_the_user() {
     let away = "<script>location = 'mailto:a@b.example'</script>";
     let pages = [("/", "<a id=a>x</a>"), ("/away", away)];
     let mut world = World::new("programs", "", &pages).await;
+    // Chrome on Linux leaves it to a program that it looks for by its name. This one is ours.
+    let (directory, opened) = (world.directory.clone(), world.directory.join("opened"));
+    let open = format!("echo \"$1\" >> '{}'", opened.display());
+    fs::create_dir(directory.join("tools")).unwrap();
+    script(directory.join("tools/xdg-open"), &open);
+    let (tools, chrome) = (directory.join("tools"), real());
+    let with = |name: &str, before: &str| {
+        let (tools, chrome) = (tools.display(), chrome.display());
+        let text = format!("{before}\nPATH='{tools}':$PATH exec '{chrome}' \"$@\"");
+        script(directory.join(name), &text)
+    };
+    if cfg!(target_os = "linux") {
+        // It does call it where the profile lets it.
+        let lets = r#"sed -i.old 's|"https:|"mailto:*",&|' "${1#*=}/Default/Preferences""#;
+        world.chrome = Some(world.start(&with("lets", lets), &[]).await.unwrap());
+        world.let_pages_go().await;
+        world.show("/").await;
+        world.click("location = 'mailto:a@b.example'").await;
+        let until = Instant::now() + PATIENCE;
+        while !opened.exists() {
+            assert!(Instant::now() < until, "Chrome does not start it here");
+            world.chrome.as_mut().unwrap().settle().await.unwrap();
+        }
+        world.chrome = None;
+        world.maker.seat.clear().unwrap();
+        let calls = fs::read_to_string(&opened).unwrap();
+        assert_eq!(calls, "mailto:a@b.example\n");
+        fs::remove_file(&opened).unwrap();
+        world.chrome = Some(world.start(&with("forbids", ""), &[]).await.unwrap());
+    }
     world.show("/").await;
     let programs = [
         "/Mail.app/Contents/MacOS/",
@@ -824,10 +868,7 @@ async fn cp24_page_starts_a_program_of_the_user() {
     // With what keeps the page, and with what keeps the program alone.
     for stays in [true, false] {
         if !stays {
-            let ours = serde_json::json!({ "identifier": "1" });
-            let chrome = world.chrome.as_mut().unwrap();
-            let ours = chrome.tab("Page.removeScriptToEvaluateOnNewDocument", ours);
-            ours.await.unwrap();
+            world.let_pages_go().await;
         }
         let text = world.show("/away").await;
         let kept = text.contains("address: http://localhost:5173/away\n");
@@ -844,11 +885,7 @@ async fn cp24_page_starts_a_program_of_the_user() {
                 format!("a.href = '{to}'; a.click()"),
             ] {
                 world.show("/").await;
-                // As if the user had clicked.
-                let how = serde_json::json!({ "expression": script, "userGesture": true });
-                let chrome = world.chrome.as_mut().unwrap();
-                chrome.tab("Runtime.evaluate", how).await.unwrap();
-                chrome.settle().await.unwrap();
+                world.click(&script).await;
                 let text = world.look().await;
                 let kept = text.contains("address: http://localhost:5173/\n");
                 assert_eq!(kept, stays, "{to}: {text}");
@@ -857,6 +894,7 @@ async fn cp24_page_starts_a_program_of_the_user() {
     }
     let _while_one_starts = timeout(Duration::from_secs(3), pending::<()>()).await;
     assert_eq!(running(), before);
+    assert!(!opened.exists(), "{:?}", fs::read_to_string(&opened));
 }
 
 #[tokio::test]
@@ -900,9 +938,12 @@ async fn cp24_page_that_hangs_holds_the_browser() {
     let begun = Instant::now();
     let crash = chrome.tab("Page.crash", serde_json::json!({})).await;
     assert_eq!(crash, Err(Problem::Gone));
-    // Linux writes down the memory of the page first, and it may take longer than Chrome may.
-    let early = begun.elapsed() < chrome::PATIENCE;
-    assert!(early || cfg!(target_os = "linux"), "Chrome said so before");
+    // Chrome on Linux did not say so in 10 seconds, and nobody waits for longer than that.
+    let limit = match cfg!(target_os = "linux") {
+        true => chrome::PATIENCE * 3 / 2,
+        false => chrome::PATIENCE,
+    };
+    assert!(begun.elapsed() < limit, "{:?}", begun.elapsed());
     let look = world.ask(Request::Look { picture: false }).await;
     assert_eq!(look, Err(Problem::Gone));
     let text = world.show("/").await;

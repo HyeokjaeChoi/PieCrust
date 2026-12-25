@@ -124,7 +124,7 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 - 끝나는 데 걸리는 시간은 기계가 얼마나 바쁜지에 달렸다. 부하 30 안팎에서 0.14~1.97초였고, 3초를 넘어 죽인 적도 있다.
 - 멈춘 페이지(끝나지 않는 스크립트)는 `Page.navigate`에도 답하지 않는다. 그 탭으로는 다른 주소를 열 수 없다.
 - 서버가 아직 답하지 않은 동안 다른 site에서 온 탭은 `Page.navigate`와 `Runtime.evaluate`에 답하지 않는다(14초 걸리는 서버로 보았다). 서버가 답하면 한꺼번에 답한다. 같은 site 안에서 옮기는 동안에는 답한다.
-- 페이지가 죽으면 macOS에서는 0.5~0.6초 뒤에 말한다(3번). Ubuntu runner에서는 10초 안에 말하지 않았고(1번), 까닭은 모른다. 그때 페이지의 메모리를 적은 `.dmp`가 `HOME` 아래에 생기고, 세션이 끝나면 함께 지워진다. `--disable-crash-reporter`와 `--disable-crashpad-for-testing`은 아무것도 바꾸지 않았다.
+- 페이지가 죽으면 macOS에서는 0.5~0.6초 뒤에 말한다(3번). Ubuntu runner에서는 10초 안에 말하지 않았고(1번), 까닭은 모른다. 우리는 어느 쪽이든 10초까지만 기다리고, 그때 브라우저를 끝낸다. 그때 페이지의 메모리를 적은 `.dmp`가 `HOME` 아래에 생기고, 세션이 끝나면 함께 지워진다. `--disable-crash-reporter`와 `--disable-crashpad-for-testing`은 아무것도 바꾸지 않았다.
 - `Page.resetNavigationHistory`는 지금 페이지를 남긴다. 그래서 다음 페이지가 `history.back()`으로 그 페이지에 간다.
 - Chrome은 IPv6이 되는지 보려고 `[2001:4860:4860::8888]:443`에 UDP socket을 잇는다. 보내는 것은 없다(`--log-net-log`의 `UDP_BYTES_SENT`가 0).
 - **Chrome 159는 모든 TLS의 첫 메시지에 Encrypted ClientHello처럼 보이는 것을 넣는다.** 세션의 listener는 첫 메시지를 읽어 host의 이름을 확인하므로 그런 연결을 거절한다. switch로는 끌 수 없고 `Local State`의 `{"ssl":{"ech_enabled":false}}`로 꺼진다. 페이지의 listener는 첫 메시지를 읽지 않으므로 끄지 않아도 된다.
