@@ -12,3 +12,9 @@
 - pi RPC를 아는 Rust 모듈은 하나로 제한한다. 정책, 승인 기록, UI 상태는 pi 타입을 쓰지 않는다.
 - pi의 확장 API와 SDK는 minor 릴리스에서도 자주 깨진다. RPC 타입은 1.0.0부터 1.11.0까지 바뀌지 않았지만 호환성 약속은 없다. 버전 업그레이드는 Renovate가 주 1회 여는 PR로 확인하고 자동 병합하지 않는다. 보안 취약점 알림은 Dependabot이 맡는다.
 - RPC에 JSON Schema가 없어 Rust 쪽 타입을 직접 쓴다.
+
+## 검사
+
+- 설치한 pi를 `--mode rpc`로 띄워 그 말을 읽는다: `cp09_real_pi_says_something_we_do_not_understand`
+- 검사 없음: 정확한 버전 고정, lockfile, 포크하지 않기, 업그레이드 순서. 설치와 Renovate 설정의 일이라 시험이 없다.
+- 검사 없음: pi RPC를 아는 Rust 모듈이 하나라는 것. crate 사이의 의존은 `scripts/arch-check.mjs`가 보지만 pi의 형태를 다른 곳에서 손으로 다시 쓰는 것은 보지 않는다.
