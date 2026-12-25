@@ -73,6 +73,12 @@ pub fn encode_with(effect: &Effect, images: &[Image]) -> Vec<u8> {
     rpc::encode(effect, images)
 }
 
+/// A word of `PieCrust` to its extension, which takes it before the model could see it. No event
+/// says what came of it.
+pub fn to_extension(word: &str) -> Vec<u8> {
+    rpc::to_extension(word)
+}
+
 /// Why a record was skipped. Shows nothing of the record itself except the name of its type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejected {

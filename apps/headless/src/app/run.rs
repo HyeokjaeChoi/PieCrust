@@ -552,6 +552,10 @@ impl Run {
                 let why = format!("에이전트가 글을 받지 않았습니다: {}", quoted(why));
                 self.unfinished = Some(why);
             }
+            Event::PromptAnswered(_, PromptAnswer::Handled) => {
+                let why = "훅이 글을 막아 에이전트에게 가지 않았습니다".to_owned();
+                self.unfinished = Some(why);
+            }
             _ => {}
         }
     }
@@ -724,6 +728,13 @@ mod tests {
     fn events(said: &[String]) -> Vec<Value> {
         let lines = said.iter().map(|line| serde_json::from_str(line).unwrap());
         lines.collect()
+    }
+
+    #[test]
+    fn cp12_message_that_a_hook_refused_ends_as_an_answer() {
+        let mut run = running(false);
+        run.observe(&Event::PromptAnswered(0, PromptAnswer::Handled));
+        assert!(run.unfinished.unwrap().contains("훅"));
     }
 
     #[test]

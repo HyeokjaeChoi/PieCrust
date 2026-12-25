@@ -11,7 +11,7 @@ use piecrust_core::status::{
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
-use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode};
+use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode, to_extension};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::sample::{Index, select};
@@ -270,6 +270,20 @@ fn cp09_each_kind_of_record_is_misread() {
         (
             r#"{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"see"},{"type":"image","data":"AAAA","mimeType":"image/png"}]}}"#,
             Event::UserMessage("see\n[image]".into()),
+        ),
+        (
+            // The words of hooks are no words of the user.
+            r#"{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"see"},{"type":"text","text":"[Hook x] add","hook":"x"}]}}"#,
+            Event::UserMessage("see".into()),
+        ),
+        (
+            // Of a tool nothing is left out: the model gets it.
+            r#"{"type":"tool_execution_end","toolCallId":"c","result":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b","hook":"x"}]},"isError":false}"#,
+            Event::ToolFinished {
+                call: "c".into(),
+                output: "a\nb".into(),
+                failed: false,
+            },
         ),
         (
             // An extension's tool may return anything. The call has ended all the same.
@@ -587,6 +601,16 @@ fn cp09_message_of_countless_parts_is_taken_apart() {
     let end = MessageEnd::Complete;
     assert_eq!(message(4096), Ok(Event::MessageFinished { blocks, end }));
     assert_eq!(message(4097), Err(Rejected::Malformed("message_end")));
+}
+
+#[test]
+fn cp12_answer_to_a_word_for_the_extension_is_taken_for_one_to_the_user() {
+    let word: serde_json::Value = serde_json::from_slice(&to_extension("/word")).unwrap();
+    assert_eq!(word["message"], "/word");
+    assert_eq!(
+        decode(answered(&word["id"].to_string(), "handled") + "\n"),
+        []
+    );
 }
 
 /// A session that hears these lines, and how many of them were refused.

@@ -115,7 +115,7 @@ fn message_end(line: &str) -> Result<Option<Event>, Rejected> {
     const KIND: &str = "message_end";
     let message = parse::<MessageRecord<'_>>(line, KIND)?.message;
     let event = match role(&message)? {
-        Role::User => Event::UserMessage(content_text(message.content, KIND)?),
+        Role::User => Event::UserMessage(content_text(message.content, false, KIND)?),
         Role::Other => return Ok(None),
         Role::Assistant => {
             let end = match message.stop_reason.as_deref() {
@@ -217,6 +217,9 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
     const KIND: &str = "response";
     let response: Response<'_> = parse(line, KIND)?;
     let error = response.error.unwrap_or_default();
+    if response.id.as_deref() == Some(TO_EXTENSION) {
+        return Ok(None);
+    }
     // As [`encode`] gave it to a prompt.
     let number = response.id.and_then(|id| id.parse().ok());
     let number = number.ok_or(Rejected::Malformed(KIND));
@@ -334,8 +337,13 @@ fn block(part: Part<'_>, kind: &'static str) -> Result<Block, Rejected> {
     }
 }
 
-/// The content of a user message or a tool result: a string, or a list of texts and images.
-fn content_text(content: Option<&RawValue>, kind: &'static str) -> Result<String, Rejected> {
+/// The content of a user message or a tool result: a string, or a list of texts and images. What
+/// our extension put beside the words of the user is in parts that name the hook that said it.
+fn content_text(
+    content: Option<&RawValue>,
+    of_hooks: bool,
+    kind: &'static str,
+) -> Result<String, Rejected> {
     let Some(content) = content.map(RawValue::get) else {
         return Ok(String::new());
     };
@@ -344,6 +352,9 @@ fn content_text(content: Option<&RawValue>, kind: &'static str) -> Result<String
     }
     let mut text = String::new();
     for part in parts(content, kind)? {
+        if part.hook.is_some() && !of_hooks {
+            continue;
+        }
         if !text.is_empty() {
             text.push('\n');
         }
@@ -366,7 +377,7 @@ fn tool_output(result: Option<&RawValue>) -> String {
         return String::new();
     };
     parse::<ToolResult<'_>>(result.get(), "tool result")
-        .and_then(|result| content_text(result.content, "tool result"))
+        .and_then(|result| content_text(result.content, true, "tool result"))
         .unwrap_or_else(|_| result.get().to_owned())
 }
 
@@ -416,6 +427,18 @@ fn surrogate(escape: &str) -> Option<Half> {
         0xdc00..=0xdfff => Some(Half::Low),
         _ => None,
     }
+}
+
+/// In the place of a number, for a prompt that is no word of the user.
+const TO_EXTENSION: &str = "piecrust";
+
+pub(crate) fn to_extension(word: &str) -> Vec<u8> {
+    line(&Command {
+        id: Some(TO_EXTENSION),
+        streaming: Some("followUp"),
+        message: Some(word),
+        ..Command::new("prompt")
+    })
 }
 
 pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
@@ -583,6 +606,8 @@ struct Part<'a> {
     name: Option<String>,
     #[serde(borrow)]
     arguments: Option<&'a RawValue>,
+    #[serde(borrow)]
+    hook: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
