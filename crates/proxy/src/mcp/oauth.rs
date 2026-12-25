@@ -56,19 +56,24 @@ pub trait SignIns: Send + Sync {
     fn forget(&self, address: &Address) -> Result<(), String>;
 }
 
-/// A token that ends in less than this is not sent any more. A token that is refused so soon after
-/// it was given is not the reason, so no other is asked for. Otherwise code in the sandbox could
-/// have the login server asked as often as it likes.
+/// A token that ends in less than this is replaced before a request.
 const MARGIN: Duration = Duration::from_secs(60);
+/// How often [`Limits::refresh_pause`](crate::Limits::refresh_pause) can double.
+const DOUBLED: u32 = 4;
 /// Browsers and programs that may be connected at once to the place where an answer is awaited.
 const VISITORS: usize = 16;
 
 // For the user.
 const NOT_KEPT: &str = "이 컴퓨터의 저장소에 쓰지 못해 이 세션에서만 로그인되어 있습니다";
+const OLD_KEPT: &str = "이 컴퓨터의 저장소에 쓰지 못해 이 세션에서만 로그인되어 있습니다. 저장소에는 \
+                        전에 한 로그인이 남아 있을 수 있고, 다른 세션은 그것을 씁니다";
 const NOT_REVOKED: &str = "이 컴퓨터에서는 지웠습니다. 서버에서는 아직 쓸 수 있으니 그 서비스의 \
                            설정에서 끊으세요";
-const NOT_DELETED: &str = "저장소에서 지우지 못했습니다. 아직 로그인되어 있을 수 있습니다";
+const NOT_DELETED: &str = "저장소에서 지우지 못했습니다. 이 세션은 더 쓰지 않지만 다음 세션은 이 \
+                           로그인을 다시 쓸 수 있습니다. 다음 세션에서 다시 로그아웃하세요";
 const BUSY: &str = "다른 세션이 로그인을 바꾸는 중입니다. 잠시 뒤에 다시 하세요";
+/// For the model.
+const NO_NEW: &str = "the login server gave no new token for the user's sign-in";
 const NO_RANDOM: &str = "시스템이 난수를 주지 않았습니다";
 
 /// Where a sign-in stands that the user has started.
@@ -99,17 +104,18 @@ pub struct Ready {
 pub(super) struct Account {
     config: OAuth,
     /// One at a time looks for the token or changes it.
-    turn: Semaphore,
+    turn: Arc<Semaphore>,
     held: Mutex<Held>,
 }
 
 #[derive(Default)]
 struct Held {
     entry: Option<Entry>,
-    /// Whether the store has the entry too.
-    kept: bool,
-    /// When a login server gave the token to this session.
-    given: Option<Instant>,
+    /// What the user has done here last is not in the store. What is there is older, and this
+    /// session does not use it.
+    apart: bool,
+    /// The last time that this session has asked a login server for a token.
+    asked: Option<Asked>,
     /// What the store said when it was read last. `None` before the first time.
     version: Option<u64>,
     /// The header that the server did not take.
@@ -118,11 +124,34 @@ struct Held {
     missing: Option<Scope>,
 }
 
+struct Asked {
+    at: Instant,
+    /// How many times in a row it was in vain: there was no token, or one that the server refuses
+    /// like the one before.
+    in_vain: u32,
+    /// What the user was told, if there was no token.
+    said: Option<String>,
+}
+
+impl Asked {
+    fn now(in_vain: u32, said: Option<String>) -> Option<Self> {
+        let at = Instant::now();
+        Some(Self { at, in_vain, said })
+    }
+
+    /// Whether it is too early to ask again. Otherwise code in the sandbox could have the login
+    /// server asked as often as it likes.
+    fn is_fresh(&self, pause: Duration) -> bool {
+        let doubled = self.in_vain.saturating_sub(1).min(DOUBLED);
+        self.at.elapsed() < pause * (1 << doubled)
+    }
+}
+
 impl Account {
     pub(super) fn new(config: OAuth) -> Self {
         Self {
             config,
-            turn: Semaphore::new(1),
+            turn: Arc::new(Semaphore::new(1)),
             held: Mutex::default(),
         }
     }
@@ -149,11 +178,22 @@ impl Held {
             Some(entry) => Token::SignedIn {
                 at: entry.issuer.as_str().to_owned(),
                 scope: entry.scope.to_string(),
-                kept: self.kept,
+                kept: !self.apart,
                 missing: self.missing.as_ref().map(Scope::to_string),
             },
             None => Token::SignedOut,
         }
+    }
+
+    fn is_refused(&self, value: &HeaderValue) -> bool {
+        self.refused.as_ref() == Some(value)
+    }
+
+    /// The header, unless the token has really ended or was refused.
+    fn usable(&self) -> Option<HeaderValue> {
+        let entry = self.entry.as_ref()?;
+        let value = header(entry)?;
+        (!self.is_refused(&value) && !entry.ends_before(seconds())).then_some(value)
     }
 }
 
@@ -164,7 +204,7 @@ pub(super) struct NoToken {
     pub(super) model: &'static str,
 }
 
-fn seconds() -> u64 {
+pub(crate) fn seconds() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_secs())
 }
@@ -247,36 +287,42 @@ fn take_over(
     };
     let mut held = lock(&account.held);
     held.version = Some(version);
-    // One that the store has never had is not missing there.
-    if entry.is_none() && held.entry.is_some() && !held.kept {
-        return true;
-    }
     let is_same = match (&held.entry, &entry) {
         (Some(old), Some(new)) => old.access() == new.access(),
         (None, None) => true,
         _ => false,
     };
     if !is_same {
-        held.given = None;
         held.missing = None;
         // It may be somebody else now, and the old session is not theirs.
         *lock(&server.speech) = Speech::Unknown;
     }
-    held.kept = entry.is_some();
     held.entry = entry;
     true
 }
 
 /// Reads the store if it has changed since the last time.
 async fn look(shared: &Shared, server: &Server, account: &Account) -> Result<(), NoToken> {
-    let (seen, address) = (lock(&account.held).version, server.remote.address.clone());
+    let (seen, has_one) = {
+        let held = lock(&account.held);
+        if held.apart {
+            return Ok(());
+        }
+        (held.version, held.entry.is_some())
+    };
+    let address = server.remote.address.clone();
     let looked = ask_store(shared, move |store| {
         // First, so that what changes meanwhile is read the next time.
         let version = store.version();
         if seen == Some(version) {
             return Ok(None);
         }
-        Ok(Some((version, store.read(&address)?)))
+        let text = store.read(&address)?;
+        // Nobody has answered. That does not say that the entry is gone.
+        if text.is_none() && has_one && !store.lasts() {
+            return Err("the credential store does not answer".to_owned());
+        }
+        Ok(Some((version, text)))
     });
     match looked.await {
         Ok(None) => Ok(()),
@@ -294,23 +340,43 @@ async fn find(shared: &Shared, server: &Server, account: &Account) -> Result<Hea
         let held = lock(&account.held);
         let entry = held.entry.as_ref().ok_or_else(signed_out)?;
         let value = header(entry).ok_or_else(unfit)?;
-        let is_refused = held.refused.as_ref() == Some(&value);
-        if !is_refused && !entry.ends_before(soon()) {
+        let usable = held.usable();
+        if usable.is_some() && !entry.ends_before(soon()) {
             return Ok(value);
         }
-        if is_refused && held.given.is_some_and(|given| given.elapsed() < MARGIN) {
-            return Err(NoToken {
-                token: held.token(),
-                user: "서버가 방금 받은 token도 받지 않았습니다. 다시 로그인하세요".to_owned(),
-                model: "the server does not accept the user's sign-in",
-            });
+        if let Some(asked) = held
+            .asked
+            .as_ref()
+            .filter(|asked| asked.is_fresh(shared.limits.refresh_pause))
+        {
+            let is_refused = held.is_refused(&value);
+            return usable.ok_or_else(|| no_other(held.token(), asked, is_refused));
         }
         value
     };
-    refresh(shared, server, account, &value).await?;
-    let held = lock(&account.held);
-    let entry = held.entry.as_ref().ok_or_else(signed_out)?;
-    header(entry).ok_or_else(unfit)
+    let refreshed = refresh(shared, server, account, &value).await;
+    // Until it has really ended, the old one will do.
+    if let Some(value) = lock(&account.held).usable() {
+        return Ok(value);
+    }
+    Err(refreshed.err().unwrap_or_else(unfit))
+}
+
+/// The token is of no use, and it is too early to ask for another.
+fn no_other(token: Token, asked: &Asked, is_refused: bool) -> NoToken {
+    let (user, model) = match &asked.said {
+        Some(said) => (&**said, NO_NEW),
+        None if is_refused => (
+            "서버가 방금 받은 token도 받지 않았습니다. 다시 로그인하세요",
+            "the server does not accept the user's sign-in",
+        ),
+        None => (
+            "로그인 서버가 준 token이 벌써 끝났습니다. 잠시 뒤에 다시 하세요",
+            NO_NEW,
+        ),
+    };
+    let user = user.to_owned();
+    NoToken { token, user, model }
 }
 
 fn unfit() -> NoToken {
@@ -329,21 +395,29 @@ async fn refresh(
     account: &Account,
     old: &HeaderValue,
 ) -> Result<(), NoToken> {
-    let later = |user: String| NoToken {
+    let (is_apart, is_refused, before) = {
+        let held = lock(&account.held);
+        let before = held.asked.as_ref().map_or(0, |asked| asked.in_vain);
+        (held.apart, held.is_refused(old), before)
+    };
+    let none = |user: String| NoToken {
         token: account.token(),
         user,
-        model: "the login server gave no new token for the user's sign-in",
+        model: NO_NEW,
     };
-    let kept = lock(&account.held).kept;
-    let locked = if kept {
+    let in_vain = |user: String| {
+        lock(&account.held).asked = Asked::now(before + 1, Some(user.clone()));
+        none(user)
+    };
+    let locked = if is_apart {
+        None
+    } else {
         let locked = ask_store(shared, |store| store.lock()).await;
-        let locked = locked.map_err(|_| later(BUSY.to_owned()))?;
+        let locked = locked.map_err(|_| none(BUSY.to_owned()))?;
         // Whatever its number says: a session may have died between an entry and the number.
         lock(&account.held).version = None;
         look(shared, server, account).await?;
         Some(locked)
-    } else {
-        None
     };
     let entry = lock(&account.held).entry.clone().ok_or_else(signed_out)?;
     // Another session was faster.
@@ -353,23 +427,25 @@ async fn refresh(
     let address = server.remote.address.clone();
     if let Some(body) = entry.refresh() {
         let answered = send(shared, &entry.token, Body::Form(body.into())).await;
-        let (status, body) = answered.map_err(later)?;
+        let (status, body) = answered.map_err(in_vain)?;
         if status == 200 {
             let granted = oauth::granted(body.expose_secret());
-            let granted = granted.map_err(|refused| later(refused.to_string()))?;
+            let granted = granted.map_err(|refused| in_vain(refused.to_string()))?;
             let new = entry.renewed(granted, seconds());
             // Before anybody uses it: if this process dies now, the next one finds it.
             let version = match locked {
                 Some(locked) => save(shared, address, &new, locked).await,
                 None => None,
             };
-            take(account, new, version);
+            // One that ends in time is no reason to wait longer.
+            let in_vain = if is_refused { before + 1 } else { 0 };
+            take(account, new, version, in_vain);
             return Ok(());
         }
         let code = oauth::error_code(body.expose_secret());
         if code.as_deref() != Some(INVALID_GRANT) {
             let why = said("로그인 서버가 새 token을 주지 않았습니다", code);
-            return Err(later(why));
+            return Err(in_vain(why));
         }
     }
     // Nothing gets a new token any more. If the entry stays there, the next session gets to the
@@ -377,17 +453,26 @@ async fn refresh(
     if let Some(_locked) = locked {
         let _tried = ask_store(shared, move |store| store.forget(&address)).await;
     }
-    *lock(&account.held) = Held::default();
-    Err(signed_out())
+    let ended = signed_out();
+    let mut held = lock(&account.held);
+    // For the case that the entry could not be deleted.
+    let over = "로그인이 끝났습니다. 다시 로그인하세요".to_owned();
+    let asked = Asked::now(before + 1, Some(over));
+    *held = Held {
+        apart: held.apart,
+        asked,
+        ..Held::default()
+    };
+    Err(ended)
 }
 
 /// Holds a token that a login server has just given. `version` is that of the store, if it has it.
-fn take(account: &Account, entry: Entry, version: Option<u64>) {
+fn take(account: &Account, entry: Entry, version: Option<u64>, in_vain: u32) {
     let mut held = lock(&account.held);
     held.entry = Some(entry);
-    held.kept = version.is_some();
-    held.version = version.or(held.version);
-    held.given = Some(Instant::now());
+    held.apart = version.is_none();
+    held.version = version;
+    held.asked = Asked::now(in_vain, None);
     held.refused = None;
 }
 
@@ -584,8 +669,14 @@ impl Desk {
         }
     }
 
+    fn runs(&self, number: u64) -> bool {
+        lock(&self.running)
+            .as_ref()
+            .is_some_and(|now| now.number == number)
+    }
+
     /// The user has pressed. A sign-in at this server that is under way goes on, and one at
-    /// another server is given up.
+    /// another server is given up, unless its code is out already.
     pub(super) fn sign_in(&self, shared: &Arc<Shared>, server: &Arc<Server>) {
         let mut running = lock(&self.running);
         if let Some(now) = &*running {
@@ -607,13 +698,17 @@ impl Desk {
         task.spawn(async move {
             let mut proxy = of.proxy.clone();
             let attempt = timeout(of.limits.sign_in, attempt(&of, &at, number));
-            let ended = tokio::select! {
-                ended = attempt => ended,
+            let won = tokio::select! {
+                won = attempt => won,
                 // The session is over.
                 _ = proxy.changed() => return,
             };
             let late = "제때 로그인하지 않아 그만두었습니다. 다시 누르세요";
-            let ended = ended.unwrap_or_else(|_| Err(late.to_owned()));
+            let ended = match won {
+                Ok(Ok(won)) => finish(&of, &at, number, won).await,
+                Ok(Err(said)) => Err(said),
+                Err(_) => Err(late.to_owned()),
+            };
             of.desk.tell(number, &at, None, ended.err());
         });
         *running = Some(Running {
@@ -639,10 +734,17 @@ impl Desk {
     }
 }
 
-async fn attempt(shared: &Arc<Shared>, server: &Arc<Server>, number: u64) -> Result<(), String> {
-    let Some(account) = &server.account else {
-        return Ok(());
-    };
+/// The browser has come back with a code for this sign-in.
+struct Won {
+    attempt: Arc<Attempt>,
+    code: SecretString,
+    verifier: SecretString,
+    lasts: bool,
+}
+
+async fn attempt(shared: &Arc<Shared>, server: &Arc<Server>, number: u64) -> Result<Won, String> {
+    let account = server.account.as_ref();
+    let account = account.ok_or("이 서버는 로그인을 쓰지 않습니다")?;
     let address = &server.remote.address;
     let own = account.config.client.as_ref();
     let challenge = upstream::probe(shared, server).await?;
@@ -722,18 +824,55 @@ async fn attempt(shared: &Arc<Shared>, server: &Arc<Server>, number: u64) -> Res
     shared.desk.tell(number, server, step, None);
 
     let code = answered(shared, listener, port, &attempt, state.into()).await?;
-    let body = attempt.redeem(code.expose_secret(), verifier.expose_secret());
+    Ok(Won {
+        attempt,
+        code,
+        verifier,
+        lasts,
+    })
+}
+
+/// Gives the code for a token. Once the code is out, this goes on to its end, also if the user has
+/// given the sign-in up: a sign-out waits for its turn, and then finds what it has to end.
+async fn finish(
+    shared: &Arc<Shared>,
+    server: &Arc<Server>,
+    number: u64,
+    won: Won,
+) -> Result<(), String> {
+    let account = server.account.as_ref().ok_or_else(String::new)?;
+    let turn = Arc::clone(&account.turn).acquire_owned().await;
+    let turn = turn.map_err(|_| "세션이 끝났습니다".to_owned())?;
+    // A sign-out may have had the turn just before.
+    if !shared.desk.runs(number) {
+        return Err(String::new());
+    }
+    let (of, at) = (Arc::clone(shared), Arc::clone(server));
+    let task = async move {
+        let _turn = turn;
+        let redeemed = redeem(&of, &at, won).await;
+        of.desk.changed();
+        redeemed
+    };
+    let done = tokio::spawn(task).await;
+    done.unwrap_or_else(|_| Err("로그인하다가 멈췄습니다".to_owned()))
+}
+
+/// Whoever calls this has the turn: in the middle of a refresh of the entry before, that one would
+/// win.
+async fn redeem(shared: &Shared, server: &Server, won: Won) -> Result<(), String> {
+    let account = server.account.as_ref().ok_or_else(String::new)?;
+    let address = &server.remote.address;
+    let attempt = &won.attempt;
+    let body = attempt.redeem(won.code.expose_secret(), won.verifier.expose_secret());
     let (status, body) = send(shared, &attempt.server.token, Body::Form(body.into())).await?;
     if status != 200 {
         let code = oauth::error_code(body.expose_secret());
         return Err(said("로그인 서버가 token을 주지 않았습니다", code));
     }
     let granted = oauth::granted(body.expose_secret()).map_err(|refused| refused.to_string())?;
-    let entry = Entry::new(&attempt, granted, seconds());
-    // Not in the middle of a refresh of the one before, which would then win.
-    let gone = |_| "세션이 끝났습니다".to_owned();
-    let _turn = account.turn.acquire().await.map_err(gone)?;
-    let locked = match lasts {
+    let entry = Entry::new(attempt, granted, seconds());
+    let locked = match won.lasts {
         true => ask_store(shared, |store| store.lock()).await.ok(),
         false => None,
     };
@@ -741,11 +880,14 @@ async fn attempt(shared: &Arc<Shared>, server: &Arc<Server>, number: u64) -> Res
         Some(locked) => save(shared, address.clone(), &entry, locked).await,
         None => None,
     };
-    take(account, entry, version);
+    take(account, entry, version, 0);
     lock(&account.held).missing = None;
     server.signed_in(account.token());
-    if lasts && version.is_none() {
-        return Err(NOT_KEPT.to_owned());
+    if won.lasts && version.is_none() {
+        let address = address.clone();
+        let old = ask_store(shared, move |store| store.read(&address)).await;
+        let is_gone = matches!(old, Ok(None));
+        return Err(if is_gone { NOT_KEPT } else { OLD_KEPT }.to_owned());
     }
     Ok(())
 }
@@ -908,14 +1050,20 @@ async fn end(shared: &Shared, server: &Server, account: &Account) -> Result<(), 
     let _locked = ask_store(shared, |store| store.lock())
         .await
         .map_err(|_| BUSY)?;
-    let looked = look(shared, server, account).await;
-    let entry = std::mem::take(&mut *lock(&account.held)).entry;
+    let mut looked = look(shared, server, account).await;
+    let own = std::mem::take(&mut *lock(&account.held));
+    let was_kept = own.entry.is_some() && !own.apart;
+    let mut older = None;
+    if own.apart {
+        // The store may still have the one before.
+        looked = look(shared, server, account).await;
+        older = std::mem::take(&mut *lock(&account.held)).entry;
+    }
     *lock(&server.speech) = Speech::Unknown;
     let mut is_revoked = true;
-    if let Some(entry) = &entry {
-        is_revoked = false;
+    for entry in own.entry.iter().chain(&older) {
+        is_revoked &= entry.revocation.is_some();
         if let Some(at) = &entry.revocation {
-            is_revoked = true;
             for body in entry.revocations() {
                 let answered = send(shared, at, Body::Form(body.into())).await;
                 is_revoked &= matches!(answered, Ok((200, _)));
@@ -930,9 +1078,11 @@ async fn end(shared: &Shared, server: &Server, account: &Account) -> Result<(), 
             Some(_) => Err(String::new()),
         }
     });
-    // Without a store there was nothing in it.
-    let lasts = ask_store(shared, |store| Ok(store.lasts())).await != Ok(false);
-    if forgotten.await.is_err() && lasts {
+    // Without a store there was nothing in it. One that had the entry only does not answer.
+    if forgotten.await.is_err()
+        && (was_kept || ask_store(shared, |store| Ok(store.lasts())).await != Ok(false))
+    {
+        lock(&account.held).apart = true;
         return Err(NOT_DELETED);
     }
     // What could not be read could not be taken back either.

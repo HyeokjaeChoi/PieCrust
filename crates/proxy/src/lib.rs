@@ -312,6 +312,9 @@ struct Limits {
     mcp_answer: usize,
     /// For a request about a sign-in, its connection included.
     sign_in_request: Duration,
+    /// After a login server was asked for a token, before a call can have it asked again. It grows
+    /// while asking is in vain.
+    refresh_pause: Duration,
     /// For a whole sign-in, from the user's press on.
     sign_in: Duration,
     /// For how long a cancellation is kept that came ahead of its call.
@@ -375,6 +378,7 @@ impl Limits {
         mcp_call_time: Duration::from_secs(600),
         mcp_answer: 8 << 20,
         sign_in_request: Duration::from_secs(10),
+        refresh_pause: Duration::from_secs(60),
         sign_in: Duration::from_secs(600),
         mcp_early: Duration::from_secs(10),
         served: 32,

@@ -913,7 +913,8 @@ async fn cp22_client_id_is_shown_to_another_login_server() {
 }
 
 /// A second press changes nothing. A press at another server ends the first sign-in, whose answer
-/// then finds no door, and what was on its way is not kept.
+/// then finds no door. A code that is out already is redeemed to its end: a sign-out ends what came
+/// of it, and a press at another server leaves the user signed in at both.
 #[tokio::test]
 async fn cp22_two_sign_ins_get_into_each_other() {
     let stage = Stage::new().await;
@@ -947,16 +948,23 @@ async fn cp22_two_sign_ins_get_into_each_other() {
             }
         };
         timeout(PATIENCE, arrived).await.unwrap();
+        let go = async { go.notify_one() };
         if ends == "other" {
             stage.press("other").await.unwrap();
-        } else {
-            stage.world.proxy.mcp().sign_out("notes").await;
+            // The code belongs to the first one.
+            *stage.play.challenge.lock().unwrap() = field(&ready.page, "code_challenge");
+            go.await;
+            let is_in = |known: &McpKnown| known.token == signed_in(true);
+            stage.reach("notes", is_in).await;
+            assert!(stage.shelf.at(NOTES).is_some());
+            continue;
         }
-        go.notify_one();
-        stage.settled("notes").await;
-        stage.list("notes").await;
-        assert_eq!(stage.known("notes").token, McpTokenState::SignedOut);
+        let mcp = stage.world.proxy.mcp();
+        tokio::join!(biased; mcp.sign_out("notes"), go);
+        let known = stage.known("notes");
+        assert_eq!((known.token, known.said), (McpTokenState::SignedOut, None));
         assert_eq!(stage.shelf.at(NOTES), None);
+        assert_eq!((stage.play.good(), stage.count("POST /revoke")), (None, 2));
     }
 }
 
@@ -1127,6 +1135,99 @@ async fn cp22_token_is_used_before_it_is_kept() {
     assert_eq!((known.token, known.said), (McpTokenState::SignedOut, None));
 }
 
+/// The user has signed in anew, maybe as somebody else, and the store could not be changed: this
+/// session does not go back to the one before, and says what other sessions have.
+#[tokio::test]
+async fn cp22_old_account_comes_back_after_a_new_sign_in() {
+    let limits = Limits {
+        refresh_pause: Duration::ZERO,
+        ..QUICK
+    };
+    let mut stage = Stage::with(SERVERS, "", limits, |_| {}).await;
+    stage.shelf.put(NOTES, &entry(77, 9_999_999_999));
+    // Both are good at the server.
+    stage.change(|got| {
+        let is_call = got.host == MCP && got.body.contains("tools/call");
+        let made = r#"{"jsonrpc":"2.0","id":2,"result":{"content":[]}}"#;
+        (is_call && got.header("authorization").is_some()).then(|| json(made))
+    });
+    stage.shelf.is_full(true);
+    stage.shelf.is_stuck(true);
+    let known = stage.sign_in("notes").await;
+    stage.shelf.is_full(false);
+    stage.shelf.is_stuck(false);
+    assert_eq!(known.token, signed_in(false));
+    assert!(known.said.unwrap().contains("다른 세션은 그것을 씁니다"));
+    stage.list("notes").await;
+    // Any change of any sign-in.
+    stage.shelf.put("https://elsewhere.example/", "x");
+    let used = |stage: &Stage| {
+        let got = stage.got();
+        let mut calls = got.iter().rev();
+        let last = calls.find(|got| got.body.contains("tools/call")).unwrap();
+        let last = last.header("authorization").unwrap();
+        last.to_owned()
+    };
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    assert_eq!(used(&stage), "Bearer ACCESS-1");
+    assert_eq!(stage.known("notes").token, signed_in(false));
+
+    // The new one ends. That is the end, and not the time for the old one.
+    stage.change(|got| match &*got.first {
+        "POST /a/mcp" => Some(http("401 Unauthorized", "", "")),
+        "POST /token" => Some(http("400 Bad Request", "", r#"{"error":"invalid_grant"}"#)),
+        _ => None,
+    });
+    assert!(matches!(stage.call().await, CallEnd::Failed(_)));
+    for _ in 0..2 {
+        assert!(matches!(stage.call().await, CallEnd::NotSent(_)));
+        assert_eq!(stage.known("notes").token, McpTokenState::SignedOut);
+    }
+    let is_old = |got: &Got| got.header("authorization") == Some("Bearer ACCESS-77");
+    assert!(!stage.got().iter().any(is_old));
+
+    // Signed in once more like that, the user signs out: both are ended, there and here.
+    stage.change(|_| None);
+    stage.shelf.is_full(true);
+    stage.shelf.is_stuck(true);
+    stage.sign_in("notes").await;
+    stage.shelf.is_stuck(false);
+    stage.world.proxy.mcp().sign_out("notes").await;
+    assert_eq!(stage.count("POST /revoke"), 4);
+    assert_eq!(stage.shelf.at(NOTES), None);
+}
+
+/// Nobody answers for the store. That is no news of what is in it.
+#[tokio::test]
+async fn cp22_silent_store_is_taken_for_an_empty_one() {
+    let mut stage = Stage::new().await;
+    stage.sign_in("notes").await;
+    stage.list("notes").await;
+    stage.shelf.put("https://elsewhere.example/", "x");
+    stage.shelf.is_absent(true);
+    assert!(matches!(stage.call().await, CallEnd::NotSent(_)));
+    stage.shelf.is_absent(false);
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    assert_eq!(stage.known("notes").token, signed_in(true));
+
+    // The user signs out meanwhile: they hear that it is still there, and this session is done
+    // with it, also if the store answers again.
+    stage.shelf.is_absent(true);
+    stage.shelf.is_stuck(true);
+    stage.world.proxy.mcp().sign_out("notes").await;
+    assert!(stage.shelf.at(NOTES).is_some());
+    let known = stage.known("notes");
+    assert_eq!(known.token, McpTokenState::SignedOut);
+    assert!(known.said.unwrap().contains("지우지 못했습니다"));
+    stage.shelf.is_absent(false);
+    stage.shelf.is_stuck(false);
+    assert!(matches!(stage.call().await, CallEnd::NotSent(_)));
+    assert_eq!(stage.known("notes").token, McpTokenState::SignedOut);
+    // Once more, and it is gone.
+    stage.world.proxy.mcp().sign_out("notes").await;
+    assert_eq!(stage.shelf.at(NOTES), None);
+}
+
 /// Nothing is left: not here, not at the login server, and not in another session.
 #[tokio::test]
 async fn cp22_sign_out_leaves_something_behind() {
@@ -1246,6 +1347,106 @@ async fn cp22_sandbox_has_tokens_made_without_end() {
     }
     assert_eq!(stage.count("POST /token"), before);
     assert_eq!(stage.count("POST /a/mcp"), 3);
+}
+
+/// The sandbox does not set the pace at which a login server is asked: not while that one is out of
+/// order, not with tokens that end at once, and not from two sessions that take turns.
+#[tokio::test]
+async fn cp22_sandbox_sets_the_pace_of_refreshes() {
+    let refused = |got: &Got| {
+        let is_asked = got.host == MCP && got.header("authorization").is_some();
+        is_asked.then(|| http("401 Unauthorized", "", ""))
+    };
+    for answer in [http("503 Later", "", ""), json("{}")] {
+        let mut stage = Stage::new().await;
+        *stage.play.given.lock().unwrap() = 1;
+        stage.shelf.put(NOTES, &entry(1, 9_999_999_999));
+        stage.list("notes").await;
+        stage.change(move |got| match &*got.first {
+            "POST /token" => Some(answer.clone()),
+            _ => refused(got),
+        });
+        assert!(matches!(stage.call().await, CallEnd::Failed(_)));
+        for _ in 0..5 {
+            assert!(matches!(stage.call().await, CallEnd::NotSent(_)));
+        }
+        assert_eq!(stage.count("POST /token"), 1);
+    }
+
+    // It is sent as long as it has not ended.
+    let mut stage = Stage::new().await;
+    stage.change(|got| {
+        let short = r#"{"access_token":"ACCESS-1","token_type":"Bearer","expires_in":40,"refresh_token":"REFRESH-1"}"#;
+        (got.first == "POST /token").then(|| json(short))
+    });
+    *stage.play.given.lock().unwrap() = 1;
+    stage.sign_in("notes").await;
+    stage.list("notes").await;
+    for _ in 0..5 {
+        assert_eq!(stage.call().await, CallEnd::Succeeded);
+    }
+    assert_eq!(stage.count("POST /token"), 1);
+    // The same if no new one is to be had.
+    let mut stage = Stage::new().await;
+    *stage.play.given.lock().unwrap() = 1;
+    stage
+        .shelf
+        .put(NOTES, &entry(1, crate::mcp::oauth::seconds() + 40));
+    stage.change(|got| (got.first == "POST /token").then(|| http("503 Later", "", "")));
+    stage.list("notes").await;
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    assert_eq!(stage.count("POST /token"), 1);
+
+    let mut stage = Stage::new().await;
+    stage.sign_in("notes").await;
+    let mut second = stage.beside().await;
+    for stage in [&stage, &second] {
+        stage.list("notes").await;
+    }
+    stage.change(refused);
+    for _ in 0..5 {
+        stage.call().await;
+        second.call().await;
+    }
+    // The sign-in, and the one refresh of the session that had not asked yet.
+    assert_eq!(stage.count("POST /token"), 2);
+}
+
+/// Each time in vain makes the next pause longer.
+#[tokio::test]
+async fn cp22_login_server_out_of_order_is_asked_at_the_same_pace() {
+    let pause = Duration::from_millis(400);
+    let limits = Limits {
+        refresh_pause: pause,
+        ..QUICK
+    };
+    for is_down in [true, false] {
+        let mut stage = Stage::with(SERVERS, "", limits, |_| {}).await;
+        *stage.play.given.lock().unwrap() = 1;
+        stage.shelf.put(NOTES, &entry(1, 9_999_999_999));
+        stage.list("notes").await;
+        stage.change(move |got| match &*got.first {
+            "POST /token" if is_down => Some(http("503 Later", "", "")),
+            "POST /a/mcp" => Some(http("401 Unauthorized", "", "")),
+            _ => None,
+        });
+        let mut began = std::time::Instant::now();
+        for (asked, doubled) in [(1, 0), (2, 1), (3, 2)] {
+            let reached = async {
+                loop {
+                    let before = std::time::Instant::now();
+                    stage.call().await;
+                    if stage.count("POST /token") == asked {
+                        return before;
+                    }
+                }
+            };
+            let at = timeout(PATIENCE, reached).await.unwrap();
+            let waited = at.duration_since(began);
+            assert!(waited >= pause * doubled, "{is_down} {asked}: {waited:?}");
+            began = at;
+        }
+    }
 }
 
 /// The server wants more than the token allows: nothing happens before the user presses, and then
