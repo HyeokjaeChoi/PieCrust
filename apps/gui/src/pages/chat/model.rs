@@ -99,6 +99,15 @@ impl Chat {
 
     /// Another session is shown. The input stays.
     pub(crate) fn attach(&mut self, workspace: Text, folder: PathBuf, session: Session) {
+        // Files were judged by the folder they were picked for, and another one does not get them
+        // unasked. Without a folder there is no other one yet: a session of another build.
+        let other = !folder.as_os_str().is_empty() && folder != self.folder;
+        let left = other.then(|| self.tray.leave()).flatten();
+        let folder = if other {
+            folder
+        } else {
+            std::mem::take(&mut self.folder)
+        };
         *self = Self {
             seat: self.seat,
             workspace,
@@ -116,6 +125,10 @@ impl Chat {
             ..Self::default()
         };
         self.follow();
+        if let Some(why) = left {
+            self.pictures.clear();
+            self.tell(Text::new(&why));
+        }
     }
 
     /// The window is there, and wakes when a picture is ready.
