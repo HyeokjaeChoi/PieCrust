@@ -11,7 +11,7 @@
 use std::error::Error;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -360,15 +360,22 @@ fn cp04_headless_schedule_file_lies_where_the_sandbox_writes() -> Tried {
     let to = |out: &str| run(&home, &[&at[..], &["--out", out]].concat());
     let kept = home.kept().display().to_string();
     let absolute = |name: &str| home.path().join(name).display().to_string();
-    let outs = [
-        ".",
-        "sub",
-        "out",
-        &absolute("into"),
-        &absolute("cache"),
-        &kept,
+    let mut outs = vec![
+        ".".to_owned(),
+        "sub".to_owned(),
+        "out".to_owned(),
+        absolute("into"),
+        absolute("cache"),
+        kept,
     ];
-    for out in outs {
+    if cfg!(target_os = "macos") {
+        // Everything on a disk has a name by its number too.
+        for folder in [ws.join("sub"), ws.join("out"), cache.clone()] {
+            let it = fs::symlink_metadata(folder)?;
+            outs.push(format!("/.vol/{}/{}", it.dev(), it.ino()));
+        }
+    }
+    for out in &outs {
         let (code, printed, err) = to(out)?;
         assert_eq!((code, printed.as_str()), (2, ""), "{out}: {err}");
         assert!(err.contains("샌드박스"), "{out}: {err}");

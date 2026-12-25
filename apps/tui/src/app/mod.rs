@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
-use piecrust_client::attach::{Picked, pick};
+use piecrust_client::attach::{Folders, Picked, pick};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
@@ -101,7 +101,7 @@ pub(crate) struct App {
     approval: Approval,
     workspace: Text,
     /// The same as it is named on the disk, for the files that are attached. Empty before.
-    folder: PathBuf,
+    folder: Folders,
     session: Session,
     desk: Desk,
     told: Option<Told>,
@@ -160,7 +160,7 @@ impl App {
             ask: Ask::new(Question::End),
             approval: Approval::new(Instant::now()),
             workspace: Text::default(),
-            folder: PathBuf::new(),
+            folder: Folders::default(),
             session: Session::default(),
             desk,
             told: None,

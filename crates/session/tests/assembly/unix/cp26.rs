@@ -268,6 +268,7 @@ pub(crate) fn cp26_branched_session_runs_without_the_limit_of_the_user() -> Trie
             break kept;
         }
         check(Instant::now() < until, "the record", kept)?;
+        #[expect(clippy::disallowed_methods, reason = "nothing says when it is written")]
         thread::sleep(Duration::from_millis(10));
     };
 

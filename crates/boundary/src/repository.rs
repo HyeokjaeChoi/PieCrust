@@ -30,7 +30,7 @@ use crate::commits::WithoutGit;
 use crate::start::alternates;
 
 /// The longest file of a git directory that is read whole, in bytes: `shallow`, `alternates`.
-const SMALL: u64 = 16 << 20;
+pub(crate) const SMALL: u64 = 16 << 20;
 /// How long asking about a repository and making the session's may take. Both take a second at
 /// most, also for large ones. A start waits 30 seconds, and this says better what is wrong.
 const START_TIME: Duration = Duration::from_secs(20);

@@ -223,7 +223,7 @@ pub(crate) fn cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name
         other => return Err(format!("not attached: {other:?}")),
     };
     check(Path::new(shown.as_str()) != workspace, "shown", &shown)?;
-    same("folder", &folder, &workspace)?;
+    same("folder", &folder.workspace, &workspace)?;
     let own = pick(Path::new("note.txt"), &folder);
     same("own file", own, Ok(Picked::Mention("note.txt".to_owned())))?;
     let through = pick(&workspace.join("folder/note.txt"), &folder);

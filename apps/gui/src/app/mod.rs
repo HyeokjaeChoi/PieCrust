@@ -7,7 +7,6 @@ mod inbox;
 mod panels;
 mod ui;
 
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
@@ -18,6 +17,7 @@ use choices::{Choices, chord};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
+use piecrust_client::attach::Folders;
 use piecrust_client::branching::Prompt;
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::points::At;
@@ -430,7 +430,7 @@ impl App {
                 }
             }
             Update::OtherBuild => {
-                self.show(Text::default(), PathBuf::new(), Session::default(), tx);
+                self.show(Text::default(), Folders::default(), Session::default(), tx);
                 self.dialog = Some(Dialog::Ask(Question::Restart));
             }
             Update::Problem(problem) => {
@@ -468,7 +468,7 @@ impl App {
         }
     }
 
-    fn show(&mut self, workspace: Text, folder: PathBuf, session: Session, tx: &mut Tx) {
+    fn show(&mut self, workspace: Text, folder: Folders, session: Session, tx: &mut Tx) {
         self.approval.forget();
         self.choices.watch = Watch::default();
         self.chat.attach(workspace, folder, session);

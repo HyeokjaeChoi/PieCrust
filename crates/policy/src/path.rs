@@ -386,6 +386,12 @@ pub fn commit_touches_closed(path: &str, denied: &[String]) -> bool {
         || denied.iter().any(|denied| folded.iter().zip(&names(denied)).all(may_be_same))
 }
 
+/// Whether some file system takes the one name for the other. The short form that Windows makes up
+/// of a long name is not among these: it leads to that one, and another file never has it.
+pub fn is_same_name(one: &str, other: &str) -> bool {
+    fold(one).is_some_and(|one| Some(one) == fold(other))
+}
+
 /// How far `root` covers `path`. The order matters: the best cover wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Cover {
