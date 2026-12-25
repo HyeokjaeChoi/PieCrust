@@ -402,14 +402,14 @@ fn cp04_gui_copies_another_command_than_the_shown_one() {
 
 #[test]
 fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
-    const USAGE: &str = "토큰과 비용, 컨텍스트 24%";
+    const USAGE: &str = "토큰, 컨텍스트 24%";
     let mut ui = Ui::new(USUAL);
     assert!(!ui.shows("Claude"));
     ui.events(fixtures::status());
     ui.click("button", USAGE);
-    assert!(ui.shows("안에서 온 내용") && ui.shows("비용 $0.41"));
+    assert!(ui.shows("안에서 온 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
     ui.press(Key::Escape);
-    assert!(!ui.shows("비용 $"));
+    assert!(!ui.shows("입력 1.2k"));
     ui.click("button", "모델, Claude Sonnet 4.6");
     ui.click("menuitemradio", "Claude Opus 5.5");
     let opus = Order::Model("claude-opus-5-5".into());
@@ -642,7 +642,7 @@ fn ground(ui: &Ui, path: &str) -> Color {
 }
 
 /// The words that are hard to read on what is under them.
-fn faint(ui: &Ui) -> Vec<String> {
+pub(super) fn faint(ui: &Ui) -> Vec<String> {
     let mut faint = Vec::new();
     for element in ui.window.elements() {
         let Some(text) = element.text else { continue };
@@ -655,7 +655,7 @@ fn faint(ui: &Ui) -> Vec<String> {
 }
 
 /// The input for a message, if it is there. The field above the sessions is another one.
-fn inputs(ui: &Ui) -> Vec<String> {
+pub(super) fn inputs(ui: &Ui) -> Vec<String> {
     let names = ui.names("textbox");
     names.into_iter().filter(|name| name == "메시지").collect()
 }

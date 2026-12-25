@@ -115,6 +115,12 @@ pub(crate) static LIST_CHECKS: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></g>"#,
 };
 
+pub(crate) static COINS: Icon = Icon {
+    name: "coins",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></g>"#,
+};
+
 pub(crate) static TERMINAL: Icon = Icon {
     name: "square-terminal",
     view: 24.0,

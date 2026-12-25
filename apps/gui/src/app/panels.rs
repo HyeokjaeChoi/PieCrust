@@ -7,6 +7,7 @@
 //! An approval is not a panel. It covers all of them.
 
 mod changes;
+mod cost;
 mod environment;
 mod files;
 mod git;
@@ -75,6 +76,7 @@ pub(super) static PANELS: &[Panel] = &[
     todo::PANEL,
     guidance::PANEL,
     mcp::PANEL,
+    cost::PANEL,
     environment::PANEL,
 ];
 
@@ -88,6 +90,7 @@ pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
 #[derive(Default)]
 pub(super) struct Beside {
     changes: Diff,
+    cost: cost::Page,
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
@@ -325,10 +328,10 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        Panel, Sign, changes, environment, files, git, guidance, jobs, mcp, sessions, todo,
+        Panel, Sign, changes, cost, environment, files, git, guidance, jobs, mcp, sessions, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 9] = [
+    pub(crate) static PLANNED: [Panel; 10] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -343,6 +346,7 @@ pub(super) mod planned {
         todo::PANEL,
         guidance::PANEL,
         mcp::PANEL,
+        cost::PANEL,
         environment::PANEL,
     ];
 

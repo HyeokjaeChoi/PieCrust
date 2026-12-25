@@ -9,7 +9,8 @@ mod json;
 mod properties;
 mod request;
 
-use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream, check};
+use piecrust_policy::cost::Ledger;
+use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream};
 
 /// A broken fixture fails the test through `?`.
 type Fixture = Result<(), String>;
@@ -18,6 +19,14 @@ const HEADERS: &[(&str, &[u8])] = &[
     ("content-type", b"application/json"),
     ("anthropic-version", b"2023-06-01"),
 ];
+
+/// The decision for a user who has set no limit and chosen nothing. `cp26` has the others.
+fn check(request: &Request<'_>) -> Result<Upstream, Refusal> {
+    let mut ledger = Ledger::default();
+    let checked = piecrust_policy::llm::check(request, ledger.rules())?;
+    let (upstream, _hold) = checked.admit(&mut ledger).expect("there is no limit");
+    Ok(upstream)
+}
 
 /// The decision on a request that is pi's in everything but its body.
 fn decide(body: &[u8]) -> Result<Upstream, Refusal> {

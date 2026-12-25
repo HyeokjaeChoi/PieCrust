@@ -315,7 +315,8 @@ impl App {
                 if matches!(event, Event::RunSettled | Event::Announced(_)) {
                     self.look();
                 }
-                let reported = matches!(event, Event::Reported(_));
+                // What an open page may show, beside the conversation.
+                let reported = matches!(event, Event::Reported(_) | Event::Costs(_));
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
@@ -1168,7 +1169,10 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                hints.push(keys::ESCAPE.to("돌아가기"));
+                // Unless Esc means something else there just now.
+                if !hints.iter().any(|hint| hint.label == keys::ESCAPE.label) {
+                    hints.push(keys::ESCAPE.to("돌아가기"));
+                }
                 hints
             }
             Page::Ask => Ask::hints(),

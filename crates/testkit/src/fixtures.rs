@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_client::jobs::{Commands, Job, NOTE, State};
+use piecrust_core::cost::Cost;
 use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
@@ -521,7 +522,6 @@ pub fn status() -> Vec<Event> {
             output: 9_800,
             cache_read: 312_000,
             cache_write: 46_900,
-            cost: 412_300,
             context: Some(Context {
                 tokens: Some(48_200),
                 window: 200_000,
@@ -543,6 +543,21 @@ pub fn status() -> Vec<Event> {
         .collect()
 }
 
+/// What a session has cost with a limit, a fast model and another model that has answered.
+pub fn costs() -> Cost {
+    let texts = |ids: &[&str]| ids.iter().map(|id| Text::new(id)).collect();
+    Cost {
+        limit: Some(5_000_000),
+        spent: 1_234_567,
+        held: 420_000,
+        guessed: 1,
+        fast: texts(&["claude-opus-5-5"]),
+        fallbacks: texts(&["claude-opus-5"]),
+        last: Some((Text::new("claude-fable-5-2"), Text::new("claude-opus-5"))),
+        ..Cost::default()
+    }
+}
+
 /// What a session may do with a policy that opens something of every kind.
 pub fn environment() -> Environment {
     let texts = |texts: &[&str]| texts.iter().map(|text| Text::new(text)).collect();
@@ -559,6 +574,7 @@ pub fn environment() -> Environment {
             .map(|(name, version)| (Text::new(name), Text::new(version)))
             .to_vec(),
         models: texts(&["claude-sonnet-5-5"]),
+        instead: Vec::new(),
     }
 }
 

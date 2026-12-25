@@ -5,6 +5,7 @@ mod approval;
 mod budget;
 mod chat;
 mod connection;
+mod cost;
 mod files;
 mod guidance;
 mod input;

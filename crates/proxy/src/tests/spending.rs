@@ -1,0 +1,474 @@
+//! CP-26 where the requests run: what they cost is held, counted and written down out here, and
+//! nothing inside can leave that out.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use piecrust_policy::cost::{Ledger, NotSent};
+use piecrust_policy::llm;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+use super::llm::{STREAM, chunk, watched_llm};
+use super::{Authority, BODY, OK, Records, Seen, World, find, outside, world_with_llm};
+use crate::spending::Open;
+use crate::{Account, News, Spending};
+
+const DOLLAR: u64 = 1_000_000;
+const PATIENCE: Duration = Duration::from_secs(10);
+const OPUS: &str = "claude-opus-5-5";
+const FABLE: &str = "claude-fable-5-2";
+
+fn event(name: &str, rest: &str) -> String {
+    chunk(&format!(
+        "event: {name}\ndata: {{\"type\":\"{name}\"{rest}}}\n\n"
+    ))
+}
+
+/// 1,000 tokens of input at 4 cents for 10,000, so 0.4 cents.
+fn start(model: &str) -> String {
+    let usage = r#""usage":{"input_tokens":1000,"output_tokens":1}"#;
+    event(
+        "message_start",
+        &format!(r#","message":{{"model":"{model}",{usage}}}"#),
+    )
+}
+
+fn answer(model: &str, reason: &str, usage: &str) -> &'static str {
+    let delta = format!(r#","delta":{{"stop_reason":"{reason}"}},"usage":{{{usage}}}"#);
+    let events = [
+        start(model),
+        event("message_delta", &delta),
+        event("message_stop", ""),
+    ];
+    format!("{STREAM}{}0\r\n\r\n", events.concat()).leak()
+}
+
+impl World {
+    fn account(&self) -> Account {
+        self.spending.account().borrow().clone()
+    }
+
+    /// Waits until nothing runs any more, as this counts it, and it is written down.
+    async fn settled(&self) -> Account {
+        let mut account = self.spending.account();
+        let rests = account.wait_for(|account| account.held == 0);
+        let account = timeout(PATIENCE, rests).await.unwrap().unwrap().clone();
+        let spending = self.spending.clone();
+        tokio::task::spawn_blocking(move || spending.finish())
+            .await
+            .unwrap();
+        account
+    }
+
+    fn news(&mut self) -> Vec<News> {
+        std::iter::from_fn(|| self.news.try_recv().ok()).collect()
+    }
+
+    fn limit(&self, limit: u64) {
+        self.spending.change(|ledger| ledger.set_limit(Some(limit)));
+    }
+}
+
+fn asks(model: &str) -> String {
+    BODY.replace(OPUS, model)
+}
+
+fn sent(requests: &mut mpsc::Receiver<Seen>) -> (String, String) {
+    let seen = requests.try_recv().unwrap();
+    (seen.head, String::from_utf8(seen.body).unwrap())
+}
+
+#[tokio::test]
+async fn cp26_answer_is_not_counted() {
+    let answer = answer(OPUS, "end_turn", r#""output_tokens":500"#);
+    let (mut world, _requests) = world_with_llm(answer).await;
+    for times in 1..=2 {
+        assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
+        let account = world.settled().await;
+        assert_eq!(account.spent, times * (4_000 + 10_000));
+        assert_eq!(
+            (account.held, account.guessed, account.uncounted),
+            (0, 0, 0)
+        );
+        assert_eq!(account.last, Some((OPUS.to_owned(), OPUS.to_owned())));
+        assert_eq!(world.records.last().unwrap().spent, account.spent);
+    }
+    assert_eq!(world.news(), [News::Asked(OPUS.to_owned())]);
+}
+
+#[tokio::test]
+async fn cp26_request_over_the_limit_reaches_the_llm() {
+    let (mut world, _requests) = world_with_llm(OK).await;
+    world.limit(1);
+    let request = world.request(BODY);
+    let mut told = Vec::new();
+    for round in 0..2 {
+        // Whatever inside tries again and again.
+        for _ in 0..3 {
+            let reply = world.exchange(&request).await;
+            let (status, kind, message) = reply.error();
+            assert_eq!((status, kind), (403, "permission_error"));
+            assert!(message.contains("out of budget"), "{message}");
+        }
+        told.extend(world.news());
+        assert_eq!(told.len(), round + 1);
+        // The user writes again, and hears again why nothing comes.
+        world.spending.asked_again();
+    }
+    for news in told {
+        let News::NotSent { model, why } = news else {
+            panic!("{news:?}");
+        };
+        assert_eq!(model, OPUS);
+        assert!(
+            matches!(
+                why,
+                NotSent::Limit {
+                    needs: 20_000..,
+                    left: 1
+                }
+            ),
+            "{why:?}"
+        );
+    }
+    assert!(world.asked().is_empty() && world.dialed().is_empty());
+    assert_eq!((world.account().spent, world.account().held), (0, 0));
+    // Nobody has asked for that model yet, as far as the API knows.
+    assert_eq!(world.proxy.models().seen(), [""; 0]);
+
+    world.limit(DOLLAR);
+    assert_eq!(world.exchange(&request).await.status, 200);
+}
+
+#[tokio::test]
+async fn cp26_code_inside_chooses_what_the_user_pays_for() {
+    let (world, mut requests) = world_with_llm(OK).await;
+    let ask = async |world: &World, body: &str| world.exchange(&world.request(body)).await.status;
+    let fast = BODY.replace("\"stream\"", "\"speed\":\"fast\",\"stream\"");
+    assert_eq!(ask(&world, &fast).await, 400);
+    let instead = r#""fallbacks":[{"model":"claude-opus-5"}],"stream""#;
+    let wanted = asks(FABLE).replace("\"stream\"", instead);
+    assert_eq!(ask(&world, &wanted).await, 200);
+    let (head, body) = sent(&mut requests);
+    assert!(!head.contains("anthropic-beta"), "{head}");
+    assert_eq!(body, asks(FABLE));
+    assert_eq!(world.proxy.models().instead(), [""; 0]);
+
+    // The user does, and pi knows nothing of it.
+    world.spending.change(|ledger| {
+        ledger.choices().switch_fast(FABLE, true);
+        ledger.choices().switch_fallback("claude-opus-4-8", true);
+    });
+    assert_eq!(ask(&world, &asks(FABLE)).await, 200);
+    let (head, body) = sent(&mut requests);
+    assert!(
+        head.contains("anthropic-beta: server-side-fallback-2026-07-01\r\n"),
+        "{head}"
+    );
+    let written = r#","speed":"fast","fallbacks":[{"model":"claude-opus-4-8","speed":null}]}"#;
+    assert_eq!(
+        body,
+        asks(FABLE).replace("true}", &format!("true{written}"))
+    );
+    assert_eq!(world.proxy.models().seen(), [FABLE]);
+    assert_eq!(world.proxy.models().instead(), ["claude-opus-4-8"]);
+}
+
+#[tokio::test]
+async fn cp26_other_model_answers_and_nobody_says_so() {
+    let refused = r#""input_tokens":1000,"output_tokens":0"#;
+    let (mut world, _requests) = world_with_llm(answer(FABLE, "refusal", refused)).await;
+    let model = FABLE.to_owned();
+    let asked = News::Asked(model.clone());
+    for (chosen, expected) in [(false, vec![asked]), (true, vec![])] {
+        if chosen {
+            // It refuses too, and that is what pi shows.
+            let choose = |ledger: &mut Ledger| {
+                ledger.choices().switch_fallback("claude-opus-5", true);
+            };
+            world.spending.change(choose);
+        }
+        assert_eq!(
+            world.exchange(&world.request(&asks(FABLE))).await.status,
+            200
+        );
+        world.settled().await;
+        let mut expected = expected;
+        if !chosen {
+            expected.push(News::Refused {
+                model: model.clone(),
+                chosen,
+            });
+        }
+        assert_eq!(world.news(), expected);
+    }
+    // One that is chosen, and cannot be paid any more.
+    world.limit(world.account().spent + 200_000);
+    assert_eq!(
+        world.exchange(&world.request(&asks(FABLE))).await.status,
+        200
+    );
+    world.settled().await;
+    assert_eq!(
+        world.news(),
+        [News::Refused {
+            model: model.clone(),
+            chosen: true
+        }]
+    );
+    // There is none to choose for this one.
+    let (mut world, _requests) = world_with_llm(answer(OPUS, "refusal", refused)).await;
+    world.exchange(&world.request(BODY)).await;
+    world.settled().await;
+    assert_eq!(world.news(), [News::Asked(OPUS.to_owned())]);
+
+    let attempt = |kind, model, output| {
+        format!(
+            r#"{{"type":"{kind}","model":"{model}","input_tokens":1000,"output_tokens":{output}}}"#
+        )
+    };
+    let both = format!(
+        r#""input_tokens":1000,"output_tokens":9,"iterations":[{},{}]"#,
+        attempt("message", FABLE, 0),
+        attempt("fallback_message", "claude-opus-5", 9),
+    );
+    let (mut world, _requests) = world_with_llm(answer("claude-opus-5", "end_turn", &both)).await;
+    world
+        .spending
+        .change(|ledger| ledger.choices().switch_fallback("claude-opus-5", true));
+    for _ in 0..2 {
+        world.exchange(&world.request(&asks(FABLE))).await;
+        world.settled().await;
+    }
+    let by = "claude-opus-5".to_owned();
+    assert_eq!(world.account().last, Some((model.clone(), by.clone())));
+    let asked = News::Asked(model.clone());
+    assert_eq!(world.news(), [asked, News::Instead { asked: model, by }]);
+}
+
+#[tokio::test]
+async fn cp26_request_that_the_api_refuses_costs_something() {
+    for answer in [
+        "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 2\r\n\r\n{}",
+        "HTTP/1.1 529 Overloaded\r\ncontent-length: 2\r\n\r\n{}",
+        "HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\n\r\n{}",
+        "HTTP/1.1 307 Temporary Redirect\r\ncontent-length: 0\r\n\r\n",
+    ] {
+        let (world, _requests) = world_with_llm(answer).await;
+        world.exchange(&world.request(BODY)).await;
+        let account = world.settled().await;
+        assert_eq!((account.spent, account.guessed), (0, 0), "{answer}");
+    }
+    // Nor does one that has not got there.
+    let mut fake = outside(&Authority::new(), ([127, 0, 0, 1], 9).into());
+    fake.names.clear();
+    let world = World::new("", fake).await;
+    world.exchange(&world.request(BODY)).await;
+    assert_eq!(world.settled().await.spent, 0);
+}
+
+/// Sends the request and leaves once the answer has begun.
+async fn leave(world: &World, events: &mut mpsc::Receiver<&'static str>) {
+    let stream = begin(world, events).await;
+    drop(stream);
+    assert_eq!(events.recv().await, Some("closed"));
+}
+
+async fn begin(world: &World, events: &mut mpsc::Receiver<&'static str>) -> TcpStream {
+    let mut stream = world.connect().await;
+    stream.write_all(&world.request(BODY)).await.unwrap();
+    assert_eq!(events.recv().await, Some("request"));
+    let mut arrived = Vec::new();
+    let mut buffer = [0; 1024];
+    while find(&arrived, b"message_start\"").is_none() {
+        let count = stream.read(&mut buffer).await.unwrap();
+        assert!(count > 0, "closed before the first event");
+        arrived.extend_from_slice(&buffer[..count]);
+    }
+    stream
+}
+
+async fn world_that_goes_on(model: &str) -> (World, mpsc::Receiver<&'static str>) {
+    let authority = Authority::new();
+    let first = format!("{STREAM}{}", start(model));
+    let (address, events) = watched_llm(&authority, first).await;
+    (World::new("", outside(&authority, address)).await, events)
+}
+
+#[tokio::test]
+async fn cp26_answers_that_are_cut_off_cost_nothing() {
+    let (mut world, mut events) = world_that_goes_on(OPUS).await;
+    world.limit(DOLLAR);
+    let mut before = 0;
+    let mut costs = Vec::new();
+    for _ in 0..5 {
+        leave(&world, &mut events).await;
+        let spent = world.settled().await.spent;
+        costs.push(spent - before);
+        before = spent;
+    }
+    // The input that the API has counted, and what it can have written in that time. Then as much
+    // as the request can cost at all.
+    let guess = |cost: &u64| (4_020..10_000).contains(cost);
+    assert!(costs[..3].iter().all(guess), "{costs:?}");
+    assert!(costs[3..].iter().all(|cost| *cost > 20_480), "{costs:?}");
+    assert_eq!(world.account().guessed, 5);
+    assert_eq!(world.news(), [News::Asked(OPUS.to_owned()), News::InFull]);
+}
+
+#[tokio::test]
+async fn cp26_request_is_sent_before_its_cost_is_written_down() {
+    let (world, mut events) = world_that_goes_on(OPUS).await;
+    let stream = begin(&world, &mut events).await;
+    let account = world.account();
+    assert!(account.spent == 0 && account.held > 20_480, "{account:?}");
+    // What a process leaves that is killed now.
+    assert_eq!(world.records.last().unwrap().spent, account.held);
+    drop(stream);
+    world.settled().await;
+    assert!(world.records.last().unwrap().spent < account.held);
+}
+
+#[tokio::test]
+async fn cp26_answer_that_the_session_ends_with_is_lost() {
+    let (world, mut events) = world_that_goes_on(OPUS).await;
+    let _stream = begin(&world, &mut events).await;
+    let World {
+        proxy,
+        spending,
+        records,
+        ..
+    } = world;
+    spending.stopped();
+    drop(proxy);
+    tokio::task::spawn_blocking(move || spending.finish())
+        .await
+        .unwrap();
+    let kept = records.last().unwrap();
+    assert!((4_020..10_000).contains(&kept.spent), "{kept:?}");
+    assert_eq!(kept.guessed, 1);
+}
+
+#[tokio::test]
+async fn cp26_request_runs_beside_another_one_that_holds_the_rest() {
+    let (mut world, mut events) = world_that_goes_on(OPUS).await;
+    // Enough for one and not for two.
+    world.limit(40_000);
+    let stream = begin(&world, &mut events).await;
+    let reply = world.exchange(&world.request(BODY)).await;
+    let (status, kind, message) = reply.error();
+    assert_eq!((status, kind), (429, "rate_limit_error"));
+    assert!(message.contains("rate limit"), "{message}");
+    // It gets its turn, so there is nothing to tell.
+    assert_eq!(world.news(), []);
+    drop(stream);
+}
+
+#[tokio::test]
+async fn cp26_cost_that_cannot_be_written_down_is_forgotten() {
+    let (mut world, _requests) = world_with_llm(OK).await;
+    world.records.full.store(true, Ordering::Relaxed);
+    // Without a limit nothing has to hold.
+    assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
+    assert!(world.settled().await.unkept);
+    assert_eq!(world.news(), [News::Asked(OPUS.to_owned())]);
+
+    world.limit(DOLLAR);
+    let before = world.account().spent;
+    let reply = world.exchange(&world.request(BODY)).await;
+    assert_eq!(reply.status, 403);
+    assert!(reply.error().2.contains("cannot be written down"));
+    let model = OPUS.to_owned();
+    assert_eq!(
+        world.news(),
+        [News::NotSent {
+            model,
+            why: NotSent::NotKept
+        }]
+    );
+    let account = world.settled().await;
+    assert_eq!((account.spent, account.limit), (before, Some(DOLLAR)));
+
+    world.records.full.store(false, Ordering::Relaxed);
+    assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
+    let account = world.settled().await;
+    assert!(!account.unkept);
+    assert_eq!(world.records.last().unwrap().limit, Some(DOLLAR));
+}
+
+/// A request that may be sent.
+fn admit(spending: &Spending) -> Result<Open, NotSent> {
+    let request = llm::Request {
+        method: "POST",
+        target: llm::TARGET,
+        headers: &[
+            ("content-type", b"application/json"),
+            ("anthropic-version", b"2023-06-01"),
+        ],
+        body: BODY.as_bytes(),
+    };
+    let checked = llm::check(&request, &spending.rules()).unwrap();
+    Ok(spending.admit(checked)?.1)
+}
+
+#[test]
+fn cp26_damaged_record_is_replaced_before_the_user_has_said_how_to_go_on() {
+    for limit in [None, Some(DOLLAR)] {
+        let records = Records::default();
+        let (spending, mut news) = Spending::new(Ledger::damaged(), records.keep());
+        assert!(spending.account().borrow().damaged);
+        assert_eq!(admit(&spending).err(), Some(NotSent::Damaged));
+        spending.change(|ledger| ledger.choices().switch_fast(OPUS, true));
+        spending.finish();
+        assert_eq!(admit(&spending).err(), Some(NotSent::Damaged));
+        assert_eq!(records.last(), None);
+        assert!(matches!(
+            news.try_recv(),
+            Ok(News::NotSent {
+                why: NotSent::Damaged,
+                ..
+            })
+        ));
+
+        spending.change(|ledger| ledger.set_limit(limit));
+        assert!(!spending.account().borrow().damaged);
+        assert_eq!(records.last().unwrap().limit, limit);
+        assert!(admit(&spending).is_ok());
+    }
+}
+
+#[test]
+fn cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work() {
+    // How many of the requests that broke off cost all that they can.
+    let in_full = |patience: Duration, stopped_before: bool| {
+        let records = Records::default();
+        let (spending, _news) = Spending::with(Ledger::default(), records.keep(), patience);
+        spending.change(|ledger| ledger.set_limit(Some(100 * DOLLAR)));
+        let cut = |stops: bool| {
+            let mut open = admit(&spending).unwrap();
+            let most = spending.account().borrow().held;
+            let before = spending.account().borrow().spent;
+            if stops && stopped_before {
+                spending.stopped();
+            }
+            open.sent();
+            if stops && !stopped_before {
+                spending.stopped();
+            }
+            drop(open);
+            let spent = spending.account().borrow().spent;
+            usize::from(spent - before == most)
+        };
+        // The three that a bad connection explains.
+        assert_eq!(cut(false) + cut(false) + cut(false), 0);
+        assert_eq!(cut(false), 1);
+        (0..5).map(|_| cut(true)).sum::<usize>()
+    };
+    assert_eq!(in_full(PATIENCE, false), 0);
+    // It was sent after the user had stopped the work, or broke off much later.
+    assert_eq!(in_full(PATIENCE, true), 5);
+    assert_eq!(in_full(Duration::ZERO, false), 5);
+}

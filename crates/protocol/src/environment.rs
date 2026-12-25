@@ -25,6 +25,9 @@ pub struct Environment {
     /// What the proxy has read in the requests to the LLM API that it has sent on since the session
     /// was opened: each model once, that of the last request first.
     pub models: Vec<Text>,
+    /// Those that these requests let answer when the model that is asked refuses.
+    #[serde(default)]
+    pub instead: Vec<Text>,
 }
 
 impl Sourced for Environment {
@@ -55,6 +58,8 @@ impl Environment {
             0 => format!("{} (마지막 요청)", model.as_str()),
             _ => model.as_str().to_owned(),
         });
+        let instead = self.instead.iter();
+        let instead = instead.map(|model| format!("{} (거부할 때 대신 답함)", model.as_str()));
         let other = |chosen| self.models.first().is_some_and(|last| last != chosen);
         let section = |title, lines, note| Section { title, lines, note };
         vec![
@@ -100,7 +105,7 @@ impl Environment {
             ),
             section(
                 "요청에 쓴 모델",
-                models.collect(),
+                models.chain(instead).collect(),
                 match chosen.is_some_and(other) {
                     true => {
                         "마지막 요청의 모델이 지금 고른 모델과 다릅니다. 방금 바꿨다면 다음 요청부터 쓰입니다."

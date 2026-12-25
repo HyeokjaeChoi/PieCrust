@@ -193,15 +193,40 @@ fn cp08_headless_run_that_is_stopped_leaves_something_running() -> Tried {
 
 #[test]
 fn cp08_headless_run_goes_on_past_its_limit_of_time_or_cost() -> Tried {
-    let home = RealHome::new([bash("true"), Reply::Hang(Vec::new()), bash("sleep 6174")])?;
+    let home = RealHome::new([bash("sleep 6174")])?;
     let Some(home) = home else { return Ok(()) };
     let (code, out, err) = run(&home, &["-p", "x", "--max-cost", "0"])?;
     assert_eq!((code, out.as_str()), (4, ""), "{err}");
     assert!(err.contains("비용 한도"), "{err}");
+    let asked = home.model.requests();
+    assert!(asked.is_empty(), "{asked:?}");
     let (code, out, err) = run(&home, &["-p", "y", "--timeout", "20s", "--json"])?;
     assert_eq!(code, 4, "{out}{err}");
     assert_eq!(events(&out).last().unwrap()["status"], "limit");
+    assert_eq!(home.model.unused(), 0, "the command was never asked for");
     until("nothing is left", || !runs("sleep 6174"));
+    Ok(())
+}
+
+#[test]
+fn cp26_headless_run_forgets_what_the_session_has_cost() -> Tried {
+    let home = RealHome::new([says("같은 답"), says("같은 답")])?;
+    let Some(home) = home else { return Ok(()) };
+    let (code, out, err) = run(&home, &["-p", "하나", "--max-cost", "5", "--json"])?;
+    assert_eq!(code, 0, "{out}{err}");
+    let end = events(&out).pop().unwrap();
+    let first = end["cost_usd"].as_f64().unwrap();
+    assert!(first > 0.0, "{out}");
+    let id = end["session"].as_str().unwrap();
+    let again = ["-p", "둘", "--resume", id, "--max-cost", "5", "--json"];
+    let (code, out, err) = run(&home, &again)?;
+    assert_eq!(code, 0, "{out}{err}");
+    let second = events(&out).pop().unwrap()["cost_usd"].as_f64().unwrap();
+    // The same answer costs about the same, and the sum of both would be twice that.
+    assert!(
+        second > 0.0 && second <= first * 1.5,
+        "{second} after {first}"
+    );
     Ok(())
 }
 

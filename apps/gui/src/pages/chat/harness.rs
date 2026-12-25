@@ -3,6 +3,7 @@
 
 use piecrust_client::Command;
 use piecrust_core::Sourced;
+use piecrust_core::cost;
 use piecrust_core::status::{Effort, Order, Status};
 
 use super::model::Chat;
@@ -62,9 +63,15 @@ pub(super) fn buttons<S: 'static>(
         offered.fold(menu, Menu::item)
     };
     let model = status.model.as_ref().map(|model| {
-        let name = model.name.as_str().to_owned();
+        let mut name = model.name.as_str().to_owned();
+        if chat.session.is_fast() {
+            name.push_str(" · 빠른 모드");
+        }
         let offered = status.models.iter().map(|offered| {
-            let item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
+            let mut item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
+            if chat.session.cost().fast.contains(&offered.id) {
+                item = item.description(cost::fast());
+            }
             orders(item, Order::Model(offered.id.as_str().to_owned()))
         });
         let menu = menu("모델", name, |menus| &mut menus.model, &chat.menus.model);
@@ -97,16 +104,11 @@ pub(super) fn buttons<S: 'static>(
         let compact = MenuItem::new("대화 압축")
             .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
             .aria_disabled(!chat.session.takes(&Order::Compact));
-        menu(
-            "토큰과 비용",
-            words,
-            |menus| &mut menus.usage,
-            &chat.menus.usage,
-        )
-        .custom(col().px(S3).py(S1).children(lines))
-        .separator()
-        .item(orders(compact, Order::Compact))
-        .build(k, layers)
+        menu("토큰", words, |menus| &mut menus.usage, &chat.menus.usage)
+            .custom(col().px(S3).py(S1).children(lines))
+            .separator()
+            .item(orders(compact, Order::Compact))
+            .build(k, layers)
     });
     row()
         .shrink()

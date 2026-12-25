@@ -25,9 +25,10 @@
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
-| CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델, 추론 강도, 비용은 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
+| CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청과 열린 저장소를 읽는 git 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령은 묻지도 시작하지도 않고, 원격 MCP 서버 호출처럼 뒤에 생기는 것도 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -1181,7 +1182,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-16 | `cp16_order_or_question_is_said_to_pi_in_other_words` | all |
 | CP-16 | `cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped` | all |
 | CP-16 | `cp16_status_stays_after_what_it_tells_of` | all |
-| CP-16 | `cp16_number_of_tokens_or_price_is_misread` | all |
+| CP-16 | `cp16_number_of_tokens_is_misread` | all |
 | CP-10 | `cp10_what_comes_from_inside_looks_checked` | all |
 | CP-16 | `cp16_two_efforts_have_the_same_name` | all |
 | CP-16 | `cp16_chosen_model_or_effort_is_not_used_or_forgotten` | macos |
@@ -1519,3 +1520,97 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-12 | `cp12_gui_conversation_of_another_tool_is_imported_and_opened` | all |
 | CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | macos |
 | CP-12 | `cp12_change_that_keeps_size_and_times_is_missing_in_the_diff` | linux |
+| CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
+| CP-26 | `cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state` | all |
+| CP-26 | `cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent` | all |
+| CP-26 | `cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order` | all |
+| CP-26 | `cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read` | all |
+| CP-26 | `cp26_gui_model_runs_at_twice_the_price_without_saying_so` | all |
+| CP-26 | `cp26_gui_costs_panel_does_not_fit_a_narrow_window` | all |
+| CP-26 | `cp26_cost_panel_leaves_out_a_line_a_note_or_a_switch` | all |
+| CP-26 | `cp26_enter_sends_another_order_than_that_of_the_picked_line` | all |
+| CP-26 | `cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice` | all |
+| CP-26 | `cp26_typed_limit_is_lost_or_sent_without_being_an_amount` | all |
+| CP-26 | `cp26_damaged_record_hides_what_is_wrong_or_a_way_out` | all |
+| CP-26 | `cp26_picked_line_or_text_beyond_it_cannot_be_seen_on_a_small_screen` | all |
+| CP-26 | `cp26_fast_mode_is_not_said_or_is_said_when_it_is_off` | all |
+| CP-26 | `cp26_user_is_not_told_what_to_do_about_a_request_that_was_not_sent` | all |
+| CP-26 | `cp26_user_is_not_told_who_answered_or_where_to_choose` | all |
+| CP-26 | `cp26_limit_or_choices_are_lost_when_the_session_is_opened_again` | macos |
+| CP-26 | `cp26_limit_or_choices_are_lost_when_the_session_is_opened_again` | linux |
+| CP-26 | `cp26_new_version_changes_what_was_spent` | macos |
+| CP-26 | `cp26_new_version_changes_what_was_spent` | linux |
+| CP-26 | `cp26_damaged_record_is_taken_for_a_session_without_a_limit` | macos |
+| CP-26 | `cp26_damaged_record_is_taken_for_a_session_without_a_limit` | linux |
+| CP-26 | `cp26_record_that_is_no_file_is_followed` | macos |
+| CP-26 | `cp26_record_that_is_no_file_is_followed` | linux |
+| CP-26 | `cp26_record_that_cannot_be_written_is_not_seen` | macos |
+| CP-26 | `cp26_record_that_cannot_be_written_is_not_seen` | linux |
+| CP-26 | `cp26_price_is_misread` | all |
+| CP-26 | `cp26_estimate_looks_like_a_bill_or_leaves_something_out` | all |
+| CP-26 | `cp26_trouble_with_the_costs_is_not_told` | all |
+| CP-26 | `cp26_choice_that_costs_more_is_offered_without_its_price_or_orders_another_one` | all |
+| CP-26 | `cp26_fast_mode_is_shown_for_another_model_or_changed_by_the_order_alone` | all |
+| CP-26 | `cp26_code_inside_turns_fast_mode_on` | all |
+| CP-26 | `cp26_fast_mode_is_not_sent_or_is_sent_for_another_model` | all |
+| CP-26 | `cp26_request_names_the_models_that_may_answer_instead` | all |
+| CP-26 | `cp26_name_that_is_not_offered_is_chosen` | all |
+| CP-26 | `cp26_answer_of_another_model_is_counted_as_one_of_the_model_that_was_asked` | all |
+| CP-26 | `cp26_answer_of_a_model_that_nobody_asked_costs_nothing` | all |
+| CP-26 | `cp26_choice_of_the_user_is_not_kept` | all |
+| CP-26 | `cp26_request_that_may_pass_the_limit_is_sent` | all |
+| CP-26 | `cp26_answer_may_get_longer_than_the_limit_pays` | all |
+| CP-26 | `cp26_answer_is_begun_that_ends_before_the_model_has_thought` | all |
+| CP-26 | `cp26_requests_beside_each_other_pass_the_limit_together` | all |
+| CP-26 | `cp26_beginning_that_the_api_has_counted_is_counted_by_its_bytes` | all |
+| CP-26 | `cp26_other_beginning_is_taken_for_one_that_the_api_has_counted` | all |
+| CP-26 | `cp26_input_that_looks_like_an_image_is_counted_as_one` | all |
+| CP-26 | `cp26_model_without_a_price_runs_under_a_limit` | all |
+| CP-26 | `cp26_other_models_are_waited_for_when_only_the_first_can_be_paid` | all |
+| CP-26 | `cp26_fast_answer_is_held_for_as_a_slow_one` | all |
+| CP-26 | `cp26_answer_that_the_user_stopped_costs_nothing_or_all` | all |
+| CP-26 | `cp26_answers_that_code_inside_cuts_off_run_on_unnoticed` | all |
+| CP-26 | `cp26_session_with_a_damaged_record_goes_on_by_itself` | all |
+| CP-26 | `cp26_answer_that_nobody_could_read_is_free` | all |
+| CP-26 | `cp26_pi_asks_again_though_only_the_user_can_help` | all |
+| CP-26 | `cp26_some_order_of_requests_and_answers_passes_the_limit` | all |
+| CP-26 | `cp26_price_is_not_the_documented_one` | all |
+| CP-26 | `cp26_long_request_to_haiku_costs_as_much_as_a_short_one` | all |
+| CP-26 | `cp26_part_of_a_millionth_is_not_counted` | all |
+| CP-26 | `cp26_fast_mode_costs_what_the_same_model_costs_without_it` | all |
+| CP-26 | `cp26_name_that_is_not_a_model_has_a_price` | all |
+| CP-26 | `cp26_model_stands_in_for_another_one_that_the_api_does_not_allow` | all |
+| CP-26 | `cp26_usage_of_an_answer_is_not_read` | all |
+| CP-26 | `cp26_answer_without_its_end_is_counted_as_a_whole_one` | all |
+| CP-26 | `cp26_words_of_the_model_are_read_as_usage` | all |
+| CP-26 | `cp26_line_without_an_end_fills_the_memory_or_hides_the_usage` | all |
+| CP-26 | `cp26_attempt_of_a_model_that_refused_is_not_counted` | all |
+| CP-26 | `cp26_refusal_of_the_last_model_is_not_seen` | all |
+| CP-26 | `cp26_name_of_a_model_is_shown_as_the_api_wrote_it` | all |
+| CP-26 | `cp26_answer_in_one_piece_costs_as_much_as_one_that_was_cut_off` | all |
+| CP-26 | `cp26_answer_is_not_counted` | all |
+| CP-26 | `cp26_request_over_the_limit_reaches_the_llm` | all |
+| CP-26 | `cp26_code_inside_chooses_what_the_user_pays_for` | all |
+| CP-26 | `cp26_other_model_answers_and_nobody_says_so` | all |
+| CP-26 | `cp26_request_that_the_api_refuses_costs_something` | all |
+| CP-26 | `cp26_answers_that_are_cut_off_cost_nothing` | all |
+| CP-26 | `cp26_request_is_sent_before_its_cost_is_written_down` | all |
+| CP-26 | `cp26_answer_that_the_session_ends_with_is_lost` | all |
+| CP-26 | `cp26_request_runs_beside_another_one_that_holds_the_rest` | all |
+| CP-26 | `cp26_cost_that_cannot_be_written_down_is_forgotten` | all |
+| CP-26 | `cp26_damaged_record_is_replaced_before_the_user_has_said_how_to_go_on` | all |
+| CP-26 | `cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work` | all |
+| CP-26 | `cp26_pi_sends_a_request_that_may_pass_the_limit` | macos |
+| CP-26 | `cp26_pi_sends_a_request_that_may_pass_the_limit` | linux |
+| CP-26 | `cp26_code_inside_goes_around_the_limit_or_the_count` | macos |
+| CP-26 | `cp26_code_inside_goes_around_the_limit_or_the_count` | linux |
+| CP-26 | `cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user` | macos |
+| CP-26 | `cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user` | linux |
+| CP-26 | `cp26_refusal_does_not_say_where_to_choose_another_model` | macos |
+| CP-26 | `cp26_refusal_does_not_say_where_to_choose_another_model` | linux |
+| CP-26 | `cp26_damaged_record_leaves_no_way_on` | macos |
+| CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
+| CP-26 | `cp26_answer_that_the_user_stopped_costs_nothing` | macos |
+| CP-26 | `cp26_answer_that_the_user_stopped_costs_nothing` | linux |
+| CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | macos |
+| CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | linux |

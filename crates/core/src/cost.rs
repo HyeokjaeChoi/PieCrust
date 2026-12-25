@@ -1,0 +1,224 @@
+//! What a session costs, and what the user chose about that.
+//!
+//! The session process counts it outside the sandbox and holds the limit there. Nothing here
+//! comes from inside, and all of it is an estimate.
+
+use piecrust_policy::cost::{
+    FAST, FAST_TIMES, MODELS, PRICES_OF, Price, all_stand_ins, known, stand_ins,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::source::{Source, Sourced};
+use crate::status::Order;
+use crate::transcript::Text;
+
+/// All amounts are in millionths of a US dollar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cost {
+    /// For the whole session.
+    pub limit: Option<u64>,
+    pub spent: u64,
+    /// The most that the requests can cost that still run.
+    pub held: u64,
+    /// Requests to models whose price is not known.
+    pub uncounted: u64,
+    /// Answers that broke off, so that their cost is a guess.
+    pub guessed: u64,
+    /// The models that run in fast mode.
+    pub fast: Vec<Text>,
+    /// Those that may answer when another one refuses.
+    pub fallbacks: Vec<Text>,
+    /// The model that was asked last, and the one that answered.
+    pub last: Option<(Text, Text)>,
+    /// The last request was not sent, because it may have cost more than is left of the limit.
+    pub over: bool,
+    /// The record of the session cannot be read. No request is sent before the user has set a
+    /// limit, or none.
+    pub damaged: bool,
+    /// The record cannot be written.
+    pub unkept: bool,
+}
+
+impl Sourced for Cost {
+    const SOURCE: Source = Source::Outside;
+}
+
+/// A choice that is on or off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switch {
+    pub name: String,
+    pub about: String,
+    pub on: bool,
+    /// Turns it to the other side.
+    pub order: Order,
+}
+
+/// One part of the panel, the same in every UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub title: &'static str,
+    pub note: String,
+    pub switches: Vec<Switch>,
+}
+
+impl Cost {
+    /// What is wrong, and what the user can do about it.
+    pub fn problem(&self) -> Option<&'static str> {
+        match (self.damaged, self.unkept, self.over) {
+            (true, _, _) => Some(
+                "비용 기록이 손상되어 지금까지 쓴 금액을 모릅니다. 한도를 새로 정하거나 한도 없이 \
+                 계속하기를 고를 때까지 모델에 요청을 보내지 않습니다. 비용은 0부터 다시 셉니다.",
+            ),
+            (false, true, _) => Some(
+                "비용을 디스크에 적지 못했습니다. 디스크에 빈 곳이 있는지 확인하세요. 한도가 \
+                 있으면 다시 적을 수 있을 때까지 요청을 보내지 않습니다.",
+            ),
+            (false, false, true) => Some(
+                "남은 금액이 모자랄 수 있어 마지막 요청을 보내지 않았습니다. 한도를 올리거나 새 \
+                 세션을 시작하세요.",
+            ),
+            (false, false, false) => None,
+        }
+    }
+
+    /// How it stands, one fact on each line.
+    pub fn lines(&self) -> Vec<String> {
+        if self.damaged {
+            return vec!["모릅니다".to_owned()];
+        }
+        let mut lines = vec![format!("약 {} (추정)", dollars(self.spent))];
+        if self.held > 0 {
+            lines.push(format!("진행 중인 요청에 최대 {}", dollars(self.held)));
+        }
+        lines.push(match self.limit {
+            Some(limit) => {
+                let left = limit.saturating_sub(self.spent).saturating_sub(self.held);
+                format!("한도 {}, 남은 금액 {}", dollars(limit), dollars(left))
+            }
+            None => "한도 없음".to_owned(),
+        });
+        if self.guessed > 0 {
+            lines.push(format!("끝까지 오지 않아 어림한 답 {}개", self.guessed));
+        }
+        if self.uncounted > 0 {
+            lines.push(format!("가격을 몰라 빠진 요청 {}개", self.uncounted));
+        }
+        if let Some((asked, by)) = &self.last {
+            let (asked, by) = (name(asked.as_str()), name(by.as_str()));
+            lines.push(match asked == by {
+                true => format!("마지막 답: {by}"),
+                false => format!("마지막 답: {by} ({asked} 대신)"),
+            });
+        }
+        lines
+    }
+
+    /// What can be turned on, and what that costs.
+    pub fn groups(&self) -> [Group; 2] {
+        let on = |chosen: &[Text], id: &str| chosen.iter().any(|other| other.as_str() == id);
+        let fast = FAST.iter().map(|id| {
+            let on = on(&self.fast, id);
+            Switch {
+                name: name(id),
+                about: known(id).map_or_else(String::new, |model| price(&model.price, FAST_TIMES)),
+                on,
+                order: Order::Fast {
+                    model: (*id).to_owned(),
+                    on: !on,
+                },
+            }
+        });
+        let fallbacks = all_stand_ins().into_iter().rev().map(|id| {
+            let on = on(&self.fallbacks, id);
+            let asked = MODELS
+                .iter()
+                .filter(|model| stand_ins(model.id).contains(&id));
+            let asked: Vec<&str> = asked.map(|model| model.name).collect();
+            let price = known(id).map_or_else(String::new, |model| price(&model.price, 1));
+            Switch {
+                name: name(id),
+                about: format!("{} 대신. {price}", asked.join(", ")),
+                on,
+                order: Order::Fallback {
+                    model: id.to_owned(),
+                    on: !on,
+                },
+            }
+        });
+        [
+            Group {
+                title: "빠른 모드",
+                note: format!(
+                    "켠 모델은 최대 2.5배 빠르게 답하고, 가격은 {FAST_TIMES}배입니다. 계정에 따라 \
+                     API가 거절할 수 있습니다."
+                ),
+                switches: fast.collect(),
+            },
+            Group {
+                title: "거부할 때 대신 답할 모델",
+                note: "모델의 안전 검사가 답을 거부할 때만 씁니다. API가 바쁘거나 오류가 날 때는 \
+                       쓰지 않습니다. 거부한 모델의 비용도 함께 듭니다. 답하던 중에 거부하면 pi가 \
+                       이어받지 못해 오류로 끝납니다."
+                    .to_owned(),
+                switches: fallbacks.collect(),
+            },
+        ]
+    }
+
+    /// What is true of all numbers here.
+    pub fn note() -> String {
+        format!(
+            "{PRICES_OF} API 문서의 가격으로 샌드박스 밖에서 셈한 추정이고, 청구액과 다를 수 \
+             있습니다. 한도는 세션 전체의 금액입니다. 계정 전체의 한도는 Claude Console에서 \
+             정하세요."
+        )
+    }
+}
+
+/// Beside a model that runs in fast mode.
+pub fn fast() -> String {
+    format!("빠른 모드, 가격 {FAST_TIMES}배")
+}
+
+fn price(price: &Price, times: u64) -> String {
+    // It is in thousandths of a dollar.
+    let of = |amount: u64| dollars(amount * times * 1_000);
+    format!(
+        "100만 토큰에 입력 {}, 출력 {}",
+        of(price.input),
+        of(price.output)
+    )
+}
+
+/// The name of a model for the user, or else its id.
+pub fn name(id: &str) -> String {
+    known(id).map_or(id, |model| model.name).to_owned()
+}
+
+/// `$1.50`, and more digits for what is less than a cent.
+pub fn dollars(amount: u64) -> String {
+    let digits = if amount < 10_000 { 4 } else { 2 };
+    // Up to here all digits are exact, and beyond it nobody counts cents.
+    #[expect(clippy::cast_precision_loss, reason = "for the eye")]
+    let dollars = amount as f64 / 1e6;
+    format!("${dollars:.digits$}")
+}
+
+/// An amount that the user has written, with or without a `$`.
+pub fn amount(written: &str) -> Option<u64> {
+    let written = written.trim();
+    let dollars: f64 = written
+        .strip_prefix('$')
+        .unwrap_or(written)
+        .trim()
+        .parse()
+        .ok()?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "between 0 and 1e15"
+    )]
+    (0.0..=1e9)
+        .contains(&dollars)
+        .then(|| (dollars * 1e6).round() as u64)
+}

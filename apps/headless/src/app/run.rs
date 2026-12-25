@@ -12,7 +12,7 @@ use piecrust_client::approval::{self, Answer, Question, RequestId, What};
 use piecrust_client::{
     Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
 };
-use piecrust_core::status::{Order, Report as Said};
+use piecrust_core::status::Order;
 use piecrust_core::{Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
 use serde_json::json;
 
@@ -25,8 +25,8 @@ pub(super) const NOT_HERE: &str =
 const LOOK: Duration = Duration::from_millis(100);
 /// How long the session may take to say what it can, and to end.
 const PATIENCE: Duration = Duration::from_secs(60);
-/// How long the cost of the last request may take to arrive.
-const LAST_COST: Duration = Duration::from_secs(3);
+/// The words of a run that needs more than `--max-cost`, or than the limit of its session.
+const COST: &str = "비용 한도에 닿았습니다";
 /// What a question of the model gets here. A run that waited for an answer would never end.
 const NOBODY: &str = "no one is there: this run has no user. Decide yourself, and say what you \
     assumed.";
@@ -49,15 +49,15 @@ enum Phase {
         again: Option<Instant>,
     },
     Opening,
-    /// Chooses model and effort before the prompt.
+    /// Chooses model and effort, and sets the limit, before the prompt.
     Choosing {
         since: Instant,
         model: bool,
         effort: bool,
+        limit: bool,
     },
     Running {
         sent: bool,
-        rested: Option<Instant>,
     },
 }
 
@@ -74,7 +74,7 @@ struct Run {
     /// Why the last message is no answer.
     unfinished: Option<String>,
     refused: Vec<(RequestId, String)>,
-    /// What the conversation had cost before this run, in millionths of a dollar.
+    /// What the session had cost before this run, in millionths of a dollar.
     before: u64,
     /// Set once the session is told to end.
     ending: Option<(Outcome, Instant)>,
@@ -360,6 +360,7 @@ impl Run {
             since: Instant::now(),
             model: false,
             effort: false,
+            limit: false,
         };
     }
 
@@ -374,20 +375,16 @@ impl Run {
             }
             Phase::Opening => {}
             Phase::Choosing { .. } => self.choose(),
-            Phase::Running { sent, rested } => {
-                let spent = self.session.status().usage.as_ref();
-                let spent = spent.map_or(0, |usage| usage.cost.saturating_sub(self.before));
-                // Settled, but the cost of the last request is still to come.
-                let waits = rested.is_some_and(|since| since.elapsed() < LAST_COST);
+            Phase::Running { sent } => {
                 let over = matches!(self.session.turn(), Turn::Idle | Turn::Ended);
-                if *sent && over && !waits {
+                if *sent && self.session.cost().over {
+                    self.stop(Outcome::Limit(COST));
+                } else if *sent && over {
                     let outcome = self
                         .unfinished
                         .take()
                         .map_or(Outcome::Done, Outcome::Failed);
                     self.stop(outcome);
-                } else if !over && self.args.max_cost.is_some_and(|most| spent > most) {
-                    self.stop(Outcome::Limit("비용 한도를 넘었습니다"));
                 }
             }
         }
@@ -399,6 +396,7 @@ impl Run {
             since,
             model: mut model_ordered,
             effort: mut effort_ordered,
+            limit: mut limit_ordered,
         } = self.phase
         else {
             return;
@@ -444,20 +442,22 @@ impl Run {
                 return self.stop(Outcome::Failed(why));
             }
         }
-        // What a conversation that goes on has cost so far.
-        if self.args.session != Which::New {
-            ready &= status.usage.is_some();
+        let cost = self.session.cost();
+        self.before = cost.spent;
+        // The session process holds it, so no request is sent that could pass it.
+        if let Some(most) = self.args.max_cost
+            && ready
+        {
+            let limit = Some(cost.spent.saturating_add(most));
+            ready = cost.limit == limit;
+            if !ready && !limit_ordered {
+                order = Some(Order::Limit(limit));
+                limit_ordered = true;
+            }
         }
         if ready {
-            self.before = match (&self.args.session, &status.usage) {
-                (Which::New, _) | (_, None) => 0,
-                (_, Some(usage)) => usage.cost,
-            };
             self.send(Command::Submit(self.prompt.clone()));
-            self.phase = Phase::Running {
-                sent: false,
-                rested: None,
-            };
+            self.phase = Phase::Running { sent: false };
             return;
         }
         if let Some(order) = order {
@@ -467,9 +467,10 @@ impl Run {
             since,
             model: model_ordered,
             effort: effort_ordered,
+            limit: limit_ordered,
         };
         if since.elapsed() > PATIENCE {
-            let why = "모델이나 추론 강도를 바꾸지 못했습니다".to_owned();
+            let why = "모델, 추론 강도, 비용 한도를 정하지 못했습니다".to_owned();
             self.stop(Outcome::Failed(why));
         }
     }
@@ -489,14 +490,11 @@ impl Run {
             }
             _ => {}
         }
-        let Phase::Running { sent, rested } = &mut self.phase else {
+        let Phase::Running { sent } = &mut self.phase else {
             return;
         };
         match event {
             Event::Submit(text) => *sent |= *text == self.prompt,
-            Event::RunSettled => *rested = Some(Instant::now()),
-            Event::RunStarted => *rested = None,
-            Event::Reported(Said::Usage(_)) => *rested = None,
             Event::MessageFinished { blocks, end } => {
                 let texts = blocks.iter().filter_map(|block| match block {
                     piecrust_core::Block::Answer(text) if !text.is_empty() => Some(text.as_str()),
@@ -532,7 +530,12 @@ impl Run {
         }
     }
 
-    fn finish(mut self, outcome: Outcome) -> ExitCode {
+    fn finish(mut self, mut outcome: Outcome) -> ExitCode {
+        // The session tells the costs once more at its end, and why the model did not answer may
+        // come before them.
+        if matches!(outcome, Outcome::Failed(_)) && self.session.cost().over {
+            outcome = Outcome::Limit(COST);
+        }
         let (status, code, reason) = match outcome {
             Outcome::Done if self.refused.is_empty() => ("done", 0, None),
             Outcome::Done => ("refused", 3, None),
@@ -558,8 +561,7 @@ impl Run {
         if let Some(reason) = &reason {
             self.report.aside(reason);
         }
-        let usage = self.session.status().usage.as_ref();
-        let spent = usage.map_or(0, |usage| usage.cost.saturating_sub(self.before));
+        let spent = self.session.cost().spent.saturating_sub(self.before);
         #[expect(clippy::cast_precision_loss, reason = "millionths of a dollar")]
         let cost = spent as f64 / 1e6;
         let refused: Vec<&str> = self.refused.iter().map(|(_, what)| what.as_str()).collect();

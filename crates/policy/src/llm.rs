@@ -12,10 +12,19 @@
 //! duplicate key, an escape or a stray byte differently from this module. Key order and
 //! the text of every number are kept, and a body in the form `JSON.stringify` writes comes
 //! out byte for byte.
+//!
+//! Three things are not the request's to say, because they change what the user pays: whether
+//! it runs in fast mode, which models may answer instead, and how long the answer may get. The
+//! first two are written from what the user chose, and the last is lowered to what the user's
+//! limit still pays ([`crate::cost`]).
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::hash::{BuildHasher, Hash, Hasher};
+use std::ops::Range;
 use std::str::Chars;
+
+use crate::cost::{Ask, Hold, IMAGE, Ledger, NotSent, Part, Rules, stand_ins};
 
 /// The host of the LLM API. Only the LLM route talks to it; a tunnel to it is refused.
 pub const HOST: &str = "api.anthropic.com";
@@ -33,14 +42,16 @@ const MAX_VALUES: usize = 1 << 20;
 
 /// `inline-tools` lets a message define a tool, a server tool included, and a server tool
 /// reaches other hosts. What stops that is [`ADDED_TOOL`], which has no `type`. None of the
-/// others makes the API reach another host. `server-side-fallback` lets another model answer.
+/// others makes the API reach another host. [`FALLBACK`] lets another model answer.
 const BETAS: [&str; 5] = [
     "inline-tools-2026-09-15",
     "interleaved-thinking-2025-05-14",
     "mid-conversation-output-config-2026-07-01",
-    "server-side-fallback-2026-07-01",
+    FALLBACK,
     "thinking-binding-controls-2026-08-01",
 ];
+/// Goes with `fallbacks`, and only with them.
+const FALLBACK: &str = "server-side-fallback-2026-07-01";
 
 /// A request as it arrived, before anything in it is believed.
 #[derive(Debug, Clone, Copy)]
@@ -53,6 +64,18 @@ pub struct Request<'a> {
     pub body: &'a [u8],
 }
 
+/// A request that may be sent, as far as its content goes. [`admit`](Self::admit) says whether
+/// the user pays for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    betas: BTreeSet<&'static str>,
+    /// The request written again from its parsed value, without its last bracket.
+    body: String,
+    /// Where in it the number of `max_tokens` is.
+    max_tokens: Range<usize>,
+    ask: Ask,
+}
+
 /// What to send to [`HOST`] for an accepted request, besides [`TARGET`], [`VERSION`],
 /// the JSON content type and the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +84,6 @@ pub struct Upstream {
     pub betas: BTreeSet<&'static str>,
     /// The model that the request names, cut short and made safe as the names in a [`Refusal`].
     pub model: String,
-    /// The request written again from its parsed value.
     pub body: Vec<u8>,
 }
 
@@ -115,7 +137,7 @@ impl fmt::Display for Refusal {
 
 /// Decides one request. `Ok` is the only answer that forwards, and what it holds is all
 /// that is forwarded.
-pub fn check(request: &Request<'_>) -> Result<Upstream, Refusal> {
+pub fn check(request: &Request<'_>, rules: &Rules) -> Result<Checked, Refusal> {
     if request.method != "POST" {
         return Err(Refusal::Method);
     }
@@ -135,19 +157,212 @@ pub fn check(request: &Request<'_>) -> Result<Upstream, Refusal> {
     let text = std::str::from_utf8(request.body).map_err(|_| Refusal::NotJson)?;
     let json = parse(text)?;
     fits("body", &REQUEST, &json)?;
-    let mut model = String::new();
-    if let Json::Object(members) = &json
-        && let Some((_, Json::Text(named))) = members.iter().find(|(key, _)| key == "model")
-    {
-        model = shown(named);
-    }
-    let mut body = String::with_capacity(text.len());
-    write(&json, &mut body);
-    Ok(Upstream {
+    let model = match json.member("model") {
+        Some(Json::Text(model)) => model,
+        _ => "",
+    };
+    // A number in another form is no less than nothing, and nobody here knows what it is.
+    let count = |name: &str, value: Option<&Json<'_>>| match value.map(Json::count) {
+        Some(None) => Err(Refusal::Kind(name.to_owned())),
+        known => Ok(known.flatten().unwrap_or_default()),
+    };
+    let most = count("max_tokens", json.member("max_tokens"))?;
+    let thinking = json.member("thinking");
+    let budget = thinking.and_then(|thinking| thinking.member("budget_tokens"));
+    let budget = count("budget_tokens", budget)?;
+
+    let (body, max_tokens, parts) = rewrite(&json, model, rules, text.len());
+    let instead = stand_ins(model).iter().copied();
+    let instead = instead.filter(|id| rules.choices.fallbacks.contains(id));
+    Ok(Checked {
         betas,
-        model,
-        body: body.into_bytes(),
+        body,
+        max_tokens,
+        ask: Ask {
+            model: model.to_owned(),
+            fast: rules.choices.fast.contains(model),
+            fallbacks: instead.collect(),
+            max_tokens: most,
+            budget,
+            parts,
+        },
     })
+}
+
+/// Writes the request without its last bracket and without what is not its to say. The second
+/// value is where the number of `max_tokens` is, and the last one what can be counted of it.
+fn rewrite(
+    json: &Json<'_>,
+    model: &str,
+    rules: &Rules,
+    length: usize,
+) -> (String, Range<usize>, Vec<Part>) {
+    let mut body = String::with_capacity(length);
+    let mut max_tokens = 0..0;
+    let mut head = rules.keys.build_hasher();
+    model.hash(&mut head);
+    let mut messages: Vec<(&Json<'_>, u64)> = Vec::new();
+    let mut written = 0;
+    body.push('{');
+    let mut comma = "";
+    for (name, value) in json
+        .members()
+        .iter()
+        .filter(|(name, _)| name != "fallbacks")
+    {
+        body.push_str(comma);
+        comma = ",";
+        quote(name, &mut body);
+        body.push(':');
+        let start = body.len();
+        match (&**name, value) {
+            ("messages", Json::List(items)) => {
+                body.push('[');
+                let mut comma = "";
+                for item in items {
+                    body.push_str(comma);
+                    comma = ",";
+                    let start = body.len();
+                    write(item, &mut body);
+                    let length = body.len() - start;
+                    written += length;
+                    let (images, bytes) = images(item);
+                    let text = length.saturating_sub(bytes) as u64;
+                    messages.push((item, text.saturating_add(images * IMAGE)));
+                }
+                body.push(']');
+            }
+            ("max_tokens", value) => {
+                write(value, &mut body);
+                max_tokens = start..body.len();
+            }
+            // What the count of the tokens goes by, beside the model.
+            ("system" | "tools" | "thinking", value) => {
+                write(value, &mut body);
+                (&**name, Unmarked(value)).hash(&mut head);
+            }
+            (_, value) => write(value, &mut body),
+        }
+    }
+    let mut part = Part {
+        mark: head.finish(),
+        most: (body.len() - written) as u64,
+    };
+    let mut parts = vec![part];
+    for (message, most) in messages {
+        let mark = rules.keys.hash_one((part.mark, Unmarked(message)));
+        part = Part { mark, most };
+        parts.push(part);
+    }
+    (body, max_tokens, parts)
+}
+
+/// How many images a message has that the API sees as images, and how many bytes of base64 they
+/// are. What a tool gets as its input is text, whatever it looks like.
+fn images(message: &Json<'_>) -> (u64, usize) {
+    let of = |block: &Json<'_>| match (block.member("type"), block.member("source")) {
+        (Some(Json::Text(tag)), Some(source)) if tag == "image" => match source.member("data") {
+            Some(Json::Text(data)) => (1, data.len()),
+            _ => (1, 0),
+        },
+        _ => (0, 0),
+    };
+    let blocks = message.member("content").map_or(&[][..], Json::items);
+    let inner = blocks.iter().flat_map(|block| {
+        let content = block.member("content");
+        content.map_or(&[][..], Json::items)
+    });
+    blocks
+        .iter()
+        .chain(inner)
+        .map(of)
+        .fold((0, 0), |(images, bytes), (more, of_them)| {
+            (images + more, bytes + of_them)
+        })
+}
+
+/// The value as the model reads it. pi moves its marks for the cache from message to message.
+struct Unmarked<'a>(&'a Json<'a>);
+
+impl Hash for Unmarked<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let marked = |(name, _): &&(String, Json<'_>)| name != "cache_control";
+        let block = |block: &Json<'_>, state: &mut H| match block {
+            Json::Object(members) => {
+                let members: Vec<_> = members.iter().filter(marked).collect();
+                members.hash(state);
+            }
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::List(_) => {
+                block.hash(state);
+            }
+        };
+        match self.0 {
+            Json::List(items) => {
+                items.len().hash(state);
+                items.iter().for_each(|item| block(item, state));
+            }
+            Json::Object(members) => {
+                members.len().hash(state);
+                for (name, value) in members {
+                    name.hash(state);
+                    match value {
+                        Json::List(items) => {
+                            items.len().hash(state);
+                            items.iter().for_each(|item| block(item, state));
+                        }
+                        Json::Null
+                        | Json::Bool(_)
+                        | Json::Number(_)
+                        | Json::Text(_)
+                        | Json::Object(_) => value.hash(state),
+                    }
+                }
+            }
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => self.0.hash(state),
+        }
+    }
+}
+
+impl Checked {
+    /// The model that the request names, in a form that is safe to show.
+    pub fn model(&self) -> String {
+        shown(&self.ask.model)
+    }
+
+    /// Holds what the request can cost. What comes back is all that is sent.
+    pub fn admit(self, ledger: &mut Ledger) -> Result<(Upstream, Hold), NotSent> {
+        let model = self.model();
+        let Self {
+            mut betas,
+            mut body,
+            max_tokens,
+            ask,
+        } = self;
+        let hold = ledger.admit(&ask)?;
+        if hold.max_tokens < ask.max_tokens {
+            body.replace_range(max_tokens, &hold.max_tokens.to_string());
+        }
+        if ask.fast {
+            body.push_str(r#","speed":"fast""#);
+        }
+        betas.remove(FALLBACK);
+        // At the speed of the request, they would cost more without anybody having chosen it.
+        let fallbacks = ask.fallbacks.iter().take(hold.fallbacks);
+        let fallbacks: Vec<String> = fallbacks
+            .map(|id| format!(r#"{{"model":"{id}","speed":null}}"#))
+            .collect();
+        if !fallbacks.is_empty() {
+            betas.insert(FALLBACK);
+            body.push_str(&format!(r#","fallbacks":[{}]"#, fallbacks.join(",")));
+        }
+        body.push('}');
+        let upstream = Upstream {
+            betas,
+            model,
+            body: body.into_bytes(),
+        };
+        Ok((upstream, hold))
+    }
 }
 
 /// The value of a header that must be there exactly once.
@@ -180,7 +395,7 @@ fn betas(request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
 }
 
 /// A name from the request in a form that is safe to repeat in a message.
-pub(crate) fn shown(name: &str) -> String {
+pub fn shown(name: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
     name.chars()
         .take(40)
@@ -371,15 +586,45 @@ fn field(fields: Fields, key: &str, value: &Json<'_>) -> Result<(), Refusal> {
 // JSON, read once and written back
 // ---------------------------------------------------------------------------------------
 
+#[derive(Hash)]
 pub(crate) enum Json<'a> {
     Null,
     Bool(bool),
-    /// As written. It is never read as a quantity, so it is never rounded.
+    /// As written, so that it is never rounded.
     Number(&'a str),
     Text(String),
     List(Vec<Json<'a>>),
     /// In the order written, and no name twice.
     Object(Vec<(String, Json<'a>)>),
+}
+
+impl<'a> Json<'a> {
+    fn members(&self) -> &[(String, Json<'a>)] {
+        match self {
+            Self::Object(members) => members,
+            Self::Null | Self::Bool(_) | Self::Number(_) | Self::Text(_) | Self::List(_) => &[],
+        }
+    }
+
+    pub(crate) fn items(&self) -> &[Json<'a>] {
+        match self {
+            Self::List(items) => items,
+            Self::Null | Self::Bool(_) | Self::Number(_) | Self::Text(_) | Self::Object(_) => &[],
+        }
+    }
+
+    pub(crate) fn member(&self, name: &str) -> Option<&Json<'a>> {
+        let found = self.members().iter().find(|(key, _)| key == name);
+        found.map(|(_, value)| value)
+    }
+
+    /// If it is a whole number, written in digits alone.
+    pub(crate) fn count(&self) -> Option<u64> {
+        match self {
+            Self::Number(digits) => digits.parse().ok(),
+            Self::Null | Self::Bool(_) | Self::Text(_) | Self::List(_) | Self::Object(_) => None,
+        }
+    }
 }
 
 struct Parser<'a> {

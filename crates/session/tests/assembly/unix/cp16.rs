@@ -56,7 +56,7 @@ pub(crate) fn cp16_chosen_model_or_effort_is_not_used_or_forgotten() -> Tried {
     let usage = |session: &Session| session.status().usage.clone().unwrap_or_default();
     ui.until(|session| usage(session).output == 40)?;
     let used = usage(&ui.session);
-    check(used.input > 0 && used.cost > 0, "usage", &used)?;
+    check(used.input > 0, "usage", &used)?;
     let context = used.context.ok_or("no context")?;
     check(
         context.tokens > Some(0) && context.window > 0,

@@ -44,6 +44,7 @@ impl Surroundings {
                 .collect(),
             programs: self.programs.clone(),
             models: shown(self.models.seen()),
+            instead: shown(self.models.instead()),
         })
     }
 }
