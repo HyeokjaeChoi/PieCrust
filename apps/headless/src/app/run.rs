@@ -27,6 +27,7 @@ const LOOK: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The words of a run that needs more than `--max-cost`, or than the limit of its session.
 const COST: &str = "비용 한도에 닿았습니다";
+const HELD: &str = "비용 한도까지 남은 금액을 다른 요청이 잡아 두고 있었습니다";
 /// What a question of the model gets here. A run that waited for an answer would never end.
 const NOBODY: &str = "no one is there: this run has no user. Decide yourself, and say what you \
     assumed.";
@@ -39,7 +40,7 @@ const STILL_RUNNING: Duration = Duration::from_secs(5);
 enum Outcome {
     Done,
     Failed(String),
-    Limit(&'static str),
+    Limit(String),
     /// By this signal.
     Interrupted(i32),
 }
@@ -137,7 +138,7 @@ pub(super) fn run(args: Args, prompt: String) -> ExitCode {
             if signal != 0 {
                 run.stop(Outcome::Interrupted(signal));
             } else if deadline.is_some_and(|deadline| deadline <= now) {
-                run.stop(Outcome::Limit("시간 한도를 넘었습니다"));
+                run.stop(Outcome::Limit("시간 한도를 넘었습니다".to_owned()));
             } else if run.report.closed {
                 run.stop(Outcome::Failed("출력을 쓸 수 없습니다".to_owned()));
             } else {
@@ -394,7 +395,7 @@ impl Run {
             Phase::Running { sent } => {
                 let over = matches!(self.session.turn(), Turn::Idle | Turn::Ended);
                 if *sent && self.session.cost().over {
-                    self.stop(Outcome::Limit(COST));
+                    self.stop(Outcome::Limit(COST.to_owned()));
                 } else if *sent && over {
                     let outcome = self
                         .unfinished
@@ -554,17 +555,25 @@ impl Run {
         }
     }
 
-    fn finish(mut self, mut outcome: Outcome) -> ExitCode {
-        // The session tells the costs once more at its end, and why the model did not answer may
-        // come before them.
-        if matches!(outcome, Outcome::Failed(_)) && self.session.cost().over {
-            outcome = Outcome::Limit(COST);
+    /// The session tells the costs once more at its end, and why the model did not answer may come
+    /// before them. So only now it is known whether the limit is why.
+    fn because_of_the_limit(&self, outcome: Outcome) -> Outcome {
+        let cost = self.session.cost();
+        match outcome {
+            Outcome::Failed(_) if cost.over => Outcome::Limit(COST.to_owned()),
+            // It may have failed because of something else too.
+            Outcome::Failed(why) if cost.busy => Outcome::Limit(format!("{HELD}. {why}")),
+            outcome => outcome,
         }
+    }
+
+    fn finish(mut self, outcome: Outcome) -> ExitCode {
+        let outcome = self.because_of_the_limit(outcome);
         let (status, code, reason) = match outcome {
             Outcome::Done if self.refused.is_empty() => ("done", 0, None),
             Outcome::Done => ("refused", 3, None),
             Outcome::Failed(why) => ("failed", 1, Some(why)),
-            Outcome::Limit(why) => ("limit", 4, Some(why.to_owned())),
+            Outcome::Limit(why) => ("limit", 4, Some(why)),
             // As a shell names a process that a signal ended.
             Outcome::Interrupted(signal) => (
                 "interrupted",
@@ -671,6 +680,7 @@ impl Signals {
 #[cfg(test)]
 mod tests {
     use piecrust_core::Block;
+    use piecrust_core::cost::Cost;
     use piecrust_core::status::Model;
     use serde_json::Value;
 
@@ -781,6 +791,32 @@ mod tests {
                 assert!(said[1].starts_with(&named), "{said:?}");
             }
         }
+    }
+
+    #[test]
+    fn cp26_headless_run_fails_because_of_the_limit_and_does_not_say_so() {
+        let ends = |over, busy, outcome| {
+            let mut run = running(false);
+            let cost = Cost {
+                over,
+                busy,
+                ..Cost::default()
+            };
+            drop(step(&mut run.session, Event::Costs(cost)));
+            run.because_of_the_limit(outcome)
+        };
+        let failed = || Outcome::Failed("\"429\"".to_owned());
+        for busy in [false, true] {
+            assert!(matches!(ends(true, busy, failed()), Outcome::Limit(why) if why == COST));
+        }
+        let Outcome::Limit(why) = ends(false, true, failed()) else {
+            panic!("it is not the limit");
+        };
+        // Both, because the request that waited need not be the one that failed.
+        assert!(why.contains(HELD) && why.contains("429"), "{why}");
+        assert!(matches!(ends(false, false, failed()), Outcome::Failed(_)));
+        // One that has its answer has waited for nothing.
+        assert!(matches!(ends(true, true, Outcome::Done), Outcome::Done));
     }
 
     #[test]

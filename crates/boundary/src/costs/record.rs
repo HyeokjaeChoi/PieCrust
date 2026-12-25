@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use piecrust_policy::cost::{Choices, Kept, Ledger};
 use piecrust_proxy::Spending;
@@ -27,6 +28,9 @@ struct Record {
     guessed: u64,
     fast: Vec<String>,
     fallbacks: Vec<String>,
+    /// In seconds since 1970. A record from before this was kept has none.
+    #[serde(default)]
+    cuts: Vec<u64>,
 }
 
 impl Record {
@@ -39,6 +43,7 @@ impl Record {
             guessed: kept.guessed,
             fast: names(&kept.choices.fast),
             fallbacks: names(&kept.choices.fallbacks),
+            cuts: kept.cuts.iter().map(Duration::as_secs).collect(),
         }
     }
 
@@ -53,6 +58,7 @@ impl Record {
                 self.fast.iter().map(String::as_str),
                 self.fallbacks.iter().map(String::as_str),
             ),
+            cuts: self.cuts.iter().copied().map(Duration::from_secs).collect(),
         }
     }
 }
@@ -138,6 +144,21 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         costs.order(&Order::Limit(None));
         assert_eq!(opened(&file).limit, None);
+    }
+
+    #[test]
+    fn cp26_answers_that_were_cut_off_are_forgotten_when_the_session_is_opened_again() {
+        let kept = Kept {
+            limit: Some(1),
+            cuts: vec![Duration::from_secs(1_798_000_000)],
+            ..Kept::default()
+        };
+        let text = serde_json::to_string(&Record::of(&kept)).unwrap();
+        let read: Record = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.kept(), kept);
+        // One that was written before this was kept.
+        let read: Record = serde_json::from_str(WHOLE).unwrap();
+        assert!(read.kept().cuts.is_empty());
     }
 
     /// Prices and models of another version of PieCrust are not those of this one.
