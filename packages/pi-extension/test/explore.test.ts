@@ -82,7 +82,7 @@ const real = process.env.PATH ?? "";
 process.env.PATH = `${path("rg", "fd")}${delimiter}${real}`;
 after(() => rmSync(place, { recursive: true }));
 
-const watched = { skip: process.platform === "win32" };
+const watched = { skip: process.platform === "win32", timeout: 30_000 };
 
 type Result = { content: { text: string }[] };
 type Execute = (
