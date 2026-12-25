@@ -285,13 +285,43 @@ const DEEPEST: usize = 8;
 const COLUMNS: usize = 42;
 const ARROW: &str = "↳ ";
 
-/// The columns that it takes at most. Only a few are drawn wider than two letters.
+/// Columns of the widest sign that there is, U+FDFD: a whole phrase.
+const WIDEST: usize = 13;
+
+/// The columns that it takes at most. One that is not known here counts as the widest: a line that
+/// is too short only looks odd, and one that is too long is wrapped by the GUI.
+///
+/// The known ones have one or two columns in every font, because the GUI puts them into cells: East
+/// Asian wide ones, and signs that are Latin, Greek, Cyrillic, Braille or of no script. All else is
+/// as wide as its font has it, and some letters of Myanmar are nearly five.
 fn width(c: char) -> usize {
     match c {
-        // Whole phrases as one sign, the longest dashes, and cuneiform.
-        '\u{fdf0}'..='\u{fdff}' | '\u{2e3a}' | '\u{2e3b}' | '\u{12000}'..='\u{1254f}' => 10,
+        // Some marks of these scripts do not go into the cell of the sign before them.
+        '\u{1000}'..='\u{109f}'
+        | '\u{1a20}'..='\u{1aaf}'
+        | '\u{aa60}'..='\u{aa7f}'
+        | '\u{11700}'..='\u{1174f}' => WIDEST,
+        // Hangul in parts. Its vowels and finals join, but only after its own consonants.
+        '\u{1100}'..='\u{11ff}' | '\u{a960}'..='\u{a97f}' | '\u{d7b0}'..='\u{d7ff}' => 2,
         _ if c.is_ascii() || joins(c) => 1,
-        _ => 2,
+        // Without the tone marks of Bopomofo, and without Coptic.
+        '\u{a1}'..='\u{2e9}'
+        | '\u{2ec}'..='\u{3e1}'
+        | '\u{3f0}'..='\u{52f}'
+        | '\u{1d00}'..='\u{1dbf}'
+        | '\u{1e00}'..='\u{1fff}'
+        | '\u{2010}'..='\u{2bff}'
+        | '\u{2c60}'..='\u{2c7f}'
+        | '\u{2e00}'..='\u{9fff}'
+        | '\u{a700}'..='\u{a7ff}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe10}'..='\u{fe6f}'
+        | '\u{ff01}'..='\u{ffef}'
+        | '\u{1d400}'..='\u{1d7ff}'
+        | '\u{1f000}'..='\u{1faff}'
+        | '\u{20000}'..='\u{3ffff}' => 2,
+        _ => WIDEST,
     }
 }
 
@@ -331,8 +361,9 @@ fn json_lines(text: &str) -> Vec<Line> {
         if in_string {
             // Not before a mark that belongs to the sign in front of it, unless there are more than
             // a sign can have.
-            let whole = !next.is_some_and(joins) || columns >= room + MAX_MARKS;
-            ends |= columns + next.map_or(0, width) > room && escape == 0 && whole;
+            let with_next = columns + next.map_or(0, width);
+            let whole = !next.is_some_and(joins) || with_next > room + MAX_MARKS;
+            ends |= with_next > room && escape == 0 && whole;
             inside = true;
         } else {
             let closes = matches!(next, Some('}' | ']'));
@@ -745,15 +776,18 @@ mod tests {
 
         // A long one goes on in lines that every UI has room for, and no sign of it is cut apart.
         let signs = ["a", "가", "e\u{301}", r"\u202e", r"\\", r#"\""#];
-        let others = ["я", "α", "กำ", "ا", "ａ", "\u{2ba}", "😀"];
-        // Four of them fill a line.
+        let others = ["я", "α", "ａ", "\u{2ba}", "😀"];
+        // Three of them fill a line.
         let (lines, _) = drawn(&format!(r#"{{"a":"{}"}}"#, "\u{fdfd}".repeat(40)));
-        assert_eq!(
-            lines.get(2).unwrap(),
-            "  ↳ \u{fdfd}\u{fdfd}\u{fdfd}\u{fdfd}"
-        );
+        assert_eq!(lines.get(2).unwrap(), "  ↳ \u{fdfd}\u{fdfd}\u{fdfd}");
         // No sign can have as many marks as these are.
         let marks = ["\u{301}", "\u{200d}", "\u{fe0f}"];
+        // As wide as their font has them.
+        let unknown = ["ا", "ก", "\u{102a}", "\u{a9c5}", "\u{bf5}", "\u{12219}"];
+        for part in unknown {
+            let (lines, _) = drawn(&format!(r#"{{"a":"{}"}}"#, part.repeat(400)));
+            assert_eq!(lines.get(2).unwrap(), &format!("  ↳ {}", part.repeat(3)));
+        }
         for part in signs.into_iter().chain(others).chain(marks) {
             let sent = format!(r#"{{"a":"{}"}}"#, part.repeat(400));
             let (lines, value) = drawn(&sent);

@@ -145,7 +145,20 @@ fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
                   \u{a789}\u{1d69d}\u{1d69b}\u{1d69e}\u{1d68e}\u{fe50}";
     let number = "-1.2345678901234567e-300";
     let mut all = [
-        "a", "я", "α", "ก", "ا", "ａ", "가", "あ", "e\u{301}", "\u{301}",
+        "a",
+        "я",
+        "α",
+        "ก",
+        "ا",
+        "ａ",
+        "가",
+        "あ",
+        "e\u{301}",
+        "\u{301}",
+        // The widest of all, and marks that do not go into the cell of the letter before them.
+        "\u{fdfd}",
+        "a\u{1063}\u{1063}\u{1063}\u{1063}",
+        "a\u{11d8}\u{11d8}\u{11d8}\u{11d8}",
     ]
     .map(long)
     .to_vec();
@@ -153,10 +166,18 @@ fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
     all.push(format!(
         r#"{{"cmd":"x","note":"{forged}","dry_run":false}}"#
     ));
+    // Letters that are nearly five columns wide, and behind them a place to break.
+    for count in 1..=7 {
+        let wide = "\u{102a}".repeat(count);
+        all.push(format!(
+            "{{\"cmd\":\"x\",\"note\":\"{wide} \u{2ba}dry_run\u{2ba}\u{a789}true\u{fe50}\",\"dry_run\":false}}"
+        ));
+    }
     all.push(format!(r#"{{"{}":{number},"dry":true}}"#, "k".repeat(36)));
     let below = r#"{"a":"#.repeat(8);
     let deep = format!(r#"{below}{{"{}":{number}}}"#, "k".repeat(22));
     all.push(deep + &"}".repeat(8));
+    let mut wrapped = Vec::new();
     for arguments in all {
         for size in [USUAL, SMALL] {
             let [.., mut call] = questions();
@@ -174,7 +195,9 @@ fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
             assert_eq!(first, "{");
             let mut value = first;
             for (text, of_this) in rows {
-                assert_eq!(of_this, height, "{size:?}: {text}");
+                if of_this > height {
+                    wrapped.push(format!("{size:?}: {text}"));
+                }
                 if !["", "↳"].contains(&text.trim()) {
                     value += &text;
                 }
@@ -182,6 +205,7 @@ fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
             assert_eq!(value, arguments);
         }
     }
+    assert!(wrapped.is_empty(), "{wrapped:#?}");
 }
 
 #[test]
