@@ -1,0 +1,323 @@
+{
+ "client": "@earendil-works/pi-coding-agent 1.10.0",
+ "provider": "anthropic",
+ "covered": "text prompt, thinking levels off to max, thinking and redacted_thinking replay, bash/edit/read tools, failing tool, image from a tool, image prompt, tool list change, abort, compaction, resume",
+ "request": [
+  "POST /v1/messages?beta=true"
+ ],
+ "headers": {
+  "accept": [
+   "application/json"
+  ],
+  "accept-encoding": [
+   "gzip, deflate"
+  ],
+  "accept-language": [
+   "*"
+  ],
+  "anthropic-dangerous-direct-browser-access": [
+   "true"
+  ],
+  "anthropic-version": [
+   "2023-06-01"
+  ],
+  "connection": [
+   "keep-alive"
+  ],
+  "content-length": [
+   "<n>"
+  ],
+  "content-type": [
+   "application/json"
+  ],
+  "host": [
+   "127.0.0.1:PORT"
+  ],
+  "sec-fetch-mode": [
+   "cors"
+  ],
+  "user-agent": [
+   "pi/1.10.0 (darwin; node/v24.22.1; arm64)"
+  ],
+  "x-api-key": [
+   "<session token>"
+  ],
+  "x-stainless-arch": [
+   "arm64"
+  ],
+  "x-stainless-lang": [
+   "js"
+  ],
+  "x-stainless-os": [
+   "MacOS"
+  ],
+  "x-stainless-package-version": [
+   "0.129.0"
+  ],
+  "x-stainless-retry-count": [
+   "0"
+  ],
+  "x-stainless-runtime": [
+   "node"
+  ],
+  "x-stainless-runtime-version": [
+   "v24.22.1"
+  ],
+  "x-stainless-timeout": [
+   "300"
+  ]
+ },
+ "anthropic_beta": [
+  "inline-tools-2026-09-15",
+  "interleaved-thinking-2025-05-14",
+  "mid-conversation-output-config-2026-07-01",
+  "server-side-fallback-2026-07-01",
+  "thinking-binding-controls-2026-08-01"
+ ],
+ "anthropic_beta_by_model": {
+  "claude-sonnet-4-6": [
+   "(none)"
+  ],
+  "claude-haiku-4-5": [
+   "(none)",
+   "interleaved-thinking-2025-05-14"
+  ],
+  "claude-opus-4-8": [
+   "(none)",
+   "inline-tools-2026-09-15"
+  ],
+  "claude-opus-5-5": [
+   "mid-conversation-output-config-2026-07-01,thinking-binding-controls-2026-08-01",
+   "mid-conversation-output-config-2026-07-01,thinking-binding-controls-2026-08-01,inline-tools-2026-09-15"
+  ],
+  "claude-fable-5": [
+   "server-side-fallback-2026-07-01",
+   "server-side-fallback-2026-07-01,inline-tools-2026-09-15"
+  ],
+  "claude-fable-5-2": [
+   "server-side-fallback-2026-07-01,mid-conversation-output-config-2026-07-01,thinking-binding-controls-2026-08-01",
+   "server-side-fallback-2026-07-01,mid-conversation-output-config-2026-07-01,thinking-binding-controls-2026-08-01,inline-tools-2026-09-15"
+  ]
+ },
+ "fields": {
+  "body.fallbacks": [
+   "[{\"model\": \"claude-opus-4-8\"}, {\"model\": \"claude-opus-5\"}]",
+   "[{\"model\": \"claude-opus-5\"}]"
+  ],
+  "body.max_tokens": [
+   "number"
+  ],
+  "body.messages": [
+   "array"
+  ],
+  "body.messages[].content": [
+   "array"
+  ],
+  "body.messages[].content[image].cache_control": [
+   "{\"type\": \"ephemeral\"}"
+  ],
+  "body.messages[].content[image].source": [
+   "object"
+  ],
+  "body.messages[].content[image].source.data": [
+   "string"
+  ],
+  "body.messages[].content[image].source.media_type": [
+   "\"image/png\""
+  ],
+  "body.messages[].content[image].source.type": [
+   "\"base64\""
+  ],
+  "body.messages[].content[image].type": [
+   "\"image\""
+  ],
+  "body.messages[].content[redacted_thinking].data": [
+   "string"
+  ],
+  "body.messages[].content[redacted_thinking].type": [
+   "\"redacted_thinking\""
+  ],
+  "body.messages[].content[text].cache_control": [
+   "{\"type\": \"ephemeral\"}"
+  ],
+  "body.messages[].content[text].text": [
+   "string"
+  ],
+  "body.messages[].content[text].type": [
+   "\"text\""
+  ],
+  "body.messages[].content[thinking].signature": [
+   "string"
+  ],
+  "body.messages[].content[thinking].thinking": [
+   "string"
+  ],
+  "body.messages[].content[thinking].type": [
+   "\"thinking\""
+  ],
+  "body.messages[].content[tool_addition].cache_control": [
+   "{\"type\": \"ephemeral\"}"
+  ],
+  "body.messages[].content[tool_addition].tool": [
+   "object"
+  ],
+  "body.messages[].content[tool_addition].tool.definition": [
+   "object"
+  ],
+  "body.messages[].content[tool_addition].tool.definition.description": [
+   "string"
+  ],
+  "body.messages[].content[tool_addition].tool.definition.eager_input_streaming": [
+   "true"
+  ],
+  "body.messages[].content[tool_addition].tool.definition.input_schema": [
+   "object"
+  ],
+  "body.messages[].content[tool_addition].tool.definition.name": [
+   "string"
+  ],
+  "body.messages[].content[tool_addition].tool.definition.strict": [
+   "true"
+  ],
+  "body.messages[].content[tool_addition].tool.type": [
+   "\"tool_definition\""
+  ],
+  "body.messages[].content[tool_addition].type": [
+   "\"tool_addition\""
+  ],
+  "body.messages[].content[tool_removal].cache_control": [
+   "{\"type\": \"ephemeral\"}"
+  ],
+  "body.messages[].content[tool_removal].tool": [
+   "object"
+  ],
+  "body.messages[].content[tool_removal].tool.name": [
+   "string"
+  ],
+  "body.messages[].content[tool_removal].tool.type": [
+   "\"tool_reference\""
+  ],
+  "body.messages[].content[tool_removal].type": [
+   "\"tool_removal\""
+  ],
+  "body.messages[].content[tool_result].cache_control": [
+   "{\"type\": \"ephemeral\"}"
+  ],
+  "body.messages[].content[tool_result].content": [
+   "array",
+   "string"
+  ],
+  "body.messages[].content[tool_result].content[image].source": [
+   "object"
+  ],
+  "body.messages[].content[tool_result].content[image].source.data": [
+   "string"
+  ],
+  "body.messages[].content[tool_result].content[image].source.media_type": [
+   "\"image/png\""
+  ],
+  "body.messages[].content[tool_result].content[image].source.type": [
+   "\"base64\""
+  ],
+  "body.messages[].content[tool_result].content[image].type": [
+   "\"image\""
+  ],
+  "body.messages[].content[tool_result].content[text].text": [
+   "string"
+  ],
+  "body.messages[].content[tool_result].content[text].type": [
+   "\"text\""
+  ],
+  "body.messages[].content[tool_result].is_error": [
+   "boolean"
+  ],
+  "body.messages[].content[tool_result].tool_use_id": [
+   "string"
+  ],
+  "body.messages[].content[tool_result].type": [
+   "\"tool_result\""
+  ],
+  "body.messages[].content[tool_use].id": [
+   "string"
+  ],
+  "body.messages[].content[tool_use].input": [
+   "object"
+  ],
+  "body.messages[].content[tool_use].name": [
+   "string"
+  ],
+  "body.messages[].content[tool_use].type": [
+   "\"tool_use\""
+  ],
+  "body.messages[].output_config": [
+   "{\"effort\": \"high\"}",
+   "{\"effort\": \"low\"}",
+   "{\"effort\": \"max\"}",
+   "{\"effort\": \"medium\"}",
+   "{\"effort\": \"xhigh\"}"
+  ],
+  "body.messages[].role": [
+   "\"assistant\"",
+   "\"system\"",
+   "\"user\""
+  ],
+  "body.model": [
+   "string"
+  ],
+  "body.output_config": [
+   "{\"effort\": \"high\"}",
+   "{\"effort\": \"low\"}",
+   "{\"effort\": \"max\"}",
+   "{\"effort\": \"medium\"}",
+   "{\"effort\": \"xhigh\"}"
+  ],
+  "body.stream": [
+   "true"
+  ],
+  "body.system": [
+   "array"
+  ],
+  "body.system[text].cache_control": [
+   "{\"type\": \"ephemeral\"}"
+  ],
+  "body.system[text].text": [
+   "string"
+  ],
+  "body.system[text].type": [
+   "\"text\""
+  ],
+  "body.thinking": [
+   "{\"type\": \"adaptive\", \"display\": \"summarized\", \"block_binding\": {\"prefix_mismatch_behavior\": \"drop_block\"}}",
+   "{\"type\": \"adaptive\", \"display\": \"summarized\"}",
+   "{\"type\": \"disabled\"}",
+   "{\"type\": \"enabled\", \"budget_tokens\": 1024, \"display\": \"summarized\"}",
+   "{\"type\": \"enabled\", \"budget_tokens\": 16384, \"display\": \"summarized\"}",
+   "{\"type\": \"enabled\", \"budget_tokens\": 2048, \"display\": \"summarized\"}",
+   "{\"type\": \"enabled\", \"budget_tokens\": 8192, \"display\": \"summarized\"}"
+  ],
+  "body.tools": [
+   "array"
+  ],
+  "body.tools[].cache_control": [
+   "{\"type\": \"ephemeral\"}"
+  ],
+  "body.tools[].defer_loading": [
+   "true"
+  ],
+  "body.tools[].description": [
+   "string"
+  ],
+  "body.tools[].eager_input_streaming": [
+   "true"
+  ],
+  "body.tools[].input_schema": [
+   "object"
+  ],
+  "body.tools[].name": [
+   "string"
+  ],
+  "body.tools[].strict": [
+   "true"
+  ]
+ }
+}

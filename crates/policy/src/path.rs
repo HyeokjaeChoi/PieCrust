@@ -131,6 +131,11 @@ impl ResolvedPath {
         cover(root, self) != Cover::Outside
     }
 
+    /// The name after the last separator. The root has none.
+    pub(crate) fn last_name(&self) -> Option<&str> {
+        self.names.last().map(String::as_str)
+    }
+
     /// Whether `self` is under `root`, in some spelling, and not `root` itself.
     pub(crate) fn is_below(&self, root: &Self) -> bool {
         self.names.len() > root.names.len() && self.is_under(root)
@@ -310,7 +315,7 @@ fn fold(name: &str) -> Option<String> {
 
 /// Unicode `Default_Ignorable_Code_Point`. HFS+ ignores some of these in names and
 /// case-folding ext4 drops all of them.
-const IGNORABLE: [RangeInclusive<char>; 17] = [
+pub(crate) const IGNORABLE: [RangeInclusive<char>; 17] = [
     '\u{ad}'..='\u{ad}',
     '\u{34f}'..='\u{34f}',
     '\u{61c}'..='\u{61c}',
@@ -357,7 +362,7 @@ fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
 /// The path lists of one policy. All paths in it share one flavor.
 #[derive(Debug)]
 pub(crate) struct PathRules {
-    flavor: PathFlavor,
+    pub(crate) flavor: PathFlavor,
     /// Includes the writable paths.
     pub(crate) readable: BTreeSet<ResolvedPath>,
     pub(crate) writable: BTreeSet<ResolvedPath>,

@@ -1,0 +1,220 @@
+//! The conversation as a list of items, bounded in size.
+
+use std::collections::VecDeque;
+
+use piecrust_policy::display::DisplayText;
+
+/// Bytes one text may hold. What comes after is counted and dropped.
+const MAX_TEXT: usize = 1 << 20;
+/// Bytes the whole transcript may hold. Beyond that the oldest items go.
+const MAX_TRANSCRIPT: usize = 16 << 20;
+/// Charged for each item on top of its text, so that empty items count too.
+const ITEM_COST: usize = 256;
+
+/// Safe text with a size limit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Text {
+    shown: DisplayText,
+    dropped: usize,
+}
+
+impl Text {
+    pub(crate) fn new(untrusted: &str) -> Self {
+        let mut text = Self::default();
+        text.push(untrusted);
+        text
+    }
+
+    /// Costs as much as what is added, however long the text already is.
+    pub(crate) fn push(&mut self, untrusted: &str) {
+        let room = MAX_TEXT.saturating_sub(self.len());
+        let (kept, rest) = untrusted
+            .split_at_checked(untrusted.floor_char_boundary(room))
+            .unwrap_or_default();
+        // Once something is missing, later pieces must not close the gap unseen.
+        if self.dropped == 0 {
+            self.shown.push(kept);
+            self.dropped = rest.len();
+        } else {
+            self.dropped = self.dropped.saturating_add(untrusted.len());
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.shown.as_str()
+    }
+
+    /// Bytes left out at the end because the text was too long. A UI says so when it is not 0.
+    pub fn dropped(&self) -> usize {
+        self.dropped
+    }
+
+    fn len(&self) -> usize {
+        self.shown.as_str().len()
+    }
+}
+
+/// One thing in the transcript. Once [`is_open`](Self::is_open) is false it never changes again,
+/// so a UI can keep its layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    /// The user's message as the harness repeated it, templates expanded.
+    User(Text),
+    Answer(Text, Progress),
+    Thinking(Text, Progress),
+    Tool(Tool),
+    /// An extension's question. It was dismissed, because nothing can answer one yet.
+    Dismissed(Text),
+    /// An extension's message to the user.
+    Notice(Text),
+    /// What went wrong, in the words of the harness or of an extension.
+    Problem(Text),
+    /// The end of what the harness wrote on its stderr, after it ended by itself.
+    HarnessStderr(Text),
+    /// PieCrust's own words, the only item that nothing inside the sandbox can make. Draw it so
+    /// that no other item can look like it.
+    Announcement(Text),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    Streaming,
+    Complete,
+    /// It stopped early: aborted, an error, or the length limit.
+    Cut,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tool {
+    pub name: Text,
+    /// The arguments as JSON text.
+    pub input: Text,
+    /// Replaced as a whole while the tool runs.
+    pub output: Text,
+    pub state: ToolState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolState {
+    /// The model is writing the call, or it waits for its turn.
+    Requested,
+    Running,
+    Succeeded,
+    Failed,
+    /// The run ended without a result.
+    Cut,
+}
+
+impl Item {
+    pub fn is_open(&self) -> bool {
+        match self {
+            Self::Answer(_, progress) | Self::Thinking(_, progress) => {
+                *progress == Progress::Streaming
+            }
+            Self::Tool(tool) => matches!(tool.state, ToolState::Requested | ToolState::Running),
+            Self::User(_)
+            | Self::Dismissed(_)
+            | Self::Notice(_)
+            | Self::Problem(_)
+            | Self::HarnessStderr(_)
+            | Self::Announcement(_) => false,
+        }
+    }
+
+    /// For an open item: what it was waiting for will not come.
+    pub(crate) fn cut(&mut self) {
+        match self {
+            Self::Answer(_, progress) | Self::Thinking(_, progress) => *progress = Progress::Cut,
+            Self::Tool(tool) => tool.state = ToolState::Cut,
+            Self::User(_)
+            | Self::Dismissed(_)
+            | Self::Notice(_)
+            | Self::Problem(_)
+            | Self::HarnessStderr(_)
+            | Self::Announcement(_) => {}
+        }
+    }
+
+    fn cost(&self) -> usize {
+        ITEM_COST
+            + match self {
+                Self::User(text)
+                | Self::Answer(text, _)
+                | Self::Thinking(text, _)
+                | Self::Dismissed(text)
+                | Self::Notice(text)
+                | Self::Problem(text)
+                | Self::HarnessStderr(text)
+                | Self::Announcement(text) => text.len(),
+                Self::Tool(tool) => [&tool.name, &tool.input, &tool.output]
+                    .map(Text::len)
+                    .iter()
+                    .sum(),
+            }
+    }
+}
+
+/// Names an item for as long as the session lives. Later items have larger ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ItemId(u64);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Transcript {
+    items: VecDeque<Item>,
+    /// How many items were dropped from the front.
+    forgotten: u64,
+    cost: usize,
+}
+
+impl Transcript {
+    /// Oldest first.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (ItemId, &Item)> {
+        self.items
+            .iter()
+            .enumerate()
+            .map(|(at, item)| (ItemId(self.forgotten + at as u64), item))
+    }
+
+    pub fn get(&self, id: ItemId) -> Option<&Item> {
+        self.items.get(self.position(id)?)
+    }
+
+    /// How many items were dropped because the transcript grew too large.
+    pub fn forgotten(&self) -> u64 {
+        self.forgotten
+    }
+
+    pub(crate) fn add(&mut self, item: Item) -> ItemId {
+        let id = ItemId(self.forgotten + self.items.len() as u64);
+        self.cost += item.cost();
+        self.items.push_back(item);
+        self.shrink();
+        id
+    }
+
+    /// Does nothing if the item was dropped or is no longer open.
+    pub(crate) fn edit(&mut self, id: ItemId, change: impl FnOnce(&mut Item)) {
+        let item = self.position(id).and_then(|at| self.items.get_mut(at));
+        let Some(item) = item.filter(|item| item.is_open()) else {
+            return;
+        };
+        self.cost -= item.cost();
+        change(item);
+        self.cost += item.cost();
+        self.shrink();
+    }
+
+    fn position(&self, id: ItemId) -> Option<usize> {
+        usize::try_from(id.0.checked_sub(self.forgotten)?).ok()
+    }
+
+    fn shrink(&mut self) {
+        while self.cost > MAX_TRANSCRIPT {
+            let Some(oldest) = self.items.pop_front() else {
+                return;
+            };
+            self.cost -= oldest.cost();
+            self.forgotten += 1;
+        }
+    }
+}

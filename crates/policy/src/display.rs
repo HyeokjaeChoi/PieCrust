@@ -1,0 +1,143 @@
+//! Untrusted text made safe to draw. [`DisplayText`] has no other constructor.
+//!
+//! Whatever goes in, the text that comes out holds this:
+//!
+//! - The only control character is `\n`. Others become a visible picture (`␛` for escape), so
+//!   an escape sequence is drawn as text and never reaches the terminal. A tab becomes four
+//!   spaces. `\r\n`, U+2028 and U+2029 become `\n`.
+//! - No bidi control, zero-width space, filler or other invisible character. Each becomes `�`.
+//!   Joiners and variation selectors are left out without a trace, because ordinary emoji
+//!   carry them. Every other space is an ordinary space.
+//! - No line begins with a combining mark, so none lands on what the screen shows beside it.
+//!   No character carries more than [`MAX_MARKS`]; further ones are left out.
+//! - No line is longer than [`MAX_LINE`] characters, marks not counted. Longer ones are broken.
+//! - It is at most four times as long as what went in. A caller that needs a limit sets it.
+//! - Converting it again changes nothing, and text that arrives in pieces ends up the same
+//!   however it was cut.
+//!
+//! It does not promise more. Look-alike letters stay. Right-to-left letters stay, and a renderer
+//! that applies the bidi algorithm reorders the neutral characters beside them. Characters newer
+//! than the tables here stay. A link is still a link: not following it is the UI's part of CP-10.
+
+use std::ops::RangeInclusive;
+
+use unicode_normalization::char::is_combining_mark;
+
+use crate::path::IGNORABLE;
+
+/// Combining marks one character may carry. Written languages need three.
+pub const MAX_MARKS: usize = 4;
+/// Characters in one line.
+pub const MAX_LINE: usize = 4096;
+
+const CARRIAGE_RETURN: char = '␍';
+
+/// Text that is safe to draw. The module describes what that means.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DisplayText {
+    text: String,
+    /// Characters since the last `\n`, marks not counted.
+    column: usize,
+    /// Marks on the last character.
+    marks: usize,
+}
+
+impl DisplayText {
+    pub fn new(untrusted: &str) -> Self {
+        let mut text = Self::default();
+        text.push(untrusted);
+        text
+    }
+
+    /// Adds the next piece of a text that arrives in pieces.
+    ///
+    /// What is already there stays, with one exception: a `␍` at the end goes when `\n` follows.
+    pub fn push(&mut self, untrusted: &str) {
+        self.text.reserve(untrusted.len());
+        for c in untrusted.chars() {
+            match c {
+                '\n' | '\u{2028}' | '\u{2029}' => self.line_break(),
+                '\t' => (0..4).for_each(|_| self.character(' ')),
+                _ if is_form_selector(c) => {}
+                _ if is_invisible(c) => self.character(char::REPLACEMENT_CHARACTER),
+                _ if is_mark(c) => self.mark(c),
+                _ => self.character(visible(c)),
+            }
+        }
+    }
+
+    /// The text itself, or nothing if drawing it safely would change it in any way.
+    ///
+    /// For what a person approves: there, seeing something else than what happens is worse than
+    /// refusing. `\n` counts as unchanged; a field that must be one line has to refuse it as well.
+    pub fn verbatim(untrusted: &str) -> Option<Self> {
+        Some(Self::new(untrusted)).filter(|shown| shown.text == untrusted)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    fn line_break(&mut self) {
+        let end = self.text.trim_end_matches(CARRIAGE_RETURN).len();
+        self.text.truncate(end);
+        self.text.push('\n');
+        self.column = 0;
+        self.marks = 0;
+    }
+
+    fn character(&mut self, c: char) {
+        if self.column == MAX_LINE {
+            self.line_break();
+        }
+        self.text.push(c);
+        self.column += 1;
+        self.marks = 0;
+    }
+
+    fn mark(&mut self, c: char) {
+        if self.column == 0 {
+            self.character('◌');
+        }
+        if self.marks < MAX_MARKS {
+            self.text.push(c);
+            self.marks += 1;
+        }
+    }
+}
+
+/// Joiners and variation selectors only choose the form of their neighbours.
+fn is_form_selector(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+fn is_invisible(c: char) -> bool {
+    /// C1 controls, noncharacters, and format characters that Unicode does not call ignorable.
+    const OTHERS: [RangeInclusive<char>; 4] = [
+        '\u{80}'..='\u{9f}',
+        '\u{fdd0}'..='\u{fdef}',
+        '\u{fff9}'..='\u{fffb}',
+        '\u{13430}'..='\u{1345f}',
+    ];
+    IGNORABLE
+        .iter()
+        .chain(&OTHERS)
+        .any(|range| range.contains(&c))
+        || u32::from(c) & 0xfffe == 0xfffe
+}
+
+/// Also the vowels and finals of decomposed Hangul, which join the letter before them.
+fn is_mark(c: char) -> bool {
+    is_combining_mark(c) || matches!(c, '\u{1161}'..='\u{11ff}' | '\u{d7b0}'..='\u{d7ff}')
+}
+
+fn visible(c: char) -> char {
+    match c {
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap_or(' '),
+        '\u{7f}' => '␡',
+        // The blank Braille cell is as empty as a space.
+        '\u{2800}' => ' ',
+        _ if c.is_whitespace() => ' ',
+        _ => c,
+    }
+}

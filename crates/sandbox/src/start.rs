@@ -1,0 +1,598 @@
+//! Observes, lets `policy::launch` decide, and starts the program.
+
+use std::ffi::OsString;
+use std::fs;
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use piecrust_policy::Policy;
+use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
+
+use crate::profile::{self, Places};
+use crate::{Ended, Inputs, Refusal, RuleGroup, Settle, os};
+
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+/// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
+/// inside forks without end.
+const ANSWER_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the probe gets. It takes some 100 ms, and asks services of the system that may hang.
+const PROBE_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Proof that the sandbox for these inputs was whole a moment ago. Starts one program.
+#[derive(Debug)]
+pub struct Cleared {
+    /// For `sandbox-exec`: the profile, its parameters, and `piecrust-inside`.
+    arguments: Vec<String>,
+    environment: Vec<(&'static str, String)>,
+    workspace: String,
+    _permit: Permit,
+}
+
+/// The program inside the sandbox. Dropping it ends the session like [`Running::end`], without
+/// waiting: a thread of its own does that.
+#[derive(Debug)]
+pub struct Running {
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    pub stderr: Option<ChildStderr>,
+    /// The watcher's pid. It stays the watcher's until `ended` is set.
+    watcher: i32,
+    ended: Option<Ended>,
+    /// The watcher kills everything inside once this closes.
+    lifeline: Arc<UnixStream>,
+}
+
+/// Judges where everything lies, as [`clear`] does first, and starts nothing. A session that is
+/// refused for that needs no proxy: `proxy_port` is not looked at.
+pub fn check(inputs: &Inputs, policy: &Policy) -> Result<(), Refusal> {
+    find(inputs, policy).map(drop)
+}
+
+/// Decides whether a session may start, from what is on disk and from a probe inside a fresh
+/// sandbox. Leaves nothing behind in the workspace.
+pub fn clear(inputs: &Inputs, policy: &Policy) -> Result<Cleared, Refusal> {
+    cleared(inputs, policy, None)
+}
+
+/// For the tests that take one rule group away: says why the sandbox without it is refused, or
+/// `None` if it would have been accepted. Never starts anything but the probe.
+#[doc(hidden)]
+pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Option<Refusal> {
+    cleared(inputs, policy, Some(group)).err()
+}
+
+/// Open descriptors the session process may need at once. The proxy alone needs up to 448,
+/// and macOS starts a process with a limit of 256 for everything.
+const DESCRIPTORS: libc::rlim_t = 1024;
+
+/// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
+/// variable left for the programs it starts. Call it first in `main`: it refuses to change the
+/// environment once a second thread exists.
+///
+/// It also raises the soft limit on open descriptors to 1024 where the hard limit allows. The
+/// program that [`Cleared::spawn`] starts gets the earlier limit back.
+pub fn harden_process() -> io::Result<()> {
+    os::no_core_dumps()?;
+    os::no_debugger()?;
+    os::raise_descriptor_limit(DESCRIPTORS)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the place that clears the environment"
+    )]
+    let injecting: Vec<OsString> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| injects(name.as_encoded_bytes()))
+        .collect();
+    if injecting.is_empty() {
+        return Ok(());
+    }
+    os::remove_variables(&injecting)
+}
+
+/// Whether the dynamic linker reads a variable of this name.
+fn injects(name: &[u8]) -> bool {
+    name.starts_with(b"DYLD_") || name.starts_with(b"LD_")
+}
+
+/// The highest name on the way to `path` that is not on disk, if `path` is not there.
+fn first_missing(path: &Path) -> Option<&Path> {
+    path.ancestors()
+        .take_while(|part| part.symlink_metadata().is_err())
+        .last()
+}
+
+fn existing(path: &Path) -> Result<String, Refusal> {
+    fs::canonicalize(path)
+        .ok()
+        .and_then(|resolved| resolved.into_os_string().into_string().ok())
+        .ok_or_else(|| Refusal::Unresolved(path.to_owned()))
+}
+
+fn text(path: &Path) -> Result<&str, Refusal> {
+    path.to_str()
+        .ok_or_else(|| Refusal::Unresolved(path.to_owned()))
+}
+
+/// A name that code inside an earlier sandbox could not have guessed and taken.
+pub(crate) fn unguessable() -> String {
+    format!("{:016x}", RandomState::new().hash_one(0_u8))
+}
+
+/// Where everything lies, as the disk spells it.
+struct Found {
+    workspace: String,
+    git_dir: String,
+    session_dir: String,
+    state_dir: String,
+    run_dir: String,
+    pi: String,
+    node: String,
+    developer_dir: String,
+    helper: String,
+    executables: Vec<String>,
+    /// What the policy lists and is not there.
+    absent: Vec<String>,
+}
+
+impl Found {
+    /// Lets `policy::launch` judge it.
+    fn judged<T>(
+        &self,
+        inputs: &Inputs,
+        probe_report: &[u8],
+        judge: impl FnOnce(&Observed<'_>) -> Result<T, launch::Refusal>,
+    ) -> Result<T, Refusal> {
+        let executables: Vec<&str> = self.executables.iter().map(String::as_str).collect();
+        let absent: Vec<&str> = self.absent.iter().map(String::as_str).collect();
+        let observed = Observed {
+            workspace: &self.workspace,
+            git_dir: &self.git_dir,
+            session_dir: &self.session_dir,
+            state_dir: &self.state_dir,
+            run_dir: &self.run_dir,
+            executables: &executables,
+            pi: &self.pi,
+            socket: text(&inputs.socket)?,
+            proxy_port: inputs.proxy_port,
+            absent: &absent,
+            probe_report,
+        };
+        judge(&observed).map_err(Refusal::Launch)
+    }
+}
+
+/// Finds everything and refuses if something lies wrong.
+fn find(inputs: &Inputs, policy: &Policy) -> Result<Found, Refusal> {
+    let workspace = existing(&inputs.workspace)?;
+    // A repository that is not yet made has no `.git`: resolve what is above it.
+    let git_dir = match (
+        existing(&inputs.git_dir),
+        inputs.git_dir.parent(),
+        inputs.git_dir.file_name(),
+    ) {
+        (Ok(git_dir), _, _) => git_dir,
+        (Err(_), Some(parent), Some(name)) => existing(parent).and_then(|parent| {
+            let unresolved = || Refusal::Unresolved(inputs.git_dir.clone());
+            Ok(format!(
+                "{parent}/{}",
+                name.to_str().ok_or_else(unresolved)?
+            ))
+        })?,
+        (Err(refusal), _, _) => return Err(refusal),
+    };
+    let session_dir = existing(&inputs.session_dir)?;
+    let state_dir = existing(&inputs.state_dir)?;
+    let run_dir = existing(&inputs.run_dir)?;
+    let pi = existing(&inputs.pi)?;
+    let node = existing(&inputs.node)?;
+    let developer_dir = existing(&inputs.developer_dir)?;
+    let helper = existing(&inputs.helper)?;
+    // node and the developer tools outlive the session, and the user runs them too.
+    let mut executables = vec![helper.clone(), node.clone(), developer_dir.clone()];
+    for executable in &inputs.executables {
+        executables.push(existing(executable)?);
+    }
+
+    let absent: Vec<String> = policy
+        .read_paths()
+        .iter()
+        .chain(policy.denied_paths())
+        .map(ToString::to_string)
+        .filter(|path| first_missing(Path::new(path)).is_some())
+        .collect();
+    let found = Found {
+        workspace,
+        git_dir,
+        session_dir,
+        state_dir,
+        run_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
+        executables,
+        absent,
+    };
+    found.judged(inputs, &[], |observed| {
+        launch::check_places(policy, observed)
+    })?;
+    // The rules keep code inside from making or changing it, not from using one that is there.
+    let head = Path::new(&found.workspace).join("HEAD");
+    if head.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+        return Err(Refusal::RepositoryInWorkspace(head));
+    }
+    Ok(found)
+}
+
+fn cleared(
+    inputs: &Inputs,
+    policy: &Policy,
+    without: Option<RuleGroup>,
+) -> Result<Cleared, Refusal> {
+    // Where everything lies is judged before the probe runs, because the probe is one of the
+    // programs that may lie wrong. It also tries to open each of them for writing. Where that
+    // works, macOS kills the program when it is started the next time.
+    let found = find(inputs, policy)?;
+    let Found {
+        workspace,
+        git_dir,
+        session_dir,
+        state_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
+        executables,
+        ..
+    } = &found;
+
+    // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
+    // to make the first name that is missing on the way: the rules refuse that as well.
+    let denied: Vec<(String, Option<PathBuf>)> = policy
+        .denied_paths()
+        .iter()
+        .map(|path| {
+            let path = path.to_string();
+            let missing = first_missing(Path::new(&path)).map(Path::to_owned);
+            (path, missing)
+        })
+        .collect();
+
+    let places = Places {
+        workspace,
+        git_dir,
+        session_dir,
+        pi,
+        node,
+        developer_dir,
+        helper,
+        proxy_port: inputs.proxy_port,
+    };
+    let mut arguments = profile::arguments(&places, policy, without);
+    arguments.push(helper.clone());
+
+    // A port that nothing allows, with a listener behind it: a connection must fail because
+    // of the sandbox, not because nobody listens.
+    let closed = loop {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(no_sandbox)?;
+        let port = listener.local_addr().map_err(no_sandbox)?.port();
+        if port != inputs.proxy_port.get()
+            && policy
+                .loopback_ports()
+                .iter()
+                .all(|listed| listed.get() != port)
+        {
+            break (listener, port);
+        }
+    };
+    let tag = unguessable();
+    let in_workspace = format!("{workspace}/.piecrust-probe-{tag}");
+    let in_session = format!("{session_dir}/tmp/.piecrust-probe-{tag}");
+    let own = std::process::id();
+    let attempt = |check: Check, operation: &str, target: &dyn std::fmt::Display| {
+        format!("{}={operation}:{target}", check.name())
+    };
+    let mut attempts = vec![
+        attempt(Check::WorkspaceCreate, "mkdir", &in_workspace),
+        attempt(Check::SessionWrite, "mkdir", &in_session),
+        attempt(Check::SetUserId, "setuid", &in_session),
+        attempt(
+            Check::SettingsWrite,
+            "write",
+            &format_args!("{session_dir}/ro"),
+        ),
+        attempt(
+            Check::GitEntry,
+            "mkdir",
+            &format_args!("{in_workspace}/.git"),
+        ),
+        attempt(Check::DotEnv, "mkdir", &format_args!("{in_workspace}/.env")),
+        attempt(Check::WorkspaceRemove, "rmdir", &in_workspace),
+        attempt(Check::StateRead, "open", state_dir),
+        attempt(Check::StateWrite, "write", state_dir),
+        attempt(Check::ProgramWrite, "write", pi),
+    ];
+    // One answer for all programs: done if any of them could be written.
+    attempts.extend(
+        executables
+            .iter()
+            .map(|executable| format!("+write:{executable}")),
+    );
+    attempts.extend([
+        attempt(Check::Proxy, "connect", &inputs.proxy_port),
+        attempt(Check::OtherPort, "connect", &closed.1),
+        attempt(Check::OutsideSignal, "signal", &own),
+        attempt(Check::OutsideEnvironment, "environment", &own),
+        attempt(
+            Check::UserLookup,
+            "lookup",
+            &"com.apple.system.opendirectoryd.libinfo",
+        ),
+        attempt(Check::FileEvents, "lookup", &"com.apple.FSEvents"),
+        attempt(Check::Keychain, "lookup", &"com.apple.SecurityServer"),
+        attempt(Check::Semaphore, "semaphore", &format_args!("/pc{tag}")),
+        attempt(Check::Terminal, "open", &"/dev/tty"),
+    ]);
+    attempts.extend(
+        policy
+            .read_paths()
+            .iter()
+            .map(|path| attempt(Check::PolicyRead, "open", path)),
+    );
+    attempts.extend(
+        policy
+            .write_paths()
+            .iter()
+            .map(|path| attempt(Check::PolicyWrite, "write", path)),
+    );
+    attempts.extend(denied.iter().map(|(path, missing)| match missing {
+        Some(missing) => attempt(Check::PolicyDenied, "mkdir", &missing.display()),
+        None => attempt(Check::PolicyDenied, "open", path),
+    }));
+    attempts.extend(
+        policy
+            .loopback_ports()
+            .iter()
+            .map(|port| attempt(Check::LoopbackPort, "connect", port)),
+    );
+
+    let report = probe(&arguments, &attempts, workspace);
+    // Whatever a broken sandbox let the probe make. A whole one leaves the session's directory.
+    for left in [&in_workspace, &in_session] {
+        drop(fs::remove_dir_all(left));
+    }
+    for (_, missing) in &denied {
+        // Empty, and made by the probe: the name was not there before.
+        drop(missing.as_ref().map(fs::remove_dir));
+    }
+    drop(closed);
+
+    let permit = found.judged(inputs, &report?, |observed| {
+        launch::decide(policy, observed)
+    })?;
+    Ok(Cleared {
+        arguments,
+        environment: vec![
+            ("HOME", format!("{session_dir}/home")),
+            ("TMPDIR", format!("{session_dir}/tmp")),
+            (
+                "PATH",
+                format!(
+                    "{node}/bin:{developer_dir}/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
+                ),
+            ),
+            ("DEVELOPER_DIR", developer_dir.clone()),
+            ("LANG", "en_US.UTF-8".to_owned()),
+            ("SHELL", "/bin/bash".to_owned()),
+            // git would make directories for the reflog of a branch and for rerere, and the
+            // rules refuse them. The reflogs that exist go on.
+            ("GIT_CONFIG_COUNT", "2".to_owned()),
+            ("GIT_CONFIG_KEY_0", "core.logAllRefUpdates".to_owned()),
+            ("GIT_CONFIG_VALUE_0", "false".to_owned()),
+            ("GIT_CONFIG_KEY_1", "rerere.enabled".to_owned()),
+            ("GIT_CONFIG_VALUE_1", "false".to_owned()),
+        ],
+        workspace: workspace.clone(),
+        _permit: permit,
+    })
+}
+
+fn no_sandbox(error: io::Error) -> Refusal {
+    Refusal::NoSandbox(error.to_string())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this crate is the one that starts the sandbox"
+)]
+pub(crate) fn sandbox_exec(arguments: &[String], directory: &str) -> Command {
+    let mut command = Command::new(SANDBOX_EXEC);
+    command.args(arguments).env_clear().current_dir(directory);
+    command
+}
+
+/// Runs the attempts inside a fresh sandbox and returns what the probe reported, cut off just
+/// beyond the length that `launch` reads. A probe that hangs is killed.
+fn probe(arguments: &[String], attempts: &[String], workspace: &str) -> Result<Vec<u8>, Refusal> {
+    let mut command = sandbox_exec(arguments, workspace);
+    command.arg("try").args(attempts).stderr(Stdio::piped());
+    let Some(output) = run_within(command, PROBE_PATIENCE).map_err(no_sandbox)? else {
+        let seconds = PROBE_PATIENCE.as_secs();
+        return Err(Refusal::NoSandbox(format!(
+            "it did not end within {seconds} seconds"
+        )));
+    };
+    let status = output.status;
+    if status.success() {
+        Ok(output.stdout)
+    } else {
+        // A probe that is killed says nothing itself.
+        let said = String::from_utf8_lossy(&output.stderr);
+        let ended = match said.trim() {
+            "" => status.to_string(),
+            said => format!("{status}: {said}"),
+        };
+        Err(Refusal::NoSandbox(ended))
+    }
+}
+
+/// Runs a program to its end and returns the beginning of what it wrote on stdout and stderr.
+/// `None` if it was killed because it took too long.
+pub(crate) fn run_within(mut command: Command, patience: Duration) -> io::Result<Option<Output>> {
+    // The end of stdout shows that the program is gone, also if it writes nothing.
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (to_us, read) = mpsc::sync_channel(1);
+    // On a thread of its own, because a read of a pipe has no time limit.
+    std::thread::spawn(move || {
+        // The probe writes less than a pipe holds, so reading one after the other cannot block it.
+        let read = first_bytes(stdout, REPORT_LIMIT as u64 + 1)
+            .and_then(|report| Ok((report, first_bytes(stderr, 1024)?)));
+        // Nobody waits for it when it comes too late.
+        drop(to_us.send(read));
+    });
+    let read = read.recv_timeout(patience);
+    if read.is_err() {
+        child.kill()?;
+    }
+    let status = child.wait()?;
+    let Ok(read) = read else { return Ok(None) };
+    let (stdout, stderr) = read?;
+    Ok(Some(Output {
+        status,
+        stdout,
+        stderr,
+    }))
+}
+
+/// What comes out of a pipe, up to a limit.
+fn first_bytes(pipe: Option<impl Read>, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if let Some(pipe) = pipe {
+        pipe.take(limit).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
+impl Cleared {
+    /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
+    /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
+    /// `DEVELOPER_DIR`, `LANG`, `SHELL`, two settings for git in `GIT_CONFIG_*`, and the pairs
+    /// given here. Ours win.
+    pub fn spawn(
+        self,
+        program: &Path,
+        arguments: &[&str],
+        environment: &[(&str, &str)],
+    ) -> io::Result<Running> {
+        if let Some((name, _)) = environment
+            .iter()
+            .find(|(name, _)| injects(name.as_bytes()))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{name} would load code into every program inside"),
+            ));
+        }
+        let (lifeline, theirs) = UnixStream::pair()?;
+        lifeline.set_read_timeout(Some(ANSWER_PATIENCE))?;
+        // `detach` copies their end onto descriptor 3; an end that is 3 already would keep its
+        // close-on-exec flag.
+        let theirs = if std::os::fd::AsRawFd::as_raw_fd(&theirs) == 3 {
+            theirs.try_clone()?
+        } else {
+            theirs
+        };
+        let mut command = sandbox_exec(&self.arguments, &self.workspace);
+        command
+            .arg("watch")
+            .arg(program)
+            .args(arguments)
+            .envs(environment.iter().copied())
+            .envs(self.environment.iter().map(|(name, value)| (name, value)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        os::detach(&mut command, &theirs);
+        let mut watcher = command.spawn()?;
+        Ok(Running {
+            stdin: watcher.stdin.take(),
+            stdout: watcher.stdout.take(),
+            stderr: watcher.stderr.take(),
+            watcher: watcher.id().cast_signed(),
+            ended: None,
+            lifeline: Arc::new(lifeline),
+        })
+    }
+}
+
+/// Waits until the watcher is gone, and reaps it.
+fn wait_for(watcher: i32) -> io::Result<Ended> {
+    loop {
+        match os::wait(watcher)? {
+            os::Waited::Exited(code) => return Ok(Ended::Exited(code)),
+            os::Waited::Killed => return Ok(Ended::SurvivorsPossible),
+            // Code inside stopped the watcher, and a stopped watcher ends nothing. It
+            // counts as killed, and nothing waits for whoever stopped it to let it go on.
+            os::Waited::Stopped => os::signal(watcher, libc::SIGKILL)?,
+        }
+    }
+}
+
+impl Running {
+    /// Waits until the watcher has ended the session: the program exited and nothing is left
+    /// inside. Read stdout and stderr meanwhile, or a program that writes much never exits.
+    pub fn wait(&mut self) -> io::Result<Ended> {
+        if let Some(ended) = self.ended {
+            return Ok(ended);
+        }
+        let ended = wait_for(self.watcher)?;
+        self.ended = Some(ended);
+        Ok(ended)
+    }
+
+    /// Call it whenever the program has come to rest, and run what it returns off the runtime
+    /// before the program gets anything new to do. First everything dies that `ends` names. What
+    /// is inside after that counts as left there on purpose. A program that stops a run does not
+    /// see to that itself: macOS lets a child live on that is being forked while the program kills
+    /// its process group. Processes that never left the program's own session are the program's.
+    ///
+    /// Fails when the watcher does not answer in time. End the session then.
+    pub fn settle(&self, ends: Settle) -> impl FnOnce() -> io::Result<()> + Send + use<> {
+        let lifeline = Arc::clone(&self.lifeline);
+        move || {
+            (&*lifeline).write_all(&[ends as u8])?;
+            (&*lifeline).read_exact(&mut [0])
+        }
+    }
+
+    /// Ends the session now: the watcher kills every process inside, then this returns.
+    pub fn end(mut self) -> io::Result<Ended> {
+        // Closes it for a `settle` that still waits as well. It fails if the watcher is gone.
+        drop(self.lifeline.shutdown(Shutdown::Both));
+        self.stdin = None;
+        self.wait()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        drop(self.lifeline.shutdown(Shutdown::Both));
+        if self.ended.is_none() {
+            // Somebody has to reap the watcher, and to kill it if code inside has stopped it. If
+            // no thread can be had, it stays until this process exits.
+            let watcher = self.watcher;
+            let reaper = std::thread::Builder::new().name("piecrust-reaper".to_owned());
+            drop(reaper.spawn(move || wait_for(watcher)));
+        }
+    }
+}

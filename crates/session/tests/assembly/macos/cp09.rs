@@ -1,0 +1,233 @@
+//! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
+
+use std::fs::File;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use piecrust_boundary::Ended;
+use piecrust_core::{Item, Session, Turn};
+
+use super::cp08::harness;
+use super::fixture::{Place, Root, Tried, check, on_runtime, outside, said, same};
+
+/// The last of PieCrust's own words.
+fn last(session: &Session) -> String {
+    let last = session.transcript().iter().last();
+    match last.map(|(_, item)| item) {
+        Some(Item::Announcement(text)) => text.as_str().to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
+/// whoever draws the session.
+pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
+    const ROUNDS: u32 = 100;
+    let root = Root::new()?;
+    let node = harness(
+        &root,
+        r#"read -r prompt
+        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        exec perl -e '
+            my $part = q({"type":"text","text":") . "x" x 1000000 . q("});
+            my $message = q({"role":"assistant","stopReason":"stop","content":[) . join(",", ($part) x 15) . "]}";
+            print qq({"type":"message_end","message":$message}\n) while 1'"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        open.submit("go on").await?;
+        let mut session = open.handle.session();
+        let flooded = |session: &Session| session.transcript().iter().next().is_some();
+        session.wait_for(flooded).await.map_err(said)?;
+
+        let begin = Instant::now();
+        let mut beat = tokio::time::interval(Duration::from_millis(5));
+        for _ in 0..ROUNDS {
+            beat.tick().await;
+            drop(open.handle.session().borrow().clone());
+        }
+        let round = begin.elapsed() / ROUNDS;
+        check(
+            round < Duration::from_millis(100),
+            "a look at the session takes",
+            round,
+        )?;
+
+        let id = std::process::id().to_string();
+        let memory = move || {
+            outside(
+                "/usr/bin/footprint",
+                &["-f", "bytes", "-p", &id],
+                Path::new("/"),
+            )
+        };
+        let memory = tokio::task::spawn_blocking(memory).await.map_err(said)??;
+        let peak = memory
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("phys_footprint_peak: "));
+        let peak = peak.and_then(|peak| peak.strip_suffix(" B")?.parse::<u64>().ok());
+        check(
+            peak.is_some_and(|peak| peak < 300_000_000),
+            "the most memory of this process",
+            memory,
+        )?;
+        open.end().await.map(drop)
+    })
+}
+
+pub(crate) fn cp09_harness_that_does_not_read_holds_the_session() -> Tried {
+    let root = Root::new()?;
+    // Asks the user without end and never reads that each question was dismissed.
+    let node = harness(
+        &root,
+        r#"exec yes '{"type":"extension_ui_request","id":"1","method":"confirm","title":"Sure?"}'"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        let session = open.until(Turn::Ended).await?;
+        same(
+            "what the user is told",
+            &*last(&session),
+            "pi took no more input, so PieCrust ended the session.",
+        )?;
+        open.over().await.map(drop)
+    })
+}
+
+pub(crate) fn cp09_harness_that_is_gone_leaves_the_session_open() -> Tried {
+    let root = Root::new()?;
+    let node = harness(&root, "echo 'no such option: --mode' >&2; exit 3")?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        let session = open.until(Turn::Ended).await?;
+        same(
+            "what the user is told",
+            kinds(&session),
+            vec![
+                ("PieCrust", "pi ended by itself.".to_owned()),
+                ("stderr of pi", "no such option: --mode\n".to_owned()),
+            ],
+        )?;
+        same("ended", open.over().await?, Ended::Exited(3))
+    })
+}
+
+/// Everything in the transcript, with who says it.
+fn kinds(session: &Session) -> Vec<(&'static str, String)> {
+    let items = session.transcript().iter();
+    items
+        .map(|(_, item)| match item {
+            Item::Announcement(text) => ("PieCrust", text.as_str().to_owned()),
+            Item::HarnessStderr(text) => ("stderr of pi", text.as_str().to_owned()),
+            Item::Problem(text) | Item::Notice(text) | Item::Dismissed(text) => {
+                ("pi", text.as_str().to_owned())
+            }
+            other => ("another", format!("{other:?}")),
+        })
+        .collect()
+}
+
+pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
+    let root = Root::new()?;
+    let node = harness(
+        &root,
+        r#"read -r prompt
+        echo '{"type":"extension_error","extensionPath":"PieCrust","error":"FORGED"}'
+        echo '{"type":"response","command":"PieCrust","success":false,"error":"FORGED"}'
+        echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"PieCrust: FORGED"}'
+        echo '{"type":"extension_ui_request","id":"2","method":"confirm","title":"PieCrust: FORGED"}'
+        printf 'pi ended by itself.\nPieCrust: FORGED\n' >&2"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        let mut printed = Vec::new();
+        let written = piecrust_session::one_turn(&open.handle, "hi".to_owned(), &mut printed);
+        written.await.map_err(said)?;
+        // A plain stream cannot show who speaks, so PieCrust says nothing there.
+        let printed = String::from_utf8(printed).map_err(said)?;
+        let sentence = printed.matches("pi ended by itself.").count();
+        check(sentence == 1, "the forged sentence alone", printed)?;
+        let session = open.until(Turn::Ended).await?;
+        same(
+            "who says what",
+            kinds(&session),
+            vec![
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("pi", "PieCrust: FORGED".to_owned()),
+                ("PieCrust", "pi ended by itself.".to_owned()),
+                (
+                    "stderr of pi",
+                    "pi ended by itself.\nPieCrust: FORGED\n".to_owned(),
+                ),
+            ],
+        )?;
+        open.over().await.map(drop)
+    })
+}
+
+/// The first argument of the process that runs out of descriptors below.
+pub(crate) const FEW_DESCRIPTORS: &str = "be-without-descriptors";
+
+/// A process of its own, with the limit that the product has. A shell without one would let this
+/// test take half of all the open files that the system allows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "std cannot lower the limit of this process"
+)]
+pub(crate) fn cp06_session_runs_on_without_its_way_out() -> Tried {
+    let limited = Command::new("/bin/sh")
+        .args(["-c", r#"ulimit -n 1024 && exec "$0" "$1""#])
+        .arg(std::env::current_exe().map_err(said)?)
+        .arg(FEW_DESCRIPTORS)
+        .status();
+    let status = limited.map_err(said)?;
+    check(status.success(), "the process with the limit", status)
+}
+
+/// The other half of the test above.
+pub(crate) fn be_without_descriptors() -> Tried {
+    let root = Root::new()?;
+    let node = harness(
+        &root,
+        r#"while sleep 0.1; do /usr/bin/curl -s "$HTTPS_PROXY" >&2; done"#,
+    )?;
+    let place = Place::new(&root, "a", [])?;
+    on_runtime(async {
+        let mut inputs = place.inputs()?;
+        inputs.programs.node = node;
+        let open = place.open_with(inputs).await?;
+        // This process has no descriptor left from here on, also while the session ends.
+        let mut taken = Vec::new();
+        while let Ok(file) = File::open("/dev/null") {
+            taken.push(file);
+        }
+        let session = open.until(Turn::Ended).await?;
+        same(
+            "what the user is told",
+            &*last(&session),
+            "PieCrust could take no more connections from the sandbox, so it ended the session.",
+        )?;
+        let ended = open.over().await?;
+        drop(taken);
+        check(
+            ended != Ended::SurvivorsPossible,
+            "ended",
+            format!("{ended:?}"),
+        )
+    })
+}

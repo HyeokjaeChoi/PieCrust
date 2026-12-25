@@ -16,7 +16,9 @@ git('config', 'core.autocrlf', 'false');
 for (const path of ['.cargo', '.githooks', '.github', 'clippy.toml', 'docs/critical-paths.md', 'scripts']) {
   cpSync(join(repo, path), join(copy, path), { recursive: true });
 }
-cpSync(join(repo, 'crates/policy/clippy.toml'), join(copy, 'crates/policy/clippy.toml'));
+for (const crate of ['policy', 'core', 'pi']) {
+  cpSync(join(repo, `crates/${crate}/clippy.toml`), join(copy, `crates/${crate}/clippy.toml`));
+}
 const lib = 'crates/policy/src/lib.rs';
 cpSync(join(repo, lib), join(copy, lib));
 git('add', '.');
@@ -53,6 +55,11 @@ code('an expected lint group', /not a group/, '#[expect(clippy::restriction, rea
 code('all warnings expected', /not a group/, '#![expect(warnings, reason = "x")]');
 code('code hidden from clippy', /hide code/, '#[cfg(not(clippy))]\nfn f() {}');
 code('a lowered unsafe_code lint', /unsafe_code lint/, '#![expect(unsafe_code, reason = "x")]');
+code(
+  'the sandbox line in another crate',
+  /only crates\/sandbox\/src\/lib\.rs may lower/,
+  '#[expect(unsafe_code, reason = "calls the OS to confine and end processes")]\nmod m {}',
+);
 code('an ignored test', /skip tests/, '#[test]\n#[ignore = "slow"]\nfn cp07_x() {}');
 code('a mutation skipped in code', /mutation exceptions/, '#[mutants::skip]\nfn f() {}');
 edited('a crate without forbid(unsafe_code)', /lacks #!\[forbid/, lib, (s) => s.replace('#![forbid(unsafe_code)]\n', ''));
@@ -85,7 +92,10 @@ rejects(
 );
 
 const criticalPaths = readFileSync(join(copy, 'docs/critical-paths.md'), 'utf8');
-const required = [...criticalPaths.matchAll(/^\| CP-\d\d \| `(\w+)` \| all \|$/gm)].map((m) => m[1]);
+const os = { darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform];
+const required = [...criticalPaths.matchAll(/^\| CP-\d\d \| `(\w+)` \| (\w+) \|$/gm)]
+  .filter(([, , on]) => on === 'all' || on === os)
+  .map(([, name]) => name);
 const list = (names) => names.map((n) => `piecrust-policy path::tests::${n}\n`).join('');
 test('accepts the required tests', () => {
   assert.ok(required.length > 0);

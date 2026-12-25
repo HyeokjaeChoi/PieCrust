@@ -1,0 +1,210 @@
+//! Every call into macOS that std does not offer. No other file of the crate has `unsafe`.
+
+use std::ffi::{CStr, OsString, c_char, c_int};
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::FileTypeExt;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+use std::sync::OnceLock;
+
+/// The descriptor on which the watcher finds its lifeline.
+const LIFELINE: c_int = 3;
+
+unsafe extern "C" {
+    /// The Mach port on which this process asks launchd for services.
+    static bootstrap_port: u32;
+    fn bootstrap_look_up(bootstrap: u32, service: *const c_char, port: *mut u32) -> c_int;
+    fn pthread_is_threaded_np() -> c_int;
+}
+
+fn done(result: c_int) -> io::Result<()> {
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// `kill(2)`. Signal 0 only asks whether the signal may be sent.
+pub(crate) fn signal(pid: i32, signal: c_int) -> io::Result<()> {
+    // SAFETY: kill takes two integers and touches no memory.
+    done(unsafe { libc::kill(pid, signal) })
+}
+
+/// Whether a process still runs. `signal` succeeds for one that is dead and not reaped by its
+/// parent, whoever's it is: the sandbox does not protect the dead.
+pub(crate) fn alive(pid: i32) -> bool {
+    // SAFETY: getpgid takes one integer and touches no memory.
+    unsafe { libc::getpgid(pid) != -1 }
+}
+
+/// The session that a process belongs to, by the pid of the process that opened it. A pid is
+/// not given again while a session bears it.
+pub(crate) fn session_of(pid: i32) -> Option<i32> {
+    // SAFETY: getsid takes one integer and touches no memory.
+    let session = unsafe { libc::getsid(pid) };
+    (session != -1).then_some(session)
+}
+
+/// What became of a child of this process.
+pub(crate) enum Waited {
+    Exited(i32),
+    Killed,
+    /// Still there, and not reaped: its pid is its own until it is waited for again.
+    Stopped,
+}
+
+/// Waits until the child exits, is killed or is stopped.
+pub(crate) fn wait(pid: i32) -> io::Result<Waited> {
+    let mut status = 0;
+    // SAFETY: `status` is writable for the one integer that waitpid stores.
+    while unsafe { libc::waitpid(pid, &raw mut status, libc::WUNTRACED) } == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(if libc::WIFSTOPPED(status) {
+        Waited::Stopped
+    } else if libc::WIFEXITED(status) {
+        Waited::Exited(libc::WEXITSTATUS(status))
+    } else {
+        Waited::Killed
+    })
+}
+
+/// Reads the arguments and environment of a process, and throws them away.
+pub(crate) fn read_arguments(pid: i32) -> io::Result<()> {
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    // `kern.argmax` is 1 MiB.
+    let mut buffer = vec![0_u8; 1 << 20];
+    let mut size = buffer.len();
+    // SAFETY: `name` holds the three integers whose count is passed, `buffer` is writable for
+    // `size` bytes, and the null pointer with length 0 sets no new value.
+    done(unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            buffer.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    })
+}
+
+/// Asks launchd for a Mach service. 0 is success; 1100 means the sandbox refused.
+pub(crate) fn look_up(service: &CStr) -> c_int {
+    // SAFETY: the system sets `bootstrap_port` before `main` and this program never writes it.
+    let bootstrap = unsafe { bootstrap_port };
+    let mut port = 0_u32;
+    // SAFETY: `service` ends in NUL and `port` is writable for the one integer that is stored.
+    unsafe { bootstrap_look_up(bootstrap, service.as_ptr(), &raw mut port) }
+}
+
+/// Opens a named semaphore, and removes the name again.
+pub(crate) fn semaphore(name: &CStr) -> io::Result<()> {
+    // SAFETY: `name` ends in NUL; O_CREAT reads the two integers that follow, mode and value.
+    let opened = unsafe { libc::sem_open(name.as_ptr(), libc::O_CREAT, 0o600, 0) };
+    if opened == libc::SEM_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `name` ends in NUL.
+    done(unsafe { libc::sem_unlink(name.as_ptr()) })
+}
+
+/// Makes the child lead a new session, without a controlling terminal, and hands it its end of
+/// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs.
+/// The child gets the limit on open descriptors that this process started with.
+pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
+    let source = lifeline.as_raw_fd();
+    let earlier = EARLIER_DESCRIPTORS.get().copied();
+    let enter = move || {
+        // SAFETY: setsid takes no argument and touches no memory.
+        if unsafe { libc::setsid() } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        if let Some(earlier) = earlier {
+            // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+            done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const earlier) })?;
+        }
+        // SAFETY: dup2 takes two integers and touches no memory.
+        done(unsafe { libc::dup2(source, LIFELINE) })
+    };
+    // SAFETY: the closure runs in the forked child before exec. It calls only setsid, setrlimit
+    // and dup2, which are system calls that take no lock, and `last_os_error` reads errno
+    // without allocating.
+    unsafe { command.pre_exec(enter) };
+}
+
+/// Takes the lifeline that `detach` left as descriptor 3, as a copy that no child inherits.
+/// Only a pipe tells when its other end is gone.
+pub(crate) fn lifeline() -> io::Result<File> {
+    // SAFETY: F_GETFD takes no argument and touches no memory.
+    done(unsafe { libc::fcntl(LIFELINE, libc::F_GETFD) })?;
+    // SAFETY: descriptor 3 is open, and this is the first thing the watcher does, so nothing
+    // else in the process owns it.
+    let inherited = unsafe { File::from_raw_fd(LIFELINE) };
+    if !inherited.metadata()?.file_type().is_socket() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    inherited.try_clone()
+}
+
+pub(crate) fn no_core_dumps() -> io::Result<()> {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const none) })
+}
+
+/// The limit on open descriptors that this process started with, once it has been raised.
+static EARLIER_DESCRIPTORS: OnceLock<libc::rlimit> = OnceLock::new();
+
+/// Raises the soft limit on open descriptors to `wanted`, or to the hard limit if that is
+/// lower. A limit that is higher already stays.
+pub(crate) fn raise_descriptor_limit(wanted: libc::rlim_t) -> io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) })?;
+    if limit.rlim_cur >= wanted {
+        return Ok(());
+    }
+    let earlier = limit;
+    limit.rlim_cur = wanted.min(limit.rlim_max);
+    // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
+    done(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) })?;
+    // Only the first raise knows the limit the process started with.
+    EARLIER_DESCRIPTORS.get_or_init(|| earlier);
+    Ok(())
+}
+
+pub(crate) fn no_debugger() -> io::Result<()> {
+    // SAFETY: PT_DENY_ATTACH ignores the pid, the address and the data.
+    done(unsafe { libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0) })
+}
+
+/// Removes variables from this process's environment. Refuses once the process has started a
+/// second thread, because that thread could be reading the environment.
+pub(crate) fn remove_variables(names: &[OsString]) -> io::Result<()> {
+    // SAFETY: the call takes no argument and only reads a flag of the C library.
+    if unsafe { pthread_is_threaded_np() } != 0 {
+        return Err(io::Error::other(
+            "harden_process must run before the first thread starts",
+        ));
+    }
+    for name in names {
+        // SAFETY: this process never had a second thread (checked above), so nothing else
+        // reads or writes the environment during the call.
+        unsafe { std::env::remove_var(name) };
+    }
+    Ok(())
+}

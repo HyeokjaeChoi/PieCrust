@@ -1,0 +1,19 @@
+[package]
+name = "piecrust-pi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+piecrust-core = { path = "../core", version = "0.0.0" }
+serde = { version = "1.0.230", features = ["derive"] }
+# raw_value: a tool's arguments are shown as the text pi sent, not rebuilt.
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

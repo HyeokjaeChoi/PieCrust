@@ -1,0 +1,12 @@
+# Known vulnerabilities we accept, each with a reason and an end date.
+# pi 1.10.0 ships its own copy of both packages inside its bundle, so only a new pi removes them.
+
+[[IgnoredVulns]]
+id = "GHSA-3924-r96c-gp9w"
+ignoreUntil = 2027-01-31
+reason = "minimatch: code already inside the sandbox can change pi's own glob matching. The boundary does not use it."
+
+[[IgnoredVulns]]
+id = "GHSA-rfgr-cjwv-66j6"
+ignoreUntil = 2027-01-31
+reason = "semver: a crafted range makes pi slow. pi can be stopped from outside."

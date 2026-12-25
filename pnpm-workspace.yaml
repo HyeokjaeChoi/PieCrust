@@ -1,0 +1,14 @@
+packages:
+  - packages/*
+
+# Nothing published less than 7 days ago.
+minimumReleaseAge: 10080
+minimumReleaseAgeStrict: true
+# Refuse a version whose publisher proof is weaker than that of an earlier one.
+trustPolicy: no-downgrade
+# No package may run an install script. One that has a script and is not refused here stops the install.
+allowBuilds:
+  protobufjs: false
+strictDepBuilds: true
+# Stop, rather than download, when pnpm is not the version pinned in package.json.
+pmOnFail: error

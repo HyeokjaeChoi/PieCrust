@@ -49,17 +49,26 @@ groups='warnings|unused|future_incompatible|let_underscore|nonstandard_style|cli
 ban "$attribute"'\ballow\s*\(' "use #[expect(lint, reason = \"...\")], not allow"
 ban "$attribute"'\b(?:expect|warn)\s*\([^\]]*\b(?:'"$groups"')\s*[,)]' "name one lint, not a group"
 ban '\bcfg(?:_attr)?\s*!?\s*\([^\]]*\bclippy\b(?!::)' "do not hide code from clippy"
-ban '^(?!#!\[forbid\(unsafe_code\)\]$).*\bunsafe_code\b' "the unsafe_code lint may only be forbidden"
+# The one crate that calls the OS lowers the lint for one module, with exactly this line.
+unsafe_root=crates/sandbox/src/lib.rs
+unsafe_line='#[expect(unsafe_code, reason = "calls the OS to confine and end processes")]'
+ban '^(?!#!\[forbid\(unsafe_code\)\]$|#\[expect\(unsafe_code, reason = "calls the OS to confine and end processes"\)\]$).*\bunsafe_code\b' "the unsafe_code lint may only be forbidden"
+others=$(files -z '*.rs' | LINE=$unsafe_line ROOT=$unsafe_root xargs -0 perl -ne '
+  print " $ARGV:$." if $ARGV ne $ENV{ROOT} && $_ eq "$ENV{LINE}\n"; close ARGV if eof')
+[ -z "$others" ] || fail "only $unsafe_root may lower the unsafe_code lint:$others"
 ban '#\s*\[\s*(?:cfg_attr\s*\([^\]]*\b)?ignore\b' "do not skip tests"
 ban '\bmutants::' "name mutation exceptions in .cargo/mutants.toml"
 
 for root in $(files 'crates/*/src/lib.rs' 'crates/*/src/main.rs'); do
-  grep -qx '#!\[forbid(unsafe_code)\]' "$root" || fail "$root lacks #![forbid(unsafe_code)]"
+  [ "$root" = "$unsafe_root" ] || grep -qx '#!\[forbid(unsafe_code)\]' "$root" || fail "$root lacks #![forbid(unsafe_code)]"
 done
 
 # A crate's own clippy.toml replaces the root file, so it must repeat every root entry.
 entries=$(grep '^  { path = ' clippy.toml) || fail "clippy.toml has no entries"
-[ -f crates/policy/clippy.toml ] || fail "crates/policy/clippy.toml is missing"
+# The pure crates also ban files, processes and sockets there.
+for crate in policy core pi; do
+  [ -f "crates/$crate/clippy.toml" ] || fail "crates/$crate/clippy.toml is missing"
+done
 for config in $(files '*clippy.toml'); do
   case "$config" in
     clippy.toml) ;;

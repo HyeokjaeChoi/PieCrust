@@ -1,0 +1,442 @@
+//! The session process: reads pi, feeds the session state and carries out what follows from it.
+//!
+//! ```no_run
+//! # async fn example(start: piecrust_boundary::Start) -> Result<(), piecrust_boundary::Refusal> {
+//! let started = piecrust_boundary::start(start).await?;
+//! let (handle, ended) = piecrust_session::open(started);
+//! handle.submit("hi".to_owned()).await.ok();
+//! let mut session = handle.session();
+//! // Drawing: `session.changed().await`, then `session.borrow()`.
+//! handle.end().await;
+//! let ended = ended.await; // nothing of the session is left
+//! # Ok(()) }
+//! ```
+//!
+//! # One place
+//!
+//! One loop owns the [`Session`] and is the only code that changes it, with `core::step`. It
+//! takes what pi wrote and what people ask for from two bounded queues, and gives what pi must
+//! be told to a third. A thread per pipe does the blocking reading and writing, so pi can never
+//! hold up the loop, and a pi that is not read never stops for longer than the loop takes. The
+//! loop has a thread too, so a flood of large records holds up nothing else on the runtime.
+//!
+//! When pi comes to rest, the loop waits until the sandbox has settled: after an abort nothing
+//! that the stopped run started is left inside. What an earlier run left there on purpose, a
+//! server for example, stays. An abort while pi says that it rests ends those too: they are all
+//! that it can mean then.
+//!
+//! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
+//! session: the proxy closes, everything inside is killed, the session directory goes.
+//!
+//! # What pi says is not authority
+//!
+//! Code inside the sandbox can forge everything pi says. So the state decides what to draw and
+//! when to give up on an abort, and nothing else. Only [`Handle::end`] and the end of this
+//! process are sure to stop what runs inside. PieCrust's own words are an item of their own
+//! ([`Item::Announcement`](piecrust_core::Item::Announcement)), which pi cannot make.
+#![forbid(unsafe_code)]
+
+mod programs;
+mod stop;
+mod turn;
+
+use std::io::{self, Read, Write};
+use std::process::{ChildStderr, ChildStdin, ChildStdout};
+use std::thread;
+use std::time::Duration;
+
+use piecrust_boundary::{Ended, Settle, Started};
+use piecrust_core::{Event, Session, Turn, step};
+use piecrust_pi::{Decoder, Rejected, encode};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::time::{Instant, timeout, timeout_at};
+
+pub use programs::programs;
+pub use stop::told_to_stop;
+pub use turn::{one_session, one_turn};
+
+/// One read of a pipe.
+const READ: usize = 64 << 10;
+/// Reads that wait for the loop, decoded. One can end a record of
+/// [`MAX_LINE`](piecrust_pi::MAX_LINE) bytes, so this bounds the bytes that wait as well.
+const WAITING_READS: usize = 1;
+/// Writes that wait for pi. All that follows from one read is one write.
+const WAITING_WRITES: usize = 64;
+/// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
+const STOP_PATIENCE: Duration = Duration::from_secs(5);
+/// How much of the end of pi's stderr is shown when pi ends by itself.
+const SHOWN_STDERR: usize = 4 << 10;
+/// Records of pi's that are logged as not understood. Hostile code can write any number.
+const LOGGED: usize = 64;
+
+/// Records as one read of pi's stdout gave them.
+struct Records {
+    decoded: Vec<Result<Event, Rejected>>,
+    /// They took more than one read. Working through them can take long.
+    large: bool,
+}
+
+enum Command {
+    /// Hands the text back when the session cannot take it.
+    Submit(String, oneshot::Sender<Result<(), String>>),
+    Abort,
+    End,
+}
+
+/// What a UI holds. Every clone may do the same. Dropping the last one ends the session.
+#[derive(Debug, Clone)]
+pub struct Handle {
+    commands: mpsc::Sender<Command>,
+    session: watch::Receiver<Session>,
+}
+
+impl Handle {
+    /// The session now, and word of every change. The loop waits while a `borrow` lives, so
+    /// draw and let go.
+    pub fn session(&self) -> watch::Receiver<Session> {
+        self.session.clone()
+    }
+
+    /// Sends a prompt. When this returns, the session is no longer idle. While it is stopping or
+    /// over, the text comes back.
+    pub async fn submit(&self, text: String) -> Result<(), String> {
+        let (answer, answered) = oneshot::channel();
+        match self.commands.send(Command::Submit(text, answer)).await {
+            // The loop answers every command that it took, so there is an answer.
+            Ok(()) => answered.await.unwrap_or(Ok(())),
+            Err(mpsc::error::SendError(Command::Submit(text, _))) => Err(text),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Stops the run and everything queued. While the session is idle it stops what earlier runs
+    /// left running, a server for example, so a UI should not send it by accident then. pi that
+    /// does not confirm it in time is ended.
+    pub async fn abort(&self) {
+        // Over already is as good as aborted.
+        drop(self.commands.send(Command::Abort).await);
+    }
+
+    /// Ends the session, whatever goes on inside. The task that [`open`] returned ends when
+    /// nothing is left.
+    pub async fn end(&self) {
+        drop(self.commands.send(Command::End).await);
+    }
+}
+
+/// Why the loop is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    /// Someone asked for it, or nobody is left who could.
+    Asked,
+    /// pi closed its stdout.
+    HarnessGone,
+    /// pi did not confirm an abort in time.
+    IgnoredAbort,
+    /// pi does not read what it is told. Waiting for it would stop the reading, and then both
+    /// sides wait for ever.
+    DoesNotRead,
+    /// The proxy takes no more connections, so pi can reach neither the model nor anything else.
+    WayOutLost,
+    /// What watches the sandbox did not answer when pi came to rest, so nobody knows what a
+    /// stopped run left behind.
+    Unwatched,
+}
+
+struct Loop {
+    session: watch::Sender<Session>,
+    commands: mpsc::Receiver<Command>,
+    records: mpsc::Receiver<Records>,
+    to_harness: mpsc::Sender<Vec<u8>>,
+    /// What the last abort ends.
+    aborted: Settle,
+    /// Set when pi has come to rest, until the sandbox has settled.
+    rested: Option<Settle>,
+    logged: usize,
+}
+
+/// Runs the session on a thread of its own, so that a flood from inside holds up nothing else. The
+/// task returns when nothing of the session is left; [`Turn::Ended`] shows from then on. Call it
+/// inside the runtime that the proxy lives on, and end the session before that runtime goes: a
+/// runtime that is dropped waits for the end.
+pub fn open(mut started: Started) -> (Handle, JoinHandle<Ended>) {
+    let (commands_in, commands) = mpsc::channel(8);
+    let (records_in, records) = mpsc::channel(WAITING_READS);
+    let (to_harness, writes) = mpsc::channel(WAITING_WRITES);
+    let (session, seen) = watch::channel(Session::default());
+    let (stderr_in, said) = oneshot::channel();
+    if let Some(stdout) = started.stdout.take() {
+        thread::spawn(move || read_records(stdout, &records_in));
+    }
+    if let Some(stdin) = started.stdin.take() {
+        thread::spawn(move || write_lines(stdin, writes));
+    }
+    if let Some(stderr) = started.stderr.take() {
+        // Nobody waits for it when the session was ended from outside.
+        thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
+    }
+    let mut running = Loop {
+        session,
+        commands,
+        records,
+        to_harness,
+        aborted: Settle::New,
+        rested: None,
+        logged: 0,
+    };
+    for not_removed in &started.not_removed {
+        running.explain(not_removed.to_string());
+    }
+    let handle = Handle {
+        commands: commands_in,
+        session: seen,
+    };
+    let runtime = tokio::runtime::Handle::current();
+    let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
+    (handle, ended)
+}
+
+impl Loop {
+    async fn run(mut self, started: Started, said: oneshot::Receiver<String>) -> Ended {
+        let reason = tokio::select! {
+            biased;
+            () = started.way_out_lost() => Reason::WayOutLost,
+            reason = self.until_over(&started) => reason,
+        };
+
+        // The one end of a session. It blocks for as long as the killing takes.
+        self.records.close();
+        let ending = spawn_blocking(move || started.end());
+        let ended = ending.await;
+        let (ended, not_removed) = ended.unwrap_or((Ended::SurvivorsPossible, None));
+        match reason {
+            Reason::Asked => {}
+            Reason::HarnessGone => {
+                // Whoever wrote to it is dead. A survivor could hold it open for ever.
+                let said = timeout(Duration::from_secs(1), said).await;
+                let said = said.ok().and_then(Result::ok).unwrap_or_default();
+                self.explain("pi ended by itself.".to_owned());
+                if !said.is_empty() {
+                    drop(self.step(Event::HarnessStderr(said)));
+                }
+            }
+            Reason::IgnoredAbort => {
+                self.explain("pi did not stop in time, so PieCrust ended the session.".to_owned());
+            }
+            Reason::DoesNotRead => {
+                self.explain("pi took no more input, so PieCrust ended the session.".to_owned());
+            }
+            Reason::Unwatched => {
+                self.explain(
+                    "What watches the sandbox did not answer, so PieCrust ended the session."
+                        .to_owned(),
+                );
+            }
+            Reason::WayOutLost => {
+                self.explain(
+                    "PieCrust could take no more connections from the sandbox, so it ended the \
+                     session."
+                        .to_owned(),
+                );
+            }
+        }
+        if ended == Ended::SurvivorsPossible {
+            self.explain(
+                "Something may still run inside the sandbox. It can reach the workspace and the \
+                 loopback ports of the policy, and has lost the way out."
+                    .to_owned(),
+            );
+        }
+        if let Some(not_removed) = not_removed {
+            self.explain(not_removed.to_string());
+        }
+        // Nobody is left to tell what follows from it.
+        drop(self.step(Event::HarnessExited));
+        // Prompts that were on their way go back to who wrote them.
+        self.commands.close();
+        while let Some(command) = self.commands.recv().await {
+            if let Command::Submit(text, answer) = command {
+                drop(answer.send(Err(text)));
+            }
+        }
+        ended
+    }
+
+    /// Leaves a line of PieCrust's own in the transcript.
+    fn explain(&mut self, text: String) {
+        drop(self.step(Event::Announced(text)));
+    }
+
+    async fn until_over(&mut self, started: &Started) -> Reason {
+        // Set when the session begins to stop, and never moved while it does.
+        let mut deadline = None;
+        loop {
+            deadline = match self.session.borrow().turn() {
+                Turn::Stopping => deadline.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
+                Turn::Idle | Turn::Waiting | Turn::Running | Turn::Ended => None,
+            };
+            // `timeout_at` looks at the clock only now and then while pi keeps the queue full.
+            if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+                return Reason::IgnoredAbort;
+            }
+            let next = async {
+                tokio::select! {
+                    // People first, so that no flood from inside delays them.
+                    biased;
+                    command = self.commands.recv() => Ok(command),
+                    records = self.records.recv() => Err(records),
+                }
+            };
+            let next = match deadline {
+                Some(deadline) => match timeout_at(deadline, next).await {
+                    Ok(next) => next,
+                    Err(_) => return Reason::IgnoredAbort,
+                },
+                None => next.await,
+            };
+            let told = match next {
+                Ok(None | Some(Command::End)) => return Reason::Asked,
+                Err(None) => return Reason::HarnessGone,
+                Ok(Some(Command::Abort)) => {
+                    match self.session.borrow().turn() {
+                        Turn::Idle => self.aborted = Settle::All,
+                        Turn::Waiting | Turn::Running => self.aborted = Settle::New,
+                        Turn::Stopping | Turn::Ended => {}
+                    }
+                    self.step(Event::Abort)
+                }
+                Ok(Some(Command::Submit(text, answer))) => {
+                    let takes =
+                        !matches!(self.session.borrow().turn(), Turn::Stopping | Turn::Ended);
+                    let (told, answered) = if takes {
+                        (self.step(Event::Submit(text)), Ok(()))
+                    } else {
+                        (Vec::new(), Err(text))
+                    };
+                    drop(answer.send(answered));
+                    told
+                }
+                Err(Some(records)) => self.take(records),
+            };
+            if !told.is_empty() && self.to_harness.try_send(told).is_err() {
+                return Reason::DoesNotRead;
+            }
+            // Before the next command is taken, so that nothing of a run that was asked for is hit.
+            if let Some(ends) = self.rested.take()
+                && started.settle(ends).await.is_err()
+            {
+                return Reason::Unwatched;
+            }
+        }
+    }
+
+    /// Changes the state by one event. Returns the bytes that pi must be told.
+    fn step(&mut self, event: Event) -> Vec<u8> {
+        self.take(Records {
+            decoded: vec![Ok(event)],
+            large: false,
+        })
+    }
+
+    /// The one place where the state changes.
+    fn take(&mut self, records: Records) -> Vec<u8> {
+        let mut told = Vec::new();
+        let (logged, aborted, rested) = (&mut self.logged, self.aborted, &mut self.rested);
+        let change = |session: &mut Session| {
+            for record in records.decoded {
+                match record {
+                    Ok(event) => {
+                        let before = session.turn();
+                        for effect in step(session, event) {
+                            told.extend(encode(&effect));
+                        }
+                        // Here, because the next record may say that pi runs again.
+                        if before != Turn::Idle && session.turn() == Turn::Idle {
+                            let ends = if before == Turn::Stopping {
+                                aborted
+                            } else {
+                                Settle::Nothing
+                            };
+                            *rested = (*rested).max(Some(ends));
+                        }
+                    }
+                    Err(rejected) => log(logged, &rejected),
+                }
+            }
+        };
+        if records.large {
+            // Aside, because whoever looks at the session waits while it is changed in place.
+            let mut session = self.session.borrow().clone();
+            change(&mut session);
+            drop(self.session.send_replace(session));
+        } else {
+            self.session.send_modify(change);
+        }
+        told
+    }
+}
+
+/// Tells the log about a record that was skipped. Its text is safe to show: `Rejected` holds
+/// nothing of the record but a short name, and writes that with escapes.
+fn log(logged: &mut usize, rejected: &Rejected) {
+    *logged += 1;
+    let end = match *logged {
+        ..LOGGED => "",
+        LOGGED => ". No more of these are logged",
+        _ => return,
+    };
+    // A log that cannot be written must not stop the session.
+    drop(writeln!(io::stderr(), "skipped {rejected}{end}"));
+}
+
+/// Reads until the pipe ends or the session does.
+fn read_records(mut stdout: ChildStdout, records: &mpsc::Sender<Records>) {
+    let mut decoder = Decoder::default();
+    let mut buffer = vec![0; READ];
+    let mut taken = 0_usize;
+    while let Some(read) = read_some(&mut stdout, &mut buffer) {
+        taken = taken.saturating_add(read.len());
+        let decoded = decoder.feed(read);
+        if decoded.is_empty() {
+            continue;
+        }
+        let large = std::mem::take(&mut taken) > READ;
+        if records.blocking_send(Records { decoded, large }).is_err() {
+            return;
+        }
+    }
+}
+
+/// What the pipe has. `None` at its end, and when it is broken.
+fn read_some<'a>(pipe: &mut impl Read, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+    loop {
+        match pipe.read(buffer) {
+            Ok(0) => return None,
+            Ok(read) => return buffer.get(..read),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Writes until the session ends or pi closes its stdin. The loop notices the latter when the
+/// queue is gone.
+fn write_lines(mut stdin: ChildStdin, mut writes: mpsc::Receiver<Vec<u8>>) {
+    while let Some(lines) = writes.blocking_recv() {
+        if stdin.write_all(&lines).is_err() {
+            return;
+        }
+    }
+}
+
+/// Reads stderr to its end and returns the last of it.
+fn last_words(mut stderr: ChildStderr) -> String {
+    let mut buffer = vec![0; SHOWN_STDERR];
+    let mut last = Vec::new();
+    while let Some(read) = read_some(&mut stderr, &mut buffer) {
+        last.extend_from_slice(read);
+        last.drain(..last.len().saturating_sub(SHOWN_STDERR));
+    }
+    String::from_utf8_lossy(&last).into_owned()
+}

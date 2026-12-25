@@ -1,0 +1,416 @@
+//! Turn state and how each event changes the transcript.
+
+use std::collections::BTreeMap;
+
+use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcript};
+
+/// Blocks or tool calls that may be open at once. More are left out.
+const MAX_OPEN: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    // From a person.
+    /// Send a prompt. During a run it waits for the end of that run. While the session is
+    /// [`Turn::Stopping`] or [`Turn::Ended`] it does nothing, so check first and keep the input.
+    Submit(String),
+    /// Stop the run and everything queued. It counts while the session is [`Turn::Idle`] too: that
+    /// the harness rests is only what the harness says.
+    Abort,
+
+    // From the process that runs the harness.
+    HarnessExited,
+    /// PieCrust's own words to the user. Nothing that comes from inside becomes this event, and
+    /// nothing that was said inside belongs in its text.
+    Announced(String),
+    /// The end of what the harness wrote on its stderr.
+    HarnessStderr(String),
+
+    // From the harness, and so from anything inside the sandbox.
+    PromptAnswered(PromptAnswer),
+    /// The harness says that it is idle after an abort.
+    AbortConfirmed,
+    RunStarted,
+    /// Nothing more will happen without a new prompt.
+    RunSettled,
+    UserMessage(String),
+    /// The model begins a message. Its blocks are numbered from 0.
+    MessageStarted,
+    BlockStarted {
+        block: u32,
+        content: Block,
+    },
+    /// More of an answer, of a thought, or of the JSON text of a tool call.
+    BlockGrew {
+        block: u32,
+        text: String,
+    },
+    /// The block in full. It replaces what was streamed.
+    BlockFinished {
+        block: u32,
+        content: Block,
+    },
+    /// The message in full. It replaces what was streamed.
+    MessageFinished {
+        blocks: Vec<Block>,
+        end: MessageEnd,
+    },
+    ToolStarted {
+        call: String,
+        name: String,
+        input: String,
+    },
+    /// All output so far. It replaces the earlier output.
+    ToolOutput {
+        call: String,
+        output: String,
+    },
+    ToolFinished {
+        call: String,
+        output: String,
+        failed: bool,
+    },
+    /// An extension asks the user something and waits for the answer.
+    DialogOpened {
+        id: String,
+        title: String,
+    },
+    Notice(String),
+    Problem(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    Answer(String),
+    Thinking(String),
+    Tool {
+        call: String,
+        name: String,
+        input: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptAnswer {
+    Started,
+    /// It waits for the current run.
+    Queued,
+    /// An extension dealt with it. No run follows.
+    Handled,
+    Refused(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageEnd {
+    Complete,
+    /// Aborted, or the length limit.
+    Cut,
+    Failed(String),
+}
+
+/// What to tell the harness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    SendPrompt(String),
+    /// Also empties the harness's queue.
+    SendAbort,
+    DismissDialog {
+        id: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Turn {
+    #[default]
+    Idle,
+    /// A prompt was sent and no run has started.
+    Waiting,
+    Running,
+    /// Aborted, but the harness has not confirmed it. It may never do so: the session process
+    /// sets the time limit.
+    Stopping,
+    /// The harness is gone.
+    Ended,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Session {
+    turn: Turn,
+    /// Prompts sent and not answered. One of them can still start a run after an abort.
+    prompts: u32,
+    /// Aborts sent and not confirmed.
+    aborts: u32,
+    transcript: Transcript,
+    /// The blocks of the message that is being streamed.
+    blocks: BTreeMap<u32, ItemId>,
+    /// Tool calls without a result.
+    tools: BTreeMap<String, ItemId>,
+}
+
+impl Session {
+    pub fn turn(&self) -> Turn {
+        self.turn
+    }
+
+    pub fn transcript(&self) -> &Transcript {
+        &self.transcript
+    }
+}
+
+pub fn step(session: &mut Session, event: Event) -> Vec<Effect> {
+    match event {
+        Event::Submit(text) => return session.submit(text),
+        Event::Abort => return session.abort(),
+        Event::HarnessExited => {
+            session.turn = Turn::Ended;
+            session.cut_open_items();
+        }
+        Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
+        Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
+        Event::PromptAnswered(answer) => return session.prompt_answered(answer),
+        Event::AbortConfirmed => {
+            session.aborts = session.aborts.saturating_sub(1);
+            session.come_to_rest();
+        }
+        Event::RunStarted => match session.turn {
+            Turn::Idle | Turn::Waiting => session.turn = Turn::Running,
+            Turn::Running | Turn::Stopping | Turn::Ended => {}
+        },
+        Event::RunSettled => {
+            session.cut_open_items();
+            if session.turn == Turn::Running {
+                session.turn = Turn::Waiting;
+            }
+            session.come_to_rest();
+        }
+        Event::UserMessage(text) => session.say(Item::User(Text::new(&text))),
+        Event::MessageStarted => session.cut_blocks(),
+        Event::BlockStarted { block, content } => session.open_block(block, content),
+        Event::BlockGrew { block, text } => session.edit_block(block, |item| match item {
+            Item::Answer(shown, _) | Item::Thinking(shown, _) => shown.push(&text),
+            Item::Tool(tool) => tool.input.push(&text),
+            Item::User(_)
+            | Item::Dismissed(_)
+            | Item::Notice(_)
+            | Item::Problem(_)
+            | Item::HarnessStderr(_)
+            | Item::Announcement(_) => {}
+        }),
+        Event::BlockFinished { block, content } => {
+            session.edit_block(block, |item| fill(item, content, Progress::Streaming));
+        }
+        Event::MessageFinished { blocks, end } => session.message_finished(blocks, end),
+        Event::ToolStarted { call, name, input } => session.tool_started(call, &name, &input),
+        Event::ToolOutput { call, output } => {
+            session.edit_tool(&call, |tool| tool.output = Text::new(&output));
+        }
+        Event::ToolFinished {
+            call,
+            output,
+            failed,
+        } => {
+            session.edit_tool(&call, |tool| {
+                tool.output = Text::new(&output);
+                tool.state = if failed {
+                    ToolState::Failed
+                } else {
+                    ToolState::Succeeded
+                };
+            });
+            session.tools.remove(&call);
+        }
+        // Nobody can answer before M3, and an unanswered dialog would hold the harness forever.
+        Event::DialogOpened { id, title } => {
+            session.say(Item::Dismissed(Text::new(&title)));
+            return vec![Effect::DismissDialog { id }];
+        }
+        Event::Notice(text) => session.say(Item::Notice(Text::new(&text))),
+        Event::Problem(text) => session.say(Item::Problem(Text::new(&text))),
+    }
+    Vec::new()
+}
+
+impl Session {
+    fn submit(&mut self, text: String) -> Vec<Effect> {
+        match self.turn {
+            Turn::Stopping | Turn::Ended => return Vec::new(),
+            Turn::Idle => self.turn = Turn::Waiting,
+            Turn::Waiting | Turn::Running => {}
+        }
+        self.prompts = self.prompts.saturating_add(1);
+        vec![Effect::SendPrompt(text)]
+    }
+
+    fn abort(&mut self) -> Vec<Effect> {
+        match self.turn {
+            Turn::Stopping | Turn::Ended => Vec::new(),
+            Turn::Idle | Turn::Waiting | Turn::Running => {
+                self.turn = Turn::Stopping;
+                self.send_abort()
+            }
+        }
+    }
+
+    fn send_abort(&mut self) -> Vec<Effect> {
+        self.aborts = self.aborts.saturating_add(1);
+        vec![Effect::SendAbort]
+    }
+
+    fn prompt_answered(&mut self, answer: PromptAnswer) -> Vec<Effect> {
+        self.prompts = self.prompts.saturating_sub(1);
+        match answer {
+            // The harness confirms an abort while it is still preparing an earlier prompt, and
+            // then runs that prompt. So abort again.
+            PromptAnswer::Started | PromptAnswer::Queued if self.turn == Turn::Stopping => {
+                return self.send_abort();
+            }
+            PromptAnswer::Started => {
+                if matches!(self.turn, Turn::Idle | Turn::Waiting) {
+                    self.turn = Turn::Running;
+                }
+            }
+            PromptAnswer::Queued | PromptAnswer::Handled => {}
+            PromptAnswer::Refused(reason) => self.say(Item::Problem(Text::new(&reason))),
+        }
+        self.come_to_rest();
+        Vec::new()
+    }
+
+    /// Idle, once nothing that was sent can still start or stop a run.
+    fn come_to_rest(&mut self) {
+        let rests = match self.turn {
+            Turn::Waiting => self.prompts == 0,
+            Turn::Stopping => self.prompts == 0 && self.aborts == 0,
+            Turn::Idle | Turn::Running | Turn::Ended => false,
+        };
+        if rests {
+            self.turn = Turn::Idle;
+        }
+    }
+
+    fn say(&mut self, item: Item) {
+        self.transcript.add(item);
+    }
+
+    fn open_block(&mut self, block: u32, content: Block) {
+        if self.blocks.len() >= MAX_OPEN {
+            return;
+        }
+        let id = self.add_block(content, Progress::Streaming);
+        if let Some(replaced) = self.blocks.insert(block, id) {
+            self.transcript.edit(replaced, Item::cut);
+        }
+    }
+
+    fn add_block(&mut self, content: Block, progress: Progress) -> ItemId {
+        match content {
+            Block::Answer(text) => self
+                .transcript
+                .add(Item::Answer(Text::new(&text), progress)),
+            Block::Thinking(text) => self
+                .transcript
+                .add(Item::Thinking(Text::new(&text), progress)),
+            Block::Tool { call, name, input } => {
+                self.add_tool(call, &name, &input, ToolState::Requested)
+            }
+        }
+    }
+
+    fn add_tool(&mut self, call: String, name: &str, input: &str, state: ToolState) -> ItemId {
+        let id = self.transcript.add(Item::Tool(Tool {
+            name: Text::new(name),
+            input: Text::new(input),
+            output: Text::default(),
+            state,
+        }));
+        if self.tools.len() < MAX_OPEN || self.tools.contains_key(&call) {
+            if let Some(replaced) = self.tools.insert(call, id) {
+                self.transcript.edit(replaced, Item::cut);
+            }
+        } else {
+            self.transcript.edit(id, Item::cut);
+        }
+        id
+    }
+
+    fn edit_block(&mut self, block: u32, change: impl FnOnce(&mut Item)) {
+        if let Some(id) = self.blocks.get(&block) {
+            self.transcript.edit(*id, change);
+        }
+    }
+
+    fn message_finished(&mut self, blocks: Vec<Block>, end: MessageEnd) {
+        let last = blocks.len().saturating_sub(1);
+        for (at, content) in blocks.into_iter().enumerate() {
+            let progress = if at == last && end != MessageEnd::Complete {
+                Progress::Cut
+            } else {
+                Progress::Complete
+            };
+            let block = u32::try_from(at).unwrap_or(u32::MAX);
+            if self.blocks.contains_key(&block) {
+                self.edit_block(block, |item| fill(item, content, progress));
+                self.blocks.remove(&block);
+            } else if !matches!(&content, Block::Answer(text) | Block::Thinking(text) if text.is_empty())
+            {
+                self.add_block(content, progress);
+            }
+        }
+        self.cut_blocks();
+        if let MessageEnd::Failed(reason) = end {
+            self.say(Item::Problem(Text::new(&reason)));
+        }
+    }
+
+    fn tool_started(&mut self, call: String, name: &str, input: &str) {
+        if self.tools.contains_key(&call) {
+            self.edit_tool(&call, |tool| {
+                tool.input = Text::new(input);
+                tool.state = ToolState::Running;
+            });
+        } else {
+            self.add_tool(call, name, input, ToolState::Running);
+        }
+    }
+
+    fn edit_tool(&mut self, call: &str, change: impl FnOnce(&mut Tool)) {
+        if let Some(id) = self.tools.get(call) {
+            self.transcript.edit(*id, |item| {
+                if let Item::Tool(tool) = item {
+                    change(tool);
+                }
+            });
+        }
+    }
+
+    /// The streamed blocks that the message did not finish. Tool calls still wait for a result.
+    fn cut_blocks(&mut self) {
+        for (_, id) in std::mem::take(&mut self.blocks) {
+            self.transcript.edit(id, |item| {
+                if !matches!(item, Item::Tool(_)) {
+                    item.cut();
+                }
+            });
+        }
+    }
+
+    fn cut_open_items(&mut self) {
+        self.cut_blocks();
+        for (_, id) in std::mem::take(&mut self.tools) {
+            self.transcript.edit(id, Item::cut);
+        }
+    }
+}
+
+/// Puts the full content into the item that was streamed for it.
+fn fill(item: &mut Item, content: Block, finished: Progress) {
+    match (item, content) {
+        (Item::Answer(shown, progress), Block::Answer(text))
+        | (Item::Thinking(shown, progress), Block::Thinking(text)) => {
+            *shown = Text::new(&text);
+            *progress = finished;
+        }
+        (Item::Tool(tool), Block::Tool { input, .. }) => tool.input = Text::new(&input),
+        // The content is of another kind than the block that was started. Keep what was shown.
+        (item, _) => item.cut(),
+    }
+}

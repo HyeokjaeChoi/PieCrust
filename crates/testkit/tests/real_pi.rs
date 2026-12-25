@@ -1,0 +1,339 @@
+//! CP-09 against the installed pi 1.10.0: real process, real HTTP, a scripted model.
+//!
+//! No sandbox, so pi gets an empty home, a dummy key and a proxy address where nobody listens. Only
+//! the fake model on loopback can be reached. Windows follows in M4 with its own process handling.
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "clippy exempts test functions, but not the helpers they share"
+)]
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::time::Duration;
+use std::{fs, thread};
+
+use piecrust_core::{Event, Item, Session, Turn, step};
+use piecrust_pi::{Decoder, encode};
+use piecrust_testkit::{Block, FakeAnthropic, Reply};
+
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// An extension that uses everything pi forwards from one, and writes to stdout by itself.
+const EXTENSION: &str = r#"
+import { writeSync } from "node:fs";
+export default function (pi) {
+  pi.registerCommand("ask", { description: "", handler: async (_args, ctx) => {
+    const answers = [
+      await ctx.ui.confirm("Sure?", "really"),
+      await ctx.ui.input("Name?"),
+      await ctx.ui.select("Which?", ["a", "b"]),
+    ];
+    ctx.ui.setStatus("key", "status");
+    ctx.ui.notify("answers: " + JSON.stringify(answers));
+  } });
+  pi.registerCommand("break", { description: "", handler: async () => {
+    writeSync(1, "not a record\n");
+    throw new Error("boom");
+  } });
+}
+"#;
+
+struct Pi {
+    child: Child,
+    stdin: ChildStdin,
+    output: Receiver<Vec<u8>>,
+    decoder: Decoder,
+    session: Session,
+    rejected: Vec<String>,
+}
+
+impl Pi {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test itself starts pi, with a cleared environment"
+    )]
+    fn start(name: &str, model: &FakeAnthropic) -> Self {
+        let cli = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/pi-extension/node_modules")
+            .join("@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+        assert!(
+            cli.exists(),
+            "pi is not installed. Run: corepack enable; pnpm install --frozen-lockfile --prod"
+        );
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        for dir in ["home", "tmp", "work", "agent"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let models = format!(
+            r#"{{"providers":{{"anthropic":{{"baseUrl":"{}"}}}}}}"#,
+            model.base_url()
+        );
+        fs::write(root.join("agent/models.json"), models).unwrap();
+        fs::write(
+            root.join("agent/settings.json"),
+            r#"{"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":1}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("extension.ts"), EXTENSION).unwrap();
+
+        let mut child = Command::new("node")
+            .arg(cli)
+            .args([
+                "--mode",
+                "rpc",
+                "--offline",
+                "--no-approve",
+                "--no-extensions",
+            ])
+            .args(["--provider", "anthropic", "--model", "claude-sonnet-4-6"])
+            .args(["--thinking", "low"])
+            .arg("--extension")
+            .arg(root.join("extension.ts"))
+            .arg("--agent-dir")
+            .arg(root.join("agent"))
+            .arg("--session-dir")
+            .arg(root.join("sessions"))
+            .current_dir(root.join("work"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", root.join("home"))
+            .env("TMPDIR", root.join("tmp"))
+            .env("PI_OFFLINE", "1")
+            .env("ANTHROPIC_API_KEY", "dummy")
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("Node 22.19 or newer must be on PATH");
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (sender, output) = sync_channel(64);
+        thread::spawn(move || {
+            let mut buffer = vec![0; 8192];
+            while let Ok(count @ 1..) = stdout.read(&mut buffer) {
+                if sender.send(buffer[..count].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            output,
+            decoder: Decoder::default(),
+            session: Session::default(),
+            rejected: Vec::new(),
+        }
+    }
+
+    /// What the session process will do: apply the event and send what follows from it.
+    fn apply(&mut self, event: Event) {
+        for effect in step(&mut self.session, event) {
+            self.stdin.write_all(&encode(&effect)).unwrap();
+        }
+    }
+
+    fn submit(&mut self, text: &str) {
+        self.apply(Event::Submit(text.into()));
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Session) -> bool) {
+        while !done(&self.session) {
+            let Ok(bytes) = self.output.recv_timeout(PATIENCE) else {
+                panic!("{what} never came: {:#?}", self.session);
+            };
+            for record in self.decoder.feed(&bytes) {
+                match record {
+                    Ok(event) => self.apply(event),
+                    Err(rejected) => self.rejected.push(rejected.to_string()),
+                }
+            }
+        }
+    }
+
+    fn until_idle(&mut self) {
+        self.until("idle", |session| session.turn() == Turn::Idle);
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let line = |item: &Item| match item {
+            Item::User(text) => format!("> {}", text.as_str()),
+            Item::Answer(text, progress) => format!("{progress:?}: {}", text.as_str()),
+            Item::Thinking(text, progress) => format!("{progress:?} thought: {}", text.as_str()),
+            Item::Tool(tool) => format!(
+                "{} {} {:?}: {}",
+                tool.name.as_str(),
+                tool.input.as_str(),
+                tool.state,
+                tool.output.as_str()
+            ),
+            Item::Dismissed(text) => format!("dismissed: {}", text.as_str()),
+            Item::Notice(text) => format!("notice: {}", text.as_str()),
+            Item::Problem(text) => format!("problem: {}", text.as_str()),
+            Item::HarnessStderr(text) => format!("stderr: {}", text.as_str()),
+            Item::Announcement(text) => format!("announcement: {}", text.as_str()),
+        };
+        self.session
+            .transcript()
+            .iter()
+            .map(|(_, item)| line(item))
+            .collect()
+    }
+}
+
+impl Drop for Pi {
+    fn drop(&mut self) {
+        // Already gone is fine.
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
+#[test]
+fn cp09_real_pi_says_something_we_do_not_understand() {
+    let model = FakeAnthropic::start([
+        Reply::Message(vec![
+            Block::Thinking("let me see"),
+            Block::Text("I will look. "),
+            Block::tool("bash", r#"{"command":"printf 'a\nb'"}"#),
+        ]),
+        Reply::Message(vec![Block::Text("It says a and b.")]),
+        // pi tries once more by itself.
+        Reply::Error(529, "overloaded_error"),
+        Reply::Message(vec![Block::Text("Back again.")]),
+    ])
+    .unwrap();
+    let mut pi = Pi::start("conversation", &model);
+    pi.submit("look");
+    pi.until_idle();
+    assert_eq!(
+        pi.lines(),
+        [
+            "> look",
+            "Complete thought: let me see",
+            "Complete: I will look. ",
+            "bash {\"command\":\"printf 'a\\nb'\"} Succeeded: a\nb",
+            "Complete: It says a and b.",
+        ]
+    );
+    pi.submit("again");
+    pi.until_idle();
+    let lines = pi.lines();
+    assert_eq!(lines[5], "> again");
+    assert!(
+        lines[6].starts_with("problem: ") && lines[6].contains("overloaded_error"),
+        "{lines:?}"
+    );
+    assert_eq!(lines[7..], ["Complete: Back again."]);
+    assert_eq!(pi.rejected, [""; 0]);
+
+    assert_eq!(model.unused(), 0);
+    let requests = model.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.header("x-api-key") == Some("dummy"))
+    );
+    // The result went back to the model.
+    assert!(
+        requests[1].body["messages"]
+            .to_string()
+            .contains("tool_result")
+    );
+}
+
+#[test]
+fn cp09_real_pi_works_on_after_an_abort() {
+    let model = FakeAnthropic::start([
+        Reply::Hang(vec![Block::Text("half an ")]),
+        Reply::Message(vec![Block::Text("next")]),
+    ])
+    .unwrap();
+    let mut pi = Pi::start("abort", &model);
+    pi.submit("hang");
+    pi.until("the first words", |session| {
+        session
+            .transcript()
+            .iter()
+            .any(|(_, item)| matches!(item, Item::Answer(text, _) if text.as_str() == "half an "))
+    });
+    // Queued, so the abort must take it away as well.
+    pi.submit("queued");
+    pi.apply(Event::Abort);
+    pi.until_idle();
+    assert!(model.client_left(), "pi kept the request open");
+    assert_eq!(pi.lines(), ["> hang", "Cut: half an "]);
+
+    // It also confirms an abort when nothing runs.
+    pi.apply(Event::Abort);
+    pi.until_idle();
+    pi.submit("go on");
+    pi.until_idle();
+    assert_eq!(pi.lines()[2..], ["> go on", "Complete: next"]);
+    assert_eq!(pi.rejected, [""; 0]);
+    assert_eq!(model.requests().len(), 2);
+}
+
+#[test]
+fn cp09_real_pi_starts_a_prompt_that_was_aborted_before() {
+    // pi may or may not get as far as asking the model.
+    let model = FakeAnthropic::start([Reply::Hang(vec![])]).unwrap();
+    let mut pi = Pi::start("early-abort", &model);
+    pi.submit("never mind");
+    pi.apply(Event::Abort);
+    pi.until_idle();
+    assert!(
+        pi.session
+            .transcript()
+            .iter()
+            .all(|(_, item)| !item.is_open())
+    );
+    // Nothing is left running: the next prompt is answered at once instead of being queued.
+    pi.submit("/ask");
+    pi.until_idle();
+    assert!(
+        pi.lines().iter().any(|line| line.starts_with("notice: ")),
+        "{:?}",
+        pi.lines()
+    );
+    assert_eq!(pi.rejected, [""; 0]);
+}
+
+#[test]
+fn cp09_real_pi_waits_for_an_answer_from_nobody() {
+    let model = FakeAnthropic::start([]).unwrap();
+    let mut pi = Pi::start("extension", &model);
+    pi.submit("/ask");
+    pi.until_idle();
+    assert_eq!(
+        pi.lines(),
+        [
+            "dismissed: Sure?",
+            "dismissed: Name?",
+            "dismissed: Which?",
+            "notice: answers: [false,null,null]",
+        ]
+    );
+    assert_eq!(pi.rejected, [""; 0]);
+
+    // A line of an extension's own is refused, and what pi says after it still arrives.
+    pi.submit("/break");
+    pi.until_idle();
+    let lines = pi.lines();
+    assert!(
+        lines[4].starts_with("problem: ") && lines[4].ends_with(": boom"),
+        "{lines:?}"
+    );
+    assert_eq!(pi.rejected, ["a line that is not a JSON object"]);
+    assert!(model.requests().is_empty());
+}
