@@ -30,7 +30,7 @@ impl Approval {
 /// How far an action reaches, as the ground and the ink of its card. The words say it too.
 fn colors(what: &What, k: &Kit) -> (Color, Color) {
     match what {
-        What::Push { .. } => (k.bg.warning_weak, k.fg.warning),
+        What::Push { .. } | What::McpCall { .. } => (k.bg.warning_weak, k.fg.warning),
         What::Host { .. } => (k.bg.informative_weak, k.fg.informative),
         What::Command { .. } => (k.bg.critical_weak, k.fg.critical),
     }
@@ -68,11 +68,11 @@ pub(crate) fn band<S: 'static>(
     )
 }
 
-/// `height` is that of the window.
+/// `size` is that of the window.
 pub(crate) fn view<S: 'static>(
     approval: &Approval,
     workspace: &str,
-    height: f32,
+    (width, height): (f32, f32),
     k: &Kit,
     port: Port<S, Approval>,
     layers: &mut Vec<El>,
@@ -107,9 +107,10 @@ pub(crate) fn view<S: 'static>(
         (!lines.is_empty())
             .then(|| boxed(k, col().gap(S2).children(lines.iter().map(line))).fill(ground))
     };
+    let narrow = width < theme::APPROVAL + 2.0 * theme::APPROVAL_MARGIN;
     let fields = col()
         .gap(S2)
-        .children(card.fields.iter().map(|one| field(one, k)));
+        .children(card.fields.iter().map(|one| field(one, narrow, k)));
 
     let head = row()
         .w_full()
@@ -226,12 +227,12 @@ pub(crate) fn view<S: 'static>(
     }
 }
 
-fn field(field: &Field, k: &Kit) -> El {
-    row()
+/// In a narrow window the name stands above, so that a value has the same room for its columns.
+fn field(field: &Field, narrow: bool, k: &Kit) -> El {
+    if narrow { col() } else { row().gap(S3) }
         .role("group")
         .label(field.name.clone())
         .w_full()
-        .gap(S3)
         .child(paragraph(field.name.clone(), theme::NOTE, k.fg.muted).w(theme::FIELD))
         .child(
             col()
@@ -246,6 +247,10 @@ fn field(field: &Field, k: &Kit) -> El {
 fn line(line: &Line, k: &Kit) -> El {
     let parts = line.parts.iter().map(|part| match part {
         Part::Value(text) => paragraph(text.as_str(), theme::APPROVAL_VALUE, k.fg.neutral),
+        // The space in front of a line needs no ground.
+        Part::Ours(text) if text.trim().is_empty() => {
+            tag(text.as_str(), theme::APPROVAL_VALUE, k.fg.muted)
+        }
         Part::Ours(text) => tag(text.as_str(), theme::APPROVAL_VALUE, k.fg.muted)
             .radius(k.radius.xs)
             .fill(k.bg.neutral_weak.pressed),

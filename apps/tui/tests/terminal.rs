@@ -221,16 +221,19 @@ fn cp13_waiting_approval_is_not_announced_or_its_title_says_what_it_is() {
     shell.until_shows("/opt/example-docker/2.4.1/bin/docker");
     shell.write("\u{1b}[6~\u{1b}[6~");
     refuse(&mut shell, "한 번만 실행합니다");
+    shell.until_shows("create_issue");
+    shell.write("\u{1b}[6~\u{1b}[6~\u{1b}[6~");
+    refuse(&mut shell, "한 번만 보냅니다");
     shell.until("no question", |screen| {
         let text = screen.contents();
-        text.matches("지어낸 결과: Refused").count() == 3 && !text.contains("PieCrust 승인")
+        text.matches("지어낸 결과: Refused").count() == 4 && !text.contains("PieCrust 승인")
     });
     shell.write("\u{4}");
     let (status, raw) = shell.ended();
     assert_eq!(status, "0");
     let raw = String::from_utf8(raw).unwrap();
     let count = |text: &str| raw.matches(text).count();
-    assert_eq!(count("\u{1b}]0;승인 대기 - PieCrust\u{7}\u{7}"), 3);
+    assert_eq!(count("\u{1b}]0;승인 대기 - PieCrust\u{7}\u{7}"), 4);
     // The title of before comes back.
     assert_eq!((count("\u{1b}[22;2t"), count("\u{1b}[23;2t")), (1, 1));
 }

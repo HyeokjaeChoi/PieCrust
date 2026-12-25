@@ -372,7 +372,16 @@ pub(super) mod planned {
         },
         todo::PANEL,
         guidance::PANEL,
-        mcp::PANEL,
+        Panel {
+            sign: Some(|_| {
+                let lost = sign(None, "연결 끊김 1");
+                Some(Sign {
+                    urgent: true,
+                    ..lost
+                })
+            }),
+            ..mcp::PANEL
+        },
         browser::PANEL,
         cost::PANEL,
         environment::PANEL,

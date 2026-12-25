@@ -283,6 +283,7 @@ impl Run {
             What::Push { .. } => "push",
             What::Host(_) => "host",
             What::Command { .. } => "command",
+            What::McpCall { .. } => "mcp",
         };
         let what = clean(&question.what.to_string());
         self.report

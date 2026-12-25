@@ -45,6 +45,9 @@ pub struct Remote {
     pub token: Token,
     pub state: State,
     pub tools: Vec<Tool>,
+    /// Names that the user has allowed and the server does not offer: a typing error, or a tool
+    /// that is gone.
+    pub missing: Vec<Text>,
     /// Tools that the server offers and the session does not.
     pub left_out: u64,
 }

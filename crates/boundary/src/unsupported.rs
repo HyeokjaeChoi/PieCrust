@@ -18,7 +18,7 @@ use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use tokio::sync::mpsc;
 
-use crate::approvals::Approvals;
+use crate::approvals::{Approvals, Unasked};
 use crate::{
     Brought, Costs, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit,
 };
@@ -140,6 +140,7 @@ pub struct Started {
     pub stderr: Option<ChildStderr>,
     pub approvals: Approvals,
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    pub unasked: mpsc::Receiver<Unasked>,
     pub costs: Option<Costs>,
     pub uses_lfs: bool,
     pub no_memory: Option<String>,
@@ -163,6 +164,14 @@ pub fn llm_key(_kept: &std::path::Path) -> Result<SecretString, Refusal> {
 
 /// Refuses: this system has no sandbox yet, so nothing needs the token.
 pub fn git_token(_kept: &std::path::Path) -> Result<Option<SecretString>, String> {
+    Err(unsupported().to_string())
+}
+
+/// Refuses: this system has no sandbox yet, so nothing needs the token.
+pub fn mcp_token(
+    _kept: &std::path::Path,
+    _address: &piecrust_policy::mcp::Address,
+) -> Result<Option<SecretString>, String> {
     Err(unsupported().to_string())
 }
 

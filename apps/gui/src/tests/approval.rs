@@ -10,7 +10,7 @@ use crate::shared::kit::theme::{S2, S5};
 const REFUSE: &str = "거부";
 const WHOLE: &str = "내리기";
 
-fn questions() -> [Question; 3] {
+fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
 }
 
@@ -27,6 +27,7 @@ fn question_yes(question: &Question) -> &'static str {
         What::Push { .. } => "push 보내기",
         What::Host { .. } => "이 세션 동안 허용",
         What::Command { .. } => "밖에서 한 번 실행",
+        What::McpCall { .. } => "한 번 보내기",
     }
 }
 
@@ -117,9 +118,101 @@ fn cp11_gui_approval_leaves_out_something_that_was_asked_for() {
     }
 }
 
+/// The arguments are on the card to the last sign, each piece where it belongs. What is ours is a
+/// text of its own.
+#[test]
+fn cp11_ui_hides_a_field_of_an_mcp_call() {
+    let [.., call] = questions();
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.asks(&call);
+        let texts = ui.texts();
+        let from = texts.iter().rposition(|text| text == "인수").unwrap() + 1;
+        let to = texts.iter().position(|text| *text == call.warnings[0]);
+        let shown = texts[from..to.unwrap()].iter();
+        let of_the_value = shown.filter(|text| !["", "↳"].contains(&text.trim()));
+        let value: String = of_the_value.map(String::as_str).collect();
+        assert_eq!(value, fixtures::MCP_ARGUMENTS, "{texts:#?}");
+    }
+}
+
+/// The window wraps a line without a sign that it goes on. What comes next would begin where a
+/// member begins.
+#[test]
+fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
+    let long = |sign: &str| format!(r#"{{"cmd":"x","note":"{}","dry":true}}"#, sign.repeat(400));
+    // It breaks at the hyphen, and then looks like `"dry_run":true,`.
+    let forged = "\u{2010}\u{2ba}\u{1d68d}\u{1d69b}\u{1d6a2}\u{2cd}\u{1d69b}\u{1d69e}\u{1d697}\u{2ba}\
+                  \u{a789}\u{1d69d}\u{1d69b}\u{1d69e}\u{1d68e}\u{fe50}";
+    let number = "-1.2345678901234567e-300";
+    let mut all = [
+        "a",
+        "я",
+        "α",
+        "ก",
+        "ا",
+        "ａ",
+        "가",
+        "あ",
+        "e\u{301}",
+        "\u{301}",
+        // The widest of all, and marks that do not go into the cell of the letter before them.
+        "\u{fdfd}",
+        "a\u{1063}\u{1063}\u{1063}\u{1063}",
+        "a\u{11d8}\u{11d8}\u{11d8}\u{11d8}",
+    ]
+    .map(long)
+    .to_vec();
+    let forged = format!("{}{forged}", "я".repeat(38));
+    all.push(format!(
+        r#"{{"cmd":"x","note":"{forged}","dry_run":false}}"#
+    ));
+    // Letters that are nearly five columns wide, and behind them a place to break.
+    for count in 1..=7 {
+        let wide = "\u{102a}".repeat(count);
+        all.push(format!(
+            "{{\"cmd\":\"x\",\"note\":\"{wide} \u{2ba}dry_run\u{2ba}\u{a789}true\u{fe50}\",\"dry_run\":false}}"
+        ));
+    }
+    all.push(format!(r#"{{"{}":{number},"dry":true}}"#, "k".repeat(36)));
+    let below = r#"{"a":"#.repeat(8);
+    let deep = format!(r#"{below}{{"{}":{number}}}"#, "k".repeat(22));
+    all.push(deep + &"}".repeat(8));
+    let mut wrapped = Vec::new();
+    for arguments in all {
+        for size in [USUAL, SMALL] {
+            let [.., mut call] = questions();
+            if let What::McpCall { arguments: all, .. } = &mut call.what {
+                all.clone_from(&arguments);
+            }
+            let mut ui = Ui::new(size);
+            ui.asks(&call);
+            let elements = ui.window.elements().into_iter();
+            let elements = elements.filter(|element| !element.exiting);
+            let mut texts = elements.filter_map(|element| Some((element.text?, element.rect[3])));
+            assert!(texts.any(|(text, _)| text == "인수"));
+            let mut rows = texts.take_while(|(text, _)| *text != call.warnings[0]);
+            let (first, height) = rows.next().unwrap();
+            assert_eq!(first, "{");
+            let mut value = first;
+            for (text, of_this) in rows {
+                // A sign of another font makes its row a point higher. A second row is as high again.
+                if of_this > 1.5 * height {
+                    wrapped.push(format!("{size:?}: {text}"));
+                }
+                if !["", "↳"].contains(&text.trim()) {
+                    value += &text;
+                }
+            }
+            assert_eq!(value, arguments);
+        }
+    }
+    assert!(wrapped.is_empty(), "{wrapped:#?}");
+}
+
 #[test]
 fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
-    let [push, host, command] = questions();
+    let [push, host, command, _] = questions();
     let mut ui = Ui::new(USUAL);
     let asked = Update::Approval(Approval::Asked(push.clone()));
     ui.updates.try_send(Some(asked)).unwrap();
@@ -169,7 +262,7 @@ fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
 
 #[test]
 fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
-    let [_, _, command] = questions();
+    let [_, _, command, _] = questions();
     let mut ui = Ui::new(SMALL);
     ui.asks(&command);
     ui.seconds(5);
@@ -185,7 +278,7 @@ fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
 
 #[test]
 fn cp13_gui_enter_or_a_shortcut_approves() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let mut ui = Ui::new(USUAL);
     ui.asks(&push);
     ui.seconds(3);
@@ -209,7 +302,7 @@ fn cp13_gui_enter_or_a_shortcut_approves() {
 
 #[test]
 fn cp13_gui_question_takes_the_keyboard_from_somebody_who_writes() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::new(USUAL);
     // The first syllable is not finished.
     ui.window.ime(Ime::Preedit("쓰".into(), None, Vec::new()));
@@ -240,7 +333,7 @@ fn cp13_gui_question_takes_the_keyboard_from_somebody_who_writes() {
 
 #[test]
 fn cp13_gui_window_that_was_behind_counts_the_time() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::new(USUAL);
     ui.window.window_focus(true);
     ui.asks(&push);
@@ -259,7 +352,7 @@ fn cp13_gui_window_that_was_behind_counts_the_time() {
 
 #[test]
 fn cp13_gui_question_that_no_display_showed_can_be_approved() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::new(USUAL);
     let asked = Update::Approval(Approval::Asked(push.clone()));
     ui.updates.try_send(Some(asked)).unwrap();
@@ -278,7 +371,7 @@ fn cp13_gui_question_that_no_display_showed_can_be_approved() {
 
 #[test]
 fn cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question() {
-    let [push, _, _] = questions();
+    let [push, ..] = questions();
     let mut ui = Ui::after(USUAL, fixtures::prompt("일"));
     ui.asks(&push);
     ui.quickly("거부하고 작업 중단");
@@ -291,7 +384,7 @@ fn cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question() {
 
 #[test]
 fn cp11_gui_press_for_the_session_that_is_left_answers_its_question() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let mut ui = Ui::new(USUAL);
     ui.update(Update::Sessions(sessions()));
     ui.asks(&push);
@@ -341,7 +434,7 @@ fn cp11_gui_press_for_the_session_that_is_left_answers_its_question() {
 
 #[test]
 fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let gone = [
         Update::Approval(Approval::Approved(push.id.clone())),
         Update::Approval(Approval::Ended {
@@ -432,7 +525,7 @@ fn cp13_gui_answer_moves_under_the_pointer() {
 /// two questions over one another are none.
 #[test]
 fn cp12_gui_approval_moves_under_the_pointer() {
-    let [push, host, command] = questions();
+    let [push, host, command, _] = questions();
     let asked = |question: &Question| Update::Approval(Approval::Asked(question.clone()));
     let mut wrong = Vec::new();
     for size in [USUAL, SMALL] {
