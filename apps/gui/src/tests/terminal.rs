@@ -466,16 +466,21 @@ fn cp12_gui_terminal_ends_a_shell_unasked() {
     );
 
     // The upper end of the button is not that of the edge which resizes the sheet.
-    let button = ui.window.elements().into_iter().find(|element| {
-        element.role == "button" && element.accessible_name.as_deref() == Some("끝내기")
-    });
-    let [x, y, width, _] = button.unwrap().rect;
-    let (x, y) = (x + width / 2.0, y + 2.5);
-    ui.window.pointer_move(x, y);
-    ui.window.pointer_down(x, y);
-    ui.window.pointer_up(x, y);
-    ui.settle();
-    assert!(ui.shows(ASKS));
+    let press_end = |ui: &mut Ui, down: f32| {
+        let [x, y, width, _] = named(ui, "button", "끝내기").rect;
+        let (x, y) = (x + width / 2.0, y + down);
+        ui.window.pointer_move(x, y);
+        ui.window.pointer_down(x, y);
+        ui.window.pointer_up(x, y);
+        ui.settle();
+        assert!(ui.shows(ASKS));
+    };
+    // Where it is narrow, the question goes below and the sentence comes under the pointer.
+    let (mut narrow, _) = running(SMALL, screen(1, &["$ "]));
+    press_end(&mut narrow, theme::BUTTON / 2.0);
+    narrow.seconds(3);
+    assert!(!narrow.window.core_mut().has_visible_help());
+    press_end(&mut ui, 2.5);
     ui.press(Key::Escape);
 
     // Enter and Esc keep the shell, and the agent goes on. The question resizes no shell.

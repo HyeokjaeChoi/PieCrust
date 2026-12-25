@@ -255,9 +255,15 @@ fn head<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
         (None, Shell::Runs) if back > 0 => Some((format!("{back}줄 위"), k.fg.muted)),
         _ => None,
     };
-    // Where it comes from, and that it is no ground for an approval, is told of the sentence.
-    let warning = paragraph(terminal::WARNING, theme::NOTE, k.fg.muted)
-        .help(Screen::SOURCE.words())
+    let warning = paragraph(terminal::WARNING, theme::NOTE, k.fg.muted);
+    // Where it comes from, and that it is no ground for an approval, is told of the sentence. In
+    // a narrow window the pointer lies on it after the press that asks, and would hide the question.
+    let warning = if page.ending {
+        warning
+    } else {
+        warning.help(Screen::SOURCE.words())
+    };
+    let warning = warning
         .w(0.0)
         .min_w(theme::SENTENCE)
         // It has what the others leave.
