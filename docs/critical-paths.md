@@ -1923,6 +1923,8 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-24 | `cp24_directory_of_a_browser_without_a_session_stays` | macos |
+| CP-24 | `cp24_directory_of_a_browser_without_a_session_stays` | linux |
 | CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | macos |
 | CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | linux |
 | CP-24 | `cp24_browser_that_the_sandbox_can_change_is_started` | macos |
@@ -1951,8 +1953,10 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_page_starts_a_program_of_the_user` | linux |
 | CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | macos |
 | CP-24 | `cp24_server_that_has_just_begun_is_not_found` | macos |
+| CP-24 | `cp24_server_that_is_slow_ends_the_browser` | macos |
 | CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | linux |
 | CP-24 | `cp24_server_that_has_just_begun_is_not_found` | linux |
+| CP-24 | `cp24_server_that_is_slow_ends_the_browser` | linux |
 | CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
 | CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |
 | CP-24 | `cp24_page_text_ends_its_own_fence` | all |

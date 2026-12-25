@@ -153,6 +153,9 @@ impl Maker {
         let Some(chrome) = chrome else {
             return Err(said("no page is open yet. Open one with browser_open"));
         };
+        if matches!(request, Request::Look { .. }) {
+            chrome.arrive().await?;
+        }
         let (page, picture) = chrome.look(picture).await?;
         // Made up after the page has said all this, so that it cannot say it.
         let mark = format!("{:016x}", RandomState::new().hash_one(0_u8));

@@ -230,6 +230,10 @@ fn serve(proxy: &Proxy, port: u16, pages: Vec<Page>, seen: &Arc<Mutex<Vec<String
             let request = head(&mut lines)?;
             seen.lock().unwrap().push(request.clone());
             let path = request.split(' ').nth(1).unwrap_or_default();
+            if path == "/slow" {
+                let (_never, nothing) = std::sync::mpsc::sync_channel::<()>(0);
+                let _it_is_time = nothing.recv_timeout(Duration::from_secs(12));
+            }
             let page = pages.iter().find(|(name, _)| *name == path);
             let none = "HTTP/1.1 404 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
             let answer = page.map_or(none, |(_, answer)| answer);
@@ -605,6 +609,13 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let (answer, ()) = tokio::join!(maker.answer(&mut world.chrome, &request), yes);
     let untrusted = "the page did not open: net::ERR_CERT_AUTHORITY_INVALID";
     assert_eq!(answer, Err(said(untrusted)));
+    // Chrome's page about it has no way on.
+    let way_on = "String(loadTimeData.getBoolean('overridable'))";
+    let look = serde_json::json!({ "expression": way_on });
+    let chrome = world.chrome.as_mut().unwrap();
+    let told = chrome.tab("Runtime.evaluate", look).await.unwrap();
+    let told = told.pointer("/result/value").and_then(|told| told.as_str());
+    assert_eq!(told, Some("false"));
     assert!(!world.dialed.lock().unwrap().is_empty());
     assert_eq!(world.github.requests().len(), 0);
 
@@ -729,6 +740,29 @@ async fn cp24_server_that_has_just_begun_is_not_found() {
     let nobody = world.open("localhost:5175/").await;
     let none = "no server runs on port 5175 of the sandbox. Servers run on 5173, 5174";
     assert_eq!(nobody, Err(said(none)));
+}
+
+/// The first page of a development server can take longer than Chrome may take for an answer.
+#[tokio::test]
+async fn cp24_server_that_is_slow_ends_the_browser() {
+    let pages = [("/", "<a id=a href=/slow>x</a>"), ("/slow", "<p>there")];
+    let mut world = World::new("slow", "", &pages).await;
+    let slow = "address: http://localhost:5173/slow\nthe server has not answered yet";
+    let text = world.show("/slow").await;
+    assert!(text.contains(slow), "{text}");
+    let text = world.look().await;
+    assert!(text.contains("\ntext \"there\"\n"), "{text}");
+
+    // Also when it is the page that wants to go there.
+    world.show("/").await;
+    let click = serde_json::json!({ "expression": "a.click()" });
+    let chrome = world.chrome.as_mut().unwrap();
+    chrome.tab("Runtime.evaluate", click).await.unwrap();
+    chrome.settle().await.unwrap();
+    let text = world.look().await;
+    assert!(text.contains("the server has not answered yet"), "{text}");
+    let text = world.look().await;
+    assert!(text.contains("\ntext \"there\"\n"), "{text}");
 }
 
 #[tokio::test]

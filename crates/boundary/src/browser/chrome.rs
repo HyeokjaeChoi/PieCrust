@@ -26,6 +26,8 @@ use super::seat::Seat;
 const OLDEST: u32 = 159;
 /// How long Chrome may take for an answer, and a page to load.
 pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+/// The first page of a development server can take a minute.
+const SLOW: &str = "the server has not answered yet";
 /// What a page does right after it has loaded is a part of it.
 const SETTLE: Duration = Duration::from_millis(300);
 /// Until WebRTC has to say that it has found no way out. It says so at once.
@@ -89,6 +91,9 @@ struct Tab {
     /// Whether it has been sent to a page yet.
     used: bool,
     loaded: bool,
+    /// It has asked a server for a page, and nothing has come yet. Until then Chrome keeps back
+    /// every order to the tab.
+    asks: bool,
     troubles: Lines,
     said: Lines,
 }
@@ -307,7 +312,11 @@ impl Chrome {
                 return Ok(message.get_mut("result").map_or(Value::Null, Value::take));
             }
         };
-        timeout(PATIENCE, answer).await.map_err(|_| Problem::Gone)?
+        match timeout(PATIENCE, answer).await {
+            Ok(answer) => answer,
+            Err(_) if tab && self.tab.asks => Err(said(SLOW)),
+            Err(_) => Err(Problem::Gone),
+        }
     }
 
     /// Waits for something else and hears Chrome meanwhile.
@@ -335,6 +344,9 @@ impl Chrome {
         self.tab.loaded = false;
         let until = Instant::now() + PATIENCE;
         let went = self.tab("Page.navigate", json!({ "url": address })).await;
+        if went == Err(said(SLOW)) {
+            return Ok(());
+        }
         let failed = text(&went?, "/errorText");
         if !failed.is_empty() {
             return Err(said(format!(
@@ -342,19 +354,28 @@ impl Chrome {
                 cut(&failed, SHORT)
             )));
         }
-        let loaded = async {
-            while !self.tab.loaded {
-                let message = self.pipe.next().await?;
-                self.hear(&message)?;
-            }
-            Ok::<_, Gone>(())
-        };
         // A page may load for ever and show something all the same.
-        if let Ok(gone) = timeout_at(until, loaded).await {
-            gone?;
+        if self.wait(until, |tab| tab.loaded).await? {
             self.settle().await?;
         }
         Ok(())
+    }
+
+    /// Whether the tab was like this before the time was over.
+    async fn wait(&mut self, until: Instant, done: fn(&Tab) -> bool) -> Result<bool, Gone> {
+        while !done(&self.tab) {
+            let Ok(message) = timeout_at(until, self.pipe.next()).await else {
+                return Ok(false);
+            };
+            self.hear(&message?)?;
+        }
+        Ok(true)
+    }
+
+    /// Waits a while for a server that has not said anything yet.
+    pub(super) async fn arrive(&mut self) -> Result<(), Gone> {
+        let until = Instant::now() + PATIENCE;
+        self.wait(until, |tab| !tab.asks).await.map(drop)
     }
 
     pub(super) async fn settle(&mut self) -> Result<(), Gone> {
@@ -374,6 +395,13 @@ impl Chrome {
         }
         let which = json!({ "targetId": self.tab.target });
         let info = self.browser("Target.getTargetInfo", which).await?;
+        if self.tab.asks {
+            let address = cut(&text(&info, "/targetInfo/url"), 2048);
+            return Ok((
+                format!("address: {address}\n{SLOW}. Look again later.\n"),
+                None,
+            ));
+        }
         let frames = self.tab("Page.getFrameTree", json!({})).await?;
         let title = text(&info, "/targetInfo/title");
         let mut page = format!(
@@ -475,8 +503,12 @@ impl Chrome {
             Some("Inspector.targetCrashed") => return Err(Gone),
             // Frames in it load and go on their own. Another place in the same page is such an end
             // too, and no load.
+            Some("Page.frameNavigated") if of("/frame/id") == self.tab.target => {
+                self.tab.asks = false;
+            }
             Some("Page.frameStoppedLoading") if of("/frameId") == self.tab.target => {
                 self.tab.loaded = true;
+                self.tab.asks = false;
             }
             Some("Runtime.bindingCalled") => {
                 let line = format!("another program, which was not started: {}", of("/payload"));
@@ -542,6 +574,7 @@ impl Chrome {
             .then(|| self.refuses(&to))
             .flatten();
         let Some(why) = refused else {
+            self.tab.asks |= whole_tab;
             let go_on = json!({ "requestId": request });
             return self
                 .pipe
