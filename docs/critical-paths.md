@@ -1847,6 +1847,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_headless_run_believes_a_pi_that_says_too_little` | linux |
 | CP-26 | `cp26_model_that_only_pi_names_counts_as_chosen` | macos |
 | CP-26 | `cp26_model_that_only_pi_names_counts_as_chosen` | linux |
+| CP-26 | `cp26_headless_run_that_waited_in_vain_does_not_name_the_limit` | macos |
+| CP-26 | `cp26_headless_run_that_waited_in_vain_does_not_name_the_limit` | linux |
 | CP-26 | `cp26_headless_run_fails_because_of_the_limit_and_does_not_say_so` | all |
 | CP-26 | `cp26_user_is_not_told_what_to_do_about_a_request_that_was_not_sent` | all |
 | CP-26 | `cp26_user_is_not_told_who_answered_or_where_to_choose` | all |
@@ -1854,6 +1856,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_limit_or_choices_are_lost_when_the_session_is_opened_again` | linux |
 | CP-26 | `cp26_answers_that_were_cut_off_are_forgotten_when_the_session_is_opened_again` | macos |
 | CP-26 | `cp26_answers_that_were_cut_off_are_forgotten_when_the_session_is_opened_again` | linux |
+| CP-26 | `cp26_power_failure_takes_back_what_was_sent_under_a_limit` | macos |
+| CP-26 | `cp26_power_failure_takes_back_what_was_sent_under_a_limit` | linux |
 | CP-26 | `cp26_new_version_changes_what_was_spent` | macos |
 | CP-26 | `cp26_new_version_changes_what_was_spent` | linux |
 | CP-26 | `cp26_damaged_record_is_taken_for_a_session_without_a_limit` | macos |
