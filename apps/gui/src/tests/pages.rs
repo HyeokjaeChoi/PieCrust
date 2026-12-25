@@ -1312,14 +1312,29 @@ fn ringed(ui: &Ui) -> Vec<String> {
         .collect()
 }
 
-/// Only the sheet of a panel moves. The conversation is laid out once, in the frame of the press.
+// One test for each way of reading, so that each ends in its time on a busy machine.
 #[test]
 fn cp12_gui_conversation_moves_while_a_panel_opens() {
+    panel_opens("at the end");
+}
+
+#[test]
+fn cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens() {
+    panel_opens("scrolled up");
+}
+
+#[test]
+fn cp12_gui_place_found_is_lost_while_a_panel_opens() {
+    panel_opens("searching");
+}
+
+/// Only the sheet of a panel moves. The conversation is laid out once, in the frame of the press.
+fn panel_opens(reading: &str) {
     let mut wrong = Vec::new();
     // In the first two a panel leaves the row below the input no room for all of its buttons, and
     // in them one panel takes the place of another with the row narrow before and after.
     for size in [(1000.0, 760.0), USUAL, WIDE] {
-        for reading in ["at the end", "scrolled up", "searching"] {
+        {
             let scrolled = reading != "at the end";
             let mut ui = Ui::after(size, fixtures::long_session(12));
             ui.events(fixtures::status());
