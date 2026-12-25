@@ -560,19 +560,19 @@ impl Ledger {
         let least = LEAST.max(ask.budget.saturating_add(1_024));
         let least = least.min(ask.max_tokens);
         // Rather without the last of the other models than not at all.
-        loop {
+        for models in (1..=hold.chain.len()).rev() {
+            hold.chain.truncate(models);
+            hold.fallbacks = models - 1;
             let needs = hold.most(least).ok_or(NotSent::Unpriced)?;
             if needs <= free {
                 break;
             }
-            if hold.fallbacks == 0 {
+            if models == 1 {
                 return Err(match needs <= left {
                     true => NotSent::Busy { needs },
                     false => NotSent::Limit { needs, left },
                 });
             }
-            hold.chain.pop();
-            hold.fallbacks -= 1;
         }
         // Half of what is free goes to the answer, so that something is left for a request beside
         // it.
