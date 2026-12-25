@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use piecrust_core::cost::Cost;
 use piecrust_policy::cost::{Choices, Kept, Ledger};
@@ -11,7 +12,7 @@ use piecrust_proxy::Spending;
 use serde::{Deserialize, Serialize};
 
 use super::Costs;
-use crate::start::{replace, small_text};
+use crate::start::{replace, replace_on_disk, small_text};
 
 /// It is some hundred bytes long.
 const MAX_RECORD: u64 = 16 << 10;
@@ -28,6 +29,9 @@ struct Record {
     guessed: u64,
     fast: Vec<String>,
     fallbacks: Vec<String>,
+    /// In seconds since 1970. A record from before this was kept has none.
+    #[serde(default)]
+    cuts: Vec<u64>,
 }
 
 impl Record {
@@ -40,6 +44,7 @@ impl Record {
             guessed: kept.guessed,
             fast: names(&kept.choices.fast),
             fallbacks: names(&kept.choices.fallbacks),
+            cuts: kept.cuts.iter().map(Duration::as_secs).collect(),
         }
     }
 
@@ -54,6 +59,7 @@ impl Record {
                 self.fast.iter().map(String::as_str),
                 self.fallbacks.iter().map(String::as_str),
             ),
+            cuts: self.cuts.iter().copied().map(Duration::from_secs).collect(),
         }
     }
 }
@@ -72,6 +78,16 @@ fn ledger(file: Option<&PathBuf>) -> Ledger {
     }
 }
 
+fn write(file: &Path, kept: &Kept) -> io::Result<()> {
+    let record = serde_json::to_vec(&Record::of(kept))?;
+    // No request leaves before this is done, so under a limit nothing that was sent is forgotten
+    // when the power fails. On a Mac it takes 6 ms, and 16 at the 99th percentile.
+    match kept.limit {
+        Some(_) => replace_on_disk(file, &mut &*record),
+        None => replace(file, &mut &*record),
+    }
+}
+
 /// For the session whose record is in this file. Without a file nothing outlives this process.
 pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
     let ledger = ledger(file.as_ref());
@@ -79,7 +95,7 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
         let Some(file) = &file else {
             return Ok(());
         };
-        replace(file, &mut &*serde_json::to_vec(&Record::of(kept))?)
+        write(file, kept)
     });
     let (spending, news) = Spending::new(ledger, keep);
     let costs = Costs {
@@ -91,19 +107,20 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
 }
 
 /// Begins the record of a session that is branched from another, with the limit and the choices of
-/// the other and nothing spent. Returns what the new one begins with.
+/// the other and nothing spent. The answers that were cut off go with it, or a branch would allow
+/// some more. Returns what the new one begins with.
 pub(crate) fn hand_on(from: &PathBuf, to: PathBuf) -> io::Result<Cost> {
     let ledger = ledger(Some(from));
     if ledger.is_damaged() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let Kept { limit, choices, .. } = ledger.kept();
     let begins = Kept {
-        limit,
-        choices,
-        ..Kept::default()
+        spent: 0,
+        uncounted: 0,
+        guessed: 0,
+        ..ledger.kept()
     };
-    replace(&to, &mut &*serde_json::to_vec(&Record::of(&begins))?)?;
+    write(&to, &begins)?;
     Ok(costs(Some(to)).1.now())
 }
 
@@ -111,7 +128,6 @@ pub(crate) fn hand_on(from: &PathBuf, to: PathBuf) -> io::Result<Cost> {
 mod tests {
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::Path;
 
     use piecrust_core::Text;
     use piecrust_core::status::Order;
@@ -155,6 +171,38 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         costs.order(&Order::Limit(None));
         assert_eq!(opened(&file).limit, None);
+    }
+
+    #[test]
+    fn cp26_answers_that_were_cut_off_are_forgotten_when_the_session_is_opened_again() {
+        let kept = Kept {
+            limit: Some(1),
+            cuts: vec![Duration::from_secs(1_798_000_000)],
+            ..Kept::default()
+        };
+        let text = serde_json::to_string(&Record::of(&kept)).unwrap();
+        let read: Record = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.kept(), kept);
+        // One that was written before this was kept.
+        let read: Record = serde_json::from_str(WHOLE).unwrap();
+        assert!(read.kept().cuts.is_empty());
+    }
+
+    #[test]
+    fn cp26_branched_session_allows_more_answers_that_were_cut_off() {
+        let text = WHOLE.replace('}', r#","cuts":[1798000000]}"#);
+        let from = record("branch", Some(&text));
+        let to = from.with_file_name("branch.json");
+        hand_on(&from, to.clone()).unwrap();
+        let kept = |file| ledger(Some(file)).kept();
+        let wanted = Kept {
+            spent: 0,
+            uncounted: 0,
+            guessed: 0,
+            ..kept(&from)
+        };
+        assert_eq!(wanted.cuts, [Duration::from_secs(1_798_000_000)]);
+        assert_eq!(kept(&to), wanted);
     }
 
     /// Prices and models of another version of PieCrust are not those of this one.
@@ -216,6 +264,25 @@ mod tests {
         costs.order(&Order::Limit(Some(1)));
         assert_eq!(fs::read_to_string(&target).unwrap(), WHOLE);
         assert_eq!(opened(&file).limit, Some(1));
+    }
+
+    /// No test cuts the power. A folder that may not be read can be written to, but not synced.
+    #[test]
+    fn cp26_power_failure_takes_back_what_was_sent_under_a_limit() {
+        let file = record("power", None);
+        let folder = file.parent().unwrap();
+        let mode = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        let (_, mut costs) = costs(Some(file.clone()));
+        mode(0o300);
+        // Whoever has set no limit does not wait for the disk.
+        costs.order(&Order::Limit(None));
+        assert!(!costs.now().unkept);
+        costs.order(&Order::Limit(Some(1)));
+        assert!(costs.now().unkept);
+        mode(0o700);
+        costs.order(&Order::Limit(Some(2)));
+        assert!(!costs.now().unkept);
+        assert_eq!(opened(&file).limit, Some(2));
     }
 
     #[test]

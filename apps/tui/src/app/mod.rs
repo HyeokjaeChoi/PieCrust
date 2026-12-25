@@ -484,8 +484,12 @@ impl App {
     pub(crate) fn tick(&mut self, now: Instant) {
         let before = self.seconds();
         self.now = now;
+        let card = self.approval.is_open();
         if let Some(over) = self.over() {
             over.tick(now);
+            if card {
+                over.covered();
+            }
         }
         self.changed |= self.page == Page::Chat && self.seconds() != before;
         if self.moves_at().is_some_and(|at| now >= at) {

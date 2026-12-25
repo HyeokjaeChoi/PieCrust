@@ -207,6 +207,7 @@ fn cost() -> Cost {
         fallbacks: vec![Text::new("n")],
         last: Some((Text::new("m"), Text::new("n"))),
         over: true,
+        busy: true,
         damaged: true,
         unkept: true,
     }

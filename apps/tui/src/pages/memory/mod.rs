@@ -262,6 +262,10 @@ impl Overlay for Page {
         self.now = now.saturating_duration_since(born);
     }
 
+    fn covered(&mut self) {
+        self.steady.away();
+    }
+
     /// Each section says it.
     fn source(&self) -> Option<Source> {
         None

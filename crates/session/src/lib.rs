@@ -112,8 +112,6 @@ const READ: usize = 64 << 10;
 const WAITING_READS: usize = 1;
 /// Writes that wait for pi. All that follows from one read is one write.
 const WAITING_WRITES: usize = 64;
-/// Models that are remembered. pi offers sixteen, and code inside can name any.
-const MOST_USED: usize = 64;
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
@@ -357,8 +355,9 @@ enum Next {
 struct Loop {
     approvals: Approvals,
     costs: Option<Costs>,
-    /// The models that pi has said it uses, since this process runs.
-    used: BTreeSet<String>,
+    /// The model that the session began with, and those that the user has chosen since. What pi
+    /// says of its model may come from code inside.
+    chosen: BTreeSet<String>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -471,7 +470,7 @@ fn begin(
     let mut running = Loop {
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
-        used: BTreeSet::new(),
+        chosen: BTreeSet::from([std::mem::take(&mut started.model)]),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         #[cfg(unix)]
@@ -734,7 +733,7 @@ impl Loop {
                     match news {
                         CostNews::Changed => self.show_costs(),
                         CostNews::Line(line) => self.explain(line),
-                        CostNews::Asked(model) if !self.used.contains(&model) => {
+                        CostNews::Asked(model) if !self.chosen.contains(&model) => {
                             self.explain(not_chosen(&model));
                         }
                         CostNews::Asked(_) => {}
@@ -833,6 +832,9 @@ impl Loop {
                     }
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
+                    }
+                    if let Order::Model(model) = &order {
+                        self.chosen.insert(model.clone());
                     }
                     let told = self.step(Event::Ordered(order.clone()));
                     if let Order::Plan(false) = order {
@@ -962,13 +964,7 @@ impl Loop {
             self.session.send_modify(change);
         }
         if let Some(served) = &mut self.served {
-            served.keep(&self.session.borrow());
-        }
-        if let Some(model) = &self.session.borrow().status().model
-            && self.used.len() < MOST_USED
-            && !self.used.contains(model.id.as_str())
-        {
-            self.used.insert(model.id.as_str().to_owned());
+            served.keep(&self.session.borrow(), &self.chosen);
         }
         let session = self.session.borrow();
         let rests = session.turn() == Turn::Idle && session.queue().waiting().next().is_none();
