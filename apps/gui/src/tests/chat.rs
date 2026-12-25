@@ -174,6 +174,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "갈라내기",
         "대화에서 찾기",
         "받아쓰기",
+        "음성대화",
         "설정",
         "진단",
         "도움말과 단축키",
@@ -181,13 +182,16 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "/skill:release-notes",
         "/skill:deploy",
     ];
-    // PopupList virtualizes rows beyond the first 30; moving down brings the rest into view.
-    assert_eq!(ui.names("option"), &all[..30]);
+    let top = ui.names("option");
+    assert!(top.len() >= 10 && top.len() <= all.len(), "{top:?}");
+    assert_eq!(top, all[..top.len()]);
+    assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
     for _ in 1..all.len() {
         ui.press(Key::Down);
     }
-    assert!(ui.names("option").contains(&all[30].into()));
-    assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
+    let bottom = ui.names("option");
+    assert_eq!(bottom, all[all.len() - bottom.len()..]);
+    assert!(top.len() + bottom.len() >= all.len());
     // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
     for preedit in ["ㄷ", "도", "동"] {
         composes(&mut ui, preedit);

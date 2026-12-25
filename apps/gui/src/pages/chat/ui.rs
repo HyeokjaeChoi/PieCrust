@@ -716,10 +716,11 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
 
 fn microphone<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
     let voice = chat.voice.as_ref()?;
-    let name = if voice.is_recording() {
-        "받아쓰기 끝내기"
-    } else {
-        "받아쓰기"
+    let name = match (voice.is_recording(), voice.is_conversing()) {
+        (false, false) => "받아쓰기",
+        (true, false) => "받아쓰기 끝내기",
+        (false, true) => "말하기",
+        (true, true) => "말 끝내고 보내기",
     };
     let button = icon_button(k, &MIC, name).on_press(move |state: &mut S, tx: &mut Tx| {
         (port.get_mut)(state).dictate();

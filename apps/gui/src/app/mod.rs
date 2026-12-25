@@ -45,6 +45,8 @@ use crate::shared::{Change, Port, Request, Seat};
 const AT_ONCE: usize = 4096;
 /// How long a closed window waits until the last commands are written.
 const LAST_COMMANDS: Duration = Duration::from_secs(1);
+/// Seconds after which the reading aloud goes on to its next sentence.
+const READ_AGAIN: f64 = 0.2;
 
 pub(crate) struct App {
     chat: Chat,
@@ -212,7 +214,12 @@ fn window(
         ..AppSpec::without_init("PieCrust", WINDOW, ui::view)
     };
     let scheme = app.choices.scheme();
-    spec.with_state(app).color_scheme(scheme)
+    spec.with_state(app)
+        .color_scheme(scheme)
+        // Before whatever has the keyboard.
+        .on_key_capture(App::hushed)
+        // A quit ends the process without dropping anything: what records or reads ends here.
+        .on_quit(|app, _| app.listens(None))
 }
 
 impl App {
@@ -263,12 +270,20 @@ impl App {
             self.look(ask);
         }
         changed |= self.chat.tick(now, tx);
+        if let Some(request) = self.chat.send_heard(self.approval.is_open()) {
+            changed = true;
+            self.ask(request, tx);
+        }
         // The card takes the keys, so a recording ends with what it has. Words under it are
         // not seen.
         if self.approval.is_open() {
             self.chat.cut_dictation();
         } else {
             self.chat.words_seen();
+        }
+        changed |= self.chat.read_aloud(self.approval.waits());
+        if self.chat.is_reading() {
+            tx.wake_at(now + READ_AGAIN);
         }
         changed
     }
@@ -1047,6 +1062,11 @@ impl App {
         } else {
             self.does(id, tx);
         }
+    }
+
+    /// Esc stops the reading first, wherever the keyboard is. A card gets it all the same.
+    fn hushed(&mut self, key: &KeyEvent, _: &mut Tx) -> bool {
+        key.key == Key::Escape && self.chat.hush() && !self.approval.is_open()
     }
 
     /// Keys that the focused control does not take.

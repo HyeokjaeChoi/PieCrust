@@ -92,6 +92,13 @@ const COMMANDS: &[Entry] = &[
         },
     },
     Entry {
+        names: ["음성대화", "talk"],
+        does: |app, tx| {
+            app.chat.converse();
+            chat::focus(tx);
+        },
+    },
+    Entry {
         names: ["설정", "settings"],
         does: |app, _| app.open_settings(),
     },

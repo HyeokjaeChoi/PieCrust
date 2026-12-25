@@ -35,7 +35,7 @@ use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::text::{
-    indent, paint, paint_clipped, paint_hints, paint_path, row, width, wrap,
+    indent, paint, paint_clipped, paint_hints, paint_path, paint_right, row, width, wrap,
 };
 use crate::shared::{Change, Place, Reply, keys, theme};
 
@@ -468,10 +468,12 @@ impl App {
     /// When the screen changes by itself: with each second of work, and when an approval can be
     /// given.
     pub(crate) fn next_change(&self) -> Option<Instant> {
+        let busy = self.chat.is_dictating() || self.chat.is_reading();
+        let heard = busy.then(|| self.now + HEARD_AGAIN);
         if self.approval.is_open() {
-            return self.approval.next_change();
+            // The reading aloud goes on under the card.
+            return self.approval.next_change().into_iter().chain(heard).min();
         }
-        let heard = self.chat.is_dictating().then(|| self.now + HEARD_AGAIN);
         let since = self.busy_since.filter(|_| self.page == Page::Chat);
         let second = since
             .zip(self.seconds())
@@ -498,6 +500,17 @@ impl App {
             self.chat.cut_dictation();
         }
         self.changed |= self.chat.hear();
+        let card = self.approval.is_open();
+        if let Some(reply) = self.chat.send_heard(&self.session, card) {
+            self.obey(reply);
+            self.changed = true;
+        }
+        self.read_aloud();
+    }
+
+    fn read_aloud(&mut self) {
+        let waits = self.approval.waits();
+        self.changed |= self.chat.read_aloud(&self.session, waits);
     }
 
     /// Whether there is work that a key can stop.
@@ -676,6 +689,7 @@ impl App {
         if servers {
             self.show_servers();
         }
+        self.read_aloud();
     }
 
     fn show(&mut self, workspace: Text, session: Session) {
@@ -706,6 +720,7 @@ impl App {
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
+        self.chat.reset_reading(&self.session);
         if let Some((id, prompt)) = self.brings.take()
             && self.desk.id() == Some(&id)
         {
@@ -854,6 +869,13 @@ impl App {
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
+        // Reading stops first, and the run goes on. A card gets its key all the same.
+        if (keys::ESCAPE.is(key) || keys::INTERRUPT.is(key)) && self.chat.hush() {
+            self.changed = true;
+            if !self.approval.is_open() {
+                return;
+            }
+        }
         // It takes every key but the two that mean the same everywhere.
         let asked = self.approval.is_open();
         if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key) {
@@ -1145,6 +1167,10 @@ impl App {
             }
             Place::Dictate => {
                 self.chat.dictate();
+                Page::Chat
+            }
+            Place::Talk => {
+                self.chat.converse(&self.session);
                 Page::Chat
             }
             Place::End if self.has_ended() => return self.say("이미 끝난 세션입니다"),
@@ -1542,7 +1568,12 @@ impl App {
         }
     }
 
-    fn draw_footer(&self, buffer: &mut Buffer, area: Rect) {
+    fn draw_footer(&self, buffer: &mut Buffer, mut area: Rect) {
+        // On every page for as long as it is on.
+        if self.chat.is_conversing() {
+            let left = paint_right(buffer, area, "● 음성 대화");
+            area.width = left.width.saturating_sub(1);
+        }
         if let Some(note) = self.note {
             paint_clipped(buffer, area, note, theme::BUSY);
             return;
