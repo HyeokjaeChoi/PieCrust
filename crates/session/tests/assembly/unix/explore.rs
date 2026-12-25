@@ -205,7 +205,12 @@ pub(crate) fn cp16_cost_of_explorers_is_left_out() -> Tried {
     // Three answers to the agent and two to its explorers, each of 20 tokens.
     let usage = |session: &Session| session.status().usage.clone().unwrap_or_default();
     ui.until(|session| usage(session).output == 100)?;
-    check(usage(&ui.session).cost > 0, "cost", usage(&ui.session))?;
+    ui.until(|session| session.cost().spent > 0 && session.cost().held == 0)?;
+    check(
+        ui.session.cost().spent > 0,
+        "cost",
+        ui.session.cost().clone(),
+    )?;
     check(
         !ui.session.transcript().iter().any(
             |(_, item)| matches!(item, Item::User(text) if text.as_str().contains("piecrust")),

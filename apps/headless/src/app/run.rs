@@ -12,7 +12,7 @@ use piecrust_client::approval::{self, Answer, Question, RequestId, What};
 use piecrust_client::{
     Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
 };
-use piecrust_core::status::{Order, Report as Said};
+use piecrust_core::status::Order;
 use piecrust_core::{Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, step};
 use serde_json::json;
 
@@ -675,6 +675,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use piecrust_core::status::Report as Said;
 
     /// A run that has sent its prompt. It has no session: the link only takes what it sends.
     fn running(json: bool) -> Run {
@@ -694,6 +695,7 @@ mod tests {
                 since: Instant::now(),
                 model: false,
                 effort: false,
+                limit: None,
             },
             report: Report::new(json),
             id: "0000000000000001".to_owned(),
@@ -745,6 +747,7 @@ mod tests {
                 since: Instant::now(),
                 model: false,
                 effort: false,
+                limit: None,
             };
             run.choose();
             let Some((Outcome::Failed(unknown), _)) = &run.ending else {

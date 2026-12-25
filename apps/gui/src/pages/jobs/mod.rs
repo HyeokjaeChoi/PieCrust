@@ -5,8 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_client::could_not_listen;
 use piecrust_client::jobs::{
-    Commands, EXPLORERS_ARE, Explorers, Inside, Job, NO_PORTS, NOT_ALL, ONLY_NODE_SERVERS,
-    STOPS_WITH_THE_RUN,
+    Commands, EXPLORERS_ARE, Explorers, Inside, Job, NOT_ALL, ONLY_NODE_SERVERS, STOPS_WITH_THE_RUN,
 };
 use piecrust_core::{Session, Source, Sourced, Text};
 
