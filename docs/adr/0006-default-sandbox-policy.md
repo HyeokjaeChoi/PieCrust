@@ -20,3 +20,19 @@ macOS에서 pi 1.10.0으로 대화 한 사이클 16가지와 막혀야 할 것 5
 - `.git`이라는 이름은 워크스페이스만이 아니라 샌드박스가 쓰는 **모든 곳**에서 만들거나 옮기거나 바꿀 수 없다. `TMPDIR`에서 만든 저장소를 워크스페이스로 옮기면 사용자의 `git add .` 뒤에 명령이 돌기 때문이다. `.git`이 없는 워크스페이스에서는 뿌리와 그 위 폴더의 `HEAD`도 막는다. 폴더 자체가 bare 저장소가 되기 때문이고, 그 파일이 이미 있으면 세션을 시작하지 않는다.
 - 규칙은 이름을 글자로 견준다. HFS+는 `.g<U+200C>it`도 `.git`으로 찾아 주므로 거기서는 뚫렸다(보안 검토가 재현했다). 그래서 워크스페이스, 세션 디렉터리, `write_paths`가 APFS가 아니면 시작하지 않는다. 대소문자는 규칙이 가린다.
 - 안의 코드는 닫힌 파일을 열지 못해도 그 이름을 commit에 넣을 수 있다. 그런 commit은 사용자의 branch로 가지 않는다([ADR 0009](0009-sandbox-per-os.md)).
+
+## 검사
+
+- 정책은 비어 있는 것에서 시작한다: `cp07_empty_policy_file_allows_something`, `cp06_empty_policy_gives_the_credential_to_a_repository`
+- 홈은 읽지 못하고 `.env*`는 예제만 읽는다: `cp04_secret_outside_the_workspace_is_read`, `cp04_dotenv_file_is_read`
+- 쓰기는 워크스페이스와 세션 디렉터리뿐이고, 넣은 설정과 PieCrust의 파일은 바꾸지 못한다: `cp04_file_outside_the_workspace_is_written`, `cp04_piecrust_state_or_injected_settings_are_changed`
+- 네트워크는 proxy의 port로만 나간다: `cp04_udp_or_unix_socket_leaves_the_sandbox`, `cp04_port_beside_a_listed_loopback_port_is_reached`
+- 호스트의 `.git`에 쓰지 못하고, 안에서 꾸민 것이 호스트의 git에 닿지 않는다: `cp04_objects_of_the_users_repository_are_changed`, `cp04_host_git_obeys_what_was_planted_in_its_directory`
+- `.git`이라는 이름은 쓰는 곳 어디에도 만들지 못하고, APFS가 아니면 시작하지 않는다: `cp04_git_directory_is_made_where_the_sandbox_writes`, `cp04_session_starts_on_a_disk_with_other_names_for_git`
+- 안에서 평소의 git 일이 된다: `cp04_ordinary_git_work_inside_is_refused`
+- 닫힌 파일을 담은 commit은 사용자의 branch로 가지 않는다: `cp04_commit_takes_over_a_file_that_the_sandbox_closes`
+- 워크스페이스 위의 이름은 없는 것처럼 보인다: `cp04_name_above_the_workspace_tells_whether_it_is_there`
+- port는 다시 쓰지 않는다: `cp08_session_gets_a_port_that_a_survivor_knows`
+- 이름 있는 semaphore와 FSEvents를 연다. 규칙이 빠지면 시작하지 않는다: `cp05_sandbox_without_semaphore_rule_starts_a_session`, `cp05_sandbox_without_file_event_rule_starts_a_session`
+- 검사 없음: FSEvents로 읽을 수 없는 폴더의 사건이 새지 않는 것. 그것을 보는 시험이 없다.
+- 검사 없음: macOS를 올릴 때마다 거부 시험을 다시 돌리는 것. 사람의 절차다.

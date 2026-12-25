@@ -23,3 +23,16 @@
 - 호스트의 git은 워크스페이스에서 돌리지 않는다. `gh`처럼 안에서 git을 부르는 도구도 빈 디렉터리에서만 돌린다.
 - TLS의 첫 메시지에서 진짜 host 이름을 숨기는 Encrypted ClientHello는 가짜(GREASE)까지 모두 거부한다. 둘을 구별할 수 없고, 숨은 이름은 승인하지 않은 host일 수 있다. 그래서 샌드박스 안의 Chromium 계열 브라우저와 Firefox는 기본 설정으로는 바깥 사이트를 열지 못한다. 재어 본 개발 도구는 이것을 보내지 않았다([기록](../evidence/m1b-proxy.md)).
 - 443 port로도 TLS만 지나간다. 승인한 host의 서버가 암호문 안에서 다른 사이트를 내주는 것(domain fronting)은 막지 못한다.
+
+## 검사
+
+- push는 밖에서 붙잡고 저장소, 브랜치, SHA, 크기를 보인 뒤에만 보낸다: `cp02_push_reaches_github_before_it_is_approved`, `cp01_approved_push_and_what_the_server_does_differ`
+- 허용되지 않은 host는 묻고, 이 세션 동안만 열며, TLS의 이름도 같아야 한다: `cp07_unlisted_host_is_reached_before_the_user_opened_it`, `cp07_approved_host_stays_open_after_a_restart`, `cp07_tunnel_carries_a_hello_for_another_host_than_the_one_checked`
+- 호스트 명령은 한 번마다 승인받고, 화면이 워크스페이스의 위험을 알린다: `cp14_command_runs_without_a_yes_or_with_more_than_was_shown`, `cp14_question_does_not_say_where_an_argument_leads_or_that_code_runs`
+- 호스트의 git은 워크스페이스에서 돌리지 않는다: `cp14_git_of_the_host_runs_in_the_workspace`
+- 안의 서버는 사용자가 확인해야 내주고, 닫으면 없다: `cp25_server_is_offered_without_the_users_word`, `cp25_offer_outlives_its_withdrawal_or_uses_its_name_again`
+- fetch는 그 저장소가 알려 준 object만 요구한다: `cp06_object_that_this_repository_did_not_list_is_fetched`
+- Encrypted ClientHello를 거부하고, 443에도 TLS만 지나간다: `cp07_hello_with_an_encrypted_hello_passes`, `cp07_first_message_that_is_not_a_client_hello_passes`
+- Docker socket과 시뮬레이터 서비스를 열지 않고, loopback port는 정책에 적은 것만 연다: `cp04_service_of_the_host_is_reached`, `cp04_port_beside_a_listed_loopback_port_is_reached`
+- 원격 MCP 도구 호출은 네 번째 승인이고, `allow`에 적은 도구만 묻지 않는다(ADR 0011): `cp02_mcp_call_without_an_approval`, `cp02_mcp_call_that_nobody_approved_goes_out`, `cp20_allowed_mcp_call_goes_out_untold`
+- 검사 없음: 강제 push를 구별하지 못하는 것, domain fronting. 막지 못한다고 적은 한계다.
