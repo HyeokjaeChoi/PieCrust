@@ -31,3 +31,12 @@
 - Linux에서는 파일을 담는 git이 프로그램을 띄우는 것을 샌드박스가 막지 못한다. git이 읽는 설정은 모두 PieCrust의 것이라 띄울 이유가 없고, 알려진 길을 모두 심은 시험이 그것을 본다. 띄우더라도 이 저장소와 워크스페이스 밖에는 쓰지 못한다.
 - 되돌리려면 앞 세션이 끝나야 한다. 배경으로 돌던 작업도 끝난다. 같은 폴더에서 다른 세션이 돌면 파일을 되돌리지 않는다. 파일 없이 갈라내는 것은 된다.
 - 이미 나간 push, 호스트 명령, MCP 호출은 되돌리지 못한다.
+
+## 검사
+
+- 갈라낸 세션은 앞 세션을 바꾸지 않고, 고른 메시지 앞에서 끝난다: `cp21_branch_changes_the_earlier_session`, `cp21_model_hears_what_was_cut_off`, `cp21_branch_is_made_twice_or_half`
+- 사용자의 파일을 잃지 않는다. 그사이 바뀐 파일은 덮지 않고, 어디서 멈춰도 되돌아갈 길이 남는다: `cp21_undo_takes_a_change_of_the_user_along`, `cp21_undo_overwrites_what_changed_since_it_was_shown`, `cp21_killed_undo_loses_a_file_or_its_way_back`, `cp21_half_an_undo_is_told_as_a_whole_one`
+- 되돌리기 전의 파일은 30일 동안 두고, 언제 사라지는지 말한다: `cp21_way_back_goes_early_or_unsaid`
+- 파일을 담는 git은 워크스페이스가 적은 프로그램을 돌리지 않고, 되살린 저장소는 사용자의 것으로 여기지 않는다: `cp04_recording_of_files_runs_a_program`, `cp04_undo_brings_back_a_repository_that_runs_a_program`
+- 무작위로 섞은 되돌리기, 갈라내기, 손으로 고치기, 강제 종료를 모든 사본을 둔 모형과 견준다: `cp21_undo_differs_from_a_model_that_keeps_every_copy`, `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have`
+- 검사 없음: 전원이 꺼질 때. 시험은 프로세스를 죽일 뿐이다.

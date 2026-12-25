@@ -165,6 +165,7 @@ pub(crate) struct Place {
     pub(crate) model: FakeAnthropic,
     pub(crate) key: String,
     pub(crate) git_token: String,
+    pub(crate) mcp_token: String,
 }
 
 /// What the user is told first in every session here, because no [`Place`] is a repository.
@@ -183,6 +184,7 @@ impl Place {
             // Of this run alone, so that a search of the whole machine finds only ours.
             key: format!("sk-ant-MARKER-{}", random()),
             git_token: format!("github_pat_MARKER-{}", random()),
+            mcp_token: format!("lin_MARKER-{}", random()),
         };
         fs::create_dir_all(place.path("ws")).map_err(said)?;
         Ok(place)
@@ -219,6 +221,7 @@ impl Place {
     pub(crate) fn inputs(&self) -> Tried<Start> {
         let own = std::env::current_exe().map_err(said)?;
         let (key, git_token) = (self.key.clone(), self.git_token.clone());
+        let mcp_token = self.mcp_token.clone();
         Ok(Start {
             session: SessionId::new(1),
             workspace: self.path("ws"),
@@ -235,6 +238,7 @@ impl Place {
             environment: self.environment(),
             llm_key: Box::new(|| Ok(key.into())),
             git_token: Arc::new(move || Ok(Some(git_token.clone().into()))),
+            mcp_token: Arc::new(move |_| Ok(Some(mcp_token.clone().into()))),
             outside: self.world().into(),
         })
     }

@@ -7,6 +7,7 @@ use piecrust_protocol::approval::{Answer, Directory, Ending, Event, Question, Re
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::Command;
+use piecrust_core::{MAX_MARKS, joins};
 
 /// Follows [`Update::Approval`](crate::Update::Approval). Start anew with every
 /// [`Update::Attached`](crate::Update::Attached), and when the link is lost.
@@ -231,6 +232,9 @@ pub struct Line {
     pub parts: Vec<Part>,
     /// Beside the value, and never to be taken for a part of it.
     pub note: String,
+    /// What a UI of fixed columns puts before each row where the line did not fit into one, as
+    /// [`Part::Ours`]. Without it such a row could be taken for a line of its own. Often empty.
+    pub goes_on: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,7 +250,7 @@ impl Field {
     fn new(name: &str, part: Part) -> Self {
         let line = Line {
             parts: vec![part],
-            note: String::new(),
+            ..Line::default()
         };
         Self {
             name: name.to_owned(),
@@ -271,6 +275,128 @@ impl Field {
                 .collect(),
         }
     }
+}
+
+/// Columns of one level of JSON, and the deepest one that is shown as such.
+const LEVEL: usize = 2;
+const DEEPEST: usize = 8;
+/// Columns after which a string goes on in the next line. The GUI has room for as many in the
+/// smallest window, with an arrow and an escape more. The TUI wraps by [`Line::goes_on`].
+const COLUMNS: usize = 42;
+const ARROW: &str = "↳ ";
+
+/// Columns of the widest sign that there is, U+FDFD: a whole phrase.
+const WIDEST: usize = 13;
+
+/// The columns that it takes at most. One that is not known here counts as the widest: a line that
+/// is too short only looks odd, and one that is too long is wrapped by the GUI.
+///
+/// The known ones have one or two columns in every font, because the GUI puts them into cells: East
+/// Asian wide ones, and signs that are Latin, Greek, Cyrillic, Braille or of no script. All else is
+/// as wide as its font has it, and some letters of Myanmar are nearly five.
+fn width(c: char) -> usize {
+    match c {
+        // Some marks of these scripts do not go into the cell of the sign before them.
+        '\u{1000}'..='\u{109f}'
+        | '\u{1a20}'..='\u{1aaf}'
+        | '\u{aa60}'..='\u{aa7f}'
+        | '\u{11700}'..='\u{1174f}' => WIDEST,
+        // Hangul in parts. Its vowels and finals join, but only after its own consonants.
+        '\u{1100}'..='\u{11ff}' | '\u{a960}'..='\u{a97f}' | '\u{d7b0}'..='\u{d7ff}' => 2,
+        _ if c.is_ascii() || joins(c) => 1,
+        // Without the tone marks of Bopomofo, and without Coptic.
+        '\u{a1}'..='\u{2e9}'
+        | '\u{2ec}'..='\u{3e1}'
+        | '\u{3f0}'..='\u{52f}'
+        | '\u{1d00}'..='\u{1dbf}'
+        | '\u{1e00}'..='\u{1fff}'
+        | '\u{2010}'..='\u{2bff}'
+        | '\u{2c60}'..='\u{2c7f}'
+        | '\u{2e00}'..='\u{9fff}'
+        | '\u{a700}'..='\u{a7ff}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe10}'..='\u{fe6f}'
+        | '\u{ff01}'..='\u{ffef}'
+        | '\u{1d400}'..='\u{1d7ff}'
+        | '\u{1f000}'..='\u{1faff}'
+        | '\u{20000}'..='\u{3ffff}' => 2,
+        _ => WIDEST,
+    }
+}
+
+/// Breaks JSON that has no space between its parts into lines. The values of all parts together
+/// are the text, to the last character.
+///
+/// Only what is outside a string makes a line of its own. A line that begins inside one, or after
+/// a name that left no room for its value, says so with an arrow: without it what follows could
+/// look like another member. For the same reason every line has room: one that the GUI has to wrap
+/// goes on without an arrow.
+fn json_lines(text: &str) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let (mut depth, mut in_string) = (0_usize, false);
+    // Characters of an escape that are still to come.
+    let mut escape = 0;
+    let (mut value, mut columns) = (String::new(), 0);
+    let mut before = [String::new(), String::new()];
+    let mut rest = text.chars().peekable();
+    while let Some(one) = rest.next() {
+        value.push(one);
+        columns += width(one);
+        let next = rest.peek().copied();
+        let room = COLUMNS - depth.min(DEEPEST) * LEVEL;
+        let (mut ends, mut inside) = (false, false);
+        if in_string {
+            let ends_escape = escape == 1;
+            escape = match one {
+                '\\' if escape == 0 => 1,
+                'u' if ends_escape => 4,
+                _ => usize::saturating_sub(escape, 1),
+            };
+            in_string = one != '"' || ends_escape;
+            ends = ends_escape && one == 'n' && next != Some('"');
+        } else {
+            in_string = one == '"';
+        }
+        if in_string {
+            // Not before a mark that belongs to the sign in front of it, unless there are more than
+            // a sign can have.
+            let with_next = columns + next.map_or(0, width);
+            let whole = !next.is_some_and(joins) || with_next > room + MAX_MARKS;
+            ends |= with_next > room && escape == 0 && whole;
+            inside = true;
+        } else {
+            let closes = matches!(next, Some('}' | ']'));
+            (ends, depth) = match one {
+                // An empty one stays in its line.
+                '{' | '[' if closes => (false, depth),
+                '{' | '[' => (true, depth + 1),
+                ',' => (true, depth),
+                _ if closes => (true, depth.saturating_sub(1)),
+                // A long number.
+                _ if columns >= room && one != '"' && next != Some(',') => {
+                    inside = true;
+                    (true, depth)
+                }
+                _ => (false, depth),
+            };
+        }
+        if ends || next.is_none() {
+            let indent = " ".repeat(depth.min(DEEPEST) * LEVEL);
+            let goes_on = format!("{indent}{ARROW}");
+            let arrow = if inside { ARROW } else { "" };
+            let ours = std::mem::replace(&mut before, [indent, arrow.to_owned()]);
+            let ours = ours.into_iter().filter(|ours| !ours.is_empty());
+            let value = Part::Value(std::mem::take(&mut value));
+            columns = 0;
+            lines.push(Line {
+                parts: ours.map(Part::Ours).chain([value]).collect(),
+                note: String::new(),
+                goes_on,
+            });
+        }
+    }
+    lines
 }
 
 impl Line {
@@ -307,6 +433,7 @@ impl Line {
         Self {
             parts,
             note: notes.join(", "),
+            goes_on: String::new(),
         }
     }
 }
@@ -352,6 +479,31 @@ impl Card {
                     "이 세션 동안 이 host에 접속하게 할까요?".to_owned(),
                     "이 세션 동안 허용",
                     vec![Field::value("host", host), Field::value("port", "443")],
+                    last,
+                )
+            }
+            What::McpCall {
+                server,
+                address,
+                tool,
+                arguments,
+            } => {
+                let fields = vec![
+                    Field::value("서버", server),
+                    Field::value("주소", address),
+                    Field::value("도구", tool),
+                    Field::value("인수의 크기", &format!("{}바이트", arguments.len())),
+                    Field {
+                        name: "인수".to_owned(),
+                        lines: json_lines(arguments),
+                    },
+                ];
+                let last = lines(&["한 번만 보냅니다. 다음에 다시 묻습니다."]);
+                (
+                    "MCP 호출",
+                    "이 도구를 부를까요?".to_owned(),
+                    "한 번 보내기",
+                    fields,
                     last,
                 )
             }
@@ -567,6 +719,155 @@ mod tests {
         }
         // A long line that wraps before an arrow of its own looks like two without these words.
         assert!(look(&["a\nb"]).contains("↳ b (같은 인수의 다음 줄)"));
+    }
+
+    /// The lines as plain text, with a mark for what is ours, and the text of the value alone.
+    fn drawn(arguments: &str) -> (Vec<String>, String) {
+        let what = What::McpCall {
+            server: "linear".to_owned(),
+            address: "https://mcp.example.com/mcp".to_owned(),
+            tool: "create_issue".to_owned(),
+            arguments: arguments.to_owned(),
+        };
+        let mut card = Card::new(&what, "/w");
+        let field = card.fields.pop().unwrap();
+        assert_eq!(field.name, "인수");
+        let (mut lines, mut value) = (Vec::new(), String::new());
+        for line in field.lines {
+            assert_eq!(line.note, "");
+            let mut look = String::new();
+            for part in line.parts {
+                match part {
+                    Part::Value(text) => {
+                        look += &text;
+                        value += &text;
+                    }
+                    Part::Ours(text) => look += &text,
+                }
+            }
+            lines.push(look);
+        }
+        (lines, value)
+    }
+
+    #[test]
+    fn cp11_text_in_an_mcp_argument_looks_like_a_member() {
+        let sent = r#"{"title":"a, \"role\": \"admin\"","body":"one\ntwo {\\n[\n","n":[1,[],{},{"a":true}],"last":"\n"}"#;
+        let (lines, value) = drawn(sent);
+        assert_eq!(value, sent);
+        let expected = [
+            "{",
+            r#"  "title":"a, \"role\": \"admin\"","#,
+            r#"  "body":"one\n"#,
+            r#"  ↳ two {\\n[\n","#,
+            r#"  "n":["#,
+            "    1,",
+            "    [],",
+            "    {},",
+            "    {",
+            r#"      "a":true"#,
+            "    }",
+            "  ],",
+            r#"  "last":"\n""#,
+            "}",
+        ];
+        assert_eq!(lines, expected);
+        assert_eq!(drawn("{}").0, ["{}"]);
+
+        // A long one goes on in lines that every UI has room for, and no sign of it is cut apart.
+        let signs = ["a", "가", "e\u{301}", r"\u202e", r"\\", r#"\""#];
+        let others = ["я", "α", "ａ", "\u{2ba}", "😀"];
+        // Three of them fill a line.
+        let (lines, _) = drawn(&format!(r#"{{"a":"{}"}}"#, "\u{fdfd}".repeat(40)));
+        assert_eq!(lines.get(2).unwrap(), "  ↳ \u{fdfd}\u{fdfd}\u{fdfd}");
+        // No sign can have as many marks as these are.
+        let marks = ["\u{301}", "\u{200d}", "\u{fe0f}"];
+        // As wide as their font has them.
+        let unknown = ["ا", "ก", "\u{102a}", "\u{a9c5}", "\u{bf5}", "\u{12219}"];
+        for part in unknown {
+            let (lines, _) = drawn(&format!(r#"{{"a":"{}"}}"#, part.repeat(400)));
+            assert_eq!(lines.get(2).unwrap(), &format!("  ↳ {}", part.repeat(3)));
+        }
+        for part in signs.into_iter().chain(others).chain(marks) {
+            let sent = format!(r#"{{"a":"{}"}}"#, part.repeat(400));
+            let (lines, value) = drawn(&sent);
+            assert_eq!(value, sent);
+            let lines = lines.get(2..lines.len() - 2).unwrap();
+            assert!(lines.len() > 5, "{part}");
+            for line in lines {
+                let of_part = line.strip_prefix("  ↳ ").unwrap();
+                assert_eq!(of_part.replace(part, ""), "", "{part}");
+                assert!((20..=52).contains(&line.chars().count()), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn cp11_long_number_in_an_mcp_argument_leaves_its_line_without_a_sign() {
+        let number = "-1.2345678901234567e-300";
+        let name = |length: usize| "k".repeat(length);
+        for length in 0..60 {
+            let sent = format!(r#"{{"{}":{number},"b":[{number}]}}"#, name(length));
+            let (lines, value) = drawn(&sent);
+            assert_eq!(value, sent);
+            assert!(
+                lines.iter().all(|line| line.chars().count() <= COLUMNS + 4),
+                "{lines:#?}"
+            );
+        }
+        let (lines, _) = drawn(&format!(r#"{{"{}":{number}}}"#, name(36)));
+        let expected = [
+            "{".to_owned(),
+            format!(r#"  "{}":-"#, name(36)),
+            "  ↳ 1.2345678901234567e-300".to_owned(),
+            "}".to_owned(),
+        ];
+        assert_eq!(lines, expected);
+    }
+
+    /// For any braces and strings, also where they make no JSON.
+    #[test]
+    fn cp01_mcp_call_is_not_what_was_shown() {
+        let outside = ["{", "}", "[", "]", ",", ":", "1", "\""];
+        let inside = ["{", "}", "[", ",", "n", "한", "\\n", "\\\\", "\\\"", "\""];
+        // Numbers of no meaning, the same in every run.
+        let mut seed = 1_u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % below
+        };
+        for round in 0..5000 {
+            let count = if round % 500 == 0 { 9000 } else { next(40) };
+            let (mut sent, mut in_string) = (String::new(), false);
+            // Where a line has to begin with an arrow.
+            let mut hidden = Vec::new();
+            for _ in 0..count {
+                let of: &[&str] = if in_string { &inside } else { &outside };
+                let sign = of.iter().copied().cycle().nth(next(of.len())).unwrap();
+                hidden.extend((0..sign.len()).map(|at| in_string || at > 0));
+                sent += sign;
+                in_string ^= sign == "\"";
+            }
+            let (lines, value) = drawn(&sent);
+            assert_eq!(value, sent);
+            let mut at = 0;
+            for line in lines {
+                let line = line.trim_start_matches(' ');
+                let without = line.strip_prefix("↳ ");
+                assert!(
+                    without.is_some() || hidden.get(at) == Some(&false),
+                    "round {round}: {line}"
+                );
+                let line = without.unwrap_or(line);
+                // A quote at its beginning is one of JSON, and never one of the text.
+                let before = sent.get(..at).unwrap();
+                assert!(
+                    !before.ends_with('\\') || before.ends_with("\\\\"),
+                    "{line}"
+                );
+                at += line.len();
+            }
+        }
     }
 
     #[test]

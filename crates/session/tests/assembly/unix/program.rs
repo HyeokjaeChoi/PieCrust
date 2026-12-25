@@ -68,6 +68,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
                 key.ok_or_else(|| Refusal::Key("항목이 없습니다".to_owned()))
             }),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
+            mcp_token: std::sync::Arc::new(|_| Ok(None)),
             outside: outside.into(),
             unattended,
             silence,

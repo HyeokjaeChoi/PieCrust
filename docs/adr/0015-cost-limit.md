@@ -37,3 +37,18 @@
 - 기록이 손상되면 얼마를 썼는지 모르므로 사용자가 한도를 새로 정하거나 한도 없이 계속하기를 고를 때까지 모델에 아무것도 보내지 않는다. 나머지는 그대로 된다.
 - 한도가 있는데 기록을 쓸 수 없으면(가득 찬 디스크) 보내지 않는다.
 - 빠른 모드의 값, 모델의 값, 대신 답할 수 있는 짝은 문서에 있던 것을 옮긴 표다. 모델이 바뀌면 `policy::cost`를 고친다.
+
+## 검사
+
+- proxy가 세고 막는다. 안의 코드가 직접 불러도 같다: `cp26_request_over_the_limit_reaches_the_llm`, `cp26_code_inside_goes_around_the_limit_or_the_count`
+- 빠른 모드와 대신 답할 모델은 사용자가 고른 것만 나간다: `cp26_code_inside_turns_fast_mode_on`, `cp26_request_names_the_models_that_may_answer_instead`, `cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user`
+- 보내기 전에 잡아 두고 디스크에 적으며, 함께 도는 요청도 넘지 못하고, `max_tokens`를 줄인다: `cp26_request_is_sent_before_its_cost_is_written_down`, `cp26_requests_beside_each_other_pass_the_limit_together`, `cp26_answer_may_get_longer_than_the_limit_pays`
+- 답이 끝나면 `usage`로 바꾼다: `cp26_usage_of_an_answer_is_not_read`, `cp26_answer_that_the_session_ends_with_is_lost`
+- 추정이라고 말하고, 쓴 금액은 금액으로 저장한다: `cp26_estimate_looks_like_a_bill_or_leaves_something_out`, `cp26_new_version_changes_what_was_spent`
+- 가격을 모르는 모델은 한도가 있으면 보내지 않는다: `cp26_model_without_a_price_runs_under_a_limit`
+- 거부로 끝나면 어디서 고르는지 말한다: `cp26_refusal_does_not_say_where_to_choose_another_model`
+- 갈라낸 세션은 한도를 이어받고, 못 읽으면 말한다: `cp26_branched_session_runs_without_the_limit_of_the_user`
+- 끊긴 답은 어림하되 한계가 있다: `cp26_answer_that_the_user_stopped_costs_nothing_or_all`, `cp26_answers_that_code_inside_cuts_off_run_on_unnoticed`
+- 기록이 손상되거나 쓸 수 없으면 보내지 않는다: `cp26_damaged_record_is_taken_for_a_session_without_a_limit`, `cp26_session_with_a_damaged_record_goes_on_by_itself`, `cp26_cost_that_cannot_be_written_down_is_forgotten`
+- 검사 없음: 가격과 API의 행동이 문서와 같은지. 시험은 코드의 표를 볼 뿐 문서를 읽지 않는다.
+- 검사 없음: 끊긴 뒤에 API가 얼마를 받는지. 적은 대로 모른다.

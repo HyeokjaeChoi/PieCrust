@@ -94,7 +94,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     approval::view(
         &app.approval,
         app.chat.workspace(),
-        cx.window_size().1,
+        cx.window_size(),
         k,
         App::approval_port(),
         &mut layers,
