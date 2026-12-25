@@ -69,6 +69,10 @@ impl Handle {
                 };
                 Found::Instructions(beside(confirm).await)
             }
+            Ask::Memory(asked) => {
+                let (notes, asked) = (self.notes.clone(), asked.clone());
+                Found::Memory(beside(move || notes.answer(&asked)).await)
+            }
             Ask::File(path) => {
                 let (files, wanted) = (self.files.clone(), path.clone());
                 let read = beside(move || files.file(&wanted, READ_TIME)).await;

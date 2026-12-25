@@ -163,6 +163,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "검토",
         "지침 초안",
         "계획",
+        "기억",
         "새 세션",
         "다른 폴더에서 새 세션",
         "대화 내보내기",

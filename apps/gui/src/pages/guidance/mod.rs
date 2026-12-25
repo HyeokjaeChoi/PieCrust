@@ -21,29 +21,39 @@ pub(crate) fn focus(tx: &mut Tx) {
     tx.focus(BODY, true);
 }
 
+/// The panel has `tabs` below its bar. With `other`, that stands in the body in place of the
+/// instructions, and says where it comes from itself.
 pub(crate) fn view<S: 'static>(
     page: &Page,
     k: &Kit,
     ask: fn(&mut S, Request, &mut Tx),
     covers: Option<f32>,
+    tabs: El,
+    other: Option<Vec<El>>,
 ) -> El {
-    let known = matches!(page.0, Some(Ok(_)));
+    let known = matches!(page.0, Some(Ok(_))) && other.is_none();
     let top = Top {
         name: NAME,
         summary: String::new(),
-        source: known.then_some(Instructions::SOURCE),
+        // Below the tabs, so that they stay where they are when one is picked.
+        source: None,
         covers,
     };
     let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
-    let content = match &page.0 {
+    let name = if other.is_some() {
+        "기억의 내용"
+    } else {
+        "지침의 내용"
+    };
+    let content = other.unwrap_or_else(|| match &page.0 {
         None => vec![note("지침을 읽는 중입니다")],
         Some(Err(why)) => vec![note(why.as_str())],
         Some(Ok(shown)) => sections(shown, k, ask),
-    };
+    });
     let body = col()
         .key(BODY)
         .role("group")
-        .label("지침의 내용")
+        .label(name)
         .focusable(true)
         .w_full()
         .grow(1.0)
@@ -54,7 +64,15 @@ pub(crate) fn view<S: 'static>(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .children(content);
-    panel(top, k, ask, None).child(body)
+    let from = known.then(|| {
+        let words = Instructions::SOURCE.words();
+        let words = paragraph(words, theme::SMALL, k.c.text_muted);
+        col().w_full().px(S4).child(words)
+    });
+    panel(top, k, ask, None)
+        .child(tabs)
+        .children(from)
+        .child(body)
 }
 
 fn sections<S: 'static>(

@@ -25,8 +25,10 @@ use piecrust_client::{Found, LayoutFile};
 
 use super::App;
 use crate::pages::diff::Diff;
+use crate::pages::memory;
 use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
+pub(super) use guidance::MEMORY_KEY;
 
 /// Left says which conversation, right what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -81,7 +83,8 @@ pub(super) static PANELS: &[Panel] = &[
 /// Runs with every turn of the window. Returns whether a run time on a panel moved.
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
-    app.beside.jobs.tick(now, runs, tx)
+    let moved = app.tick_memory(now, tx);
+    app.beside.jobs.tick(now, runs, tx) || moved
 }
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
@@ -93,6 +96,7 @@ pub(super) struct Beside {
     git: git::Page,
     guidance: guidance::Page,
     jobs: jobs::Page,
+    memory: memory::Page,
     mcp: mcp::Page,
 }
 
@@ -113,6 +117,7 @@ impl Beside {
             Found::Instructions(found) => self.guidance.0 = Some(found),
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
+            Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.0 = Some(found),
         }
     }

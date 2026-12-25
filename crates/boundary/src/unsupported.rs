@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use crate::approvals::Approvals;
 use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit};
 #[cfg(unix)]
-use crate::{Commits, Files};
+use crate::{Commits, Files, Notes};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
@@ -100,6 +100,21 @@ impl Attachments {
 }
 
 /// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Notes(Infallible);
+
+#[cfg(not(unix))]
+impl Notes {
+    pub fn answer(
+        &self,
+        _asked: &piecrust_protocol::memory::Remember,
+    ) -> Result<piecrust_protocol::memory::Memory, String> {
+        match self.0 {}
+    }
+}
+
+/// Never made on this system.
 #[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
@@ -108,6 +123,7 @@ pub struct Started {
     pub approvals: Approvals,
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
     pub uses_lfs: bool,
+    pub no_memory: Option<String>,
     pub earlier: Vec<Left>,
     never: Infallible,
 }
@@ -166,6 +182,10 @@ impl Started {
     }
 
     pub fn files(&self) -> Files {
+        match self.never {}
+    }
+
+    pub fn notes(&self) -> Notes {
         match self.never {}
     }
 

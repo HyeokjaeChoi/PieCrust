@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use piecrust_client::{MAX_NAME, what_goes};
 
-use super::panels::{Panel, Place, Side};
+use super::panels::{MEMORY_KEY, Panel, Place, Side};
 use super::{App, Dialog, Question};
 use crate::features::approval;
 use crate::pages::{chat, sessions};
@@ -526,6 +526,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
     let panels = [Side::Left, Side::Right].into_iter();
     let panels = panels.flat_map(|side| app.layout.on(side));
     rows.extend(panels.map(|panel| (caps(panel.key), panel.name)));
+    rows.push((caps(MEMORY_KEY), "기억"));
     rows.push((caps(HELP), "도움말"));
     let rows = rows.into_iter().map(|(caps, does)| {
         row()
