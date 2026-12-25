@@ -1,19 +1,23 @@
 //! The sandbox's only way out. One loopback listener per session, on a port the system
-//! picks, with two routes:
+//! picks, with three routes:
 //!
 //! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
 //!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
 //!   LLM API as a new request with the real key, and the answer is passed on as it arrives.
 //! - **`CONNECT`**: a tunnel to port 443 of a host that the policy opens. The name is
 //!   resolved here, every address must be public, and the connection goes to an address
-//!   that was checked. The LLM host is never tunnelled. A tunnel carries TLS and nothing
+//!   that was checked. A host that nobody has decided about is a [`Question`] first. The LLM host is never tunnelled. A tunnel carries TLS and nothing
 //!   else, and its hello must name the same host. Tools authenticate with
 //!   `Proxy-Authorization`, which they take from [`Proxy::https_proxy`].
+//! - **git**: fetch and push for the repositories that the policy lists, which
+//!   `piecrust_policy::{git, push}` decide. git is led here by [`Proxy::git_config`]. A push is
+//!   stored and is a [`Question`]. With the approval of that very push it is sent once, as a new
+//!   request with the user's token.
 //!
 //! Every request needs the session token and must be free of `Origin`. A request on the
 //! LLM route must name this listener in `Host`. Code in the sandbox knows the token; the
 //! token keeps out everything else on this machine. The real key never leaves this
-//! process except inside TLS to the LLM API.
+//! process except inside TLS to the LLM API, and the git token except inside TLS to GitHub.
 //!
 //! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby's open-uri
 //! send the token with their first `CONNECT`, and git sends it after the 407 that asks for
@@ -54,15 +58,20 @@
 //! tells the owner.
 //!
 //! ```no_run
-//! # async fn example(policy: piecrust_policy::Policy) -> std::io::Result<()> {
+//! # async fn example(policy: piecrust_policy::Policy, private: std::path::PathBuf)
+//! # -> std::io::Result<()> {
 //! use std::sync::{Arc, Mutex};
 //!
 //! use piecrust_proxy::{Config, Outside, Proxy};
 //! use secrecy::ExposeSecret;
 //!
+//! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
+//!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
 //!     policy: Arc::new(Mutex::new(policy)),
+//!     packs: private,
+//!     questions,
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -73,7 +82,15 @@
 //! let (base_url, api_key) = (proxy.llm_base_url(), proxy.token().expose_secret());
 //! // For tools, as `HTTPS_PROXY` and `https_proxy`. It holds the token.
 //! let https_proxy = proxy.https_proxy();
-//! # let _ = (port, base_url, api_key, https_proxy);
+//! // For git, as a configuration file. It holds the token too.
+//! let git_config = proxy.git_config();
+//! # let _ = (port, base_url, api_key, https_proxy, git_config);
+//!
+//! // All the time: whoever drops a question refuses it.
+//! while let Some(question) = asked.recv().await {
+//!     // ... ask the user ...
+//!     # drop(question);
+//! }
 //!
 //! // Beside the session, for as long as it runs: the sandbox has lost its way out.
 //! proxy.stalled().await;
@@ -97,6 +114,7 @@
 #[cfg(all(feature = "fake-outside", not(debug_assertions)))]
 compile_error!("the feature fake-outside is for tests, and this is a release build");
 
+mod git;
 mod llm;
 mod outside;
 #[cfg(test)]
@@ -108,43 +126,70 @@ use std::convert::Infallible;
 use std::future::poll_fn;
 use std::io;
 use std::net::{self, Ipv4Addr};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use http_body_util::{Either, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
-    CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION,
+    AUTHORIZATION, CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN, PROXY_AUTHENTICATE,
+    PROXY_AUTHORIZATION,
 };
 use hyper::server::conn::http1::{self, Parts};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use piecrust_policy::Policy;
+use piecrust_policy::git::Advertised;
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, timeout};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
+pub use crate::git::{Client, HeldPush};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
-/// What one session's proxy works with.
-#[derive(Debug)]
+/// The user's token for GitHub, `None` if there is none, or why it cannot be read. It is sent to
+/// `github.com` only, with git's requests for a repository that the policy lists.
+///
+/// The first such request of a session asks for it, once and on a thread of its own: the system
+/// may put a question before the user.
+pub type GitToken = Arc<dyn Fn() -> Result<Option<SecretString>, String> + Send + Sync>;
+
+/// What one session's proxy works with. It has no `Debug`, so nothing can print its secrets.
 pub struct Config {
     /// The user's key for the LLM API. It is sent to the LLM host only.
     pub llm_key: SecretString,
+    pub git_token: GitToken,
     /// The session's policy. The proxy reads it for every tunnel, so a host that the
     /// session approves or refuses later counts from then on.
     pub policy: Arc<Mutex<Policy>>,
+    /// A directory that nothing in a sandbox can reach. The packs of waiting pushes are stored
+    /// in it, two of at most 2 GiB.
+    pub packs: PathBuf,
+    /// Where the proxy asks. Once the other end is dropped, everything that would be asked
+    /// about is refused.
+    pub questions: mpsc::Sender<Question>,
     pub outside: Outside,
+}
+
+/// Something that only the user can allow. The request in the sandbox waits for as long as
+/// this lives, and is refused when it is dropped.
+#[derive(Debug)]
+#[must_use]
+pub enum Question {
+    Push(Box<HeldPush>),
+    Host(HostQuestion),
 }
 
 /// A running proxy. Dropping it stops it.
@@ -152,6 +197,7 @@ pub struct Config {
 pub struct Proxy {
     port: u16,
     token: SecretString,
+    git_config: SecretString,
     stalled: watch::Receiver<bool>,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
@@ -170,6 +216,10 @@ struct Limits {
     /// `head_time` and is then refused.
     tunnels: usize,
     requests: usize,
+    /// Requests of git at once, waiting pushes among them.
+    git: usize,
+    /// Pushes at once whose pack is stored. One more is refused.
+    pushes: usize,
     /// The request line and all headers.
     head_bytes: usize,
     headers: usize,
@@ -177,6 +227,13 @@ struct Limits {
     head_time: Duration,
     /// From the head to the last byte of the body, waiting for memory included.
     body_time: Duration,
+    /// The same for a push: git packs while it sends, and a pack can have 2 GiB.
+    push_time: Duration,
+    /// From one question about a push to the next one, which waits for its turn. A push can be
+    /// taken back and sent again at any time, and each one shows in every UI.
+    push_pause: Duration,
+    /// How long GitHub may take nothing or say nothing during a request.
+    git_idle: Duration,
     /// Request bodies held at once, in KiB, read or about to be read.
     bodies_kib: usize,
     /// Resolving a name and connecting, and again for the TLS handshake.
@@ -193,17 +250,23 @@ struct Limits {
 
 impl Limits {
     /// A connection takes one descriptor, and one more to the outside once it has a place:
-    /// 128 + 2 * (128 + 32) = 448. macOS gives a process 256 for everything, so its owner has
-    /// to raise that first, as `piecrust_sandbox::harden_process` does. With too few of them
-    /// the proxy goes on as [`Proxy::stalled`] says.
+    /// 128 + 2 * (128 + 32 + 16) = 480. A push has its pack too, and its connection to GitHub
+    /// may outlive its client: 2 * 2 more. macOS gives a process 256 for everything, so its
+    /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
+    /// of them the proxy goes on as [`Proxy::stalled`] says.
     const PRODUCT: Self = Self {
         pending: 128,
         tunnels: 128,
         requests: 32,
+        git: 16,
+        pushes: 2,
         head_bytes: 16 << 10,
         headers: 64,
         head_time: Duration::from_secs(3),
         body_time: Duration::from_secs(60),
+        push_time: Duration::from_secs(600),
+        push_pause: Duration::from_secs(5),
+        git_idle: Duration::from_secs(300),
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
         tunnel_grace: Duration::from_secs(10),
@@ -215,9 +278,12 @@ impl Limits {
 struct Shared {
     port: u16,
     token: SecretString,
-    /// The one `Proxy-Authorization` that is accepted.
+    /// The one `Proxy-Authorization` that is accepted, and the one `Authorization` of git.
     proxy_authorization: SecretString,
     key: SecretString,
+    git_token: GitToken,
+    /// The `Authorization` for GitHub, once somebody has asked for it.
+    git_authorization: OnceLock<watch::Receiver<Option<git::Authorization>>>,
     policy: Arc<Mutex<Policy>>,
     outside: Outside,
     tls: TlsConnector,
@@ -225,6 +291,14 @@ struct Shared {
     tunnels: Arc<Semaphore>,
     requests: Arc<Semaphore>,
     bodies: Semaphore,
+    git: Arc<Semaphore>,
+    pushes: Arc<Semaphore>,
+    /// When the next push may be asked about.
+    next_push: Mutex<Instant>,
+    /// What GitHub listed in this session.
+    advertised: Mutex<Advertised>,
+    packs: PathBuf,
+    questions: mpsc::Sender<Question>,
 }
 
 /// What a connection holds while its one request is answered.
@@ -237,8 +311,8 @@ struct Connection {
     tunnel: Option<Tunnel>,
 }
 
-/// An answer to the client: made here, or the LLM API's passed on.
-type Answer = Response<Either<Full<Bytes>, llm::Relay>>;
+/// An answer to the client: made here, the LLM API's passed on, or git's.
+type Answer = Response<Either<Full<Bytes>, Either<llm::Relay, git::Stream>>>;
 
 impl Proxy {
     /// Listens on a loopback port that the system picks, with a new session token.
@@ -248,11 +322,9 @@ impl Proxy {
 
     async fn start_with(config: Config, limits: Limits) -> io::Result<Self> {
         // A key with a line break in it would write a header of its own.
+        let unfit = |problem| io::Error::new(io::ErrorKind::InvalidInput, problem);
         if HeaderValue::from_str(config.llm_key.expose_secret()).is_err() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the LLM key is not a header value",
-            ));
+            return Err(unfit("the LLM key is not a header value"));
         }
         let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
@@ -286,6 +358,8 @@ impl Proxy {
             .into(),
             token: token.clone().into(),
             key: config.llm_key,
+            git_token: config.git_token,
+            git_authorization: OnceLock::new(),
             policy: config.policy,
             outside: config.outside,
             tls: TlsConnector::from(Arc::new(tls)),
@@ -293,13 +367,21 @@ impl Proxy {
             tunnels: Arc::new(Semaphore::new(limits.tunnels)),
             requests: Arc::new(Semaphore::new(limits.requests)),
             bodies: Semaphore::new(limits.bodies_kib),
+            git: Arc::new(Semaphore::new(limits.git)),
+            pushes: Arc::new(Semaphore::new(limits.pushes)),
+            next_push: Mutex::new(Instant::now()),
+            advertised: Mutex::default(),
+            packs: config.packs,
+            questions: config.questions,
         });
+        let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
         accepting.spawn(accept(listener, incoming, spare, tell, shared));
         Ok(Self {
             port,
             token: token.into(),
+            git_config,
             stalled,
             _accepting: accepting,
         })
@@ -331,6 +413,12 @@ impl Proxy {
     /// The base URL of the LLM API as pi must see it.
     pub fn llm_base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// A git configuration file for the sandbox. It leads every address of GitHub to this
+    /// proxy, with the session token. Without it git reaches GitHub in no way.
+    pub fn git_config(&self) -> &SecretString {
+        &self.git_config
     }
 
     /// The value of `HTTPS_PROXY` and `https_proxy` for tools in the sandbox. It holds
@@ -466,7 +554,7 @@ async fn leave(limits: &Limits, mut client: TcpStream) {
 }
 
 async fn answer(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     connection: &Mutex<Connection>,
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
@@ -476,7 +564,7 @@ async fn answer(
 }
 
 async fn route(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     connection: &Mutex<Connection>,
     request: Request<Incoming>,
 ) -> Result<Answer, Answer> {
@@ -534,6 +622,20 @@ async fn route(
     let here = format!("127.0.0.1:{}", shared.port);
     if sole(request.headers(), HOST.as_str()) != Some(here.as_bytes()) {
         return Err(other_host());
+    }
+    let is_git = |path: &str| path.starts_with(piecrust_policy::git::PREFIX);
+    if request.uri().authority().is_none() && is_git(request.uri().path()) {
+        let given = sole(request.headers(), AUTHORIZATION.as_str());
+        let expected = shared.proxy_authorization.expose_secret().as_bytes();
+        // Not a 401, which would make git ask for a user name.
+        if !given.is_some_and(|given| same(given, expected)) {
+            let reason = "this needs the token of the session";
+            return Err(git::text(StatusCode::FORBIDDEN, reason));
+        }
+        let place = admit(shared, connection, &shared.git).await;
+        let busy = "too many git requests are open";
+        place.map_err(|_| git::text(StatusCode::SERVICE_UNAVAILABLE, busy))?;
+        return git::forward(shared, request).await;
     }
     let given = sole(request.headers(), "x-api-key");
     if !given.is_some_and(|given| same(given, shared.token.expose_secret().as_bytes())) {

@@ -26,7 +26,7 @@
 //! that it can mean then.
 //!
 //! Then the commits that pi made go into the user's repository, beside the loop, and a notice says
-//! where they are.
+//! where they are. The same happens before the user is asked about a push.
 //!
 //! The loop ends for exactly one `Reason`, and what comes after it is the only end of a
 //! session: the proxy closes, everything inside is killed, the last commits come out, the session
@@ -37,7 +37,8 @@
 //! [`run`] is the program `piecrust-session`: it holds the lock of the session, opens a socket
 //! and lets in who shows the token (`door`). `Served` is the loop's other half then. It numbers
 //! the events that the loop takes and sends them to every UI, which changes its copy of the state
-//! with the same `core::step`. A UI that does not read is cut and never waited for.
+//! with the same `core::step`. A UI that does not read is cut and never waited for. One that is
+//! stopped or hangs answers no ping, and is cut after [`SILENCE`].
 //!
 //! Such a session ends when a UI says so, or when the last UI has left and the run that it left
 //! is over. After two hours without a UI the run is aborted.
@@ -66,8 +67,10 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::Duration;
 
+use piecrust_boundary::approvals::Approvals;
 use piecrust_boundary::{
-    Brought, Ended, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started, WithoutGit,
+    Brought, Ended, GitToken, Left, LlmKey, NotBrought, Outside, Programs, Settle, Started,
+    WithoutGit,
 };
 use piecrust_core::{Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, Rejected, encode};
@@ -82,6 +85,12 @@ pub use stop::told_to_stop;
 pub use turn::one_turn;
 use uis::Served;
 
+/// Git in a session runs no filter of the user's: a filter is a program. So it takes a large file
+/// for what is on the disk, and a pointer for the file.
+const LARGE_FILES: &str = "This repository uses git LFS, and git in a session does not. A large \
+    file that the agent changes or adds is committed as an ordinary file. One that its git checks \
+    out, as with git switch or git stash, turns into a short pointer in your folder: run \
+    `git lfs pull` outside the session to get it back. Uploads to LFS are refused.";
 /// One read of a pipe.
 const READ: usize = 64 << 10;
 /// Reads that wait for the loop, decoded. One can end a record of
@@ -108,9 +117,12 @@ struct Records {
 pub struct World {
     pub programs: Programs,
     pub llm_key: LlmKey,
+    pub git_token: GitToken,
     pub outside: Outside,
     /// How long a run goes on without any UI. [`UNATTENDED`].
     pub unattended: Duration,
+    /// How long a UI may leave a ping without an answer. [`SILENCE`].
+    pub silence: Duration,
 }
 
 /// How long a run goes on without any UI, and is aborted then.
@@ -120,6 +132,13 @@ pub struct World {
 /// Without a limit, a model that goes round in circles would spend the user's money all night.
 /// The clock stands still while the computer sleeps.
 pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// How long a UI may leave a ping without an answer. There is one ping in this time, so a UI that
+/// is stopped counts as somebody who watches for at most twice as long.
+///
+/// The thread of the UI that answers does nothing else for long. A UI that was cut attaches again
+/// by itself when it runs, if the session has not ended meanwhile.
+pub const SILENCE: Duration = Duration::from_secs(60);
 
 enum Command {
     /// Hands the text back when the session cannot take it.
@@ -131,6 +150,7 @@ enum Command {
 /// What a UI holds. Every clone may do the same. Dropping the last one ends the session.
 #[derive(Debug, Clone)]
 pub struct Handle {
+    approvals: Approvals,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -154,7 +174,13 @@ impl Handle {
         }
     }
 
-    /// Stops the run and everything queued. While the session is idle it stops what earlier runs
+    /// What waits for the user to approve it. A UI attaches to this, beside
+    /// [`session`](Self::session).
+    pub fn approvals(&self) -> &Approvals {
+        &self.approvals
+    }
+
+    /// Stops the run, everything queued and what waits for an approval. While the session is idle it stops what earlier runs
     /// left running, a server for example, so a UI should not send it by accident then. pi that
     /// does not confirm it in time is ended.
     pub async fn abort(&self) {
@@ -199,6 +225,7 @@ enum Next {
 }
 
 struct Loop {
+    approvals: Approvals,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -211,6 +238,8 @@ struct Loop {
     rested: Option<Settle>,
     /// Brings commits out since the last time that pi came to rest.
     bringing: Option<JoinHandle<Commits>>,
+    /// What came of the same before a push.
+    before_push: mpsc::Receiver<Commits>,
     /// Why that failed the last time. Said once, not after every turn.
     not_brought: Option<NotBrought>,
     logged: usize,
@@ -239,7 +268,8 @@ fn begin(
         items.any(|(_, item)| matches!(item, Item::Announcement(text) if text.as_str() == line))
     };
     let without_git = started.without_git().map(WithoutGit::to_string);
-    let without_git = without_git.filter(|line| !known(line));
+    let large_files = started.uses_lfs.then(|| LARGE_FILES.to_owned());
+    let about_git = without_git.or(large_files).filter(|line| !known(line));
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -252,11 +282,16 @@ fn begin(
         // Nobody waits for it when the session was ended from outside.
         thread::spawn(move || drop(stderr_in.send(last_words(stderr))));
     }
+    let approvals = started.approvals.clone();
     let handle = Handle {
+        approvals,
         commands: commands_in,
         session: seen,
     };
     let mut running = Loop {
+        approvals: started.approvals.clone(),
+        // The other one is closed.
+        before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         served: served(handle.clone()),
         session,
         commands,
@@ -269,7 +304,7 @@ fn begin(
         logged: 0,
     };
     let earlier = started.earlier.iter().flat_map(Left::lines);
-    running.explain_all(without_git.into_iter().chain(earlier));
+    running.explain_all(about_git.into_iter().chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
     (handle, ended)
@@ -294,6 +329,9 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
+        while let Ok(commits) = self.before_push.try_recv() {
+            self.tell(commits);
+        }
         let (ended, left) = ended.unwrap_or((Ended::SurvivorsPossible, Left::default()));
         self.explain_all(left.lines());
         match reason {
@@ -406,7 +444,7 @@ impl Loop {
                     Turn::Idle | Turn::Ended => return Reason::Asked,
                     Turn::Waiting | Turn::Running => {
                         self.explain("화면 없이 너무 오래 돌아 작업을 멈췄습니다.".to_owned());
-                        let told = self.step(Event::Abort);
+                        let told = self.abort().await;
                         if self.to_harness.try_send(told).is_err() {
                             return Reason::DoesNotRead;
                         }
@@ -420,6 +458,7 @@ impl Loop {
                 commands,
                 records,
                 bringing,
+                before_push,
                 ..
             } = self;
             let came_or_left = async {
@@ -440,6 +479,7 @@ impl Loop {
                             command = commands.recv() => Next::Command(command),
                             records = records.recv() => Next::Records(records),
                             commits = finished(bringing) => Next::Commits(commits),
+                            Some(commits) = before_push.recv() => Next::Commits(commits),
                         }
                     } => Some(next),
                 }
@@ -465,7 +505,7 @@ impl Loop {
                         Turn::Waiting | Turn::Running => self.aborted = Settle::New,
                         Turn::Stopping | Turn::Ended => {}
                     }
-                    self.step(Event::Abort)
+                    self.abort().await
                 }
                 Next::Command(Some(Command::Submit(text, answer))) => {
                     // A UI that sends without end must not fill the queue: pi would look as if
@@ -498,6 +538,12 @@ impl Loop {
                 }
             }
         }
+    }
+
+    /// Stops the run. Before the screen says so, nothing that waits for an approval can start.
+    async fn abort(&mut self) -> Vec<u8> {
+        self.approvals.abort().await;
+        self.step(Event::Abort)
     }
 
     /// Changes the state by one event. Returns the bytes that pi must be told.

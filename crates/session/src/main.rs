@@ -21,7 +21,7 @@ fn main() -> ExitCode {
 fn run() -> Result<ExitCode, String> {
     use piecrust_boundary::Outside;
     use piecrust_protocol::Places;
-    use piecrust_session::{UNATTENDED, World};
+    use piecrust_session::{SILENCE, UNATTENDED, World};
 
     // First: it protects this process, and it refuses once a second thread exists.
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
@@ -39,8 +39,10 @@ fn run() -> Result<ExitCode, String> {
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
             llm_key: Box::new(piecrust_boundary::llm_key),
+            git_token: std::sync::Arc::new(piecrust_boundary::git_token),
             outside: Outside::real(),
             unattended: UNATTENDED,
+            silence: SILENCE,
         })
     };
     piecrust_session::run(&Places::new(&home), &arguments, world)

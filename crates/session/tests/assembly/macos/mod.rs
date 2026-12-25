@@ -1,3 +1,4 @@
+mod approvals;
 mod bring_out;
 mod cp04;
 mod cp05;
@@ -8,6 +9,7 @@ mod cp09;
 mod cp11;
 mod fixture;
 mod git;
+mod push;
 mod served;
 mod ui;
 
@@ -25,6 +27,12 @@ macro_rules! tests {
 }
 
 tests! {
+    approvals:
+        cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
+        cp01_yes_to_one_session_sends_the_push_of_another
+        cp03_killed_session_process_hides_a_push_or_repeats_it
+        cp11_answer_goes_over_a_link_that_did_not_bring_the_question
+        cp11_question_or_its_answer_reaches_only_some_uis;
     bring_out:
         cp04_commit_of_the_session_does_not_reach_the_users_branch
         cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told
@@ -55,6 +63,7 @@ tests! {
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
+        cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
@@ -75,6 +84,7 @@ tests! {
         cp08_killed_ui_takes_its_turn_along
         cp08_session_outlives_its_last_ui
         cp08_turn_without_any_ui_never_ends
+        cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again
         cp08_abort_is_lost_when_the_ui_opens_another_session
         cp08_descendant_outlives_a_killed_turn
         cp08_files_of_a_killed_session_stay
@@ -103,12 +113,19 @@ tests! {
         cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces
         cp04_workspace_with_quotes_in_its_name_runs_a_command
         cp04_session_without_git_shows_another_repository_or_is_not_explained
+        cp04_large_files_change_in_a_way_that_the_user_is_not_told_of
         cp04_repository_of_another_kind_loses_its_history_inside
         cp05_repository_that_is_swapped_during_the_start_is_opened
         cp06_token_in_the_settings_of_the_users_repository_is_found_inside;
+    push:
+        cp02_push_without_anybody_to_ask_is_sent_or_waits
+        cp03_session_starts_without_knowing_what_was_done
+        cp06_push_from_a_session_needs_no_yes_or_shows_the_git_token
+        cp08_push_waits_on_after_an_abort;
     served:
         cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them
         cp04_killed_session_process_takes_the_commits_or_the_record_along
+        cp04_nobody_hears_about_large_files_or_again_and_again
         cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back;
     cp11:
         cp11_ui_that_attaches_during_a_turn_shows_another_state
@@ -120,6 +137,8 @@ tests! {
         cp11_process_of_another_build_is_not_noticed
         cp11_ui_that_does_not_read_holds_the_session
         cp11_ui_that_was_cut_goes_on_with_an_old_state
+        cp11_silent_uis_keep_the_user_out
+        cp11_session_is_started_again_unasked
         cp11_ui_goes_on_after_a_gap_in_the_events
         cp11_flood_from_pi_keeps_a_ui_out
         cp11_connection_without_the_token_is_answered

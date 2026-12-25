@@ -20,8 +20,12 @@ hyper = { version = "1.13.1", default-features = false, features = ["http1", "se
 # hyper's own adapters for tokio sockets and timers.
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 # Bounded reading of a request body, and the body types of a response.
-http-body-util = "0.1.5"
-tokio = { version = "1.54.2", default-features = false, features = ["net", "rt", "io-util", "sync", "time"] }
+http-body-util = { version = "0.1.5", features = ["channel"] }
+# `fs` for the packs of waiting pushes, which are too large for memory.
+tokio = { version = "1.54.2", default-features = false, features = ["net", "rt", "io-util", "sync", "time", "macros", "fs"] }
+# git compresses the body of a fetch, and nothing can be decided about it before it is decoded.
+# The decoder in Rust, no C library.
+flate2 = { version = "1.1.1", default-features = false, features = ["rust_backend"] }
 # TLS to the LLM API, with ring. No hand-written TLS and no system OpenSSL.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 # The certificate authorities of the public web, the same on every system.
@@ -30,7 +34,6 @@ webpki-roots = "1.0.12"
 secrecy = "0.10.3"
 
 [dev-dependencies]
-tokio = { version = "1.54.2", default-features = false, features = ["macros"] }
 # A certificate authority that lives for one test, for the fake LLM API.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

@@ -39,7 +39,8 @@ pub(crate) struct Arrival {
     pub(crate) same_build: bool,
 }
 
-/// An open door. Dropping it closes it and takes the token away.
+/// An open door. Dropping it closes it and takes the token away, unless this process is breaking:
+/// a token without a process says so to the UIs.
 pub(crate) struct Door {
     socket: PathBuf,
     token: PathBuf,
@@ -112,7 +113,9 @@ impl Door {
 impl Drop for Door {
     fn drop(&mut self) {
         self.close();
-        drop(fs::remove_file(&self.token));
+        if !std::thread::panicking() {
+            drop(fs::remove_file(&self.token));
+        }
     }
 }
 

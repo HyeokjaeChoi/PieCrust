@@ -145,6 +145,12 @@ impl Reach {
         None
     }
 
+    /// Whether no process runs the session, and the last one was neither killed nor broke: then its
+    /// token would still lie there.
+    pub(crate) fn ended_in_order(&self, id: &SessionId) -> bool {
+        !self.is_held(id) && !self.places.token(id).exists()
+    }
+
     /// Whether a session process has the lock. Asking takes it for a moment, together with others
     /// who ask. A process that starts in that moment ends with [`TAKEN`], and `open` starts
     /// another one.

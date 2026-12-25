@@ -2,7 +2,8 @@
 //! on without any. It also keeps what the next process of the session needs.
 //!
 //! The loop in `lib.rs` is the only caller, and nothing here makes it wait. A UI has a task and a
-//! bounded queue of its own. When the queue is full the UI is cut, and may attach again.
+//! bounded queue of its own. When the queue is full the UI is cut, and may attach again. So is one
+//! that does not answer a ping: it is stopped or hangs, and nobody watches the session with it.
 
 use std::future::pending;
 use std::io;
@@ -13,14 +14,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_boundary::index::{About, Held};
 use piecrust_core::{Event, Session, Text, Turn};
+use piecrust_protocol::approval;
 use piecrust_protocol::{
     Attached, Incoming, MAX_PROMPT, MAX_TO_SESSION, SessionId, ToSession, ToUi, encode,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet, spawn_blocking};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, interval_at, timeout};
 
 use crate::Handle;
 use crate::door::{Arrival, Door, receive};
@@ -60,10 +62,12 @@ pub(crate) struct Served {
     /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
     handle: Handle,
     uis: Vec<Ui>,
-    /// The tasks of `uis`. A UI that has left is found here.
-    tasks: JoinSet<()>,
+    /// The tasks of `uis`. A UI that has left is found here, with true if it was cut.
+    tasks: JoinSet<bool>,
     /// Other builds, which can only end the session.
     others: JoinSet<()>,
+    /// How many requests wait for the user, for the list of sessions.
+    waiting: watch::Receiver<usize>,
     /// The number of the next event.
     next: u64,
     /// When the last UI left, or when the session began.
@@ -75,6 +79,8 @@ pub(crate) struct Served {
     cut: bool,
     /// How long a run goes on without any UI.
     unattended: Duration,
+    /// How long a UI may leave a ping without an answer.
+    silence: Duration,
     /// Nobody comes in any more, and the last events are on their way.
     ending: bool,
     held: Arc<Held>,
@@ -87,6 +93,7 @@ impl Served {
         held: Arc<Held>,
         door: Door,
         unattended: Duration,
+        silence: Duration,
         handle: Handle,
     ) -> Self {
         Self {
@@ -95,6 +102,7 @@ impl Served {
             about,
             unsaved: false,
             saving: None,
+            waiting: handle.approvals().waiting(),
             handle,
             uis: Vec::new(),
             tasks: JoinSet::new(),
@@ -104,18 +112,26 @@ impl Served {
             awaited: true,
             cut: false,
             unattended,
+            silence,
             ending: false,
             held,
         }
     }
 
-    /// Waits until a UI came or left, and does what follows from it. It may be dropped anywhere.
+    /// Waits until a UI came or left or another number of requests waits, and does what follows
+    /// from it. It may be dropped anywhere.
     pub(crate) async fn change(&mut self, session: &watch::Sender<Session>) {
         tokio::select! {
             Some(arrival) = self.door.arrivals.recv() => self.welcome(arrival, session),
-            Some(_) = self.tasks.join_next() => {
+            Some(left) = self.tasks.join_next() => {
                 self.uis.retain(|ui| !ui.task.is_finished());
                 self.alone_since = Instant::now();
+                self.cut |= left.unwrap_or_default();
+            }
+            Ok(()) = self.waiting.changed() => {
+                let waiting = *self.waiting.borrow_and_update();
+                self.about.approvals = u32::try_from(waiting).unwrap_or(u32::MAX);
+                drop(self.held.write_about(&self.about));
             }
             Some(_) = self.others.join_next() => {}
             // The door is closed and nobody is left.
@@ -127,7 +143,7 @@ impl Served {
         let Arrival { stream, same_build } = arrival;
         if !same_build {
             if self.others.len() < MAX_UIS {
-                let task = only_end(stream, self.handle.clone());
+                let task = only_end(stream, self.handle.clone(), self.silence);
                 self.others.spawn_on(task, &self.door.sockets);
             }
             return;
@@ -153,6 +169,7 @@ impl Served {
             whole,
             queued,
             Arc::clone(&waiting),
+            self.silence,
         );
         self.uis.push(Ui {
             queue,
@@ -277,16 +294,21 @@ impl Ui {
     }
 }
 
-/// Talks to one UI until either side has had enough.
+/// Talks to one UI until either side has had enough. True if the UI may come back: it was cut,
+/// because it did not read what it was told of the approvals, or did not answer.
 async fn converse(
     stream: UnixStream,
     handle: Handle,
     whole: Attached,
     mut queued: mpsc::Receiver<Arc<[u8]>>,
     waiting: Arc<AtomicUsize>,
-) {
+    silence: Duration,
+) -> bool {
     let (mut read, mut write) = stream.into_split();
+    let mut approvals = handle.approvals().attach().await;
+    let answers = approvals.answers();
     let (back_in, mut back) = mpsc::channel(1);
+    let (ping, pong) = (Notify::new(), Notify::new());
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
         let mut left = Vec::new();
@@ -296,6 +318,12 @@ async fn converse(
                 ToSession::Hello { .. } => return,
                 ToSession::End => handle.end().await,
                 ToSession::Abort => handle.abort().await,
+                ToSession::Answer {
+                    id,
+                    unknown,
+                    answer,
+                } => answers.answer(id, unknown, answer).await,
+                ToSession::Pong => pong.notify_one(),
                 ToSession::Submit(text) => {
                     let taken = if text.len() > MAX_PROMPT {
                         Err(text)
@@ -316,6 +344,7 @@ async fn converse(
         let whole = spawn_blocking(move || encode(&ToUi::Attached(Box::new(whole))));
         let whole = whole.await.map_err(io::Error::other)?;
         write.write_all(&whole.map_err(io::Error::other)?).await?;
+        let mut over = false;
         loop {
             tokio::select! {
                 bytes = queued.recv() => match bytes {
@@ -328,12 +357,34 @@ async fn converse(
                         if let Ok(message) = back.try_recv() {
                             write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
                         }
-                        return write.shutdown().await;
+                        return write.shutdown().await.map(|()| false);
                     }
                 },
                 Some(message) = back.recv() => {
                     write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
                 }
+                () = ping.notified() => {
+                    write.write_all(&encode(&ToUi::Ping).map_err(io::Error::other)?).await?;
+                }
+                event = approvals.next(), if !over => {
+                    over = event.is_none();
+                    if over && !handle.approvals().are_over() {
+                        return Ok(true);
+                    }
+                    let message = ToUi::Approval(event.unwrap_or(approval::Event::Over));
+                    write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
+                }
+            }
+        }
+    };
+    // A stopped UI does not read either, so this is also the limit for everything written above.
+    let silent = async {
+        let mut due = interval_at(Instant::now() + silence, silence);
+        loop {
+            due.tick().await;
+            ping.notify_one();
+            if timeout(silence, pong.notified()).await.is_err() {
+                return;
             }
         }
     };
@@ -341,20 +392,25 @@ async fn converse(
     let written = tokio::select! {
         // Reading comes first, so that `back` has its message before the end is written.
         biased;
-        () = &mut reading => return,
+        () = &mut reading => return false,
+        () = silent => return true,
         written = writing => written,
     };
     // The UI is gone. What it said last still counts: a prompt, or that the session shall end.
     if written.is_err() {
-        reading.await;
+        drop(timeout(silence, reading).await);
     }
+    written.unwrap_or_default()
 }
 
-/// Another build understands nothing but this. The connection closes when the session is over, so
-/// that the other side knows when it can start its own.
-async fn only_end(mut stream: UnixStream, handle: Handle) {
-    let mut incoming = Incoming::new(MAX_TO_SESSION);
-    if let Some(ToSession::End) = receive(&mut stream, &mut incoming, &mut Vec::new()).await {
+/// Another build understands nothing but this, no ping either. So its connection closes when it
+/// has not said it for a while, and it connects again if it still runs. After the end was said, the
+/// connection closes when the session is over, so that the other side knows when it can start its
+/// own.
+async fn only_end(mut stream: UnixStream, handle: Handle, silence: Duration) {
+    let (mut incoming, mut left) = (Incoming::new(MAX_TO_SESSION), Vec::new());
+    let said = timeout(silence, receive(&mut stream, &mut incoming, &mut left)).await;
+    if let Ok(Some(ToSession::End)) = said {
         handle.end().await;
         pending().await
     }

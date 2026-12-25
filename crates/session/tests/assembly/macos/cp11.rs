@@ -2,22 +2,22 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use piecrust_client::{Command, Config, Open, Update, connect};
+use piecrust_client::approval::Event as Asked;
+use piecrust_client::{Command, Config, Link, Open, Update, connect};
 use piecrust_core::{Event, Item, Session, Text, Turn, step};
-use piecrust_protocol::{Attached, MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
+use piecrust_protocol::{Hello, MAX_HELLO, MAX_PROMPT, SessionId, ToSession, ToUi, Token};
 use piecrust_testkit::{Block, Reply};
 
 use super::cp08::harness;
 use super::fixture::{
     NO_GIT, PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
 };
-use super::ui::{Home, Raw, Ui, hello, list, told, words};
+use super::ui::{Home, Played, Raw, Ui, hello, list, told, words};
 
 pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried {
     let root = Root::new()?;
@@ -496,6 +496,139 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
     sleeps.end()
 }
 
+/// As many as there may be, and none of them reads or says anything any more.
+pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
+    let root = Root::new()?;
+    // More than a socket holds.
+    let long = Block::Text(Box::leak("long ".repeat(10_000).into_boxed_str()));
+    let home = Home::new(&root, [Reply::Message(vec![long])])?;
+    home.silence(Duration::from_secs(3))?;
+    let id = SessionId::new(8);
+    let mut process = home.serve(&id, true)?;
+    let mut lives = home.open(Open::Existing(id.to_string()))?;
+    lives.turn()?;
+    let (hello, token) = hello(&home, id.as_str())?;
+    // The first of them does not even read what the session is.
+    let mut deaf = Raw::connect(&home, id.as_str())?;
+    deaf.send(&ToSession::Hello {
+        hello: hello.clone(),
+        token: token.clone(),
+    })?;
+    check(deaf.receive()?.is_some(), "a hello", id.as_str())?;
+    let silent = |_| Raw::attach(&home, id.as_str());
+    let silent: Vec<Raw> = (0..6).map(silent).collect::<Tried<_>>()?;
+    let kept_out = told(home.config.clone(), Open::Existing(id.to_string()))?;
+    check(kept_out.concat().contains("8개"), "the ninth UI", kept_out)?;
+    for mut raw in silent {
+        same("a ping", raw.receive()?, Some(ToUi::Ping))?;
+        same("after it", raw.receive()?, None)?;
+    }
+    same("half of the session", deaf.receive()?, None)?;
+    // It answered, or it would have come back since.
+    lives.send(Command::Submit("again".to_owned()))?;
+    let next = lives.next()?;
+    let submitted = Event::Submit("again".to_owned());
+    check(next == Update::Event(submitted), "the UI that lives", next)?;
+    home.open(Open::Existing(id.to_string()))?;
+
+    // The same for those of another build, which are pinged by nobody.
+    let other = || {
+        let mut raw = Raw::connect(&home, id.as_str())?;
+        let mut hello = hello.clone();
+        hello.protocol += 1;
+        let token = token.clone();
+        raw.send(&ToSession::Hello { hello, token })?;
+        check(raw.receive()?.is_some(), "a hello", id.as_str())?;
+        Tried::Ok(raw)
+    };
+    for mut raw in (0..8).map(|_| other()).collect::<Tried<Vec<_>>>()? {
+        same("without the end", raw.receive()?, None)?;
+    }
+    other()?.send(&ToSession::End)?;
+    let ended = process.wait().map_err(said)?;
+    check(ended.success(), "the session process", ended)
+}
+
+/// A session starts only when the user says so: not when its process was killed, and not when it
+/// ended while this UI was cut.
+pub(crate) fn cp11_session_is_started_again_unasked() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    let before = words(&ui.session);
+    ui.end()?;
+    let text = ui.id.clone();
+    home.wait_for_the_end(&text)?;
+    let id: SessionId = text.parse().map_err(said)?;
+    let open = || connect(home.config.clone(), Some(Open::Existing(text.clone())));
+    let running = |ui: &mut Ui| -> Tried<Vec<bool>> {
+        let entries = list(ui)?;
+        Ok(entries.iter().map(|entry| entry.running).collect())
+    };
+
+    let played = Played::new(&home, id.clone())?;
+    let link = open();
+    let mut client = played.accept()?;
+    client.send(&played.whole(0, Session::default()))?;
+    for _ in 0..2 {
+        client.send(&ToUi::Ping)?;
+        client.expect(&ToSession::Pong)?;
+    }
+    let mut ui = Ui::attached(link)?;
+    played.end(&home)?;
+    drop(client);
+    // As for a UI that was there.
+    same("the approvals", ui.approval()?, Asked::Over)?;
+    ui.until_turn(Turn::Ended)?;
+    same("nobody runs it", running(&mut ui)?, vec![false])?;
+    ui.send(Command::Restart)?;
+    ui.until_turn(Turn::Idle)?;
+    same("the conversation", words(&ui.session), before)?;
+    ui.end()?;
+    home.wait_for_the_end(&text)?;
+
+    // What a UI hears until its link ends, after the first update.
+    let rest = |link: Link| -> Tried<Vec<Update>> {
+        let mut rest = Vec::new();
+        loop {
+            match link.updates.recv_timeout(PATIENCE) {
+                Ok(update) => rest.push(update),
+                Err(RecvTimeoutError::Disconnected) => return Ok(rest),
+                Err(RecvTimeoutError::Timeout) => return Err(format!("no end: {rest:?}")),
+            }
+        }
+    };
+    let lost = "세션 프로세스가 끝났습니다. 세션을 다시 열면 이어집니다";
+    let lost = || vec![Update::Problem(Text::new(lost))];
+    // A process of another build closes a UI that says nothing. The UI hears of it only once.
+    let played = Played::new(&home, id.clone())?;
+    let link = open();
+    let other = || {
+        played.accept_as(Hello {
+            protocol: 1,
+            build: "other".to_owned(),
+        })
+    };
+    drop(other()?);
+    let again = other()?;
+    let first = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    same("the first update", first, Update::OtherBuild)?;
+    played.end(&home)?;
+    drop(again);
+    same("another build", rest(link)?, lost())?;
+
+    // Killed.
+    let played = Played::new(&home, id)?;
+    let link = open();
+    let mut client = played.accept()?;
+    client.send(&played.whole(0, Session::default()))?;
+    let first = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    check(matches!(first, Update::Attached { .. }), "at first", &first)?;
+    drop((client, played));
+    same("killed", rest(link)?, lost())
+}
+
 pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
@@ -531,39 +664,26 @@ pub(crate) fn cp11_flood_from_pi_keeps_a_ui_out() -> Tried {
 pub(crate) fn cp11_ui_goes_on_after_a_gap_in_the_events() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
-    // The test plays the session process: it holds the lock, and a token lies beside its socket.
-    let id = SessionId::new(11);
-    let (lock, token) = (home.places.lock(&id), home.places.token(&id));
-    for file in [&lock, &token] {
-        fs::create_dir_all(file.parent().ok_or("no parent")?).map_err(said)?;
-    }
-    let lock = fs::File::create(lock).map_err(said)?;
-    lock.lock().map_err(said)?;
-    fs::write(token, Token::new([7; 32]).as_str()).map_err(said)?;
-    let listener = UnixListener::bind(home.places.socket(&id)).map_err(said)?;
-    let (hello, _) = hello(&home, id.as_str())?;
+    let played = Played::new(&home, SessionId::new(11))?;
     let whole = |next, notice: &str| {
         let mut session = Session::default();
         drop(step(&mut session, Event::Notice(notice.to_owned())));
-        ToUi::Attached(Box::new(Attached {
-            id: id.clone(),
-            workspace: Text::new("ws"),
-            next,
-            session,
-        }))
+        played.whole(next, session)
     };
     let notice = |first, text: &str| ToUi::Events {
         first,
         events: vec![Event::Notice(text.to_owned())],
     };
-    let link = connect(home.config.clone(), Some(Open::Existing(id.to_string())));
-    let greet = |messages: [ToUi; 3]| -> Tried<Raw> {
-        let mut raw = Raw::new(listener.accept().map_err(said)?.0)?;
-        for message in [ToUi::Hello(hello.clone())].into_iter().chain(messages) {
-            let bytes = piecrust_protocol::encode(&message).map_err(said)?;
-            raw.stream.write_all(&bytes).map_err(said)?;
-        }
-        Ok(raw)
+    let link = connect(
+        home.config.clone(),
+        Some(Open::Existing(SessionId::new(11).to_string())),
+    );
+    let greet = |messages: [ToUi; 3]| {
+        let mut client = played.accept()?;
+        messages
+            .iter()
+            .try_for_each(|message| client.send(message))?;
+        Tried::Ok(client)
     };
     // Number 6 is missing.
     let _first = greet([whole(5, "whole"), notice(5, "five"), notice(7, "seven")])?;

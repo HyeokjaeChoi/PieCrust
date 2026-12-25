@@ -5,7 +5,8 @@ use std::sync::mpsc::SyncSender;
 use std::{io::Read, thread};
 
 use piecrust_core::{Event, Text};
-use piecrust_protocol::{Attached, MAX_PROMPT, SessionEntry, ToSession, ToUi};
+use piecrust_protocol::approval::{self, RequestId};
+use piecrust_protocol::{Attached, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
@@ -32,6 +33,8 @@ pub(crate) fn start(
             updates,
             reach: Reach::new(config),
             seat: None,
+            last: None,
+            stale: 0,
         };
         match runtime {
             Ok(runtime) => runtime.block_on(async {
@@ -64,6 +67,8 @@ struct Seat {
     sent: Vec<String>,
     /// An abort or an end that was sent and has not come back.
     asked: Option<ToSession>,
+    /// The question that came over this connection and waits.
+    question: Option<RequestId>,
     /// The end of the session was shown.
     over: bool,
 }
@@ -72,6 +77,11 @@ struct Link {
     updates: SyncSender<Update>,
     reach: Reach,
     seat: Option<Seat>,
+    /// The session of the last seat, which may have ended.
+    last: Option<SessionId>,
+    /// The commands that are next to come and were sent before the link was made anew, or while it
+    /// was. The UI had not seen any question of the new connection then.
+    stale: usize,
 }
 
 impl Link {
@@ -95,15 +105,23 @@ impl Link {
             };
             tokio::select! {
                 command = commands.recv() => {
-                    self.command(command.ok_or(Gone)?).await?;
+                    let command = command.ok_or(Gone)?;
+                    let moves = matches!(command, Command::Open(_) | Command::Restart);
+                    self.command(command).await?;
+                    if moves {
+                        self.stale = commands.len();
+                    }
                 }
                 message = message => {
                     let kept = match message {
                         Some(message) => self.message(message)?,
                         None => false,
                     };
-                    if !kept && !self.lost().await? {
-                        return Ok(());
+                    if !kept {
+                        if !self.lost().await? {
+                            return Ok(());
+                        }
+                        self.stale = commands.len();
                     }
                 }
             }
@@ -120,6 +138,8 @@ impl Link {
     }
 
     async fn command(&mut self, command: Command) -> Result<(), Gone> {
+        let stale = self.stale > 0;
+        self.stale = self.stale.saturating_sub(1);
         match command {
             Command::Submit(text) if text.len() > MAX_PROMPT => {
                 self.tell(Update::Returned(text))?;
@@ -139,6 +159,21 @@ impl Link {
                 self.ask(ToSession::Abort);
                 Ok(())
             }
+            Command::Answer {
+                id,
+                unknown,
+                answer,
+            } => {
+                let asks = |seat: &&mut Seat| !stale && seat.question.as_ref() == Some(&id);
+                if let Some(seat) = self.seat.as_mut().filter(asks) {
+                    seat.connection.send(&ToSession::Answer {
+                        id,
+                        unknown,
+                        answer,
+                    });
+                }
+                Ok(())
+            }
             Command::End => {
                 self.ask(ToSession::End);
                 // The other build shows no end of its own.
@@ -152,13 +187,14 @@ impl Link {
             }
             Command::Restart => {
                 self.ask(ToSession::End);
-                let Some(mut seat) = self.seat.take() else {
-                    return Ok(());
-                };
-                seat.connection.closed().await;
-                self.give_back(seat.sent)?;
-                let id = seat.connection.id().to_string();
-                self.open(Open::Existing(id)).await
+                if let Some(mut seat) = self.seat.take() {
+                    seat.connection.closed().await;
+                    self.give_back(seat.sent)?;
+                }
+                match &self.last {
+                    Some(id) => self.open(Open::Existing(id.to_string())).await,
+                    None => Ok(()),
+                }
             }
             Command::ListSessions => match list(self.reach.config()).await {
                 Ok(entries) => self.tell(Update::Sessions(entries)),
@@ -190,13 +226,9 @@ impl Link {
             before.connection.flush().await;
             self.give_back(before.sent)?;
         }
-        self.seat = Some(Seat {
-            connection,
-            next: whole.as_ref().map(|whole| whole.next),
-            sent: Vec::new(),
-            asked: None,
-            over: false,
-        });
+        self.last = Some(connection.id().clone());
+        let next = whole.as_ref().map(|whole| whole.next);
+        self.seat = Some(Seat::new(connection, next));
         self.tell(match whole {
             None => Update::OtherBuild,
             Some(Attached {
@@ -241,6 +273,26 @@ impl Link {
                 self.tell(Update::Returned(text))?;
                 Ok(true)
             }
+            ToUi::Approval(event) => {
+                match &event {
+                    approval::Event::Asked(question) => {
+                        seat.question = Some(question.id.clone());
+                    }
+                    approval::Event::Approved(id) | approval::Event::Ended { id, .. }
+                        if seat.question.as_ref() == Some(id) =>
+                    {
+                        seat.question = None;
+                    }
+                    _ => {}
+                }
+                self.tell(Update::Approval(event))?;
+                Ok(true)
+            }
+            // Without the UI: whether its user does anything makes no difference.
+            ToUi::Ping => {
+                seat.connection.send(&ToSession::Pong);
+                Ok(true)
+            }
             ToUi::Hello(_) | ToUi::Attached(_) | ToUi::Refused(_) => Ok(false),
         }
     }
@@ -254,10 +306,15 @@ impl Link {
         if seat.over {
             return Ok(true);
         }
-        // The process lives if it has only cut this UI, which did not read for a while.
+        // The process lives if it has only cut this UI, which did not read or answer for a while.
         let id = seat.connection.id().clone();
         drop(seat.connection);
         if let Some(reached) = self.reach.again(&id).await {
+            if seat.next.is_none() && reached.whole.is_none() {
+                // A process of another build closes what says nothing. The UI knows of it already.
+                self.seat = Some(Seat::new(reached.connection, None));
+                return Ok(true);
+            }
             self.sit(reached).await?;
             // An abort may act twice so. It must not be lost because the session looks idle now:
             // only pi says that it is.
@@ -266,7 +323,12 @@ impl Link {
             }
             return Ok(true);
         }
-        if seat.asked == Some(ToSession::End) {
+        // It may have ended while this UI was cut, by itself or by the word of another UI. Only the
+        // user starts it again: that may ask for the key. A process of another build has shown
+        // nothing that could end on the screen.
+        let ended = seat.next.is_some() && self.reach.ended_in_order(&id);
+        if ended || seat.asked == Some(ToSession::End) {
+            self.tell(Update::Approval(approval::Event::Over))?;
             self.tell(Update::Event(Event::HarnessExited))?;
             return Ok(true);
         }
@@ -284,6 +346,17 @@ impl Link {
 }
 
 impl Seat {
+    fn new(connection: Connection, next: Option<u64>) -> Self {
+        Self {
+            connection,
+            next,
+            sent: Vec::new(),
+            asked: None,
+            question: None,
+            over: false,
+        }
+    }
+
     /// Another UI may have sent the same text. Then one of the two is settled, whichever it is.
     fn answered(&mut self, text: &str) {
         if let Some(at) = self.sent.iter().position(|sent| sent == text) {

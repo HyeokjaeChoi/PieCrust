@@ -617,6 +617,53 @@ pub(crate) fn cp08_killed_ui_takes_its_turn_along() -> Tried {
     stays.end()
 }
 
+/// A UI that is stopped with ^Z keeps its connection. Nobody watches the turn with it.
+#[expect(clippy::disallowed_methods, reason = "starts and stops a real UI")]
+pub(crate) fn cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("exec 9<> alive; echo up > ready; sleep 1000")])?;
+    for name in ["alive", "ready"] {
+        named_pipe(&home.place.path("ws").join(name))?;
+    }
+    home.unattended(Duration::from_millis(50))?;
+    home.silence(Duration::from_secs(1))?;
+    let mut stopped = Command::new(&home.config.program)
+        .args([UI_PROCESS, &home.place.text(""), &home.place.text("ws")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(said)?;
+    let mut said_by_it = BufReader::new(stopped.stdout.take().ok_or("no stdout")?);
+    let mut id = String::new();
+    said_by_it.read_line(&mut id).map_err(said)?;
+    let id = id.trim();
+    let alive = on_runtime(async {
+        let ready = listen(home.place.path("ws/ready")).await?;
+        same("ready", &*hear(ready).await?, "up\n")?;
+        listen(home.place.path("ws/alive")).await
+    })?;
+    let kill = |name: &str| outside("/bin/kill", &[name, &stopped.id().to_string()], &root.0);
+    kill("-STOP")?;
+    same("alive", &*on_runtime(hear(alive))?, "")?;
+    let mut ui = home.open(Open::Existing(id.to_owned()))?;
+    let told = words(&ui.session).join("\n");
+    check(
+        told.contains("PieCrust: 화면 없이"),
+        "the user is told",
+        told,
+    )?;
+
+    // While it is stopped, the user ends the session elsewhere. It says so when it runs again.
+    ui.end()?;
+    home.wait_for_the_end(id)?;
+    kill("-CONT")?;
+    let mut last = String::new();
+    said_by_it.read_line(&mut last).map_err(said)?;
+    same("what it says", &*last, "ended\n")?;
+    let ended = stopped.wait().map_err(said)?;
+    check(ended.success(), "the UI", ended)
+}
+
 pub(crate) fn cp08_session_outlives_its_last_ui() -> Tried {
     let root = Root::new()?;
     // What is started in the background holds the pipe for longer than the turn.

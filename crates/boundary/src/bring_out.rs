@@ -354,6 +354,23 @@ impl Commits {
         self.bring(true, patience)
     }
 
+    /// Whether the user's repository has this commit, so that `git show` finds it there. It blocks
+    /// for as long as git takes.
+    pub fn has(&self, commit: &str) -> bool {
+        self.0.lock().is_ok_and(|mut session| {
+            session.host.until = Instant::now() + STEP_TIME;
+            session
+                .host
+                .commit(commit)
+                .is_ok_and(|found| found.is_some())
+        })
+    }
+
+    /// See [`Host::uses_lfs`]. Only for the start: it blocks while commits come out.
+    pub fn uses_lfs(&self) -> bool {
+        self.0.lock().is_ok_and(|session| session.host.uses_lfs())
+    }
+
     /// The git directory of the user that the commits belong to.
     pub fn repository(&self) -> PathBuf {
         let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);

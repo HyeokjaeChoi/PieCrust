@@ -16,16 +16,19 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
+use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
+use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE};
-use crate::commits::Left;
+use crate::commits::{Brought, Left, NotBrought};
 use crate::repositories::{DotGit, remember};
 use crate::repository::{Host, Unusable};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::{
-    KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim,
+    GIT_ACCOUNT, KEY_ACCOUNT, KEY_SERVICE, NotStarted, POLICY_FILE, Programs, Refusal, Start,
+    WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -43,6 +46,9 @@ const END_PATIENCE: Duration = Duration::from_mins(2);
 /// ponytail: about 1 GB of commits at most, or else the directory stays and the user hears of it
 /// each time.
 pub(crate) const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
+/// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
+/// the other, and seldom.
+const WAITING_NEWS: usize = 16;
 /// What pi asks the LLM API for until the user can choose.
 const MODEL: &str = "claude-sonnet-4-6";
 
@@ -55,10 +61,19 @@ pub struct Started {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+    /// For the UIs, and for whoever stops the work.
+    pub approvals: Approvals,
+    /// What came of [`Commits::bring_out`] before each push that the user is asked about. Tell the
+    /// user, like after a turn.
+    pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    /// The repository uses git LFS, and git inside does not. Tell the user when it starts.
+    pub uses_lfs: bool,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
-    // In the order in which a drop lets them go: the way out first, the files last.
+    // In the order in which a drop lets them go: the way out first, then what is on its way
+    // because of a yes, the files last.
     proxy: Proxy,
+    driver: Driver,
     inside: Ending,
 }
 
@@ -117,6 +132,30 @@ pub fn llm_key() -> Result<SecretString, Refusal> {
     Ok(key.into())
 }
 
+/// From `<Security/SecBase.h>`: there is no such entry.
+const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+
+/// The user's token for GitHub, from the Keychain (ADR 0007), or `None` if there is none. The
+/// system may ask the user to allow it. Only the session process calls this, once, for the first
+/// fetch or push. The error is for whoever runs git.
+pub fn git_token() -> Result<Option<SecretString>, String> {
+    let unread = |problem: &str| {
+        format!(
+            "the token for GitHub cannot be read, and this session does not ask for it again. A \
+             new session does. Allow it there, or remove the entry {GIT_ACCOUNT} of {KEY_SERVICE} \
+             from the Keychain: {problem}"
+        )
+    };
+    match security_framework::passwords::get_generic_password(KEY_SERVICE, GIT_ACCOUNT) {
+        Ok(token) => match String::from_utf8(token) {
+            Ok(token) => Ok(Some(token.into())),
+            Err(_) => Err(unread("it is not text")),
+        },
+        Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
+        Err(error) => Err(unread(&error.to_string())),
+    }
+}
+
 /// Runs a part of the start that waits for the disk or for a process, off the runtime and not for
 /// ever. What a late part holds is let go when it is done.
 async fn part<T: Send + 'static>(
@@ -141,20 +180,27 @@ pub async fn start(start: Start) -> Result<Started, NotStarted> {
 /// `earlier` gets what became of sessions that are over, whatever becomes of this one.
 async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal> {
     let Start {
+        session,
         workspace,
         state_dir,
+        journal,
         run_dir,
         private,
         record,
         programs,
         llm_key,
+        git_token,
         outside,
     } = start;
 
+    let own = Own {
+        private,
+        journal: journal.clone(),
+    };
     let pi_cli = programs.pi_cli.clone();
     let node = programs.node.join("bin/node");
     let (prepared, left) =
-        part(move || prepare(&workspace, &state_dir, &run_dir, &private, programs)).await?;
+        part(move || prepare(&workspace, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
         policy,
         mut inputs,
@@ -166,7 +212,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
     let kept = record.clone();
-    let (policy, mut inputs, commits) = part(move || {
+    let (policy, mut inputs, commits, uses_lfs) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
         }
@@ -174,7 +220,38 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             None => Err(WithoutGit::NotTheRoot),
             Some(own) => own_git(&own, &mut inputs, &policy)?,
         };
-        Ok((policy, inputs, commits))
+        let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
+        Ok((policy, inputs, commits, uses_lfs))
+    })
+    .await?;
+
+    let policy = Arc::new(Mutex::new(policy));
+    let (questions, asked) = mpsc::channel(4);
+    let shared = Arc::clone(&policy);
+    let (tell, brought) = mpsc::channel(WAITING_NEWS);
+    let own_commits = commits.as_ref().ok().cloned();
+    let bring_out: BringOut = Arc::new(move |commit| {
+        let Some(commits) = &own_commits else {
+            return false;
+        };
+        // If nobody listens, the user misses a line about commits that they can find.
+        drop(tell.try_send(commits.bring_out()));
+        commits.has(commit)
+    });
+    let (approvals, driver) = part(move || {
+        let approving = Approvals::start(
+            session.clone(),
+            &journal,
+            shared,
+            asked,
+            bring_out,
+            approvals::WAIT,
+        );
+        approving.map_err(|error| Refusal::Approvals {
+            journal,
+            problem: error.to_string(),
+            unknown: approvals::unknown(&session, &error),
+        })
     })
     .await?;
 
@@ -182,13 +259,15 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let llm_key = spawn_blocking(llm_key)
         .await
         .map_err(|error| Refusal::Key(error.to_string()))??;
-    let policy = Arc::new(Mutex::new(policy));
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
     let proxy = loop {
         let config = Config {
             llm_key: llm_key.clone(),
+            git_token: Arc::clone(&git_token),
             policy: Arc::clone(&policy),
+            packs: inputs.state_dir.clone(),
+            questions: questions.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)
@@ -222,6 +301,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
     settings_file("agent/settings.json", "{}").map_err(settings)?;
+    let git_config = proxy.git_config().expose_secret();
+    settings_file("home/.gitconfig", git_config).map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
@@ -312,8 +393,12 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         stdin: pipes.as_mut().and_then(|pipes| pipes.stdin.take()),
         stdout: pipes.as_mut().and_then(|pipes| pipes.stdout.take()),
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
+        approvals,
+        brought,
         proxy,
+        driver,
         inside,
+        uses_lfs,
         earlier: Vec::new(),
     })
 }
@@ -327,13 +412,19 @@ struct Prepared {
     directory: Directory,
 }
 
+/// What nothing inside may reach, beside the directories that every session has.
+struct Own {
+    private: Vec<PathBuf>,
+    journal: PathBuf,
+}
+
 /// Finds and judges everything that the user's machine brings. The second value is what earlier
 /// sessions have left.
 fn prepare(
     workspace: &Path,
     state_dir: &Path,
     run_dir: &Path,
-    private: &[PathBuf],
+    own_files: &Own,
     programs: Programs,
 ) -> Result<(Prepared, Vec<Directory>), Refusal> {
     let state_dir = own_directory(state_dir)?;
@@ -349,7 +440,11 @@ fn prepare(
     };
     let run_dir = own_directory(run_dir)?;
     let reached = [&workspace, &git_dir, &programs.pi, &programs.node];
-    keep_apart(private, &reached, &policy)?;
+    keep_apart(&own_files.private, &reached, &policy)?;
+    // Sessions write in `run_dir`, those before this one too.
+    let journal = own_files.journal.parent().map(Path::to_owned);
+    let reached = [&reached[..], &[&run_dir]].concat();
+    keep_apart(journal.as_slice(), &reached, &policy)?;
     let made = make(&run_dir).map_err(|error| directory_problem(&run_dir, error))?;
     let (directory, left) = made;
     fill(&directory.path, &run_dir, &state_dir)?;
@@ -508,16 +603,18 @@ impl Started {
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after
-    /// [`Commits::bring_out`]: call it when a turn has ended, and before a push is shown.
+    /// [`Commits::bring_out`]: call it when a turn has ended. Before a push is shown it has been
+    /// called already, see [`brought`](Self::brought).
     pub fn commits(&self) -> Option<Commits> {
         self.inside.0.as_ref()?.commits.as_ref().ok().cloned()
     }
 
-    /// Ends the session and returns when nothing of it is left: the proxy is closed, every
-    /// process inside is killed, the last commits are brought out, repositories that the session
-    /// has left in the workspace are disarmed, and the session directory is removed. If something
-    /// of that does not work, the directory stays and the next start tries again: the second value
-    /// has it all. It blocks for as long as this takes, so call it off the runtime.
+    /// Ends the session and returns when nothing of it is left: the proxy is closed, what waits
+    /// for an approval or was approved is cut off, every process inside is killed, the last commits
+    /// are brought out, repositories that the session has left in the workspace are disarmed, and
+    /// the session directory is removed. If something of that does not work, the directory stays
+    /// and the next start tries again: the second value has it all. It blocks for as long as this
+    /// takes, so call it off the runtime.
     ///
     /// After [`Ended::SurvivorsPossible`] something may live on inside the sandbox. It has no
     /// proxy: no other session gets that port or that token.
@@ -525,12 +622,14 @@ impl Started {
         let Self {
             stdin,
             proxy,
+            driver,
             mut inside,
             ..
         } = self;
         drop(stdin);
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
+        drop(driver);
         let inside = inside.0.take();
         inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end)
     }
