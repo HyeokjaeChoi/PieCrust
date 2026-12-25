@@ -109,6 +109,29 @@ fn cp17_gui_click_after_the_list_moved_keeps_another_proposal() {
     assert_eq!(ui.asked(), [Remember::Keep(fixtures::PROPOSALS[1].into())]);
 }
 
+/// In a narrow window the page of the sessions lies over the notes.
+#[test]
+fn cp17_gui_time_before_a_press_counts_runs_under_another_page() {
+    let save = "저장: 짧은 제안";
+    let mut ui = Ui::after((SMALL.0, 1400.0), fixtures::remembering(&["짧은 제안"]));
+    ui.memory_key();
+    ui.chord(Key::Command('b'), COMMAND);
+    ui.update(Update::Found(LIST, found(&LIST)));
+    ui.seconds(3);
+    assert!(!ui.names("button").contains(&save.into()));
+    drop(ui.asked());
+    ui.window.key(KeyEvent {
+        key: Key::Command('b'),
+        mods: COMMAND,
+    });
+    ui.frame(PresentedOutcome::Presented(None));
+    ui.click_quickly(save);
+    assert_eq!(ui.asked(), []);
+    ui.seconds(2);
+    ui.click("button", save);
+    assert_eq!(ui.asked(), [Remember::Keep("짧은 제안".into())]);
+}
+
 /// Tabs until the button with this name has the keyboard.
 fn tab_to(ui: &mut Ui, name: &str) {
     for _ in 0..80 {

@@ -90,7 +90,8 @@ impl App {
     /// Runs with every turn of the window: the buttons of the notes wait after the list moved.
     pub(super) fn tick_memory(&mut self, now: f64, tx: &mut Tx) -> bool {
         let built = self.layout.shows(&PANEL) && self.beside.memory.shown;
-        let covered = self.approval.is_open() || self.dialog.is_some();
+        let over = self.approval.is_open() || self.dialog.is_some();
+        let covered = over || self.layout.hides_right();
         let session = self.chat.session();
         self.beside.memory.tick(now, built, covered, session, tx)
     }

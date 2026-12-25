@@ -1,6 +1,8 @@
 //! CP-26 where the requests run: what they cost is held, counted and written down out here, and
 //! nothing inside can leave that out.
 
+mod model;
+
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
@@ -75,6 +77,14 @@ impl World {
 
 fn asks(model: &str) -> String {
     BODY.replace(OPUS, model)
+}
+
+/// Asks for as little as a request can cost.
+const SMALL: &str = r#"{"model":"claude-haiku-5-5","max_tokens":1,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],"stream":true}"#;
+
+fn past_the_limit(news: &News) -> bool {
+    let limit = |why| matches!(why, NotSent::Limit { .. });
+    matches!(news, News::NotSent { why, .. } if limit(*why))
 }
 
 fn sent(requests: &mut mpsc::Receiver<Seen>) -> (String, String) {
@@ -156,6 +166,78 @@ async fn cp26_request_over_the_limit_reaches_the_llm() {
     assert_eq!(world.exchange(&request).await.status, 200);
 }
 
+/// Code inside can ask for any number of names, which costs nothing.
+#[tokio::test]
+async fn cp26_code_inside_silences_what_is_told_of_the_limit() {
+    let (mut world, mut requests) = world_with_llm(OK).await;
+    let ask = async |world: &World, body: &str| {
+        let status = world.exchange(&world.request(body)).await.status;
+        world.settled().await;
+        status
+    };
+    // Nobody reads the news meanwhile.
+    for number in 0..80 {
+        assert_eq!(ask(&world, &asks(&format!("claude-x-{number}"))).await, 200);
+        assert!(requests.try_recv().is_ok());
+    }
+    for round in 0..3 {
+        world.limit(1);
+        assert_eq!(ask(&world, BODY).await, 403);
+        let news = world.news();
+        let told = news.iter().filter(|news| past_the_limit(news)).count();
+        assert_eq!(told, 1, "{round}: {news:?}");
+        world.spending.asked_again();
+        assert_eq!(ask(&world, BODY).await, 403);
+        assert!(matches!(&*world.news(), [news] if past_the_limit(news)));
+    }
+}
+
+/// Whoever reads the news may be slow. Then some are lost, but not for good.
+#[test]
+fn cp26_news_without_room_are_never_told() {
+    let (spending, mut news) = Spending::new(Ledger::default(), Records::default().keep());
+    let refuse = |limit| {
+        spending.change(|ledger| ledger.set_limit(Some(limit)));
+        assert!(matches!(admit(&spending), Err(NotSent::Limit { .. })));
+        for number in 0..20 {
+            let unknown = asks(&format!("claude-x-{number}"));
+            assert_eq!(ask(&spending, &unknown).err(), Some(NotSent::Unpriced));
+        }
+    };
+    (0..20).for_each(refuse);
+    let mut read = || std::iter::from_fn(|| news.try_recv().ok()).collect::<Vec<_>>();
+    assert!(read().len() < 20 * 10, "there is room for all of them");
+    // Nothing was forgotten that has found no room.
+    for number in 0..20 {
+        drop(ask(&spending, &asks(&format!("claude-x-{number}"))));
+    }
+    assert!(matches!(admit(&spending), Err(NotSent::Limit { .. })));
+    let told = read();
+    assert!(told.iter().any(past_the_limit), "{told:?}");
+}
+
+#[tokio::test]
+async fn cp26_small_request_takes_back_that_the_limit_was_reached() {
+    let (world, _requests) = world_with_llm(OK).await;
+    let ask = async |body: &str| world.exchange(&world.request(body)).await.status;
+    for user in [Spending::asked_again, |spending: &Spending| {
+        spending.change(|ledger| ledger.set_limit(Some(5_000)));
+    }] {
+        world.limit(5_000);
+        // Somebody who looks only now and then.
+        let mut late = world.spending.account();
+        assert!(!late.borrow_and_update().over);
+        assert_eq!(ask(BODY).await, 403);
+        assert_eq!(ask(SMALL).await, 200);
+        assert!(late.borrow_and_update().over);
+        assert!(world.settled().await.over);
+        user(&world.spending);
+        assert!(!world.account().over);
+        assert_eq!(ask(SMALL).await, 200);
+        assert!(!world.account().over);
+    }
+}
+
 #[tokio::test]
 async fn cp26_code_inside_chooses_what_the_user_pays_for() {
     let (world, mut requests) = world_with_llm(OK).await;
@@ -189,17 +271,21 @@ async fn cp26_code_inside_chooses_what_the_user_pays_for() {
     assert_eq!(world.proxy.models().seen(), [FABLE]);
     assert_eq!(world.proxy.models().instead(), ["claude-opus-4-8"]);
 
-    // The user hears of each other model once, but not of any number of names.
+    // The user hears of each other model once, and of any number of names that there are more.
     let (mut world, mut requests) = world_with_llm(OK).await;
-    let mut told = 0;
-    for number in (0..40).chain([0]) {
-        let request = world.request(&asks(&format!("claude-x-{number}")));
-        assert_eq!(world.exchange(&request).await.status, 200);
-        world.settled().await;
-        assert!(requests.try_recv().is_ok());
-        told += world.news().len();
+    for more in [9, 1] {
+        let mut told = Vec::new();
+        for number in (0..40).chain([0]) {
+            let request = world.request(&asks(&format!("claude-x-{number}")));
+            assert_eq!(world.exchange(&request).await.status, 200);
+            world.settled().await;
+            assert!(requests.try_recv().is_ok());
+            told.extend(world.news());
+        }
+        assert_eq!(told.len(), more);
+        assert_eq!(told.last(), Some(&News::More));
+        world.spending.asked_again();
     }
-    assert_eq!(told, 32);
 }
 
 #[tokio::test]
@@ -411,9 +497,44 @@ async fn cp26_request_runs_beside_another_one_that_holds_the_rest() {
     let (status, kind, message) = reply.error();
     assert_eq!((status, kind), (429, "rate_limit_error"));
     assert!(message.contains("rate limit"), "{message}");
-    // It gets its turn, so there is nothing to tell.
-    assert_eq!(world.news(), []);
+    // pi tries again a few times and then gives up, so the user hears why.
+    assert!(matches!(
+        &*world.news(),
+        [News::NotSent {
+            why: NotSent::Busy { .. },
+            ..
+        }]
+    ));
     drop(stream);
+}
+
+#[test]
+fn cp26_request_that_waits_for_others_is_not_told() {
+    let (spending, mut news) = Spending::new(Ledger::default(), Records::default().keep());
+    let mut told = || std::iter::from_fn(|| news.try_recv().ok()).count();
+    let busy = || spending.account().borrow().busy;
+    // Enough for one and not for two.
+    spending.change(|ledger| ledger.set_limit(Some(40_000)));
+    let runs = admit(&spending).unwrap();
+    for more in [1, 0] {
+        assert!(matches!(admit(&spending), Err(NotSent::Busy { .. })));
+        assert!(busy() && !spending.account().borrow().over);
+        assert_eq!(told(), more);
+    }
+    // That a small one gets its turn says nothing about the others, one as dear does.
+    let small = ask(&spending, SMALL).unwrap();
+    assert!(busy());
+    drop((runs, small));
+    assert!(busy());
+    let runs = admit(&spending).unwrap();
+    assert!(!busy());
+
+    assert!(admit(&spending).is_err() && busy());
+    spending.asked_again();
+    assert!(!busy());
+    assert!(admit(&spending).is_err() && busy());
+    assert_eq!(told(), 1);
+    drop(runs);
 }
 
 #[tokio::test]
@@ -448,8 +569,11 @@ async fn cp26_cost_that_cannot_be_written_down_is_forgotten() {
     assert_eq!(world.records.last().unwrap().limit, Some(DOLLAR));
 }
 
-/// A request that may be sent.
 fn admit(spending: &Spending) -> Result<Open, NotSent> {
+    ask(spending, BODY)
+}
+
+fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
     let request = llm::Request {
         method: "POST",
         target: llm::TARGET,
@@ -457,7 +581,7 @@ fn admit(spending: &Spending) -> Result<Open, NotSent> {
             ("content-type", b"application/json"),
             ("anthropic-version", b"2023-06-01"),
         ],
-        body: BODY.as_bytes(),
+        body: body.as_bytes(),
     };
     let checked = llm::check(&request, &spending.rules()).unwrap();
     Ok(spending.admit(checked)?.1)
