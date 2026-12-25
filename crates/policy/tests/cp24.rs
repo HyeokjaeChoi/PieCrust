@@ -57,7 +57,9 @@ fn cp24_address_opens_a_file_or_a_page_of_chrome() {
     }
 
     use Refusal::{Account, Character, Host as NoHost, Plain, Port, Scheme, TooLong};
-    let long = format!("localhost/{}", "a".repeat(2048));
+    let longest = format!("localhost/{}", "a".repeat(2038));
+    assert!(address(&longest).is_ok());
+    let long = format!("{longest}a");
     for (text, refusal) in [
         ("file:///etc/hosts", Scheme),
         ("file:/etc/hosts", Scheme),
@@ -103,6 +105,7 @@ fn cp24_address_opens_a_file_or_a_page_of_chrome() {
         (long.as_str(), TooLong),
     ] {
         assert_eq!(address(text), Err(refusal), "{text}");
+        assert!(refusal.to_string().len() > 10, "{refusal:?} has no words");
     }
 }
 
@@ -180,8 +183,13 @@ fn cp24_request_with_more_or_less_than_one_action_is_obeyed() {
         assert_eq!(read(body), Err(Refusal::NotUnderstood), "{body}");
     }
     assert_eq!(Request::parse(b"\xff"), Err(Refusal::NotUnderstood));
-    let body = format!(r#"{{"action":"open","url":"{}"}}"#, "a".repeat(8 << 10));
-    assert_eq!(read(&body), Err(Refusal::TooLong));
+    let longest = format!(
+        r#"{{"action":"open","url":"{}"}}"#,
+        "a".repeat((8 << 10) - 26)
+    );
+    assert_eq!(longest.len(), 8 << 10);
+    assert!(matches!(read(&longest), Ok(Request::Open(_))));
+    assert_eq!(read(&format!("{longest} ")), Err(Refusal::TooLong));
 
     let told = answer(true, "a \"b\"\n", None);
     assert_eq!(told, r#"{"failed":true,"text":"a \"b\"\n"}"#);
