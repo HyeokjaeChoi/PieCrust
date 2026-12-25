@@ -1,0 +1,247 @@
+use piecrust_core::cost::{Cost, Switch};
+use piecrust_core::status::{Effort, Model, Order, Report};
+
+use super::pages::{faint, inputs};
+use super::*;
+
+const PANEL: &str = "비용";
+const WAITS: &str = "비용, 확인 필요";
+const FIELD: &str = "한도(달러)";
+const SET: &str = "정하기";
+const WITHOUT: &str = "한도 없이 계속하기";
+const WRONG: &str = "5나 0.5처럼 달러로 적으세요";
+const FASTER: &str = "빠른 모드, 가격 2배";
+/// High enough for all of the panel to be in sight.
+const HIGH: (f32, f32) = (WIDE.0, 2000.0);
+
+/// The panel, open over a session with these costs.
+fn counted(size: (f32, f32), cost: Cost) -> Ui {
+    let mut ui = Ui::after(size, [Event::Costs(cost)]);
+    ui.chord(
+        Key::Command('e'),
+        Mods {
+            shift: true,
+            ..COMMAND
+        },
+    );
+    // All of it comes with the session.
+    assert_eq!(ui.sent(), []);
+    ui
+}
+
+fn limit(amount: Option<u64>) -> [Command; 1] {
+    [Command::Order(Order::Limit(amount))]
+}
+
+fn switches(cost: &Cost) -> Vec<Switch> {
+    let groups = cost.groups().into_iter();
+    groups.flat_map(|group| group.switches).collect()
+}
+
+/// Whether each checkbox is on, by its name, as a screen reader hears it.
+fn checks(ui: &Ui) -> Vec<(String, bool)> {
+    fn walk(node: &serde_json::Value, found: &mut Vec<(String, bool)>) {
+        if node["role"] == "check-box" {
+            let states = node["states"].as_array().into_iter().flatten();
+            let on = states.into_iter().any(|state| state == "checked");
+            found.push((node["name"].as_str().unwrap().to_owned(), on));
+        }
+        for child in node["children"].as_array().into_iter().flatten() {
+            walk(child, found);
+        }
+    }
+    let tree = ui.window.accessibility_json().to_string();
+    let mut found = Vec::new();
+    walk(&serde_json::from_str(&tree).unwrap(), &mut found);
+    found
+}
+
+#[test]
+fn cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch() {
+    let cost = fixtures::costs();
+    let ui = counted(HIGH, cost.clone());
+    let mut words = cost.lines();
+    words.push(Cost::note());
+    for group in cost.groups() {
+        words.extend([group.title.to_owned(), group.note]);
+    }
+    for switch in switches(&cost) {
+        words.extend([switch.name, switch.about]);
+    }
+    let seen = ui.texts();
+    for words in words {
+        assert!(seen.contains(&words), "{words}: {seen:#?}");
+    }
+    assert!(ui.shows("샌드박스 밖에서 확인한"));
+    let shown: Vec<_> = switches(&cost)
+        .into_iter()
+        .map(|switch| (switch.name, switch.on))
+        .collect();
+    assert_eq!(checks(&ui), shown);
+    // Nothing is wrong, so the icon has no sign.
+    assert!(ui.names("button").contains(&PANEL.into()));
+}
+
+#[test]
+fn cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state() {
+    let cost = fixtures::costs();
+    let mut ui = counted(HIGH, cost.clone());
+    let shown = checks(&ui);
+    for switch in switches(&cost) {
+        ui.click("checkbox", &switch.name);
+        assert_eq!(ui.sent(), [Command::Order(switch.order)], "{}", switch.name);
+    }
+    // Only the session process turns one, and says so with the next costs.
+    assert_eq!(checks(&ui), shown);
+    ui.events([Event::Costs(Cost {
+        fast: Vec::new(),
+        ..cost
+    })]);
+    assert!(!checks(&ui).contains(&("Opus 5.5".into(), true)));
+    assert!(checks(&ui).contains(&("Opus 5".into(), true)));
+}
+
+#[test]
+fn cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent() {
+    let mut ui = counted(HIGH, Cost::default());
+    // There is no limit to take away.
+    assert!(!ui.names("button").contains(&WITHOUT.into()));
+    ui.click("textbox", FIELD);
+    ui.write("7.25");
+    assert!(ui.shows("7.25"));
+    ui.click("button", SET);
+    assert_eq!(ui.sent(), limit(Some(7_250_000)));
+    assert!(!ui.shows("7.25") && !ui.shows(WRONG));
+    ui.click("textbox", FIELD);
+    ui.write("0.5");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), limit(Some(500_000)));
+    assert!(!ui.shows("0.5"));
+
+    ui.write("다섯");
+    for by_key in [false, true] {
+        if by_key {
+            ui.click("textbox", FIELD);
+            ui.press(Key::Enter);
+        } else {
+            ui.click("button", SET);
+        }
+        assert_eq!(ui.sent(), []);
+        assert!(ui.shows(WRONG) && ui.shows("다섯"), "{:#?}", ui.texts());
+    }
+    ui.click("textbox", FIELD);
+    ui.chord(Key::Command('a'), COMMAND);
+    ui.write("$3");
+    assert!(!ui.shows(WRONG));
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), limit(Some(3_000_000)));
+
+    ui.events([Event::Costs(fixtures::costs())]);
+    ui.click("button", WITHOUT);
+    assert_eq!(ui.sent(), limit(None));
+}
+
+#[test]
+fn cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order() {
+    let damaged = Cost {
+        damaged: true,
+        ..Cost::default()
+    };
+    let mut ui = Ui::after(HIGH, [Event::Costs(damaged.clone())]);
+    // The icon says so while the panel is closed.
+    ui.click("button", WAITS);
+    assert!(ui.shows(damaged.problem().unwrap()) && ui.shows("모릅니다"));
+    ui.click("button", WITHOUT);
+    assert_eq!(ui.sent(), limit(None));
+    ui.click("textbox", FIELD);
+    ui.write("2");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), limit(Some(2_000_000)));
+    ui.events([Event::Costs(Cost::default())]);
+    assert!(!ui.shows("손상") && ui.names("button").contains(&PANEL.into()));
+}
+
+#[test]
+fn cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read() {
+    let (unkept, over) = (
+        Cost {
+            unkept: true,
+            ..fixtures::costs()
+        },
+        Cost {
+            over: true,
+            ..fixtures::costs()
+        },
+    );
+    for dark in [false, true] {
+        for cost in [&unkept, &over] {
+            let mut ui = Ui::with(HIGH, dark, Session::default());
+            ui.events([Event::Costs(cost.clone())]);
+            ui.click("button", WAITS);
+            assert!(ui.shows(cost.problem().unwrap()));
+            // With what is said below the field.
+            ui.click("button", SET);
+            assert!(ui.shows(WRONG));
+            assert_eq!(faint(&ui), [""; 0], "dark {dark}");
+        }
+    }
+}
+
+#[test]
+fn cp26_gui_model_runs_at_twice_the_price_without_saying_so() {
+    let model = |id: &str, name: &str| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    };
+    let opus = Report::Uses {
+        model: Some(model("claude-opus-5-5", "Claude Opus 5.5")),
+        effort: Effort::Medium,
+    };
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::status());
+        ui.events([Event::Costs(fixtures::costs())]);
+        // Only another model is fast.
+        let plain = "모델, Claude Sonnet 4.6";
+        assert!(ui.names("button").contains(&plain.into()));
+        ui.events([Event::Reported(opus.clone())]);
+        let fast = "모델, Claude Opus 5.5 · 빠른 모드";
+        assert!(ui.names("button").contains(&fast.into()));
+        let elements = ui.window.elements();
+        let words = elements.iter().find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.contains("· 빠른 모드")
+        });
+        assert!(!words.unwrap().text_cut, "{size:?}: {words:#?}");
+        ui.click("button", fast);
+        let marked = ui.texts().into_iter().filter(|text| text == FASTER);
+        assert_eq!(marked.count(), 1);
+        ui.press(Key::Escape);
+
+        ui.events([Event::Costs(Cost {
+            fast: Vec::new(),
+            ..fixtures::costs()
+        })]);
+        let plain = "모델, Claude Opus 5.5";
+        assert!(ui.names("button").contains(&plain.into()));
+        ui.click("button", plain);
+        assert!(!ui.shows("빠른 모드"));
+    }
+}
+
+#[test]
+fn cp26_gui_costs_panel_does_not_fit_a_narrow_window() {
+    let mut cost = fixtures::costs();
+    cost.damaged = true;
+    let mut ui = counted((SMALL.0, 2000.0), cost);
+    assert!(inputs(&ui).is_empty());
+    ui.click("button", SET);
+    assert!(ui.shows(WRONG));
+    for element in ui.window.elements() {
+        let [x, _, width, _] = element.rect;
+        let inside = x >= -0.5 && x + width <= SMALL.0 + 0.5;
+        assert!(inside && !element.text_cut, "{element:#?}");
+    }
+    ui.click("button", "돌아가기");
+    assert_eq!(inputs(&ui), ["메시지"]);
+}

@@ -39,6 +39,12 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
     let recording = time("world.recording", Duration::from_mins(1))?;
     let github = read("world.github").ok();
     let model = read("world").map_err(said)?;
+    if arguments == ["--doctor"] {
+        let programs = piecrust_session::programs(own, Vec::new());
+        // Never the real credential store.
+        let places = Places::new(&home);
+        return piecrust_session::doctor(&places, programs, Some(has_key));
+    }
     let world = move || {
         let (address, root) = model.split_once(' ').ok_or("no world")?;
         let byte = |at| u8::from_str_radix(root.get(at..at + 2)?, 16).ok();

@@ -1,0 +1,69 @@
+{"missing":["rg"],"explorers":[
+ {
+  "id": 6,
+  "model": "anthropic/big",
+  "command": "find it",
+  "state": "Running",
+  "since": 5,
+  "until": null,
+  "output": [
+   "read src"
+  ]
+ },
+ {
+  "id": 5,
+  "model": "anthropic/small",
+  "command": "d",
+  "state": "Done",
+  "since": 5,
+  "until": 70,
+  "output": [
+   "read a",
+   "found"
+  ]
+ },
+ {
+  "id": 4,
+  "model": "anthropic/small",
+  "command": "c",
+  "state": "Limit",
+  "since": 5,
+  "until": 605,
+  "output": [
+   "so far"
+  ]
+ },
+ {
+  "id": 3,
+  "model": "anthropic/small",
+  "command": "b",
+  "state": "Failed",
+  "since": 5,
+  "until": 5,
+  "output": [
+   "overloaded"
+  ]
+ },
+ {
+  "id": 2,
+  "model": "x\ny",
+  "command": "a\nb",
+  "state": "Stopped",
+  "since": 5,
+  "until": 5,
+  "output": [
+   ""
+  ]
+ },
+ {
+  "id": 1,
+  "model": "anthropic/small",
+  "command": "a",
+  "state": "NotStarted",
+  "since": 5,
+  "until": 5,
+  "output": [
+   ""
+  ]
+ }
+]}

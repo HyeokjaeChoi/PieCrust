@@ -4,6 +4,7 @@
 //! state of the harness or of an extension to reach a UI, and is kept in a [`Status`] of limited
 //! size.
 
+use piecrust_policy::cost::{FAST, all_stand_ins};
 use serde::{Deserialize, Serialize};
 
 use crate::source::{Source, Sourced};
@@ -86,8 +87,6 @@ pub struct Usage {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
-    /// In millionths of a US dollar.
-    pub cost: u64,
     pub context: Option<Context>,
 }
 
@@ -117,17 +116,7 @@ impl Usage {
             tokens(self.cache_read),
             tokens(self.cache_write)
         );
-        let cost = format!("비용 {}, pi가 셈한 값", self.dollars());
-        context.into_iter().chain([sent, cache, cost]).collect()
-    }
-
-    /// `$1.50`, and more digits for what is less than a cent.
-    pub fn dollars(&self) -> String {
-        let digits = if self.cost < 10_000 { 4 } else { 2 };
-        // Up to here all digits are exact, and beyond it nobody counts cents.
-        #[expect(clippy::cast_precision_loss, reason = "for the eye")]
-        let dollars = self.cost as f64 / 1e6;
-        format!("${dollars:.digits$}")
+        context.into_iter().chain([sent, cache]).collect()
     }
 }
 
@@ -161,6 +150,32 @@ pub enum Compacting {
 pub struct Command {
     pub name: Text,
     pub about: Text,
+    pub origin: CommandOrigin,
+}
+
+/// Who wrote a command of the harness, as the harness says it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommandOrigin {
+    /// Came with pi or with what `PieCrust` adds to it.
+    #[default]
+    Harness,
+    /// A file of the user's own.
+    MyCommand,
+    MySkill,
+    /// A skill of the workspace that the user has confirmed.
+    FolderSkill,
+}
+
+impl CommandOrigin {
+    /// Beside the command in a menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Harness => "pi의 명령",
+            Self::MyCommand => "내 명령",
+            Self::MySkill => "내 스킬",
+            Self::FolderSkill => "이 폴더의 스킬",
+        }
+    }
 }
 
 impl Command {
@@ -240,6 +255,19 @@ pub enum Order {
     Plan(bool),
     /// Take away the plan that was proposed. The session goes on planning.
     RefusePlan,
+    /// Run this model in fast mode from now on, or no longer. The session process sees to it, as
+    /// for the next two, and the harness is told nothing.
+    Fast {
+        model: String,
+        on: bool,
+    },
+    /// Let this model answer when another one refuses, or no longer.
+    Fallback {
+        model: String,
+        on: bool,
+    },
+    /// The session may cost so much, in millionths of a dollar. `None` is no limit.
+    Limit(Option<u64>),
 }
 
 /// What the harness tells only when it is asked. The answer is a [`Report`].
@@ -311,6 +339,9 @@ impl Status {
             Order::Compact => self.compacting.is_none(),
             Order::Plan(_) => true,
             Order::RefusePlan => self.note(PLAN).is_some(),
+            Order::Fast { model, .. } => FAST.contains(&model.as_str()),
+            Order::Fallback { model, .. } => all_stand_ins().contains(model.as_str()),
+            Order::Limit(_) => true,
         }
     }
 

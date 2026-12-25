@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cost::Cost;
 use crate::question::Asked;
 use crate::queue::Queue;
 use crate::status::{Compacted, Compacting, Order, PLAN, Question, Report, Status, tokens};
@@ -57,6 +58,8 @@ pub enum Event {
     /// PieCrust's own words to the user. Nothing that comes from inside becomes this event, and
     /// nothing that was said inside belongs in its text.
     Announced(String),
+    /// What the session costs, as it is counted outside the sandbox.
+    Costs(Cost),
     /// The end of what the harness wrote on its stderr.
     HarnessStderr(String),
 
@@ -202,6 +205,8 @@ pub struct Session {
     tools: BTreeMap<String, ItemId>,
     #[serde(default)]
     status: Status,
+    #[serde(default)]
+    cost: Cost,
     /// The user wants a plan and no change. Only the user says so.
     #[serde(default)]
     plans: bool,
@@ -231,6 +236,16 @@ impl Session {
 
     pub fn status(&self) -> &Status {
         &self.status
+    }
+
+    pub fn cost(&self) -> &Cost {
+        &self.cost
+    }
+
+    /// Whether the model that is chosen runs in fast mode, which costs more.
+    pub fn is_fast(&self) -> bool {
+        let model = self.status.model.as_ref();
+        model.is_some_and(|model| self.cost.fast.contains(&model.id))
     }
 
     /// Whether the session only plans.
@@ -293,7 +308,11 @@ impl Session {
     pub fn takes(&self, order: &Order) -> bool {
         let fits = match order {
             Order::Compact => self.turn == Turn::Idle,
-            Order::Model(_) | Order::Effort(_) => self.turn != Turn::Ended,
+            Order::Model(_)
+            | Order::Effort(_)
+            | Order::Fast { .. }
+            | Order::Fallback { .. }
+            | Order::Limit(_) => self.turn != Turn::Ended,
             Order::Plan(plans) => self.turn != Turn::Ended && *plans != self.plans,
             Order::RefusePlan => self.turn != Turn::Ended && self.plans,
         };
@@ -365,6 +384,7 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
             session.queue.clear();
         }
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
+        Event::Costs(cost) => session.cost = cost,
         Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
         Event::PromptAnswered(answer) => return session.prompt_answered(answer),
         Event::AbortConfirmed => {
@@ -523,6 +543,8 @@ impl Session {
                 self.status.put(PLAN, None);
                 return Vec::new();
             }
+            // The session process does it, and says so with the next costs.
+            Order::Fast { .. } | Order::Fallback { .. } | Order::Limit(_) => return Vec::new(),
             Order::Model(_) | Order::Effort(_) => {}
         }
         vec![Effect::Order(order)]

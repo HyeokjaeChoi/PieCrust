@@ -3,17 +3,21 @@
 
 mod approval;
 mod branch;
+mod browser;
 mod budget;
 mod chat;
 mod connection;
+mod cost;
 mod files;
 mod guidance;
 mod input;
 mod jobs;
+mod memory;
 mod other_pages;
 mod redraw;
 mod review;
 mod sessions;
+mod settings;
 #[cfg(unix)]
 mod voice;
 

@@ -1,12 +1,13 @@
 //! What the user attaches reaches the model, and in the sandbox it can only be read.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 
-use piecrust_client::Command;
-use piecrust_client::attach::{Upload, listed};
+use piecrust_client::attach::{Picked, Upload, listed, pick};
+use piecrust_client::{Command, Link, Open, Update, connect};
 use piecrust_core::status::Order;
-use piecrust_core::{Item, Turn};
+use piecrust_core::{Item, Session, Turn};
 
 use super::fixture::{Root, Tried, bash, check, done, output, said, same};
 use super::ui::{Home, Ui};
@@ -150,5 +151,82 @@ pub(crate) fn cp12_images_pile_up_until_the_model_takes_no_request() -> Tried {
     // pi itself has dropped the first one.
     same("images", sent.len(), 1)?;
 
+    ui.end()
+}
+
+pub(crate) fn cp12_images_that_the_model_never_got_fill_its_budget() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("sleep 1000"), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    let send = |ui: &Ui, steers, fill| {
+        let files = vec![Upload::new("shot.png".to_owned(), &large(fill))];
+        let text = "look".to_owned();
+        ui.send(Command::Attach {
+            text,
+            steers,
+            files,
+        })
+    };
+    ui.submit("wait")?;
+    ui.until_turn(Turn::Running)?;
+    // It waits for the command to end, and is taken back before that: once pi holds it, which only
+    // the counts of the queue say.
+    let holds = |session: &Session, count| {
+        format!("{:?}", session.queue()).contains(&format!("held: [{count}, 0]"))
+    };
+    send(&ui, true, 1)?;
+    ui.until(|session| holds(session, 1))?;
+    ui.send(Command::Unqueue)?;
+    ui.until(|session| holds(session, 0))?;
+    ui.send(Command::Abort(ui.session.run()))?;
+    ui.until_turn(Turn::Idle)?;
+
+    // Both together are more than a request may carry, and the model has neither.
+    send(&ui, false, 2)?;
+    let refused = |session: &Session| {
+        let mut items = session.transcript().iter();
+        items.any(|(_, item)| matches!(item, Item::Announcement(text) if text.as_str().contains("보낸 그림이 너무 많이")))
+    };
+    ui.until(|session| session.turn() != Turn::Idle || refused(session))?;
+    check(!refused(&ui.session), "refused", &ui.session)?;
+    ui.until_turn(Turn::Idle)?;
+    same("requests", home.place.model.requests().len(), 2)?;
+    ui.end()
+}
+
+/// The workspace that a UI shows is not always its path, and `pick` needs the path.
+pub(crate) fn cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    // A Text shows this space as another one.
+    let workspace = home.place.path("w\u{a0}s");
+    let outside = home.place.path("outside");
+    for folder in [&workspace, &outside] {
+        fs::create_dir(folder).map_err(said)?;
+        fs::write(folder.join("note.txt"), "a note").map_err(said)?;
+    }
+    symlink(&outside, workspace.join("folder")).map_err(said)?;
+    let workspace = fs::canonicalize(workspace).map_err(said)?;
+
+    let open = Some(Open::New(workspace.clone()));
+    let Link { updates, commands } = connect(home.config.clone(), open);
+    let mut ui = Ui {
+        id: String::new(),
+        session: Session::default(),
+        updates,
+        commands,
+    };
+    let (shown, folder) = match ui.next()? {
+        Update::Attached {
+            workspace, folder, ..
+        } => (workspace, folder),
+        other => return Err(format!("not attached: {other:?}")),
+    };
+    check(Path::new(shown.as_str()) != workspace, "shown", &shown)?;
+    same("folder", &folder, &workspace)?;
+    let own = pick(Path::new("note.txt"), &folder);
+    same("own file", own, Ok(Picked::Mention("note.txt".to_owned())))?;
+    let through = pick(&workspace.join("folder/note.txt"), &folder);
+    check(through.is_err(), "through the link", &through)?;
     ui.end()
 }

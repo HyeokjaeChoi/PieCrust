@@ -15,6 +15,7 @@ mod relay;
 mod remove;
 mod scan;
 mod seccomp;
+mod serve;
 mod start;
 
 pub use crate::os::user_id;

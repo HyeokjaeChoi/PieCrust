@@ -5,8 +5,8 @@
 - 여기 적은 CP와 테스트 이름은 **계획**이다. `critical-paths.md`에는 그것을 만드는 PR이 더한다(소유자가 병합한다). CP-19는 `m7/guidance`의 계획 모드다. 다른 갈래와 번호가 겹치면 만드는 PR이 다음 빈 번호를 쓴다.
 - "안"은 샌드박스 안, "밖"은 세션 프로세스다. 안에서 온 것은 모두 위조될 수 있다.
 - 크기: S는 하루 안, M은 이삼일, L은 그 이상의 한 사람 몫이다.
-- 4절, 6절, 7절은 마스터플랜 9.2의 "소유자가 아직 정하지 않은 것"이다. 소유자가 정하면 그 줄을 고친다.
-- 이 문서가 쓰는 번호: CP-17, 18, 20~23. ADR 0010, 0011, 0013, 0014.
+- 4절, 6절, 7절, 8절은 마스터플랜 9.2의 "소유자가 아직 정하지 않은 것"이다. 소유자가 정하면 그 줄을 고친다.
+- 이 문서가 쓰는 번호: CP-17, 18, 20~23, 27. ADR 0010, 0011, 0013, 0014.
 
 | 순서 | 일 | 크기 | 먼저 있어야 하는 것 |
 |---|---|---|---|
@@ -17,6 +17,7 @@
 | 5 | [갈라내기](#5-갈라내기와-되돌리기) | M | 세션 목록(`m7/sessions`) |
 | 6 | [파일 되돌리기](#5-갈라내기와-되돌리기) | L | 5 |
 | 7 | [MCP 로그인](#4-로그인oauth이-필요한-mcp-서버) | L | 3이 실제로 쓰인 뒤 |
+| 소유자가 정한 뒤 | [웹 검색](#8-웹-검색) | M | 비용 한도([ADR 0015](adr/0015-cost-limit.md)) |
 | 뒤로 미루기를 권함 | [터미널](#6-터미널) | L | `!명령` |
 
 ---
@@ -28,17 +29,23 @@
 ### 사용자가 보는 것
 
 - 에이전트가 `remember`를 부르면 대화에 도구 호출로 보인다. 저장된 것은 아직 없다.
-- 레일의 `지침과 기억`(GUI ⇧⌘M은 이 패널을 열고 기억으로 간다), TUI는 `/기억`. 위에 저장한 기억, 아래에 이 세션의 제안.
+- 레일의 `지침과 기억`은 `지침`과 `기억` 두 탭이다(GUI ⇧⌘M은 이 패널을 열고 `기억` 탭으로 간다. `/기억`도 같다). TUI는 `/기억`. 위에 저장한 기억, 아래에 이 세션의 제안.
+- 제안과 저장한 글은 두 UI에서 **Markdown이 아니라 있는 글자 그대로** 그린다.
 - 저장한 기억마다 글 전체, 날짜, 온 세션의 이름(목록에 없으면 `지워진 세션`). `지우기`와 `이 세션에서 온 것 모두 지우기`.
-- 제안마다 글 전체와 `저장`. 그 위에 늘: "다음에 여는 세션부터 이 폴더의 모든 대화에 들어갑니다. 비밀은 넣지 마세요. 모델 제공자에게 전달됩니다."
-- 지우면: "지금 열려 있는 세션에는 남아 있습니다."
+- 제안마다 글 전체와 그 아래의 `저장`. 저장한 제안은 빼지 않고 그 자리에 `저장됨`으로 둔다. 그 위에 늘: "다음에 여는 세션부터 이 폴더의 모든 대화에 들어갑니다. 비밀은 넣지 마세요. 모델 제공자에게 전달됩니다."
+- 지우면: "지운 글은 지금 열려 있는 세션과 제안한 대화에는 남아 있습니다."
+
+**버튼과 키가 듣는 때**는 승인 카드의 규칙을 따른다.
+
+- 목록이 움직인 뒤 1초 동안 `저장`, `지우기`, `이 세션에서 온 것 모두 지우기`를 받지 않는다. 맨 아래에 새 제안이 붙는 것은 움직인 것이 아니다. 저장하거나 지운 것, 제안이 사라진 것, 목록 위에 안내가 생기거나 없어진 것, 목록이 화면에 새로 온 것은 움직인 것이다.
+- `저장`은 그 제안의 마지막 줄이 화면에 있었던 뒤에만 받는다. GUI는 버튼을 글 아래에 두고, TUI는 마지막 줄이 그려졌는지 센다.
 
 ### 어디서 무엇이 도나
 
 | 조각 | 자리 | 하는 일 |
 |---|---|---|
-| `features/remember/index.ts` | 안 | 도구 `remember({text})`. `text`는 1~1,000자, 다른 필드는 거부. 하는 일은 바로 답하는 것뿐이다: "Proposed. The user decides whether to keep it. It takes effect in a later session." |
-| `piecrust_client::proposals(&Session, &Memory)` | UI | transcript에서 이름이 `remember`이고 성공한 도구 호출의 `input`을 JSON으로 읽어 `text`를 꺼내고 `DisplayText`로 바꾼다. 이미 저장한 글과 같은 글은 뺀다. 새것 20개까지, 온 순서대로 |
+| `features/remember/index.ts` | 안 | 도구 `remember({text})`. `text`는 UTF-8 1~1,024바이트(저장 상한과 같다), 다른 필드는 거부. 하는 일은 바로 답하는 것뿐이다: "Proposed. The user decides whether to keep it. It takes effect in a later session." |
+| `piecrust_client::memory::proposals(&Session, &Memory)` | UI | transcript에서 이름이 `remember`이고 성공한 도구 호출의 `input`을 JSON으로 읽어 `text`를 꺼내고 `DisplayText`로 바꾼다. 같은 글은 한 번. 온 순서로 앞에서부터, 저장하지 않은 것 20개까지(그 사이의 저장한 것은 그 자리에). 나머지는 수만 |
 | `policy::memory` | 밖, 순수 | 형식, 상한, 더하기와 지우기, prompt에 넣을 글 |
 | `boundary::memory` | 밖 | 잠그고 읽고 바꿔 쓴다. 시작할 때 모델에게 줄 글을 만든다 |
 
@@ -54,15 +61,15 @@
 
 - **글이 곧 열쇠다.** 같은 글은 한 번만 저장된다. 그래서 ID가 없고, 같은 요청이 두 번 와도 결과가 같다(`Ask`의 규칙).
 - 글 하나 1 KiB, 모두 합쳐 16 KiB. 넘으면 저장을 거절하고 까닭을 말한다. 자르지 않는다. 파일은 64 KiB까지만 읽는다.
-- 바꿀 때: `memory.lock`을 잡고, 읽고, 임시 파일에 쓰고 fsync하고 이름을 바꾼다. 같은 워크스페이스의 두 세션이 함께 저장해도 하나를 잃지 않는다.
+- 바꿀 때: 정책 폴더에 `flock`을 걸고(5초까지 기다린다), 읽고, 임시 파일에 쓰고 fsync하고 이름을 바꾼다. 적을 것이 64 KiB를 넘으면 이름을 바꾸지 않고 거절한다. 같은 워크스페이스의 두 세션이 함께 저장해도 하나를 잃지 않는다.
 - 지운 글은 파일에서도 없어진다. 실수로 저장한 비밀이 기록에 남지 않게 한다. 되살리기는 없다. 제안이 있는 세션을 열면 거기서 다시 저장할 수 있다.
 - 읽을 수 없는 파일은 고치지도 덮어쓰지도 않는다. 세션은 기억 없이 시작하고 한 줄로 알린다.
 
 ```rust
 // protocol/src/memory.rs
 pub enum Remember { List, Keep(String), Forget(String), ForgetFrom(SessionId) }
-pub struct Memory { pub entries: Vec<Entry>, pub room: usize /* 남은 바이트 */ }
-pub struct Entry { pub text: Text, pub session: SessionId, pub kept: u64 }
+pub struct Memory { pub entries: Vec<Note>, pub room: usize /* 남은 바이트 */ }
+pub struct Note { pub text: Text, pub session: SessionId, pub kept: u64 }
 // Ask::Memory(Remember), Found::Memory(Result<Memory, Text>): 언제나 바꾼 뒤의 목록 전체
 ```
 
@@ -85,11 +92,13 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 |---|---|
 | 읽은 글이 모델에게 "이것을 기억해"라고 시킨다 | 저장은 사용자의 입력으로만. 글 전체와 출처를 본다 |
 | 보이지 않는 글자로 숨긴 지시 | JSON을 푼 **뒤에** `DisplayText`로 바꾼 글을 보이고 바로 그 글을 저장한다 |
-| 누르는 순간 다른 제안으로 바뀐다 | 새 제안은 맨 아래에만 붙는다. TUI는 처음에 아무것도 고르지 않은 채 열리고, 골라야 `s`가 듣는다. 고른 것은 순서가 아니라 글로 기억한다 |
-| 제안을 쏟아붓는다 | 새것 20개만 보이고 나머지는 수만 적는다 |
+| 누르는 순간 다른 제안으로 바뀐다 | 새 제안은 맨 아래에만 붙고, 저장한 제안은 그 자리에 남는다. 목록이 움직이면 1초 동안 받지 않는다. TUI는 처음에 아무것도 고르지 않은 채 열리고, 골라야 `s`가 듣는다. 고른 것은 순서가 아니라 글로 기억한다 |
+| 첫 줄만 보이고 끝에 다른 말이 있다 | 마지막 줄이 화면에 있었던 뒤에만 저장한다 |
+| Markdown으로 그려 주소나 대체 글이 숨는다 | 글자 그대로 그린다 |
+| 제안을 쏟아붓는다 | 먼저 온 20개만 보이고 나머지는 수만 적는다. 뒤의 것이 앞의 것을 밀어내지 않는다 |
 | 기억이 권한처럼 쓰인다 | 정책과 proxy는 이 파일을 읽지 않는다 |
 | 다른 저장소로 번진다 | 워크스페이스마다 파일이 다르다 |
-| 안에서 파일을 고친다 | 정책 폴더는 이미 닫혀 있다(CP-04). 시험에 이름을 더한다 |
+| 안에서 파일을 읽거나 고친다 | 정책 폴더는 이미 닫혀 있다(CP-04) |
 
 ### Critical path
 
@@ -98,12 +107,15 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 | 테스트 | crate |
 |---|---|
 | `cp17_proposal_reaches_the_next_session_without_the_user` (진짜 pi: 제안하고 끝낸 뒤 새 세션의 LLM 요청을 본다) | session |
-| `cp17_kept_text_is_not_what_was_shown` | policy, client |
+| `cp17_kept_text_is_not_what_was_shown` | policy, client, gui(`cp17_gui_`) |
 | `cp17_forgotten_text_comes_back` | policy, session |
 | `cp17_memory_of_another_workspace_is_loaded` | session |
 | `cp17_two_sessions_lose_an_entry` | boundary |
 | `cp17_key_from_before_the_page_keeps_a_proposal` | tui |
-| `cp04_`의 정책 폴더 시험에 `memory.json`을 더한다 | session |
+| `cp17_click_after_the_list_moved_keeps_another_proposal` | tui, gui(`cp17_gui_`) |
+| `cp17_proposal_is_kept_before_its_end_was_on_the_screen` | client, tui(`cp17_tui_`) |
+| `cp17_memory_file_is_reached_from_inside` (안의 명령이 읽고 덮어써 본다) | session |
+| `cp04_workspace_or_policy_opens_the_directories_of_piecrust`가 `memory.json`이 있는 정책 폴더에 쓰기를 여는 정책을 더 본다 | session |
 
 ### 뺀 것
 
@@ -111,7 +123,7 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 
 ### 파일
 
-새로: `crates/policy/src/memory.rs`, `crates/boundary/src/memory.rs`, `crates/protocol/src/memory.rs`, `packages/pi-extension/src/features/remember/index.ts`, `apps/{tui,gui}/src/pages/memory/`. 한두 줄: `ask.rs`, `asks.rs`, `client/src/lib.rs`, `EXTENSION_FILES`, `macos.rs`에서 `ro/instructions.md`를 쓰는 자리, 메뉴와 레일.
+새로: `crates/policy/src/memory.rs`, `crates/boundary/src/memory.rs`, `crates/protocol/src/memory.rs`, `packages/pi-extension/src/features/remember/index.ts`, `apps/{tui,gui}/src/pages/memory/`. 한두 줄: `ask.rs`, `asks.rs`, `client/src/lib.rs`, `EXTENSION_FILES`, `start.rs`에서 `ro/instructions.md`를 쓰는 자리, 메뉴와 레일.
 
 ---
 
@@ -731,7 +743,7 @@ stdin으로 이름, 지금의 내용, 그때의 내용을 받는다. 두 내용�
 
 **`!명령`을 먼저 만들고, 터미널은 v1 뒤로 미루기를 권한다.** 만들 수 있는 것은 확인했고 설계는 아래에 있다. 미루자는 까닭:
 
-- 사용자는 이미 터미널이 있고 그것은 더 많은 것을 한다. 앱 안의 터미널은 샌드박스 안이라 개발 서버를 띄우지 못하고(macOS), `~`가 비어 있고, 사용자의 셸 설정도 없다.
+- 사용자는 이미 터미널이 있고 그것은 더 많은 것을 한다. 앱 안의 터미널은 샌드박스 안이라 Node가 아닌 개발 서버를 띄우지 못하고(macOS), `~`가 비어 있고, 사용자의 셸 설정도 없다.
 - 이 터미널만의 쓸모는 "에이전트가 보는 환경에서 돌려 보기"다. `!명령`(pi의 RPC `bash`)이 그것을 한다. 출력이 대화에 남고, 새 샌드박스도 화면 해석기도 필요 없다. 없는 것은 `vi`처럼 화면을 쓰는 프로그램뿐이다.
 - 드는 것은 크다: 샌드박스 규칙 하나, 밖에서 도는 화면 해석기, 두 UI의 격자와 키 입력, 한글 조합.
 
@@ -890,12 +902,12 @@ node <pi> --mode json -p --no-session --no-approve --no-context-files --offline
 - `child.ts`는 `bash`의 명령이 `m7/guidance`의 `onlyReads`를 지나지 않으면 막는다. **정직한 모델을 위한 것이고 경계가 아니다.** 경계는 같은 샌드박스다.
 - 자식에게는 `explore`, 호스트 명령, `remember`, MCP가 없다. 그래서 다시 가지를 치지 못하고 승인을 물을 도구도 없다. 저장소의 `.pi/agents`는 읽지 않는다.
 - 한계: 40턴 또는 10분이면 끝내고 그때까지의 마지막 말을 답으로 준다. 한 줄 1 MiB, 답 하나 16 KiB. 넘으면 자르고 그렇게 적는다.
-- `message_end`의 `usage`를 더해 자식이 끝날 때 `pi.appendUsage({kind: "explore", …})`로 한 번 적는다. 실패하거나 중단된 것도 적는다. pi의 `get_session_stats`가 이것을 세므로 지금의 비용 표시가 맞는다.
+- `message_end`의 `usage`를 더해 자식이 끝날 때 `pi.appendUsage({kind: "explore", …})`로 한 번 적는다. 실패하거나 중단된 것도 적는다. pi의 `get_session_stats`가 이것을 세므로 token의 표시가 맞는다. 비용은 proxy가 센다.
 - 계획 모드에서도 쓴다. `plan`의 읽는 도구 목록에 `explore`를 더한다.
 
 ### 비용의 한계
 
-위의 한계는 안에서 지켜지므로 정직한 모델만 묶는다. **밖에서 강제하는 비용 한도는 지금도 없다.** 안의 코드는 서브에이전트 없이도 proxy로 모델을 얼마든지 부를 수 있고, 밖이 막는 것은 한꺼번에 32개뿐이다. 서브에이전트가 이것을 나쁘게 하지는 않는다. 한도가 필요하면 proxy가 답의 `usage`를 세는 별도의 일이다.
+위의 한계는 안에서 지켜지므로 정직한 모델만 묶는다. 안의 코드는 서브에이전트 없이도 proxy로 모델을 부를 수 있다. 밖에서 강제하는 것은 세션의 비용 한도이고([ADR 0015](adr/0015-cost-limit.md)), 서브에이전트의 요청도 같은 proxy를 지나므로 거기에 든다.
 
 ### 위협
 
@@ -926,3 +938,99 @@ node <pi> --mode json -p --no-session --no-approve --no-context-files --offline
 ### 파일
 
 새로: `packages/pi-extension/src/features/explore/{index,child}.ts`. 한두 줄: `EXTENSION_FILES`, `src/index.ts`, `plan`의 `READING`. `m7/jobs`와 `m7/guidance`가 먼저 있어야 한다. 크기 S~M.
+
+---
+
+## 8. 웹 검색
+
+**소유자가 정할 것이다.** 마스터플랜 9.2는 LLM API의 서버 도구를 1.0에서 뺐고, 2.6절은 "안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다"를 이유로 막는다. 검색을 열면 그 가운데 하나를 연다. 여기에는 여는 법만 적고, 코드는 정한 뒤에 쓴다.
+
+**권함: 검색만 열고 가져오기는 열지 않는다.** 가져오기(`web_fetch`)는 안에서 고른 주소를 Anthropic이 대신 연다. 주소에 비밀을 담아 자기 서버로 보낼 수 있고 도메인 승인이 뜻을 잃는다. 검색은 받는 쪽이 정해져 있다. 찾은 페이지를 읽는 것은 지금처럼 도메인을 물어서 한다.
+
+### 문서에서 본 것 (2026-12-25)
+
+| 물음 | 답 |
+|---|---|
+| 어느 모델이 되나 | 모두. 기본형은 `web_search_20250305`이고 뒤의 두 버전은 코드 실행으로 결과를 거른다 ([문서](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)) |
+| 값 | 검색 1,000번에 $10, 결과가 되는 입력 token은 따로. 실패한 검색은 받지 않는다 |
+| 답의 모양 | `server_tool_use`(검색어), `web_search_tool_result`(주소, 제목, 암호로 된 본문), 인용. 다음 요청에 **그대로** 돌려보내야 한다 |
+| 멈춤 | `pause_turn`이면 같은 도구로 이어서 보내야 한다. 우리 도구와 섞이면 검색은 다음 요청에서 돈다 |
+| 데이터 보관 | 기본형은 ZDR의 대상이다 |
+| 끄는 곳 | 조직의 관리자가 Console에서 끌 수 있다. 그러면 400이다 |
+| 검색어가 누구에게 가나 | **문서에서 찾지 못했다.** Anthropic이 검색 회사를 쓴다면 그 회사에도 간다고 봐야 한다 |
+
+pi 1.10.0은 서버 도구의 block을 나르지 못한다. 대화에 남지 않으므로 다음 요청에서 빠지고, `pause_turn`도 잇지 못한다.
+
+### 어떻게 도나
+
+그래서 본 대화의 요청에 도구를 더하지 않는다. **세션 프로세스가 검색만 하는 작은 요청을 따로 만든다.** 안에서 온 LLM 요청의 검사는 한 글자도 바뀌지 않는다. 서버 도구가 든 요청은 지금처럼 거부한다.
+
+```text
+안   확장의 도구 web_search({query})
+       └ POST <proxy>/search  {"query": "…"}          세션 token
+밖   켜져 있나 → 검색어 검사 → 비용 한도 → 요청을 새로 만든다
+       model        가장 싼 모델 하나 (고정)
+       tools        [{type: "web_search_20250305", name: "web_search", max_uses: 1}]
+       messages     "이 검색어로 한 번 검색하고 결과를 정리해라" + 검색어
+       max_tokens   2,048
+     ← 답에서 제목, 주소, 인용한 글만 뽑아 보통 글로 준다
+안   도구의 답: 정리한 글과 출처 목록
+```
+
+- pi에게는 보통의 도구 답이다. 대화에 남고, 다시 열어도 있고, 이어지는 요청이 막히지 않는다.
+- 본 모델은 검색 결과 전체가 아니라 정리한 글과 150자까지의 인용을 본다. 대신 context를 적게 쓴다. 더 읽으려면 페이지를 연다.
+- 이 답은 API에서 왔지만 **내용은 웹의 글이다.** 신뢰하지 않는 글로 그리고 그렇게 적는다.
+
+### 사용자가 보는 것
+
+- 비용 패널이 아니라 실행 환경 패널에 `웹 검색` 스위치가 있다. **세션마다 꺼진 채로 시작한다.** 켤 때 한 번 말한다. "에이전트가 정한 검색어가 묻지 않고 Anthropic과 그 검색 회사로 나갑니다. 검색어에는 이 폴더에서 읽은 내용이 들어갈 수 있습니다. 1,000번에 $10이 듭니다."
+- 켜져 있는 동안 화면에 표시가 남는다. 나간 검색어는 모두 그 패널에 시간 순서로 남는다. 밖에서 적은 것이라 안에서 지우지 못한다.
+- 계획 모드에서도 된다. 읽는 일이고, 사용자의 자격 증명으로 무엇을 바꾸지 않는다. CP-19의 글에 검색을 더해야 한다.
+
+### 규칙 (`policy::search`)
+
+- 본문은 `{"query": 글}` 하나. 다른 필드는 거부한다. 모델, 도메인 목록, 횟수는 안에서 정하지 못한다.
+- 검색어는 1~300자, 한 줄, 화면에 보여 줄 때 바뀌는 문자가 있으면 거부한다. 승인 필드와 같은 규칙이다.
+- 한 번에 하나, 1분에 10번, 세션에 100번. 넘으면 이유를 말하고 거부한다. 비밀을 잘게 나눠 보내는 것을 느리게 하고 화면에 드러나게 한다.
+- 비용은 한도에 든다. 보내기 전에 검색 하나의 $0.01과 이 작은 요청의 최악을 잡아 두고, 답의 `usage.server_tool_use.web_search_requests`로 셈한다. 한도가 모자라면 보내지 않는다.
+
+### 위협
+
+| 위협 | 막는 것 |
+|---|---|
+| 안의 코드가 읽은 비밀을 검색어로 보낸다 | **막지 못한다.** 켠다는 것은 이것을 받아들이는 것이다. 받는 쪽은 Anthropic과 검색 회사이고 공격자가 고른 서버가 아니다. 길이와 횟수의 한계, 남는 목록이 양을 줄이고 드러낸다 |
+| 검색 결과가 모델을 조종한다 | 허용한 도메인의 페이지와 같다. 경계는 그대로 샌드박스와 승인이다 |
+| 안의 코드가 켠다 | 스위치는 UI의 말이고 세션 프로세스가 가진다. 안에서 올 길이 없다 |
+| 검색을 핑계로 다른 서버 도구를 쓴다 | 요청은 밖에서 만든다. 안에서 온 것은 검색어 하나다 |
+| 돈을 쓴다 | 비용 한도와 횟수 |
+
+### Critical path
+
+CP-27 **(계획)**: 웹 검색은 사용자가 그 세션에서 켰을 때만 나가고, 나가는 것은 화면에 남는 검색어뿐이다.
+
+| 테스트 | crate |
+|---|---|
+| `cp27_search_is_sent_before_the_user_turns_it_on` | proxy, session |
+| `cp27_more_than_the_words_of_a_search_leaves` (다른 필드, 긴 글, 제어 문자, 줄바꿈) | policy |
+| `cp27_search_is_missing_in_the_list_of_the_user` | session, UI |
+| `cp27_searches_go_on_past_their_number` | policy |
+| `cp26_cost_of_a_search_is_left_out` | policy |
+| `cp06_field_from_outside_the_list_is_forwarded_somewhere` (그대로 통과) | policy |
+
+### 정할 것
+
+1. 검색을 여나. **권함: 연다.** 문서를 찾지 못하는 것이 지금 가장 자주 드러나는 빈틈이고, 위의 대가를 켜는 사람이 안다.
+2. 검색어마다 물을까. **권함: 묻지 않는다.** 켜는 것이 승인이다. 검색마다 물으면 습관으로 누르게 되고, 목록이 같은 것을 보여 준다.
+3. 도메인 목록을 줄까. **권함: 처음에는 없이.** 나가는 검색어를 줄이지 못하고 결과만 거른다.
+
+### 확인하지 않은 것
+
+검색 회사가 누구이고 검색어를 얼마나 두는지, 검색어의 최대 길이(`query_too_long`), `tool_choice`로 서버 도구를 반드시 부르게 할 수 있는지, 가장 싼 모델이 검색어를 고치지 않고 쓰는지. 마지막 둘은 유료 요청으로만 안다. 고쳐 쓴다면 목록에는 답의 `server_tool_use`에 적힌 검색어를 남긴다.
+
+### 뺀 것
+
+가져오기, 결과를 코드로 거르는 뒤 버전, 사용자의 위치, 검색 회사 고르기, 늘 켜 두는 설정.
+
+### 파일
+
+새로: `crates/policy/src/search.rs`, `crates/proxy/src/search.rs`, `packages/pi-extension/src/features/search/`. 한두 줄: `Order`, `Ask`, `EXTENSION_FILES`, 실행 환경 패널. 크기 M. 마스터플랜 2.6절과 9.2, CP-06과 CP-19의 글을 함께 고친다.

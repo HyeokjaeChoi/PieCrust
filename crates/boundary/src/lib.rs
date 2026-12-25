@@ -78,6 +78,9 @@ mod author;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+mod costs;
+#[cfg(unix)]
+pub mod doctor;
 mod environment;
 #[cfg(unix)]
 mod files;
@@ -90,6 +93,7 @@ pub mod journal;
 #[cfg(unix)]
 pub mod kept;
 mod mcp;
+mod memory;
 #[cfg(unix)]
 pub mod points;
 #[cfg(unix)]
@@ -101,7 +105,11 @@ mod run_dir;
 #[cfg(target_os = "linux")]
 mod secret;
 #[cfg(unix)]
+mod servers;
+#[cfg(unix)]
 mod shim;
+#[cfg(unix)]
+mod skills;
 #[cfg(unix)]
 mod start;
 #[cfg(not(unix))]
@@ -120,11 +128,14 @@ pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+pub use costs::{CostNews, Costs, not_chosen};
 pub use environment::Surroundings;
 #[cfg(unix)]
 pub use files::Files;
 pub use host_command::UserEnvironment;
 pub use mcp::MCP_FILE;
+#[cfg(unix)]
+pub use memory::Notes;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
@@ -133,15 +144,19 @@ pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
+pub use servers::Servers;
+#[cfg(unix)]
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, llm_key, start};
+pub use start::{Started, git_token, harden, has_llm_key, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::{Attachments, Commits, Files, Started, git_token, harden, llm_key, start};
+pub use unsupported::{
+    Attachments, Commits, Files, Notes, Servers, Started, git_token, harden, llm_key, start,
+};
 
 /// The name of the policy file in [`Start::state_dir`].
-pub const POLICY_FILE: &str = "policy.toml";
+pub use piecrust_protocol::POLICY_FILE;
 
 /// Asked once, on a thread of its own, and only when nothing else speaks against the session: the
 /// system may ask the user.

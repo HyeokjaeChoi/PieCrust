@@ -15,7 +15,7 @@ use piecrust_policy::Policy;
 use super::RuleGroup;
 use super::git::{COVER, COVER_FILE, DotGit};
 use super::mounts::Mount;
-use super::relay::Relay;
+use super::relay::{self, Relay};
 use super::scan::{Found, parents};
 
 /// Directories that are links into `/usr` on most systems.
@@ -260,18 +260,18 @@ impl Options {
                 options.hide(path);
             }
         }
-        let mut open = |port: u16| {
-            let (outside, inside) = relay.socket(port);
+        let mut open = |(outside, inside): (PathBuf, PathBuf)| {
             options.bind_read_only(outside, inside);
         };
         if with(RuleGroup::Proxy) {
-            open(proxy_port);
+            open(relay.socket(proxy_port));
+            open(relay.socket(relay::SERVE));
         }
         if with(RuleGroup::LoopbackPorts) {
             policy
                 .loopback_ports()
                 .iter()
-                .for_each(|port| open(port.get()));
+                .for_each(|port| open(relay.socket(port.get())));
         }
         options.finish(places.workspace)
     }

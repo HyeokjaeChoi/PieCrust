@@ -10,6 +10,8 @@
 //!   one above while the user gives a name. See [`kept`](crate::kept).
 //! - `view.json`: the session as the UI last showed it.
 //! - `record.jsonl`: pi's own record, which code in the sandbox writes. Nothing here reads it.
+//! - `costs.json`: what the session has cost and the limit that the user set, see
+//!   [`Costs`](crate::Costs).
 //! - `approvals`: the [`journal`](crate::journal) of what the user was asked and what became of it.
 //!
 //! The list is made from `about.json` and `name` alone, never from what a sandbox wrote.
@@ -44,6 +46,7 @@ pub(crate) const ABOUT: &str = "about.json";
 pub(crate) const NAME: &str = "name";
 pub(crate) const VIEW: &str = "view.json";
 pub(crate) const RECORD: &str = "record.jsonl";
+pub(crate) const COSTS: &str = "costs.json";
 
 /// What the list shows of a session, and where its files are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

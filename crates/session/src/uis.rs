@@ -409,6 +409,7 @@ async fn converse(
     let (mut read, mut write) = stream.into_split();
     let mut approvals = handle.approvals().attach().await;
     let answers = approvals.answers();
+    let mut servers = handle.servers.news();
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
@@ -522,6 +523,10 @@ async fn converse(
                 }
                 (ask, found) = asks.next() => {
                     let message = encode(&ToUi::Found { ask, found });
+                    write.write_all(&message.map_err(io::Error::other)?).await?;
+                }
+                servers = servers.next() => {
+                    let message = encode(&ToUi::Servers(servers));
                     write.write_all(&message.map_err(io::Error::other)?).await?;
                 }
                 () = ping.notified() => {

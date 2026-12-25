@@ -441,6 +441,7 @@ pub(super) fn new_session_arrives(ui: &mut Ui, branch: &Branch) {
     ui.update(Update::Attached {
         id: branch.id.to_string(),
         workspace: Text::new("~/work"),
+        folder: "/work".into(),
         session: Box::default(),
     });
     drop(ui.sent());

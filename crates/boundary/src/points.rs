@@ -710,6 +710,7 @@ pub(crate) fn lost(
                 developer_dir: fs::canonicalize(programs.developer_dir).map_err(failed)?,
                 helper: programs.helper,
                 copies: None,
+                confirmed: PathBuf::new(),
             },
             places: places.clone(),
             session: id.clone(),

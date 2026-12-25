@@ -1,15 +1,20 @@
 //! The window: which pages are in it, where a key goes, and what the session process hears.
 
 mod branch;
+mod choices;
 mod commands;
 mod inbox;
 mod panels;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
 use branch::{Branching, Place};
+#[cfg(test)]
+pub(crate) use choices::Outside;
+use choices::{Choices, chord};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
@@ -19,21 +24,22 @@ use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
-    State, Update, Weighed, export_name,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Notice, Open, Servers,
+    SessionEntry, SessionId, SettingsFile, State, Update, Watch, Weighed, export_name,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
+use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
-    TextEdit, Tx, Window, speak_korean,
+    TextEdit, Tx, Window, on_click, speak_korean,
 };
-use crate::shared::{Port, Request, Seat};
+use crate::shared::{Change, Port, Request, Seat};
 
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
@@ -44,12 +50,15 @@ pub(crate) struct App {
     chat: Chat,
     sessions: Sessions,
     beside: Beside,
+    /// Of the open session.
+    servers: Servers,
     layout: Layout,
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
     dialog: Option<Dialog>,
     /// The menu of what is needed now and then is open.
     menu: MenuState,
+    choices: Choices,
     /// Over everything else.
     approval: Approval,
     inbox: Inbox,
@@ -69,12 +78,17 @@ pub(crate) struct App {
 enum Dialog {
     /// Asks before this address is opened.
     Link(String),
+    /// Asks before the server on this port is opened to the user's own browser. A yes counts from
+    /// this time of the window's clock on.
+    Offer(u16, f64),
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
     Name(SessionId, Box<TextEdit>),
     /// A new session from an earlier message, and putting files back.
     Branch(Box<Place>),
+    Settings,
+    Doctor,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -88,13 +102,15 @@ enum Question {
 
 /// Draws until the window is closed. `connect` makes a link that begins with a session, as
 /// `piecrust_client::connect` does: with `open` at first, and again after a link was lost.
-/// The file remembers which panels are open and how wide.
+/// The layout file remembers which panels are open and how wide, the settings file what the user
+/// chose.
 pub fn run(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
     layout: Option<LayoutFile>,
+    settings: Option<SettingsFile>,
 ) {
-    show_window(connect, open, Layout::new(PANELS, layout));
+    show_window(connect, open, Layout::new(PANELS, layout), settings);
 }
 
 /// With an icon for every panel that is planned. They lead nowhere.
@@ -103,19 +119,24 @@ pub fn run_with_planned_panels(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
 ) {
-    show_window(connect, open, Layout::new(&panels::planned::PLANNED, None));
+    let layout = Layout::new(&panels::planned::PLANNED, None);
+    show_window(connect, open, layout, None);
 }
 
 fn show_window(
     connect: impl Fn(Option<Open>) -> Link + 'static,
     open: Option<Open>,
     layout: Layout,
+    settings: Option<SettingsFile>,
 ) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
     let voice = std::env::home_dir().map(|home| Dictation::new(&home));
-    let window = window(inbox, desk, layout, voice);
-    window.run();
+    let choices = Choices::new(layout.panels, settings);
+    // Before the window runs, so that a click that starts it is heard too.
+    let clicked = inbox.clicks();
+    on_click(move |click| clicked(click.id));
+    window(inbox, desk, layout, voice, choices).run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);
 }
 
@@ -130,22 +151,37 @@ pub(crate) fn real_desk(
     (Desk::new(Box::new(dial), open), ended)
 }
 
-/// The window as it is without a file of its layout.
+/// The window as it is without a file of its layout. It tells `outside` in place of the system.
 #[cfg(test)]
-pub(crate) fn test_window(inbox: Inbox, desk: Desk) -> Window<App> {
-    window(inbox, desk, Layout::new(PANELS, None), None)
+pub(crate) fn test_window(
+    inbox: Inbox,
+    desk: Desk,
+    settings: Option<SettingsFile>,
+    outside: std::rc::Rc<dyn Fn(Outside<'_>)>,
+) -> Window<App> {
+    let mut choices = Choices::new(PANELS, settings);
+    choices.outside = outside;
+    window(inbox, desk, Layout::new(PANELS, None), None, choices)
 }
 
-fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) -> Window<App> {
+fn window(
+    inbox: Inbox,
+    desk: Desk,
+    layout: Layout,
+    voice: Option<Dictation>,
+    choices: Choices,
+) -> Window<App> {
     speak_korean();
     let mut app = App {
-        chat: Chat::new(commands::all(layout.panels)),
+        chat: Chat::new(commands::all(layout.panels, &choices)),
         sessions: Sessions::default(),
         beside: Beside::default(),
+        servers: Servers::default(),
         layout,
         waited: false,
         dialog: None,
         menu: MenuState::default(),
+        choices,
         approval: Approval::default(),
         inbox,
         desk,
@@ -155,6 +191,7 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) ->
         brings: None,
         looks_back: false,
     };
+    app.chat.status = app.choices.settings.status.clone();
     app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
@@ -174,7 +211,8 @@ fn window(inbox: Inbox, desk: Desk, layout: Layout, voice: Option<Dictation>) ->
         on_key: Some(App::key),
         ..AppSpec::without_init("PieCrust", WINDOW, ui::view)
     };
-    spec.with_state(app)
+    let scheme = app.choices.scheme();
+    spec.with_state(app).color_scheme(scheme)
 }
 
 impl App {
@@ -191,6 +229,14 @@ impl App {
             }
         }
         self.follow_desk();
+        if let Some(session) = self.inbox.take_click() {
+            changed = true;
+            (self.choices.outside)(choices::Outside::Front);
+            // It may show another one by now.
+            if self.desk.id() != Some(session.as_str()) {
+                self.send(Command::Open(Open::Existing(session)), tx);
+            }
+        }
         if !self.waited {
             let patience = f64::from(PATIENCE);
             self.waited = now >= patience;
@@ -207,16 +253,24 @@ impl App {
             });
         }
         changed |= self.beside.follow();
-        // The card takes the keys, so a recording ends with what it has.
-        if self.approval.is_open() {
-            self.chat.stop_dictating();
+        // Behind a page or a dialog nothing would say that the microphone is on.
+        if self.is_covered() {
+            changed |= self.chat.cover_dictation();
         }
         changed |= panels::tick(self, now, tx);
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
         }
-        self.chat.tick(now, tx) || changed
+        changed |= self.chat.tick(now, tx);
+        // The card takes the keys, so a recording ends with what it has. Words under it are
+        // not seen.
+        if self.approval.is_open() {
+            self.chat.cut_dictation();
+        } else {
+            self.chat.words_seen();
+        }
+        changed
     }
 
     /// The pages show what the desk knows.
@@ -248,29 +302,48 @@ impl App {
                 "연결이 끊겨 승인에 답할 수 없습니다. 아직 기다리면 다시 연결했을 때 다시 묻습니다.",
             ));
         }
-        if matches!(self.dialog, Some(Dialog::Ask(_) | Dialog::Branch(_))) {
+        self.sessions.failed();
+        self.looks_around = false;
+        if matches!(
+            self.dialog,
+            Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..))
+        ) {
             self.dialog = None;
         }
     }
 
     fn update(&mut self, update: Update, tx: &mut Tx) {
         self.desk.take(&update);
+        self.servers.take(&update);
         match update {
             Update::Attached {
-                workspace, session, ..
+                workspace,
+                folder,
+                session,
+                ..
             } => {
-                self.show(workspace, *session, tx);
+                self.show(workspace, folder, *session, tx);
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
             Update::Event(event) => {
+                let before = self.choices.watch.before(self.chat.session(), &event);
                 let settled = matches!(event, Event::RunSettled | Event::Announced(_));
                 let named = matches!(event, Event::UserMessage(_)) && self.chat.title().is_none();
                 // Something new came or changed its state. Text that grows does not move.
                 if !matches!(event, Event::BlockGrew { .. } | Event::ToolOutput { .. }) {
                     tx.animated();
                 }
+                // Nothing is offered any more, and what is still on its way opens nothing.
+                if matches!(event, Event::HarnessExited) {
+                    self.beside.browser = Default::default();
+                    self.dialog
+                        .take_if(|dialog| matches!(dialog, Dialog::Offer(..)));
+                }
                 self.apply(event);
+                if let Some(notice) = self.choices.watch.after(before, self.chat.session()) {
+                    self.choices.tell(notice, self.desk.id());
+                }
                 let ended = self.chat.turn() == Turn::Ended;
                 // Another window has ended it.
                 if ended && matches!(self.dialog, Some(Dialog::Ask(Question::End))) {
@@ -305,12 +378,16 @@ impl App {
             Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
             Update::Found(ask, found) => {
-                self.found(found);
+                if let Some(address) = self.found(found) {
+                    self.open_server(&address, tx);
+                }
                 // The workspace is another one now.
                 if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
                     self.read_again();
                 }
             }
+            // `servers` has them.
+            Update::Servers(_) => {}
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
@@ -323,8 +400,13 @@ impl App {
                     self.look(Ask::Commands);
                 }
                 let was_open = self.approval.is_open();
+                // It says yes also when a question is gone.
+                let other = self.approval.take(event);
+                if other && self.approval.waits() {
+                    self.choices.tell(Notice::Approval, self.desk.id());
+                }
                 // Whoever writes goes on writing, and opens it from the row below.
-                if self.approval.take(event) && !self.chat.has_draft() {
+                if other && !self.chat.has_draft() {
                     self.approval.show();
                 }
                 if self.approval.is_open() {
@@ -335,13 +417,14 @@ impl App {
                 }
             }
             Update::OtherBuild => {
-                self.show(Text::default(), Session::default(), tx);
+                self.show(Text::default(), PathBuf::new(), Session::default(), tx);
                 self.dialog = Some(Dialog::Ask(Question::Restart));
             }
             Update::Problem(problem) => {
                 self.sessions.failed();
                 self.chat.tell(problem);
             }
+            Update::Diagnosis(checks) => self.choices.checks = Some(checks),
         }
     }
 
@@ -363,18 +446,19 @@ impl App {
 
     /// The extension takes the prompt, so it is no message of the conversation, and what is in the
     /// input stays there.
-    fn stop_job(&mut self, id: u32) {
+    fn stop_job(&mut self, stop: String) {
         // The session would drop it without a word.
         if !self.chat.session().takes_prompts() {
             self.chat.say(jobs::NOT_STOPPED);
-        } else if let Err(why) = self.desk.send(Command::Submit(jobs::stop(id))) {
+        } else if let Err(why) = self.desk.send(Command::Submit(stop)) {
             self.chat.say(why);
         }
     }
 
-    fn show(&mut self, workspace: Text, session: Session, tx: &mut Tx) {
+    fn show(&mut self, workspace: Text, folder: PathBuf, session: Session, tx: &mut Tx) {
         self.approval.forget();
-        self.chat.attach(workspace, session);
+        self.choices.watch = Watch::default();
+        self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         self.beside = Beside::default();
@@ -539,8 +623,10 @@ impl App {
         match request {
             Request::Send(command) => self.send(command, tx),
             Request::Run(name) => self.run(name, tx),
+            Request::Open(name) => self.open(name, tx),
             Request::Stop => self.stop(),
-            Request::StopJob(id) => self.stop_job(id),
+            Request::StopJob(id) => self.stop_job(jobs::stop(id)),
+            Request::StopExplorer(id) => self.stop_job(jobs::stop_explorer(id)),
             Request::New if self.desk.folder().is_none() => self.pick_folder(tx),
             Request::New => {
                 let sent = self.desk.open_new();
@@ -561,6 +647,7 @@ impl App {
             }
             Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
+            Request::Browse(port) => self.browse(port, tx),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -615,6 +702,8 @@ impl App {
                 self.approval.put_down();
                 chat::focus(tx);
             }
+            Request::Change(change) => self.change(change, tx),
+            Request::Diagnose => self.diagnose(),
         }
         self.follow_desk();
     }
@@ -635,6 +724,51 @@ impl App {
                 "폴더를 고를 창을 열지 못했습니다: {problem}"
             ))),
         });
+    }
+
+    /// Opens a server that the user has agreed to offer before, and otherwise asks first.
+    fn browse(&mut self, port: u16, tx: &mut Tx) {
+        let server = self
+            .servers
+            .list()
+            .iter()
+            .find(|server| server.port == port);
+        let running = server.filter(|server| server.running);
+        match running.map(|server| server.address.clone()) {
+            Some(Some(address)) => self.open_server(&address, tx),
+            Some(None) => {
+                let from = tx.clock() + tx.double_click_interval();
+                // A frame then, so that the clock of the window has got there.
+                tx.wake_at(from);
+                self.dialog = Some(Dialog::Offer(port, from));
+            }
+            None => {}
+        }
+    }
+
+    /// The user has read the warning and said yes.
+    fn offer(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Offer(port, from)) = self.dialog else {
+            return;
+        };
+        // The second click of a double click may land on the button before anything was read.
+        if tx.clock() < from {
+            return;
+        }
+        self.close_dialog(tx);
+        self.beside.browser.why = None;
+        if self.look(Ask::Offer(port)) {
+            self.beside.browser.asked = Some(port);
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only for the user's own press, and only what was offered after the warning"
+    )]
+    fn open_server(&mut self, address: &str, tx: &mut Tx) {
+        let failed = tx.open_url(address).is_err();
+        self.beside.browser.why = failed.then(|| Text::new("브라우저를 열지 못했습니다"));
     }
 
     /// Returns whether the answer is on its way.
@@ -756,6 +890,8 @@ impl App {
             Some(Dialog::Name(id, _) | Dialog::Ask(Question::Delete(id, _))) => {
                 sessions::focus_on(&id, tx);
             }
+            // Its panel may cover the conversation, and a second Enter shall not land in the input.
+            Some(Dialog::Offer(..)) => browser::focus(tx),
             _ => chat::focus(tx),
         }
     }
@@ -785,13 +921,13 @@ impl App {
         sent.is_ok()
     }
 
-    fn found(&mut self, found: Found) {
+    fn found(&mut self, found: Found) -> Option<String> {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
             self.chat.files_arrived(files.clone());
         }
-        self.beside.arrived(found);
+        self.beside.arrived(found)
     }
 
     /// What the open panel on the right shows, and what the icons there say.
@@ -843,6 +979,76 @@ impl App {
         }
     }
 
+    fn change(&mut self, change: Change, tx: &mut Tx) {
+        self.choices.change(change);
+        self.chat.status = self.choices.settings.status.clone();
+        self.chat
+            .commands(commands::all(self.layout.panels, &self.choices));
+        tx.set_color_scheme(self.choices.scheme());
+    }
+
+    fn window_is_in_front(&mut self, in_front: bool) {
+        self.choices.in_front = in_front;
+        self.approval.window_is_active(in_front);
+    }
+
+    fn open_settings(&mut self) {
+        (self.choices.problem, self.choices.takes_key) = (None, None);
+        self.close_menus();
+        self.dialog = Some(Dialog::Settings);
+    }
+
+    /// Looks at the machine, and shows what it finds.
+    fn diagnose(&mut self) {
+        self.close_menus();
+        self.dialog = Some(Dialog::Doctor);
+        self.choices.checks = None;
+        let folder = self.desk.folder();
+        let folder = folder.as_ref().map_or(self.chat.workspace(), Text::as_str);
+        let sent = self.desk.diagnose(folder);
+        if !self.sent(sent) {
+            self.dialog = None;
+        }
+    }
+
+    /// The next key is the shortcut that the settings wait for, and Esc is the card's.
+    fn takes_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(id) = self.choices.takes_key else {
+            return false;
+        };
+        if !matches!(self.dialog, Some(Dialog::Settings)) {
+            return false;
+        }
+        match &key.key {
+            Key::Command(letter) => {
+                let chord = chord(*letter, key.mods.shift);
+                self.change(Change::Key(id, Some(chord)), tx);
+            }
+            Key::Text(_) => {
+                self.choices.problem = Some("명령 키와 글자를 함께 누르세요".to_owned());
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Whether a page or a dialog lies over the conversation.
+    fn is_covered(&self) -> bool {
+        self.dialog.is_some() || self.layout.hides_conversation()
+    }
+
+    /// What a shortcut does. Unlike the same after a `/`, it leaves what is written alone.
+    fn press(&mut self, id: &str, tx: &mut Tx) {
+        if let Some(panel) = self.layout.of_id(id) {
+            self.toggle(panel, tx);
+        } else if id == "memory" {
+            // The second tab of a panel: its key closes it again, as the key of a panel does.
+            self.memory(true, tx);
+        } else {
+            self.does(id, tx);
+        }
+    }
+
     /// Keys that the focused control does not take.
     fn key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         // No key of the pages means anything here. The card itself takes Tab, Enter and Esc.
@@ -854,6 +1060,9 @@ impl App {
             }
             return true;
         }
+        if self.takes_key(key, tx) {
+            return true;
+        }
         if self.dialog.is_some() {
             return false;
         }
@@ -863,19 +1072,14 @@ impl App {
             Key::Escape if self.go_back(tx) => {}
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
+            Key::PageUp if self.page_notes(-1, tx) => {}
+            Key::PageDown if self.page_notes(1, tx) => {}
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
-            Key::Command('n') => self.ask(Request::New, tx),
-            Key::Command('f') if !key.mods.shift => self.find(tx),
-            Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
-            Key::Command('r' | 'R') if key.mods.shift => {
-                self.chat.dictate();
-                chat::focus(tx);
-            }
             Key::Command(letter)
-                if let Some(panel) = self.layout.of_key(*letter, key.mods.shift) =>
+                if let Some(id) = self.choices.action(&chord(*letter, key.mods.shift)) =>
             {
-                self.toggle(panel, tx);
+                self.press(id, tx);
             }
             _ => return false,
         }

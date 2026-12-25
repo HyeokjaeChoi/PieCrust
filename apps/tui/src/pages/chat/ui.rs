@@ -19,7 +19,7 @@ use crate::shared::aim;
 use crate::shared::keys::Key;
 use crate::shared::text::{
     indent, mark, paint, paint_clipped, paint_path, paint_right, paint_rule, paint_wrapped, row,
-    wrap,
+    width, wrap,
 };
 use crate::shared::{keys, theme};
 
@@ -32,6 +32,8 @@ pub(crate) struct About<'a> {
     pub(crate) input: Option<&'a str>,
     /// How long the work has gone on, if that is known.
     pub(crate) seconds: Option<u64>,
+    /// At the right end of the line over the input.
+    pub(crate) status: &'a str,
 }
 
 impl Chat {
@@ -113,10 +115,18 @@ impl Chat {
             voice.status().map(|line| line + get.unwrap_or_default())
         }));
         let under = input_rows + 1 + waiting.len();
+        // Fast mode costs more, so it is said first, where a long line is not cut.
+        let plan = session.aim();
+        let command = if plan.is_some() {
+            "/할 일"
+        } else {
+            "/비용"
+        };
+        let fast = session.is_fast().then(|| "빠른 모드".to_owned());
+        let words: Vec<String> = fast.into_iter().chain(plan).collect();
         // Only where it leaves a line of the conversation.
-        let aim = session
-            .aim()
-            .filter(|_| usize::from(area.height) > under + 1);
+        let aim =
+            (!words.is_empty() && usize::from(area.height) > under + 1).then(|| words.join(" · "));
         let above_aim = usize::from(area.height).saturating_sub(under + usize::from(aim.is_some()));
         let above = above_aim + usize::from(aim.is_some());
         let transcript = Rect {
@@ -128,9 +138,9 @@ impl Chat {
         let buffer = frame.buffer_mut();
         self.draw_transcript(buffer, transcript, session, about);
         if let Some(words) = &aim {
-            aim::draw(buffer, row(area, above_aim), words);
+            aim::draw(buffer, row(area, above_aim), words, command);
         }
-        self.draw_divider(buffer, row(area, above), session, about.seconds);
+        self.draw_divider(buffer, row(area, above), session, about);
         let space = Rect {
             height: u16::try_from(above_aim).unwrap_or(area.height),
             ..area
@@ -162,7 +172,7 @@ impl Chat {
                     "Enter는 이 작업 뒤에 이어서, Tab은 지금 방향 바꾸기"
                 }
                 Turn::Stopping => "멈추는 중입니다",
-                Turn::Ended => "끝난 세션입니다. Ctrl+S에서 고르면 이어집니다",
+                Turn::Ended => "끝난 세션입니다. /세션에서 고르면 이어집니다",
             });
             let place = indent(input(0), theme::INDENT);
             paint_clipped(buffer, place, hint, theme::QUIET);
@@ -201,7 +211,8 @@ impl Chat {
                 Offer::Own(entry) => (entry.names[0], entry.about.to_owned()),
                 Offer::Prompt(command) => {
                     let about = first_line(command.about.as_str());
-                    (command.name.as_str(), format!("pi의 명령. {about}"))
+                    let from = command.origin.label();
+                    (command.name.as_str(), format!("{from}. {about}"))
                 }
             };
             let place = indent(place, theme::INDENT);
@@ -248,13 +259,8 @@ impl Chat {
     }
 
     /// The line between the transcript and the input says what is going on.
-    fn draw_divider(
-        &self,
-        buffer: &mut Buffer,
-        area: Rect,
-        session: &Session,
-        seconds: Option<u64>,
-    ) {
+    fn draw_divider(&self, buffer: &mut Buffer, area: Rect, session: &Session, about: &About) {
+        let seconds = about.seconds;
         paint_rule(buffer, area);
         let work = session.status().work();
         let (state, style) = match session.turn() {
@@ -296,6 +302,17 @@ impl Chat {
         ] {
             if !note.is_empty() {
                 x = paint(buffer, indent(area, x + 2 - area.x), &note, theme::ACCENT);
+            }
+        }
+        // Only where it leaves the rest alone.
+        if !about.status.is_empty() {
+            let words = format!(" {} ", about.status);
+            if width(&words) < usize::from(area.right().saturating_sub(x)) {
+                let end = Rect {
+                    width: area.width - 1,
+                    ..area
+                };
+                paint_right(buffer, end, &words);
             }
         }
     }

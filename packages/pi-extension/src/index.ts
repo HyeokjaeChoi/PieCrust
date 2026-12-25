@@ -1,10 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { askUser } from "./features/ask-user/index.ts";
+import { explore } from "./features/explore/index.ts";
 import { hostCommand } from "./features/host-command/index.ts";
 import { jobs } from "./features/jobs/index.ts";
 import { mcpTools } from "./features/mcp-tools/index.ts";
 import { plan } from "./features/plan/index.ts";
+import { remember } from "./features/remember/index.ts";
 import { todo } from "./features/todo/index.ts";
 
 /**
@@ -22,6 +24,8 @@ export default async function piecrust(pi: ExtensionAPI): Promise<void> {
   plan(pi);
   todo(pi);
   jobs(pi);
+  remember(pi);
   askUser(pi);
+  explore(pi);
   await mcpTools(pi);
 }

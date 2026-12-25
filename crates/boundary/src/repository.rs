@@ -280,9 +280,10 @@ pub(crate) fn read_all<S: Write + Send + 'static>(
             if let Some(stdout) = stdout
                 && io::copy(&mut stdout.take(limit + 1), &mut sink)? > limit
             {
-                return Err(io::Error::other(format!(
-                    "출력이 {limit}바이트를 넘었습니다"
-                )));
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    format!("출력이 {limit}바이트를 넘었습니다"),
+                ));
             }
             let said = listening
                 .join()
@@ -770,7 +771,7 @@ impl Host {
 
 /// Whether this version of git does all that is asked of it here. `update-ref --stdin` answers at
 /// once since 2.34, and [`Host::hold`] waits for the answer. `GIT_CONFIG_GLOBAL` is from 2.32.
-fn new_enough(version: &str) -> bool {
+pub(crate) fn new_enough(version: &str) -> bool {
     let number = |text: &str| text.parse::<u32>().ok();
     let mut numbers = version
         .strip_prefix("git version ")

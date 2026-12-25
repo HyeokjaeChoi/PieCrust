@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use piecrust_core::cost;
 use piecrust_core::status::Effort;
 
 /// How `piecrust -p` is called.
@@ -15,7 +16,8 @@ piecrust -p <글>       화면 없이 글 하나를 실행하고 답만 출력�
   --model <ID>         모델
   --effort <강도>      off, minimal, low, medium, high, xhigh, max
   --timeout <시간>     30s, 10m, 2h. 넘으면 멈춥니다
-  --max-cost <달러>    이 실행의 비용이 넘으면 멈춥니다. 마지막 요청만큼은 넘을 수 있습니다
+  --max-cost <달러>    이 실행의 비용 한도. 추정한 비용이 넘을 수 있는 요청은 보내지 않고 멈춥니다.
+                       세션에 정해 둔 한도를 바꾸고, 실행이 끝나도 남습니다
   --json               한 줄에 사건 하나씩 JSON으로 출력합니다
   종료 코드            0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 한도, 130/143 중단
 
@@ -23,7 +25,7 @@ piecrust -p <글>       화면 없이 글 하나를 실행하고 답만 출력�
   --at <HH:MM>         매일 그 시각
   --every <시간>       그 간격마다
   --launchd, --systemd 형식. 없으면 이 운영체제의 것
-  --out <폴더>         출력하는 대신 그 폴더에 씁니다";
+  --out <폴더>         출력하는 대신 그 폴더에 씁니다. 샌드박스가 쓸 수 있는 곳은 안 됩니다";
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Args {
@@ -97,7 +99,12 @@ pub(crate) fn read(arguments: &[OsString]) -> Result<Args, String> {
             "--model" => args.model = Some(value()?.to_owned()),
             "--effort" => args.effort = Some(effort(value()?)?),
             "--timeout" => args.timeout = Some(Duration::from_secs(seconds(value()?)?)),
-            "--max-cost" => args.max_cost = Some(millionths(value()?)?),
+            "--max-cost" => {
+                let word = value()?;
+                let cost = cost::amount(word);
+                let wrong = || format!("{word}: 비용은 0.5 처럼 달러로 씁니다");
+                args.max_cost = Some(cost.ok_or_else(wrong)?);
+            }
             "--json" => args.json = true,
             "--at" => when = Some(daily(value()?)?),
             "--every" => when = Some(When::Every(seconds(value()?)?)),
@@ -201,19 +208,6 @@ fn seconds(word: &str) -> Result<u64, String> {
     seconds
         .filter(|seconds| (1..=366 * 86400).contains(seconds))
         .ok_or_else(|| format!("{word}: 시간은 30s, 10m, 2h 처럼 씁니다"))
-}
-
-fn millionths(word: &str) -> Result<u64, String> {
-    let dollars = word.parse::<f64>().ok();
-    let dollars = dollars.filter(|dollars| (0.0..=1e9).contains(dollars));
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "between 0 and 1e15"
-    )]
-    dollars
-        .map(|dollars| (dollars * 1e6).round() as u64)
-        .ok_or_else(|| format!("{word}: 비용은 0.5 처럼 달러로 씁니다"))
 }
 
 fn daily(word: &str) -> Result<When, String> {

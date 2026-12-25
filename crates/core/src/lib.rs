@@ -25,8 +25,8 @@
 //! ```
 //!
 //! **Nothing here is authority.** Code inside the sandbox can forge every event except
-//! [`Event::Submit`], [`Event::Abort`], [`Event::Ordered`], [`Event::HarnessExited`] and
-//! [`Event::Announced`]. A
+//! [`Event::Submit`], [`Event::Abort`], [`Event::Ordered`], [`Event::HarnessExited`],
+//! [`Event::Announced`] and [`Event::Costs`]. A
 //! `Session` says what to draw, never what is allowed or whether something outside may still run.
 //! What PieCrust itself says is an [`Item::Announcement`], and every other item may be a forgery.
 //!
@@ -35,6 +35,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
 
+pub mod cost;
 mod file_path;
 pub mod find;
 mod markdown;
@@ -47,7 +48,9 @@ mod transcript;
 
 pub use file_path::FilePath;
 pub use markdown::{SECRETS, markdown};
-pub use piecrust_policy::display::composed;
+pub use piecrust_policy::display::{composed, quoted};
+/// The policy file of a workspace, for a UI that asks where the sandbox can write.
+pub use piecrust_policy::{Policy, path::PathFlavor};
 pub use question::Asked;
 pub use queue::{Queue, Waiting};
 pub use session::{

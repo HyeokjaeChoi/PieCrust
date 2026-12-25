@@ -45,6 +45,8 @@ pub struct Files {
     pub(crate) helper: PathBuf,
     /// Where what was discarded is kept until the session is deleted. Outside every sandbox.
     pub(crate) copies: Option<PathBuf>,
+    /// The record of the workspace's skills that the user has confirmed. Outside every sandbox.
+    pub(crate) confirmed: PathBuf,
 }
 
 impl Files {

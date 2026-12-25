@@ -4,8 +4,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use piecrust_core::cost::Cost;
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Order, Report, Retry, Usage,
+    Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Order, Report, Retry,
+    Usage,
 };
 use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
@@ -15,11 +17,15 @@ use piecrust_protocol::attach::Upload;
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
-use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::instructions::{
+    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+};
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
+use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
+use piecrust_protocol::servers::Server;
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -81,7 +87,17 @@ fn events() -> Vec<Event> {
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
             Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
             Event::Ordered(Order::Plan(_)) => Event::Ordered(Order::RefusePlan),
-            Event::Ordered(Order::RefusePlan) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::Ordered(Order::RefusePlan) => Event::Ordered(Order::Fast {
+                model: "m".into(),
+                on: true,
+            }),
+            Event::Ordered(Order::Fast { .. }) => Event::Ordered(Order::Fallback {
+                model: "n".into(),
+                on: false,
+            }),
+            Event::Ordered(Order::Fallback { .. }) => Event::Ordered(Order::Limit(Some(1))),
+            Event::Ordered(Order::Limit(Some(_))) => Event::Ordered(Order::Limit(None)),
+            Event::Ordered(Order::Limit(None)) => Event::PromptAnswered(PromptAnswer::Started),
             Event::PromptAnswered(PromptAnswer::Started) => {
                 Event::PromptAnswered(PromptAnswer::Queued)
             }
@@ -167,7 +183,8 @@ fn events() -> Vec<Event> {
             Event::BlockFinished { .. } => Event::RunSettled,
             Event::RunSettled => Event::Abort,
             Event::Abort => Event::AbortConfirmed,
-            Event::AbortConfirmed => Event::HarnessExited,
+            Event::AbortConfirmed => Event::Costs(cost()),
+            Event::Costs(_) => Event::HarnessExited,
             // They have a line each, below.
             Event::Reported(_) => return events,
             Event::HarnessExited => {
@@ -176,6 +193,22 @@ fn events() -> Vec<Event> {
             }
         };
         events.push(std::mem::replace(&mut last, next));
+    }
+}
+
+fn cost() -> Cost {
+    Cost {
+        limit: Some(9),
+        spent: 1,
+        held: 2,
+        uncounted: 3,
+        guessed: 4,
+        fast: vec![Text::new("m")],
+        fallbacks: vec![Text::new("n")],
+        last: Some((Text::new("m"), Text::new("n"))),
+        over: true,
+        damaged: true,
+        unkept: true,
     }
 }
 
@@ -205,7 +238,6 @@ fn reports() -> Vec<Report> {
                 output: 2,
                 cache_read: 3,
                 cache_write: 4,
-                cost: 5,
                 context: Some(Context {
                     tokens: None,
                     window: 6,
@@ -223,6 +255,7 @@ fn reports() -> Vec<Report> {
             Report::Retried => Report::Commands(vec![Command {
                 name: Text::new("skill:s"),
                 about: Text::new("d"),
+                origin: CommandOrigin::FolderSkill,
             }]),
             Report::Commands(_) => note(None),
             Report::Note { text: None, .. } => note(Some("1/3")),
@@ -404,6 +437,7 @@ fn environment() -> Environment {
         ports: vec![5432],
         programs: vec![(Text::new("node"), Text::new("24.0.0"))],
         models: vec![Text::new("m"), Text::new("n")],
+        instead: vec![Text::new("o")],
     }
 }
 
@@ -430,6 +464,7 @@ fn cp15_ui_hides_something_that_is_open() {
             "node 24.0.0",
             "m (마지막 요청)",
             "n",
+            "o (거부할 때 대신 답함)",
         ]
     );
     // Another model than the one that the UI shows is said, and only that.
@@ -592,6 +627,29 @@ fn files() -> Vec<ToUi> {
     answers
 }
 
+fn served() -> Vec<ToUi> {
+    let address = "http://p-00ff.localhost:50000/";
+    let server = |port, running, address: Option<&str>| Server {
+        port,
+        running,
+        address: address.map(str::to_owned),
+    };
+    let withdraw = Ask::Withdraw(5173);
+    vec![
+        ToUi::Servers(vec![
+            server(3000, true, None),
+            server(5173, false, Some(address)),
+        ]),
+        found(
+            Ask::Offer(5173),
+            Found::Offered(5173, Ok(address.to_owned())),
+        ),
+        failed(Ask::Offer(5173)),
+        found(withdraw.clone(), Found::Withdrawn(5173, Ok(()))),
+        failed(withdraw),
+    ]
+}
+
 fn found(ask: Ask, found: Found) -> ToUi {
     ToUi::Found { ask, found }
 }
@@ -675,7 +733,9 @@ fn commands() -> Commands {
             State::Stopped => Some(State::NotStarted),
             State::NotStarted => Some(State::Failed),
             State::Failed => Some(State::Unknown),
-            State::Unknown => None,
+            State::Unknown => Some(State::Done),
+            State::Done => Some(State::Limit),
+            State::Limit => None,
         };
         commands.push(Job {
             command: Text::new("/bin/docker ps"),
@@ -741,6 +801,34 @@ fn instructions() -> Instructions {
             file(Origin::Folder, Since::Gone),
         ],
         left_out: vec![Text::new("l")],
+        skills: [Trust::On, Trust::Off, Trust::Changed]
+            .map(|trust| Skill {
+                name: Text::new("s"),
+                origin: Origin::Folder,
+                text: Text::new("t"),
+                others: vec![Part {
+                    path: Text::new("a"),
+                    runs: true,
+                    size: 1,
+                    strange: 1,
+                    text: (trust == Trust::On).then(|| Text::new("b")),
+                }],
+                hash: Text::new("h"),
+                given: false,
+                trust,
+            })
+            .into(),
+    }
+}
+
+fn memory() -> Memory {
+    Memory {
+        entries: vec![Note {
+            text: Text::new("가\n나"),
+            session: id(),
+            kept: 2,
+        }],
+        room: 3,
     }
 }
 
@@ -777,6 +865,10 @@ fn cp11_message_changes_without_a_new_version() {
             Some(hunk()),
         ))))),
         ToSession::Ask(Ask::Review(Review::Undo(3))),
+        ToSession::Ask(Ask::Memory(Remember::List)),
+        ToSession::Ask(Ask::Memory(Remember::Keep("가\n나".into()))),
+        ToSession::Ask(Ask::Memory(Remember::Forget("가".into()))),
+        ToSession::Ask(Ask::Memory(Remember::ForgetFrom(id()))),
         ToSession::Steer("가".into()),
         ToSession::Unqueue,
         ToSession::Attach {
@@ -790,6 +882,9 @@ fn cp11_message_changes_without_a_new_version() {
         },
         ToSession::Shell("ls 가".into()),
         ToSession::Ask(Ask::Mcp),
+        ToSession::Ask(Ask::Offer(5173)),
+        ToSession::Ask(Ask::Withdraw(5173)),
+        ToSession::Ask(Ask::Skill(Text::new("s"), true)),
     ];
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
@@ -850,9 +945,13 @@ fn cp11_message_changes_without_a_new_version() {
     let asked = Ask::Review(Review::Discarded);
     to_ui.push(found(asked.clone(), Found::Review(Ok(vec![discarded]))));
     to_ui.push(failed(asked));
+    let asked = Ask::Memory(Remember::List);
+    to_ui.push(found(asked.clone(), Found::Memory(Ok(memory()))));
+    to_ui.push(failed(asked));
     to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
     to_ui.push(failed(Ask::Mcp));
     to_ui.extend(points());
+    to_ui.extend(served());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -863,8 +962,9 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
-            ToSession::Ask(Ask::Review(_) | Ask::Branch(_)) => {}
+            ToSession::Ask(Ask::Review(_) | Ask::Branch(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
             ToSession::Ask(Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. }) => {}
+            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -872,13 +972,14 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
-            ToUi::Approval(_) | ToUi::Ping => {}
+            ToUi::Approval(_) | ToUi::Servers(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
-                Found::Review(_) | Found::Branch(_) => {}
+                Found::Review(_) | Found::Branch(_) | Found::Memory(_) => {}
                 Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
+                Found::Offered(..) | Found::Withdrawn(..) => {}
             },
         }
     }
@@ -1119,6 +1220,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::Ordered(Order::Compact)),
         any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
+        Just(Event::Costs(cost())),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),
         (block.clone(), hostile_text()).prop_map(|(block, text)| Event::BlockGrew { block, text }),

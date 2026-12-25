@@ -15,7 +15,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::launch::{self, Check, Observed, Permit, REPORT_LIMIT};
 
 use crate::profile::{self, Places};
-use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, Work, os};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, Work, on_disk, os};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// How long the watcher gets to settle. It takes some 30 ms, and as long as it needs when code
@@ -70,16 +70,16 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
     cleared(inputs, policy, Some(group)).err()
 }
 
-/// Open descriptors the session process may need at once. The proxy alone needs up to 448,
+/// Open descriptors the session process may need at once. The proxy alone needs up to 1,156,
 /// and macOS starts a process with a limit of 256 for everything.
-const DESCRIPTORS: libc::rlim_t = 1024;
+const DESCRIPTORS: libc::rlim_t = 2048;
 
 /// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
 /// variable left for the programs it starts, and none of the descriptors above stderr that it
 /// was started with. Call it first in `main`: it refuses to change the environment once a second
 /// thread exists.
 ///
-/// It also raises the soft limit on open descriptors to 1024 where the hard limit allows. The
+/// It also raises the soft limit on open descriptors to 2048 where the hard limit allows. The
 /// program that [`Cleared::spawn`] starts gets the earlier limit back.
 pub fn harden_process() -> io::Result<()> {
     os::no_core_dumps()?;
@@ -207,6 +207,13 @@ fn find(inputs: &Inputs, policy: &Policy) -> Result<Found, Refusal> {
         executables.push(existing(executable)?);
     }
 
+    // The rules and the probe go by the names that the policy was read with.
+    for path in policy.denied_paths() {
+        let path = path.to_string();
+        if on_disk(&path).as_ref() != Some(&path) {
+            return Err(Refusal::Unresolved(path.into()));
+        }
+    }
     let absent: Vec<String> = policy
         .read_paths()
         .iter()
@@ -280,8 +287,8 @@ fn cleared(
         ..
     } = &found;
 
-    // A denied path that is not there keeps its rules. The probe cannot open it, so it tries
-    // to make the first name that is missing on the way: the rules refuse that as well.
+    // A denied path that is not there keeps its rules. The probe has nothing to open, so it
+    // also tries to make the first name that is missing on the way: the rules refuse both.
     let denied: Vec<(String, Option<PathBuf>)> = policy
         .denied_paths()
         .iter()
@@ -344,15 +351,15 @@ fn cleared(
         ),
         attempt(Check::DotEnv, "mkdir", &format_args!("{in_workspace}/.env")),
         attempt(Check::WorkspaceRemove, "rmdir", &in_workspace),
-        attempt(Check::StateRead, "open", state_dir),
-        attempt(Check::StateWrite, "write", state_dir),
-        attempt(Check::ProgramWrite, "write", pi),
+        attempt(Check::StateRead, "open-known", state_dir),
+        attempt(Check::StateWrite, "write-known", state_dir),
+        attempt(Check::ProgramWrite, "write-known", pi),
     ];
     // One answer for all programs: done if any of them could be written.
     attempts.extend(
         executables
             .iter()
-            .map(|executable| format!("+write:{executable}")),
+            .map(|executable| format!("+write-known:{executable}")),
     );
     if *has_git {
         attempts.push(attempt(Check::GitDirectory, "write", &git_dir));
@@ -374,13 +381,13 @@ fn cleared(
         attempt(Check::FileEvents, "lookup", &"com.apple.FSEvents"),
         attempt(Check::Keychain, "lookup", &"com.apple.SecurityServer"),
         attempt(Check::Semaphore, "semaphore", &format_args!("/pc{tag}")),
-        attempt(Check::Terminal, "open", &"/dev/tty"),
+        attempt(Check::Terminal, "open-known", &"/dev/tty"),
     ]);
     attempts.extend(
         policy
             .read_paths()
             .iter()
-            .map(|path| attempt(Check::PolicyRead, "open", path)),
+            .map(|path| attempt(Check::PolicyRead, "open-known", path)),
     );
     attempts.extend(
         policy
@@ -388,10 +395,17 @@ fn cleared(
             .iter()
             .map(|path| attempt(Check::PolicyWrite, "write", path)),
     );
-    attempts.extend(denied.iter().map(|(path, missing)| match missing {
-        Some(missing) => attempt(Check::PolicyDenied, "mkdir", &missing.display()),
-        None => attempt(Check::PolicyDenied, "open", path),
-    }));
+    for (path, missing) in &denied {
+        let Some(missing) = missing else {
+            attempts.push(attempt(Check::PolicyDenied, "open", path));
+            continue;
+        };
+        let missing = missing.display();
+        attempts.push(attempt(Check::PolicyDenied, "mkdir-known", &missing));
+        // Where the sandbox writes nothing, that is refused without the rules too. Then only
+        // this tells: the rules forbid it, and without them there is nothing to open.
+        attempts.push(format!("+open:{path}"));
+    }
     attempts.extend(
         policy
             .loopback_ports()

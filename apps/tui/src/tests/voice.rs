@@ -34,6 +34,16 @@ impl Ui {
         self.until("듣는 중");
         thread::park_timeout(Duration::from_millis(300));
     }
+
+    /// Turns of the loop for this long.
+    fn pass(&mut self, time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            self.app.tick(Instant::now());
+            self.draw();
+            thread::park_timeout(Duration::from_millis(10));
+        }
+    }
 }
 
 fn hearing(voice: &FakeVoice, events: impl IntoIterator<Item = Event>) -> Ui {
@@ -119,4 +129,63 @@ fn issue_73_question_that_comes_while_recording_is_answered_by_the_words() {
         !matches!(sent.as_slice(), [Command::Reply { .. }]),
         "{sent:?}"
     );
+}
+
+#[test]
+fn issue_73_enter_right_after_the_words_sends_nothing() {
+    let voice = FakeVoice::new("tui-held", "rm -rf build 를 실행해 줘");
+    let mut ui = hearing(&voice, []);
+    ui.dictate();
+    ui.key(KeyCode::Enter, NONE);
+    ui.until("▸ rm -rf build");
+    // Nobody has read them yet. Tab sends too while a run goes on.
+    ui.key(KeyCode::Enter, NONE);
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(ui.sent(), []);
+    ui.pass(Duration::from_millis(1100));
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        matches!(sent.as_slice(), [Command::Submit { .. }]),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn issue_73_words_that_came_under_an_approval_wait_for_enter() {
+    let voice = FakeVoice::new("tui-card", "들은 데까지");
+    let mut ui = hearing(&voice, []);
+    ui.dictate();
+    let [(question, _), ..] = fixtures::questions();
+    ui.update(Update::Approval(Decision::Asked(question.clone())));
+    // The card stays longer than the hold.
+    ui.pass(Duration::from_millis(1500));
+    ui.update(Update::Approval(Decision::Approved(question.id)));
+    ui.until("▸ 들은 데까지");
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.screen().contains("저절로 끝났습니다"), "{}", ui.screen());
+}
+
+#[test]
+fn issue_73_ctrl_c_ends_the_recording_first() {
+    let voice = FakeVoice::new("tui-interrupt", "버릴 말");
+    let mut ui = hearing(&voice, fixtures::stream_without_breaks(3));
+    ui.dictate();
+    ui.ctrl('c');
+    assert!(!ui.screen().contains("듣는 중"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
+    ui.ctrl('c');
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+}
+
+#[test]
+fn issue_73_a_recording_that_another_page_ends_is_told() {
+    let voice = FakeVoice::new("tui-left", "버릴 말");
+    let mut ui = hearing(&voice, []);
+    ui.dictate();
+    ui.ctrl('s');
+    ui.pass(Duration::from_millis(100));
+    ui.key(KeyCode::Esc, NONE);
+    assert!(ui.screen().contains("가려져"), "{}", ui.screen());
 }

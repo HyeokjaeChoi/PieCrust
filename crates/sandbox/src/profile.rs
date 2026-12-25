@@ -33,7 +33,7 @@ pub(crate) fn arguments(
     policy: &Policy,
     without: Option<RuleGroup>,
 ) -> Vec<String> {
-    let mut text = String::from(HEAD);
+    let mut text = [HEAD, UNSEEN].concat();
     let mut parameters = vec![
         format!("-DWS={}", places.workspace),
         format!("-DGIT={}", places.git_dir),
@@ -221,6 +221,17 @@ const SHOWN: &str = r###"(allow file-read* file-test-existence (subpath (param "
 /// matches wins, so every deny below sits under the allows it cuts into.
 const HEAD: &str = "(version 3)\n(deny default)\n";
 
+/// What no later rule opens looks to a session as if it was not there, as on Linux, whether it is
+/// or not. Many programs look for a file in every folder from the workspace up, and give up on
+/// "not permitted" where they expect "not found": node for `package.json`, pnpm for
+/// `pnpm-workspace.yaml`. To let them see that a file is missing without this would also tell
+/// which ones are there. A rule that closes something in a place that is open still answers "not
+/// permitted".
+///
+/// Not for [`for_reading`]: git skips a file that its configuration includes if it is not there,
+/// and has to fail when the sandbox closes one.
+const UNSEEN: &str = "(deny file-read* file-test-existence (with errno ENOENT))\n";
+
 /// S3, plus the silent refusal of signals that leave the sandbox.
 const PROCESS: &str = r###"; --- processes: anything may run, only inside this sandbox instance ---
 (allow process-exec)
@@ -264,10 +275,9 @@ const SYSTEM: &str = r###"; --- system reads: OS, shells, toolchains. No /Users,
 (allow file-read-metadata file-test-existence
   (literal "/etc") (literal "/tmp") (literal "/var")
   (path-ancestors (param "WS")) (path-ancestors (param "SES")) (path-ancestors (param "PI"))
-  (literal (param "NODE")) (path-ancestors (param "NODE")) (path-ancestors (param "DEV")) (path-ancestors "/private/var/select/sh"))
-; pnpm looks for its workspace file, and npm run for programs, in every parent folder. They give up on "not permitted" where they expect
-; "not found". Existence of these names only: reading or running one that is there still fails.
-(allow file-test-existence (regex #"/(pnpm-workspace\.yaml|node_modules(/\.bin(/[^/]*)?)?)$"))
+  (literal (param "NODE")) (path-ancestors (param "NODE")) (path-ancestors (param "DEV")) (path-ancestors "/private/var/select/sh")
+; Python and Ruby of Homebrew do not start without it.
+  (path-ancestors "/opt/homebrew/bin"))
 (allow file-write-data file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))
 (allow file-read-data file-write-data file-test-existence (subpath "/dev/fd"))
 ; piecrust-inside: the probe, and the watcher that ends the session

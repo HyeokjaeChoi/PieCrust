@@ -151,6 +151,11 @@ impl Sessions {
             .then(|| found.typed.clone())
     }
 
+    /// Whether the list has come.
+    pub(crate) fn listed(&self) -> bool {
+        self.entries.is_some()
+    }
+
     /// The first prompt or the name of the user. Empty if there is neither, nothing if the list
     /// does not have the session.
     pub(crate) fn title(&self, id: &str) -> Option<&str> {

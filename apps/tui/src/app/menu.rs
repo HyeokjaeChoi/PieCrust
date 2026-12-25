@@ -1,10 +1,13 @@
 //! Every slash command, with its key. The help is written from it.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::Command;
+use piecrust_client::{Action, Command, slash};
 
 use crate::app::help;
-use crate::pages::{branch, diff, environment, files, git, guidance, jobs, mcp, model, todo};
+use crate::pages::{
+    branch, browser, cost, diff, doctor, environment, files, git, guidance, jobs, mcp, memory,
+    model, settings, todo,
+};
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
 
@@ -21,10 +24,25 @@ pub(crate) const MENU: &[Entry] = &[
     todo::ENTRY,
     todo::PLAN,
     guidance::ENTRY,
+    memory::ENTRY,
     mcp::ENTRY,
+    browser::ENTRY,
     environment::ENTRY,
     model::ENTRY,
     model::COMPACT,
+    cost::ENTRY,
+    Entry {
+        names: ["검토", "review"],
+        key: None,
+        about: "이 세션에서 바뀐 것을 에이전트가 검토",
+        does: Does::Send(|| Command::Submit(slash::REVIEW.to_owned())),
+    },
+    Entry {
+        names: ["지침 초안", "init"],
+        key: None,
+        about: "에이전트가 AGENTS.md를 써서 바뀐 파일로 내놓기",
+        does: Does::Send(|| Command::Submit(slash::INIT.to_owned())),
+    },
     Entry {
         names: ["세션", "sessions"],
         key: Some(keys::SESSIONS),
@@ -86,10 +104,39 @@ pub(crate) const MENU: &[Entry] = &[
         about: "대기 중인 메시지를 입력란으로 되돌리기",
         does: Does::Send(|| Command::Unqueue),
     },
+    settings::ENTRY,
+    doctor::ENTRY,
     help::ENTRY,
 ];
 
+/// A slash command that the user may give another key.
+pub(super) struct Named {
+    pub(super) entry: &'static Entry,
+    /// What its own key is called in the settings.
+    pub(super) default: Option<String>,
+}
+
+impl Named {
+    pub(super) fn action(&self) -> Action<'_> {
+        Action {
+            id: self.entry.names[1],
+            name: self.entry.names[0],
+            default: self.default.as_deref(),
+        }
+    }
+}
+
+/// All but the help, whose key is a character that is typed.
+pub(super) fn actions() -> Vec<Named> {
+    let others = MENU.iter().filter(|entry| entry.names != help::ENTRY.names);
+    let named = |entry: &'static Entry| Named {
+        entry,
+        default: entry.key.as_ref().and_then(keys::name_of),
+    };
+    others.map(named).collect()
+}
+
 pub(super) fn by_key(key: &KeyEvent) -> Option<&'static Entry> {
-    let is = |entry: &&Entry| entry.key.as_ref().is_some_and(|own| own.is(key));
+    let is = |entry: &&Entry| keys::of(entry.names[1], entry.key).is_some_and(|own| own.is(key));
     MENU.iter().find(is)
 }

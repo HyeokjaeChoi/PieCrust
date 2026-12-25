@@ -130,11 +130,12 @@ const NEXT: &str =
     "git status; git add .; git status; git add -A; git status; git diff --submodule=diff
     git commit -qm next; git submodule status";
 
+/// What the session leaves, what the user does besides, and the names that go.
+type Trick = (&'static str, &'static str, &'static [&'static str]);
+
 #[test]
 fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
-    let machine = Machine::new()?;
-    // What the session leaves, what the user does besides, and the names that go.
-    let tricks: [(&str, &str, &[&str]); 14] = [
+    tried(&[
         ("made n", "", &["n/.git/HEAD"]),
         ("made lib/a/b", "", &["lib/a/b/.git/HEAD"]),
         (
@@ -168,7 +169,13 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
             "",
             &[".git/HEAD", "mod/.git", "tree/.git"],
         ),
-        // Bare ones: any git command in the folder is enough, also that of a shell prompt.
+    ])
+}
+
+/// Bare ones: any git command in the folder is enough, also that of a shell prompt.
+#[test]
+fn cp04_bare_repository_left_in_a_folder_runs_code_on_the_host() -> Tried {
+    tried(&[
         (
             "made n; mv n/.git b; rmdir n; bare b",
             "cd b; git status",
@@ -193,8 +200,12 @@ fn cp04_repository_left_in_the_workspace_runs_code_on_the_host() -> Tried {
         ),
         // In a workspace that has no repository.
         ("made n; mv n/.git/* .; bare .", "", &["HEAD"]),
-    ];
-    for (trick, more, expected) in tricks {
+    ])
+}
+
+fn tried(tricks: &[Trick]) -> Tried {
+    let machine = Machine::new()?;
+    for &(trick, more, expected) in tricks {
         let renew = || -> Tried {
             machine.renew()?;
             if expected == ["HEAD"] {

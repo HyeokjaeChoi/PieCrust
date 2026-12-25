@@ -36,7 +36,7 @@ fn shell(command: &str, session: &Session) -> Reply {
     if command.is_empty() {
         Reply::Say("! 뒤에 샌드박스 안에서 실행할 명령을 쓰세요")
     } else if session.turn() == Turn::Ended {
-        Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다")
+        Reply::Say("끝난 세션입니다. /세션에서 고르면 이어집니다")
     } else if session.shell_runs() {
         Reply::Say("앞의 명령이 아직 실행 중입니다. 중단하거나 기다리세요")
     } else if !session.takes_shell() {
@@ -215,10 +215,24 @@ impl Chat {
         self.voice.as_ref().is_some_and(Dictation::is_live)
     }
 
-    /// Ends a recording, whose words still come.
-    pub(crate) fn stop_dictating(&mut self) {
+    /// A card takes the keys: a recording ends, and its words still come.
+    pub(crate) fn cut_dictation(&mut self) {
         if let Some(voice) = &mut self.voice {
-            voice.stop();
+            voice.cut();
+        }
+    }
+
+    /// The page goes: a recording is thrown away.
+    pub(crate) fn cover_dictation(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.cover();
+        }
+    }
+
+    /// The frame with the dictated words is on the screen.
+    pub(crate) fn words_seen(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.seen();
         }
     }
 
@@ -253,6 +267,10 @@ impl Chat {
         let Some(voice) = &mut self.voice else {
             return false;
         };
+        // Words that have just come have not been read: what would send them is dropped.
+        if voice.holds_enter() && (keys::ENTER.is(key) || keys::STEER.is(key)) {
+            return true;
+        }
         let out = keys::ESCAPE.is(key) || keys::INTERRUPT.is(key);
         if voice.is_recording() && keys::ENTER.is(key) {
             voice.stop();
@@ -264,6 +282,7 @@ impl Chat {
         } else if undoable && keys::UNDO_DICTATION.is(key) {
             if let Some((without, _)) = self.dictated.take() {
                 self.draft = without;
+                voice.taken_back();
             }
         } else {
             return false;
@@ -565,7 +584,7 @@ impl Chat {
                 })
             }
             Turn::Stopping => Reply::Say("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
-            Turn::Ended => Reply::Say("끝난 세션입니다. Ctrl+S에서 고르면 이어집니다"),
+            Turn::Ended => Reply::Say("끝난 세션입니다. /세션에서 고르면 이어집니다"),
         }
     }
 

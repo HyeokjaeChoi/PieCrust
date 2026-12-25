@@ -847,6 +847,7 @@ dependencies = [
  "piecrust-proxy",
  "piecrust-sandbox",
  "piecrust-testkit",
+ "ring",
  "secrecy",
  "security-framework",
  "serde",
@@ -860,6 +861,7 @@ version = "0.0.0"
 dependencies = [
  "piecrust-core",
  "piecrust-protocol",
+ "rustix",
  "serde_json",
  "time",
  "tokio",
@@ -884,6 +886,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-markdown",
+ "rune-notify",
  "serde_json",
 ]
 
@@ -1570,6 +1573,19 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
 dependencies = [
  "rune-alloc",
+]
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
