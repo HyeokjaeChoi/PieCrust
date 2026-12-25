@@ -691,3 +691,41 @@ fn cp12_gui_plan_that_goes_fades_under_the_steps() {
         "{before} {way:?}"
     );
 }
+
+#[test]
+fn cp12_gui_button_is_past_the_edge_of_the_input_on_its_way() {
+    let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    // The buttons of the input end where this one does.
+    let [x, y, width, height] = called(&ui, "작업 중단").unwrap().rect;
+    let past = |ui: &Ui| {
+        let all = ui.window.elements().into_iter();
+        let past = all.filter(|element| {
+            let [left, top, wide, tall] = element.rect;
+            // Of the size of a button, and beside those of the input.
+            wide <= 2.0 * width
+                && tall <= 2.0 * height
+                && top < y + height
+                && y < top + tall
+                && left + wide > x + width + 0.5
+                && element.opacity > 0.0
+        });
+        past.map(|element| (element.role, element.rect))
+            .collect::<Vec<_>>()
+    };
+    let none = |way: Vec<Vec<_>>, case: &str| {
+        for (frame, found) in way.into_iter().enumerate() {
+            assert!(found.is_empty(), "{case}, frame {frame}: {found:?}");
+        }
+    };
+    ui.window.ime(Ime::Commit("다음은 README".into()));
+    none(frames(&mut ui, 40, past), "empty to typed");
+    ui.window.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    none(frames(&mut ui, 40, past), "draft to sent");
+    assert!(!ui.sent().is_empty());
+    arrives(&ui, Update::Event(Event::RunSettled));
+    none(frames(&mut ui, 40, past), "sent to stopped");
+    assert!(called(&ui, "작업 중단").is_none());
+}

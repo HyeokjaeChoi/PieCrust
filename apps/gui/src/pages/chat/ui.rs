@@ -454,6 +454,8 @@ impl<S: 'static> Row<S> {
         let called = tag(name, theme::LABEL, k.c.text_muted)
             .help_when_truncated(name)
             .truncate()
+            // What it works on is cut, not its name.
+            .shrink_by(0.0)
             .min_w(theme::TOOL_NAME.0)
             .max_w(theme::TOOL_NAME.1);
         let line = row()
@@ -635,6 +637,8 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             (_, Turn::Stopping) => "멈추는 중입니다",
             (_, Turn::Ended) => "끝난 세션입니다",
             (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
+            // The longer words would break inside one.
+            (_, Turn::Idle) if narrow(chat) => "메시지를 입력하세요",
             (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
         })
         .width(None)
@@ -679,9 +683,11 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             row()
                 .gap(S1)
                 .children(microphone(chat, k, port))
-                .child(attach)
-                .children(steer)
-                .child(button.build(k))
+                // By name, so that one that goes is not taken for the one beside it and left
+                // past the edge of the input.
+                .child(attach.key("attach"))
+                .children(steer.map(|steer| steer.key("steer")))
+                .child(button.build(k).key("send"))
                 .my(-theme::BUTTON_REACH)
                 .mr(-theme::BUTTON_REACH),
         )
@@ -1274,7 +1280,7 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
     } else {
         ""
     };
-    let narrow = chat.row > 0.0 && chat.row < theme::ROOMY;
+    let narrow = narrow(chat);
     // The name of the folder stays when the rest of the path has no room.
     let cut = place.rfind('/').map_or(0, |at| at + 1);
     let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
@@ -1303,7 +1309,13 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
             (inside && chat.note.is_none())
                 .then(|| harness::buttons(chat, narrow, k, port, layers)),
         )
-        .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted)))
+        // As far from the button before it as the buttons are from each other.
+        .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted).pl(S2)))
+}
+
+/// The input and the row below it, which is as wide, have no room for everything then.
+fn narrow(chat: &Chat) -> bool {
+    chat.row > 0.0 && chat.row < theme::ROOMY
 }
 
 /// A folder whose name would push everything else out of the row is shortened.
