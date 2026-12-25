@@ -168,6 +168,14 @@ impl Editor {
         }
     }
 
+    /// Until the agent has said this. It comes in as many pieces as it likes; `said` are the first.
+    fn until_said(&self, mut said: String, words: &str) {
+        while !said.contains(words) {
+            let more = self.until(words, |it| it["sessionUpdate"] == "agent_message_chunk");
+            said += more["content"]["text"].as_str().unwrap();
+        }
+    }
+
     /// Closes its stdin, as an editor does. Nothing was on stderr.
     fn leaves(mut self) {
         self.stdin = None;
@@ -506,34 +514,38 @@ fn cp28_broken_or_hostile_editor_gets_more_than_an_error() -> Tried {
 
 #[test]
 fn cp28_work_stops_or_is_lost_with_the_editor() -> Tried {
-    let home = RealHome::new([
-        bash("touch running; while [ ! -e go ]; do sleep 0.1; done; touch done"),
-        says("끝까지 한 답"),
-    ])?;
+    // It leaves in the middle of the first run, and dies in the middle of the second.
+    let run = |name| {
+        bash(match name {
+            1 => "touch running1; while [ ! -e go1 ]; do sleep 0.1; done; touch done1",
+            _ => "touch running2; while [ ! -e go2 ]; do sleep 0.1; done; touch done2",
+        })
+    };
+    let home = RealHome::new([run(1), says("첫 답"), run(2), says("끝까지 한 답")])?;
     let Some(home) = home else { return Ok(()) };
-    let there = |name: &str| home.workspace().join(name).exists();
-    let mut editor = Editor::greeted(&home)?;
-    let session = editor.session(&home);
-    editor.request("session/prompt", prompt(&session, "오래 걸리는 일"));
-    until("the command runs", || there("running"));
-    editor.child.kill()?;
-    editor.child.wait()?;
-    fs::write(home.workspace().join("go"), "")?;
-    until("the command ends", || there("done"));
-    until("the model is told", || home.model.unused() == 0);
-    // The session is where the editor would look for it.
-    let mut editor = Editor::greeted(&home)?;
-    let load = json!({ "sessionId": session, "cwd": home.workspace(), "mcpServers": [] });
-    let (updates, answer) = editor.ask("session/load", load);
-    answer.unwrap();
-    let mut said = text(&updates, "agent_message_chunk");
-    while !said.contains("끝까지 한 답") {
-        let more = editor.until("the answer comes", |it| {
-            it["sessionUpdate"] == "agent_message_chunk"
-        });
-        said += more["content"]["text"].as_str().unwrap();
+    let file = |name: &str, run: usize| home.workspace().join(format!("{name}{run}"));
+    for (run, answer) in [(1, "첫 답"), (2, "끝까지 한 답")] {
+        let mut editor = Editor::greeted(&home)?;
+        let session = editor.session(&home);
+        editor.request("session/prompt", prompt(&session, "오래 걸리는 일"));
+        until("the command runs", || file("running", run).exists());
+        if run == 1 {
+            editor.leaves();
+        } else {
+            editor.child.kill()?;
+            editor.child.wait()?;
+        }
+        fs::write(file("go", run), "")?;
+        until("the command ends", || file("done", run).exists());
+        until("the model is told", || home.model.unused() == 4 - 2 * run);
+        // The session is where the editor would look for it.
+        let mut editor = Editor::greeted(&home)?;
+        let load = json!({ "sessionId": session, "cwd": home.workspace(), "mcpServers": [] });
+        let (updates, opened) = editor.ask("session/load", load);
+        opened.unwrap();
+        editor.until_said(text(&updates, "agent_message_chunk"), answer);
+        editor.leaves();
     }
-    editor.leaves();
     Ok(())
 }
 
@@ -565,19 +577,22 @@ fn cp28_two_editors_in_one_session_show_different_conversations() -> Tried {
     let (updates, end) = one.answer(id);
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     assert!(text(&updates, "agent_message_chunk").ends_with("같은 답"));
-    two.until("the answer of the other", |update| {
-        update["content"]["text"] == "같은 답"
-    });
-    // Now it may, and the first one sees whose words these are.
-    let (updates, end) = two.ask("session/prompt", prompt(&session, "둘"));
+    two.until_said(String::new(), "같은 답");
+    // Now it may, once it has heard of the end too, and the first one sees whose words these are.
+    let (updates, end) = loop {
+        match two.ask("session/prompt", prompt(&session, "둘")) {
+            (_, Err(error)) if error["message"].as_str().unwrap().contains("다른 화면") => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            answer => break answer,
+        }
+    };
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     assert_eq!(text(&updates, "user_message_chunk"), "");
     one.until("the prompt of the other", |update| {
         update["sessionUpdate"] == "user_message_chunk" && update["content"]["text"] == "둘"
     });
-    one.until("the second answer", |update| {
-        update["content"]["text"] == "둘째 답"
-    });
+    one.until_said(String::new(), "둘째 답");
     one.leaves();
     two.leaves();
     Ok(())
