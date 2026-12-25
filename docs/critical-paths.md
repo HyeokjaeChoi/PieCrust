@@ -1535,3 +1535,9 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | linux |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | macos |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | linux |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | linux |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | macos |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | linux |

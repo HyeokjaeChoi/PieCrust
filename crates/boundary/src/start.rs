@@ -1046,6 +1046,11 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         .read(true)
         .custom_flags(O_NONBLOCK | O_NOFOLLOW)
         .open(path)?;
+    text_of(file, limit)
+}
+
+/// The same of a file that is open. It must not wait for a pipe.
+pub(crate) fn text_of(file: fs::File, limit: u64) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("일반 파일이 아닙니다"));
     }
