@@ -1972,3 +1972,5 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
 | CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |
 | CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | macos |
+| CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | linux |

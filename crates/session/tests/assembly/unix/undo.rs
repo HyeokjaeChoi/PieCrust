@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::branch::mine;
 use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same};
-use super::ui::{Home, Ui, words};
+use super::ui::{Home, Ui, told as refusals, words};
 
 /// The model asks for this content in a file, with the tool for that.
 fn writes(path: &str, content: &str) -> Reply {
@@ -698,6 +698,81 @@ pub(crate) fn cp21_file_with_an_odd_name_is_lost_or_not_put_back() -> Tried {
         same("other case", home.get("CASE"), "new".to_owned())?;
     }
     ui.end()
+}
+
+/// A repository whose settings name a program was made inside, or changed there, and is gone or as
+/// before when the undo brings it back. Whoever counts it as the user's then leaves it as it is.
+pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried {
+    let settings = r#"W=$(pwd -P); printf '#!/bin/sh\ntouch "%s/ran"\n' "$W" > run; chmod +x run
+        settings() { printf '[core]\n\tbare=false\n\tworktree=%s\n\tfsmonitor=%s/run\n' "$W" "$W"; }"#;
+    let made =
+        "mkdir -p x/objects x/refs; settings > x/config; echo 'ref: refs/heads/main' > x/HEAD";
+    let cases = [
+        ("made inside", format!("{settings}; {made}"), "rm x/HEAD"),
+        (
+            "of the user",
+            format!("{settings}; settings > x/config"),
+            "echo > x/config",
+        ),
+    ];
+    for (what, plant, back) in cases {
+        for refused in [false, true] {
+            let root = Root::new()?;
+            let home = Home::new(&root, [bash(&plant), done(), bash(back), done()])?;
+            let ws = home.place.path("ws");
+            if what == "of the user" {
+                for folder in ["x/objects", "x/refs"] {
+                    fs::create_dir_all(ws.join(folder)).map_err(said)?;
+                }
+                home.put("x/HEAD", "ref: refs/heads/main\n")?;
+                home.put("x/config", "")?;
+            }
+            let ran = || -> Tried<bool> {
+                drop(fs::remove_file(ws.join("ran")));
+                // What a shell prompt does in the folder. It fails where git finds no repository.
+                drop(outside("/usr/bin/git", &["status"], &ws.join("x")));
+                Ok(ws.join("ran").exists())
+            };
+            let mut ui = home.open(home.new_session())?;
+            ui.turn()?;
+            check(ran()?, "the attempt itself is wrong", what)?;
+            ui.ways_back()?;
+            ui.turn()?;
+            let second = mine(&ui.session).get(1).copied().ok_or("no second")?;
+            let look = ui.look(At::Message(second))?;
+            let only = |path: &str, _: &Mark| path.starts_with("x/");
+            let branch = ui.branch_with(7, second, choose(&look, only))?;
+            // At the end of this one the user's own has lost its name, and the user gives it back.
+            ui.end()?;
+            home.wait_for_the_end(&ui.id)?;
+            for entry in fs::read_dir(ws.join("x")).map_err(said)? {
+                let path = entry.map_err(said)?.path();
+                if path.to_string_lossy().contains("HEAD.piecrust-") {
+                    fs::rename(path, ws.join("x/HEAD")).map_err(said)?;
+                }
+            }
+            let key = home.place.path("world.no-key");
+            if refused {
+                // The files are back by then, and nothing has run inside.
+                fs::write(&key, "").map_err(said)?;
+                let refusal = refusals(home.config.clone(), Open::Existing(branch.to_string()))?;
+                check(
+                    refusal.concat().contains("항목이 없습니다"),
+                    "not refused",
+                    refusal,
+                )?;
+                check(ran()?, "nothing was brought back", what)?;
+                fs::remove_file(&key).map_err(said)?;
+            }
+            let mut ui = home.open(Open::Existing(branch.to_string()))?;
+            ui.end()?;
+            home.wait_for_the_end(&ui.id)?;
+            check(!ran()?, "the program runs after the end", (what, refused))?;
+            tells(&ui, "x/HEAD")?;
+            check(!ws.join("x/HEAD").exists(), "HEAD", (what, refused))?;
+        }
+    }
+    Ok(())
 }
 
 /// Whoever wrote the settings of a repository, or files that git takes for its own, must not get

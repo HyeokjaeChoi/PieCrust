@@ -56,6 +56,7 @@ tests! {
         cp21_branch_is_made_twice_or_half;
     undo:
         cp04_recording_of_files_runs_a_program
+        cp04_undo_brings_back_a_repository_that_runs_a_program
         cp21_file_with_an_odd_name_is_lost_or_not_put_back
         cp21_half_an_undo_is_told_as_a_whole_one
         cp21_killed_undo_loses_a_file_or_its_way_back
