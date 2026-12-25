@@ -14,15 +14,19 @@ mod listener;
 mod llm;
 mod push;
 mod serve;
+mod spending;
 mod tunnel;
 
 use std::hash::{BuildHasher, RandomState};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
+use piecrust_policy::cost::{Kept, Ledger};
 use piecrust_policy::domain::Host;
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::recovery::{read, recover};
@@ -37,7 +41,9 @@ use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
-use crate::{Config, Fake, GitToken, Limits, PageRequest, Proxy, Question, provider};
+use crate::{
+    Config, Fake, GitToken, Keep, Limits, News, PageRequest, Proxy, Question, Spending, provider,
+};
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
 const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
@@ -139,6 +145,34 @@ struct World {
     browser: mpsc::Receiver<PageRequest>,
     /// Where the packs of waiting pushes are stored. Of this world alone.
     packs: Packs,
+    spending: Spending,
+    news: mpsc::Receiver<News>,
+    records: Records,
+}
+
+/// What was written down of the costs, the last one last.
+#[derive(Clone, Default)]
+struct Records {
+    all: Arc<Mutex<Vec<Kept>>>,
+    /// While it holds, nothing can be written.
+    full: Arc<AtomicBool>,
+}
+
+impl Records {
+    fn keep(&self) -> Keep {
+        let records = self.clone();
+        Arc::new(move |kept| {
+            if records.full.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            records.all.lock().unwrap().push(kept.clone());
+            Ok(())
+        })
+    }
+
+    fn last(&self) -> Option<Kept> {
+        self.all.lock().unwrap().last().cloned()
+    }
 }
 
 struct Packs(PathBuf);
@@ -185,6 +219,8 @@ impl World {
         let packs = std::env::temp_dir().join(packs);
         std::fs::create_dir(&packs).unwrap();
         let (ask, browser) = mpsc::channel(1);
+        let records = Records::default();
+        let (spending, news) = Spending::new(Ledger::default(), records.keep());
         let config = Config {
             llm_key: KEY.into(),
             git_token,
@@ -192,6 +228,7 @@ impl World {
             packs: packs.clone(),
             questions,
             browser: ask,
+            spending: spending.clone(),
             outside: fake.into(),
         };
         let proxy = Proxy::start_with(config, limits).await.unwrap();
@@ -204,6 +241,9 @@ impl World {
             dialed,
             browser,
             packs: Packs(packs),
+            spending,
+            news,
+            records,
         }
     }
 

@@ -1,8 +1,11 @@
 //! How the conversation looks.
 
+use piecrust_client::attach::{Attachment, Tray};
+use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
+use piecrust_client::voice::Dictation;
 use piecrust_core::find::Words;
-use piecrust_core::{Item, Session, ToolState, Turn};
+use piecrust_core::{Asked, Item, Session, Sourced, Text, ToolState, Turn};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -11,10 +14,12 @@ use ratatui::widgets::{Clear, Widget};
 
 use super::find::Find;
 use super::layout::{Part, Row};
-use super::model::{Chat, draft_width};
+use super::model::{Chat, draft_width, goes_on};
+use crate::shared::aim;
 use crate::shared::keys::Key;
 use crate::shared::text::{
-    indent, mark, paint, paint_clipped, paint_right, paint_rule, paint_wrapped, row,
+    indent, mark, paint, paint_clipped, paint_path, paint_right, paint_rule, paint_wrapped, row,
+    width, wrap,
 };
 use crate::shared::{keys, theme};
 
@@ -27,10 +32,20 @@ pub(crate) struct About<'a> {
     pub(crate) input: Option<&'a str>,
     /// How long the work has gone on, if that is known.
     pub(crate) seconds: Option<u64>,
+    /// At the right end of the line over the input.
+    pub(crate) status: &'a str,
 }
 
 impl Chat {
     pub(crate) fn hints(&self, session: &Session) -> Vec<Key> {
+        if self.voice.as_ref().is_some_and(Dictation::is_recording) {
+            let ends = if self.is_conversing() {
+                "보내기"
+            } else {
+                "받아쓰기 끝내기"
+            };
+            return vec![keys::ENTER.to(ends), keys::ESCAPE.to("버리기")];
+        }
         if self.find.is_some() {
             return vec![
                 keys::UP.to("이전"),
@@ -49,7 +64,7 @@ impl Chat {
                 keys::ESCAPE.to("입력으로"),
             ];
         }
-        if self.open_menu(session).is_some() {
+        if self.open_menu(session).is_some() || self.open_naming().is_some() {
             return vec![
                 keys::ENTER.to("고르기"),
                 keys::UP.to("위로"),
@@ -58,11 +73,22 @@ impl Chat {
             ];
         }
         let mut hints = Vec::new();
+        if self.can_undo_dictation() {
+            hints.push(keys::UNDO_DICTATION);
+        }
         if session.works() {
             hints.push(keys::ESCAPE);
         }
-        if self.has_draft() {
+        if self.has_draft() && goes_on(session) {
+            hints.extend([
+                keys::ENTER.to("이 작업 뒤에 이어서"),
+                keys::STEER,
+                keys::NEWLINE,
+            ]);
+        } else if self.has_draft() {
             hints.extend([keys::ENTER, keys::NEWLINE]);
+        } else if self.is_conversing() && session.question().is_none() {
+            hints.push(keys::ENTER.to("말하기"));
         }
         hints.extend([keys::DIFF, keys::SESSIONS, keys::PICK, keys::PAGE_UP]);
         if !self.has_draft() {
@@ -81,23 +107,59 @@ impl Chat {
             shape.rows.len()
         };
         let input_rows = rows.min(most.into());
-        let above = usize::from(area.height).saturating_sub(input_rows + 1);
+        // What waits in the queue stands between the line and the input.
+        self.follow_question(session);
+        let answers = self.answers(session).is_some();
+        let mut waiting = asked(session.question(), answers, self.width);
+        waiting.extend(queued(session, most.into()));
+        if self.draft.text().starts_with('!') {
+            waiting
+                .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
+        }
+        waiting.extend(attached(&self.tray, most.into()));
+        waiting.extend(self.voice.as_ref().and_then(|voice| {
+            let get = voice.offers_install().then_some(". 받기: /받아쓰기 받기");
+            voice.status().map(|line| line + get.unwrap_or_default())
+        }));
+        let under = input_rows + 1 + waiting.len();
+        // Fast mode costs more, so it is said first, where a long line is not cut.
+        let plan = session.aim();
+        let command = if plan.is_some() {
+            "/할 일"
+        } else {
+            "/비용"
+        };
+        let fast = session.is_fast().then(|| "빠른 모드".to_owned());
+        let words: Vec<String> = fast.into_iter().chain(plan).collect();
+        // Only where it leaves a line of the conversation.
+        let aim =
+            (!words.is_empty() && usize::from(area.height) > under + 1).then(|| words.join(" · "));
+        let above_aim = usize::from(area.height).saturating_sub(under + usize::from(aim.is_some()));
+        let above = above_aim + usize::from(aim.is_some());
         let transcript = Rect {
             width: area.width.min(theme::TEXT_WIDTH + theme::INDENT),
             ..area
         };
-        self.resize(session, transcript.width.into(), above);
+        self.resize(session, transcript.width.into(), above_aim);
 
         let buffer = frame.buffer_mut();
         self.draw_transcript(buffer, transcript, session, about);
-        self.draw_divider(buffer, row(area, above), session, about.seconds);
+        if let Some(words) = &aim {
+            aim::draw(buffer, row(area, above_aim), words, command);
+        }
+        self.draw_divider(buffer, row(area, above), session, about);
         let space = Rect {
-            height: u16::try_from(above).unwrap_or(area.height),
+            height: u16::try_from(above_aim).unwrap_or(area.height),
             ..area
         };
         self.draw_menu(buffer, space, session);
+        self.draw_naming(buffer, space);
 
-        let input = |at| row(area, above + 1 + at);
+        for (at, line) in waiting.iter().enumerate() {
+            let place = indent(row(area, above + 1 + at), theme::INDENT);
+            paint_clipped(buffer, place, line, theme::QUIET);
+        }
+        let input = |at| row(area, above + 1 + waiting.len() + at);
         if let Some(find) = &self.find {
             draw_find(frame, input(0), find);
             return;
@@ -112,9 +174,12 @@ impl Chat {
             let hint = about.input.unwrap_or(match session.turn() {
                 Turn::Idle if !session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
                 Turn::Idle => "메시지를 입력하고 Enter로 보내세요",
-                Turn::Waiting | Turn::Running => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
+                _ if answers => "번호나 답을 쓰고 Enter. 0은 넘기기",
+                Turn::Waiting | Turn::Running => {
+                    "Enter는 이 작업 뒤에 이어서, Tab은 지금 방향 바꾸기"
+                }
                 Turn::Stopping => "멈추는 중입니다",
-                Turn::Ended => "끝난 세션입니다. Ctrl+S에서 고르면 이어집니다",
+                Turn::Ended => "끝난 세션입니다. /세션에서 고르면 이어집니다",
             });
             let place = indent(input(0), theme::INDENT);
             paint_clipped(buffer, place, hint, theme::QUIET);
@@ -136,17 +201,8 @@ impl Chat {
         let Some((offers, picked)) = self.open_menu(session) else {
             return;
         };
-        let rows = offers.len().min(theme::COMMANDS);
-        let height = u16::try_from(rows + 1)
-            .unwrap_or(u16::MAX)
-            .min(space.height);
-        let area = Rect {
-            y: space.bottom() - height,
-            height,
-            ..space
-        };
-        Clear.render(area, buffer);
-        paint_rule(buffer, row(area, 0));
+        let area = menu_area(buffer, space, offers.len());
+        let height = area.height;
         self.menu_scroll
             .fit(offers.len(), usize::from(height).saturating_sub(1));
         self.menu_scroll.show(picked);
@@ -162,7 +218,8 @@ impl Chat {
                 Offer::Own(entry) => (entry.names[0], entry.about.to_owned()),
                 Offer::Prompt(command) => {
                     let about = first_line(command.about.as_str());
-                    (command.name.as_str(), format!("pi의 명령. {about}"))
+                    let from = command.origin.label();
+                    (command.name.as_str(), format!("{from}. {about}"))
                 }
             };
             let place = indent(place, theme::INDENT);
@@ -177,14 +234,40 @@ impl Chat {
         }
     }
 
+    /// The files behind an `@`, over the end of the transcript.
+    fn draw_naming(&mut self, buffer: &mut Buffer, space: Rect) {
+        if self.open_naming().is_none() {
+            return;
+        }
+        let naming = &self.naming;
+        let (found, picked) = (naming.open().unwrap_or_default(), naming.picked());
+        let note = naming.note();
+        let area = menu_area(buffer, space, found.len() + usize::from(note.is_some()));
+        let title = format!(" 파일 · {} ", Files::SOURCE.label());
+        paint_clipped(buffer, indent(area, theme::INDENT), &title, theme::QUIET);
+        let rows = usize::from(area.height).saturating_sub(1 + usize::from(note.is_some()));
+        self.menu_scroll.fit(found.len(), rows);
+        self.menu_scroll.show(picked);
+        let shown: Vec<_> = found.iter().enumerate().collect();
+        for (at, (index, named)) in self.menu_scroll.shown(&shown) {
+            let place = row(area, at + 1);
+            if *index == picked {
+                paint(buffer, place, theme::PICKED, theme::ACCENT);
+            }
+            let place = indent(place, theme::INDENT);
+            let mark = named.mark.map_or("", Mark::words);
+            let place = paint_right(buffer, place, mark);
+            paint_path(buffer, place, named.path.shown().as_str(), theme::PLAIN);
+        }
+        if let Some(note) = note {
+            let last = indent(row(area, rows + 1), theme::INDENT);
+            paint_clipped(buffer, last, note, theme::QUIET);
+        }
+    }
+
     /// The line between the transcript and the input says what is going on.
-    fn draw_divider(
-        &self,
-        buffer: &mut Buffer,
-        area: Rect,
-        session: &Session,
-        seconds: Option<u64>,
-    ) {
+    fn draw_divider(&self, buffer: &mut Buffer, area: Rect, session: &Session, about: &About) {
+        let seconds = about.seconds;
         paint_rule(buffer, area);
         let work = session.status().work();
         let (state, style) = match session.turn() {
@@ -228,6 +311,17 @@ impl Chat {
                 x = paint(buffer, indent(area, x + 2 - area.x), &note, theme::ACCENT);
             }
         }
+        // Only where it leaves the rest alone.
+        if !about.status.is_empty() {
+            let words = format!(" {} ", about.status);
+            if width(&words) < usize::from(area.right().saturating_sub(x)) {
+                let end = Rect {
+                    width: area.width - 1,
+                    ..area
+                };
+                paint_right(buffer, end, &words);
+            }
+        }
     }
 
     fn draw_transcript(
@@ -268,6 +362,105 @@ impl Chat {
             paint_wrapped(buffer, inner, 2, about.below, theme::QUIET);
         }
     }
+}
+
+/// A line for each message that waits, of at most `most`, and how to take them back.
+fn queued(session: &Session, most: usize) -> Vec<String> {
+    let waiting: Vec<_> = session.queue().waiting().collect();
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let shown = most.min(3);
+    let mut lines: Vec<String> = waiting
+        .iter()
+        .take(shown)
+        .map(|message| {
+            let how = if message.steers {
+                "방향 바꾸기"
+            } else {
+                "이어서"
+            };
+            let words = Text::new(&message.text);
+            let first = words.as_str().lines().next().unwrap_or_default();
+            format!("대기 · {how}  {first}")
+        })
+        .collect();
+    let more = waiting.len().saturating_sub(shown);
+    let more = (more > 0).then(|| format!("외 {more}개 · "));
+    lines.push(format!(
+        "{}/되돌리기: 대기 중인 글을 입력란으로",
+        more.unwrap_or_default()
+    ));
+    lines
+}
+
+/// The question of the model. Its first line says where it comes from, and no key that answers an
+/// approval does anything to it.
+fn asked(question: Option<&Asked>, answers: bool, width: usize) -> Vec<String> {
+    /// Rows of the question itself.
+    const MOST: usize = 4;
+    let Some(asked) = question else {
+        return Vec::new();
+    };
+    let mut lines = vec!["에이전트의 질문 · 샌드박스 안에서 온 내용".to_owned()];
+    let text = asked.text.as_str();
+    let mut rows = 0;
+    wrap(text, 0, width.saturating_sub(8).max(8), |start, end| {
+        let row = text.get(start..end).unwrap_or_default();
+        match rows {
+            0..MOST => lines.push(format!("  {row}")),
+            MOST => lines.push("  …".to_owned()),
+            _ => {}
+        }
+        rows += 1;
+    });
+    let numbered = asked.choices.iter().enumerate();
+    lines.extend(numbered.map(|(at, choice)| format!("  {}. {}", at + 1, choice.as_str())));
+    if !answers {
+        lines.push("  쓰던 글을 보내거나 지우면 답할 수 있습니다".to_owned());
+    }
+    lines
+}
+
+/// The files that go with the next message, above the input.
+fn attached(tray: &Tray, most: usize) -> Vec<String> {
+    let files = tray.files();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let shown = most.min(4);
+    let line = |file: &Attachment| {
+        let kind = if file.is_image() { "그림" } else { "첨부" };
+        let label = Text::new(&file.label());
+        let secret = if file.secret {
+            "  비밀로 보입니다. 보내려면 같은 /첨부를 한 번 더"
+        } else {
+            ""
+        };
+        format!("{kind} · {}{secret}", label.as_str())
+    };
+    // One that waits for a yes is never among those left out.
+    let secrets = files.iter().filter(|file| file.secret);
+    let others = files.iter().filter(|file| !file.secret);
+    let mut lines: Vec<String> = secrets.chain(others).take(shown).map(line).collect();
+    let more = files.len().saturating_sub(shown);
+    let more = (more > 0).then(|| format!("외 {more}개 · "));
+    lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));
+    lines
+}
+
+/// Room for a list of so many rows below a line, at the end of `space`.
+fn menu_area(buffer: &mut Buffer, space: Rect, rows: usize) -> Rect {
+    let rows = u16::try_from(rows.min(theme::COMMANDS) + 1).unwrap_or(u16::MAX);
+    let height = rows.min(space.height);
+    let area = Rect {
+        y: space.bottom() - height,
+        height,
+        ..space
+    };
+    Clear.render(area, buffer);
+    paint_rule(buffer, row(area, 0));
+    area
 }
 
 fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: &str) {

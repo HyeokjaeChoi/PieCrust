@@ -6,11 +6,14 @@
 
 use std::ffi::OsStr;
 use std::io::{self, Read};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::os;
 
 /// Puts the pipes where Chrome looks for them: it reads from 3 and writes to 4. The third one
 /// nobody writes to, and it closes once Chrome is gone. The shell becomes Chrome, so that the
@@ -19,6 +22,8 @@ const HAND_OVER: &str = r#"exec "$@" 3<&0 4>&1 5>&2 </dev/null >/dev/null 2>&1"#
 /// How long it may take to end by itself. It took 0.2 seconds, and it then takes its folder in the
 /// system's directory for temporary files with it. After SIGTERM it leaves that behind.
 const LAST_WORDS: Duration = Duration::from_secs(3);
+/// How often to look whether its other processes are gone. Nothing tells.
+const LOOK: Duration = Duration::from_millis(10);
 
 /// A Chrome that runs. It goes on when this is dropped, until its pipes close.
 #[derive(Debug)]
@@ -52,6 +57,8 @@ impl Browser {
             // macOS asks the system for the home, and the variable alone does not change it.
             .env("CFFIXED_USER_HOME", home)
             .current_dir(home)
+            // Its other processes stay in it, so that none is left behind.
+            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -76,8 +83,23 @@ impl Browser {
             drop(thread::Builder::new().spawn(wait));
         }
         let _killed_then = end.recv_timeout(LAST_WORDS);
-        // Its other processes notice at once that this one is gone.
+        // Before it is waited for: until then nobody else gets its number.
+        let group = i32::try_from(self.chrome.id()).map_err(io::Error::other)?;
+        let _alone = os::signal(-group, libc::SIGKILL);
         self.chrome.kill()?;
-        self.chrome.wait().map(drop)
+        self.chrome.wait()?;
+        // A process that still lives would write into the directory that is taken away next.
+        let until = Instant::now() + LAST_WORDS;
+        while os::signal(-group, 0).is_ok() {
+            if until < Instant::now() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "nothing tells when they are gone"
+            )]
+            thread::sleep(LOOK);
+        }
+        Ok(())
     }
 }

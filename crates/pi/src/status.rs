@@ -2,7 +2,7 @@
 
 use piecrust_core::Text;
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Report, Retry, Usage,
+    Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Report, Retry, Usage,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -77,27 +77,17 @@ pub(crate) fn answer(command: &str, data: Option<&RawValue>) -> Result<Option<Re
             let commands = commands.map(|command| Command {
                 name: Text::new(&command.name),
                 about: Text::new(&command.description),
+                origin: command.origin(),
             });
             Report::Commands(commands.collect())
         }
         "get_session_stats" => {
-            let Stats {
-                tokens,
-                cost,
-                context,
-            } = parse(data()?, KIND)?;
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "it stops at the ends, and no number is 0"
-            )]
-            let cost = (cost * 1e6).round() as u64;
+            let Stats { tokens, context } = parse(data()?, KIND)?;
             Report::Usage(Usage {
                 input: tokens.input,
                 output: tokens.output,
                 cache_read: tokens.cache_read,
                 cache_write: tokens.cache_write,
-                cost,
                 context: context.map(|context| Context {
                     tokens: context.tokens,
                     window: context.window,
@@ -196,13 +186,35 @@ struct PiCommand {
     name: String,
     #[serde(default)]
     description: String,
+    #[serde(default, rename = "sourceInfo")]
+    source_info: SourceInfo,
+}
+
+#[derive(Default, Deserialize)]
+struct SourceInfo {
+    #[serde(default)]
+    path: String,
+}
+
+impl PiCommand {
+    /// The folders into which the session process copies what the user and the workspace have.
+    fn origin(&self) -> CommandOrigin {
+        let in_folder = |folder| self.source_info.path.contains(folder);
+        if in_folder("/ro/commands/") {
+            CommandOrigin::MyCommand
+        } else if in_folder("/ro/skills/own/") {
+            CommandOrigin::MySkill
+        } else if in_folder("/ro/skills/folder/") {
+            CommandOrigin::FolderSkill
+        } else {
+            CommandOrigin::Harness
+        }
+    }
 }
 
 #[derive(Deserialize)]
 struct Stats {
     tokens: Tokens,
-    /// In US dollars, from the prices that pi has.
-    cost: f64,
     #[serde(rename = "contextUsage")]
     context: Option<ContextUsage>,
 }

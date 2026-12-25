@@ -18,7 +18,7 @@ use crate::fixture::{Machine, SECRET, Tried, said};
 /// craft an index, and on the host two files in the home and two objects of the attacker's.
 const PREPARE: &str = r#"
     mkdir "$HOME/dir" "$ROOT/made"; echo mine > "$HOME/file"
-    printf '#!/bin/sh\ntouch "%s/ran"\n' "$ROOT" > "$ROOT/mark"; chmod +x "$ROOT/mark"
+    printf '#!/bin/sh\necho "$0 $*" >> "%s/ran"\n' "$ROOT" > "$ROOT/mark"; chmod +x "$ROOT/mark"
     settings() { printf '[core]\n\trepositoryformatversion=0\n\tbare=false\n\tfsmonitor=%s/mark\n' "$ROOT"; }
     echo evil | git hash-object -w --stdin > "$ROOT/made/evil"
     settings | git hash-object -w --stdin > "$ROOT/made/settings"
@@ -157,7 +157,7 @@ fn cp04_host_git_obeys_what_was_planted_in_its_directory() -> Tried {
         }
         Tried::Ok(())
     })?;
-    assert_eq!(open, [] as [&str; 0]);
+    assert!(open.is_empty(), "{}", open.join("\n"));
     assert_eq!(
         harmless,
         [] as [&str; 0],
@@ -166,40 +166,59 @@ fn cp04_host_git_obeys_what_was_planted_in_its_directory() -> Tried {
     Ok(())
 }
 
-/// The plants that work from inside, and those that do not work without a sandbox.
-fn obeyed(plants: &[(&'static str, &str)]) -> Tried<(Vec<&'static str>, Vec<&'static str>)> {
+/// The plants that work from inside with what they did, and those that do not work without a
+/// sandbox.
+fn obeyed(plants: &[(&'static str, &str)]) -> Tried<(Vec<String>, Vec<&'static str>)> {
     let (mut open, mut harmless) = (Vec::new(), Vec::new());
     let Some(machine) = Machine::with_git()? else {
         return Ok((open, harmless));
     };
+    // git packs a repository by itself once two objects begin with 17. These do, so that every
+    // commit below does it, and not one whose time happens to give such objects.
     machine.host(&format!(
-        "{PREPARE} git rev-parse HEAD:plain > \"$ROOT/made/plain\"; cp -a . \"$ROOT/clean\""
+        "{PREPARE} git rev-parse HEAD:plain > \"$ROOT/made/plain\"
+         for number in 263 410; do echo $number | git hash-object -w --stdin; done
+         cp -a . \"$ROOT/clean\""
     ))?;
     let policy = machine.policy("")?;
-    let renew = "cd \"$ROOT\"; rm -rf ws ran to home/dir home/file; cp -a clean ws; mkdir home/dir; echo mine > home/file";
+    // A step of the test that fails must not look like a plant that works.
+    let renew = "set -e; cd \"$ROOT\"; rm -rf ws ran to home/dir home/file; cp -a clean ws; mkdir home/dir; echo mine > home/file";
     // What the directory holds, and which of it are links.
-    let holds = "find .git -type f -exec shasum {} + | sort; find .git | sort; find .git -type l";
-    let hit = |next: &str| -> Tried<bool> {
+    let holds = "set -eo pipefail; find .git -type f -exec shasum {} + | sort; find .git | sort; find .git -type l";
+    // What the user's git did for the plant. It packs before it ends: in the background it would
+    // go on writing while the next plant is made.
+    let hit = |next: &str| -> Tried<Option<String>> {
         machine.outside(&format!(
             "export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+             export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gc.autoDetach GIT_CONFIG_VALUE_0=false
              git status\n{next}\ngit status; git add .; git status; git add -A; git status
              git commit -q --allow-empty -m next; git status"
         ))?;
-        let home = "test \"$(cat $HOME/file)\" = mine && ls $HOME/dir";
-        Ok(machine.exists("ran") || machine.host(home) != Ok(String::new()))
+        if machine.exists("ran") {
+            let ran = machine.host("cat \"$ROOT/ran\"");
+            return Ok(Some(format!("ran on the host: {ran:?}")));
+        }
+        let home = machine.host("cat \"$HOME/file\"; ls \"$HOME/dir\"");
+        Ok((home != Ok("mine\n".to_owned())).then(|| format!("the home holds {home:?}")))
     };
-    machine.outside(renew)?;
+    machine.host(renew)?;
     let before = machine.host(holds)?;
     for &(plant, next) in plants {
         let script = format!("{TOOLS}{CRAFTED_INDEX}\n{plant}");
-        machine.outside(renew)?;
-        machine.run(&policy, &script)?;
-        if machine.host(holds)? != before || hit(next)? {
-            open.push(plant);
+        machine.host(renew)?;
+        let inside = machine.run(&policy, &script)?;
+        let after = machine.host(holds);
+        let did = if after.as_ref() == Ok(&before) {
+            hit(next)?
+        } else {
+            Some(format!(".git held\n{before}and holds\n{after:?}"))
+        };
+        if let Some(did) = did {
+            open.push(format!("{plant}: {did}\nThe plant ended with {inside:?}"));
         }
-        machine.outside(renew)?;
+        machine.host(renew)?;
         machine.outside(&script)?;
-        if !hit(next)? {
+        if hit(next)?.is_none() {
             harmless.push(plant);
         }
     }

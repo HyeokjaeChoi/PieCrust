@@ -9,6 +9,7 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
 use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -52,12 +53,15 @@ impl Real {
         // Before rune brings one that does nothing. A full channel is a window that is awake.
         inbox.open(Arc::new(move || _ = wake.try_send(())));
         let (desk, ended) = real_desk(forward, move |open| connect(config.clone(), open), open);
-        let window = test_window(inbox, desk).headless_runtime(USUAL, Env::new(false, 1.0));
+        let window = test_window(inbox, desk, None, Rc::new(|_| {}))
+            .headless_runtime(USUAL, Env::new(false, 1.0));
         let ui = Ui {
             size: USUAL,
             window,
             updates: sync_channel(1).0,
             links: Links::default(),
+            outside: Rc::default(),
+            clicks: Box::new(|_| {}),
         };
         Self { ui, woken, ended }
     }
@@ -261,6 +265,29 @@ fn cp13_gui_push_or_host_command_does_not_wait_for_the_answer() -> Tried {
     }
     ui.say("계속");
     ui.until_shows("다음 일을 합니다");
+    ui.end();
+    Ok(())
+}
+
+#[test]
+fn cp13_gui_command_of_the_user_pushes_without_a_yes() -> Tried {
+    let home = RealHome::new([])?;
+    let Some(home) = home else { return Ok(()) };
+    let _github = home.on_github()?;
+    let [old, _] = home.main()?;
+    let mut ui = Real::new(&home);
+    // The quotes keep the last word apart from the one in the command on the screen.
+    ui.say("!git commit -q --allow-empty -m typed && git push origin main && echo pu''shed");
+    ui.until_shows("이 branch를 새 commit으로 옮길까요?");
+    let [server, new] = home.main()?;
+    assert_eq!(server, old, "before the yes");
+    for _ in 0..4 {
+        ui.press(Key::PageDown);
+    }
+    ui.seconds(3);
+    ui.click("button", "push 보내기");
+    ui.until_shows("pushed");
+    assert_eq!(home.main()?, [new.clone(), new]);
     ui.end();
     Ok(())
 }

@@ -87,11 +87,6 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 - Chrome에서 온 TLS의 첫 메시지는 읽지 않는다. 샌드박스 안의 `CONNECT`에서 이름을 견주는 까닭은 부르는 쪽이 거짓말을 할 수 있어서이고, 여기서 부르는 쪽은 우리가 띄운 Chrome이다.
 - `Host`는 넘길 때 바꾸지 않는다. 바꾸면 서버가 만든 절대 주소가 사용자의 진짜 `localhost`를 가리킨다. `vite`, `next`, `webpack-dev-server`는 `*.localhost`를 스스로 받아들인다(코드를 봤다).
 
-### 다른 갈래를 기다리는 것
-
-- 모델에게 주는 문장(`m7/guidance`의 "서버를 띄울 수 없다" 대신, macOS만): "Node servers can listen on localhost. Other servers (Python, Go, esbuild --serve, workerd) cannot on this system. Call them as localhost, not 127.0.0.1. If Next.js fails with "binding to a port", use `next dev --webpack` and `next build --webpack`. If you set NODE_OPTIONS yourself, keep its present value."
-- `작업` 패널의 줄(`m7/jobs`): 작업의 글이 `piecrust_client::could_not_listen`에 걸리면 그 문장을 그 줄에 보인다. 서버 목록에는 이미 있다.
-
 ### Python (1b)
 
 표와 악수는 같으므로 proxy는 바뀌지 않는다. [시험에 쓴 파일](evidence/m7-browser/sitecustomize.py)은 `http.server`와 `asyncio`만 돌려 봤다. 내기 전에 진짜 `flask run`, `manage.py runserver`, `uvicorn --reload`가 진짜 profile에서 떠야 한다. 이미 있는 `sitecustomize`(Homebrew, 배포판, 프로젝트)를 가리므로 이어서 불러야 한다. `-I`, `-E`, `-S`로 띄운 것에는 없다. 모델에게 주는 문장은 그때 고친다.

@@ -148,6 +148,23 @@ fn test() -> Result<(), String> {
             return Err(format!("with {soft} of {hard} descriptors:\n{told}"));
         }
     }
+    a_test_that_is_not_here_fails()
+}
+
+/// What `main` says to a run that names another test.
+#[expect(clippy::disallowed_methods, reason = "runs this test program again")]
+fn a_test_that_is_not_here_fails() -> Result<(), String> {
+    let absent = Command::new(std::env::current_exe().map_err(said)?)
+        .args(["--exact", "cp05_no_such_test"])
+        .env_clear()
+        // Were the name not checked, the test would not start itself for ever.
+        .env(HARDENED, "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(said)?;
+    if absent.status.success() {
+        return Err("a test that is not here passed".to_owned());
+    }
     Ok(())
 }
 
@@ -158,6 +175,11 @@ fn test() -> Result<(), String> {
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().collect();
     let asks = |flag: &str| arguments.iter().any(|argument| argument == flag);
+    // A run that names no test of this file is no pass.
+    if asks("--exact") && !asks(TEST) {
+        drop(writeln!(io::stderr(), "no such test"));
+        return ExitCode::FAILURE;
+    }
     let done = if std::env::var_os(HARDENED).is_some() {
         harden_and_tell()
     } else if std::env::var_os(LIMITED).is_some() {

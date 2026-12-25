@@ -13,3 +13,4 @@ mod cp08;
 mod files;
 mod fixture;
 mod git;
+mod write;

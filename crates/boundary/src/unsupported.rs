@@ -7,17 +7,23 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::time::Duration;
 
 #[cfg(not(unix))]
-use piecrust_core::FilePath;
+use piecrust_core::{FilePath, Text};
 #[cfg(not(unix))]
 use piecrust_protocol::files;
+#[cfg(not(unix))]
+use piecrust_protocol::instructions::Instructions;
+#[cfg(not(unix))]
+use piecrust_protocol::review::{Discarded, Review};
 use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use tokio::sync::mpsc;
 
 use crate::approvals::Approvals;
-use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit};
+use crate::{
+    Brought, Costs, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit,
+};
 #[cfg(unix)]
-use crate::{Commits, Files, Servers};
+use crate::{Commits, Files, Notes, Servers};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
@@ -67,6 +73,47 @@ impl Files {
     pub fn file(&self, _path: &FilePath, _patience: Duration) -> Result<files::File, String> {
         match self.0 {}
     }
+
+    pub fn review(&self, _asked: &Review, _patience: Duration) -> Result<Vec<Discarded>, String> {
+        match self.0 {}
+    }
+
+    pub fn marked(&self, _shown: Instructions) -> Instructions {
+        match self.0 {}
+    }
+
+    pub fn confirm(&self, _shown: &Instructions, _name: &Text, _on: bool) -> Result<(), String> {
+        match self.0 {}
+    }
+}
+
+/// Never made without a sandbox.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Attachments {
+    never: Infallible,
+}
+
+#[cfg(not(unix))]
+impl Attachments {
+    pub fn keep(&self, _name: &str, _bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+        match self.never {}
+    }
+}
+
+/// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Notes(Infallible);
+
+#[cfg(not(unix))]
+impl Notes {
+    pub fn answer(
+        &self,
+        _asked: &piecrust_protocol::memory::Remember,
+    ) -> Result<piecrust_protocol::memory::Memory, String> {
+        match self.0 {}
+    }
 }
 
 /// Never made on this system.
@@ -93,7 +140,9 @@ pub struct Started {
     pub stderr: Option<ChildStderr>,
     pub approvals: Approvals,
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    pub costs: Option<Costs>,
     pub uses_lfs: bool,
+    pub no_memory: Option<String>,
     pub earlier: Vec<Left>,
     never: Infallible,
 }
@@ -131,6 +180,14 @@ impl Started {
         match self.never {}
     }
 
+    pub async fn plan(&self, _plans: bool) -> io::Result<()> {
+        match self.never {}
+    }
+
+    pub fn instructions(&self) -> &piecrust_protocol::instructions::Instructions {
+        match self.never {}
+    }
+
     pub fn without_git(&self) -> Option<&WithoutGit> {
         match self.never {}
     }
@@ -139,7 +196,15 @@ impl Started {
         match self.never {}
     }
 
+    pub fn attachments(&self) -> crate::Attachments {
+        match self.never {}
+    }
+
     pub fn files(&self) -> Files {
+        match self.never {}
+    }
+
+    pub fn notes(&self) -> Notes {
         match self.never {}
     }
 

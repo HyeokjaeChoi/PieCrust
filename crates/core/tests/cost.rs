@@ -1,0 +1,219 @@
+//! CP-26 for what a UI shows of the costs and lets the user choose. Each name says what is broken
+//! when it fails.
+
+use piecrust_core::cost::{Cost, amount, dollars, fast, name};
+use piecrust_core::status::{Effort, Model, Order, Report};
+use piecrust_core::{Event, Session, Source, Sourced, Text, step};
+
+const OPUS: &str = "claude-opus-5-5";
+
+fn cost() -> Cost {
+    Cost {
+        limit: Some(5_000_000),
+        spent: 1_234_567,
+        ..Cost::default()
+    }
+}
+
+#[test]
+fn cp26_price_is_misread() {
+    let costs = [0, 1_234, 9_999, 10_000, 1_234_567].map(dollars);
+    assert_eq!(costs, ["$0.00", "$0.0012", "$0.0100", "$0.01", "$1.23"]);
+    for (written, read) in [
+        ("5", Some(5_000_000)),
+        (" $0.5 ", Some(500_000)),
+        ("$ 1.25", Some(1_250_000)),
+        ("0", Some(0)),
+        ("0.0000004", Some(0)),
+        ("1000000000", Some(1_000_000_000_000_000)),
+        ("1000000001", None),
+        ("-1", None),
+        ("-0.01", None),
+        ("inf", None),
+        ("nan", None),
+        ("", None),
+        ("$", None),
+        ("$$5", None),
+        ("5원", None),
+        ("1,000", None),
+    ] {
+        assert_eq!(amount(written), read, "{written}");
+    }
+}
+
+#[test]
+fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
+    assert_eq!(Cost::SOURCE, Source::Outside);
+    assert_eq!(cost().problem(), None);
+    assert_eq!(
+        cost().lines(),
+        ["약 $1.23 (추정)", "한도 $5.00, 남은 금액 $3.77"]
+    );
+    let everything = Cost {
+        held: 4_000_000,
+        uncounted: 2,
+        guessed: 3,
+        last: Some((Text::new("claude-fable-5-2"), Text::new("claude-opus-5"))),
+        ..cost()
+    };
+    assert_eq!(
+        everything.lines(),
+        [
+            "약 $1.23 (추정)",
+            "진행 중인 요청에 최대 $4.00",
+            "한도 $5.00, 남은 금액 $0.00",
+            "끝까지 오지 않아 어림한 답 3개",
+            "가격을 몰라 빠진 요청 2개",
+            "마지막 답: Opus 5 (Fable 5.2 대신)",
+        ]
+    );
+    let answered = |asked, by| {
+        let last = Some((Text::new(asked), Text::new(by)));
+        Cost { last, ..cost() }.lines().pop().unwrap()
+    };
+    assert_eq!(answered(OPUS, OPUS), "마지막 답: Opus 5.5");
+    let dated = "claude-haiku-4-5-20251001";
+    assert_eq!(answered("claude-haiku-4-5", dated), "마지막 답: Haiku 4.5");
+    let open = Cost::default().lines();
+    assert_eq!(open, ["약 $0.00 (추정)", "한도 없음"]);
+    // The day of the prices is in it, and where a limit for all of the account is set.
+    let note = Cost::note();
+    for word in ["2026-12-25", "추정", "다를 수", "Claude Console"] {
+        assert!(note.contains(word), "{note}");
+    }
+}
+
+/// Each says what to do, and the worst one comes first.
+#[test]
+fn cp26_trouble_with_the_costs_is_not_told() {
+    let mut cost = Cost {
+        over: true,
+        ..cost()
+    };
+    assert!(cost.problem().unwrap().contains("한도를 올리거나"));
+    cost.unkept = true;
+    assert!(cost.problem().unwrap().contains("디스크"));
+    cost.damaged = true;
+    assert!(cost.problem().unwrap().contains("한도 없이 계속하기"));
+    // It is not known, so there is no number that looks like it.
+    assert_eq!(cost.lines(), ["모릅니다"]);
+}
+
+#[test]
+fn cp26_choice_that_costs_more_is_offered_without_its_price_or_orders_another_one() {
+    let chosen = Cost {
+        fast: vec![Text::new(OPUS)],
+        fallbacks: vec![Text::new("claude-opus-4-8")],
+        ..cost()
+    };
+    let [fast_mode, instead] = chosen.groups();
+    assert!(fast_mode.note.contains("가격은 2배"));
+    assert_eq!(fast(), "빠른 모드, 가격 2배");
+    let fast_mode: Vec<_> = fast_mode
+        .switches
+        .into_iter()
+        .map(|switch| (switch.name, switch.about, switch.on, switch.order))
+        .collect();
+    let order = |id: &str, on| Order::Fast {
+        model: id.into(),
+        on,
+    };
+    let twice = |input, output| format!("100만 토큰에 입력 {input}, 출력 {output}");
+    assert_eq!(
+        fast_mode,
+        [
+            (
+                "Fable 5.2".into(),
+                twice("$16.00", "$80.00"),
+                false,
+                order("claude-fable-5-2", true)
+            ),
+            (
+                "Opus 5.5".into(),
+                twice("$8.00", "$40.00"),
+                true,
+                order(OPUS, false)
+            ),
+        ]
+    );
+    // Not when the API is busy, and not for nothing.
+    assert!(instead.note.contains("거부할 때만") && instead.note.contains("쓰지 않습니다"));
+    assert!(instead.note.contains("거부한 모델의 비용도"));
+    let instead: Vec<_> = instead
+        .switches
+        .into_iter()
+        .map(|switch| (switch.name, switch.about, switch.on, switch.order))
+        .collect();
+    let order = |id: &str, on| Order::Fallback {
+        model: id.into(),
+        on,
+    };
+    assert_eq!(
+        instead,
+        [
+            (
+                "Opus 5".into(),
+                "Fable 5.2, Fable 5.1, Fable 5, Opus 5.5 대신. 100만 토큰에 입력 $5.00, 출력 \
+                 $25.00"
+                    .into(),
+                false,
+                order("claude-opus-5", true)
+            ),
+            (
+                "Opus 4.8".into(),
+                "Fable 5.2, Fable 5.1, Fable 5, Opus 5.5, Opus 5 대신. 100만 토큰에 입력 \
+                 $5.00, 출력 $25.00"
+                    .into(),
+                true,
+                order("claude-opus-4-8", false)
+            ),
+            (
+                "Fable 5.1".into(),
+                "Fable 5.2 대신. 100만 토큰에 입력 $10.00, 출력 $50.00".into(),
+                false,
+                order("claude-fable-5-1", true)
+            ),
+        ]
+    );
+    assert_eq!([name(OPUS), name("gpt-x")], ["Opus 5.5", "gpt-x"]);
+}
+
+/// The harness says which model it uses, and only the session process which one is fast.
+#[test]
+fn cp26_fast_mode_is_shown_for_another_model_or_changed_by_the_order_alone() {
+    let mut session = Session::default();
+    let uses = |id: &str| {
+        Event::Reported(Report::Uses {
+            model: Some(Model {
+                id: Text::new(id),
+                name: Text::new("M"),
+            }),
+            effort: Effort::Medium,
+        })
+    };
+    assert!(!session.is_fast());
+    step(&mut session, uses(OPUS));
+    let order = Order::Fast {
+        model: OPUS.into(),
+        on: true,
+    };
+    assert!(session.takes(&order) && session.takes(&Order::Limit(None)));
+    // Nothing goes to the harness, and nothing is said before it is done.
+    assert_eq!(step(&mut session, Event::Ordered(order)), []);
+    assert_eq!(
+        step(&mut session, Event::Ordered(Order::Limit(Some(1)))),
+        []
+    );
+    assert_eq!(session.cost(), &Cost::default());
+    let fast = Cost {
+        fast: vec![Text::new(OPUS)],
+        ..cost()
+    };
+    assert_eq!(step(&mut session, Event::Costs(fast.clone())), []);
+    assert!(session.is_fast());
+    assert_eq!(session.cost(), &fast);
+    step(&mut session, uses("claude-opus-5"));
+    assert!(!session.is_fast());
+    step(&mut session, Event::HarnessExited);
+    assert!(!session.takes(&Order::Limit(None)));
+}

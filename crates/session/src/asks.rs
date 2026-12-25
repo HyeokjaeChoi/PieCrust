@@ -30,9 +30,21 @@ impl Handle {
                 let pushes = self.approvals.pushes().await;
                 Found::Git(beside(move || commits?.git(pushes?, LOOK_TIME).map(Box::new)).await)
             }
+            Ask::Commands => {
+                let commands = self.approvals.commands().await;
+                Found::Commands(commands.map_err(|why| Text::new(&why)))
+            }
             Ask::Environment => {
                 let surroundings = self.surroundings.clone();
                 Found::Environment(beside(move || surroundings.environment().map(Box::new)).await)
+            }
+            Ask::Review(asked) => {
+                let (files, asked) = (self.files.clone(), asked.clone());
+                Found::Review(beside(move || files.review(&asked, LOOK_TIME)).await)
+            }
+            Ask::Mcp => {
+                let surroundings = self.surroundings.clone();
+                Found::Mcp(beside(move || Ok(Box::new(surroundings.mcp()))).await)
             }
             Ask::Files => {
                 let files = self.files.clone();
@@ -42,6 +54,24 @@ impl Handle {
                 let (files, paths) = (self.files.clone(), paths.clone());
                 let read = beside(move || files.folders(&paths, READ_TIME)).await;
                 read.map_or_else(|why| Found::failed(ask, why), Found::Folders)
+            }
+            // Read when the session began. Only what the user has confirmed since may differ.
+            Ask::Instructions => {
+                let (files, shown) = (self.files.clone(), (*self.instructions).clone());
+                Found::Instructions(beside(move || Ok(Box::new(files.marked(shown)))).await)
+            }
+            Ask::Skill(name, on) => {
+                let (files, shown) = (self.files.clone(), (*self.instructions).clone());
+                let (name, on) = (name.clone(), *on);
+                let confirm = move || {
+                    files.confirm(&shown, &name, on)?;
+                    Ok(Box::new(files.marked(shown)))
+                };
+                Found::Instructions(beside(confirm).await)
+            }
+            Ask::Memory(asked) => {
+                let (notes, asked) = (self.notes.clone(), asked.clone());
+                Found::Memory(beside(move || notes.answer(&asked)).await)
             }
             Ask::File(path) => {
                 let (files, wanted) = (self.files.clone(), path.clone());

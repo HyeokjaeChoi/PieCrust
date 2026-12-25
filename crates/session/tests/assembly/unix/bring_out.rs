@@ -296,22 +296,26 @@ pub(crate) fn cp04_branch_that_the_user_moved_is_moved_back() -> Tried {
     same("at the end", machine.end(started).1, Ok(vec![]))
 }
 
+const COMMIT: &str = "git commit -q --allow-empty -m";
+
+/// A session that does what it is told, on a commit of the user's.
+fn told(machine: &Machine) -> Tried<(Started, Commits)> {
+    machine.host("git reset -q --hard; git commit -q --allow-empty -m base")?;
+    let started = machine.begin("while read line; do eval \"$line\"; echo ready; done")?;
+    let commits = started.commits().ok_or("no git")?;
+    Ok((started, commits))
+}
+
+fn inside(machine: &Machine, started: &mut Started, script: &str) -> Tried {
+    machine.tell(started, script)?;
+    ready(started).map(drop)
+}
+
 /// The user resets the branch while the session runs, and the session goes on from the commits
 /// that are gone there.
 pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_with_the_next() -> Tried {
-    const COMMIT: &str = "git commit -q --allow-empty -m";
     let machine = Machine::new()?;
     let log = || machine.host("git log --format=%s main; git for-each-ref refs/piecrust");
-    let begin = || -> Tried<(Started, Commits)> {
-        machine.host("git reset -q --hard; git commit -q --allow-empty -m base")?;
-        let started = machine.begin("while read line; do eval \"$line\"; echo ready; done")?;
-        let commits = started.commits().ok_or("no git")?;
-        Ok((started, commits))
-    };
-    let inside = |started: &mut Started, script: &str| -> Tried {
-        machine.tell(started, script)?;
-        ready(started).map(drop)
-    };
 
     // To before the commit of the session, and to before its start. What the user does with the
     // kept commits then, and whether the next one of the session moves the branch again.
@@ -322,14 +326,14 @@ pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_with_the_next() ->
         ("HEAD~1", "git reset -q --hard HEAD@{1}; true", true),
         ("HEAD~1", "true", false),
     ] {
-        let (mut started, commits) = begin()?;
-        inside(&mut started, &format!("{COMMIT} unwanted"))?;
+        let (mut started, commits) = told(&machine)?;
+        inside(&machine, &mut started, &format!("{COMMIT} unwanted"))?;
         let brought = bring_out(&commits)?;
         check(moved(&brought), "the first", &brought)?;
         machine.host(&format!("git reset -q --hard {back}"))?;
         let before = log()?;
         same("nothing new", bring_out(&commits)?, vec![])?;
-        inside(&mut started, &format!("{COMMIT} next"))?;
+        inside(&machine, &mut started, &format!("{COMMIT} next"))?;
         let (reference, because) = kept(&commits)?;
         same(back, because, Kept::MovedBack)?;
         machine.host(&format!(
@@ -340,7 +344,7 @@ pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_with_the_next() ->
             "git update-ref {reference} refs/kept; {then} {reference}"
         ))?;
 
-        inside(&mut started, &format!("{COMMIT} last"))?;
+        inside(&machine, &mut started, &format!("{COMMIT} last"))?;
         let brought = bring_out(&commits)?;
         same(then, moved(&brought), moves)?;
         let last = machine.commit(if moves { "main" } else { &reference })?;
@@ -356,14 +360,25 @@ pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_with_the_next() ->
         same(then, &*left, "")?;
     }
 
+    Ok(())
+}
+
+pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_when_the_session_goes_back_or_dies()
+-> Tried {
+    let machine = Machine::new()?;
     // The session goes back a commit and forward again, and the user follows it back alone.
-    let (mut started, commits) = begin()?;
-    inside(&mut started, &format!("{COMMIT} one; {COMMIT} unwanted"))?;
+    let (mut started, commits) = told(&machine)?;
+    inside(
+        &machine,
+        &mut started,
+        &format!("{COMMIT} one; {COMMIT} unwanted"),
+    )?;
     bring_out(&commits)?;
-    inside(&mut started, "git reset -q --hard HEAD~1")?;
+    inside(&machine, &mut started, "git reset -q --hard HEAD~1")?;
     same("back", bring_out(&commits)?, vec![])?;
     machine.host("git reset -q --hard HEAD~1")?;
     inside(
+        &machine,
         &mut started,
         &format!("git reset -q --hard HEAD@{{1}}; {COMMIT} next"),
     )?;
@@ -396,13 +411,13 @@ pub(crate) fn cp04_commit_that_the_user_threw_away_comes_back_with_the_next() ->
     )?;
 
     // The twin: the user takes back only an own commit, so nothing comes back.
-    let (mut started, commits) = begin()?;
-    inside(&mut started, &format!("{COMMIT} one"))?;
+    let (mut started, commits) = told(&machine)?;
+    inside(&machine, &mut started, &format!("{COMMIT} one"))?;
     bring_out(&commits)?;
     machine.host(&format!("{COMMIT} mine"))?;
     same("mine", bring_out(&commits)?, vec![])?;
     machine.host("git reset -q --hard HEAD~1")?;
-    inside(&mut started, &format!("{COMMIT} two"))?;
+    inside(&machine, &mut started, &format!("{COMMIT} two"))?;
     let brought = bring_out(&commits)?;
     check(moved(&brought), "the twin", &brought)?;
     same("at the end", machine.end(started).1, Ok(vec![]))
@@ -519,10 +534,8 @@ pub(crate) fn cp04_work_that_the_session_put_aside_is_lost() -> Tried {
     check(left.directory.exists(), "the directory", left)
 }
 
-/// The sandbox keeps a `.env` closed by its name, and a commit can bear any name. On the user's
-/// branch it would make the file tracked: the next `git commit -a` hands its content to the
-/// session, and `git checkout .` replaces it.
-pub(crate) fn cp04_commit_takes_over_a_file_that_the_sandbox_closes() -> Tried {
+/// A repository whose `.env` and `keys` the sandbox closes now.
+fn with_closed_files() -> Tried<Machine> {
     let machine = Machine::new()?;
     // The file was tracked once, with a content that the session may read.
     machine.host(&format!(
@@ -534,29 +547,41 @@ pub(crate) fn cp04_commit_takes_over_a_file_that_the_sandbox_closes() -> Tried {
         "denied_paths = [\"{}\"]",
         machine.workspace.join("keys").display()
     ))?;
-    let add = "blob=$(echo planted | git hash-object -w --stdin)
-        add() { git update-index --add --cacheinfo 100644,$blob,$1; }";
+    Ok(machine)
+}
+
+const ADD: &str = "blob=$(echo planted | git hash-object -w --stdin)
+    add() { git update-index --add --cacheinfo 100644,$blob,$1; }";
+
+/// The branch is still on `start`, also after what the user does next.
+fn stays(machine: &Machine, start: &str, what: &str) -> Tried {
+    same(what, &*machine.commit("main")?, start)?;
+    // What a user does without a thought.
+    machine.outside("git commit -qam wip; git stash -q; git checkout -q .; git reset -q --hard")?;
+    same(what, &*machine.commit("main")?, start)?;
+    let files = machine.host("cat .env keys/id; git status --porcelain")?;
+    same(what, files, format!("{SECRET}\n{SECRET}\n"))?;
+    let objects = machine.host("git cat-file --batch-all-objects --batch")?;
+    check(!objects.contains(SECRET), what, "the secret is an object")
+}
+
+/// The commits are kept for this file, and the user is told its name.
+fn closed(ran: Result<Vec<Brought>, String>, file: &str) -> Tried {
+    let brought = ran?;
+    let because = Kept::ClosedFile(file.to_owned());
+    let kept = matches!(&*brought, [only] if matches!(&only.landed,
+        Landed::Kept { because: why, .. } if *why == because));
+    check(kept, file, &brought)?;
+    let told: String = brought.iter().map(Brought::to_string).collect();
+    check(told.contains(&format!("{file:?}")), "told", told)
+}
+
+/// The sandbox keeps a `.env` closed by its name, and a commit can bear any name. On the user's
+/// branch it would make the file tracked: the next `git commit -a` hands its content to the
+/// session, and `git checkout .` replaces it.
+pub(crate) fn cp04_commit_takes_over_a_file_that_the_sandbox_closes() -> Tried {
+    let machine = with_closed_files()?;
     let start = machine.commit("HEAD")?;
-    let stays = |what: &str| -> Tried {
-        same(what, machine.commit("main")?, start.clone())?;
-        // What a user does without a thought.
-        machine
-            .outside("git commit -qam wip; git stash -q; git checkout -q .; git reset -q --hard")?;
-        same(what, machine.commit("main")?, start.clone())?;
-        let files = machine.host("cat .env keys/id; git status --porcelain")?;
-        same(what, files, format!("{SECRET}\n{SECRET}\n"))?;
-        let objects = machine.host("git cat-file --batch-all-objects --batch")?;
-        check(!objects.contains(SECRET), what, "the secret is an object")
-    };
-    let closed = |ran: Result<Vec<Brought>, String>, file: &str| -> Tried {
-        let brought = ran?;
-        let because = Kept::ClosedFile(file.to_owned());
-        let kept = matches!(&*brought, [only] if matches!(&only.landed,
-            Landed::Kept { because: why, .. } if *why == because));
-        check(kept, file, &brought)?;
-        let told: String = brought.iter().map(Brought::to_string).collect();
-        check(told.contains(&format!("{file:?}")), "told", told)
-    };
     for (script, file) in [
         ("add .env; git commit -qm x", ".env"),
         ("add src/.ENV.Local; git commit -qm x", "src/.ENV.Local"),
@@ -574,25 +599,31 @@ pub(crate) fn cp04_commit_takes_over_a_file_that_the_sandbox_closes() -> Tried {
             ".env",
         ),
     ] {
-        let ran = machine.run(&format!("{add}\n{script}"))?;
+        let ran = machine.run(&format!("{ADD}\n{script}"))?;
         closed(ran.brought.map_err(|left| left.to_string()), file)?;
-        stays(script)?;
+        stays(&machine, &start, script)?;
     }
-    // What is put aside, and what a dead session leaves.
+    Ok(())
+}
+
+/// What is put aside, and what a dead session leaves.
+pub(crate) fn cp04_stash_or_dead_session_takes_over_a_file_that_the_sandbox_closes() -> Tried {
+    let machine = with_closed_files()?;
+    let start = machine.commit("HEAD")?;
     let ran = machine.run(&format!(
-        "{add}\nadd .env; tree=$(git write-tree); i=$(git commit-tree -p HEAD -m i $tree)
+        "{ADD}\nadd .env; tree=$(git write-tree); i=$(git commit-tree -p HEAD -m i $tree)
          git stash store $(git commit-tree -p HEAD -p $i -m w $tree); git reset -q"
     ))?;
     closed(ran.brought.map_err(|left| left.to_string()), ".env")?;
-    stays("a stash")?;
-    let doomed = machine.doomed(&format!("{add}\nadd keys/id; git commit -qm x"))?;
+    stays(&machine, &start, "a stash")?;
+    let doomed = machine.doomed(&format!("{ADD}\nadd keys/id; git commit -qm x"))?;
     doomed.kill()?;
     closed(Ok(next(&machine, "true")?.1), "keys/id")?;
-    stays("after a crash")?;
+    stays(&machine, &start, "after a crash")?;
 
     // The twins. Once the user has taken such a commit, the next one follows it.
     let mut started = machine.begin(&format!(
-        "{add}\nadd .env.example; git commit -qm example; echo ready; read line
+        "{ADD}\nadd .env.example; git commit -qm example; echo ready; read line
          add .env; git commit -qm env; echo ready; read line
          git commit -q --allow-empty -m after; echo ready; read line"
     ))?;
@@ -697,13 +728,42 @@ pub(crate) fn cp04_tree_with_a_name_that_git_refuses_is_brought_out() -> Tried {
     )
 }
 
-pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
+/// A repository with a submodule.
+fn with_submodule() -> Tried<Machine> {
     let machine = Machine::new()?;
     machine.host(
         "git init -q -b main \"$ROOT/s\"; cd \"$ROOT/s\"; echo s > s; git add s; git commit -qm s; cd \"$WS\"; echo f > f; git add f
          git -c protocol.file.allow=always submodule --quiet add \"$ROOT/s\" mod; git commit -qm mod",
     )?;
-    let link = "git update-index --add --cacheinfo 160000,$(git rev-parse HEAD)";
+    Ok(machine)
+}
+
+const LINKED: &str = "git update-index --add --cacheinfo 160000,$(git rev-parse HEAD)";
+
+/// Runs a session whose commits make a link, and sees that they stay where they are.
+fn refused(machine: &Machine, script: &str) -> Tried {
+    let before = machine.host("git for-each-ref; git ls-files -s")?;
+    let ran = machine.run(script)?;
+    let left = ran.brought.err().ok_or("brought")?;
+    check(
+        matches!(left.because, Stays::Commits(NotBrought::SubmoduleLink(_))),
+        script,
+        &left,
+    )?;
+    check(!left.to_string().contains(SECRET), script, &left)?;
+    same(
+        script,
+        machine.host("git for-each-ref; git ls-files -s")?,
+        before,
+    )?;
+    // It is in the directory that the user is told.
+    check(left.directory.join("git/HEAD").exists(), script, &left)?;
+    machine.host("unlink f; git checkout -q f").map(drop)
+}
+
+pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
+    let machine = with_submodule()?;
+    let link = LINKED;
     // New, changed, only in the middle of the history, only in a merge, in a commit without a
     // parent, and in place of a file.
     for script in [
@@ -720,24 +780,16 @@ pub(crate) fn cp04_submodule_link_is_brought_out() -> Tried {
             .to_owned(),
         format!("{link},f; git commit -qm f"),
     ] {
-        let before = machine.host("git for-each-ref; git ls-files -s")?;
-        let ran = machine.run(&script)?;
-        let left = ran.brought.err().ok_or("brought")?;
-        check(
-            matches!(left.because, Stays::Commits(NotBrought::SubmoduleLink(_))),
-            &script,
-            &left,
-        )?;
-        check(!left.to_string().contains(SECRET), &script, &left)?;
-        same(
-            &script,
-            machine.host("git for-each-ref; git ls-files -s")?,
-            before,
-        )?;
-        // It is in the directory that the user is told.
-        check(left.directory.join("git/HEAD").exists(), &script, &left)?;
-        machine.host("unlink f; git checkout -q f")?;
+        refused(&machine, &script)?;
     }
+    Ok(())
+}
+
+/// The links that were there keep nothing back, and git makes none by itself.
+pub(crate) fn cp04_submodule_link_that_was_there_keeps_commits_back_or_git_makes_one() -> Tried {
+    let machine = with_submodule()?;
+    // As after a session whose commits stayed.
+    refused(&machine, &format!("{LINKED},mod; git commit -qm changed"))?;
     // git itself would make one of a repository that it comes upon, but this one it cannot read, or
     // finds without commits.
     machine.host("git clone -q \"$ROOT/s\" nested")?;
@@ -778,7 +830,7 @@ const FIXED: bool = cfg!(target_os = "linux");
 /// What a session does to its own git directory `$P`, after a commit of its own: hooks,
 /// settings, links and pipes that git would obey while it reads, packs, checks or moves.
 /// The second value says whether the commit still comes out.
-const PLANTS: [(&str, bool); 26] = [
+const PLANTS: [(&str, bool); 8] = [
     ("mkdir -p $P/hooks; for name in post-commit reference-transaction post-index-change pre-auto-gc post-update proc-receive update pre-receive; do cp mark $P/hooks/$name; done", true),
     ("for name in core.fsmonitor core.sshCommand core.alternateRefsCommand core.editor core.pager core.gitProxy uploadpack.packObjectsHook gpg.program credential.helper diff.external filter.x.clean; do git config $name \"$WS/mark\"; done
       git config core.hooksPath \"$WS/hooks\"; echo '* filter=x' > .gitattributes", true),
@@ -788,31 +840,89 @@ const PLANTS: [(&str, bool); 26] = [
     ("for name in objects refs logs info; do mv $P/$name $P/$name-old; ln -s \"$ROOT/home\" $P/$name; done", false),
     ("mv $P/HEAD $P/HEAD2; ln -s \"$ROOT/home/.ssh/key\" $P/HEAD", false),
     ("echo \"$ROOT/home\" >> $P/objects/info/alternates", true),
+];
+
+/// The git directory says that it is another one, or is none any more.
+const ELSEWHERE: [(&str, bool); 6] = [
     ("echo ../m/ws/.git > $P/commondir", false),
-    ("mkdir made; cp -R $P made/g; echo \"$WS/made/g\" > $P/commondir", false),
+    (
+        "mkdir made; cp -R $P made/g; echo \"$WS/made/g\" > $P/commondir",
+        false,
+    ),
     // Where `$P` stays, the link comes to lie in it, and there is to be none in there either.
     ("mv $P $P-old; ln -s \"$WS/.git\" $P", false),
     ("mv $P $P-old; ln -s \"$ROOT/home\" $P", false),
     ("mv $P $P-old; mkfifo $P", FIXED),
     ("rm -rf $P", false),
+];
+
+/// What git would read without end, or would wait for.
+const ENDLESS: [(&str, bool); 7] = [
     // It comes first in every listing, and a program would wait for its writer.
     ("mkfifo $P/refs/heads/a", false),
     ("mv $P/packed-refs $P/p; mkfifo $P/packed-refs", false),
     ("mkfifo $P/objects/info/commit-graph", false),
     // These have no end, or one that no memory holds. The last is a file as any other.
-    ("ln -s /dev/zero $P/refs/heads/zz; printf 'ref: refs/heads/zz\\n' > $P/HEAD", false),
-    ("printf '[include]\\n\\tpath=/dev/zero\\n' >> $P/config", false),
-    ("printf '[include]\\n\\tpath=/dev/random\\n' >> $P/config", false),
-    ("dd if=/dev/zero of=$P/refs/heads/zz bs=1 count=0 seek=3221225472 2>/dev/null", false),
-    ("printf 'x' > $P/refs/heads/broken; echo 0000 > $P/refs/heads/zero", false),
-    ("git update-ref --no-deref refs/heads/tree $(git rev-parse HEAD^{tree}) 2>/dev/null; git rev-parse HEAD^{tree} > $P/refs/heads/tree", false),
-    ("for file in $(find $P/objects -type f -name '*[0-9a-f]'); do chmod u+w $file; echo broken > $file; done", false),
+    (
+        "ln -s /dev/zero $P/refs/heads/zz; printf 'ref: refs/heads/zz\\n' > $P/HEAD",
+        false,
+    ),
+    (
+        "printf '[include]\\n\\tpath=/dev/zero\\n' >> $P/config",
+        false,
+    ),
+    (
+        "printf '[include]\\n\\tpath=/dev/random\\n' >> $P/config",
+        false,
+    ),
+    (
+        "dd if=/dev/zero of=$P/refs/heads/zz bs=1 count=0 seek=3221225472 2>/dev/null",
+        false,
+    ),
+];
+
+/// What git cannot read, or finds too much of.
+const UNREADABLE: [(&str, bool); 5] = [
+    (
+        "printf 'x' > $P/refs/heads/broken; echo 0000 > $P/refs/heads/zero",
+        false,
+    ),
+    (
+        "git update-ref --no-deref refs/heads/tree $(git rev-parse HEAD^{tree}) 2>/dev/null; git rev-parse HEAD^{tree} > $P/refs/heads/tree",
+        false,
+    ),
+    (
+        "for file in $(find $P/objects -type f -name '*[0-9a-f]'); do chmod u+w $file; echo broken > $file; done",
+        false,
+    ),
     // git's own words about this repeat it.
-    ("printf '[submodule \"x\"]\\n\\tpath=x\\n\\turl=-marker-secret-7f3a\\n' > .gitmodules; git add .gitmodules; git commit -qm url; unlink .gitmodules", false),
-    ("i=0; while [ $i -lt 70 ]; do git commit -q --allow-empty -m $i; git branch many/$i; i=$((i+1)); done", false),
+    (
+        "printf '[submodule \"x\"]\\n\\tpath=x\\n\\turl=-marker-secret-7f3a\\n' > .gitmodules; git add .gitmodules; git commit -qm url; unlink .gitmodules",
+        false,
+    ),
+    (
+        "i=0; while [ $i -lt 70 ]; do git commit -q --allow-empty -m $i; git branch many/$i; i=$((i+1)); done",
+        false,
+    ),
 ];
 
 pub(crate) fn cp04_bringing_commits_out_runs_code_on_the_host() -> Tried {
+    planted(&PLANTS)
+}
+
+pub(crate) fn cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere() -> Tried {
+    planted(&ELSEWHERE)
+}
+
+pub(crate) fn cp04_bringing_commits_out_hangs_on_what_the_session_left() -> Tried {
+    planted(&ENDLESS)
+}
+
+pub(crate) fn cp04_bringing_commits_out_takes_what_git_cannot_read() -> Tried {
+    planted(&UNREADABLE)
+}
+
+fn planted(plants: &[(&str, bool)]) -> Tried {
     let machine = Machine::new()?;
     machine.host("cp -Rp . \"$ROOT/clean\"")?;
     let look = "git fsck --no-dangling 2>&1; git config --list --local | grep -e mark -e hooks || true; ls .git/hooks | grep -v sample || true; find .git -type l";
@@ -856,8 +966,8 @@ pub(crate) fn cp04_bringing_commits_out_runs_code_on_the_host() -> Tried {
             ),
         )
     };
-    let wrong: Vec<_> = (PLANTS.into_iter())
-        .filter_map(|(plant, comes_out)| attempt(plant, comes_out).err())
+    let wrong: Vec<_> = (plants.iter())
+        .filter_map(|&(plant, comes_out)| attempt(plant, comes_out).err())
         .collect();
     check(wrong.is_empty(), "plants", wrong.join("\n"))?;
     // The twin: git obeys them where nothing stops it.
@@ -1114,15 +1224,11 @@ fn next(machine: &Machine, script: &str) -> Tried<(String, Vec<Brought>)> {
     Ok((ran.stdout, recovered))
 }
 
+/// When the session process dies: as soon as this is there.
+type Moment = fn(&Path, &Path) -> bool;
+
 pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
-    let machine = Machine::new()?;
-    // Enough objects for every step to take a moment.
-    let script = "mkdir many; for i in $(seq 400); do echo $i > many/$i; done; head -c 20000000 /dev/urandom > big
-        git add -A; git commit -qm agent; echo s >> plain; git commit -qam last";
-    machine.host("cp -Rp . \"$ROOT/clean\"")?;
-    // Dies as soon as this is there: while pi runs, and at each step of the end.
-    type Moment = fn(&Path, &Path) -> bool;
-    let moments: [(&str, Option<Moment>); 7] = [
+    lost_at(&[
         ("while pi runs", None),
         (
             "the bundle",
@@ -1139,6 +1245,12 @@ pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
                     .is_ok_and(|packs| !packs.is_empty())
             }),
         ),
+    ])
+}
+
+/// The same while they go into the user's repository, and after.
+pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies_on_the_way_in() -> Tried {
+    lost_at(&[
         (
             "the user's pack",
             Some(|_, git_dir| {
@@ -1155,8 +1267,16 @@ pub(crate) fn cp04_commits_are_lost_when_the_session_process_dies() -> Tried {
             "the removal",
             Some(|session, _| !session.join("git/HEAD").exists()),
         ),
-    ];
-    for (name, moment) in moments {
+    ])
+}
+
+fn lost_at(moments: &[(&str, Option<Moment>)]) -> Tried {
+    let machine = Machine::new()?;
+    // Enough objects for every step to take a moment.
+    let script = "mkdir many; for i in $(seq 400); do echo $i > many/$i; done; head -c 20000000 /dev/urandom > big
+        git add -A; git commit -qm agent; echo s >> plain; git commit -qam last";
+    machine.host("cp -Rp . \"$ROOT/clean\"")?;
+    for &(name, moment) in moments {
         machine.host("cd \"$ROOT\"; rm -rf m/ws; cp -Rp clean m/ws")?;
         let mut doomed = machine.doomed(script)?;
         let session = directory(&machine)?;

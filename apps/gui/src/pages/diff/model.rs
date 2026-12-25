@@ -1,11 +1,8 @@
-use piecrust_client::Changes;
+use piecrust_client::{Changes, DiffKind, REST, diff_rows};
 use piecrust_core::Text;
 
+use super::review::Review;
 use crate::shared::kit::{DiffMode, DiffState, FileDiff, LineKind, PreparedDiff, Side, parse};
-
-/// `MAX_LINE` of `piecrust_policy::display`: a longer line arrives broken into pieces of this
-/// many characters.
-const PIECE: usize = 4096;
 
 #[derive(Default)]
 pub(crate) struct Diff {
@@ -19,6 +16,7 @@ pub(crate) struct Diff {
     pub(super) removed: usize,
     /// The numbers of the changed lines of each file, in order.
     changed: Vec<Changed>,
+    pub(super) review: Review,
 }
 
 struct Changed {
@@ -42,9 +40,9 @@ impl Diff {
             // Where the reader is, and what is unfolded, stays.
             return;
         }
-        let diff = found.as_ref().map_or("", |changes| changes.diff.as_str());
-        let files = parse(&whole_lines(diff));
+        let files = found.as_ref().map(files).unwrap_or_default();
         *self = Self {
+            review: std::mem::take(&mut self.review),
             reading: false,
             files: files.len(),
             added: count(&files, LineKind::Added),
@@ -54,6 +52,7 @@ impl Diff {
             // Long lines wrap.
             state: PreparedDiff::with_options(files, self.state.mode(), true, None).into_state(),
         };
+        self.read_again();
     }
 
     pub(super) fn split(&mut self, split: bool) {
@@ -100,18 +99,20 @@ fn count(files: &[FileDiff], kind: LineKind) -> usize {
     lines.filter(|line| line.kind == kind).count()
 }
 
-/// Joins the pieces again. A piece has no sign of its own, so a reader of diffs would take it for
-/// something else, and every hunk after it would be off.
+/// The files of the diff as `read_diff` finds them: each is read by itself, so that both have the
+/// same ones in the same order.
 // ponytail: rune draws 4,096 bytes of a line and `…`. Copying gives all of it.
-fn whole_lines(diff: &str) -> String {
-    let mut whole = String::with_capacity(diff.len());
-    for line in diff.split_inclusive('\n') {
-        let full = line.len() > PIECE && line.chars().count() == PIECE + 1;
-        whole.push_str(if full {
-            line.trim_end_matches('\n')
-        } else {
-            line
-        });
-    }
-    whole
+fn files(changes: &Changes) -> Vec<FileDiff> {
+    let rows = diff_rows(changes).into_iter();
+    let first = rows.filter(|row| row.kind == DiffKind::File && !row.continued);
+    let mut starts: Vec<usize> = first.map(|row| row.start).collect();
+    let diff = changes.diff.as_str();
+    starts.push(diff.len());
+    let files = starts.array_windows().filter_map(|[start, end]| {
+        let file = diff.get(*start..*end)?;
+        parse(&file.replace(&format!("\n{REST}"), ""))
+            .into_iter()
+            .next()
+    });
+    files.collect()
 }

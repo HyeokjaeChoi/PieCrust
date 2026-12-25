@@ -40,7 +40,7 @@ impl Home {
         Ok(home)
     }
 
-    fn git(&self, arguments: &str) -> Tried<String> {
+    pub(crate) fn git(&self, arguments: &str) -> Tried<String> {
         let arguments: Vec<&str> = arguments.split(' ').collect();
         outside("/usr/bin/git", &arguments, &self.place.path("ws"))
     }

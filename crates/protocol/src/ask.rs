@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::Environment;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
+use crate::instructions::Instructions;
+use crate::jobs::Commands;
+use crate::mcp::Mcp;
+use crate::memory::{Memory, Remember};
+use crate::review::{Discarded, Review};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -27,11 +32,23 @@ pub enum Ask {
     /// The content of one file.
     File(FilePath),
     Git,
+    /// What the model was told beside the conversation.
+    Instructions,
+    /// The host commands that the user approved.
+    Commands,
+    /// Throws away changes, or gets them back.
+    Review(Review),
+    /// Shows the notes that the user keeps, or changes them.
+    Memory(Remember),
+    Mcp,
     /// Opens the server on this port of the sandbox to the user's own browser. The user has
     /// confirmed [`OFFER_WARNING`](crate::servers::OFFER_WARNING).
     Offer(u16),
     /// Ends that, and every connection that came of it.
     Withdraw(u16),
+    /// The user's yes or no to a skill of the workspace, by its name, as
+    /// [`Instructions`] shows it. Answered with [`Found::Instructions`].
+    Skill(Text, bool),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -44,6 +61,13 @@ pub enum Found {
     Folders(Folders),
     File(FilePath, Result<File, Text>),
     Git(Result<Box<Git>, Text>),
+    Instructions(Result<Box<Instructions>, Text>),
+    Commands(Result<Commands, Text>),
+    /// What can be got back now.
+    Review(Result<Vec<Discarded>, Text>),
+    /// All of them after what was asked, or why it did not happen.
+    Memory(Result<Memory, Text>),
+    Mcp(Result<Box<Mcp>, Text>),
     /// The address for the user's browser.
     Offered(u16, Result<String, Text>),
     Withdrawn(u16, Result<(), Text>),
@@ -61,6 +85,11 @@ impl Found {
             }
             Ask::File(path) => Self::File(path.clone(), Err(why)),
             Ask::Git => Self::Git(Err(why)),
+            Ask::Instructions | Ask::Skill(..) => Self::Instructions(Err(why)),
+            Ask::Commands => Self::Commands(Err(why)),
+            Ask::Review(_) => Self::Review(Err(why)),
+            Ask::Memory(_) => Self::Memory(Err(why)),
+            Ask::Mcp => Self::Mcp(Err(why)),
             Ask::Offer(port) => Self::Offered(*port, Err(why)),
             Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
         }
@@ -72,8 +101,12 @@ impl Found {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Changes {
-    /// A unified diff as git writes it. Empty if nothing is different.
+    /// A unified diff as git writes it, made safe to draw by [`diff::shown`](crate::diff::shown).
+    /// Empty if nothing is different.
     pub diff: Text,
+    /// What each file of the diff is really called, in the same order: the diff itself is only to
+    /// be drawn. `None` for one that a UI cannot name.
+    pub paths: Vec<Option<FilePath>>,
     /// Why the diff ends before its end, as a sentence for the user.
     pub cut: Option<Text>,
     /// How many new files are not in the diff because of what the session has written into a

@@ -406,7 +406,7 @@ impl Card {
 }
 
 /// The time of day where the user is.
-fn clock(seconds: u64) -> String {
+pub(crate) fn clock(seconds: u64) -> String {
     let at = i64::try_from(seconds).ok();
     let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp(at).ok());
     let at = at.unwrap_or(OffsetDateTime::UNIX_EPOCH);

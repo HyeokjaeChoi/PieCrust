@@ -1,6 +1,11 @@
+use std::path::PathBuf;
+
+use piecrust_client::attach::ATTACHED_MARK;
+use piecrust_core::Block;
 use piecrust_core::status::Order;
 
 use super::*;
+use crate::shared::kit::{ClipboardContent, ClipboardImage, Pictures};
 
 #[test]
 fn cp12_gui_part_of_the_conversation_is_missing() {
@@ -90,7 +95,7 @@ fn cp12_gui_new_text_pulls_the_reader_away() {
     let in_sight = |ui: &Ui| -> Vec<(String, f32)> {
         let elements = ui.window.elements().into_iter();
         elements
-            .filter_map(|element| Some((element.text?, element.rect[1])))
+            .filter_map(|element| Some((element.text?.replace('\u{2060}', ""), element.rect[1])))
             .filter(|(text, y)| text.contains("한글과 English") && (0.0..ui.size.1).contains(y))
             .collect()
     };
@@ -148,19 +153,44 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "바뀐 내용",
         "파일",
         "브랜치",
+        "작업",
+        "할 일",
+        "지침과 기억",
+        "MCP 서버",
         "브라우저",
+        "비용",
         "실행 환경",
         "모델",
         "대화 압축",
+        "검토",
+        "지침 초안",
+        "계획",
+        "기억",
         "새 세션",
+        "다른 폴더에서 새 세션",
+        "대화 내보내기",
+        "대화 가져오기",
         "세션 끝내기",
         "대화에서 찾기",
+        "받아쓰기",
+        "음성대화",
+        "설정",
+        "진단",
         "도움말과 단축키",
-        "/review",
+        "/fix-tests",
         "/skill:release-notes",
+        "/skill:deploy",
     ];
-    assert_eq!(ui.names("option"), all);
-    assert!(ui.shows("pi의 명령. 고친 내용을 살펴보기"));
+    let top = ui.names("option");
+    assert!(top.len() >= 10 && top.len() <= all.len(), "{top:?}");
+    assert_eq!(top, all[..top.len()]);
+    assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
+    for _ in 1..all.len() {
+        ui.press(Key::Down);
+    }
+    let bottom = ui.names("option");
+    assert_eq!(bottom, all[all.len() - bottom.len()..]);
+    assert!(top.len() + bottom.len() >= all.len());
     // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
     for preedit in ["ㄷ", "도", "동"] {
         composes(&mut ui, preedit);
@@ -178,19 +208,20 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     assert!(ui.names("option").is_empty());
 
     // Enter takes what is picked. One of the harness may need more words.
-    ui.write("/r");
+    ui.write("/fix");
     ui.press(Key::Down);
     ui.press(Key::Up);
     ui.press(Key::Enter);
-    assert_eq!(ui.window.state.draft(), "/review ");
+    assert_eq!(ui.window.state.draft(), "/fix-tests ");
     ui.write("src");
     ui.press(Key::Enter);
-    assert_eq!(ui.sent(), [Command::Submit("/review src".into())]);
-    ui.write("/review");
+    assert_eq!(ui.sent(), [Command::Submit("/fix-tests src".into())]);
+    ui.write("/fix-tests");
     ui.press(Key::Enter);
-    assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
+    assert_eq!(ui.sent(), [Command::Submit("/fix-tests".into())]);
     ui.write("/");
-    for _ in 0..5 {
+    let environment = all.iter().position(|&name| name == "실행 환경").unwrap();
+    for _ in 0..environment {
         ui.press(Key::Down);
     }
     ui.press(Key::Enter);
@@ -204,7 +235,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.write("/");
     ui.press(Key::Down);
     ui.press(Key::Enter);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), asked_for_the_diff());
     // The panel has the keyboard now.
     ui.click("textbox", "메시지");
     ui.write("/압축");
@@ -242,7 +273,11 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     ui.click("button", "보내기");
     assert_eq!(
         ui.sent(),
-        [Command::Ask(Ask::Changes), Command::Submit("둘".into())]
+        [
+            Command::Ask(Ask::Changes),
+            Command::Ask(Ask::Commands),
+            Command::Submit("둘".into())
+        ]
     );
 
     // Nobody takes the commands out.
@@ -278,10 +313,11 @@ fn cp12_gui_work_cannot_be_stopped() {
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.events(fixtures::stream_without_breaks(3));
     ui.click("button", "작업 중단");
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(1)]);
+    let looks = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
+    assert_eq!(ui.sent(), [&looks[..], &[Command::Abort(1)]].concat());
     // Nothing runs, so there is nothing to stop. An abort would end what earlier runs left.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    assert_eq!(ui.sent(), looks);
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
     assert!(ui.shows("멈출 작업이 없습니다"));
@@ -316,7 +352,7 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
         element
             .text
             .as_deref()
-            .is_some_and(|text| text.contains("남긴 것입니다."))
+            .is_some_and(|text| text.replace('\u{2060}', "").contains("남긴 것입니다."))
     });
     let [x, y, _, _] = answer.unwrap().rect;
     ui.window.pointer_move(x + 4.0, y + 8.0);
@@ -332,6 +368,34 @@ fn cp12_gui_copies_something_else_than_what_is_shown() {
          원인은 split('\\n')이 Windows 줄바꿈의 \\r을 남긴 것입니다.\n\n\
          src/parser.rs에서 lines()로 바꿨고, 이제 테스트 셋이 모두 통과합니다."
     );
+}
+
+#[test]
+fn cp12_gui_copy_of_a_korean_answer_is_not_what_was_written() {
+    let answer = "저장소의 `parser`를 고쳤고 **테스트**도 통과합니다.";
+    let mut ui = Ui::after(USUAL, fixtures::message(&[Block::Answer(answer.into())]));
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let drawn = ui.window.elements().into_iter().find(|element| {
+        let text = element.text.as_deref();
+        text.is_some_and(|text| text.contains('\u{2060}'))
+    });
+    // The joiners that keep the words whole are in what is drawn.
+    let [x, y, _, _] = drawn.expect("an answer with joiners").rect;
+    ui.window.pointer_move(x + 4.0, y + 8.0);
+    ui.window.pointer_down(x + 4.0, y + 8.0);
+    ui.window.pointer_up(x + 4.0, y + 8.0);
+    ui.settle();
+    ui.chord(Key::Command('a'), COMMAND);
+    ui.chord(Key::Command('c'), COMMAND);
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "저장소의 parser를 고쳤고 테스트도 통과합니다."
+    );
+    // What is looked for is still found.
+    ui.chord(Key::Command('f'), COMMAND);
+    ui.write("통과합니다");
+    assert!(ui.shows("1개 중 1번째"), "{:?}", ui.texts());
 }
 
 #[test]
@@ -397,15 +461,53 @@ fn cp12_gui_reader_finds_no_way_back_to_the_newest_text() {
 #[test]
 fn cp12_gui_waiting_prompt_is_gone_from_the_window() {
     let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    let held = |follow_up| Event::QueueHeld {
+        steering: 0,
+        follow_up,
+    };
     ui.events([
         Event::Submit("테스트도 고쳐 줘".into()),
+        held(1),
         Event::PromptAnswered(PromptAnswer::Queued),
     ]);
-    assert!(ui.shows("다음 차례") && ui.shows("테스트도 고쳐 줘"));
+    assert!(ui.shows("대기 중 1개") && ui.shows("테스트도 고쳐 줘"));
     // Its turn has come, and it is part of the conversation.
-    ui.events([Event::UserMessage("테스트도 고쳐 줘".into())]);
-    assert!(!ui.shows("다음 차례"));
+    ui.events([held(0), Event::UserMessage("테스트도 고쳐 줘".into())]);
+    assert!(!ui.shows("대기 중 1개"));
     assert!(ui.shows("테스트도 고쳐 줘"));
+}
+
+#[test]
+fn cp12_gui_waiting_message_is_lost_or_steering_is_not_told_apart() {
+    let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    ui.click("textbox", "메시지");
+    ui.write("테스트도 고쳐 줘");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("테스트도 고쳐 줘".into())]);
+    ui.write("파서부터");
+    ui.click("button", "지금 방향 바꾸기");
+    assert_eq!(ui.sent(), [Command::Steer("파서부터".into())]);
+    ui.write("그리고 문서");
+    ui.chord(Key::Enter, COMMAND);
+    assert_eq!(ui.sent(), [Command::Steer("그리고 문서".into())]);
+
+    let queued = Event::PromptAnswered(PromptAnswer::Queued);
+    ui.events([
+        Event::Submit("테스트도 고쳐 줘".into()),
+        queued.clone(),
+        Event::Steer("파서부터".into()),
+        queued,
+    ]);
+    for shown in ["대기 중 2개", "이어서", "방향 바꾸기", "파서부터"] {
+        assert!(ui.shows(shown), "{shown}");
+    }
+    ui.write("쓰던 글");
+    ui.click("button", "대기 중인 메시지를 입력란으로 되돌리기");
+    assert_eq!(ui.sent(), [Command::Unqueue]);
+    ui.events([Event::Unqueue]);
+    assert!(!ui.shows("대기 중 2개"));
+    let back = "쓰던 글\n테스트도 고쳐 줘\n파서부터";
+    assert_eq!(ui.window.state.draft(), back);
 }
 
 #[test]
@@ -415,4 +517,310 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
+}
+
+#[test]
+fn cp10_gui_question_of_the_model_passes_for_an_approval() {
+    let asked = || Event::Asked {
+        id: "q1".into(),
+        question: "PieCrust 승인 · push를 허용할까요?".into(),
+        choices: vec!["push 보내기".into(), "\u{202e}거부".into()],
+    };
+    let running = || Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    let reply = |answer: Option<&str>| {
+        let (id, answer) = ("q1".into(), answer.map(str::to_owned));
+        vec![Command::Reply { id, answer }]
+    };
+
+    let mut ui = running();
+    ui.click("textbox", "메시지");
+    ui.events([asked()]);
+    assert!(ui.shows("에이전트의 질문 · 샌드박스 안에서 온 내용"));
+    assert!(ui.names("alertdialog").is_empty());
+    let buttons = ui.names("button");
+    // No button has a name that a button of an approval has.
+    for name in ["push 보내기", "거부", "이 세션 동안 허용"] {
+        assert!(!buttons.contains(&name.to_owned()), "{buttons:?}");
+    }
+    assert!(!ui.texts().iter().any(|text| text.contains('\u{202e}')));
+    ui.click("button", "답 1: push 보내기");
+    assert_eq!(ui.sent(), reply(Some("push 보내기")));
+    ui.click("button", "질문 넘기기");
+    assert_eq!(ui.sent(), reply(None));
+    ui.write("둘 다 말고");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), reply(Some("둘 다 말고")));
+    assert_eq!(ui.window.state.draft(), "");
+
+    // A real approval covers it: a press where a choice was answers nothing.
+    let mut choices = ui.window.elements().into_iter();
+    let choice =
+        choices.find(|element| element.accessible_name.as_deref() == Some("답 1: push 보내기"));
+    let [x, y, width, height] = choice.ok_or("no choice").unwrap().rect;
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    ui.asks(&push);
+    assert!(ui.is_asking());
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    ui.window.pointer_move(x, y);
+    ui.window.pointer_down(x, y);
+    ui.window.pointer_up(x, y);
+    ui.settle();
+    let replied = ui
+        .sent()
+        .into_iter()
+        .any(|command| matches!(command, Command::Reply { .. }));
+    assert!(!replied);
+
+    // What was being written when it came is a message, not an answer.
+    let mut ui = running();
+    ui.click("textbox", "메시지");
+    ui.write("쓰던 글");
+    ui.events([asked()]);
+    ui.click("button", "답 1: push 보내기");
+    assert_eq!(ui.sent(), reply(Some("push 보내기")));
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    ui.click("textbox", "메시지");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("쓰던 글".into())]);
+}
+
+#[test]
+fn cp12_gui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("textbox", "메시지");
+    ui.write("! git status ");
+    assert!(ui.shows("샌드박스 안에서 바로 실행합니다"));
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Shell("git status".into())]);
+    assert_eq!(ui.window.state.draft(), "");
+    ui.events([Event::Shell("git status".into())]);
+    ui.write("!ls");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("앞의 명령이 아직 실행 중입니다"));
+    ui.events([Event::ShellDone {
+        output: "working tree clean".into(),
+        failed: false,
+        cancelled: false,
+    }]);
+    // Open without a click: the user asked for it.
+    assert!(ui.shows("working tree clean"));
+}
+
+/// One black pixel.
+const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
+        \x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\
+        \xb4\x00\x00\x00\x00IEND\xae\x42\x60\x82";
+
+/// A folder of its own with a picture of one black pixel and a text.
+#[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
+fn to_attach(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("piecrust-gui-{}-{name}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("shot.png"), PIXEL).unwrap();
+    std::fs::write(folder.join("note.txt"), "a note").unwrap();
+    std::fs::write(folder.join("server.pem"), "a key").unwrap();
+    std::fs::create_dir(folder.join("work")).unwrap();
+    folder
+}
+
+/// Attached to a session whose workspace is there, beside the files of [`to_attach`].
+fn beside(folder: &std::path::Path) -> Ui {
+    let mut ui = Ui::new(USUAL);
+    let work = folder.join("work").display().to_string();
+    ui.update(attached(9, &work, Session::default()));
+    drop(ui.sent());
+    ui
+}
+
+#[expect(clippy::disallowed_methods, reason = "what the test prepared")]
+fn remove(folder: PathBuf) {
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn drops(ui: &mut Ui, files: &[PathBuf]) {
+    ui.window.drop_files(files.to_vec(), Some((600.0, 300.0)));
+    ui.settle();
+}
+
+fn attached_names(command: &Command) -> Vec<&str> {
+    match command {
+        Command::Attach { files, .. } => files.iter().map(|file| file.name.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
+    let folder = to_attach("sent");
+    let mut ui = beside(&folder);
+    ui.click("button", "파일 첨부");
+    assert!(ui.window.file_dialog().is_some());
+    drops(&mut ui, &[folder.join("shot.png"), folder.join("note.txt")]);
+    assert!(
+        ui.shows("shot.png · 67 B") && ui.shows("note.txt · 6 B"),
+        "{:?}",
+        ui.texts()
+    );
+    ui.click("button", "첨부 빼기: note.txt");
+    assert!(!ui.shows("note.txt"));
+    ui.write("이거 봐");
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Attach { text, steers: false, .. }] if text == "이거 봐")
+    );
+    assert_eq!(attached_names(&sent[0]), ["shot.png"]);
+    assert!(!ui.shows("shot.png · 67 B"));
+
+    // The message names the file without the way to it.
+    let prompt = format!("이거 봐{ATTACHED_MARK}\n- /s/ro/attached/0/shot.png");
+    ui.events([Event::UserMessage(prompt)]);
+    assert!(
+        ui.shows("shot.png") && !ui.shows("/s/ro"),
+        "{:?}",
+        ui.texts()
+    );
+
+    // What the session does not take is in the input again, with its files.
+    drops(&mut ui, &[folder.join("note.txt")]);
+    ui.press(Key::Enter);
+    drop(ui.sent());
+    assert!(!ui.shows("note.txt · 6 B"));
+    ui.update(Update::Returned(String::new()));
+    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    remove(folder);
+}
+
+#[test]
+fn cp06_gui_secret_is_sent_without_a_second_yes() {
+    let folder = to_attach("secret");
+    let mut ui = beside(&folder);
+    drops(&mut ui, &[folder.join("server.pem")]);
+    assert!(ui.shows("비밀로 보입니다"));
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    ui.click("button", "비밀로 보이지만 보내기: server.pem");
+    assert!(!ui.shows("비밀로 보입니다"));
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert_eq!(attached_names(&sent[0]), ["server.pem"]);
+    remove(folder);
+}
+
+#[test]
+fn cp12_gui_pasted_image_or_file_is_lost() {
+    let folder = to_attach("pasted");
+    let png = PIXEL.to_vec();
+    let mut ui = Ui::new(USUAL);
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let paste = |ui: &mut Ui| ui.chord(Key::Text("v".into()), COMMAND);
+    let image = ClipboardImage::from_png(png).unwrap();
+    clipboard.set_content(ClipboardContent::default().with_image(image));
+    paste(&mut ui);
+    assert!(ui.shows("붙여넣은 그림.png · 67 B"), "{:?}", ui.texts());
+    clipboard.set_text("붙인 글");
+    paste(&mut ui);
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Attach { text, .. }] if text == "붙인 글"),
+        "{sent:?}"
+    );
+    remove(folder);
+}
+
+#[test]
+fn cp10_gui_broken_or_huge_picture_is_decoded() {
+    let pictures = Pictures::new(std::sync::Arc::new(|| {}));
+    let header = |side: u32| {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        png.extend_from_slice(&side.to_be_bytes());
+        png.extend_from_slice(&side.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89]);
+        std::sync::Arc::<[u8]>::from(png)
+    };
+    // Claims far more than it is.
+    assert!(pictures.of(&header(100_000)).is_none());
+    assert!(pictures.of(&header(8_000)).is_none());
+    assert!(
+        pictures
+            .of(&std::sync::Arc::from(&b"not an image"[..]))
+            .is_none()
+    );
+    // Ends after its header: no picture comes of it.
+    if let Some(cut) = pictures.of(&header(1)) {
+        assert!(cut.wait().is_err());
+    }
+}
+
+/// An interlaced file is decoded whole, so eight small ones took 1.9 GB.
+#[test]
+fn cp10_gui_small_picture_takes_huge_memory_to_decode() {
+    let pictures = Pictures::new(std::sync::Arc::new(|| {}));
+    // 5000 x 5000 in a few bytes, with no pixels behind the header.
+    let cut = |interlaced, checksum: u32| {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        png.extend_from_slice(&[0, 0, 0x13, 0x88, 0, 0, 0x13, 0x88, 8, 6, 0, 0, interlaced]);
+        png.extend_from_slice(&checksum.to_be_bytes());
+        png.extend_from_slice(
+            b"\x00\x00\x00\x08IDAT\x78\x9c\x03\x00\x00\x00\x00\x01\x48\x06\x89\xd2",
+        );
+        png.extend_from_slice(b"\x00\x00\x00\x00IEND\xae\x42\x60\x82");
+        std::sync::Arc::<[u8]>::from(png)
+    };
+    let why = |png| {
+        let picture = pictures.of(&png).expect("small enough by its header");
+        picture.wait().expect_err("there are no pixels").to_string()
+    };
+    let whole = why(cut(1, 0x2a9f_b75d));
+    assert!(whole.contains("budget"), "decoded whole: {whole}");
+    // Not interlaced, it is read row by row, and so is as welcome as any screenshot.
+    let rows = why(cut(0, 0x5d98_87cb));
+    assert!(!rows.contains("budget"), "refused: {rows}");
+}
+
+/// What was picked for one workspace was judged by it.
+#[test]
+fn cp07_gui_attached_file_goes_to_another_workspace() {
+    let folder = to_attach("moved");
+    let work = folder.join("work").display().to_string();
+    let other = folder.join("other").display().to_string();
+    let hint = "워크스페이스가 바뀌어 첨부를 뺐습니다: note.txt";
+    let mut ui = beside(&folder);
+    drops(&mut ui, &[folder.join("note.txt")]);
+    ui.write("이거 봐");
+    // The same folder again, as after a link that was made anew, and after a session of another
+    // build, which shows none.
+    ui.update(attached(9, &work, Session::default()));
+    ui.update(Update::OtherBuild);
+    ui.update(attached(9, &work, Session::default()));
+    assert!(
+        ui.shows("note.txt · 6 B") && !ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    ui.update(attached(8, &other, Session::default()));
+    assert!(
+        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    drop(ui.sent());
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("이거 봐".into())]);
+
+    // Nothing was there to judge by what was picked before the first session.
+    let mut ui = Ui::begin(USUAL, false, Some(Open::Existing(id(9))));
+    drops(&mut ui, &[folder.join("note.txt")]);
+    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    ui.update(attached(9, &work, Session::default()));
+    assert!(
+        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    remove(folder);
 }

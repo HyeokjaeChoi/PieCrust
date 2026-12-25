@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question};
+use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question, Spending};
 use piecrust_testkit::{FakeGitHub, Fate};
 use secrecy::ExposeSecret;
 use serde_json::Value;
@@ -94,6 +95,7 @@ impl World {
             packs: directory.join("packs"),
             questions: ask,
             browser,
+            spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
             outside: fake.into(),
         };
         let proxy = Proxy::start(config).await.unwrap();
@@ -619,10 +621,7 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
         ("/inside", to("/there")),
         (
             "/back",
-            html(
-                "<p id=many></p><p>kept</p><script>many.textContent = 'pages: ' + history.length;
-                 setTimeout(() => history.back(), 50)</script>",
-            ),
+            html("<p>kept</p><script>setTimeout(() => history.back(), 50)</script>"),
         ),
         ("/there", html("<p>there</p>")),
         (
@@ -639,9 +638,10 @@ async fn cp24_page_takes_the_tab_where_it_cannot_get() {
         ),
     ];
     let mut world = World::raw("leaves", "domains = ['github.com']", pages).await;
+    // The first one. Our own check was in another tab.
+    world.show("/back").await;
+    world.until("address: about:blank\n").await;
     for (path, wanted) in [
-        // The first one. Before it there was only our own check.
-        ("/back", "text \"pages: 1\"\n"),
         (
             "/host",
             "https://not-open.example/?secret (the host is not in the policy's domains)",
@@ -792,34 +792,49 @@ async fn cp24_question_about_a_host_outlives_whoever_asked_for_it() {
     assert!(question.is_gone());
 }
 
-fn walk(at: &Path) -> Vec<PathBuf> {
-    let mut all = vec![];
-    if at.exists() {
-        all.push(at.to_path_buf());
+/// The processes that bear the name of this directory.
+fn processes(directory: &Path) -> usize {
+    #[expect(clippy::disallowed_methods, reason = "looks for what is left")]
+    let list = Command::new("/bin/ps")
+        .args(["-Aww", "-o", "command="])
+        .output();
+    let list = String::from_utf8_lossy(&list.unwrap().stdout).into_owned();
+    let of_this = |line: &&str| line.contains(directory.to_str().unwrap());
+    list.lines().filter(of_this).count()
+}
+
+/// Chrome's own seldom do this, for a moment after it has ended.
+#[test]
+fn cp24_process_of_the_browser_writes_after_its_end() {
+    let place = place("helpers");
+    let program = place.join("program");
+    let helper = "while :; do mkdir -p \"$HOME/data/late\"; done";
+    let program_text = format!("#!/bin/sh\n({helper}) 3<&- 4>&- 5>&- &\nread -r _ <&3\n");
+    fs::write(&program, program_text).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let profile = beside(&place.join("session"));
+    let seat = Seat::new(&place.join("session"));
+    let pipes = seat.start(&program, &[]).unwrap();
+    let until = Instant::now() + PATIENCE;
+    while !profile.join("data/late").exists() {
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
     }
-    for entry in fs::read_dir(at).into_iter().flatten().flatten() {
-        all.extend(walk(&entry.path()));
-    }
-    all
+    drop(pipes);
+    let cleared = seat.clear();
+    assert_eq!(processes(&profile), 0);
+    cleared.unwrap();
+    assert!(!profile.exists());
 }
 
 #[tokio::test]
 async fn cp24_chrome_outlives_its_session() {
     let mut world = World::new("outlives", "", &[("/", "here"), ("/hangs", HANGS)]).await;
     let profile = beside(&world.directory.join("session"));
-    let processes = || {
-        #[expect(clippy::disallowed_methods, reason = "looks for what is left")]
-        let list = Command::new("/bin/ps")
-            .args(["-Aww", "-o", "command="])
-            .output();
-        let list = String::from_utf8_lossy(&list.unwrap().stdout).into_owned();
-        let of_this = |line: &&str| line.contains(profile.to_str().unwrap());
-        list.lines().filter(of_this).count()
-    };
     // By itself it has gone in less than a second, and it is killed after three.
     for (path, over, most) in [("/", false, 3), ("/hangs", true, 10)] {
         world.show(path).await;
-        assert!(processes() > 0);
+        assert!(processes(&profile) > 0);
         let mode = fs::metadata(&profile).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
         let begun = Instant::now();
@@ -830,8 +845,11 @@ async fn cp24_chrome_outlives_its_session() {
         }
         let took = begun.elapsed();
         assert!(took < Duration::from_secs(most), "{path}: {took:?}");
-        let there: Vec<_> = walk(&profile);
-        assert_eq!((processes(), there), (0, vec![]), "{path}");
+        assert_eq!(
+            (processes(&profile), profile.exists()),
+            (0, false),
+            "{path}"
+        );
     }
     // The session is over, and nothing starts any more.
     let late = world.open("localhost:5173/").await;

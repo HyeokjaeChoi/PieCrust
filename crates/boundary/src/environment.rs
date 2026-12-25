@@ -2,12 +2,14 @@
 //! is asked, and no program runs for it.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use piecrust_core::Text;
 use piecrust_policy::Policy;
 use piecrust_protocol::Environment;
 use piecrust_proxy::Models;
+
+use crate::mcp::Mcp;
 
 #[derive(Debug, Clone)]
 pub struct Surroundings {
@@ -17,13 +19,13 @@ pub struct Surroundings {
     pub(crate) policy: Arc<Mutex<Policy>>,
     pub(crate) programs: Vec<(Text, Text)>,
     pub(crate) models: Models,
+    pub(crate) mcp: Mcp,
 }
 
 impl Surroundings {
     /// As it is now. Call it off the runtime: it waits for whoever decides by the policy.
     pub fn environment(&self) -> Result<Environment, String> {
-        let policy = self.policy.lock();
-        let policy = policy.map_err(|_| "정책을 잃었습니다. 세션을 다시 여세요".to_owned())?;
+        let policy = self.policy()?;
         let write = policy.write_paths();
         let only_read = policy.read_paths().difference(write);
         Ok(Environment {
@@ -41,7 +43,32 @@ impl Surroundings {
                 .collect(),
             programs: self.programs.clone(),
             models: shown(self.models.seen()),
+            instead: shown(self.models.instead()),
         })
+    }
+}
+
+impl Surroundings {
+    fn policy(&self) -> Result<MutexGuard<'_, Policy>, String> {
+        let policy = self.policy.lock();
+        policy.map_err(|_| "정책을 잃었습니다. 세션을 다시 여세요".to_owned())
+    }
+
+    /// What the sandbox may write. The paths of an [`Environment`] are for a person: drawn, one can
+    /// be another path or none.
+    #[cfg(unix)]
+    pub(crate) fn writable(&self) -> Result<Vec<PathBuf>, String> {
+        let policy = self.policy()?;
+        let paths = policy.write_paths().iter();
+        let paths = paths.map(|path| path.to_string().into());
+        Ok(std::iter::once(self.workspace.clone())
+            .chain(paths)
+            .collect())
+    }
+
+    /// The MCP servers. Call it off the runtime: it looks into the workspace.
+    pub fn mcp(&self) -> piecrust_protocol::mcp::Mcp {
+        self.mcp.shown(&self.workspace)
     }
 }
 

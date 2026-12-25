@@ -1,5 +1,6 @@
 //! The conversation: what was said and done, what is going on, and the input.
 
+mod aim;
 mod call;
 mod find;
 mod harness;

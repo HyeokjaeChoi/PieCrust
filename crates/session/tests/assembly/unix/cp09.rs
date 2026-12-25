@@ -1,12 +1,17 @@
 //! CP-09 for a whole session: a harness that breaks the protocol does not hold it.
 
 use std::fs::{self, File};
+use std::future::{Future, poll_fn};
 use std::path::Path;
+use std::pin::pin;
 use std::process::Command;
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
+use tokio::sync::watch;
 
 use super::cp08::harness;
 use super::fixture::{NO_GIT, Place, Root, Tried, check, on_runtime, outside, said, same};
@@ -89,6 +94,50 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
     })
 }
 
+/// How many records the session has taken in.
+fn records(session: &Session) -> u64 {
+    let transcript = session.transcript();
+    transcript.forgotten() + transcript.iter().count() as u64
+}
+
+/// Looks at the session on the thread that answers, at the moment of the answer. The thread of
+/// the test may wake much later on a busy machine, and the loop goes on meanwhile.
+struct AtAnswer {
+    session: watch::Receiver<Session>,
+    seen: OnceLock<u64>,
+    test: Waker,
+}
+
+impl Wake for AtAnswer {
+    fn wake(self: Arc<Self>) {
+        let _first = self.seen.set(records(&self.session.borrow()));
+        self.test.wake_by_ref();
+    }
+}
+
+/// The records that the session takes in while `command` waits for its answer.
+async fn records_before(session: &watch::Receiver<Session>, command: impl Future) -> u64 {
+    let mut command = pin!(command);
+    let mut sent = None;
+    poll_fn(|context| {
+        // Held over the first poll, which sends the command: the loop cannot show another record
+        // meanwhile, so none is counted that came before it.
+        let held = sent.is_none().then(|| session.borrow());
+        let (before, answer) = sent.get_or_insert_with(|| {
+            let answer = Arc::new(AtAnswer {
+                session: session.clone(),
+                seen: OnceLock::new(),
+                test: context.waker().clone(),
+            });
+            (held.as_deref().map_or(0, records), answer)
+        });
+        let waker = Waker::from(Arc::clone(answer));
+        let done = command.as_mut().poll(&mut Context::from_waker(&waker));
+        done.map(|_| answer.seen.get().map_or(0, |seen| seen - *before))
+    })
+    .await
+}
+
 /// Commands and records take turns, so an end waits for the record in work and one more at most.
 pub(crate) fn cp09_flood_of_large_records_goes_before_a_command() -> Tried {
     let root = Root::new()?;
@@ -111,17 +160,11 @@ pub(crate) fn cp09_flood_of_large_records_goes_before_a_command() -> Tried {
         open.submit("go on").await?;
         let mut session = open.handle.session();
         session.wait_for(flooded).await.map_err(said)?;
-        let shown = || {
-            let session = session.borrow();
-            let transcript = session.transcript();
-            transcript.forgotten() + transcript.iter().count() as u64
-        };
         let mut most = 0;
         for _ in 0..25 {
-            let before = shown();
             // Taken or not: pi does not read, and the loop answers either way.
-            let _taken = open.handle.submit("and on".to_owned()).await;
-            most = most.max(shown() - before);
+            let waits = records_before(&session, open.handle.submit("and on".to_owned()));
+            most = most.max(waits.await);
         }
         // The record in work, and one that came in while the command was on its way.
         check(most <= 2, "what goes before a command", most)?;

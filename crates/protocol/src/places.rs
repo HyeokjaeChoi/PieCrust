@@ -66,6 +66,9 @@ impl fmt::Display for SessionId {
     }
 }
 
+/// The name of the policy file in [`Places::policy`].
+pub const POLICY_FILE: &str = "policy.toml";
+
 /// PieCrust's own directories. No sandbox may reach into either:
 ///
 /// - `~/Library/Application Support/PieCrust`, on Linux `~/.local/share/piecrust`: what stays.
@@ -125,6 +128,12 @@ impl Places {
     /// A directory for each session, named by its id.
     pub fn sessions(&self) -> PathBuf {
         self.kept.join("sessions")
+    }
+
+    /// What the list shows of a session, the path of its workspace among it. The session process
+    /// writes it, and a UI reads that one path.
+    pub fn about(&self, id: &SessionId) -> PathBuf {
+        self.sessions().join(id.as_str()).join("about.json")
     }
 
     /// Locked by the session process for as long as it lives. The socket and the token mean

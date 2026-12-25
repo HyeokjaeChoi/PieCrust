@@ -26,7 +26,7 @@ use super::ui::{Home, UI_PROCESS, words};
 pub(crate) const SESSION_PROCESS: &str = "be-the-session-process";
 
 /// From `<fcntl.h>`.
-const O_NONBLOCK: i32 = if cfg!(target_os = "linux") {
+pub(crate) const O_NONBLOCK: i32 = if cfg!(target_os = "linux") {
     0o4000
 } else {
     0x4

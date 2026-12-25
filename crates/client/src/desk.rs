@@ -54,7 +54,7 @@ type Sent = Result<(), &'static str>;
 impl Desk {
     pub fn new(mut dial: Dial, open: Option<Open>) -> Self {
         let folder = match &open {
-            Some(Open::New(folder)) => Some(folder.clone()),
+            Some(Open::New(folder) | Open::Last(folder)) => Some(folder.clone()),
             _ => here(),
         };
         Self {
@@ -108,12 +108,12 @@ impl Desk {
     /// Call it with each update, before the UI uses it.
     pub fn take(&mut self, update: &Update) {
         match update {
-            Update::Attached { id, workspace, .. } => {
+            Update::Attached { id, folder, .. } => {
                 // The link attaches by itself again when the UI was slow.
                 if self.id.as_ref() != Some(id) {
                     self.new = matches!(self.opening, Some(Open::New(_)));
                 }
-                self.folder = Some(workspace.as_str().into());
+                self.folder = Some(folder.clone());
                 self.id = Some(id.clone());
                 self.again = Some(Open::Existing(id.clone()));
                 self.arrived(State::Attached);
@@ -139,6 +139,7 @@ impl Desk {
             | Update::Found(..)
             | Update::Servers(_)
             | Update::Kept(..)
+            | Update::Diagnosis(_)
             | Update::Sessions(_) => {}
         }
     }
@@ -156,6 +157,8 @@ impl Desk {
     pub fn send(&mut self, command: Command) -> Sent {
         match (self.state, &command) {
             (State::Lost, _) => return Err("연결이 끊겼습니다. 다시 연결하면 보낼 수 있습니다"),
+            // It is about this machine, and is needed most when no session comes.
+            (_, Command::Diagnose(_)) => {}
             (State::Opening, _) => return Err("아직 세션에 연결하는 중입니다"),
             (_, Command::Open(_) | Command::Restart) if self.opening.is_some() => {
                 return Err("세션을 여는 중입니다");
@@ -219,6 +222,14 @@ impl Desk {
             self.dial(None);
         }
         self.send(Command::ListSessions)
+    }
+
+    /// Asks what would stop a session, over a new link if there is none.
+    pub fn diagnose(&mut self, folder: &str) -> Sent {
+        if self.state == State::Lost {
+            self.dial(None);
+        }
+        self.send(Command::Diagnose(folder.to_owned()))
     }
 
     pub fn open(&mut self, open: Open) -> Sent {
@@ -294,6 +305,7 @@ mod tests {
         Update::Attached {
             id: id.into(),
             workspace: Text::new("/work"),
+            folder: "/work".into(),
             session: Box::new(Session::default()),
         }
     }

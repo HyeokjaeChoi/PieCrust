@@ -5,7 +5,9 @@ use piecrust_client::{Hit, Kept, KeptAnswer, SessionId};
 use piecrust_testkit::fixtures::{call, message, prompt};
 
 use super::*;
-use crate::shared::kit::ElementInfo;
+use crate::shared::kit::{
+    DialogAnswer, ElementInfo, FileDialogKind, FileDialogOptions, SaveFileChoice,
+};
 
 fn of(n: u64) -> SessionId {
     id(n).parse().unwrap()
@@ -136,7 +138,10 @@ fn cp12_gui_name_is_given_to_another_session_or_is_not_shown() {
     ui.press(Key::Down);
     ui.press(Key::Down);
     ui.press(Key::Right);
-    assert_eq!(ui.names("menuitem"), ["이름 바꾸기…", "세션 지우기…"]);
+    assert_eq!(
+        ui.names("menuitem"),
+        ["이름 바꾸기…", "내보내기…", "세션 지우기…"]
+    );
     ui.press(Key::Enter);
     // What it is called now is there and is replaced.
     ui.write("새 이름");
@@ -206,7 +211,7 @@ fn here(ui: &Ui) -> Option<String> {
     assert!(y >= 48.0 && y + height <= ui.size.1 - 90.0, "{mark:#?}");
     let (path, _) = mark.path.rsplit_once('#')?;
     let around = elements.iter().find(|element| element.path == path)?;
-    around.text.clone()
+    Some(around.text.as_ref()?.replace('\u{2060}', ""))
 }
 
 #[test]
@@ -304,4 +309,70 @@ fn cp12_gui_search_without_a_hit_has_no_way_back() {
     ui.press(Key::Escape);
     assert!(!ui.shows("맞는 세션이 없습니다") && ui.shows("질문 4"));
     assert_eq!(ui.sent(), []);
+}
+
+/// Plays the dialog of the system: says what it was asked for, and chooses this path or closes it.
+fn dialog(ui: &mut Ui, chosen: Option<&str>) -> (FileDialogKind, FileDialogOptions) {
+    let core = ui.window.core_mut();
+    let (dialog, kind, _, options) = core.take_file_dialog().expect("a dialog");
+    let path = chosen.map(std::path::PathBuf::from);
+    let answer = match kind {
+        FileDialogKind::Save => DialogAnswer::Saved(path.map(|path| SaveFileChoice {
+            path,
+            filter_index: None,
+        })),
+        _ => DialogAnswer::Single(path),
+    };
+    core.answer_file_dialog(dialog, Ok(answer));
+    ui.settle();
+    (kind, options)
+}
+
+#[test]
+fn cp04_gui_export_is_written_where_the_user_did_not_say() {
+    let mut ui = listed(WIDE);
+    let ask = |ui: &mut Ui| {
+        ui.click("button", "질문 3 메뉴");
+        ui.click("menuitem", "내보내기…");
+        assert_eq!(ui.sent(), []);
+    };
+    ask(&mut ui);
+    let (kind, options) = dialog(&mut ui, None);
+    assert_eq!(kind, FileDialogKind::Save);
+    assert_eq!(options.file_name.as_deref(), Some("질문 3.md"));
+    let message = options.message.unwrap_or_default();
+    assert!(message.contains("비밀"), "{message}");
+    assert_eq!(ui.sent(), []);
+
+    ask(&mut ui);
+    dialog(&mut ui, Some("/Users/a/x.md"));
+    let kept = Kept::Export {
+        id: of(3),
+        file: "/Users/a/x.md".into(),
+    };
+    assert_eq!(ui.sent(), [Command::Kept(kept.clone())]);
+    let saved = KeptAnswer::Exported(Text::new("/Users/a/x.md"));
+    ui.update(Update::Kept(kept, saved));
+    assert!(ui.shows("저장했습니다") && ui.shows("/Users/a/x.md"));
+}
+
+#[test]
+fn cp12_gui_conversation_of_another_tool_is_imported_and_opened() {
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.choose("대화 가져오기…");
+        let (kind, _) = dialog(&mut ui, Some("/Users/a/rollout.jsonl"));
+        assert_eq!(kind, FileDialogKind::Open);
+        let kept = Kept::Import {
+            workspace: "~/work".into(),
+            file: "/Users/a/rollout.jsonl".into(),
+        };
+        assert_eq!(ui.sent(), [Command::Kept(kept.clone())]);
+        ui.update(Update::Kept(kept.clone(), KeptAnswer::Imported(of(7))));
+        let open = Command::Open(Open::Existing(id(7)));
+        assert!(ui.sent().contains(&open));
+        let refused = KeptAnswer::Refused(Text::new("대화를 찾지 못했습니다"));
+        ui.update(Update::Kept(kept, refused));
+        assert!(ui.shows("대화를 찾지 못했습니다"));
+    }
 }

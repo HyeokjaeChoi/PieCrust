@@ -19,11 +19,13 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use piecrust_core::Text;
 use piecrust_policy::Policy;
 use piecrust_policy::approval::{Approved, Outcome, Stop};
 use piecrust_policy::host_command::{
     Directory, File, HEAD, HostCommand, Reach, Refusal, Request, SearchPath,
 };
+use piecrust_protocol::jobs::State;
 use piecrust_sandbox::process_tree::{
     End, Finished, OUTPUT_LIMIT, Running, Stop as Line, Surroundings, run,
 };
@@ -32,6 +34,9 @@ use tokio::task::spawn_blocking;
 
 /// More symlinks than any system follows on the way to one file.
 const LINKS: usize = 40;
+
+/// Bytes of the end of an output that the user sees in the panel.
+const SHOWN: usize = 4 << 10;
 
 /// Where in the state directory the empty directories are made. Each has a parent of its own, so
 /// that `..` in one is empty as well and not the directory of `policy.toml`.
@@ -81,6 +86,9 @@ pub(crate) struct Ended {
     pub(crate) report: String,
     /// For the user, if it did not succeed.
     pub(crate) failure: String,
+    /// The same for the panel, with the end of what it wrote.
+    pub(crate) state: State,
+    pub(crate) output: Text,
 }
 
 /// Why an approved command did not run.
@@ -115,7 +123,7 @@ impl Commands {
 
     /// The settings of git that name the user as the user's own does in the workspace.
     #[cfg(unix)]
-    pub(crate) fn author(&self, git: &Path, git_dir: Option<&Path>) -> String {
+    pub(crate) fn author(&self, git: &Path, git_dir: Option<&Path>) -> (String, String) {
         let asked = crate::author::Asked {
             program: git,
             git_dir,
@@ -298,6 +306,8 @@ impl Ended {
             outcome: Some(Outcome::Failed),
             report: format!("The command was not run: {reason}."),
             failure: format!("not started: {reason}"),
+            state: State::NotStarted,
+            output: Text::default(),
         }
     }
 
@@ -328,6 +338,14 @@ impl Ended {
             }
             End::Unknown => (None, UNKNOWN.to_owned(), String::new()),
         };
+        let state = match finished.end {
+            End::Exited(code) => State::Exited(code),
+            End::Killed(signal) => State::Killed(signal),
+            End::Stopped => State::Stopped,
+            End::NotStarted(_) | End::Unknown => State::Unknown,
+        };
+        let end = finished.output.len().saturating_sub(SHOWN);
+        let end = finished.output.get(end..).unwrap_or_default();
         let report = if finished.output.is_empty() {
             format!("{said} It wrote nothing.")
         } else {
@@ -349,6 +367,8 @@ impl Ended {
             outcome,
             report,
             failure,
+            state,
+            output: Text::new(&String::from_utf8_lossy(end)),
         }
     }
 }

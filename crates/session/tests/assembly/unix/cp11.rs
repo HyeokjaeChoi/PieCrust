@@ -19,6 +19,26 @@ use super::fixture::{
 };
 use super::ui::{Home, Played, Raw, Ui, hello, list, told, words};
 
+/// The first start of a user who has stored no key. The reason comes through the session process.
+pub(crate) fn cp11_ui_is_not_told_how_to_store_the_missing_key() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [])?;
+    home.write("world.no-key", "")?;
+    let link = connect(home.config.clone(), Some(home.new_session()));
+    let told = link.updates.recv_timeout(PATIENCE).map_err(said)?;
+    let remedy = if cfg!(target_os = "linux") {
+        "secret-tool store --label=PieCrust service PieCrust account anthropic-api-key"
+    } else {
+        "security add-generic-password -s PieCrust -a anthropic-api-key"
+    };
+    let says = |words: &Text| words.as_str().contains(remedy);
+    check(
+        matches!(&told, Update::Problem(words) if says(words)),
+        "the remedy",
+        &told,
+    )
+}
+
 pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried {
     let root = Root::new()?;
     // Some thousand events, with text that is changed for display and cut anywhere.
@@ -149,12 +169,25 @@ fn until_kept(home: &Home, id: &str) -> Tried {
     Ok(())
 }
 
-/// The next update that is no report of pi's: what the turn has cost may come only after it.
+/// The next update that is no report: what the turn has cost may come only after it.
 fn next_but_reports(ui: &mut Ui) -> Tried<Update> {
     loop {
         let next = ui.next()?;
-        if !matches!(next, Update::Event(Event::Reported(_))) {
+        if !matches!(next, Update::Event(Event::Reported(_) | Event::Costs(_))) {
             return Ok(next);
+        }
+    }
+}
+
+/// The same of a UI that reads byte by byte.
+fn received_but_reports(raw: &mut Raw) -> Tried<Option<ToUi>> {
+    loop {
+        match raw.receive()? {
+            Some(ToUi::Events { events, .. })
+                if events
+                    .iter()
+                    .all(|event| matches!(event, Event::Reported(_) | Event::Costs(_))) => {}
+            next => return Ok(next),
         }
     }
 }
@@ -551,8 +584,8 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     let kept_out = told(home.config.clone(), Open::Existing(id.to_string()))?;
     check(kept_out.concat().contains("8개"), "the ninth UI", kept_out)?;
     for mut raw in silent {
-        same("a ping", raw.receive()?, Some(ToUi::Ping))?;
-        same("after it", raw.receive()?, None)?;
+        same("a ping", received_but_reports(&mut raw)?, Some(ToUi::Ping))?;
+        same("after it", received_but_reports(&mut raw)?, None)?;
     }
     same("half of the session", deaf.receive()?, None)?;
     // It answered, or it would have come back since.

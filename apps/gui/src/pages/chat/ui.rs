@@ -1,19 +1,23 @@
 use std::rc::Rc;
 
+use piecrust_client::attach::{listed, written};
+use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{OPENING, State};
-use piecrust_core::{Item, ItemId, Progress, Text, Tool, ToolState, Turn};
+use piecrust_client::{Command, OPENING, State};
+use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
+use super::aim;
 use super::call::about;
 use super::find::{self, Part, To, marks};
 use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Color, El, FindBar, GrowthSpec, Icon, Key, KeyEvent,
-    Kit, LiveRegion, Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx,
-    arrives, boxed, button, col, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
-    paragraph, path, prose, row, swapping, tag, unfolding, waits_for_another,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
+    FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Placement,
+    PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
+    col, copies_words, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
+    paragraph, path, prose, row, swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -59,6 +63,7 @@ pub(crate) fn view<S: 'static>(
         .key("chat")
         .role("main")
         .label("대화")
+        .on_drop_files(move |state: &mut S, paths, _| (port.get_mut)(state).attach_paths(paths))
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -195,7 +200,7 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
 
 fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
     let of_row = Row { k: k.clone(), port };
-    let rows = col()
+    let rows = copies_words(col())
         .w_full()
         .selection_group(true)
         .caret_browsing(true)
@@ -341,7 +346,22 @@ impl<S: 'static> Row<S> {
 
     fn prompt(&self, chat: &Chat, id: ItemId, text: &Text) -> El {
         let k = &*self.k;
-        let whole = text.as_str();
+        // The files that came with it are shown by their names, after what was written.
+        let pictures = chat.pictures_of(text.as_str());
+        let files = listed(text.as_str()).enumerate().map(|(at, path)| {
+            let picture = pictures.get(at).and_then(Option::as_ref);
+            let sign = picture.and_then(thumbnail);
+            let sign = sign.unwrap_or_else(|| mark(&glyphs::FILE, k.c.icon_muted));
+            let name = path.rsplit('/').next().unwrap_or(path);
+            row()
+                .gap(S2)
+                .center_y()
+                .max_w_full()
+                .child(sign)
+                .child(label(name, theme::SMALL, k.c.text_muted))
+        });
+        let files: Vec<El> = files.collect();
+        let whole = written(text.as_str());
         let long = whole.len() > LONG_PROMPT;
         let open = chat.unfolded.contains_key(&id);
         let shown = if long && !open {
@@ -368,12 +388,11 @@ impl<S: 'static> Row<S> {
                 .py(S2)
                 .radius(theme::PROMPT_ROUND)
                 .fill(k.c.layer_01)
-                .child(self.marked(
-                    chat,
-                    id,
-                    Part::Text,
-                    paragraph(shown, theme::BODY, k.c.text_base),
-                ))
+                .children((!shown.is_empty()).then(|| {
+                    let words = paragraph(shown, theme::BODY, k.c.text_base);
+                    self.marked(chat, id, Part::Text, words)
+                }))
+                .children(files)
                 .children(button)
                 .children(shortened(k, text)),
         )
@@ -558,31 +577,34 @@ fn first_line(text: &Text) -> &str {
 }
 
 fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Vec<El>) -> El {
-    let submit = move |state: &mut S, tx: &mut Tx| {
-        let seat = (port.get)(state).seat;
-        let instead = match seat.state {
-            _ if seat.opening => None,
-            State::Lost => Some(Request::Again),
-            State::OtherBuild => Some(Request::Restart),
-            _ => None,
-        };
-        // What was typed stays until there is a session to read it.
-        if let Some(request) = instead {
-            (port.ask)(state, request, tx);
-        } else if let Some(request) = (port.get_mut)(state).submit() {
-            (port.ask)(state, request, tx);
-        }
-    };
-    let active = commands(chat, k, port, layers);
+    let submit = move |state: &mut S, tx: &mut Tx| send(state, port, false, tx);
+    let active = commands(chat, k, port, layers).or_else(|| files(chat, k, port, layers));
     let get_mut = port.get_mut;
     let nothing = chat.draft.text.trim().is_empty();
+    let goes_on = matches!(chat.session.turn(), Turn::Waiting | Turn::Running);
     let button = if chat.is_busy() && nothing {
         swapping(&STOP, "작업 중단", false, k).on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::Stop, tx);
         })
     } else {
-        swapping(&ARROW_UP, "보내기", nothing, k).on_press(submit)
+        let name = if chat.answers().is_some() {
+            "답 보내기"
+        } else if goes_on {
+            "이 작업 뒤에 이어서 보내기"
+        } else {
+            "보내기"
+        };
+        swapping(&ARROW_UP, name, nothing, k).on_press(submit)
     };
+    // Beside it while a run goes on: what is written can also reach the agent now.
+    let steer = (goes_on && !nothing).then(|| {
+        icon_button(k, &CORNER_DOWN_RIGHT, "지금 방향 바꾸기")
+            .on_press(move |state: &mut S, tx: &mut Tx| send(state, port, true, tx))
+            .build(k)
+    });
+    let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
+        .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
+        .build(k);
     let input = TextArea::new(&chat.draft)
         .label("메시지")
         .placeholder(match (chat.seat.state, chat.session.turn()) {
@@ -590,7 +612,10 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
             (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
             (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
-            (_, Turn::Waiting | Turn::Running) => "지금 보내면 이 작업이 끝난 뒤에 이어집니다",
+            _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
+            (_, Turn::Waiting | Turn::Running) => {
+                "Enter는 이 작업 뒤에 이어서, ⌘Enter는 지금 방향 바꾸기"
+            }
             (_, Turn::Stopping) => "멈추는 중입니다",
             (_, Turn::Ended) => "끝난 세션입니다",
             (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
@@ -604,7 +629,25 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
         .active_descendant(active)
         // The input would only give up the keyboard.
         .on_key_preview(move |state: &mut S, key: &KeyEvent, tx: &mut Tx| {
+            // Words that have just come have not been read: no Enter sends them or takes a
+            // command from them. Shift+Enter breaks the line; with ⌘ it sends.
+            let breaks = key.mods.shift && !key.mods.cmd;
+            if key.key == Key::Enter && !breaks && (port.get)(state).holds_enter() {
+                return true;
+            }
             if menu_key(state, port, key, tx) {
+                return true;
+            }
+            // The field would paste the words only, and an image or a file not at all.
+            if matches!(&key.key, Key::Text(letter) if letter == "v") && key.mods.cmd {
+                tx.read_clipboard(move |state: &mut S, content, _| {
+                    (port.get_mut)(state).pasted(content);
+                });
+                return true;
+            }
+            // Without a run it sends, as Enter does.
+            if key.key == Key::Enter && key.mods.cmd && !(port.get)(state).draft.is_composing() {
+                send(state, port, true, tx);
                 return true;
             }
             let chat = (port.get)(state);
@@ -615,12 +658,20 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             if chat.draft.is_composing() {
                 return chat.is_busy();
             }
+            // A recording goes first, and the run goes on.
+            if (port.get_mut)(state).drop_dictation() {
+                return true;
+            }
             (port.ask)(state, Request::Stop, tx);
             true
         })
         .trailing(
-            button
-                .build(k)
+            row()
+                .gap(S1)
+                .children(microphone(chat, k, port))
+                .child(attach)
+                .children(steer)
+                .child(button.build(k))
                 .my(-theme::BUTTON_REACH)
                 .mr(-theme::BUTTON_REACH),
         )
@@ -635,9 +686,224 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
     measured(
         col()
             .children(above(chat, k, port))
+            .children(aim::line(&chat.session, k))
+            .children(asked(chat, k, port))
+            .children(attached(chat, k, port))
+            .children(dictation(chat, k, port))
+            .children(chat.writes_shell().then(|| shell_note(k)))
             .child(input)
             .child(status(chat, k, port, layers)),
     )
+}
+
+fn microphone<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let voice = chat.voice.as_ref()?;
+    let name = match (voice.is_recording(), voice.is_conversing()) {
+        (false, false) => "받아쓰기",
+        (true, false) => "받아쓰기 끝내기",
+        (false, true) => "말하기",
+        (true, true) => "말 끝내고 보내기",
+    };
+    let button = icon_button(k, &MIC, name).on_press(move |state: &mut S, tx: &mut Tx| {
+        (port.get_mut)(state).dictate();
+        focus(tx);
+    });
+    Some(button.build(k))
+}
+
+/// What voice input is doing, or why it could not.
+fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let voice = chat.voice.as_ref()?;
+    let words = voice.status()?;
+    let act = |name, does: fn(&mut Chat)| {
+        let press = move |state: &mut S, tx: &mut Tx| {
+            does((port.get_mut)(state));
+            focus(tx);
+        };
+        button(name, k).on_press(press).build(k)
+    };
+    let get = voice
+        .offers_install()
+        .then(|| act("받기", Chat::get_voice_model));
+    let close = (!voice.is_live()).then(|| act("닫기", Chat::close_voice_note));
+    // The seconds of a recording are not read out one by one.
+    let said = if voice.is_live() {
+        LiveRegion::Off
+    } else {
+        LiveRegion::Polite
+    };
+    let words = col()
+        .role("status")
+        .live_region(said)
+        .grow(1.0)
+        .min_w(0.0)
+        .child(paragraph(&words, theme::SMALL, k.c.text_muted));
+    let row = row()
+        .key("dictation")
+        .w_full()
+        .gap(S2)
+        .px(S4)
+        .pb(S1)
+        .center_y()
+        .child(words)
+        .children(get)
+        .children(close);
+    Some(row)
+}
+
+/// Said while a command is written, because it does not go to the model first.
+fn shell_note(k: &Kit) -> El {
+    let words = "샌드박스 안에서 바로 실행합니다. 계획만 하는 중에도 됩니다. \
+        결과는 다음 메시지와 함께 모델이 봅니다";
+    paragraph(words, theme::SMALL, k.c.text_muted)
+        .key("shell note")
+        .px(S4)
+        .pb(S1)
+}
+
+/// The dialog of the system for files.
+fn choose<S: 'static>(port: Port<S, Chat>, tx: &mut Tx) {
+    tx.open_files(
+        FileDialogOptions::default(),
+        move |state: &mut S, chosen, tx| {
+            let chat = (port.get_mut)(state);
+            match chosen {
+                Ok(Some(paths)) => chat.attach_paths(&paths),
+                Ok(None) => {}
+                Err(_) => chat.say("파일 선택 창을 열 수 없습니다. 파일을 끌어다 놓으세요"),
+            }
+            focus(tx);
+        },
+    );
+}
+
+/// The question of the model. It is nothing like an approval: no colour of one, no sheet over the
+/// window, and its first words say where it comes from.
+fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let asked = chat.session.question()?;
+    let reply = |answer: Option<String>| {
+        let id = asked.id.clone();
+        move |state: &mut S, tx: &mut Tx| {
+            let (id, answer) = (id.clone(), answer.clone());
+            (port.ask)(state, Request::Send(Command::Reply { id, answer }), tx);
+            focus(tx);
+        }
+    };
+    let pass = icon_button(k, &glyphs::CLOSE, "질문 넘기기").on_press(reply(None));
+    let title = "에이전트의 질문 · 샌드박스 안에서 온 내용";
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .child(tag(title, theme::SMALL, k.c.text_muted))
+        .child(el().grow(1.0))
+        .child(pass.build(k));
+    let choices = asked.choices.iter().enumerate().map(|(at, choice)| {
+        let number = format!("{}", at + 1);
+        // Not a line of the side column: a long choice wraps, so that all of it is read.
+        row()
+            .role("button")
+            .label(format!("답 {number}: {}", choice.as_str()))
+            .focusable(true)
+            .press_on_return()
+            .w_full()
+            .px(S2)
+            .py(S2)
+            .gap(S3)
+            .radius(k.radius.md)
+            .hover(k.c.hover)
+            .child(tag(number, theme::UI, k.c.text_muted))
+            .child(paragraph(choice.as_str(), theme::UI, k.c.text_base).grow(1.0))
+            .on_press(reply(Some(choice.as_str().to_owned())))
+    });
+    let card = col()
+        .key(format!("asked {}", asked.id))
+        .role("group")
+        .label("에이전트의 질문")
+        .w_full()
+        .mb(S2)
+        .px(S4)
+        .pb(S2)
+        .radius(theme::INPUT_ROUND)
+        .border(theme::HAIR, k.c.border_strong)
+        .child(head)
+        .child(
+            col()
+                .key("asked words")
+                .w_full()
+                .max_h(theme::ASKED)
+                .scroll(ScrollSpec::default())
+                .child(paragraph(asked.text.as_str(), theme::UI, k.c.text_base))
+                .children(choices),
+        );
+    Some(card)
+}
+
+/// The files that go with the next message, above the input.
+fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let files = chat.tray.files();
+    let chips = files.iter().enumerate().map(|(at, file)| {
+        let name = Text::new(&file.name);
+        let picture = chat.pictures.get(at).and_then(Option::as_ref);
+        let sign = picture.and_then(thumbnail);
+        let sign = sign.unwrap_or_else(|| mark(&glyphs::FILE, k.c.icon_muted));
+        let remove = icon_button(k, &glyphs::CLOSE, &format!("첨부 빼기: {}", name.as_str()))
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                (port.get_mut)(state).detach(at);
+                focus(tx);
+            });
+        // A secret goes only after one more yes.
+        let allow = file.secret.then(|| {
+            let allow = format!("비밀로 보이지만 보내기: {}", name.as_str());
+            icon_button(k, &glyphs::CHECK, &allow)
+                .on_press(move |state: &mut S, tx: &mut Tx| {
+                    (port.get_mut)(state).allow(at);
+                    focus(tx);
+                })
+                .build(k)
+        });
+        let warning = file
+            .secret
+            .then(|| tag("비밀로 보입니다", theme::SMALL, k.c.warning.fg));
+        let label = Text::new(&file.label());
+        row()
+            .key(format!("attached {at} {}", name.as_str()))
+            .role("group")
+            .label(label.as_str().to_owned())
+            .max_w_full()
+            .gap(S2)
+            .center_y()
+            .pl(S2)
+            .radius(theme::THUMBNAIL_ROUND)
+            .border(theme::HAIR, k.c.border_muted)
+            .child(sign)
+            .child(tag(label.as_str(), theme::SMALL, k.c.text_base))
+            .children(warning)
+            .children(allow)
+            .child(remove.build(k))
+    });
+    let chips: Vec<El> = chips.collect();
+    (!chips.is_empty()).then(|| row().w_full().flex_wrap().gap(S2).pb(S2).children(chips))
+}
+
+fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {
+    // Enter ends a recording. What was said is read before it is sent.
+    if (port.get_mut)(state).stop_dictating() {
+        return;
+    }
+    let seat = (port.get)(state).seat;
+    let instead = match seat.state {
+        _ if seat.opening => None,
+        State::Lost => Some(Request::Again),
+        State::OtherBuild => Some(Request::Restart),
+        _ => None,
+    };
+    // What was typed stays until there is a session to read it.
+    if let Some(request) = instead {
+        (port.ask)(state, request, tx);
+    } else if let Some(request) = (port.get_mut)(state).submit(steers) {
+        (port.ask)(state, request, tx);
+    }
 }
 
 /// The menu of the commands above the input, which keeps the keyboard. Returns the key of the row
@@ -659,8 +925,9 @@ fn commands<S: 'static>(
             }
         }
         Offer::Prompt(command) => {
-            PopupItem::new(at.to_string(), format!("/{}", command.name.as_str()))
-                .description(format!("pi의 명령. {}", first_line(&command.about)))
+            PopupItem::new(at.to_string(), format!("/{}", command.name.as_str())).description(
+                format!("{}. {}", command.origin.label(), first_line(&command.about)),
+            )
         }
     });
     let get_mut = port.get_mut;
@@ -684,6 +951,77 @@ fn commands<S: 'static>(
     Some(format!("{COMMANDS}-option-{picked}"))
 }
 
+/// The files behind an `@`, in the same place as the commands.
+fn files<S: 'static>(
+    chat: &Chat,
+    k: &Kit,
+    port: Port<S, Chat>,
+    layers: &mut Vec<El>,
+) -> Option<String> {
+    const NAMES: &str = "names";
+    let found = chat.naming.open()?;
+    let items = found.iter().enumerate().map(|(at, named)| {
+        let mark = named.mark.map(Mark::words);
+        let shown = named.path.shown();
+        // What is read aloud is the whole of it, and what is seen its end.
+        PopupItem::new(at.to_string(), shown.as_str())
+            .label_with(path(shown.as_str(), theme::UI, k.c.text_base))
+            .trailing(tag(mark.unwrap_or(""), theme::SMALL, k.c.text_muted))
+    });
+    let note = chat.naming.note().map(str::to_owned);
+    let (empty, note) = if found.is_empty() {
+        (note, None)
+    } else {
+        (None, note)
+    };
+    let words = [note.as_deref(), Some(Files::SOURCE.label())];
+    let foot = words.into_iter().flatten().map(|words| {
+        let words = paragraph(words, theme::SMALL, k.c.text_muted);
+        words.selectable(false)
+    });
+    let get_mut = port.get_mut;
+    PopupList::new(NAMES, PROMPT)
+        .placement(Placement::TopStart)
+        .width(theme::COMMANDS.0)
+        .max_height(theme::COMMANDS.1)
+        .label("파일")
+        .items(items)
+        .empty_message(empty.unwrap_or_default())
+        .footer(col().w_full().px(S3).py(S2).children(foot))
+        .active((!found.is_empty()).then(|| chat.naming.picked()))
+        .on_active(move |state: &mut S, at| get_mut(state).naming.pick(at))
+        .on_choose(move |state: &mut S, at, _: &mut Tx| {
+            if let Ok(at) = at.parse() {
+                get_mut(state).name(at);
+            }
+        })
+        .non_blocking_dismiss(true)
+        .exclude_anchor_press(true)
+        .on_close(move |state: &mut S| get_mut(state).naming.close())
+        .build(k, layers);
+    (!found.is_empty()).then(|| format!("{NAMES}-option-{}", chat.naming.picked()))
+}
+
+/// The same keys for the files as for the commands.
+fn naming_key(chat: &mut Chat, key: &KeyEvent) -> bool {
+    // This may come before the frame that would follow what was typed.
+    chat.follow_naming();
+    if chat.naming.open().is_none() {
+        return false;
+    }
+    let picked = chat.naming.picked();
+    match key.key {
+        Key::Up => chat.naming.pick(picked.saturating_sub(1)),
+        Key::Down => chat.naming.pick(picked + 1),
+        _ if chat.draft.is_composing() => return false,
+        Key::Escape => chat.naming.close(),
+        // Whoever is faster than the list does not mean to send half of a name.
+        Key::Enter if !key.mods.shift => return chat.name(picked) || chat.naming.waits(),
+        _ => return false,
+    }
+    true
+}
+
 /// Returns whether there was something to take.
 fn take<S: 'static>(state: &mut S, port: Port<S, Chat>, at: usize, tx: &mut Tx) -> bool {
     match (port.get_mut)(state).take(at) {
@@ -694,11 +1032,11 @@ fn take<S: 'static>(state: &mut S, port: Port<S, Chat>, at: usize, tx: &mut Tx) 
     true
 }
 
-/// While the menu of the commands is open, some keys of the input are for it.
+/// While a menu above the input is open, some keys of the input are for it.
 fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) -> bool {
     let chat = (port.get_mut)(state);
     let Some((offers, picked)) = chat.open_menu() else {
-        return false;
+        return naming_key(chat, key);
     };
     let last = offers.len() - 1;
     match key.key {
@@ -746,7 +1084,9 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             return Some(notice(k, title, told.unwrap_or(next), Some(button)));
         }
         (State::Choosing, _) => {
-            let next = told.unwrap_or("목록에서 세션을 고르거나 새 세션을 시작하세요.");
+            let next = told.unwrap_or(
+                "목록에서 세션을 고르거나, 새 세션을 시작하면서 작업할 폴더를 고르세요.",
+            );
             let button = ask("새 세션 시작", || Request::New);
             return Some(notice(k, "열린 세션이 없습니다", next, Some(button)));
         }
@@ -768,26 +1108,55 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         let next = "이어서 하면 에이전트가 이 대화에서 다시 시작합니다.";
         return Some(notice(k, "끝난 세션입니다", next, again("이어서 하기")));
     }
-    let mut waiting = chat.waiting();
-    let next = first_line(waiting.next()?).to_owned();
-    let more = match waiting.count() {
-        0 => String::new(),
-        more => format!("외 {more}개"),
-    };
-    Some(
+    queued(chat, k, port)
+}
+
+/// The messages that wait in the queue of the harness, and the way to take them back.
+fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    /// Named one by one. The rest are counted.
+    const SHOWN: usize = 3;
+    let waiting: Vec<_> = chat.session.queue().waiting().collect();
+    let more = waiting.len().saturating_sub(SHOWN);
+    let title = (!waiting.is_empty()).then(|| format!("대기 중 {}개", waiting.len()))?;
+    let back = icon_button(k, &UNDO, "대기 중인 메시지를 입력란으로 되돌리기").on_press(
+        move |state: &mut S, tx: &mut Tx| {
+            (port.ask)(state, Request::Send(Command::Unqueue), tx);
+            focus(tx);
+        },
+    );
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .child(tag(title, theme::SMALL, k.c.text_muted))
+        .child(el().grow(1.0))
+        .child(back.build(k));
+    let rows = waiting.iter().take(SHOWN).map(|message| {
+        let how = if message.steers {
+            "방향 바꾸기"
+        } else {
+            "이어서"
+        };
+        let words = Text::new(&message.text);
         row()
-            .key("next")
-            .role("note")
-            .label("다음 차례")
             .w_full()
             .gap(S2)
-            .px(S4)
-            .pb(S1)
             .center_y()
-            .child(tag("다음 차례", theme::SMALL, k.c.text_muted))
-            .child(label(next, theme::SMALL, k.c.text_base))
-            .child(tag(more, theme::SMALL, k.c.text_muted)),
-    )
+            .child(tag(how, theme::SMALL, k.c.text_muted))
+            .child(label(first_line(&words), theme::SMALL, k.c.text_base))
+    });
+    let more = (more > 0).then(|| tag(format!("외 {more}개"), theme::SMALL, k.c.text_muted));
+    let list = col()
+        .key("queue")
+        .role("note")
+        .label("대기 중")
+        .w_full()
+        .px(S4)
+        .pb(S1)
+        .child(head)
+        .children(rows)
+        .children(more);
+    Some(list)
 }
 
 /// Said by PieCrust, and what to do about it.
@@ -860,12 +1229,21 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
     } else {
         ""
     };
-    let place = path(place, theme::SMALL, k.c.text_muted);
+    let narrow = chat.row > 0.0 && chat.row < theme::ROOMY;
+    // The name of the folder stays when the rest of the path has no room.
+    let cut = place.rfind('/').map_or(0, |at| at + 1);
+    let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
+    let parent = if narrow { "" } else { parent };
+    let place = row()
+        .child(path(parent, theme::SMALL, k.c.text_muted))
+        .child(tag(folder(name), theme::SMALL, k.c.text_muted));
+    let get_mut = port.get_mut;
     row()
         .w_full()
         .h(theme::STATUS_ROW)
         .px(S4)
         .center_y()
+        .on_layout(move |state: &mut S, [_, _, width, _]| get_mut(state).row = width)
         .child(
             row()
                 .role("status")
@@ -874,8 +1252,19 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
                 .min_w(0.0)
                 .child(label(words, theme::SMALL, color)),
         )
-        // It has only what the others leave.
-        .child(place.w(0.0).grow(1.0).min_w(S2))
-        .children((inside && chat.note.is_none()).then(|| harness::buttons(chat, k, port, layers)))
+        // It has only what the others leave, but never less than the name of the folder.
+        .child(place.w(0.0).grow(1.0))
+        .children(
+            (inside && chat.note.is_none())
+                .then(|| harness::buttons(chat, narrow, k, port, layers)),
+        )
         .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted)))
+}
+
+/// A folder whose name would push everything else out of the row is shortened.
+fn folder(name: &str) -> String {
+    match name.char_indices().nth(theme::FOLDER) {
+        Some((at, _)) => format!("{}…", name.get(..at).unwrap_or_default()),
+        None => name.to_owned(),
+    }
 }

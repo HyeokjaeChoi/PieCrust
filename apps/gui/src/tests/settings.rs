@@ -1,0 +1,274 @@
+//! Settings, the shortcuts that the user changed, notifications, the status line and the
+//! diagnosis.
+
+use piecrust_client::Notice;
+use piecrust_client::approval::Event as Decision;
+use piecrust_core::status::{Effort, Model, Report};
+use piecrust_testkit::replay::{Home, checks};
+
+use super::pages::{contrast, faint, ground};
+use super::*;
+
+impl Ui {
+    /// A window of this user, attached to a session.
+    fn of(home: &Home) -> Self {
+        let open = Some(Open::Existing(id(9)));
+        let mut ui = Self::kept(USUAL, false, open, Some(home.settings("gui")));
+        ui.update(attached(9, "~/work", Session::default()));
+        drop(ui.sent());
+        ui
+    }
+
+    /// A run from its prompt to its end.
+    fn run_one(&mut self) {
+        self.events([
+            Event::Submit("secret words".into()),
+            Event::PromptAnswered(PromptAnswer::Started),
+            Event::RunSettled,
+        ]);
+    }
+
+    fn told(&self) -> Vec<String> {
+        std::mem::take(&mut self.outside.borrow_mut())
+    }
+
+    fn focus(&mut self, in_front: bool) {
+        self.window.window_focus(in_front);
+        self.settle();
+    }
+
+    /// The ground of the whole window.
+    fn is_dark(&self) -> bool {
+        let fill = self.window.elements().swap_remove(0).fill;
+        fill.r + fill.g + fill.b < 1.5
+    }
+}
+
+#[test]
+fn cp12_gui_notification_comes_while_in_front_or_says_more_than_what_waits() {
+    let mut ui = Ui::new(USUAL);
+    let session = id(9);
+    let told = |notice: Notice| format!("{session} {}", notice.words());
+    let (question, _) = fixtures::questions()[0].clone();
+    ui.run_one();
+    ui.update(Update::Approval(Decision::Asked(question.clone())));
+    ui.update(Update::Approval(Decision::Over));
+    assert_eq!(ui.told(), [""; 0]);
+    ui.focus(false);
+    ui.run_one();
+    assert_eq!(ui.told(), [told(Notice::Done)]);
+    drop(ui.sent());
+    ui.update(Update::Approval(Decision::Asked(question.clone())));
+    assert_eq!(ui.told(), [told(Notice::Approval)]);
+    // A notification answers nothing, and a question that is gone waits for nobody.
+    assert_eq!(ui.sent(), []);
+    ui.update(Update::Approval(Decision::Over));
+    assert_eq!(ui.told(), [""; 0]);
+    let asked = Event::Asked {
+        id: "1".into(),
+        question: "secret words".into(),
+        choices: Vec::new(),
+    };
+    ui.events([
+        Event::Submit("secret words".into()),
+        Event::PromptAnswered(PromptAnswer::Started),
+        Event::RunStarted,
+        asked,
+    ]);
+    assert_eq!(ui.told(), [told(Notice::Question)]);
+    // Back in front, and then switched off.
+    ui.focus(true);
+    ui.events([Event::RunSettled]);
+    ui.run_one();
+    assert_eq!(ui.told(), [""; 0]);
+    ui.choose("설정");
+    ui.click("switch", "창이 앞에 없을 때 알림");
+    ui.focus(false);
+    ui.run_one();
+    ui.update(Update::Approval(Decision::Asked(question)));
+    assert_eq!(ui.told(), [""; 0]);
+}
+
+#[test]
+fn cp12_gui_click_on_a_notification_does_not_bring_its_session_to_the_front() {
+    let mut ui = Ui::new(USUAL);
+    (ui.clicks)(id(9));
+    ui.settle();
+    assert_eq!(ui.told(), ["front"]);
+    // It is there already.
+    assert_eq!(ui.sent(), []);
+    (ui.clicks)(id(3));
+    ui.settle();
+    assert_eq!(ui.told(), ["front"]);
+    assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(3)))]);
+}
+
+#[test]
+fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
+    let home = Home::default();
+    let mut ui = Ui::of(&home);
+    let shifted = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    ui.choose("설정");
+    ui.click("button", "바뀐 내용 바꾸기");
+    // Copy stays copy.
+    ui.chord(Key::Command('c'), COMMAND);
+    assert!(ui.shows("다른 일에 쓰는 키라서 바꿀 수 없습니다"));
+    ui.click("button", "바뀐 내용 바꾸기");
+    ui.chord(Key::Command('f'), COMMAND);
+    assert!(ui.shows("이미 '대화에서 찾기'에 쓰는 키입니다"));
+    // Esc ends the wait and leaves the card.
+    ui.click("button", "바뀐 내용 바꾸기");
+    ui.press(Key::Escape);
+    assert!(ui.shows("상태 줄") && !ui.shows("새 키를 누르세요"));
+    ui.click("button", "바뀐 내용 바꾸기");
+    ui.chord(Key::Command('e'), COMMAND);
+    assert!(ui.shows("바뀐 내용 원래대로"));
+    // The system keeps M only without Shift, so the key of the notes can be given back.
+    ui.click("button", "기억 바꾸기");
+    ui.chord(Key::Command('u'), COMMAND);
+    ui.click("button", "기억 원래대로");
+    assert!(!ui.shows("기억 원래대로") && !ui.shows("다른 일에 쓰는 키라서"));
+    ui.press(Key::Escape);
+    drop(ui.sent());
+    // The old keys do nothing, the new ones open it.
+    ui.chord(Key::Command('d'), shifted);
+    assert_eq!(ui.sent(), []);
+    ui.chord(Key::Command('e'), COMMAND);
+    assert_eq!(ui.sent(), asked_for_the_diff());
+    // The next window of this user.
+    let mut next = Ui::of(&home);
+    next.chord(Key::Command('e'), COMMAND);
+    assert_eq!(next.sent(), asked_for_the_diff());
+    next.chord(Key::Command('e'), COMMAND);
+    next.chord(Key::Command(','), COMMAND);
+    next.click("button", "바뀐 내용 원래대로");
+    next.press(Key::Escape);
+    next.chord(Key::Command('d'), shifted);
+    assert!(!next.shows("바뀐 내용 원래대로"));
+    assert_eq!(home.settings("gui").read().keys.len(), 0);
+}
+
+#[test]
+fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
+    let home = Home::default();
+    let mut ui = Ui::of(&home);
+    ui.events(fixtures::status());
+    ui.events([Event::Costs(fixtures::costs())]);
+    let buttons = ui.names("button");
+    assert!(buttons.iter().any(|name| name == "토큰, 컨텍스트 24%"));
+    assert!(!buttons.iter().any(|name| name.contains("$1.23")));
+    assert!(!ui.is_dark());
+    ui.choose("설정");
+    ui.click("radio", "다크");
+    assert!(ui.is_dark());
+    ui.click("switch", "비용");
+    ui.click("switch", "모델");
+    ui.click("switch", "컨텍스트");
+    ui.press(Key::Escape);
+    let buttons = ui.names("button");
+    let has = |start: &str| buttons.iter().any(|name| name.starts_with(start));
+    assert!(has("비용, 약 $1.23") && !has("토큰, "), "{buttons:#?}");
+    assert!(!has("모델, "), "{buttons:#?}");
+    assert!(has("추론 강도, "), "{buttons:#?}");
+    // The rest of the costs is one click away, and nothing that is written is lost.
+    ui.write("아직");
+    ui.click("button", "비용, 약 $1.23");
+    assert!(ui.shows("한도 $5.00, 남은 금액 $3.35") && ui.shows("아직"));
+    ui.press(Key::Escape);
+    ui.click("textbox", "메시지");
+    ui.chord(Key::Command('a'), COMMAND);
+    // Its command still opens the menu of the models.
+    ui.write("/모델");
+    ui.press(Key::Enter);
+    let offered = ui.names("menuitemradio");
+    assert!(
+        offered.iter().any(|name| name == "Claude Opus 5.5"),
+        "{offered:?}"
+    );
+    // Twice the price is no matter of taste.
+    ui.press(Key::Escape);
+    ui.events([Event::Reported(Report::Uses {
+        model: Some(Model {
+            id: Text::new("claude-opus-5-5"),
+            name: Text::new("Claude Opus 5.5"),
+        }),
+        effort: Effort::Medium,
+    })]);
+    let fast = "모델, Claude Opus 5.5 · 빠른 모드".to_owned();
+    assert!(ui.names("button").contains(&fast));
+    // The next window of this user, on a light system.
+    assert!(Ui::of(&home).is_dark());
+}
+
+/// WCAG 2.2, 1.4.3 and 1.4.11, on the two cards.
+#[test]
+fn cp12_gui_off_switch_or_words_of_a_card_cannot_be_told_from_their_ground() {
+    for dark in [false, true] {
+        let mut ui = Ui::with((1120.0, 1400.0), dark, Session::default());
+        ui.choose("설정");
+        assert_eq!(faint(&ui), [""; 0], "dark {dark}");
+        let mut elements = ui.window.elements().into_iter();
+        assert!(!elements.any(|element| element.text_cut), "words are cut");
+        // The cost is off at first.
+        let elements = ui.window.elements();
+        let off = elements
+            .iter()
+            .find(|element| element.path.ends_with("/비용/control"));
+        let off = off.unwrap();
+        let below = ground(&ui, off.path.strip_suffix("/control").unwrap());
+        let ratio = contrast(over(off.fill, below), below);
+        assert!(ratio >= 3.0, "dark {dark}: {ratio}");
+        ui.press(Key::Escape);
+        ui.choose("진단");
+        ui.update(Update::Diagnosis(checks()));
+        assert_eq!(faint(&ui), [""; 0], "dark {dark}");
+    }
+}
+
+#[test]
+fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
+    // Tall enough for all of the settings.
+    let mut ui = Ui::after((1120.0, 1400.0), []);
+    let asks = [Command::Diagnose("~/work".to_owned())];
+    ui.choose("진단");
+    assert_eq!(ui.sent(), asks);
+    assert!(ui.shows("확인하는 중입니다"));
+    ui.update(Update::Diagnosis(checks()));
+    assert!(ui.shows("[문제] LLM key"));
+    assert!(ui.shows("security add-generic-password"));
+    assert!(ui.shows("xcode-select --install"));
+    ui.click("button", "다시 확인");
+    assert_eq!(ui.sent(), asks);
+    // From the card of the settings too.
+    ui.press(Key::Escape);
+    ui.choose("설정");
+    ui.click("button", "진단 열기");
+    assert_eq!(ui.sent(), asks);
+}
+
+#[test]
+fn cp12_gui_keys_of_the_help_are_drawn_past_its_card() {
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.choose("도움말과 단축키");
+        let elements = ui.window.elements();
+        let card = elements.iter().find(|element| element.role == "dialog");
+        let [_, top, _, height] = card.unwrap().rect;
+        let last = elements.iter().find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace('\u{2060}', "")
+                .starts_with("작업 중에 창을 닫으면")
+        });
+        let [_, y, _, h] = last.unwrap().visible;
+        assert!(h <= 0.0 || y >= top && y + h <= top + height, "{size:?}");
+        // What is out of sight can be scrolled to.
+        assert!(
+            elements
+                .iter()
+                .any(|element| element.scroll_axes[1] && element.path.contains("shortcuts"))
+        );
+    }
+}

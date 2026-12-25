@@ -128,6 +128,7 @@ mod tests {
         let attached = Update::Attached {
             id: "1".to_owned(),
             workspace: Text::new("~/work"),
+            folder: "/work".into(),
             session: Box::new(Session::default()),
         };
         for gone in [attached, Update::Event(Event::HarnessExited)] {

@@ -1,0 +1,280 @@
+//! What the agent left running inside, its explorers, and the host commands that the user approved.
+//! What comes from places that are not trusted alike never shares a section.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use piecrust_client::could_not_listen;
+use piecrust_client::jobs::{
+    Commands, EXPLORERS_ARE, Explorers, Inside, Job, NOT_ALL, ONLY_NODE_SERVERS, STOPS_WITH_THE_RUN,
+};
+use piecrust_core::{Session, Source, Sourced, Text};
+
+use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
+use crate::shared::kit::{
+    El, Kit, STOP, ScrollSpec, Tx, boxed, col, icon_button, paragraph, row, tag,
+};
+use crate::shared::panel::{Top, panel};
+use crate::shared::{Port, Request};
+
+pub(crate) const NAME: &str = "작업";
+const BODY: &str = "jobs body";
+
+#[derive(Default)]
+pub(crate) struct Page {
+    /// The host commands. `None` until the first answer.
+    found: Option<Result<Commands, Text>>,
+    /// The second of the window's clock that is drawn, while something runs.
+    second: Option<u64>,
+}
+
+impl Page {
+    pub(crate) fn arrived(&mut self, found: Result<Commands, Text>) {
+        self.found = Some(found);
+    }
+
+    /// The jobs that run, inside and on the host, as far as the last answer knows.
+    pub(crate) fn running(&self, session: &Session) -> usize {
+        let inside = Inside::read(session).map_or(0, |inside| inside.running());
+        let inside = inside + Explorers::read(session).map_or(0, |explorers| explorers.running());
+        let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
+        inside + found.map_or(0, |found| found.now(session).running())
+    }
+
+    /// Lets the run times go on while the page is in sight and `runs`. Returns whether another
+    /// second is to be drawn.
+    pub(crate) fn tick(&mut self, now: f64, runs: bool, tx: &mut Tx) -> bool {
+        // A clock never runs for longer than this holds.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "not negative"
+        )]
+        let second = runs.then(|| now.max(0.0) as u64);
+        if let Some(second) = second {
+            #[expect(clippy::cast_precision_loss, reason = "seconds of one window")]
+            tx.wake_at((second + 1) as f64);
+        }
+        std::mem::replace(&mut self.second, second) != second
+    }
+}
+
+pub(crate) fn focus(tx: &mut Tx) {
+    tx.focus(BODY, true);
+}
+
+pub(crate) fn view<S: 'static>(
+    page: &Page,
+    session: &Session,
+    k: &Kit,
+    port: Port<S, Page>,
+    covers: Option<f32>,
+) -> El {
+    let top = Top {
+        name: NAME,
+        summary: String::new(),
+        // Each section says its own.
+        source: None,
+        covers,
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let body = col()
+        .key(BODY)
+        .role("group")
+        .label("작업의 내용")
+        .focusable(true)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(S4)
+        .py(S4)
+        .gap(S5)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .child(jobs_inside(Inside::read(session), now, k, port))
+        .child(explorers(Explorers::read(session), now, k, port))
+        .child(host_commands(page.found.as_ref(), session, now, k, port));
+    panel(top, k, port.ask, None).child(body)
+}
+
+fn section(title: &'static str, source: Source, k: &Kit) -> El {
+    let title_line = tag(title, theme::UI_STRONG, k.c.text_base)
+        .role("heading")
+        .level(2);
+    col()
+        .key(title)
+        .role("group")
+        .label(title)
+        .w_full()
+        .gap(S3)
+        .child(col().w_full().gap(S1).child(title_line).child(paragraph(
+            source.words(),
+            theme::SMALL,
+            k.c.text_muted,
+        )))
+}
+
+fn jobs_inside<S: 'static>(
+    inside: Result<Inside, &'static str>,
+    now: u64,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let small = |words: &str| paragraph(words, theme::SMALL, k.c.text_muted);
+    let content = match inside {
+        Err(why) => vec![paragraph(why, theme::UI, k.c.warning.fg)],
+        Ok(Inside(jobs)) if jobs.is_empty() => vec![note("안에서 돌린 작업이 없습니다")],
+        Ok(Inside(jobs)) => {
+            let each = |(id, job): &(u32, Job)| {
+                let id = *id;
+                let stop = job.runs().then(|| {
+                    let request = move || Request::StopJob(id);
+                    stop_button(job, "작업 멈추기", request, k, port)
+                });
+                // Why its server did not come up, in our words.
+                let hint = could_not_listen(job.output.as_str()).map(small);
+                shown(job, None, now, stop, k)
+                    .children(hint)
+                    .key(format!("inside {id}"))
+            };
+            jobs.iter().map(each).collect()
+        }
+    };
+    let ports = cfg!(target_os = "macos").then(|| small(ONLY_NODE_SERVERS));
+    section("안에서 돌린 작업", Inside::SOURCE, k)
+        .children(content)
+        .child(col().w_full().gap(S1).child(small(NOT_ALL)).children(ports))
+}
+
+fn explorers<S: 'static>(
+    found: Result<Explorers, &'static str>,
+    now: u64,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let mut content = vec![paragraph(EXPLORERS_ARE, theme::SMALL, k.c.text_muted)];
+    match found {
+        Err(why) => content.push(paragraph(why, theme::UI, k.c.warning.fg)),
+        Ok(found) => {
+            let limited = found.limited();
+            content.extend(limited.map(|why| paragraph(why, theme::UI, k.c.warning.fg)));
+            if found.each.is_empty() {
+                content.push(note("띄운 탐색자가 없습니다"));
+            }
+            content.extend(found.each.iter().map(|(id, one)| {
+                let id = *id;
+                let stop = one.job.runs().then(|| {
+                    let request = move || Request::StopExplorer(id);
+                    stop_button(&one.job, "탐색 멈추기", request, k, port)
+                });
+                shown(&one.job, Some(&one.model), now, stop, k).key(format!("explorer {id}"))
+            }));
+        }
+    }
+    section("탐색자", Explorers::SOURCE, k).children(content)
+}
+
+fn host_commands<S: 'static>(
+    found: Option<&Result<Commands, Text>>,
+    session: &Session,
+    now: u64,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let small = |words: String| paragraph(words, theme::SMALL, k.c.text_muted);
+    let content = match found {
+        None => vec![note("호스트 명령을 읽는 중입니다")],
+        Some(Err(why)) => vec![paragraph(why.as_str(), theme::UI, k.c.warning.fg)],
+        Some(Ok(found)) => {
+            let found = found.now(session);
+            let each = |(at, job): (usize, &Job)| {
+                let stop = job.runs().then(|| {
+                    let request = || Request::Stop;
+                    stop_button(job, "지금 작업 중단", request, k, port)
+                });
+                // A new one comes in above, so they are counted from the oldest.
+                shown(job, None, now, stop, k).key(format!("host {}", found.more + at))
+            };
+            let oldest_first = found.commands.iter().rev().enumerate();
+            let mut content: Vec<El> = oldest_first.map(each).collect();
+            content.reverse();
+            if content.is_empty() {
+                content.push(note("승인한 호스트 명령이 없습니다"));
+            }
+            if found.more > 0 {
+                content.push(small(format!("앞의 {}개는 보이지 않습니다", found.more)));
+            }
+            if found.running() > 0 {
+                content.push(small(STOPS_WITH_THE_RUN.to_owned()));
+            }
+            content
+        }
+    };
+    section("승인한 호스트 명령", Commands::SOURCE, k).children(content)
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
+}
+
+/// Its name says which command it is for, and its tooltip only what it does.
+fn stop_button<S: 'static>(
+    job: &Job,
+    does: &str,
+    request: impl Fn() -> Request + 'static,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let name = format!("{does}: {}", first_line(job.command.as_str()));
+    icon_button(k, &STOP, &name)
+        .help(does)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
+        .build(k)
+}
+
+/// The command, how it goes and the end of what it wrote. Of an explorer its task, and its model
+/// before how it goes.
+fn shown(job: &Job, model: Option<&Text>, now: u64, stop: Option<El>, k: &Kit) -> El {
+    let color = if job.failed() {
+        k.c.danger.fg
+    } else if job.runs() {
+        k.c.info.fg
+    } else {
+        k.c.text_muted
+    };
+    let command = paragraph(job.command.as_str(), theme::CODE, k.c.text_base).grow(1.0);
+    // The button is higher than a line, and reaches out of it so that all rows are spaced alike.
+    let reach = (theme::BUTTON - theme::CODE.line_height) / 2.0;
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .items_start()
+        .child(command)
+        .children(stop.map(|stop| stop.my(-reach)));
+    let output = job.output.as_str().trim_end();
+    let lines: Vec<&str> = output.lines().collect();
+    let end = lines.get(lines.len().saturating_sub(theme::JOB_LINES)..);
+    let end = end.unwrap_or_default().join("\n");
+    let output = (!end.is_empty()).then(|| {
+        let words = paragraph(end, theme::CODE, k.c.text_muted);
+        boxed(k, col().child(words)).mt(S1)
+    });
+    let stands = job.standing(now);
+    let stands = match model {
+        Some(model) => format!("{} · {stands}", model.as_str()),
+        None => stands,
+    };
+    col()
+        .role("group")
+        .label(first_line(job.command.as_str()))
+        .w_full()
+        .py(S1)
+        .gap(S1)
+        .child(head)
+        .child(paragraph(stands, theme::SMALL, color))
+        .children(output)
+}

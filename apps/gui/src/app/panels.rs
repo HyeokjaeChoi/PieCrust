@@ -8,10 +8,15 @@
 
 mod browser;
 mod changes;
+mod cost;
 mod environment;
 mod files;
 mod git;
+mod guidance;
+mod jobs;
+mod mcp;
 mod sessions;
+mod todo;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -22,6 +27,7 @@ use piecrust_client::{Found, LayoutFile};
 
 use super::App;
 use crate::pages::diff::Diff;
+use crate::pages::memory;
 use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
 
@@ -68,18 +74,35 @@ pub(super) static PANELS: &[Panel] = &[
     changes::PANEL,
     files::PANEL,
     git::PANEL,
+    jobs::PANEL,
+    todo::PANEL,
+    guidance::PANEL,
+    mcp::PANEL,
     browser::PANEL,
+    cost::PANEL,
     environment::PANEL,
 ];
+
+/// Runs with every turn of the window. Returns whether a run time on a panel moved.
+pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
+    let runs = jobs::counts(app);
+    let moved = app.tick_memory(now, tx);
+    app.beside.jobs.tick(now, runs, tx) || moved
+}
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
     pub(super) browser: browser::Page,
     changes: Diff,
+    cost: cost::Page,
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
+    guidance: guidance::Page,
+    jobs: jobs::Page,
+    memory: memory::Page,
+    mcp: mcp::Page,
 }
 
 impl Beside {
@@ -97,6 +120,11 @@ impl Beside {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
+            Found::Instructions(found) => self.guidance.0 = Some(found),
+            Found::Commands(found) => self.jobs.arrived(found),
+            Found::Review(found) => self.changes.reviewed(found),
+            Found::Memory(found) => self.memory.arrived(found),
+            Found::Mcp(found) => self.mcp.0 = Some(found),
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);
             }
@@ -214,15 +242,6 @@ impl Layout {
         self.panels.iter().find(|panel| panel.id == id)
     }
 
-    /// The panel with this shortcut.
-    pub(super) fn of_key(&self, letter: char, shift: bool) -> Option<&'static Panel> {
-        let mut letters = [0; 4];
-        let letter = &*letter.to_ascii_uppercase().encode_utf8(&mut letters);
-        self.panels
-            .iter()
-            .find(|panel| panel.key == (letter, shift))
-    }
-
     /// The panel that the one icon of the right side opens in a narrow window.
     pub(super) fn last(&self) -> &'static Panel {
         self.right.panel
@@ -230,6 +249,11 @@ impl Layout {
 
     pub(super) fn narrow(&self) -> bool {
         self.window.get() < TWO_COLUMNS
+    }
+
+    /// A page lies where the conversation would be drawn.
+    pub(super) fn hides_conversation(&self) -> bool {
+        self.narrow() && self.left().is_some() || self.covers()
     }
 
     /// The panel on the left, if it is open in a window like this one.
@@ -308,59 +332,30 @@ impl Layout {
     }
 }
 
-/// The icons that the plan of M5 asks for, to see that the frame holds them. Only the example
-/// `gui-replay` draws them, with the feature `tooling`. An agent that builds one of these panels
-/// moves its icon and its entry from here to the real ones.
+/// Every panel, with a count on some icons, for the pictures of the example `gui-replay`.
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
-    use super::{El, Icon, Panel, Side, Sign, changes, environment, files, git, sessions};
-    use crate::shared::kit::el;
-    use crate::shared::kit::planned::{BOOK, PLUG, TERMINAL};
+    use super::{
+        Panel, Sign, changes, cost, environment, files, git, guidance, jobs, mcp, sessions, todo,
+    };
 
-    const fn panel(
-        id: &'static str,
-        name: &'static str,
-        icon: &'static Icon,
-        key: &'static str,
-    ) -> Panel {
-        Panel {
-            id,
-            side: Side::Right,
-            name,
-            icon,
-            key: (key, true),
-            width: (240.0, 320.0, 640.0),
-            sign: None,
-            read: |_| {},
-            focus: |_| {},
-            view: |_, _, _| -> El { el() },
-        }
-    }
-
-    pub(crate) static PLANNED: [Panel; 8] = [
+    pub(crate) static PLANNED: [Panel; 10] = [
         sessions::PANEL,
-        files::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
             ..changes::PANEL
         },
-        environment::PANEL,
+        files::PANEL,
         git::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
-            ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
+            ..jobs::PANEL
         },
-        panel("memory", "메모리와 지침", &BOOK, "M"),
-        Panel {
-            sign: Some(|_| {
-                let lost = sign(None, "연결 끊김 1");
-                Some(Sign {
-                    urgent: true,
-                    ..lost
-                })
-            }),
-            ..panel("mcp", "MCP 연결", &PLUG, "K")
-        },
+        todo::PANEL,
+        guidance::PANEL,
+        mcp::PANEL,
+        cost::PANEL,
+        environment::PANEL,
     ];
 
     fn sign(count: Option<usize>, words: &str) -> Sign {

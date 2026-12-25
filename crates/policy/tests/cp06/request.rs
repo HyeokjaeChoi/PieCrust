@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream, check};
+use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream};
 
-use crate::{HEADERS, field, kind, refused, type_};
+use crate::{HEADERS, check, field, kind, refused, type_};
 
 const BODY: &[u8] = br#"{"model":"m","messages":[],"max_tokens":1,"stream":true}"#;
 
@@ -156,16 +156,17 @@ fn cp06_beta_pi_sends_is_refused() {
         "inline-tools-2026-09-15",
         "interleaved-thinking-2025-05-14",
         "mid-conversation-output-config-2026-07-01",
-        "server-side-fallback-2026-07-01",
         "thinking-binding-controls-2026-08-01",
     ] {
         assert_eq!(with_betas(&[beta.as_bytes()]), Ok(BTreeSet::from([beta])));
     }
+    // pi sends it, and it goes on only with the models that the user chose (CP-26).
+    let fallback: &[u8] = b"server-side-fallback-2026-07-01";
+    assert_eq!(with_betas(&[fallback]), Ok(BTreeSet::new()));
     // As pi sends them for claude-fable-5-2: one line, commas, no spaces.
     let all = BTreeSet::from([
         "inline-tools-2026-09-15",
         "mid-conversation-output-config-2026-07-01",
-        "server-side-fallback-2026-07-01",
         "thinking-binding-controls-2026-08-01",
     ]);
     assert_eq!(

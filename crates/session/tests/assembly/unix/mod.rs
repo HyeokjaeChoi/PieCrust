@@ -1,4 +1,5 @@
 mod approvals;
+mod attach;
 mod bring_out;
 mod changes;
 mod cp04;
@@ -12,15 +13,26 @@ mod cp15;
 mod cp16;
 mod cp24;
 mod cp25;
+mod cp26;
+mod doctor;
+mod explore;
 mod files;
 mod fixture;
 mod git;
 mod git_panel;
+mod guidance;
 mod host_command;
+mod jobs;
 mod kept;
+mod mcp;
+mod memory;
 mod program;
 mod push;
+mod question;
+mod review;
 mod served;
+mod shell;
+mod skills;
 mod ui;
 
 use std::io::{self, Write};
@@ -37,6 +49,14 @@ macro_rules! tests {
 }
 
 tests! {
+    attach:
+        cp04_attached_file_can_be_changed_or_does_not_reach_the_model
+        cp12_images_pile_up_until_the_model_takes_no_request
+        cp12_images_that_the_model_never_got_fill_its_budget
+        cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name;
+    doctor:
+        cp06_doctor_says_more_of_the_key_than_whether_it_is_there
+        cp12_doctor_finds_nothing_where_a_session_cannot_start;
     approvals:
         cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
         cp01_yes_to_one_session_sends_the_push_of_another
@@ -50,9 +70,11 @@ tests! {
         cp04_commit_on_another_branch_or_on_none_is_lost
         cp04_branch_that_the_user_moved_is_moved_back
         cp04_commit_that_the_user_threw_away_comes_back_with_the_next
+        cp04_commit_that_the_user_threw_away_comes_back_when_the_session_goes_back_or_dies
         cp04_uncommitted_work_of_the_user_is_lost
         cp04_work_that_the_session_put_aside_is_lost
         cp04_commit_takes_over_a_file_that_the_sandbox_closes
+        cp04_stash_or_dead_session_takes_over_a_file_that_the_sandbox_closes
         cp04_file_in_place_of_a_folder_takes_a_closed_file_away
         cp04_tree_with_a_name_that_git_refuses_is_brought_out
         cp04_commit_of_the_user_at_the_same_moment_is_taken_back
@@ -60,11 +82,16 @@ tests! {
         cp04_git_too_old_for_bringing_commits_out_is_used
         cp04_name_of_a_branch_speaks_for_piecrust
         cp04_submodule_link_is_brought_out
+        cp04_submodule_link_that_was_there_keeps_commits_back_or_git_makes_one
         cp04_bringing_commits_out_runs_code_on_the_host
+        cp04_bringing_commits_out_follows_a_git_directory_that_leads_elsewhere
+        cp04_bringing_commits_out_hangs_on_what_the_session_left
+        cp04_bringing_commits_out_takes_what_git_cannot_read
         cp04_users_settings_that_name_a_program_run_it_while_commits_come_out
         cp04_garbage_collection_on_the_host_breaks_the_session
         cp04_commits_go_to_a_repository_that_took_the_place_of_the_users
         cp04_commits_are_lost_when_the_session_process_dies
+        cp04_commits_are_lost_when_the_session_process_dies_on_the_way_in
         cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told
         cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start
         cp04_session_whose_files_go_late_is_taken_for_one_with_commits
@@ -74,10 +101,16 @@ tests! {
         cp04_diff_shows_what_the_sandbox_closes
         cp09_diff_without_an_end_holds_up_the_session
         cp12_change_of_the_workspace_is_missing_in_the_diff
+        cp12_change_that_keeps_size_and_times_is_missing_in_the_diff
         cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of
         cp12_diff_goes_to_another_ui_or_never_comes
         cp12_repository_without_a_commit_has_no_diff
         cp12_session_without_git_does_not_say_why_there_is_no_diff;
+    review:
+        cp04_diff_discard_through_a_session_changes_something_else
+        cp04_diff_discard_changes_a_file_that_no_diff_names
+        cp04_diff_discard_of_a_hunk_changes_lines_of_another_file
+        cp04_diff_discard_of_a_new_file_takes_its_look_alike;
     cp15:
         cp15_environment_differs_from_the_session_or_names_a_secret;
     files:
@@ -85,6 +118,24 @@ tests! {
         cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
+    explore:
+        cp08_explorer_outlives_a_stop_of_the_user_or_of_its_run
+        cp08_explorer_outlives_its_session
+        cp16_cost_of_explorers_is_left_out
+        cp19_explorer_gets_a_tool_that_changes_a_file_or_asks;
+    guidance:
+        cp04_instructions_take_a_file_from_outside_the_workspace_or_a_closed_one
+        cp12_instructions_shown_are_not_those_that_the_model_got
+        cp19_agent_changes_a_file_while_the_session_only_plans;
+    skills:
+        cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_changed
+        cp04_skill_is_written_from_inside_or_takes_a_closed_file_along
+        cp05_skill_of_the_workspace_over_a_limit_is_given_in_part_or_without_a_word
+        cp10_name_of_a_skill_speaks_for_piecrust
+        cp12_yes_to_one_skill_counts_for_another
+        cp12_yes_counts_for_a_file_that_the_user_was_not_shown
+        cp04_skill_that_the_agent_wrote_counts_as_the_users_own
+        #[cfg(target_os = "macos")] cp05_confirmed_skill_that_cannot_be_copied_stops_every_start;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
@@ -94,21 +145,31 @@ tests! {
         cp24_browser_outlives_a_killed_session_process;
     cp25:
         cp25_server_in_a_session_is_not_found_or_outlives_it
+        cp25_server_of_a_job_is_not_found
         cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another
         #[cfg(target_os = "linux")] cp25_server_at_another_address_or_in_another_language_is_not_found
         #[cfg(target_os = "macos")] cp25_file_for_node_stops_pi_or_a_program;
+    cp26:
+        cp26_pi_sends_a_request_that_may_pass_the_limit
+        cp26_code_inside_goes_around_the_limit_or_the_count
+        cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user
+        cp26_refusal_does_not_say_where_to_choose_another_model
+        cp26_damaged_record_leaves_no_way_on
+        cp26_answers_that_the_user_stops_cost_nothing_or_all;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
         cp04_link_in_place_of_the_record_takes_a_file_out_of_the_home
         cp04_journal_lies_where_the_sandbox_reaches
         cp04_workspace_or_policy_opens_the_directories_of_piecrust
+        cp04_file_above_the_workspace_stops_or_steers_node
         cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session
         cp04_session_uses_the_proxy_files_or_processes_of_another;
     cp05:
         cp05_linked_worktree_starts_without_its_repository
         cp05_forged_git_link_opens_another_repository
         cp05_directory_of_all_sessions_is_open_to_one_of_them
+        cp05_run_of_a_test_that_is_not_there_passes
         cp05_refused_start_leaves_something_behind;
     cp06:
         cp06_key_is_read_for_a_session_that_is_refused
@@ -183,13 +244,26 @@ tests! {
         cp14_command_runs_without_a_yes_or_with_more_than_was_shown
         cp14_empty_directory_lies_beside_the_policy
         cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen;
+    jobs:
+        cp08_abort_ends_a_job_of_an_earlier_run_or_spares_its_own
+        cp08_job_outlives_a_killed_session_process_or_starts_again
+        cp08_stop_of_a_job_leaves_a_process_or_ends_another_job
+        cp12_output_or_exit_status_of_a_job_is_lost;
     kept:
         cp04_deleted_session_takes_more_along_than_the_user_was_told
         cp04_deletion_follows_a_link_out_of_the_session
         cp09_git_directory_without_an_end_holds_up_the_deletion
         cp11_deletion_that_is_killed_leaves_half_a_session
         cp11_two_uis_delete_open_or_name_one_session_at_once
-        cp12_search_misses_a_session_or_shows_what_nobody_said;
+        cp12_search_misses_a_session_or_shows_what_nobody_said
+        cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model
+        cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user
+        cp12_continue_opens_another_session_than_the_last_one;
+    shell:
+        cp01_command_of_the_user_pushes_or_reaches_a_new_host_without_a_yes
+        cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_the_model;
+    question:
+        cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done
@@ -201,6 +275,7 @@ tests! {
         cp04_nobody_hears_about_large_files_or_again_and_again
         cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back;
     cp11:
+        cp11_ui_is_not_told_how_to_store_the_missing_key
         cp11_ui_that_attaches_during_a_turn_shows_another_state
         cp11_two_uis_start_two_processes_for_one_session
         cp11_ui_that_comes_while_the_session_ends_finds_none
@@ -219,15 +294,28 @@ tests! {
         cp11_prompts_that_come_back_hold_the_link
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
+    memory:
+        cp17_proposal_reaches_the_next_session_without_the_user
+        cp17_forgotten_text_comes_back
+        cp17_memory_of_another_workspace_is_loaded
+        cp17_notes_that_cannot_be_read_are_missing_without_a_word
+        cp17_memory_file_is_reached_from_inside;
+    mcp:
+        cp08_local_server_outlives_its_session
+        cp12_panel_of_the_servers_shows_another_state_than_theirs
+        cp18_local_server_runs_outside_the_sandbox
+        cp18_sandbox_changes_the_servers
+        cp18_server_of_the_repository_starts
+        cp18_session_starts_with_an_unreadable_configuration;
 }
 
 pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
-        ["try" | "watch" | "host" | "read", ..] => return piecrust_sandbox::inside(),
+        ["try" | "watch" | "host" | "read" | "put", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
-        ["serve", ..] | ["--list" | "--kept"] => program::be_the_program(&own),
+        ["serve", ..] | ["--list" | "--kept" | "--doctor"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
             ui::be_a_ui(home, workspace).map(|()| ExitCode::SUCCESS)
         }
@@ -253,6 +341,12 @@ fn run(arguments: &[&str]) -> Tried {
             .write_all(list.as_bytes())
             .map_err(fixture::said);
     }
+    let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
+    // As `cargo test` does it: for a machine that lacks what a test needs.
+    let skipped = |name: &str| {
+        let mut pairs = arguments.windows(2);
+        pairs.any(|pair| matches!(pair, ["--skip", part] if name.contains(part)))
+    };
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
     if let [host_command::SESSION_PROCESS, root] = *arguments {
         return host_command::be_the_session_process(root.as_ref());
@@ -269,15 +363,13 @@ fn run(arguments: &[&str]) -> Tried {
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();
     }
+    // Before anything is skipped: a name that is not here must not pass.
+    if !TESTS.iter().any(|(name, _)| asked(name)) {
+        return Err("no such test".to_owned());
+    }
     if !fixture::can_sandbox()? {
         return Ok(());
     }
-    let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
-    // As `cargo test` does it: for a machine that lacks what a test needs.
-    let skipped = |name: &str| {
-        let mut pairs = arguments.windows(2);
-        pairs.any(|pair| matches!(pair, ["--skip", part] if name.contains(part)))
-    };
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
         if skipped(name) {

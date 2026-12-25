@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use piecrust_client::{Ask, Command, Found, Server, Update};
 use piecrust_core::{Text, Turn};
+use piecrust_testkit::{Block, Reply};
 
 use super::fixture::{
     PATIENCE, Place, Root, Tried, arrived, bash, check, done, listener, on_runtime, output, said,
@@ -140,6 +141,31 @@ pub(crate) fn cp25_server_in_a_session_is_not_found_or_outlives_it() -> Tried {
     ui.end()?;
     home.wait_for_the_end(&ui.id)?;
     closed(&at)?;
+    same("connections to the decoy", arrived(&decoy)?, 0)
+}
+
+/// A job is started by the extension and not by a shell of pi: it too must get what Node needs.
+pub(crate) fn cp25_server_of_a_job_is_not_found() -> Tried {
+    let root = Root::new()?;
+    let (decoy, port) = listener()?;
+    let server = format!(
+        r#"node -e 'require("node:http").createServer((_, answer) => answer.end("inside a job\n")).listen({port}, "127.0.0.1")'"#
+    );
+    let input = serde_json::json!({ "command": server }).to_string();
+    let started = Reply::Message(vec![Block::tool("job_start", input)]);
+    let home = Home::new(&root, [started, done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.submit("go on")?;
+    until_listed(&mut ui, |servers| {
+        servers
+            .iter()
+            .any(|server| server.port == port && server.running)
+    })?;
+    let (host, at) = offer(&mut ui, port)?.map_err(said)?;
+    let answer = browse(&at, &host)?;
+    check(answer.contains("inside a job"), "from outside", &answer)?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
     same("connections to the decoy", arrived(&decoy)?, 0)
 }
 
