@@ -910,6 +910,13 @@ async fn cp24_page_writes_a_file() {
         let line = format!("a download, which was not made: {from}\n");
         assert!(text.contains(&line), "{line}: {text}");
     }
+    // Nothing else tells that a page has made its request, once it is loaded.
+    world.click("b.click()").await;
+    let text = world.look().await;
+    assert!(
+        text.contains("not made: http://localhost:5173/file\n"),
+        "{text}"
+    );
     let refused = world.open("localhost:5173/file").await;
     assert!(matches!(refused, Err(Problem::Said(_))), "{refused:?}");
     let written = ["-name", "*evil*", "-o", "-name", "*.crdownload"];

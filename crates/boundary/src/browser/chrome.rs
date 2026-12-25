@@ -503,8 +503,12 @@ impl Chrome {
                 return Err(Gone);
             }
             Some("Inspector.targetCrashed") => return Err(Gone),
-            // Frames in it load and go on their own. Another place in the same page is such an end
-            // too, and no load.
+            // Frames in it load and go on their own. A request alone is no sign that the tab goes
+            // anywhere: a link with `download` makes one too.
+            Some("Page.frameStartedLoading") if of("/frameId") == self.tab.target => {
+                (self.tab.asks, self.tab.loaded) = (true, false);
+            }
+            // Another place in the same page is such an end too, and no load.
             Some("Page.frameNavigated") if of("/frame/id") == self.tab.target => {
                 self.tab.asks = false;
             }
@@ -576,9 +580,6 @@ impl Chrome {
             .then(|| self.refuses(&to))
             .flatten();
         let Some(why) = refused else {
-            if whole_tab {
-                (self.tab.asks, self.tab.loaded) = (true, false);
-            }
             let go_on = json!({ "requestId": request });
             return self
                 .pipe
