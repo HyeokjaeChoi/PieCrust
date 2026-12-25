@@ -293,7 +293,7 @@ fn cp12_gui_state_of_a_tool_changes_without_being_seen() {
 fn cp12_gui_notice_makes_the_conversation_jump() {
     let queued = [
         Event::Submit("다음에 할 일".into()),
-        Event::PromptAnswered(PromptAnswer::Queued),
+        Event::PromptAnswered(0, PromptAnswer::Queued),
     ];
     let asked = Event::Asked {
         id: "q1".into(),
@@ -304,6 +304,7 @@ fn cp12_gui_notice_makes_the_conversation_jump() {
     let told = |events: Vec<Event>| -> Comes {
         Box::new(move |ui: &mut Ui| {
             for event in events.clone() {
+                let event = fixtures::numbered(&mut ui.answers, event);
                 arrives(ui, Update::Event(event));
             }
         })

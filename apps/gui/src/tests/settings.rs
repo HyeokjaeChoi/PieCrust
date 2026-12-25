@@ -23,7 +23,7 @@ impl Ui {
     fn run_one(&mut self) {
         self.events([
             Event::Submit("secret words".into()),
-            Event::PromptAnswered(PromptAnswer::Started),
+            Event::PromptAnswered(0, PromptAnswer::Started),
             Event::RunSettled,
         ]);
     }
@@ -71,7 +71,7 @@ fn cp12_gui_notification_comes_while_in_front_or_says_more_than_what_waits() {
     };
     ui.events([
         Event::Submit("secret words".into()),
-        Event::PromptAnswered(PromptAnswer::Started),
+        Event::PromptAnswered(0, PromptAnswer::Started),
         Event::RunStarted,
         asked,
     ]);
@@ -137,6 +137,10 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     ui.choose("설정");
     to_the_shortcuts(&mut ui);
     ui.click("button", "바뀐 내용 바꾸기");
+    // A letter alone is no shortcut, and the row waits on.
+    ui.press(Key::Text("x".into()));
+    assert!(ui.shows("명령 키와 글자를 함께 누르세요"));
+    below_the_row(&ui, "바뀐 내용 그만두기");
     // Copy stays copy.
     ui.chord(Key::Command('c'), COMMAND);
     assert!(ui.shows("다른 일에 쓰는 키라서 바꿀 수 없습니다"));

@@ -62,6 +62,7 @@ impl Real {
             links: Links::default(),
             outside: Rc::default(),
             clicks: Box::new(|_| {}),
+            answers: 0,
         };
         Self { ui, woken, ended }
     }

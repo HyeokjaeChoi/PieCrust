@@ -1,0 +1,12 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+limit 5 works -> limit 5 spent 0 held 0 uncounted 0 guessed 0, wrote 5 0 0 0 0
+arrived 1 own 3 works -> limit 5 spent 0 held 3 uncounted 0 guessed 0, sent, wrote 5 3 0 0 0
+ended 1 Unsaid works -> limit 5 spent 3 held 0 uncounted 0 guessed 1, told Asked own, wrote 5 3 0 1 0
+arrived 2 own 3 works -> limit 5 spent 3 held 0 uncounted 0 guessed 1 over, refused OverLimit, told NotSent own OverLimit
+arrived 2 own 2 works -> limit 5 spent 3 held 2 uncounted 0 guessed 1 over, sent, wrote 5 5 0 1 0
+ended 2 Free works -> limit 5 spent 3 held 0 uncounted 0 guessed 1 over, wrote 5 3 0 1 0
+spoke -> limit 5 spent 3 held 0 uncounted 0 guessed 1
+arrived 3 own 3 works -> limit 5 spent 3 held 0 uncounted 0 guessed 1 over, refused OverLimit, told NotSent own OverLimit
+limit 9 works -> limit 9 spent 3 held 0 uncounted 0 guessed 1, wrote 9 3 0 1 0
+arrived 3 own 3 works -> limit 9 spent 3 held 3 uncounted 0 guessed 1, sent, wrote 9 6 0 1 0
+ended 3 Free works -> limit 9 spent 3 held 0 uncounted 0 guessed 1, wrote 9 3 0 1 0

@@ -20,6 +20,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = &kit(cx, app.choices.dark());
     cx.foreground(k.fg.neutral);
     cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
+    cx.help_look(theme::help_look(k));
     let (width, height) = cx.window_size();
     let layout = &app.layout;
     layout.window.set(width);

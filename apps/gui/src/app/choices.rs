@@ -106,10 +106,9 @@ pub(super) struct Choices {
     pub(super) watch: Watch,
     pub(super) in_front: bool,
     pub(super) outside: Rc<dyn Fn(Outside<'_>)>,
-    /// Why the last change was not made.
-    pub(super) problem: Option<String>,
-    /// The action whose shortcut the problem is about.
-    problem_at: Option<&'static str>,
+    /// Why what was asked last was not done, and the action whose row says it, if it is about
+    /// one. It is set here alone, so that the words never come without their row.
+    problem: Option<(Option<&'static str>, String)>,
     pub(super) takes_key: Option<&'static str>,
     /// What the diagnosis found, once it is there.
     pub(super) checks: Option<Vec<Check>>,
@@ -141,7 +140,6 @@ impl Choices {
             in_front: true,
             outside: Rc::new(system),
             problem: None,
-            problem_at: None,
             takes_key: None,
             checks: None,
         };
@@ -202,7 +200,7 @@ impl Choices {
             self.takes_key = takes;
             return;
         }
-        self.problem_at = match change {
+        let at = match change {
             Change::Key(id, _) => Some(id),
             _ => None,
         };
@@ -235,11 +233,21 @@ impl Choices {
         match kept {
             Ok(settings) => {
                 self.settings = settings;
-                self.problem = refused;
+                self.problem = refused.map(|why| (at, why));
             }
-            Err(problem) => self.problem = Some(problem),
+            Err(why) => self.problem = Some((at, why)),
         }
         self.bind();
+    }
+
+    /// Says why the key that the user pressed is no shortcut. The action waits for another.
+    pub(super) fn refuse(&mut self, id: &'static str, why: &str) {
+        self.problem = Some((Some(id), why.to_owned()));
+    }
+
+    /// Nothing is waited for, and nothing is left to say.
+    pub(super) fn forget(&mut self) {
+        (self.problem, self.takes_key) = (None, None);
     }
 
     /// Tells of it, if the window is not in front and the user wants to hear.
@@ -266,8 +274,7 @@ impl Choices {
             settings: &self.settings,
             shortcuts: shortcuts.collect(),
             takes_key: self.takes_key,
-            problem: self.problem.as_deref(),
-            problem_at: self.problem_at,
+            problem: self.problem.as_ref().map(|(at, why)| (*at, why.as_str())),
         }
     }
 }

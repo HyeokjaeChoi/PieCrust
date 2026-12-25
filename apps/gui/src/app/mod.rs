@@ -1028,7 +1028,7 @@ impl App {
     }
 
     fn open_settings(&mut self) {
-        (self.choices.problem, self.choices.takes_key) = (None, None);
+        self.choices.forget();
         self.close_menus();
         self.dialog = Some(Dialog::Settings);
     }
@@ -1060,7 +1060,7 @@ impl App {
                 self.change(Change::Key(id, Some(chord)), tx);
             }
             Key::Text(_) => {
-                self.choices.problem = Some("명령 키와 글자를 함께 누르세요".to_owned());
+                self.choices.refuse(id, "명령 키와 글자를 함께 누르세요");
             }
             _ => return false,
         }

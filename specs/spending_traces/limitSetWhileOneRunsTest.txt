@@ -1,0 +1,8 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+arrived 1 own 3 works -> limit none spent 0 held 3 uncounted 0 guessed 0, sent, wrote none 3 0 0 0
+arrived 2 made-1 0 works -> limit none spent 0 held 3 uncounted 1 guessed 0, sent, wrote none 3 1 0 0
+limit 1 works -> limit 1 spent 0 held 3 uncounted 1 guessed 0, wrote 1 3 1 0 0
+arrived 3 made-2 0 works -> limit 1 spent 0 held 3 uncounted 1 guessed 0, refused Unpriced, told NotSent made-2 Unpriced
+ended 1 Cut 1 works -> limit 1 spent 1 held 0 uncounted 1 guessed 1, told Asked own, wrote 1 1 1 1 1
+ended 2 Cut 1 works -> limit 1 spent 1 held 0 uncounted 1 guessed 2, told Asked made-1, wrote 1 1 1 2 2
+arrived 3 own 2 works -> limit 1 spent 1 held 0 uncounted 1 guessed 2 over, refused OverLimit, told NotSent own OverLimit

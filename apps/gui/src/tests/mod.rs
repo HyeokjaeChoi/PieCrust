@@ -63,6 +63,8 @@ struct Ui {
     outside: Rc<RefCell<Vec<String>>>,
     /// What a click on a notification calls.
     clicks: Box<dyn Fn(String)>,
+    /// Prompts that were answered.
+    answers: u64,
 }
 
 impl Ui {
@@ -99,6 +101,7 @@ impl Ui {
             links,
             outside,
             clicks,
+            answers: 0,
         };
         ui.settle();
         ui
@@ -157,6 +160,7 @@ impl Ui {
 
     fn events(&mut self, events: impl IntoIterator<Item = Event>) {
         for event in events {
+            let event = fixtures::numbered(&mut self.answers, event);
             self.updates.try_send(Some(Update::Event(event))).unwrap();
         }
         self.settle();
