@@ -302,6 +302,12 @@ const UNDO_SPEC = [
     'if (not(d.listed)) { phase: Making, disk: { ...d, listed: true }, synced: false }\n          else { phase: Nobody, disk: { ...d, costs: true }, synced: false }'],
   ['a new session is in the list without what it has to do', 'listedMeansWhole',
     'keep({ ...disk, orders: Set(it) }, true)', 'keep(if (begins == Making) disk else { ...disk, orders: Set(it) }, true)'],
+  ['the look at the repositories is after the files are back', 'whatComesBackIsNotTheUsers',
+    '{ phase: start(d, order), disk: { ...d, look: Set(d.armed) }, synced: false })', 'go(start(d, order)))'],
+  ['a start forgets the look of the one that was stopped', 'whatComesBackIsNotTheUsers',
+    'armed: d.look.fold(d.armed, (armed, users) => armed.intersect(users)), ', ''],
+  ['the agent starts without a look at the repositories', 'agentIsLookedFor',
+    'if (d.look == Set()) {', 'if (false) {'],
 ];
 
 const { crate, traces: checkedIn, spec: SPEC, rust: RUST } = {

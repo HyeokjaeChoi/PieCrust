@@ -12,18 +12,22 @@
 /// 4. 에이전트는 되돌리기가 끝나고 사용자가 들을 말이 화면에 남은 뒤에만 돈다. 그 말에는 고른
 ///    파일이 모두 있고, 말한 것은 참이다.
 /// 5. 갈라낸 세션은 할 일, 비용 한도, 고른 모델이 모두 적힌 뒤에만 목록에 있다.
+/// 6. 되돌리기가 가져온 저장소는 사용자의 것으로 세지 않는다. 파일을 바꾸기 전에 어떤 저장소가
+///    있었는지 적고, 거기 없는 것은 세션의 끝이나 다음 시작이 이름을 바꿔 무장을 푼다. 그러지
+///    않으면 에이전트가 만든 설정이 사용자의 git에서 돈다.
 ///
 /// 멈추는 것은 둘이다. 프로세스만 죽으면 쓴 것은 모두 남는다. 전원이 나가면 마지막 `fsync` 뒤의
 /// 것은 뒤에서부터 없어질 수 있다. 작업 폴더는 다른 디스크에 있을 수 있어서, 기록이 없어져도
 /// 바뀐 파일은 남을 수 있다. 바뀐 파일만 없어지는 것과, 한 디스크 안에서 순서가 바뀌어 없어지는
 /// 것은 여기 없다.
 ///
-/// 여기 없는 것: 목록에서 무엇을 미리 골라 두는지, 파일 하나를 바꾸는 방법과 그때 남는 파일, 다른
-/// 세션, 대화를 자르는 자리, 앞 세션의 폴더(이 순서의 어느 단계도 거기에 쓰지 않는다), 한 번에
-/// 하나만 돌게 하는 lock, 쓰지 못하는 디스크.
+/// 여기 없는 것: 목록에서 무엇을 미리 골라 두는지, 파일 하나를 바꾸는 방법과 그때 남는 파일, 무장을
+/// 풀 때 바뀌는 이름, 다른 세션, 대화를 자르는 자리, 앞 세션의 폴더(이 순서의 어느 단계도 거기에
+/// 쓰지 않는다), 한 번에 하나만 돌게 하는 lock, 쓰지 못하는 디스크.
 ///
 /// Rust counterparts: `session::serve::branch::make` for `Making`, and `Points::restore` with
-/// `put_back` and `tell` for the start. There it is the order of the lines in these functions and
+/// `put_back` and `tell` for the start, with `repositories::remember` before it and `disarm` in the
+/// `sweep` of the next one. There it is the order of the lines in these functions and
 /// no pure step, so nothing replays this. The tests of CP-21 kill real processes.
 module undo {
   const FILES: Set[int]
@@ -48,13 +52,18 @@ module undo {
     view: Set[Report],      // what the screen of the session has
     costs: bool,            // costs.json of the new session, with the limit and nothing spent
     listed: bool,           // about.json: the new session is there
+    // Those of the files that an undo has brought back, each with a repository in it that would run
+    // a program, and that nobody has disarmed since.
+    armed: Set[int],
+    look: Set[Set[int]],    // repositories: those of `armed` that this start counts as the user's
   }
 
   /// What the process does next.
   type Phase =
     | Nobody
     | Making                // the new session: its costs, and then its place in the list
-    | Starting
+    | Starting              // disarms what the start before has left
+    | Looking
     | Noting({ order: Order, before: Tree })
     | Writing({ order: Order, left: Set[int] })
     | Telling(int)
@@ -98,7 +107,13 @@ module undo {
       | Making =>
           if (not(d.costs)) { phase: Making, disk: { ...d, costs: true }, synced: false }
           else { phase: Nobody, disk: { ...d, listed: true }, synced: false }
-      | Starting => d.orders.fold(go(Attending), (_, order) => go(start(d, order)))
+      | Starting => {
+          phase: Looking,
+          disk: { ...d, armed: d.look.fold(d.armed, (armed, users) => armed.intersect(users)), look: Set() },
+          synced: false,
+        }
+      | Looking => d.orders.fold(go(Attending), (_, order) =>
+          { phase: start(d, order), disk: { ...d, look: Set(d.armed) }, synced: false })
       | Noting(n) => {
           phase: Writing({ order: n.order, left: n.order.files }),
           disk: { ...d, runs: d.runs.union(Set({
@@ -112,13 +127,16 @@ module undo {
             val f = some(w.left)
             val after = Writing({ ...w, left: w.left.exclude(Set(f)) })
             if (d.files.get(f) != w.order.shown.get(f)) go(after)
-            else { phase: after, disk: { ...d, files: d.files.set(f, w.order.goal.get(f)) }, synced: false }
+            else { phase: after, disk: {
+              ...d, files: d.files.set(f, w.order.goal.get(f)), armed: d.armed.union(Set(f)),
+            }, synced: false }
           }
       | Telling(number) => d.runs.filter(r => r.number == number).fold(go(Attending), (_, way) => tell(d, way))
       | Reporting(report) => { phase: Clearing, disk: { ...d, report: Set(report) }, synced: true }
       | Clearing => { phase: Attending, disk: { ...d, orders: Set() }, synced: false }
       | Attending =>
-          if (d.report.subseteq(d.view)) { phase: Running, disk: { ...d, report: Set() }, synced: false }
+          if (d.look == Set()) { phase: Attending, disk: { ...d, look: Set(d.armed) }, synced: false }
+          else if (d.report.subseteq(d.view)) { phase: Running, disk: { ...d, report: Set() }, synced: false }
           else { phase: Attending, disk: { ...d, view: d.view.union(d.report) }, synced: false }
     }
   }
@@ -178,9 +196,11 @@ module undo {
     phase' = Nobody,
     disk' = {
       files: FILES.mapBy(_ => 1), orders: Set(), runs: Set(), report: Set(), view: Set(), costs: false, listed: false,
+      armed: Set(), look: Set(),
     },
     durable' = Set({
       files: FILES.mapBy(_ => 1), orders: Set(), runs: Set(), report: Set(), view: Set(), costs: false, listed: false,
+      armed: Set(), look: Set(),
     }),
     watch' = { confirmed: Set(), saves: 0, stops: 0, changed: Set(), stopped: Set(), powerTook: false, faults: Set() },
   }
@@ -232,15 +252,15 @@ module undo {
     all {
       watch.saves < SAVES,
       phase' = phase,
-      keep({ ...disk, files: disk.files.set(f, 2 + watch.saves) }, false),
+      keep({ ...disk, files: disk.files.set(f, 2 + watch.saves), armed: disk.armed.exclude(Set(f)) }, false),
       watch' = { ...watch, saves: watch.saves + 1 },
     }
   }
   /// The process is killed, and with it the power may go.
   action stop: bool = {
     nondet kept = durable.oneOf()
-    nondet files = Set(kept.files, disk.files).oneOf()
-    val left = { ...kept, files: files }
+    nondet workspace = Set(kept, disk).oneOf()
+    val left = { ...kept, files: workspace.files, armed: workspace.armed }
     all {
       watch.stops < STOPS,
       phase != Nobody or durable != Set(disk),
@@ -278,6 +298,9 @@ module undo {
   /// 5.
   invariant listedMeansWhole = durable.union(Set(disk)).forall(d =>
     d.listed implies d.costs and (d.orders != Set() or d.report != Set() or d.view != Set()))
+  /// 6.
+  invariant whatComesBackIsNotTheUsers = disk.look.forall(users => users.intersect(disk.armed) == Set())
+  invariant agentIsLookedFor = phase == Running implies disk.look != Set()
 
   // Reachable states, so that an empty model fails.
   observation allIsBack = phase == Running and disk.view.exists(r => r.back == FILES)
@@ -286,6 +309,7 @@ module undo {
   observation userSavedMeanwhile = disk.runs.exists(r => r.elsewhere != Set())
   observation undoneAgain = phase == Running and disk.view.size() == 2 and disk.view.forall(r => r.back != Set())
   observation stoppedHalfWay = phase == Running and watch.stopped != Set()
+  observation disarmedLater = phase == Running and disk.armed == Set() and watch.changed != Set() and watch.stopped != Set()
   observation powerTookTheList = watch.powerTook
   observation madeInTheSecondTry = disk.listed and watch.confirmed.size() == 2 and disk.view == Set()
 }
