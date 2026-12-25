@@ -1,0 +1,235 @@
+//! The list of sessions and the diff.
+
+use crossterm::event::{KeyCode, KeyModifiers};
+use piecrust_client::{Changes, Command, Open, Update};
+use piecrust_core::{Event, Session, Text};
+use piecrust_testkit::fixtures;
+use piecrust_testkit::replay::{attached, entry, id};
+
+use super::{CTRL, NONE, Ui};
+
+fn changes(diff: &str, cut: Option<&str>) -> Update {
+    let (diff, cut) = (Text::new(diff), cut.map(Text::new));
+    Update::Changes(Ok(Changes { diff, cut }))
+}
+
+#[test]
+fn cp12_session_cannot_be_found_or_another_one_opens() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("쓰던 글");
+    ui.ctrl('s');
+    assert_eq!(ui.sent(), [Command::ListSessions]);
+    ui.app.update(Update::Sessions(
+        (0..20)
+            .map(|n| {
+                entry(
+                    n,
+                    &format!("~/work/s{n}"),
+                    &format!("\n질문 {n}\n더"),
+                    n * 61,
+                    n == 1,
+                )
+            })
+            .collect(),
+    ));
+    ui.draw();
+    let (row, _) = ui.find("질문 1").unwrap();
+    let about = &ui.rows()[row + 1];
+    assert!(about.contains("실행 중") && about.contains("1시간 전") && about.contains("~/work/s1"));
+    let (row, _) = ui.find("질문 0").unwrap();
+    assert!(!ui.rows()[row + 1].contains("실행 중"));
+
+    // The picked one is on the screen, however long the list is.
+    for n in 2..20 {
+        ui.key(KeyCode::Down, NONE);
+        assert!(
+            ui.screen().contains(&format!("질문 {n}")),
+            "{}",
+            ui.screen()
+        );
+    }
+    ui.key(KeyCode::Down, NONE);
+    ui.key(KeyCode::Up, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Open(Open::Existing(id(18)))]);
+
+    let mut session = Session::default();
+    for event in fixtures::short_session() {
+        piecrust_core::step(&mut session, event);
+    }
+    ui.update(attached(18, "~/work/s18", session));
+    let screen = ui.screen();
+    assert!(screen.contains("~/work/s18") && screen.contains("이제 테스트 셋이"));
+    assert!(screen.contains("쓰던 글"));
+}
+
+#[test]
+fn cp12_diff_shows_other_lines_than_git() {
+    let diff = "diff --git a/가.rs b/가.rs\nindex 1..2 100644\n--- a/가.rs\n+++ b/가.rs\n\
+                @@ -1,3 +1,3 @@ fn f()\n 같은 줄\n--- 옛 주석\n-\told\n+++ 새 주석\n+새 줄\u{1b}[2J\n\
+                \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('t');
+    assert_eq!(ui.sent(), [Command::Changes]);
+    assert!(ui.screen().contains("바뀐 내용을 읽는 중입니다"));
+    ui.update(changes(diff, None));
+    let rows = ui.rows();
+    let start = rows.iter().position(|row| row.contains("a/가.rs b/가.rs"));
+    let shown: Vec<&str> = rows[start.unwrap()..][..13]
+        .iter()
+        .map(|row| row.as_str())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "  diff --git a/가.rs b/가.rs",
+            "  index 1..2 100644",
+            "  --- a/가.rs",
+            "  +++ b/가.rs",
+            "  @@ -1,3 +1,3 @@ fn f()",
+            "    1   1   같은 줄",
+            "    2     - -- 옛 주석",
+            "    3     -     old",
+            "        2 + ++ 새 주석",
+            "        3 + 새 줄␛[2J",
+            "  \\ No newline at end of file",
+            "  diff --git a/b b/b",
+            "  Binary files differ",
+        ]
+    );
+    // The removed comment is not taken for a file.
+    assert!(
+        ui.screen().contains("파일 1/2 · 추가 2줄 · 삭제 2줄"),
+        "{}",
+        ui.screen()
+    );
+
+    // What a run changed comes by itself, and in no other place.
+    ui.update(Update::Event(Event::RunStarted));
+    assert_eq!(ui.sent(), []);
+    ui.update(Update::Event(Event::RunSettled));
+    assert_eq!(ui.sent(), [Command::Changes]);
+    ui.update(changes("", None));
+    assert!(ui.screen().contains("바뀐 것이 없습니다"));
+    ui.key(KeyCode::Esc, NONE);
+    ui.update(Update::Event(Event::RunStarted));
+    ui.update(Update::Event(Event::RunSettled));
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp12_list_of_changed_files_names_another_file() {
+    let screen = |files: usize, columns: u16| {
+        let mut ui = Ui::new(columns, 24);
+        ui.ctrl('t');
+        let long = format!("src/{}/끝.rs", "아주 긴 이름".repeat(9));
+        let more = format!(
+            "diff --git a/옛 이름 b/새 이름\nsimilarity index 100%\nrename from 옛 이름\nrename to 새 이름\n\
+             diff --git a/a b/c b/a b/c\nnew file mode 100644\nindex 1..2\n\
+             diff --git a/{long} b/{long}\nold mode 100644\nnew mode 100755\n"
+        );
+        ui.update(changes(&(fixtures::large_diff(files, 30) + &more), None));
+        ui
+    };
+    let listed = |ui: &Ui| -> Vec<String> {
+        let rows = ui.rows().into_iter().skip(2).take(21);
+        rows.map(|row| {
+            row.chars()
+                .take(24)
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .filter(|row| !row.is_empty())
+        .collect()
+    };
+    let mut ui = screen(6, 120);
+    let mut expected: Vec<String> = (0..6).map(|file| format!("  src/file{file}.rs")).collect();
+    expected[0] = "▌ src/file0.rs".into();
+    expected.extend(["  새 이름".into(), "  a b/c".into()]);
+    assert_eq!(listed(&ui)[..8], expected, "{}", ui.screen());
+    assert!(listed(&ui)[8].starts_with("  …"), "{}", ui.screen());
+    assert!(ui.rows()[10].contains("이름/끝.rs  "), "{}", ui.screen());
+    assert!(ui.rows()[2].ends_with("  diff --git a/src/file0.rs b/src/file0.rs"));
+    // The mark goes with the lines.
+    ui.key(KeyCode::Tab, NONE);
+    assert_eq!(listed(&ui)[1], "▌ src/file1.rs");
+    ui.key(KeyCode::Down, NONE);
+    assert_eq!(listed(&ui)[1], "▌ src/file1.rs");
+    // Too few files, or too few columns.
+    for (files, columns) in [(5, 120), (6, 119)] {
+        assert!(screen(files, columns).rows()[2].starts_with("  diff --git"));
+    }
+    // More files than rows.
+    let mut ui = screen(60, 120);
+    for _ in 0..40 {
+        ui.key(KeyCode::Tab, NONE);
+    }
+    assert!(
+        listed(&ui).contains(&"▌ src/file40.rs".to_owned()),
+        "{}",
+        ui.screen()
+    );
+}
+
+#[test]
+fn cp12_diff_hides_that_something_is_missing() {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('t');
+    let diff = fixtures::large_diff(1, 100);
+    ui.update(changes(&diff, Some("바뀐 것이 많습니다. 여기까지만")));
+    // Also at the end of the diff.
+    for _ in 0..2 {
+        assert!(ui.screen().contains("바뀐 것이 많습니다. 여기까지만"));
+        assert!(ui.screen().contains("앞부분만 · 파일 1/1"));
+        assert!(ui.screen().contains(Changes::LEFT_OUT));
+        ui.key(KeyCode::End, NONE);
+    }
+    assert!(ui.screen().contains("+ 긴 줄 긴 줄"), "{}", ui.screen());
+    // There is none, and that does not look like a workspace without a change.
+    ui.update(Update::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))));
+    assert!(ui.screen().contains("git이␛[2J 없습니다"));
+    assert!(!ui.screen().contains("바뀐 것이 없습니다"));
+    // Nobody can be asked.
+    ui.app.link_lost();
+    ui.key(KeyCode::Esc, NONE);
+    ui.ctrl('t');
+    assert!(ui.screen().contains("연결이 끊겼습니다"));
+}
+
+#[test]
+fn cp12_large_diff_cannot_be_read_to_the_end_of_a_file_or_line() {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('t');
+    ui.update(changes(&fixtures::large_diff(5, 100), None));
+    assert!(
+        ui.screen().contains("파일 1/5 · 추가 510줄 · 삭제 510줄"),
+        "{}",
+        ui.screen()
+    );
+    for file in 1..5 {
+        ui.key(KeyCode::Tab, NONE);
+        assert!(ui.rows()[2].contains(&format!("a/src/file{file}.rs")));
+    }
+    ui.key(KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert!(ui.rows()[2].contains("a/src/file3.rs"));
+    ui.key(KeyCode::End, CTRL);
+    assert!(ui.screen().contains("짧은 끝 4"), "{}", ui.screen());
+    // A line of 8,000 characters comes in two pieces, and both are part of the added line.
+    let mut presses = 0;
+    while !ui.screen().contains("끝4") {
+        ui.key(KeyCode::Right, NONE);
+        presses += 1;
+        assert!(presses < 2000, "{}", ui.screen());
+    }
+    ui.key(KeyCode::Home, CTRL);
+    assert!(ui.rows()[2].contains("a/src/file0.rs"));
+    ui.write("]]");
+    assert_eq!(ui.rows()[2].trim_start().find("@@ -"), Some(0));
+    ui.write("[");
+    assert!(ui.rows()[2].contains("@@ -"));
+
+    ui.key(KeyCode::Esc, NONE);
+    ui.events([Event::Notice("대화로 돌아옴".into())]);
+    assert!(ui.screen().contains("대화로 돌아옴"));
+}

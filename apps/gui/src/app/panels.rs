@@ -1,0 +1,423 @@
+//! The panels at both sides of the conversation. Each one is an icon, a shortcut and a page.
+//!
+//! A new panel is a slice in `pages`, its state in [`App`] and one entry in [`PANELS`]. The icon,
+//! its tooltip, the shortcut, the help, the width and what is remembered follow from the entry.
+//! An entry means that the panel works: there is no icon for one that is still to come.
+//! An approval is not a panel. It covers all of them.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::rc::Rc;
+
+use piecrust_client::LayoutFile;
+
+use super::{App, ui};
+use crate::pages::{diff, sessions};
+use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
+use crate::shared::kit::{El, FILE_DIFF, Icon, Kit, SIDEBAR, Sign, Tx};
+
+/// Left says which conversation, right what belongs to it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Side {
+    Left,
+    Right,
+}
+
+pub(super) struct Panel {
+    /// Its name in the file of the layout. It never changes.
+    pub id: &'static str,
+    pub side: Side,
+    pub name: &'static str,
+    pub icon: &'static Icon,
+    /// What is pressed with the command key, and whether Shift is too.
+    pub key: (&'static str, bool),
+    /// At least, at first and at most. Where less than the least is left beside the conversation,
+    /// a panel on the right covers it.
+    pub width: (f32, f32, f32),
+    /// What the icon says while the panel is closed, too.
+    pub sign: fn(&App) -> Option<Sign>,
+    /// Asks for what the panel shows. It runs when the panel opens. On the right it also
+    /// runs when a run has settled, open or not, for the sign.
+    pub read: fn(&mut App),
+    pub focus: fn(&mut Tx),
+    pub view: fn(&App, &Rc<Kit>, Place) -> El,
+}
+
+/// Where a panel is drawn.
+#[derive(Clone, Copy)]
+pub(super) struct Place {
+    pub width: f32,
+    /// How far its bar keeps clear of the buttons of the window.
+    pub inset: f32,
+    /// The conversation is under it, so it shows the way back.
+    pub covers: bool,
+}
+
+const SESSIONS: Panel = Panel {
+    id: "sessions",
+    side: Side::Left,
+    name: "세션 목록",
+    icon: &SIDEBAR,
+    key: ("B", false),
+    width: (208.0, 256.0, 400.0),
+    sign: |app| {
+        let waiting = app.sessions.waiting();
+        (waiting > 0).then(|| Sign {
+            count: Some(waiting),
+            urgent: true,
+            words: format!("승인 대기 {waiting}"),
+        })
+    },
+    read: App::list,
+    focus: sessions::focus,
+    view: ui::list,
+};
+
+const CHANGES: Panel = Panel {
+    id: "changes",
+    side: Side::Right,
+    name: "바뀐 내용",
+    icon: &FILE_DIFF,
+    key: ("D", true),
+    width: (440.0, 640.0, 1600.0),
+    sign: |app| {
+        let files = app.diff.files();
+        (files > 0).then(|| Sign {
+            count: Some(files),
+            urgent: false,
+            words: format!("파일 {files}개"),
+        })
+    },
+    read: App::read_changes,
+    focus: diff::focus,
+    view: ui::changes,
+};
+
+/// In the order of their icons.
+pub(super) static PANELS: [Panel; 2] = [SESSIONS, CHANGES];
+
+/// The panel that a side shows, or showed last.
+struct Dock {
+    panel: &'static Panel,
+    open: bool,
+}
+
+/// Which panels are open and how wide. What of it is seen depends on the width of the window.
+pub(super) struct Layout {
+    panels: &'static [Panel],
+    left: Dock,
+    right: Dock,
+    /// In a narrow window the left panel is a page of its own, and only while it is asked for.
+    pub page: bool,
+    /// The widths that the user chose.
+    widths: BTreeMap<&'static str, f32>,
+    /// How wide the last frame was. What a key does depends on what it covers.
+    pub window: Cell<f32>,
+    /// Remembers all of this for the next window.
+    file: Option<LayoutFile>,
+}
+
+impl Layout {
+    pub(super) fn new(panels: &'static [Panel], file: Option<LayoutFile>) -> Self {
+        let first = |side, or| panels.iter().find(|panel| panel.side == side).unwrap_or(or);
+        let mut layout = Self {
+            panels,
+            left: Dock {
+                panel: first(Side::Left, &PANELS[0]),
+                open: true,
+            },
+            right: Dock {
+                panel: first(Side::Right, &PANELS[1]),
+                open: false,
+            },
+            page: false,
+            widths: BTreeMap::new(),
+            window: Cell::new(WINDOW.0),
+            file,
+        };
+        if let Some(text) = layout.file.as_ref().and_then(LayoutFile::read) {
+            layout.remember(&text);
+        }
+        layout
+    }
+
+    /// Takes what it understands: a panel may be gone since, and the user may edit the file.
+    fn remember(&mut self, text: &str) {
+        for line in text.lines() {
+            let mut words = line.split(' ');
+            let panel = words.next().and_then(|id| {
+                let mut panels = self.panels.iter();
+                panels.find(|panel| panel.id == id)
+            });
+            let (Some(panel), Some(state)) = (panel, words.next()) else {
+                continue;
+            };
+            if state != "-" {
+                *self.dock(panel.side) = Dock {
+                    panel,
+                    open: state == "open",
+                };
+            }
+            if let Some(width) = words.next().and_then(|width| width.parse().ok()) {
+                self.resize(panel, Some(width));
+            }
+        }
+        // A window begins with the conversation in sight.
+        self.right.open &= !self.covers();
+    }
+
+    /// One line for each panel: whether its side shows it (`open`), showed it last (`closed`) or
+    /// neither (`-`), and the width if the user chose one.
+    fn written(&self) -> String {
+        let mut text = String::new();
+        for panel in self.panels {
+            let dock = match panel.side {
+                Side::Left => &self.left,
+                Side::Right => &self.right,
+            };
+            let state = match (dock.panel.id == panel.id, dock.open) {
+                (false, _) => "-",
+                (true, true) => "open",
+                (true, false) => "closed",
+            };
+            let width = self.widths.get(panel.id);
+            let width = width.map_or_else(String::new, |width| format!(" {width}"));
+            let _in_memory = writeln!(text, "{} {state}{width}", panel.id);
+        }
+        text
+    }
+
+    pub(super) fn save(&self) {
+        if let Some(file) = &self.file {
+            file.write(&self.written());
+        }
+    }
+
+    fn dock(&mut self, side: Side) -> &mut Dock {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+
+    pub(super) fn on(&self, side: Side) -> impl Iterator<Item = &'static Panel> + use<> {
+        self.panels.iter().filter(move |panel| panel.side == side)
+    }
+
+    /// The panel with this shortcut.
+    pub(super) fn of_key(&self, letter: char, shift: bool) -> Option<&'static Panel> {
+        let mut letters = [0; 4];
+        let letter = &*letter.to_ascii_uppercase().encode_utf8(&mut letters);
+        self.panels
+            .iter()
+            .find(|panel| panel.key == (letter, shift))
+    }
+
+    /// The panel that the one icon of the right side opens in a narrow window.
+    pub(super) fn last(&self) -> &'static Panel {
+        self.right.panel
+    }
+
+    pub(super) fn narrow(&self) -> bool {
+        self.window.get() < TWO_COLUMNS
+    }
+
+    /// The panel on the left, if it is open in a window like this one.
+    pub(super) fn left(&self) -> Option<&'static Panel> {
+        let open = if self.narrow() {
+            self.page
+        } else {
+            self.left.open
+        };
+        open.then_some(self.left.panel)
+    }
+
+    /// The panel on the right, also under the page of the left one.
+    pub(super) fn right(&self) -> Option<&'static Panel> {
+        self.right.open.then_some(self.right.panel)
+    }
+
+    pub(super) fn shows(&self, panel: &Panel) -> bool {
+        let shown = match panel.side {
+            Side::Left => self.left(),
+            Side::Right => self.right(),
+        };
+        shown.is_some_and(|shown| shown.id == panel.id)
+    }
+
+    pub(super) fn show(&mut self, panel: &'static Panel, open: bool) {
+        let narrow = self.narrow();
+        let dock = self.dock(panel.side);
+        dock.panel = panel;
+        if panel.side == Side::Left && narrow {
+            self.page = open;
+        } else {
+            dock.open = open;
+            self.page = false;
+        }
+    }
+
+    /// The least and the most of a panel beside the conversation.
+    pub(super) fn range(&self, panel: &Panel) -> (f32, f32) {
+        let (least, _, most) = panel.width;
+        let beside = match panel.side {
+            Side::Left => 0.0,
+            Side::Right => self.width_of(Side::Left),
+        };
+        let room = self.window.get() - RAIL - PAGE - beside;
+        (least, room.clamp(least, most))
+    }
+
+    /// Nothing if the panel is closed.
+    pub(super) fn width_of(&self, side: Side) -> f32 {
+        let shown = match side {
+            Side::Left => self.left(),
+            Side::Right => self.right(),
+        };
+        let Some(panel) = shown else { return 0.0 };
+        let chosen = self.widths.get(panel.id).copied();
+        let (least, most) = self.range(panel);
+        chosen.unwrap_or(panel.width.1).clamp(least, most).floor()
+    }
+
+    /// Whether the panel on the right leaves no room for the conversation.
+    pub(super) fn covers(&self) -> bool {
+        self.right().is_some_and(|panel| {
+            let beside = self.width_of(Side::Left) + RAIL + PAGE;
+            self.narrow() || self.window.get() - beside < panel.width.0
+        })
+    }
+
+    /// `None` is the width it had at first.
+    pub(super) fn resize(&mut self, panel: &'static Panel, width: Option<f32>) {
+        let (least, _, most) = panel.width;
+        match width.filter(|width| width.is_finite()) {
+            Some(width) => self.widths.insert(panel.id, width.clamp(least, most)),
+            None => self.widths.remove(panel.id),
+        };
+    }
+}
+
+/// The icons that the plan of M5 asks for, to see that the frame holds them. Only the example
+/// `gui-replay` draws them, with the feature `tooling`. An agent that builds one of these panels
+/// moves its icon and its entry from here to the real ones.
+#[cfg(feature = "tooling")]
+pub(super) mod planned {
+    use super::{CHANGES, El, Icon, Panel, SESSIONS, Side, Sign};
+    use crate::shared::kit::el;
+    use crate::shared::kit::planned::{BOOK, BRANCH, FOLDERS, PLUG, TERMINAL};
+
+    const fn panel(
+        id: &'static str,
+        name: &'static str,
+        icon: &'static Icon,
+        key: &'static str,
+    ) -> Panel {
+        Panel {
+            id,
+            side: Side::Right,
+            name,
+            icon,
+            key: (key, true),
+            width: (240.0, 320.0, 640.0),
+            sign: |_| None,
+            read: |_| {},
+            focus: |_| {},
+            view: |_, _, _| -> El { el() },
+        }
+    }
+
+    pub(crate) static PLANNED: [Panel; 7] = [
+        SESSIONS,
+        panel("files", "파일", &FOLDERS, "E"),
+        Panel {
+            sign: |_| Some(sign(Some(3), "바뀐 파일 3")),
+            ..CHANGES
+        },
+        panel("environment", "실행 환경과 브랜치", &BRANCH, "G"),
+        Panel {
+            sign: |_| Some(sign(Some(2), "실행 중 2")),
+            ..panel("jobs", "백그라운드 작업", &TERMINAL, "J")
+        },
+        panel("memory", "메모리와 지침", &BOOK, "M"),
+        Panel {
+            sign: |_| {
+                let lost = sign(None, "연결 끊김 1");
+                Some(Sign {
+                    urgent: true,
+                    ..lost
+                })
+            },
+            ..panel("mcp", "MCP 연결", &PLUG, "K")
+        },
+    ];
+
+    fn sign(count: Option<usize>, words: &str) -> Sign {
+        Sign {
+            count,
+            urgent: false,
+            words: words.into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp12_gui_two_panels_answer_to_one_name_or_shortcut() {
+        for (at, panel) in PANELS.iter().enumerate() {
+            let (least, first, most) = panel.width;
+            assert!(least <= first && first <= most, "{}", panel.id);
+            assert!(!panel.id.contains(char::is_whitespace), "{}", panel.id);
+            for other in PANELS.iter().skip(at + 1) {
+                assert_ne!(panel.id, other.id);
+                assert_ne!(panel.name, other.name);
+                assert_ne!(panel.key, other.key);
+            }
+        }
+    }
+
+    #[test]
+    fn cp12_gui_panels_leave_no_room_for_the_conversation() {
+        let mut layout = Layout::new(&PANELS, None);
+        layout.show(&PANELS[1], true);
+        for wish in [None, Some(0.0), Some(9999.0), Some(f32::NAN)] {
+            layout.resize(&PANELS[0], wish);
+            layout.resize(&PANELS[1], wish);
+            for window in 480..2400 {
+                let window = window as f32;
+                layout.window.set(window);
+                if layout.narrow() || layout.covers() {
+                    continue;
+                }
+                let sides = layout.width_of(Side::Left) + layout.width_of(Side::Right);
+                assert!(window - RAIL - sides >= PAGE, "{wish:?} {window}");
+            }
+        }
+    }
+
+    #[test]
+    fn cp12_gui_next_window_forgets_the_panels() {
+        let open = |text: &str| {
+            let mut layout = Layout::new(&PANELS, None);
+            layout.remember(text);
+            layout
+        };
+        let mut layout = open("");
+        assert!(layout.shows(&PANELS[0]) && !layout.shows(&PANELS[1]));
+        layout.show(&PANELS[0], false);
+        layout.show(&PANELS[1], true);
+        layout.resize(&PANELS[0], Some(300.0));
+        let layout = open(&layout.written());
+        assert!(!layout.shows(&PANELS[0]) && layout.shows(&PANELS[1]));
+        assert_eq!(layout.widths, BTreeMap::from([("sessions", 300.0)]));
+
+        // Not what this app wrote. The panel would cover the conversation of the next window.
+        let layout = open("gone open 1\nsessions\n\nsessions - x\nchanges open inf\n\u{1b}[2J");
+        assert!(layout.shows(&PANELS[0]) && layout.widths.is_empty());
+        assert!(!layout.shows(&PANELS[1]));
+    }
+}

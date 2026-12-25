@@ -1,0 +1,388 @@
+//! CP-11 and CP-13 on the approval card.
+
+use piecrust_client::approval::{Answer, Ending, Event as Approval, Question, RequestId, What};
+use piecrust_testkit::fixtures;
+
+use super::*;
+use crate::shared::kit::theme::S5;
+
+const REFUSE: &str = "거부";
+const WHOLE: &str = "내리기";
+
+fn questions() -> [Question; 3] {
+    fixtures::questions().map(|(question, _)| question)
+}
+
+fn answer(question: &Question, answer: Answer) -> Command {
+    Command::Answer {
+        id: question.id.clone(),
+        unknown: question.unknown,
+        answer,
+    }
+}
+
+fn question_yes(question: &Question) -> &'static str {
+    match question.what {
+        What::Push { .. } => "push 보내기",
+        What::Host { .. } => "이 세션 동안 허용",
+        What::Command { .. } => "밖에서 한 번 실행",
+    }
+}
+
+fn squashed(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+impl Ui {
+    /// It comes, and one frame shows it.
+    fn asks(&mut self, question: &Question) {
+        let asked = Update::Approval(Approval::Asked(question.clone()));
+        self.updates.try_send(Some(asked)).unwrap();
+        self.shortly();
+    }
+
+    /// Long enough for frames to be shown, and far from the time that a yes takes.
+    fn shortly(&mut self) {
+        for _ in 0..6 {
+            self.frame(PresentedOutcome::Presented(None));
+        }
+    }
+
+    pub(super) fn seconds(&mut self, seconds: u32) {
+        for _ in 0..seconds * 60 {
+            self.frame(PresentedOutcome::Presented(None));
+        }
+    }
+
+    pub(super) fn is_asking(&self) -> bool {
+        let dialogs = self.names("alertdialog");
+        dialogs.iter().any(|name| name.starts_with("PieCrust 승인"))
+    }
+
+    fn quickly(&mut self, name: &str) {
+        self.window.click_by_role("button", name);
+        self.shortly();
+    }
+
+    fn card(&self) -> [f32; 4] {
+        let mut elements = self.window.elements().into_iter();
+        let card = elements.find(|element| element.role == "alertdialog");
+        card.unwrap().rect
+    }
+
+    fn rect(&self, button: &str) -> [f32; 4] {
+        let mut elements = self.window.elements().into_iter();
+        let found = elements.find(|element| {
+            element.role == "button" && element.accessible_name.as_deref() == Some(button)
+        });
+        found.unwrap().rect
+    }
+
+    fn may_approve(&self, name: &str) -> bool {
+        let elements = self.window.elements();
+        let found = elements.into_iter().find(|element| {
+            element.role == "button" && element.accessible_name.as_deref() == Some(name)
+        });
+        !found.unwrap().disabled
+    }
+}
+
+#[test]
+fn cp11_gui_approval_leaves_out_something_that_was_asked_for() {
+    for (question, wanted) in fixtures::questions() {
+        for size in [USUAL, SMALL] {
+            let mut ui = Ui::new(size);
+            ui.asks(&question);
+            let shown = squashed(&ui.texts().concat());
+            for text in wanted {
+                assert!(
+                    shown.contains(&squashed(text)),
+                    "{text}:\n{:#?}",
+                    ui.texts()
+                );
+            }
+            assert_eq!(ui.window.window_title(), Some("(승인 1) PieCrust"));
+            // All of it is on the card, and the card in the window.
+            let [left, top, width, height] = ui.card();
+            assert!(left >= 0.0 && top >= 0.0);
+            assert!(left + width <= size.0 && top + height <= size.1);
+            for name in ["거부하고 작업 중단", REFUSE, question_yes(&question)] {
+                let [x, y, w, h] = ui.rect(name);
+                let edge = left + width - S5 + 0.5;
+                assert!(x > left && x + w < edge, "{name} {size:?}");
+                assert!(y > top && y + h < top + height, "{name} {size:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
+    let [push, host, command] = questions();
+    let mut ui = Ui::new(USUAL);
+    let asked = Update::Approval(Approval::Asked(push.clone()));
+    ui.updates.try_send(Some(asked)).unwrap();
+    // It is not drawn yet.
+    ui.window.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    ui.shortly();
+    assert!(ui.is_asking());
+    ui.quickly("push 보내기");
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), []);
+    ui.seconds(1);
+    assert_eq!(ui.sent(), [], "a press was saved up");
+    ui.quickly("push 보내기");
+    ui.quickly("push 보내기");
+    ui.quickly(REFUSE);
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
+
+    // The next one comes under the same pointer.
+    ui.updates
+        .try_send(Some(Update::Approval(Approval::Approved(push.id))))
+        .unwrap();
+    ui.asks(&host);
+    ui.quickly("이 세션 동안 허용");
+    assert_eq!(ui.sent(), []);
+    ui.quickly(REFUSE);
+    assert_eq!(ui.sent(), [answer(&host, Answer::Deny)]);
+
+    ui.asks(&command);
+    for _ in 0..4 {
+        ui.window.key(KeyEvent {
+            key: Key::PageDown,
+            mods: Mods::NONE,
+        });
+        ui.window.frame(FRAME);
+    }
+    ui.seconds(1);
+    ui.quickly("밖에서 한 번 실행");
+    assert_eq!(ui.sent(), [], "a command waits for longer");
+    ui.seconds(1);
+    ui.quickly("밖에서 한 번 실행");
+    assert_eq!(ui.sent(), [answer(&command, Answer::Approve)]);
+}
+
+#[test]
+fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
+    let [_, _, command] = questions();
+    let mut ui = Ui::new(SMALL);
+    ui.asks(&command);
+    ui.seconds(5);
+    ui.quickly("밖에서 한 번 실행");
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("끝까지 읽으면 승인할 수 있습니다"));
+    for _ in 0..20 {
+        ui.press(Key::PageDown);
+    }
+    ui.quickly("밖에서 한 번 실행");
+    assert_eq!(ui.sent(), [answer(&command, Answer::Approve)]);
+}
+
+#[test]
+fn cp13_gui_enter_or_a_shortcut_approves() {
+    let [push, host, _] = questions();
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    ui.seconds(3);
+    for key in ['n', 'b', 'd', '/', 'y'] {
+        ui.chord(Key::Command(key), COMMAND);
+    }
+    ui.write("y");
+    assert_eq!(ui.sent(), []);
+    assert!(ui.is_asking());
+    // "거부" has the keyboard, for every question again.
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [answer(&push, Answer::Deny)]);
+    ui.asks(&host);
+    ui.seconds(3);
+    ui.press(Key::Tab);
+    ui.asks(&push);
+    ui.seconds(3);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [answer(&push, Answer::Deny)]);
+}
+
+#[test]
+fn cp13_gui_question_takes_the_keyboard_from_somebody_who_writes() {
+    let [push, _, _] = questions();
+    let mut ui = Ui::new(USUAL);
+    // The first syllable is not finished.
+    ui.window.ime(Ime::Preedit("쓰".into(), None, Vec::new()));
+    ui.shortly();
+    ui.asks(&push);
+    assert!(!ui.is_asking());
+    ui.write("쓰던 글");
+    assert!(!ui.is_asking());
+    assert!(ui.shows("PieCrust 승인 대기 · git push"));
+    ui.write("도");
+    assert_eq!(ui.window.state.draft(), "쓰던 글도");
+    ui.seconds(3);
+    ui.quickly("승인 보기");
+    assert!(ui.is_asking());
+    // It was not on the screen until now.
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), []);
+    // Esc answers nothing.
+    ui.press(Key::Escape);
+    assert!(!ui.is_asking() && ui.shows("PieCrust 승인 대기"));
+    ui.quickly("승인 보기");
+    ui.quickly(WHOLE);
+    assert!(!ui.is_asking() && ui.shows("PieCrust 승인 대기"));
+    assert_eq!(ui.sent(), []);
+    ui.write("!");
+    assert_eq!(ui.window.state.draft(), "쓰던 글도!");
+}
+
+#[test]
+fn cp13_gui_window_that_was_behind_counts_the_time() {
+    let [push, _, _] = questions();
+    let mut ui = Ui::new(USUAL);
+    ui.window.window_focus(true);
+    ui.asks(&push);
+    ui.window.window_focus(false);
+    ui.seconds(5);
+    assert!(!ui.may_approve("push 보내기"));
+    ui.window.window_focus(true);
+    ui.shortly();
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), []);
+    ui.seconds(1);
+    assert!(ui.may_approve("push 보내기"));
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
+}
+
+#[test]
+fn cp13_gui_question_that_no_display_showed_can_be_approved() {
+    let [push, _, _] = questions();
+    let mut ui = Ui::new(USUAL);
+    let asked = Update::Approval(Approval::Asked(push.clone()));
+    ui.updates.try_send(Some(asked)).unwrap();
+    // The display sleeps.
+    for _ in 0..5 * 60 {
+        ui.frame(PresentedOutcome::Discarded);
+    }
+    ui.window.click_by_role("button", "push 보내기");
+    ui.window.click_by_role("button", REFUSE);
+    assert_eq!(ui.sent(), []);
+    // It is awake again, and nobody has touched the window.
+    ui.seconds(3);
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
+}
+
+#[test]
+fn cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question() {
+    let [push, _, _] = questions();
+    let mut ui = Ui::after(USUAL, fixtures::prompt("일"));
+    ui.asks(&push);
+    ui.quickly("거부하고 작업 중단");
+    let sent = ui.sent();
+    let [refusal, Command::Abort(_)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(*refusal, answer(&push, Answer::Deny));
+}
+
+#[test]
+fn cp11_gui_press_for_the_session_that_is_left_answers_its_question() {
+    let [push, host, _] = questions();
+    let mut ui = Ui::new(USUAL);
+    ui.update(Update::Sessions(sessions()));
+    ui.asks(&push);
+    ui.seconds(3);
+    let [x, y, w, h] = ui.rect("push 보내기");
+    let approve = (x + w / 2.0, y + h / 2.0);
+    let nothing_counts = |ui: &mut Ui| {
+        ui.seconds(3);
+        assert!(
+            !ui.is_asking() && !ui.shows("승인 대기"),
+            "{:#?}",
+            ui.texts()
+        );
+        ui.window.pointer_move(approve.0, approve.1);
+        ui.window.pointer_down(approve.0, approve.1);
+        ui.window.pointer_up(approve.0, approve.1);
+        ui.press(Key::Enter);
+        ui.press(Key::Escape);
+        assert_eq!(ui.sent(), []);
+    };
+    let leave = |ui: &mut Ui| {
+        ui.press(Key::Escape);
+        ui.click("button", "새 세션");
+        assert!(matches!(ui.sent()[..], [Command::Open(_)]));
+    };
+    leave(&mut ui);
+    nothing_counts(&mut ui);
+    // It was on its way while the other session was asked for.
+    ui.asks(&host);
+    nothing_counts(&mut ui);
+    // The other session is there, without a question.
+    ui.update(attached(2, "~/other", Session::default()));
+    ui.sent();
+    nothing_counts(&mut ui);
+
+    // Nothing comes of it, so the old one goes on, and can be answered.
+    ui.asks(&push);
+    leave(&mut ui);
+    ui.update(Update::Problem(Text::new("열지 못했습니다")));
+    ui.quickly("승인 보기");
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), []);
+    ui.seconds(1);
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
+}
+
+#[test]
+fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
+    let [push, host, _] = questions();
+    let gone = [
+        Update::Approval(Approval::Approved(push.id.clone())),
+        Update::Approval(Approval::Ended {
+            id: push.id.clone(),
+            ending: Ending::Refused,
+        }),
+        Update::Approval(Approval::Over),
+        attached(9, "~/work", Session::default()),
+        attached(2, "~/other", Session::default()),
+        Update::OtherBuild,
+    ];
+    for update in gone {
+        let mut ui = Ui::new(USUAL);
+        ui.asks(&push);
+        ui.update(update);
+        assert!(
+            !ui.is_asking() && !ui.shows("승인 대기"),
+            "{:#?}",
+            ui.texts()
+        );
+        assert_eq!(ui.window.window_title(), Some("PieCrust"));
+    }
+    // Another request is no reason.
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    ui.update(Update::Approval(Approval::Approved(RequestId {
+        number: 9,
+        ..push.id.clone()
+    })));
+    assert!(ui.is_asking());
+
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    ui.lose_link();
+    assert!(!ui.is_asking() && ui.shows("승인에 답할 수 없습니다"));
+
+    // It says that this is not the one that was there before.
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    ui.asks(&Question {
+        unanswered: Some(Ending::Expired),
+        unknown: 2,
+        ..host
+    });
+    assert!(ui.shows("이것은 다른 요청입니다") && ui.shows("결과를 모르는 동작이 2건"));
+}

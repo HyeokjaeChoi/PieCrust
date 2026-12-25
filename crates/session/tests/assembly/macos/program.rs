@@ -1,0 +1,82 @@
+//! What the program `piecrust-session` does, with a made-up world outside: the test of the
+//! assembly is this program itself, and the example `made-up-world` is it for the tests of the UIs.
+
+use std::fs;
+use std::net::SocketAddr;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use piecrust_protocol::Places;
+use piecrust_proxy::Fake;
+use piecrust_session::World;
+
+const LLM_ADDRESS: [u8; 4] = [160, 79, 104, 10];
+const GITHUB_ADDRESS: [u8; 4] = [140, 82, 121, 3];
+
+fn said(error: impl std::fmt::Debug) -> String {
+    format!("{error:?}")
+}
+
+/// Reads the world from the home: the file `world` has the address of the fake model and the
+/// certificate that it is signed with. `world.github` has the address of a fake GitHub.
+pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
+    piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
+    let home = std::env::home_dir().ok_or("no home")?;
+    let own = std::env::current_exe().map_err(said)?;
+    let read = |name: &str| fs::read_to_string(home.join(name));
+    let time = |name: &str, usual| match read(name) {
+        Ok(millis) => millis.parse().map(Duration::from_millis).map_err(said),
+        Err(_) => Ok(usual),
+    };
+    let node = read("world.node");
+    let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
+    let silence = time("world.silence", piecrust_session::SILENCE)?;
+    let github = read("world.github").ok();
+    let model = read("world").map_err(said)?;
+    let world = move || {
+        let (address, root) = model.split_once(' ').ok_or("no world")?;
+        let byte = |at| u8::from_str_radix(root.get(at..at + 2)?, 16).ok();
+        let mut programs = piecrust_session::programs(own, Vec::new())?;
+        if let Ok(node) = node {
+            programs.node = node.into();
+        }
+        let mut outside = world(
+            address.parse().map_err(said)?,
+            (0..root.len()).step_by(2).filter_map(byte).collect(),
+        );
+        if let Some(github) = &github {
+            outside = with_github(outside, github.parse().map_err(said)?);
+        }
+        let token = github.map(|_| "github_pat_MARKER".to_owned());
+        Ok(World {
+            programs,
+            environment: piecrust_session::environment()?,
+            llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
+            git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
+            outside: outside.into(),
+            unattended,
+            silence,
+        })
+    };
+    piecrust_session::run(&Places::new(&home), arguments, world)
+}
+
+/// A world with nothing in it but the model at this address.
+pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
+    Fake {
+        names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
+        routes: [((LLM_ADDRESS, 443).into(), model)].into(),
+        root,
+        ..Fake::default()
+    }
+}
+
+/// The world has this GitHub in it.
+pub(crate) fn with_github(mut world: Fake, github: SocketAddr) -> Fake {
+    let address = GITHUB_ADDRESS;
+    world
+        .names
+        .insert("github.com.".to_owned(), vec![address.into()]);
+    world.routes.insert((address, 443).into(), github);
+    world
+}

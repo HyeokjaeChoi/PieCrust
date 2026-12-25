@@ -142,7 +142,7 @@ pub fn harden() -> Result<(), Refusal> {
 pub fn llm_key() -> Result<SecretString, Refusal> {
     let key = security_framework::passwords::get_generic_password(KEY_SERVICE, KEY_ACCOUNT)
         .map_err(|error| Refusal::Key(error.to_string()))?;
-    let key = String::from_utf8(key).map_err(|_| Refusal::Key("it is not text".to_owned()))?;
+    let key = String::from_utf8(key).map_err(|_| Refusal::Key("텍스트가 아닙니다".to_owned()))?;
     Ok(key.into())
 }
 
@@ -309,7 +309,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     };
     drop(set_aside);
     let port = NonZeroU16::new(proxy.port())
-        .ok_or_else(|| Refusal::Proxy("it listens on no port".to_owned()))?;
+        .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
     inputs.proxy_port = port;
 
     let session_dir = &inputs.session_dir;
@@ -363,7 +363,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let mut inside = part(move || {
         let policy = policy
             .lock()
-            .map_err(|_| Refusal::Proxy("its policy is lost".to_owned()))?;
+            .map_err(|_| Refusal::Proxy("정책을 잃었습니다".to_owned()))?;
         let (cleared, known) = thread::scope(|scope| {
             // In a large workspace this takes longer than the probe.
             let look = scope.spawn(|| {
@@ -380,7 +380,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         drop(policy);
         let cleared = cleared.map_err(Refusal::Sandbox)?;
         known
-            .unwrap_or_else(|_| Err("it broke off".to_owned()))
+            .unwrap_or_else(|_| Err("도중에 끊겼습니다".to_owned()))
             .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let environment = [
@@ -621,7 +621,7 @@ impl Started {
     /// Fails when what watches the sandbox does not answer in time. End the session then.
     pub async fn settle(&self, ends: Settle) -> io::Result<()> {
         let Some(inside) = &self.inside.0 else {
-            return Err(io::Error::other("the session is over"));
+            return Err(io::Error::other("세션이 끝났습니다"));
         };
         spawn_blocking(inside.running.settle(ends)).await?
     }
@@ -685,7 +685,7 @@ pub(crate) fn own_directory(path: &Path) -> Result<PathBuf, Refusal> {
     if found.mode() & 0o077 != 0 {
         return Err(directory_problem(
             path,
-            "other users can enter this directory. Close it with: chmod 700",
+            "다른 사용자가 이 폴더에 들어올 수 있습니다. 이 명령으로 닫으세요: chmod 700",
         ));
     }
     Ok(resolved)
@@ -766,7 +766,7 @@ fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusa
     let owner = fs::metadata(directory).map_err(problem)?.uid();
     for own in [run_dir, state_dir] {
         if fs::metadata(own).map_err(problem)?.uid() != owner {
-            return Err(directory_problem(own, "it belongs to another user"));
+            return Err(directory_problem(own, "다른 사용자의 폴더입니다"));
         }
     }
     Ok(())
@@ -797,7 +797,7 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         .custom_flags(O_NONBLOCK | O_NOFOLLOW)
         .open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a regular file"));
+        return Err(io::Error::other("일반 파일이 아닙니다"));
     }
     let mut text = String::new();
     file.take(limit + 1).read_to_string(&mut text)?;

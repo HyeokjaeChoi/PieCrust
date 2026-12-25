@@ -11,8 +11,8 @@ use piecrust_testkit::{FakeGitHub, Fate, Place as Repositories, SERVER};
 use super::cp06::everything;
 use super::fixture::{
     Open, Place, Root, Tried, bash, check, done, entries, on_runtime, output, outside, said, same,
-    with_github,
 };
+use super::program::with_github;
 
 /// A session in a clone of a repository that its policy lists, with a commit that GitHub does
 /// not have.

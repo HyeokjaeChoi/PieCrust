@@ -123,7 +123,7 @@ pub fn disarm(session_dir: &Path, until: Instant) -> Result<Disarmed, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Disarmed::default()),
         record => record.map_err(problem)?,
     };
-    let known = Known::from_record(&record).ok_or("the record of the session is not understood")?;
+    let known = Known::from_record(&record).ok_or("세션의 기록을 읽을 수 없습니다")?;
     let disarmed = known.disarm(until);
     fs::remove_file(&file).map_err(problem)?;
     Ok(disarmed)
@@ -304,7 +304,7 @@ fn rename_in(folder: &Path, old: &OsStr, new: &OsStr) -> io::Result<()> {
     let itself = {
         let itself = PathBuf::from(format!("/proc/self/fd/{}", opened.as_raw_fd()));
         if fs::read_link(&itself)? != folder {
-            return Err(io::Error::other("a folder was replaced"));
+            return Err(io::Error::other("폴더가 도중에 바뀌었습니다"));
         }
         itself
     };

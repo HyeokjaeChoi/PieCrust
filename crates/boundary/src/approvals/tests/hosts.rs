@@ -1,5 +1,7 @@
 //! Hosts that nobody has decided about, asked for by a tool in the sandbox.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use super::*;
 
 fn opens(host: &str) -> What {
@@ -22,9 +24,13 @@ async fn cp07_host_is_asked_about_twice_or_opened_without_a_yes() {
         warnings: Vec::new(),
         unknown: 0,
         unanswered: None,
+        expires: question.expires,
         hold: question.hold,
     };
     assert_eq!(question, expected);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let left = Duration::from_secs(question.expires).checked_sub(now);
+    assert!(left.is_some_and(|left| left <= WAIT), "{left:?}");
     drop(first);
     let second = connect(&session, "NEW.example");
     relay.pass(1).await;

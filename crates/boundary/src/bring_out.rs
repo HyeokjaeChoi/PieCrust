@@ -15,6 +15,8 @@
 //! Both systems use this. They differ only in the sandbox around
 //! `piecrust_sandbox::read_repository`.
 
+mod changes;
+
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -29,7 +31,7 @@ use std::time::{Duration, Instant};
 use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
 use piecrust_policy::path::commit_touches_closed;
-use piecrust_sandbox::{Ended, Reading, read_repository};
+use piecrust_sandbox::{Ended, Reading, Work, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
 use crate::repository::{Answer, Host, make, problem, read_all, write_whole};
@@ -124,7 +126,7 @@ fn pack_in(bundle: &Path) -> io::Result<File> {
 /// somebody to write. One that a running session makes after this look ends with the step.
 fn no_pipe_in(git_dir: &Path) -> Result<(), String> {
     if !fs::symlink_metadata(git_dir).is_ok_and(|found| found.is_dir()) {
-        return Err("the session's git directory is gone".to_owned());
+        return Err("세션의 git 디렉터리가 없습니다".to_owned());
     }
     let mut to_read = vec![git_dir.to_owned()];
     let mut entries = 0;
@@ -133,12 +135,12 @@ fn no_pipe_in(git_dir: &Path) -> Result<(), String> {
         for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
             entries += 1;
             if entries > ENTRIES {
-                return Err("the session's git directory holds too many files".to_owned());
+                return Err("세션의 git 디렉터리에 파일이 너무 많습니다".to_owned());
             }
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => to_read.push(entry.path()),
                 Ok(kind) if kind.is_fifo() => {
-                    return Err("the session's git directory holds a named pipe".to_owned());
+                    return Err("세션의 git 디렉터리에 named pipe가 있습니다".to_owned());
                 }
                 _ => {}
             }
@@ -296,7 +298,7 @@ impl Commits {
             let named = fields.iter().filter(|(key, _)| *key == name.as_bytes());
             named.map(|(_, value)| value.to_vec()).collect::<Vec<_>>()
         };
-        let not_understood = || "the record of the session is not understood".to_owned();
+        let not_understood = || "세션의 기록을 읽을 수 없습니다".to_owned();
         let host =
             Host::from_fields(developer_dir, |name| all(name).pop()).ok_or_else(not_understood)?;
         let workspace = all(WORKSPACE).pop().ok_or_else(not_understood)?;
@@ -378,7 +380,7 @@ impl Commits {
     }
 
     fn bring(&self, all: bool, patience: Duration) -> Result<Vec<Brought>, NotBrought> {
-        let broken = |_| NotBrought::Failed("an earlier attempt broke off".to_owned());
+        let broken = |_| NotBrought::Failed("앞선 시도가 도중에 끊겼습니다".to_owned());
         let mut session = self.0.lock().map_err(broken)?;
         session.host.until = Instant::now() + patience;
         let brought = session.bring_out(all);
@@ -451,10 +453,11 @@ impl Session {
         no_pipe_in(&self.session_dir.join(PRIVATE))?;
         // Since 2.46 it is also called `--branches`.
         let asked = ["show-ref", "--head", "--heads"];
-        let (code, listed) = self.confined(&asked, Vec::new(), LISTING_LIMIT)?;
+        let git_dir = self.session_dir.join(PRIVATE);
+        let (code, listed) = self.confined(&git_dir, false, &asked, Vec::new(), LISTING_LIMIT)?;
         // 1: there is no commit yet.
         if code > 1 {
-            return Err(problem("the session's refs cannot be read").into());
+            return Err(problem("세션의 ref를 읽을 수 없습니다").into());
         }
         Ok(refs(&String::from_utf8_lossy(&listed)))
     }
@@ -463,16 +466,28 @@ impl Session {
     fn stash(&self) -> Result<Vec<(String, String)>, NotBrought> {
         let there = ["for-each-ref", "--format=%(objectname)", STASH];
         let entries = ["rev-list", "--walk-reflogs", STASH, "--"];
-        let (found, newest) = self.confined(&there, Vec::new(), LISTING_LIMIT)?;
+        let (found, newest) = self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &there,
+            Vec::new(),
+            LISTING_LIMIT,
+        )?;
         if found == 0 && newest.is_empty() {
             return Ok(Vec::new());
         }
-        let (read, listed) = self.confined(&entries, Vec::new(), LISTING_LIMIT)?;
+        let (read, listed) = self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &entries,
+            Vec::new(),
+            LISTING_LIMIT,
+        )?;
         let listed = String::from_utf8_lossy(&listed);
         let is_id = |line: &str| line.bytes().all(|byte| byte.is_ascii_hexdigit());
         // The directory is removed after this, so what cannot be read may not count as nothing.
         if (found, read) != (0, 0) || listed.is_empty() || !listed.lines().all(is_id) {
-            return Err(problem("the session's stash cannot be read").into());
+            return Err(problem("세션의 stash를 읽을 수 없습니다").into());
         }
         let entries = listed.lines().enumerate();
         Ok(entries
@@ -507,7 +522,7 @@ impl Session {
         }
         for (branch, commit) in &checked {
             if self.host.commit(commit)?.as_ref() != Some(commit) {
-                return Err(format!("the last commit of {} did not arrive", quoted(branch)).into());
+                return Err(format!("{}의 마지막 commit이 오지 않았습니다", quoted(branch)).into());
             }
         }
         Ok(checked)
@@ -535,9 +550,15 @@ impl Session {
 
         let mut first = vec!["rev-list", "--max-count=1"];
         first.extend(&which);
-        let (code, first) = self.confined(&first, Vec::new(), LISTING_LIMIT)?;
+        let (code, first) = self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &first,
+            Vec::new(),
+            LISTING_LIMIT,
+        )?;
         if code != 0 {
-            return Err(problem("the session's commits cannot be read").into());
+            return Err(problem("세션의 commit을 읽을 수 없습니다").into());
         }
         if first.is_empty() {
             return Ok(false);
@@ -545,23 +566,36 @@ impl Session {
         let mut all = vec!["bundle", "create", "--quiet", "-"];
         all.extend(&which);
         let sink = File::create_new(file).map_err(|error| error.to_string())?;
-        match self.confined(&all, sink, BUNDLE_LIMIT)? {
+        match self.confined(
+            &self.session_dir.join(PRIVATE),
+            false,
+            &all,
+            sink,
+            BUNDLE_LIMIT,
+        )? {
             (0, _) => Ok(true),
-            _ => Err(problem("the session's commits cannot be packed").into()),
+            _ => Err(problem("세션의 commit을 묶을 수 없습니다").into()),
         }
     }
 
-    /// Runs git on the session's git directory, in a sandbox that holds nothing else, and
-    /// collects its exit code and its answer. What it says about a problem is not repeated:
-    /// the program inside can choose the words.
+    /// Runs git on a git directory, in a sandbox that holds nothing else but the workspace if it
+    /// is to see that, and collects its exit code and its answer. What it says about a problem is
+    /// not repeated: the program inside can choose the words.
     fn confined<S: io::Write + Send + 'static>(
         &self,
+        git_dir: &Path,
+        with_workspace: bool,
         arguments: &[&str],
         sink: S,
         limit: u64,
     ) -> Result<(i32, S), String> {
+        let work = with_workspace.then_some(&*self.workspace);
         let reading = Reading {
-            git_dir: &self.session_dir.join(PRIVATE),
+            git_dir,
+            work: work.map(|root| Work {
+                root,
+                denied: &self.denied,
+            }),
             stores: &self.stores,
             developer_dir: &self.developer_dir,
             helper: &self.helper,
@@ -578,7 +612,7 @@ impl Session {
         let (sink, _) = read.map_err(problem)?;
         match ended.map_err(problem)? {
             Ended::Exited(code) => Ok((code, sink)),
-            Ended::SurvivorsPossible => Err(problem("it did not end")),
+            Ended::SurvivorsPossible => Err(problem("끝나지 않았습니다")),
         }
     }
 
@@ -595,7 +629,7 @@ impl Session {
         // What git says here may hold words that the program inside has chosen.
         let run = |arguments: &[&str], input: Stdio| -> Result<String, NotBrought> {
             let answer = self.host.run_elsewhere(staging, &repo, arguments, input)?;
-            let refused = "the commits do not pass its checks. `git fsck` inside may say why";
+            let refused = "commit이 검사를 통과하지 못했습니다. 안에서 `git fsck`를 돌리면 까닭을 알 수 있습니다";
             Ok(answer.line().map_err(|_| problem(refused))?)
         };
 
@@ -621,8 +655,8 @@ impl Session {
         }
         checked.extend_from_slice(stash);
         if checked.len() > BRANCHES {
-            let problem = "the session made more branches and stash entries than";
-            return Err(format!("{problem} {BRANCHES}").into());
+            let problem = format!("세션이 만든 branch와 stash가 {BRANCHES}개를 넘었습니다");
+            return Err(problem.into());
         }
         if checked.is_empty() {
             return Ok((Vec::new(), BTreeMap::new()));
@@ -636,7 +670,7 @@ impl Session {
             let is_name = ["check-ref-format", "--allow-onelevel", name];
             run(&is_name, Stdio::null())?;
             if run(&["cat-file", "-t", commit], Stdio::null())? != "commit" {
-                return Err(format!("{} is no commit", quoted(name)).into());
+                return Err(format!("{}은 commit이 아닙니다", quoted(name)).into());
             }
         }
         let known = self.host.start.as_ref().map(|start| format!("^{start}"));
@@ -665,7 +699,7 @@ impl Session {
             let answer = self.host.run_elsewhere(staging, &repo, arguments, input)?;
             match answer.code {
                 Some(0) => Ok(answer.stdout),
-                _ => Err(problem("the changes of the commits cannot be read").into()),
+                _ => Err(problem("commit의 변경을 읽을 수 없습니다").into()),
             }
         };
         let mut closed = BTreeMap::new();

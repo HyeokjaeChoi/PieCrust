@@ -1,0 +1,212 @@
+//! The whole window without a display: updates go in, frames are drawn, and the accessibility tree
+//! says what is there. Names say what is broken when a test fails.
+
+mod approval;
+mod budget;
+mod chat;
+mod connection;
+mod pages;
+#[cfg(target_os = "macos")]
+mod real;
+mod untrusted;
+
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::time::Duration;
+
+use piecrust_client::{Changes, Command, Open, SessionEntry, Update};
+use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
+use piecrust_testkit::replay::{Links, attached, desk, entry, id};
+use piecrust_testkit::{CountingAllocator, fixtures};
+
+use crate::app::{App, Inbox, test_window};
+use crate::shared::kit::{
+    Color, Env, Ime, Key, KeyEvent, Mods, PresentedOutcome, Runtime, clipboard, over,
+};
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+/// What a release of the primary key gives on every system.
+const COMMAND: Mods = Mods {
+    cmd: true,
+    ..Mods::NONE
+};
+
+/// The size at first, one with room for all three columns, and the smallest.
+const USUAL: (f32, f32) = (1120.0, 760.0);
+const WIDE: (f32, f32) = (1600.0, 900.0);
+const SMALL: (f32, f32) = (480.0, 520.0);
+const FRAME: f64 = 1.0 / 60.0;
+
+struct Ui {
+    size: (f32, f32),
+    window: Runtime<App>,
+    updates: SyncSender<Option<Update>>,
+    links: Links,
+}
+
+impl Ui {
+    /// Before anything came over the link.
+    fn begin(size: (f32, f32), dark: bool, open: Option<Open>) -> Self {
+        let (updates, inbox) = sync_channel(100_000);
+        let (inbox, _) = Inbox::of(updates.clone(), inbox);
+        let (desk, links) = desk(open);
+        let window = test_window(inbox, desk).headless_runtime(size, Env::new(dark, 1.0));
+        let mut ui = Self {
+            size,
+            window,
+            updates,
+            links,
+        };
+        ui.settle();
+        ui
+    }
+
+    /// Attached to a session without a prompt.
+    fn new(size: (f32, f32)) -> Self {
+        Self::with(size, false, Session::default())
+    }
+
+    fn with(size: (f32, f32), dark: bool, session: Session) -> Self {
+        let mut ui = Self::begin(size, dark, Some(Open::Existing(id(9))));
+        ui.update(attached(9, "~/work", session));
+        assert_eq!(ui.sent(), [Command::ListSessions]);
+        ui
+    }
+
+    fn after(size: (f32, f32), events: impl IntoIterator<Item = Event>) -> Self {
+        let mut ui = Self::new(size);
+        ui.events(events);
+        // The first prompt names the session in the list.
+        drop(ui.sent());
+        ui
+    }
+
+    /// Every page over the same session, as an app would show them.
+    fn open_all(&mut self) {
+        self.update(Update::Sessions(sessions()));
+        self.chord(
+            Key::Command('d'),
+            Mods {
+                shift: true,
+                ..COMMAND
+            },
+        );
+        self.changes(&fixtures::large_diff(3, 20));
+        drop(self.sent());
+    }
+
+    fn update(&mut self, update: Update) {
+        self.updates.try_send(Some(update)).unwrap();
+        self.settle();
+    }
+
+    fn changes(&mut self, diff: &str) {
+        self.update(Update::Changes(Ok(Changes {
+            diff: Text::new(diff),
+            cut: None,
+        })));
+    }
+
+    fn lose_link(&mut self) {
+        self.updates.try_send(None).unwrap();
+        self.settle();
+    }
+
+    fn events(&mut self, events: impl IntoIterator<Item = Event>) {
+        for event in events {
+            self.updates.try_send(Some(Update::Event(event))).unwrap();
+        }
+        self.settle();
+    }
+
+    /// Long enough for every motion to end.
+    fn settle(&mut self) {
+        for _ in 0..60 {
+            self.frame(PresentedOutcome::Presented(None));
+        }
+    }
+
+    /// Plays the display too, which says what became of a frame.
+    fn frame(&mut self, outcome: PresentedOutcome) {
+        self.window.frame(FRAME);
+        let core = self.window.core_mut();
+        for waiting in core.take_after_presented() {
+            core.answer_after_presented(waiting, outcome);
+        }
+    }
+
+    fn press(&mut self, key: Key) {
+        self.chord(key, Mods::NONE);
+    }
+
+    fn chord(&mut self, key: Key, mods: Mods) {
+        self.window.key(KeyEvent { key, mods });
+        self.settle();
+    }
+
+    /// Hangul as an input method sends it: composed, then committed.
+    fn write(&mut self, text: &str) {
+        self.window.ime(Ime::Preedit(text.into(), None, Vec::new()));
+        self.settle();
+        self.window.ime(Ime::Commit(text.into()));
+        self.settle();
+    }
+
+    fn click(&mut self, role: &str, name: &str) {
+        self.window.click_by_role(role, name);
+        self.settle();
+    }
+
+    /// Picks something from the menu of the window.
+    fn choose(&mut self, name: &str) {
+        self.click("button", "더 보기");
+        self.click("menuitem", name);
+    }
+
+    fn sent(&self) -> Vec<Command> {
+        let mut links = self.links.borrow_mut();
+        links.last_mut().unwrap().1.sent()
+    }
+
+    /// Everything that is built, as assistive technology reads it: names and texts in the order of
+    /// the screen, one per line.
+    fn texts(&self) -> Vec<String> {
+        let elements = self.window.elements();
+        let shown = elements.iter().filter(|element| !element.exiting);
+        shown
+            .filter_map(|element| {
+                element
+                    .text
+                    .clone()
+                    .or_else(|| element.accessible_name.clone())
+            })
+            // rune puts these around paths and numbers. It does not copy them.
+            .map(|text| text.replace(['\u{2066}', '\u{2069}'], ""))
+            .collect()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.texts().iter().any(|shown| shown.contains(text))
+    }
+
+    /// The names of all elements with this role.
+    fn names(&self, role: &str) -> Vec<String> {
+        let elements = self.window.elements();
+        let with_role = elements
+            .into_iter()
+            .filter(|element| element.role == role && !element.exiting);
+        with_role
+            .map(|element| element.accessible_name.unwrap_or_default())
+            .collect()
+    }
+}
+
+/// Two workspaces, newest first, as the session index gives them.
+fn sessions() -> Vec<SessionEntry> {
+    vec![
+        entry(1, "~/work/parser", "파서를 고쳐 줘", 5, true),
+        entry(2, "~/work/site", "문구를 다듬어 줘", 180, false),
+        entry(3, "~/work/parser", "", 3000, false),
+    ]
+}

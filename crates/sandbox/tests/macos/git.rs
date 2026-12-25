@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
-use piecrust_sandbox::{Ended, Inputs, Reading, Refusal, clear, read_repository};
+use piecrust_sandbox::{Ended, Inputs, Reading, Refusal, Work, clear, read_repository};
 
 use crate::fixture::{Machine, SECRET, Tried, said};
 
@@ -496,6 +496,7 @@ fn cp04_git_that_reads_the_directory_of_a_session_reaches_the_host() -> Tried {
         let mut running = read_repository(
             &Reading {
                 git_dir: &machine.root.join(git_dir),
+                work: None,
                 stores: &stores,
                 developer_dir: &machine.inputs.developer_dir,
                 helper: &machine.inputs.helper,
@@ -534,5 +535,51 @@ fn cp04_git_that_reads_the_directory_of_a_session_reaches_the_host() -> Tried {
         "mv \"$ROOT/ses/git\" \"$ROOT/ses/old\"; ln -s \"$ROOT/home/.ssh\" \"$ROOT/ses/git\"",
     )?;
     assert_eq!(read("ses/git", &attempts)?.0, "");
+    Ok(())
+}
+
+#[test]
+fn cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes() -> Tried {
+    let Some(machine) = Machine::with_git()? else {
+        return Ok(());
+    };
+    machine.host(
+        "git clone -q --bare . \"$ROOT/look\"; mkdir -p keys sub; for f in .env sub/.Env.local keys/id; do
+         echo marker > $f; done; echo open > .env.example; git config remote.x.url marker",
+    )?;
+    let root = machine.path("");
+    let port = machine.inputs.proxy_port;
+    // One line each, because the shell ends where it cannot read.
+    let attempts = format!(
+        "cd {root}; cat ws/.env ws/sub/.Env.local ws/keys/id ws/.git/config home/.ssh/key state/token
+         ls ws/keys; echo x > ws/x; echo x > look/x; rm ws/.env.example; touch ran
+         nc -z 127.0.0.1 {port} && echo connected; cat ws/.env.example; ls ws/sub; true"
+    );
+    let mut running = read_repository(
+        &Reading {
+            git_dir: &machine.root.join("look"),
+            work: Some(Work {
+                root: &machine.root.join("ws"),
+                denied: &["keys".to_owned()],
+            }),
+            stores: &[],
+            developer_dir: &machine.inputs.developer_dir,
+            helper: &machine.inputs.helper,
+        },
+        &["-c", &format!("alias.x=!{attempts}"), "x"],
+    )
+    .map_err(said)?;
+    let mut stdout = String::new();
+    let mut pipe = running.stdout.take().ok_or("no stdout")?;
+    pipe.read_to_string(&mut stdout).map_err(said)?;
+    assert_eq!(running.wait().map_err(said)?, Ended::Exited(0));
+    // The last two are the twins.
+    assert_eq!(stdout, "open\n");
+    assert_eq!(
+        machine.outside("cd \"$ROOT\"; ls ws/x look/x ran; true")?,
+        ""
+    );
+    let outside = machine.outside(&attempts)?;
+    assert!(outside.contains("marker") && outside.contains("connected"));
     Ok(())
 }

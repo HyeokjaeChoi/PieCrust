@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Rules that rustc, clippy and cargo-deny cannot express. Needs no Rust toolchain.
 #   check-repo-rules.sh         checks the files
-#   check-repo-rules.sh tests   checks the test names in `cargo nextest list` output on stdin
+#   check-repo-rules.sh tests   checks the test names in `cargo nextest list` output on stdin.
+#                               With `without-gui` it does not ask for those of the GUI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,6 +23,7 @@ if [ "${1:-}" = tests ]; then
   esac
   found=$(tr -d '\r' | sed -E 's/.*(::| )//')
   required=$(sed -nE 's/^\| CP-[0-9]{2} \| `([a-z0-9_]+)` \| (all|'$os') \|$/\1/p' docs/critical-paths.md)
+  [ "${2:-}" != without-gui ] || required=$(find_lines -v '_gui_' <<<"$required")
   [ -n "$required" ] || fail "docs/critical-paths.md requires no test on $os"
   # A row that does not parse would drop its test without a word.
   bad=$(find_lines -E '^\| CP-[0-9]+ \| *`' docs/critical-paths.md |
@@ -49,25 +51,26 @@ groups='warnings|unused|future_incompatible|let_underscore|nonstandard_style|cli
 ban "$attribute"'\ballow\s*\(' "use #[expect(lint, reason = \"...\")], not allow"
 ban "$attribute"'\b(?:expect|warn)\s*\([^\]]*\b(?:'"$groups"')\s*[,)]' "name one lint, not a group"
 ban '\bcfg(?:_attr)?\s*!?\s*\([^\]]*\bclippy\b(?!::)' "do not hide code from clippy"
-# The one crate that calls the OS lowers the lint for one module, with exactly this line.
-unsafe_root=crates/sandbox/src/lib.rs
-unsafe_line='#[expect(unsafe_code, reason = "calls the OS to confine and end processes")]'
-ban '^(?!#!\[forbid\(unsafe_code\)\]$|#\[expect\(unsafe_code, reason = "calls the OS to confine and end processes"\)\]$).*\bunsafe_code\b' "the unsafe_code lint may only be forbidden"
-others=$(files -z '*.rs' | LINE=$unsafe_line ROOT=$unsafe_root xargs -0 perl -ne '
-  print " $ARGV:$." if $ARGV ne $ENV{ROOT} && $_ eq "$ENV{LINE}\n"; close ARGV if eof')
-[ -z "$others" ] || fail "only $unsafe_root may lower the unsafe_code lint:$others"
+# Two crates lower the lint for one module each, with exactly these lines.
+unsafe_roots='crates/sandbox/src/lib.rs #[expect(unsafe_code, reason = "calls the OS to confine and end processes")]
+crates/testkit/src/lib.rs #[expect(unsafe_code, reason = "counts allocations")]'
+ban '^(?!#!\[forbid\(unsafe_code\)\]$|#\[expect\(unsafe_code, reason = "(?:calls the OS to confine and end processes|counts allocations)"\)\]$).*\bunsafe_code\b' "the unsafe_code lint may only be forbidden"
+others=$(files -z '*.rs' | ROOTS=$unsafe_roots xargs -0 perl -ne '
+  BEGIN { %roots = map { ("$_\n" => 1) } split /\n/, $ENV{ROOTS} }
+  print " $ARGV:$." if /^#\[expect\(unsafe_code/ && !$roots{"$ARGV $_"}; close ARGV if eof')
+[ -z "$others" ] || fail "this file may not lower the unsafe_code lint:$others"
 ban '#\s*\[\s*(?:cfg_attr\s*\([^\]]*\b)?ignore\b' "do not skip tests"
 ban '\bmutants::' "name mutation exceptions in .cargo/mutants.toml"
 
-for root in $(files 'crates/*/src/lib.rs' 'crates/*/src/main.rs'); do
-  [ "$root" = "$unsafe_root" ] || grep -qx '#!\[forbid(unsafe_code)\]' "$root" || fail "$root lacks #![forbid(unsafe_code)]"
+for root in $(files 'crates/*/src/lib.rs' 'crates/*/src/main.rs' 'apps/*/src/lib.rs' 'apps/*/src/main.rs'); do
+  grep -q "^$root " <<<"$unsafe_roots" || grep -qx '#!\[forbid(unsafe_code)\]' "$root" || fail "$root lacks #![forbid(unsafe_code)]"
 done
 
 # A crate's own clippy.toml replaces the root file, so it must repeat every root entry.
 entries=$(grep '^  { path = ' clippy.toml) || fail "clippy.toml has no entries"
-# The pure crates also ban files, processes and sockets there.
-for crate in policy core pi protocol; do
-  [ -f "crates/$crate/clippy.toml" ] || fail "crates/$crate/clippy.toml is missing"
+# The pure crates also ban files, processes and sockets there, and the apps files and sockets.
+for crate in crates/policy crates/core crates/pi crates/protocol apps/gui apps/tui; do
+  [ -f "$crate/clippy.toml" ] || fail "$crate/clippy.toml is missing"
 done
 for config in $(files '*clippy.toml'); do
   case "$config" in

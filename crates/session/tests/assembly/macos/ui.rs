@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::process::{Child, Command as Program, ExitCode, Stdio};
+use std::process::{Child, Command as Program, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -16,11 +16,10 @@ use piecrust_protocol::{
     Attached, Hello, Incoming, MAX_TO_UI, PROTOCOL, Places, SessionEntry, SessionId, ToSession,
     ToUi, Token, build, encode,
 };
-use piecrust_session::World;
 use piecrust_testkit::{FakeGitHub, Reply};
 use tokio::sync::mpsc::Sender;
 
-use super::fixture::{PATIENCE, Place, Root, Tried, said, same, with_github, world};
+use super::fixture::{PATIENCE, Place, Root, Tried, said, same};
 
 /// The first argument of a UI that a test kills.
 pub(crate) const UI_PROCESS: &str = "be-a-ui";
@@ -70,7 +69,7 @@ impl Home {
         self.write("world.github", &github.address().to_string())
     }
 
-    fn write(&self, name: &str, text: &str) -> Tried {
+    pub(crate) fn write(&self, name: &str, text: &str) -> Tried {
         fs::write(self.place.path(name), text).map_err(said)
     }
 
@@ -104,49 +103,6 @@ impl Home {
 
 fn hex(byte: &u8) -> String {
     format!("{byte:02x}")
-}
-
-/// What the program `piecrust-session` does, with the world that the test wrote down.
-pub(crate) fn be_the_program(arguments: &[String]) -> Tried<ExitCode> {
-    piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
-    let home = std::env::home_dir().ok_or("no home")?;
-    let own = std::env::current_exe().map_err(said)?;
-    let read = |name: &str| fs::read_to_string(home.join(name));
-    let time = |name: &str, usual| match read(name) {
-        Ok(millis) => millis.parse().map(Duration::from_millis).map_err(said),
-        Err(_) => Ok(usual),
-    };
-    let node = read("world.node");
-    let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
-    let silence = time("world.silence", piecrust_session::SILENCE)?;
-    let github = read("world.github").ok();
-    let model = read("world").map_err(said)?;
-    let world = move || {
-        let (address, root) = model.split_once(' ').ok_or("no world")?;
-        let byte = |at| u8::from_str_radix(root.get(at..at + 2)?, 16).ok();
-        let mut programs = piecrust_session::programs(own, Vec::new())?;
-        if let Ok(node) = node {
-            programs.node = node.into();
-        }
-        let mut outside = world(
-            address.parse().map_err(said)?,
-            (0..root.len()).step_by(2).filter_map(byte).collect(),
-        );
-        if let Some(github) = &github {
-            outside = with_github(outside, github.parse().map_err(said)?);
-        }
-        let token = github.map(|_| "github_pat_MARKER".to_owned());
-        Ok(World {
-            programs,
-            environment: piecrust_session::environment()?,
-            llm_key: Box::new(|| Ok("sk-ant-MARKER".to_owned().into())),
-            git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
-            outside: outside.into(),
-            unattended,
-            silence,
-        })
-    };
-    piecrust_session::run(&Places::new(&home), arguments, world)
 }
 
 /// A UI that opens a new session, writes the id to stdout, sends a prompt and reads until it is

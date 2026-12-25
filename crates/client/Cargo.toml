@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-protocol = { version = "0.0.0", path = "../protocol" }
+# The time of day where the user is, which std does not know.
+time = { version = "0.3.55", default-features = false, features = ["local-offset"] }
 # The commands of a UI, from its threads into the loop below. A closed channel gives back what it
 # did not take, which that of std does not.
 tokio = { version = "1.54.2", default-features = false, features = ["sync"] }

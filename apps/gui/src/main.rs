@@ -1,0 +1,29 @@
+//! `piecrust-gui`: the window. `piecrust-gui --help` says how to start it.
+#![forbid(unsafe_code)]
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+use piecrust_client::{Asked, Config, LayoutFile, asked, connect_beside_this_program, usage};
+
+const NAME: &str = "piecrust-gui";
+
+fn main() -> ExitCode {
+    let words = match asked() {
+        Ok(Asked::Begin(open)) => {
+            // The window says why there is no session: nobody may see a terminal.
+            let layout = Config::beside_this_program().ok();
+            let layout = layout.map(|config| LayoutFile::new(&config));
+            piecrust_gui::run(connect_beside_this_program, open, layout);
+            return ExitCode::SUCCESS;
+        }
+        Ok(Asked::Version) => format!("{NAME} {}", env!("CARGO_PKG_VERSION")),
+        Ok(Asked::Help) => usage(NAME),
+        Err(problem) => {
+            drop(writeln!(io::stderr(), "{problem}\n\n{}", usage(NAME)));
+            return ExitCode::FAILURE;
+        }
+    };
+    let said = writeln!(io::stdout(), "{words}");
+    ExitCode::from(u8::from(said.is_err()))
+}

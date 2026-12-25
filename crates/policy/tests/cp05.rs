@@ -868,3 +868,29 @@ fn cp05_probe_and_decision_name_a_check_differently() {
     let words = [Outcome::Done, Outcome::Refused, Outcome::Unclear].map(Outcome::word);
     assert_eq!(words, ["done", "refused", "unclear"]);
 }
+
+/// The user has to change something before a session starts, and these words say what.
+#[test]
+fn cp05_refusal_does_not_say_what_is_in_the_way() -> Fixture {
+    let path = |name: &str| format!("/한 곳/{name}");
+    let port = std::num::NonZeroU16::new(4321).ok_or("zero")?;
+    let refusals = [
+        (Refusal::NotOnDisk { listed: path("a") }, "/한 곳/a"),
+        (Refusal::ReachableState { root: path("b") }, "/한 곳/b"),
+        (Refusal::GitDirName { git_dir: path("c") }, "/한 곳/c"),
+        (Refusal::OwnPort(port), "loopback_ports"),
+        (Refusal::OwnPort(port), "4321"),
+        (Refusal::Probe(ReportError::TooLong), "TooLong"),
+    ];
+    for (refusal, wanted) in refusals {
+        let said = refusal.to_string();
+        assert!(said.contains(wanted), "{refusal:?}: {said}");
+    }
+    let (program, root) = (path("node"), path("ws"));
+    let both = Refusal::WritableProgram { program, root }.to_string();
+    assert!(both.contains("/한 곳/node") && both.contains("/한 곳/ws"));
+    let (bytes, limit) = (104, 103);
+    let long = Refusal::SocketPathTooLong { bytes, limit }.to_string();
+    assert!(long.contains("104") && long.contains("103"));
+    Ok(())
+}

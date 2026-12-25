@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The list of sessions and the diff are texts that the user can draw.
+piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-policy = { version = "0.0.0", path = "../policy" }
 # Questions and answers are the messages that a UI gets and sends. The list of sessions is made of
 # the protocol's entries, and lies where the UI looks for it.
@@ -21,8 +23,6 @@ secrecy = "0.10.3"
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The list of sessions shows texts that the user can draw.
-piecrust-core = { version = "0.0.0", path = "../core" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # std cannot read the Keychain, where ADR 0007 keeps the LLM key. This is the safe wrapper

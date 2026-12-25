@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -18,12 +18,13 @@ use piecrust_testkit::{Block, FakeAnthropic, Reply};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use super::program::world;
+
 /// A broken fixture fails the test through `?`.
 pub(crate) type Tried<T = ()> = Result<T, String>;
 
 /// Longer than anything here takes. Only a broken test waits this long.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
-const LLM_ADDRESS: [u8; 4] = [160, 79, 104, 10];
 
 pub(crate) fn said(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
@@ -137,8 +138,8 @@ pub(crate) struct Place {
 }
 
 /// What the user is told first in every session here, because no [`Place`] is a repository.
-pub(crate) const NO_GIT: &str = "This session has no git: the folder is not the root of a git \
-    repository. Start in the root, or run `git init` here first";
+pub(crate) const NO_GIT: &str = "이 세션에서는 git을 쓸 수 없습니다: 폴더가 git 저장소의 뿌리가 아닙니다. \
+    뿌리에서 시작하거나 여기서 먼저 `git init`을 하세요";
 
 impl Place {
     pub(crate) fn new(
@@ -276,28 +277,6 @@ impl Place {
             Err(refused) => Ok(refused.refusal),
         }
     }
-}
-
-/// A world with nothing in it but the model at this address.
-pub(crate) fn world(model: SocketAddr, root: Vec<u8>) -> Fake {
-    Fake {
-        names: [("api.anthropic.com.".to_owned(), vec![LLM_ADDRESS.into()])].into(),
-        routes: [((LLM_ADDRESS, 443).into(), model)].into(),
-        root,
-        ..Fake::default()
-    }
-}
-
-const GITHUB_ADDRESS: [u8; 4] = [140, 82, 121, 3];
-
-/// The world has this GitHub in it.
-pub(crate) fn with_github(mut world: Fake, github: SocketAddr) -> Fake {
-    let address = GITHUB_ADDRESS;
-    world
-        .names
-        .insert("github.com.".to_owned(), vec![address.into()]);
-    world.routes.insert((address, 443).into(), github);
-    world
 }
 
 pub(crate) fn entries(directory: &Path) -> Tried<Vec<PathBuf>> {

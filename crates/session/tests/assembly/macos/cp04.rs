@@ -303,7 +303,7 @@ pub(crate) fn cp04_workspace_or_policy_opens_the_directories_of_piecrust() -> Tr
     let refused = |what: &str, workspace: &Path| {
         let told = told(home.config.clone(), Open::New(workspace.to_owned()))?;
         let by_either_check =
-            |one: &String| one.contains("PieCrust가 쓰는") || one.contains("ReachableState");
+            |one: &String| one.contains("PieCrust가 쓰는") || one.contains("PieCrust의 파일과");
         let whole = matches!(&*told, [one] if by_either_check(one));
         check(whole, what, told)
     };

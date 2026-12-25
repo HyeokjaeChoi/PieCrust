@@ -450,6 +450,7 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
         warnings: [NOT_CHECKED, UNRELATED, MAY_DROP].map(str::to_owned).into(),
         unknown: 0,
         unanswered: None,
+        expires: question.expires,
         hold: Duration::from_secs(1),
     };
     assert_eq!(question, expected);
