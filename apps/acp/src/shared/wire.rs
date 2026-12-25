@@ -7,7 +7,14 @@ use serde_json::{Map, Value, json};
 
 /// Before each line of PieCrust's own, wherever the editor shows it. What comes from inside the
 /// sandbox stands behind it in quotes, on one line.
-pub(crate) const OURS: &str = "PieCrust: ";
+pub(crate) const OURS: &str = "◈ PieCrust: ";
+/// Its sign, which no other text that the editor gets has: see [`theirs`].
+pub(crate) const SIGN: &str = "◈";
+
+/// Text that is not PieCrust's own, so that no line of it begins as one of those.
+pub(crate) fn theirs(text: &str) -> String {
+    text.replace(SIGN, "◇")
+}
 /// Bytes of one message. The files of a prompt fit, in base64 and with room for the rest.
 pub(crate) const MAX_LINE: usize = 16 << 20;
 /// Characters of the editor's own that an error repeats.
@@ -165,7 +172,8 @@ impl<W: Write> Out<W> {
                 message,
                 data,
             }) => {
-                let mut error = json!({ "code": code, "message": format!("{OURS}{message}") });
+                let mut error =
+                    json!({ "code": code, "message": format!("{OURS}{}", theirs(&message)) });
                 if !data.is_null() {
                     put(&mut error, "data", data);
                 }

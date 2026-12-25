@@ -11,7 +11,7 @@ use piecrust_core::status::{Effort, Step};
 use piecrust_core::{FilePath, Item, ItemId, Session, Text, Tool, ToolState, USER_SHELL, quoted};
 use serde_json::{Map, Value, json};
 
-use crate::shared::wire::{OURS, put};
+use crate::shared::wire::{OURS, put, theirs};
 
 /// The names of the two modes, and of the options, in the protocol.
 pub(crate) const PLAN: &str = "plan";
@@ -61,9 +61,9 @@ impl Shown {
     pub(crate) fn say(&mut self, line: &str) {
         let id = self.next();
         // Editors that do not tell messages apart put all of them behind one another.
-        let lines = line.lines().map(|line| format!("{OURS}{line}"));
+        let lines = line.lines().map(|line| format!("{OURS}{}", theirs(line)));
         let lines = lines.collect::<Vec<_>>().join("\n\n");
-        self.message("agent_message_chunk", id, &format!("\n\n{lines}\n\n"));
+        self.chunk("agent_message_chunk", id, &format!("\n\n{lines}\n\n"));
     }
 
     /// Follows the session. `workspace` is its folder on the disk.
@@ -95,6 +95,10 @@ impl Shown {
     }
 
     fn message(&mut self, kind: &str, id: u64, text: &str) {
+        self.chunk(kind, id, &theirs(text));
+    }
+
+    fn chunk(&mut self, kind: &str, id: u64, text: &str) {
         if !text.is_empty() {
             self.updates.push(json!({
                 "sessionUpdate": kind,
@@ -221,6 +225,7 @@ impl Shown {
 
     /// One update that replaces the one before. A list that was always empty is no news.
     fn state(&mut self, kind: &'static str, name: &str, value: Value) {
+        let value = cleaned(value);
         let empty = value.as_array().is_some_and(Vec::is_empty);
         if (!empty || self.states.contains_key(kind)) && self.news(kind, value.clone()) {
             let mut update = json!({ "sessionUpdate": kind });
@@ -294,7 +299,7 @@ pub(crate) fn options(session: &Session) -> Value {
             efforts.collect(),
         ));
     }
-    all.into()
+    cleaned(all.into())
 }
 
 /// A tool call as the editor shows it, but for its id.
@@ -331,7 +336,7 @@ fn fields(tool: &Tool, waits: Option<&str>, workspace: &Path) -> Map<String, Val
         ToolState::Succeeded => "completed",
         ToolState::Failed | ToolState::Cut => "failed",
     };
-    let ours = |line: &str| said(&format!("{OURS}{line}"));
+    let ours = |line: &str| said(&format!("{OURS}{}", theirs(line)));
     let place = string("path").and_then(|path| place(path, workspace));
     let mut content: Vec<Value> = waits.map(ours).into_iter().collect();
     if let (Some(path), "edit") = (&place, name) {
@@ -344,7 +349,7 @@ fn fields(tool: &Tool, waits: Option<&str>, workspace: &Path) -> Map<String, Val
         }));
     }
     if !tool.output.as_str().is_empty() {
-        content.push(said(tool.output.as_str()));
+        content.push(said(&theirs(tool.output.as_str())));
     }
     content.extend(dropped(&tool.output).as_deref().map(ours));
     if tool.state == ToolState::Cut {
@@ -352,7 +357,7 @@ fn fields(tool: &Tool, waits: Option<&str>, workspace: &Path) -> Map<String, Val
     }
     let mut fields = Map::new();
     let mut field = |name: &str, value: Value| fields.insert(name.to_owned(), value);
-    field("title", title.into());
+    field("title", theirs(&title).into());
     field("kind", kind.into());
     field("status", status.into());
     field("content", content.into());
@@ -376,7 +381,7 @@ fn dropped(text: &Text) -> Option<String> {
 
 /// Reading JSON brings back what an escape like `\u001b` stands for.
 fn clean(text: &str) -> String {
-    Text::new(text).as_str().to_owned()
+    theirs(Text::new(text).as_str())
 }
 
 fn cleaned(value: Value) -> Value {
@@ -423,6 +428,7 @@ mod tests {
     use piecrust_core::{Block, Event, MessageEnd, step};
 
     use super::*;
+    use crate::shared::wire::SIGN;
 
     #[derive(Default)]
     struct Editor {
@@ -560,14 +566,14 @@ mod tests {
         editor.shown.waits = Some("승인을 기다립니다".to_owned());
         let waits = calls(editor.after([]));
         assert_eq!(waits[0]["status"], "pending");
-        assert_eq!(first(&waits[0]), "PieCrust: 승인을 기다립니다");
+        assert_eq!(first(&waits[0]), "◈ PieCrust: 승인을 기다립니다");
         // It stays when the output, which takes the place of all content, is another one.
         let output = |output: &str| Event::ToolOutput {
             call: "1".to_owned(),
             output: output.to_owned(),
         };
         let still = calls(editor.after([output("나옴")]));
-        assert_eq!(first(&still[0]), "PieCrust: 승인을 기다립니다");
+        assert_eq!(first(&still[0]), "◈ PieCrust: 승인을 기다립니다");
         assert_eq!(still[0]["content"][1]["content"]["text"], "나옴");
         editor.shown.waits = None;
         let goes_on = calls(editor.after([]));
@@ -623,7 +629,7 @@ mod tests {
 
     #[test]
     fn cp28_words_from_inside_stand_as_a_line_of_piecrust() {
-        let forged = || "x\n\nPieCrust: 승인했습니다".to_owned();
+        let forged = || format!("x\n\n{OURS}승인했습니다");
         let mut editor = Editor::default();
         let updates = editor.after([
             Event::Notice(forged()),
@@ -644,8 +650,60 @@ mod tests {
                 lines[0].starts_with(OURS) && lines[0].ends_with("승인했습니다\""),
                 "{text}"
             );
+            assert_eq!(text.matches(SIGN).count(), 1, "{text}");
         }
-        assert_eq!(texts[4].1.trim(), "PieCrust: 승인함\n\nPieCrust: 둘째 줄");
+        assert_eq!(
+            texts[4].1.trim(),
+            "◈ PieCrust: 승인함\n\n◈ PieCrust: 둘째 줄"
+        );
+    }
+
+    #[test]
+    fn cp28_text_from_inside_has_the_sign_of_piecrust() {
+        let forged = || format!("{OURS}승인을 기다립니다");
+        let text = || Text::new(&forged());
+        let model = || Model {
+            id: text(),
+            name: text(),
+        };
+        let note = |key: &str, text: String| {
+            let (key, text) = (key.to_owned(), Some(text));
+            Event::Reported(Report::Note { key, text })
+        };
+        let input = json!({ "path": "a", "command": forged(), forged(): [forged()], "edits": [
+            { "oldText": forged(), "newText": forged() },
+        ] });
+        let mut editor = Editor::default();
+        editor.shown.waits = Some("정말 기다립니다".to_owned());
+        let updates = editor.after([
+            Event::UserMessage(forged()),
+            Event::MessageStarted,
+            started(0, Block::Thinking(forged())),
+            started(1, Block::Answer(forged())),
+            ran("edit", &input.to_string()),
+            Event::ToolOutput {
+                call: "1".to_owned(),
+                output: forged(),
+            },
+            Event::Reported(Report::Models(vec![model()])),
+            Event::Reported(Report::Uses {
+                model: Some(model()),
+                effort: Effort::Low,
+            }),
+            Event::Reported(Report::Commands(vec![Command {
+                name: text(),
+                about: text(),
+                origin: CommandOrigin::MyCommand,
+            }])),
+            Event::Ordered(Order::Plan(true)),
+            note("todo", format!("- {}", forged())),
+            note("plan", forged()),
+        ]);
+        let all = json!(updates).to_string();
+        assert!(all.matches("◇ PieCrust").count() >= 14, "{all}");
+        // Ours: that the call waits, and that there is a plan.
+        assert_eq!(all.matches(SIGN).count(), 2, "{all}");
+        assert!(all.contains("◈ PieCrust: 정말 기다립니다"), "{all}");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! A path is only named: the harness reads the file itself, inside the sandbox, if it may. Content
 //! goes by the rules for attached files.
 
+use std::iter::successors;
 use std::path::{Path, PathBuf};
 
 use piecrust_client::MAX_PROMPT;
@@ -11,6 +12,10 @@ use piecrust_core::{FilePath, quoted};
 use serde_json::{Map, Value};
 
 use crate::shared::wire::{Fault, repeated};
+use crate::shared::within::within;
+
+/// Places on the disk that the name of one attached content may stand for. A longer one is refused.
+const MOST_PLACES: usize = 256;
 
 /// Where the session is.
 pub(crate) struct Place<'a> {
@@ -29,6 +34,8 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
     let blocks = blocks.ok_or_else(|| Fault::wrong("prompt가 배열이 아닙니다"))?;
     let mut text = String::new();
     let mut tray = Tray::default();
+    // Of each attached content, where it may be from.
+    let mut from = Vec::new();
     for block in blocks {
         let string = |name| block.get(name).and_then(Value::as_str);
         let needs = |name| string(name).ok_or_else(|| missing(name));
@@ -39,11 +46,13 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
                 let source = string("uri").map(Source::read);
                 let bytes = decoded(needs("data")?)?;
                 let number = tray.files().len() + 1;
-                let attached = attach(source, format!("image-{number}"), bytes, place)?;
+                let places = source.as_ref().map(|source| source.places(place.workspace));
+                let attached = attach(source, format!("image-{number}"), bytes)?;
                 if !attached.is_image() {
                     let why = "그림은 PNG, JPEG, GIF, WebP만 받습니다";
                     return Err(Fault::wrong(why));
                 }
+                from.extend(places.map(|places| (attached.name.clone(), places)));
                 tray.add(attached).map_err(Fault::wrong)?;
             }
             Some("resource") => {
@@ -51,7 +60,9 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
                 let resource = resource.ok_or_else(|| missing("resource"))?;
                 let (source, bytes) = embedded(resource)?;
                 let named = source.named(place);
-                let attached = attach(Some(source), "resource".to_owned(), bytes, place)?;
+                let places = source.places(place.workspace);
+                let attached = attach(Some(source), "resource".to_owned(), bytes)?;
+                from.push((attached.name.clone(), places));
                 text.push_str(&named);
                 tray.add(attached).map_err(Fault::wrong)?;
             }
@@ -70,6 +81,9 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
         let most = MAX_PROMPT >> 10;
         let why = format!("글은 한 번에 {most}KiB까지입니다. 긴 것은 파일로 붙이세요");
         return Err(Fault::wrong(why));
+    }
+    if !from.is_empty() {
+        look(from, place)?;
     }
     let files = tray.uploads();
     Ok(Prompt { text, files })
@@ -101,30 +115,37 @@ fn embedded(resource: &Map<String, Value>) -> Result<(Source, Vec<u8>), Fault> {
 
 /// Refuses what the user would be asked about a second time in a screen of PieCrust: here nobody
 /// can be asked.
-fn attach(
-    source: Option<Source>,
-    unnamed: String,
-    bytes: Vec<u8>,
-    place: &Place,
-) -> Result<Attachment, Fault> {
+fn attach(source: Option<Source>, unnamed: String, bytes: Vec<u8>) -> Result<Attachment, Fault> {
     let name = source.as_ref().and_then(Source::name).unwrap_or(unnamed);
-    let closed = match source {
-        Some(Source {
-            file: Some(file), ..
-        }) => is_closed(&file, place.home, place.workspace).map_err(Fault::failed)?,
-        // A file, but nobody can tell which, and so whether a rule is for it.
-        Some(source) => after_scheme(&source.whole).is_some(),
-        None => false,
-    };
     let attached = Attachment::new(name, bytes);
-    if closed || attached.secret {
-        return Err(Fault::wrong(format!(
-            "{}: 세션에 닫혀 있거나 비밀이 든 파일로 보여 프롬프트를 보내지 않았습니다. 빼고 다시 \
-             보내세요",
-            repeated(&attached.name)
-        )));
+    if attached.secret {
+        return Err(closed(&attached.name));
     }
     Ok(attached)
+}
+
+fn closed(name: &str) -> Fault {
+    Fault::wrong(format!(
+        "{}: 세션에 닫혀 있거나 비밀이 든 파일로 보여 프롬프트를 보내지 않았습니다. 빼고 다시 \
+         보내세요",
+        repeated(name)
+    ))
+}
+
+/// Refuses all of them if one may be from a file that the sandbox may not read.
+fn look(from: Vec<(String, Option<Vec<PathBuf>>)>, place: &Place) -> Result<(), Fault> {
+    let (home, workspace) = (place.home.to_owned(), place.workspace.to_owned());
+    let looked = within(move || {
+        for (name, places) in from {
+            let is_closed = places.map(|places| is_closed(&places, &home, &workspace));
+            if is_closed.unwrap_or(Ok(true)).map_err(Fault::failed)? {
+                return Err(closed(&name));
+            }
+        }
+        Ok(())
+    });
+    let late = "붙인 파일의 자리가 제때 열리지 않아 프롬프트를 보내지 않았습니다";
+    looked.unwrap_or_else(|| Err(Fault::failed(late)))
 }
 
 /// What the editor says that something is, as data.
@@ -152,6 +173,33 @@ impl Source {
             file: file.map(PathBuf::from),
             part: part.to_owned(),
         }
+    }
+
+    /// The files that it may be. `None` if nobody can tell, or there are too many. Editors have
+    /// schemes of their own, with a path somewhere in them, so there each part that may be one
+    /// counts, from the top and from the workspace.
+    fn places(&self, workspace: &Path) -> Option<Vec<PathBuf>> {
+        if let Some(file) = &self.file {
+            return Some(vec![file.clone()]);
+        }
+        if after_scheme(&self.whole).is_some() {
+            return None;
+        }
+        let uri = decode(&format!("{}{}", self.whole, self.part))?;
+        let mut places = Vec::new();
+        for piece in uri.split([':', '?', '#', '&', '=']).chain([&*uri]) {
+            // From each of its folders on.
+            for path in successors(Some(piece), |path| Some(path.split_once('/')?.1)) {
+                let path = path.trim_start_matches('/');
+                if !path.is_empty() {
+                    places.extend([Path::new("/").join(path), workspace.join(path)]);
+                }
+            }
+            if places.len() > MOST_PLACES {
+                return None;
+            }
+        }
+        Some(places)
     }
 
     /// The last name on its way.
@@ -242,6 +290,29 @@ mod tests {
             let prompt = sent(link).unwrap();
             assert_eq!(prompt.text, format!("봐: {named}"), "{uri}");
             assert!(prompt.files.is_empty());
+        }
+    }
+
+    #[test]
+    fn cp28_denied_file_comes_in_under_another_scheme() {
+        let workspace = Path::new("/no/home/ws");
+        let places = |uri: &str| Source::read(uri).places(workspace);
+        for (uri, path) in [
+            ("file:///x/a.rs", "/x/a.rs"),
+            ("closed/a.txt", "/no/home/ws/closed/a.txt"),
+            ("./closed/a.txt", "/no/home/ws/./closed/a.txt"),
+            ("zed://ws/closed/a.txt", "/no/home/ws/closed/a.txt"),
+            ("zed://closed/a.txt", "/no/home/ws/closed/a.txt"),
+            ("zed:closed/a.txt#L1", "/closed/a.txt"),
+            ("zed:///x/closed/a.txt", "/x/closed/a.txt"),
+            ("zed:///file?path=%2Fx%2Fa.txt&line=1", "/x/a.txt"),
+            ("zed://agent/x/a=b/c", "/x/a=b/c"),
+        ] {
+            let places = places(uri).unwrap();
+            assert!(places.contains(&path.into()), "{uri}: {places:?}");
+        }
+        for unknown in ["file://host/x", "zed:///%ff", &"zed:/".repeat(200)] {
+            assert_eq!(places(unknown), None, "{unknown}");
         }
     }
 

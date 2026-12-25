@@ -144,7 +144,7 @@ impl Editor {
     fn refused(&mut self, method: &str, params: Value) -> (i64, String) {
         let error = self.ask(method, params).1.unwrap_err();
         let words = error["message"].as_str().unwrap();
-        assert!(words.starts_with("PieCrust: "), "{words}");
+        assert!(words.starts_with("◈ PieCrust: "), "{words}");
         (error["code"].as_i64().unwrap(), words.to_owned())
     }
 
@@ -351,7 +351,7 @@ fn cp28_editor_approves_something() -> Tried {
     let waits = |update: &Value| {
         let line = update["content"][0]["content"]["text"].as_str();
         let line =
-            line.is_some_and(|line| line.starts_with("PieCrust: 승인을 기다립니다 (git push)"));
+            line.is_some_and(|line| line.starts_with("◈ PieCrust: 승인을 기다립니다 (git push)"));
         !update["toolCallId"].is_null() && line && update["status"] == "pending"
     };
     let line = editor
@@ -401,7 +401,7 @@ fn cp28_editor_approves_something() -> Tried {
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     let [server, new] = home.main()?;
     assert_eq!(server, new);
-    assert!(text(&updates, "agent_message_chunk").contains("PieCrust: 승인함 · git push"));
+    assert!(text(&updates, "agent_message_chunk").contains("◈ PieCrust: 승인함 · git push"));
 
     // Whoever stops the work in the editor refuses what waits.
     let id = editor.request("session/prompt", prompt(&session, "다시"));
@@ -410,7 +410,7 @@ fn cp28_editor_approves_something() -> Tried {
     let (updates, end) = editor.answer(id);
     assert_eq!(end.unwrap()["stopReason"], "cancelled");
     let said = text(&updates, "agent_message_chunk");
-    assert!(said.contains("PieCrust: 중단됨 · git push"), "{said}");
+    assert!(said.contains("◈ PieCrust: 중단됨 · git push"), "{said}");
     assert_eq!(home.main()?[0], server, "nothing was pushed");
     editor.leaves();
     Ok(())
@@ -420,6 +420,10 @@ fn cp28_editor_approves_something() -> Tried {
 fn cp28_broken_or_hostile_editor_gets_more_than_an_error() -> Tried {
     let home = RealHome::new([says("답")])?;
     let Some(home) = home else { return Ok(()) };
+    let denied = home.path().join("closed");
+    fs::create_dir(&denied)?;
+    fs::write(denied.join("a.txt"), "geheim")?;
+    home.policy(&format!("denied_paths = ['{}']", denied.display()))?;
     let mut editor = Editor::start(&home)?;
     let new = |cwd: Value| json!({ "cwd": cwd, "mcpServers": [] });
     let (code, _) = editor.refused("session/new", new(json!(home.workspace())));
@@ -486,8 +490,10 @@ fn cp28_broken_or_hostile_editor_gets_more_than_an_error() -> Tried {
     fs::write(home.workspace().join(".env"), "KEY=geheim")?;
     let env = home.workspace().join(".env").display().to_string();
     let env = json!({ "uri": format!("file://{env}"), "text": "KEY=geheim" });
+    let closed = format!("zed://file{}/a.txt", denied.display());
     for block in [
         json!({ "type": "resource", "resource": env }),
+        json!({ "type": "resource", "resource": { "uri": closed, "text": "geheim" } }),
         json!({ "type": "audio", "data": "", "mimeType": "audio/wav" }),
         json!({ "type": "image", "data": "aGk=", "mimeType": "image/png" }),
     ] {
@@ -680,7 +686,7 @@ fn cp28_choice_or_file_of_the_editor_does_not_reach_the_model() -> Tried {
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     let said = text(&updates, "agent_message_chunk");
     assert!(
-        said.contains("PieCrust: 에이전트의 질문을") && said.ends_with("어느 것? 하나, 둘"),
+        said.contains("◈ PieCrust: 에이전트의 질문을") && said.ends_with("어느 것? 하나, 둘"),
         "{said}"
     );
     let asked = home.model.requests().pop().unwrap().body.to_string();

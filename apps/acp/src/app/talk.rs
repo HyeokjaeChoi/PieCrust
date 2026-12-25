@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(status(&over), ["in_progress"]);
         assert!(
             over.iter()
-                .any(|it| text(it).contains(&format!("PieCrust: {line}")))
+                .any(|it| text(it).contains(&format!("◈ PieCrust: {line}")))
         );
     }
 

@@ -305,11 +305,15 @@ fn write_paths(places: &Places, workspace: &Path) -> Result<Vec<PathBuf>, String
     Ok(listed.map(|path| path.to_string().into()).collect())
 }
 
-/// Whether the content of this file stays outside: it looks like a secret by its name, or the
-/// policy of the workspace denies its path. For content that another program hands over, so nothing
-/// is read here. A link counts for what it leads to as well.
-pub fn is_closed(file: &Path, home: &Path, workspace: &Path) -> Result<bool, String> {
+/// Whether the content of one of these files stays outside: it looks like a secret by its name, or
+/// the policy of the workspace denies its path. For content that another program hands over, so
+/// nothing is read here. A link counts for what it leads to as well.
+pub fn is_closed(files: &[PathBuf], home: &Path, workspace: &Path) -> Result<bool, String> {
     let policy = policy(&Places::new(home), workspace)?;
+    Ok(files.iter().any(|file| is_closed_by(&policy, file)))
+}
+
+fn is_closed_by(policy: &Policy, file: &Path) -> bool {
     // One that is not there yet belongs to the folder that is.
     let through = |place: fn(&Path) -> Option<PathBuf>, file: &Path| {
         let mut above = file.ancestors();
@@ -318,13 +322,13 @@ pub fn is_closed(file: &Path, home: &Path, workspace: &Path) -> Result<bool, Str
     let real = through(|path| fs::canonicalize(path).ok(), file);
     let real = real.and_then(|real| through(folder_place, &real));
     let Some(real) = real else {
-        return Ok(true);
+        return true;
     };
     let denied = real.to_str().is_none_or(|real| {
         let judged = policy.check_path(real, Access::Read);
         matches!(judged, Err(PathDenial::Denied | PathDenial::Unreadable(_)))
     });
-    Ok(denied || secret_name(file) || secret_name(&real))
+    denied || secret_name(file) || secret_name(&real)
 }
 
 fn policy(places: &Places, workspace: &Path) -> Result<Policy, String> {
@@ -509,7 +513,7 @@ mod tests {
         fs::create_dir_all(&places).unwrap();
         let listed = format!("denied_paths = ['{}']", denied.display());
         fs::write(places.join(POLICY_FILE), listed).unwrap();
-        let closed = |file: &Path| is_closed(file, &at, &work).unwrap();
+        let closed = |file: &Path| is_closed(&[at.join("out/a"), file.into()], &at, &work).unwrap();
         std::os::unix::fs::symlink(work.join(".env"), work.join("plain")).unwrap();
         std::os::unix::fs::symlink(&denied, work.join("way")).unwrap();
         fs::write(denied.join("a"), "").unwrap();
@@ -543,7 +547,7 @@ mod tests {
             }
         }
         fs::write(places.join(POLICY_FILE), "broken").unwrap();
-        assert!(is_closed(&work.join("a.rs"), &at, &work).is_err());
+        assert!(is_closed(&[work.join("a.rs")], &at, &work).is_err());
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";

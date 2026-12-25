@@ -18,7 +18,8 @@ use piecrust_core::Text;
 use serde_json::{Map, Value, json};
 
 use crate::app::talk::Talk;
-use crate::shared::wire::{self, Fault, Out, Said};
+use crate::shared::wire::{self, Fault, Out, Said, theirs};
+use crate::shared::within::within;
 
 pub const USAGE: &str = "\
 piecrust acp             편집기가 띄우는 에이전트입니다. 표준 입출력으로 Agent Client Protocol 1판을
@@ -223,7 +224,7 @@ impl<W: Write> Agent<W> {
         }
         match method {
             "session/new" => {
-                let folder = project(folder(params)?).map_err(Fault::wrong)?;
+                let folder = real(folder(params)?)?;
                 let servers = extras(params)?;
                 self.has_room()?;
                 let (link, commands) = self.link(Some(Open::New(folder)));
@@ -242,7 +243,7 @@ impl<W: Write> Agent<W> {
                     // One that is gone still has its sessions.
                     Some(_) => {
                         let folder = folder(params)?;
-                        Some(project(folder).unwrap_or_else(|_| folder.to_owned()))
+                        Some(real(folder).unwrap_or_else(|_| folder.to_owned()))
                     }
                 };
                 self.wait_for_list(id, Wanted::List(folder))?;
@@ -395,7 +396,7 @@ impl<W: Write> Agent<W> {
                     json!({
                         "sessionId": entry.id.to_string(),
                         "cwd": entry.workspace.as_str(),
-                        "title": entry.title(),
+                        "title": theirs(entry.title()),
                         "updatedAt": utc(entry.last_used),
                     })
                 });
@@ -404,7 +405,7 @@ impl<W: Write> Agent<W> {
             Wanted::Load(session, folder, servers) => {
                 let entry = entries.iter().find(|entry| entry.id.to_string() == session);
                 let entry = entry.ok_or_else(|| Fault::no_session(&session))?;
-                let real = project(&folder).map_err(Fault::wrong)?;
+                let real = real(&folder)?;
                 let named = [&folder, &real].map(|folder| Text::new(&folder.to_string_lossy()));
                 if !named.contains(&entry.workspace) {
                     let why = "cwd가 이 세션의 폴더가 아닙니다. 목록에 있는 폴더로 여세요";
@@ -445,6 +446,14 @@ fn text<'a>(params: &'a Params, name: &str) -> Result<&'a str, Fault> {
 
 fn folder(params: &Params) -> Result<&Path, Fault> {
     text(params, "cwd").map(Path::new)
+}
+
+/// The path of this folder on the disk, if a session belongs there.
+fn real(folder: &Path) -> Result<PathBuf, Fault> {
+    let folder = folder.to_owned();
+    let real = within(move || project(&folder));
+    let real = real.ok_or_else(|| Fault::failed("cwd의 폴더가 제때 열리지 않습니다"))?;
+    real.map_err(Fault::wrong)
 }
 
 /// How many MCP servers came, none of which is used. What else would change the session and is not
