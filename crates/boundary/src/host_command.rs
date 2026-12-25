@@ -135,12 +135,14 @@ impl Commands {
 
     /// Whether this program is there and code in the sandbox can certainly not change it. Reads the
     /// disk.
+    #[cfg(unix)]
     pub(crate) fn out_of_reach(reach: &Reach, program: &str) -> bool {
         let spared = |places: Vec<String>| places.iter().all(|place| reach.spares(place));
         places(program).is_some_and(spared)
     }
 
     /// What code in the sandbox can write, for whoever starts another program of the user's.
+    #[cfg(unix)]
     pub(crate) fn reach(&self) -> &Reach {
         &self.reach
     }
